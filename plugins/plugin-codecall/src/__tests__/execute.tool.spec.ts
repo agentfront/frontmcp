@@ -13,6 +13,8 @@ jest.mock('@frontmcp/sdk', () => ({
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
+  // Each script call asks the client for input under keys of its own; these specs make no request
+  runInInputScope: (_scope: string, run: () => unknown) => run(),
   getCallSurface: () => undefined,
   // Every tool is on: these specs set no `enabled`.
   FrontMcpContextStorage: class MockFrontMcpContextStorage {},
@@ -60,6 +62,10 @@ jest.mock('@frontmcp/sdk', () => ({
         throw new Error(`Dependency not found: ${(token as { name?: string })?.name || token}`);
       }
       return this.dependencies.get(token) as T;
+    }
+
+    tryGetContext(): undefined {
+      return undefined;
     }
 
     tryGet<T>(token: unknown): T | undefined {

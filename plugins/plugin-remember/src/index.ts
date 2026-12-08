@@ -44,7 +44,12 @@
 export { default, default as RememberPlugin } from './remember.plugin';
 
 // Symbols (DI tokens)
-export { RememberStoreToken, RememberConfigToken, RememberAccessorToken } from './remember.symbols';
+export {
+  RememberStoreToken,
+  RememberConfigToken,
+  RememberAccessorToken,
+  RememberEraserToken,
+} from './remember.symbols';
 
 // Types
 export type {
@@ -56,7 +61,15 @@ export type {
   RememberSetOptions,
   RememberGetOptions,
   RememberForgetOptions,
+  RememberForgetAllOptions,
   RememberKnowsOptions,
+  RememberOwner,
+  RememberQuotaOptions,
+  RememberRetentionOptions,
+  RememberEmbedder,
+  RememberSemanticOptions,
+  RememberSearchOptions,
+  RememberSearchResult,
   RememberListOptions,
   BrandedPayload,
   ApprovalPayload,
@@ -74,13 +87,20 @@ export { brand } from './remember.types';
 // Providers
 export type { RememberStoreInterface } from './providers/remember-store.interface';
 export { RememberAccessor } from './providers/remember-accessor.provider';
-export { RememberConfigurationError, RememberIdentityError, RememberScopeNotAllowedError } from './remember.errors';
+export { RememberEraser } from './providers/remember-eraser.provider';
+export { RememberRetentionSweep } from './providers/remember-retention.duty';
+export {
+  RememberConfigurationError,
+  RememberIdentityError,
+  RememberQuotaExceededError,
+  RememberScopeNotAllowedError,
+} from './remember.errors';
 export { default as RememberMemoryProvider } from './providers/remember-memory.provider';
 export { default as RememberRedisProvider } from './providers/remember-redis.provider';
 export { default as RememberUpstashProvider } from './providers/remember-upstash.provider';
 
 // Tools
-export { RememberThisTool, RecallTool, ForgetTool, ListMemoriesTool } from './tools';
+export { RememberThisTool, RecallTool, ForgetTool, ListMemoriesTool, SearchMemoriesTool } from './tools';
 
 // Context Extension Types & Helper Functions
 // TypeScript types for this.remember are declared in remember.context-extension.ts

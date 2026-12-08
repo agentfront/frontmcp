@@ -165,7 +165,64 @@ export interface BaseRememberPluginOptions {
     /** Tool name prefix (default: none) */
     prefix?: string;
   };
+
+  /**
+   * Per-owner limits: how many values, and how many bytes (as stored), one owner may keep across the session, user and
+   * tool scopes. The owner is the signed-in user, else the verified session. A `set()` past a limit fails with
+   * `REMEMBER_QUOTA_EXCEEDED`; the `global` scope has no owner and no quota.
+   */
+  quota?: RememberQuotaOptions;
+
+  /**
+   * The longest a value is kept, in seconds, per scope, counted from when it was first stored: a value past it reads
+   * as missing and is deleted, `set()` never gives it a longer TTL, and a duty sweeps the expired ones every
+   * `sweepEvery` (default `'1h'`).
+   */
+  retention?: RememberRetentionOptions;
+
+  /**
+   * Semantic recall: each value stored with `set()` is embedded, and `this.remember.search(query)` returns the caller's
+   * closest values in a scope. Off unless set; VectoriaDB (an optional peer) loads only for the local embedder.
+   */
+  semantic?: RememberSemanticOptions;
 }
+
+/** Turns texts into vectors: a remote embedding API, or anything else you call. */
+export interface RememberEmbedder {
+  embed(texts: string[]): Promise<number[][]>;
+}
+
+/** `semantic`: which embedder to use and what text of a value to embed. */
+export interface RememberSemanticOptions {
+  /**
+   * `'local'` (default): VectoriaDB's embedding service, a transformers model run in this process
+   * (`@huggingface/transformers`). Or your own `{ embed(texts) }`, such as a call to a remote embedding API.
+   */
+  embedder?: 'local' | RememberEmbedder;
+  /** With the local embedder: the model to load. @default 'Xenova/all-MiniLM-L6-v2' */
+  model?: string;
+  /** With the local embedder: where the model is cached. */
+  cacheDir?: string;
+  /** The field of an object value to embed (dotted path); the whole value as text when unset. */
+  field?: string;
+  /** The lowest cosine similarity `search()` returns, from -1 to 1. @default 0.3 */
+  minScore?: number;
+}
+
+/** `quota`: the most values and bytes one owner may keep. */
+export interface RememberQuotaOptions {
+  maxEntries?: number;
+  maxBytes?: number;
+}
+
+/** `retention`: the maximum age per scope, in seconds, and how often the sweep runs. */
+export type RememberRetentionOptions = Partial<Record<RememberScope, number>> & {
+  /** How often the retention duty runs: milliseconds, or a duration such as `'30m'`. @default '1h' */
+  sweepEvery?: number | string;
+};
+
+/** Who `RememberEraser.eraseOwner()` erases: a signed-in user (with the token's issuer and tenant, if any), or a session. */
+export type RememberOwner = { userId: string; issuer?: string; tenant?: string } | { sessionId: string };
 
 /**
  * In-memory storage options.
@@ -300,6 +357,28 @@ export interface RememberKnowsOptions {
 /**
  * Options for the list() method.
  */
+/** `search()`: the scope to search, how many results, and the lowest score. */
+export interface RememberSearchOptions {
+  scope?: RememberScope;
+  /** @default 5 */
+  limit?: number;
+  /** Overrides `semantic.minScore`. */
+  minScore?: number;
+}
+
+/** One `search()` result: the key, its value and how close it is to the query (cosine similarity). */
+export interface RememberSearchResult<T = unknown> {
+  key: string;
+  value: T;
+  score: number;
+  scope: RememberScope;
+}
+
+/** `forgetAll()`: one scope, or every scope the caller owns when omitted. */
+export interface RememberForgetAllOptions {
+  scope?: Exclude<RememberScope, 'global'>;
+}
+
 export interface RememberListOptions {
   /** Memory scope (default: 'session') */
   scope?: RememberScope;

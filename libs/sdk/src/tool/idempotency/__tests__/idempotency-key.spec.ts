@@ -1,0 +1,61 @@
+import { InvalidRequestParamsError } from '../../../errors';
+import { idempotencyOwner, requestIdempotencyKey, resolveIdempotencyKey, taskIdempotencyKey } from '../idempotency-key';
+import { idempotencyStorageConfig } from '../idempotency-store';
+
+describe('idempotency keys', () => {
+  it("reads the client's key from _meta['frontmcp/idempotency-key']", () => {
+    expect(requestIdempotencyKey({ 'frontmcp/idempotency-key': 'order-17' })).toBe('order-17');
+    expect(requestIdempotencyKey({ progressToken: 1 })).toBeUndefined();
+    expect(requestIdempotencyKey(undefined)).toBeUndefined();
+  });
+
+  it.each([[''], [42], ['has space'], ['x'.repeat(256)]])('refuses %p as invalid params', (value) => {
+    expect(() => requestIdempotencyKey({ 'frontmcp/idempotency-key': value })).toThrow(InvalidRequestParamsError);
+  });
+
+  it("prefers a dispatcher's key, then the client's, then the task's", () => {
+    const meta = { 'frontmcp/idempotency-key': 'client-key' };
+    expect(resolveIdempotencyKey({ idempotencyKey: 'script-key' }, meta, 'task-1')).toBe('script-key');
+    expect(resolveIdempotencyKey({}, meta, 'task-1')).toBe('client-key');
+    expect(resolveIdempotencyKey({}, undefined, 'task-1')).toBe(taskIdempotencyKey('task-1'));
+    expect(resolveIdempotencyKey({}, undefined, undefined)).toBeUndefined();
+  });
+
+  it('derives the same key on every run of a task, another for another task', () => {
+    expect(taskIdempotencyKey('task-1')).toBe(taskIdempotencyKey('task-1'));
+    expect(taskIdempotencyKey('task-1')).not.toBe(taskIdempotencyKey('task-2'));
+  });
+
+  it('keys results by the signed-in user, else the verified session, never an anonymous caller', () => {
+    expect(idempotencyOwner({ authInfo: { extra: { sub: 'alice' } }, verifiedSessionId: 's-1' })).toBe('user:alice');
+    expect(idempotencyOwner({ authInfo: { clientId: 'anon:42' }, verifiedSessionId: 's-1' })).toBe('session:s-1');
+    expect(idempotencyOwner({ authInfo: { clientId: 'anon:42' } })).toBeUndefined();
+    expect(idempotencyOwner(undefined)).toBeUndefined();
+  });
+});
+
+describe('idempotencyStorageConfig', () => {
+  it('uses idempotency.store first', () => {
+    expect(
+      idempotencyStorageConfig({
+        idempotency: { store: { sqlite: { path: '/tmp/idem.sqlite' }, keyPrefix: 'pay:' } },
+        redis: { provider: 'redis', host: 'localhost' },
+      }),
+    ).toMatchObject({ type: 'sqlite', sqlite: { path: '/tmp/idem.sqlite' }, prefix: 'pay:' });
+  });
+
+  it("falls back to the server's redis, then its sqlite, then memory", () => {
+    expect(idempotencyStorageConfig({ redis: { provider: 'redis', host: 'localhost' } })).toMatchObject({
+      type: 'redis',
+      prefix: 'mcp:idempotency:',
+    });
+    expect(idempotencyStorageConfig({ sqlite: { path: '/tmp/s.sqlite' } })).toMatchObject({ type: 'sqlite' });
+    expect(idempotencyStorageConfig({})).toMatchObject({ type: 'memory' });
+  });
+
+  it('keeps results in memory with store: false', () => {
+    expect(
+      idempotencyStorageConfig({ idempotency: { store: false }, redis: { provider: 'redis', host: 'localhost' } }),
+    ).toMatchObject({ type: 'memory' });
+  });
+});

@@ -197,6 +197,11 @@ export async function runBuild(opts: ParsedArgs): Promise<void> {
     console.log(c('gray', `[build] project root: ${cwd} (frontmcp.config found above ${invocationCwd})`));
   }
 
+  if (config?.discover) {
+    const { syncDiscoveredForConfig } = await import('../discover/run-discover.js');
+    await syncDiscoveredForConfig(cwd, config);
+  }
+
   // If no -t flag and config has deployments, build all targets from config
   if (!opts.buildTarget && config && config.deployments.length > 0) {
     const targets = getDeploymentTargets(config);

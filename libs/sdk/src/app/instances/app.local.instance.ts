@@ -12,6 +12,7 @@ import { refusePerEndpoint } from '../../provider/server-providers';
 import ResourceRegistry from '../../resource/resource.registry';
 import SkillRegistry from '../../skill/skill.registry';
 import ToolRegistry from '../../tool/tool.registry';
+import { withDiscoveredEntries } from '../discovered-entries';
 
 export class AppLocalInstance extends AppEntry<LocalAppMetadata> {
   override readonly id: string;
@@ -91,7 +92,8 @@ export class AppLocalInstance extends AppEntry<LocalAppMetadata> {
     this.logger?.verbose(`App ${this.metadata.name}: ${this.appAdapters.getAdapters().length} adapter(s) found`);
 
     // Initialize tools FIRST to ensure they're available when skills validate tool references
-    this.appTools = new ToolRegistry(this.appProviders, this.metadata.tools ?? [], appOwner);
+    const entries = withDiscoveredEntries(this.metadata);
+    this.appTools = new ToolRegistry(this.appProviders, entries.tools, appOwner);
     await this.appTools.ready;
     const toolNames = this.appTools.getTools(true).map((t) => t.metadata.name);
     this.logger?.verbose(
@@ -99,8 +101,8 @@ export class AppLocalInstance extends AppEntry<LocalAppMetadata> {
     );
 
     // Initialize remaining registries in parallel (skills can now access tools)
-    this.appResources = new ResourceRegistry(this.appProviders, this.metadata.resources ?? [], appOwner);
-    this.appPrompts = new PromptRegistry(this.appProviders, this.metadata.prompts ?? [], appOwner);
+    this.appResources = new ResourceRegistry(this.appProviders, entries.resources, appOwner);
+    this.appPrompts = new PromptRegistry(this.appProviders, entries.prompts, appOwner);
     this.appAgents = new AgentRegistry(this.appProviders, this.metadata.agents ?? [], appOwner);
     this.appSkills = new SkillRegistry(this.appProviders, this.metadata.skills ?? [], appOwner);
 

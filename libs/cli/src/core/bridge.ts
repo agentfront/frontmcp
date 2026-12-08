@@ -82,6 +82,8 @@ export function toParsedArgs(
   if (options['logFile'] !== undefined) out.logFile = options['logFile'] as string;
   if (options['eventsFile'] !== undefined) out.eventsFile = options['eventsFile'] as string;
   if (options['events'] === false) out.noEvents = true;
+  if (options['tunnel'] !== undefined) out.tunnel = options['tunnel'] as string | boolean;
+  if (options['tunnelDomain'] !== undefined) out.tunnelDomain = options['tunnelDomain'] as string;
   if (options['bufferSize'] !== undefined) {
     out.bufferSize =
       typeof options['bufferSize'] === 'number' ? options['bufferSize'] : parseInt(String(options['bufferSize']), 10);

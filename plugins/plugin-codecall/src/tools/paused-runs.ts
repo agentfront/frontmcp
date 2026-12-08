@@ -17,12 +17,45 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
-/** A run a client signal stopped: it is not resumed, the script runs again once the client has handled the signal. */
-export function runStoppedForClientError(runId: string): PublicMcpError {
+/**
+ * A run a client signal stopped that could not pause: it is not resumed. Such a run's signal went out only because no
+ * call with effects ran before it, so running the script again repeats reads only.
+ */
+export function runStoppedForClientError(runId: string, status: string): PublicMcpError {
   return new PublicMcpError(
-    `Run "${runId}" is not paused: it ended as tool_error because a tool needed the client (credentials or input), ` +
-      'and such a run is not resumed. Once that is done, run the script again with codecall.execute.',
+    `Run "${runId}" is not paused: it ended as ${status} because the client was asked for something (input, ` +
+      'credentials or an approval), ' +
+      'and the run could not be kept paused to wait for it. No call with effects ran before the stop, so running the ' +
+      'script again repeats only reads.',
     'RUN_NOT_PAUSED',
+    409,
+    undefined,
+    {
+      say: 'Once the client has handled the request, run the script again with codecall.execute',
+      tool: 'codecall.execute',
+    },
+  );
+}
+
+/**
+ * A retry whose continuation names a pause the run is no longer at: another retry, or `codecall.resume`, continued it
+ * first. The run is not run again for this one.
+ */
+export function runAlreadyContinuedError(runId: string): PublicMcpError {
+  return new PublicMcpError(
+    `Run "${runId}" was already continued by another request: this retry is not run, so no call runs twice`,
+    'RUN_NOT_PAUSED',
+    409,
+    undefined,
+    { say: `Read the run's outcome with codecall.status`, tool: 'codecall.status' },
+  );
+}
+
+/** A retry whose continuation names a run of another script, or another `allowedTools`: it is never run. */
+export function runContinuationMismatchError(runId: string): PublicMcpError {
+  return new PublicMcpError(
+    `This request continues run "${runId}", which ran another script or allowedTools: it is not run`,
+    'RUN_DIVERGED',
     409,
   );
 }
@@ -47,7 +80,7 @@ export async function readPausedRun(
   if (paused) return paused;
   const record = await runs.read(runId, caller);
   if (!record || record.status === 'paused') throw runNotFoundError(runId);
-  if (record.stoppedForClient) throw runStoppedForClientError(runId);
+  if (record.stoppedForClient) throw runStoppedForClientError(runId, record.status);
   throw runNotPausedError(runId, record.status);
 }
 

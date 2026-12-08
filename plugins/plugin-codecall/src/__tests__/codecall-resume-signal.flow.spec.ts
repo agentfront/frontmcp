@@ -1,7 +1,8 @@
 /**
- * A resumed run that a client signal stops (credentials, client input) is kept as `tool_error` with the calls that ran,
- * never left `resuming`, and the signal goes out unchanged. A later `codecall.resume` of it says the script must run
- * again with `codecall.execute` once the client has handled the signal.
+ * A resumed run that a client signal stops (credentials, client input) is kept paused at the call the signal stopped,
+ * with the calls that ran before it, never left `resuming`, and the signal goes out unchanged. A later
+ * `codecall.resume`, once the client has handled the signal, runs that call and what follows without running the
+ * earlier calls again.
  */
 import 'reflect-metadata';
 
@@ -126,34 +127,40 @@ describe('CodeCall: a resumed run a client signal stops', () => {
     return runId;
   }
 
-  it('is kept as tool_error with the calls that ran, and the signal goes out unchanged', async () => {
+  it('is kept paused at the stopped call with the calls that ran, and the signal goes out unchanged', async () => {
     const keep = jest.spyOn(CodeCallRunStore.prototype, 'keep');
 
     const runId = await stoppedAtDeploy();
 
-    expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'tool_error', calls: 3 });
+    expect(await call(client, 'codecall.status', { runId })).toMatchObject({
+      status: 'paused',
+      calls: 2,
+      paused: { call: { position: 3, tool: 'github.deploy' } },
+    });
     const [, kept] = keep.mock.calls[keep.mock.calls.length - 1];
     expect(kept).toMatchObject({
-      status: 'tool_error',
-      stoppedForClient: true,
+      status: 'paused',
       journal: [
         { tool: 'orders.get', outcome: 'success' },
-        { tool: 'orders.refund', outcome: 'success' },
-        { tool: 'github.deploy', outcome: 'failure' },
+        { tool: 'orders.refund', outcome: 'success', result: { refunded: 5 } },
       ],
+      pause: { call: { position: 3, tool: 'github.deploy' }, client: { code: 'TOOL_CREDENTIALS_REQUIRED' } },
     });
-    expect(kept.pause).toBeUndefined();
+    expect(kept.stoppedForClient).toBeUndefined();
     expect(calls).toEqual(['orders.get', 'orders.refund']);
   });
 
-  it('answers a later resume with RUN_NOT_PAUSED, which says to run the script again with codecall.execute', async () => {
+  it('runs only the stopped call and what follows on a later resume, once the client handled the signal', async () => {
     const runId = await stoppedAtDeploy();
 
-    const resumedAgain = await call(client, 'codecall.resume', { runId, arguments: CORRECTION });
+    const resumed = await call(client, 'codecall.resume', { runId });
 
-    expect(resumedAgain.error?.code).toBe('RUN_NOT_PAUSED');
-    expect(resumedAgain.error?.message).toMatch(/needed the client \(credentials or input\)/);
-    expect(resumedAgain.error?.message).toMatch(/run the script again with codecall.execute/);
-    expect(calls).toEqual(['orders.get', 'orders.refund']);
+    expect(resumed).toMatchObject({
+      status: 'ok',
+      runId,
+      result: { refund: { refunded: 5 }, deploy: { deployed: 'prod' } },
+    });
+    expect(calls).toEqual(['orders.get', 'orders.refund', 'github.deploy:prod']);
+    expect(await call(client, 'codecall.resume', { runId })).toMatchObject({ error: { code: 'RUN_NOT_PAUSED' } });
   });
 });

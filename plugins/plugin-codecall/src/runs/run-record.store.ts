@@ -2,8 +2,14 @@ import { resultOwnerOf, type ResultHandleStore, type ResultOwner } from '@frontm
 import type { OnShutdown } from '@frontmcp/sdk';
 import { canonicalJson, randomUUID, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
+import { continuationOf } from './run-continuation';
 import { jsonBytes } from './run-journal';
-import type { CodeCallJournalEntry, CodeCallRunPause, CodeCallRunRecord } from './run-record.types';
+import type {
+  CodeCallJournalEntry,
+  CodeCallRunContinuation,
+  CodeCallRunPause,
+  CodeCallRunRecord,
+} from './run-record.types';
 import { countForOwner, hasRoomFor, sealedHandleOf, storeKeyOf } from './stored-keys';
 
 /** The tool context a run ran in, which names its owner. */
@@ -18,6 +24,8 @@ export interface CodeCallRunStoreOptions {
   resume: boolean;
   /** Where resumes claim a paused run, on the records' storage: a claim is set only where none is. */
   claims?: NamespacedStorage;
+  /** Where a request is linked to the run its client stop paused, so the same request from its owner continues it. */
+  links?: NamespacedStorage;
   /** The server secret records are stored under; by default from the environment (see `storeSecretFromEnv`). */
   secret?: string;
   /** The most new runs one owner keeps within `windowSeconds` (`runs.maxRecordsPerOwner`), counted in `counters`. */
@@ -128,6 +136,37 @@ export class CodeCallRunStore implements OnShutdown {
       await claims.deleteIfEquals(key, token).catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * Links `request` (a tool and its arguments, as {@link requestKeyOf} names them) of the caller to the pause its run
+   * stopped at for the client, for `ttlSeconds`: the same request from the same owner then continues that run.
+   */
+  async link(
+    caller: CodeCallRunCaller,
+    request: string,
+    continuation: Required<CodeCallRunContinuation>,
+    ttlSeconds: number,
+  ): Promise<void> {
+    await this.options.links?.set(this.linkKeyOf(caller, request), canonicalJson(continuation), { ttlSeconds });
+  }
+
+  /** The pause `request` of the caller is linked to, or undefined. */
+  async linked(caller: CodeCallRunCaller, request: string): Promise<Required<CodeCallRunContinuation> | undefined> {
+    const links = this.options.links;
+    const continuation = links && continuationOf((await links.get(this.linkKeyOf(caller, request))) ?? undefined);
+    return continuation?.pauseId ? (continuation as Required<CodeCallRunContinuation>) : undefined;
+  }
+
+  /** Removes the link of `request` to `continuation`'s pause; a link to another pause stays. */
+  async unlink(caller: CodeCallRunCaller, request: string, continuation: CodeCallRunContinuation): Promise<void> {
+    await this.options.links?.deleteIfEquals(this.linkKeyOf(caller, request), canonicalJson(continuation));
+  }
+
+  /** The storage key of a request's link: sealed with the server's key, so it names neither the request nor its owner. */
+  private linkKeyOf(caller: CodeCallRunCaller, request: string): string {
+    const owner = resultOwnerOf(caller);
+    return sealedHandleOf(this.key, 'link', canonicalJson([request, owner.session ?? null, owner.caller ?? null]));
   }
 
   /** Releases the claim `token` holds, before its resumed run started; a claim another resume holds stays. */

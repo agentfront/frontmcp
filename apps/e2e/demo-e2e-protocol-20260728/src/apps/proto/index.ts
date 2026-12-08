@@ -4,6 +4,7 @@ import { ListingAuthorizationPlugin } from './plugins/listing-authorization.plug
 import GreetingPrompt from './prompts/greeting.prompt';
 import ConfigResource from './resources/config.resource';
 import ChattyTool from './tools/chatty.tool';
+import ConfirmBothTool from './tools/confirm-both.tool';
 import ConfirmTool from './tools/confirm.tool';
 import EchoTool from './tools/echo.tool';
 import ListWorkspacesTool from './tools/list-workspaces.tool';
@@ -22,7 +23,16 @@ import SummarizeTool from './tools/summarize.tool';
 @App({
   name: 'proto',
   description: 'Protocol 2026-07-28 conformance fixture',
-  tools: [EchoTool, RegionQueryTool, ConfirmTool, SummarizeTool, ListWorkspacesTool, ChattyTool, RelayCallTool],
+  tools: [
+    EchoTool,
+    RegionQueryTool,
+    ConfirmTool,
+    ConfirmBothTool,
+    SummarizeTool,
+    ListWorkspacesTool,
+    ChattyTool,
+    RelayCallTool,
+  ],
   resources: [ConfigResource],
   prompts: [GreetingPrompt],
   plugins: [ListingAuthorizationPlugin],

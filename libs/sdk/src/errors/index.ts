@@ -82,6 +82,8 @@ export {
   type UrlInputExchange,
 } from './mcp-answer';
 export type { InputRequiredLike } from './mcp-answer';
+// Whether an error is a request for client input (protocol 2026-07-28), from this copy of the SDK or another
+export { isInputRequired } from './mcp-answer';
 // The _meta of an isError result, for a tool that answers an error with a result it builds itself
 export { answerDataOf } from './mcp.error';
 
@@ -417,5 +419,7 @@ export {
   MissingPackageError,
 } from './sdk.errors';
 export * from './job.errors';
+export * from './idempotency.errors';
+export * from './discovery.errors';
 export * from './plugin.errors';
 export * from './tool-ui.errors';

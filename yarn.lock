@@ -2781,6 +2781,10 @@ __metadata:
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.2
     "@frontmcp/sdk": 1.15.2
+    vectoriadb: ^2.3.4
+  peerDependenciesMeta:
+    vectoriadb:
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -13691,6 +13695,11 @@ __metadata:
     vectoriadb: "npm:^2.3.4"
     yauzl: "npm:^3.2.0"
     yazl: "npm:^3.3.1"
+  peerDependencies:
+    "@ngrok/ngrok": ^1.4.0
+  peerDependenciesMeta:
+    "@ngrok/ngrok":
+      optional: true
   bin:
     frontmcp: ./dist/src/core/cli.js
   languageName: unknown

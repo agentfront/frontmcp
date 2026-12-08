@@ -92,6 +92,21 @@ export interface CodeCallRunPause {
   arguments?: Record<string, unknown>;
   /** Its replay needs an Enclave that judges replayed calls by their recorded times (2.21.1 and later). */
   needsReplayedCalls?: boolean;
+  /**
+   * Set when a client signal stopped the run at `call` (input, credentials, a capability): the code of the signal that
+   * went out. The call ran and is run again, live, by the retry or `codecall.resume`.
+   */
+  client?: { code: string };
+}
+
+/**
+ * What links a client's retry to the run its signal stopped: the run, and the pause the retry continues. Without
+ * `pauseId` the run could not pause, and the retry runs the script again under the same run id, so its calls' input
+ * and idempotency keys stay the same.
+ */
+export interface CodeCallRunContinuation {
+  runId: string;
+  pauseId?: string;
 }
 
 /** What one `codecall.execute` did, kept for its owner until `runs.ttlSeconds` runs out. */
@@ -121,7 +136,10 @@ export interface CodeCallRunRecord {
   outputs?: number;
   /** Set while the run is `paused`: the journal holds the calls before `pause.call`. */
   pause?: CodeCallRunPause;
-  /** Set when a client signal (credentials, client input) a call failed with stopped the run: it is not resumed. */
+  /**
+   * Set when a client signal (credentials, client input) a call failed with stopped a run that could not pause: no call
+   * with effects ran before it, and the retry runs the script again.
+   */
   stoppedForClient?: true;
 }
 

@@ -1,0 +1,94 @@
+import { issuerTenantSubjectKey } from '@frontmcp/sdk';
+import { escapeGlob } from '@frontmcp/utils';
+
+import type { RememberOwner, RememberPluginOptions, RememberScope } from '../remember.types';
+import {
+  encodeKeyPart,
+  ownerIndex,
+  ownerIndexKey,
+  STORAGE_LAYOUT_VERSION,
+  type RememberIndexEntry,
+} from './remember-owner-index';
+import type { RememberStoreInterface } from './remember-store.interface';
+
+/** Whose values to erase: the owner key values are indexed under, and the identities that name its storage. */
+export interface RememberErasure {
+  owner: string;
+  userIdentity?: string;
+  sessionIdentities: string[];
+  scope?: Exclude<RememberScope, 'global'>;
+}
+
+/** The erasure of a server-side owner: a user (by issuer, tenant and subject) or a session. */
+export function erasureOf(owner: RememberOwner): RememberErasure {
+  if ('sessionId' in owner) return { owner: `session:${owner.sessionId}`, sessionIdentities: [owner.sessionId] };
+  const identity = issuerTenantSubjectKey(owner.issuer ?? '', owner.tenant, owner.userId);
+  return { owner: `user:${identity}`, userIdentity: identity, sessionIdentities: [`stateless-user:${identity}`] };
+}
+
+/**
+ * Erases what one owner stored, in every scope but `global`: the values its index lists (session values a signed-in
+ * user stored under a session id included), and the values its user and session identities name. For account
+ * deletion and privacy requests: `this.get(RememberEraserToken).eraseOwner({ userId })`.
+ */
+export class RememberEraser {
+  private readonly keyPrefix: string;
+
+  constructor(
+    private readonly store: RememberStoreInterface,
+    config: Pick<RememberPluginOptions, 'keyPrefix'>,
+  ) {
+    this.keyPrefix = config.keyPrefix ?? 'remember:';
+  }
+
+  /** Erase every value `owner` stored; resolves to how many values were deleted. */
+  eraseOwner(owner: RememberOwner): Promise<number> {
+    return this.erase(erasureOf(owner));
+  }
+
+  /** Erase the values an erasure names; resolves to how many values were deleted. */
+  async erase(erasure: RememberErasure): Promise<number> {
+    const index = await ownerIndex(this.store, this.keyPrefix, erasure.owner);
+    const indexed = [...index].filter(([, entry]) => matchesScope(entry, erasure.scope));
+    const valueKeys = new Set([...indexed.map(([, entry]) => entry.key), ...(await this.namedKeys(erasure))]);
+    const indexKeys = new Set([
+      ...indexed.map(([indexKey]) => indexKey),
+      ...[...valueKeys].map((key) => ownerIndexKey(this.keyPrefix, erasure.owner, key)),
+    ]);
+
+    const existing = await Promise.all([...valueKeys].map((key) => this.store.exists(key)));
+    await Promise.all([...valueKeys, ...indexKeys].map((key) => this.store.delete(key)));
+    return existing.filter(Boolean).length;
+  }
+
+  /** The value keys the erasure's identities name, found by prefix. */
+  private async namedKeys({ userIdentity, sessionIdentities, scope }: RememberErasure): Promise<string[]> {
+    const base = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:`;
+    const prefixes: string[] = [];
+    if (userIdentity && (!scope || scope === 'user')) prefixes.push(`${base}user:${encodeKeyPart(userIdentity)}:`);
+    if (!scope || scope === 'session') {
+      prefixes.push(...sessionIdentities.map((identity) => `${base}session:${encodeKeyPart(identity)}:`));
+    }
+    const found = await Promise.all(prefixes.map((prefix) => this.keysUnder(prefix)));
+    const toolKeys = !scope || scope === 'tool' ? await this.toolKeys(sessionIdentities) : [];
+    return [...found.flat(), ...toolKeys];
+  }
+
+  private async keysUnder(prefix: string): Promise<string[]> {
+    return (await this.store.keys(`${escapeGlob(prefix)}*`)).filter((key) => key.startsWith(prefix));
+  }
+
+  /** Tool-scoped keys (`<prefix>v2:tool:<tool>:<identity>:<key>`) whose identity is one of `identities`. */
+  private async toolKeys(identities: string[]): Promise<string[]> {
+    const toolBase = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:tool:`;
+    const encoded = new Set(identities.map(encodeKeyPart));
+    return (await this.keysUnder(toolBase)).filter((key) => {
+      const [, identity] = key.slice(toolBase.length).split(':');
+      return identity !== undefined && encoded.has(identity);
+    });
+  }
+}
+
+function matchesScope(entry: RememberIndexEntry, scope: RememberErasure['scope']): boolean {
+  return !scope || entry.scope === scope;
+}

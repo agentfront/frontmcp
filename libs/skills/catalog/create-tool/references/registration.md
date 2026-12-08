@@ -1,6 +1,6 @@
 ---
 name: registration
-description: '@App({ tools }) vs @FrontMcp({ tools }), multi-app composition.'
+description: '@App({ tools }) vs @FrontMcp({ tools }), file-based registration with @App({ discover }), multi-app composition.'
 ---
 
 # Registering tools
@@ -39,6 +39,40 @@ Apps provide:
 - **Per-app auth** — different apps can use different `auth: { mode: 'public' | 'transparent' | 'local' | 'remote' }`.
 - **Per-app providers** — DI tokens registered in `@App({ providers })` are visible only to tools in that app.
 - **Per-app lifecycle hooks** — `onAppStart`, `onAppStop`, etc.
+
+## File-based registration — `@App({ discover })`
+
+Adding a tool can mean adding a file, with no list to edit. Turn it on in `frontmcp.config.ts`:
+
+```typescript
+export default defineConfig({
+  name: 'demo',
+  deployments: [{ target: 'node' }],
+  discover: true, // or { tools: 'src/tools', resources: 'src/resources', prompts: 'src/prompts', out: 'src/discovered.generated.ts' }
+});
+```
+
+`frontmcp discover` (also run by `frontmcp dev`, `build` and `test`, and on every file added or removed while
+`dev` runs) writes `src/discovered.generated.ts`: one static import per file, in path order. Pass it to the app:
+
+```typescript
+import { App } from '@frontmcp/sdk';
+
+import { discovered } from './discovered.generated';
+
+@App({ name: 'main', discover: discovered })
+export class MainApp {}
+```
+
+- Each file's **default export** is the entry: a `@Tool` class or a `tool()` function under `tools`, a `@Resource` /
+  `@ResourceTemplate` under `resources`, a `@Prompt` under `prompts`. Files ending `.spec.*`, `.test.*`, `.d.ts`, named
+  `index.*` or starting with `_`, and `__tests__` folders are skipped.
+- An entry listed in `tools`, `resources` or `prompts` wins over a discovered one with the same name.
+- Two discovered files with one name stop the server with `DISCOVERED_ENTRY_CONFLICT`, naming both files. A file whose
+  default export is not of its folder stops it with `INVALID_DISCOVERED_ENTRY`.
+- The generated file is plain imports, so every build target bundles it. Commit it, and run `frontmcp discover --check`
+  in CI to fail when it is out of date.
+- `frontmcp create my-app --discover` scaffolds this layout.
 
 ## Escape hatch — top-level `@FrontMcp({ tools })`
 

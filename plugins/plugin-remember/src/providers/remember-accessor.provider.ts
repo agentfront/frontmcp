@@ -13,38 +13,46 @@ import {
 import { escapeGlob, NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
-import { RememberIdentityError } from '../remember.errors';
+import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
 import { scheduleLegacyRememberPurge } from '../remember.legacy-purge';
 import type {
+  RememberEmbedder,
   RememberEntry,
+  RememberForgetAllOptions,
   RememberForgetOptions,
   RememberGetOptions,
   RememberKnowsOptions,
   RememberListOptions,
   RememberPluginOptions,
   RememberScope,
+  RememberSearchOptions,
+  RememberSearchResult,
   RememberSetOptions,
 } from '../remember.types';
+import { RememberEraser } from './remember-eraser.provider';
+import {
+  encodeKeyPart,
+  ownerIndex,
+  ownerIndexKey,
+  STORAGE_LAYOUT_VERSION,
+  type RememberIndexEntry,
+} from './remember-owner-index';
+import { compactVector, cosineSimilarity, DEFAULT_MIN_SCORE, embeddingText } from './remember-semantic';
 import type { RememberStoreInterface } from './remember-store.interface';
 
-/**
- * Layout version for the scopes whose storage location changed in the GHSA-h6f4-jg8x-38gj and
- * GHSA-225p-f8jh-f3rh fixes.
- *
- * Without it, a pre-fix `remember:session:<id>:<key>` and a post-fix key share a namespace, so
- * the one-time purge of unreadable entries could not tell them apart and would delete live
- * data. `global` is not versioned: neither its keys nor its key derivation changed.
- */
-const STORAGE_LAYOUT_VERSION = 'v2';
+/** An entry as stored: with the value's embedding when semantic recall is on. */
+type StoredEntry<T> = RememberEntry<T> & { embedding?: number[] };
 
-/**
- * Make a namespace component unambiguous before it is joined with `:`.
- *
- * `encodeURIComponent` escapes the separator, so no combination of identity and key can
- * produce another pair's storage key.
- */
-function encodeKeyPart(value: string): string {
-  return encodeURIComponent(value);
+/** The entry without what only the store keeps (its embedding). */
+function publicEntry<T>({ embedding: _embedding, ...entry }: StoredEntry<T>): RememberEntry<T> {
+  return entry;
+}
+
+/** The owner the retention sweep finds `global` values under: they belong to no caller. */
+const GLOBAL_OWNER = 'global';
+
+function byteLength(text: string): number {
+  return new TextEncoder().encode(text).byteLength;
 }
 
 /**
@@ -114,6 +122,7 @@ export class RememberAccessor {
     ctx: FrontMcpContext,
     config: RememberPluginOptions,
     logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+    private readonly embedder?: RememberEmbedder,
   ) {
     this.store = store;
     this.ctx = ctx;
@@ -151,7 +160,7 @@ export class RememberAccessor {
     const scope = options.scope ?? 'session';
     const storageKey = this.buildStorageKey(key, scope);
     const now = Date.now();
-    const ttlSeconds = options.ttl ?? this.config.defaultTTL;
+    const ttlSeconds = this.withinRetention(scope, options.ttl ?? this.config.defaultTTL);
 
     const entry: RememberEntry<T> = {
       value,
@@ -162,12 +171,16 @@ export class RememberAccessor {
       metadata: options.metadata,
     };
 
+    const stored = await this.withEmbedding(entry);
     const serialized = this.encryptionEnabled
-      ? await encryptAndSerialize(entry, this.getKeySource(scope))
-      : JSON.stringify(entry);
+      ? await encryptAndSerialize(stored, this.getKeySource(scope))
+      : JSON.stringify(stored);
 
+    const indexEntry: RememberIndexEntry = { key: storageKey, bytes: byteLength(serialized), createdAt: now, scope };
+    await this.assertWithinQuota(scope, indexEntry);
     await this.store.setValue(storageKey, serialized, ttlSeconds);
     await this.forgetLegacyToolEntry(key, scope);
+    await this.writeIndexEntry(indexEntry, ttlSeconds);
     return entry;
   }
 
@@ -193,7 +206,8 @@ export class RememberAccessor {
    */
   async getEntry<T>(key: string, options: { scope?: RememberScope } = {}): Promise<RememberEntry<T> | undefined> {
     const scope = options.scope ?? 'session';
-    return this.readScopedEntry<T>(key, scope);
+    const entry = await this.readScopedEntry<T>(key, scope);
+    return entry && publicEntry(entry);
   }
 
   /**
@@ -207,6 +221,28 @@ export class RememberAccessor {
     const storageKey = this.buildStorageKey(key, scope);
     await this.store.delete(storageKey);
     await this.forgetLegacyToolEntry(key, scope);
+    await this.deleteIndexEntry(scope, storageKey);
+  }
+
+  /**
+   * Forget everything this caller stored: in one scope, or in the session, user and tool scopes when `scope` is
+   * omitted. The caller is the signed-in user, else the verified session; `global` values belong to no caller.
+   *
+   * @returns How many values were deleted
+   */
+  async forgetAll(options: RememberForgetAllOptions = {}): Promise<number> {
+    const owner = this.owner;
+    if (!owner) throw this.identityRequired();
+    const userIdentity = this.signedInIdentity;
+    const sessionIdentities = [this.verifiedSessionId, userIdentity && `stateless-user:${userIdentity}`].filter(
+      (identity): identity is string => typeof identity === 'string',
+    );
+    return new RememberEraser(this.store, this.config).erase({
+      owner,
+      userIdentity,
+      sessionIdentities,
+      scope: options.scope,
+    });
   }
 
   /**
@@ -229,27 +265,65 @@ export class RememberAccessor {
    */
   async list(options: RememberListOptions = {}): Promise<string[]> {
     const scope = options.scope ?? 'session';
-    const keys = await this.listReadableKeys(scope, options.pattern);
+    const keys = (await this.scopeEntries(scope, options.pattern)).map(([key]) => key);
     // TODO(3.0): remove the 1.x tool-name fallback.
     const legacyToolName = scope === 'tool' ? legacyToolNameOf(this.toolName) : undefined;
     if (!legacyToolName) return keys;
-    const legacyKeys = await this.listReadableKeys(scope, options.pattern, legacyToolName);
+    const legacyKeys = (await this.scopeEntries(scope, options.pattern, legacyToolName)).map(([key]) => key);
     return [...new Set([...keys, ...legacyKeys])];
   }
 
-  /** The keys of `scope` (of `toolName`'s tool memory, for the tool scope) that `get()` would return a value for. */
-  private async listReadableKeys(scope: RememberScope, pattern = '*', toolName = this.toolName): Promise<string[]> {
+  /**
+   * The caller's values in a scope closest in meaning to `query`, best first: cosine similarity of their embeddings,
+   * at least `minScore`. Needs the plugin's `semantic` option; only values stored while it was on have an embedding.
+   */
+  async search<T = unknown>(query: string, options: RememberSearchOptions = {}): Promise<RememberSearchResult<T>[]> {
+    const semantic = this.config.semantic;
+    if (!semantic || !this.embedder) {
+      throw new RememberConfigurationError(
+        'RememberPlugin search() needs the semantic option: RememberPlugin.init({ semantic: {} })',
+      );
+    }
+    const scope = options.scope ?? 'session';
+    const minScore = options.minScore ?? semantic.minScore ?? DEFAULT_MIN_SCORE;
+    const entries = await this.scopeEntries<T>(scope);
+    const [queryVector] = await this.embedder.embed([query]);
+    return entries
+      .flatMap(([key, entry]) => {
+        const score = entry.embedding ? cosineSimilarity(queryVector, entry.embedding) : -Infinity;
+        return score >= minScore ? [{ key, value: entry.value, score, scope }] : [];
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, options.limit ?? 5);
+  }
+
+  /** The readable, unexpired entries of a scope (of `toolName`'s tool memory, for the tool scope), by key. */
+  private async scopeEntries<T>(
+    scope: RememberScope,
+    pattern = '*',
+    toolName = this.toolName,
+  ): Promise<Array<[string, StoredEntry<T>]>> {
     const scopePrefix = this.buildScopePrefix(scope, toolName);
     // An id may hold `*`, which encoding keeps: the ids are matched literally, and the prefix checked again.
     const literalPrefix = this.keyPrefix + escapeGlob(scopePrefix.slice(this.keyPrefix.length));
     const storageKeys = (await this.store.keys(literalPrefix + pattern)).filter((storageKey) =>
       storageKey.startsWith(scopePrefix),
     );
-    const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry(storageKey, scope, toolName)));
+    const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry<T>(storageKey, scope, toolName)));
+    return storageKeys.flatMap((storageKey, index) => {
+      const entry = entries[index];
+      return entry ? [[storageKey.slice(scopePrefix.length), entry] as [string, StoredEntry<T>]] : [];
+    });
+  }
 
-    return storageKeys
-      .filter((_storageKey, index) => entries[index] !== undefined)
-      .map((storageKey) => storageKey.slice(scopePrefix.length));
+  /** The entry with its value's embedding, when semantic recall is on and the value has text to embed. */
+  private async withEmbedding<T>(entry: RememberEntry<T>): Promise<StoredEntry<T>> {
+    const semantic = this.config.semantic;
+    if (!semantic || !this.embedder) return entry;
+    const text = embeddingText(entry.value, semantic.field);
+    if (text === undefined) return entry;
+    const [vector] = await this.embedder.embed([text]);
+    return { ...entry, embedding: compactVector(vector) };
   }
 
   /**
@@ -270,7 +344,8 @@ export class RememberAccessor {
     if (!existing) return false;
 
     const now = Date.now();
-    const expiresAt = expiryAfter(options.ttl, now) ?? existing.expiresAt ?? expiryAfter(this.config.defaultTTL, now);
+    const requested = expiryAfter(options.ttl, now) ?? existing.expiresAt ?? expiryAfter(this.config.defaultTTL, now);
+    const expiresAt = this.expiryWithinRetention(scope, existing.createdAt, requested);
     const entry: RememberEntry<T> = {
       ...existing,
       value,
@@ -279,17 +354,26 @@ export class RememberAccessor {
     };
 
     const storageKey = this.buildStorageKey(key, scope);
+    const stored = await this.withEmbedding(entry);
     const serialized = this.encryptionEnabled
-      ? await encryptAndSerialize(entry, this.getKeySource(scope))
-      : JSON.stringify(entry);
+      ? await encryptAndSerialize(stored, this.getKeySource(scope))
+      : JSON.stringify(stored);
 
     const writtenAt = Date.now();
     // Deleting here could remove a concurrent set(); reads already treat the passed deadline as missing.
     if (expiresAt !== undefined && expiresAt <= writtenAt) return false;
 
     const storageTtl = expiresAt !== undefined ? remainingSeconds(expiresAt, writtenAt) : undefined;
+    const indexEntry: RememberIndexEntry = {
+      key: storageKey,
+      bytes: byteLength(serialized),
+      createdAt: existing.createdAt,
+      scope,
+    };
+    await this.assertWithinQuota(scope, indexEntry);
     await this.store.setValue(storageKey, serialized, storageTtl);
     await this.forgetLegacyToolEntry(key, scope);
+    await this.writeIndexEntry(indexEntry, storageTtl);
     return true;
   }
 
@@ -337,6 +421,86 @@ export class RememberAccessor {
     return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(this.ctx.authInfo), userId);
   }
 
+  /** The signed-in user's identity, or undefined for an anonymous caller. */
+  private get signedInIdentity(): string | undefined {
+    const userId = this.userId;
+    return userId && !isAnonymousSubject(userId) ? this.userIdentity : undefined;
+  }
+
+  /**
+   * Who this caller's values are indexed, counted and erased under: the signed-in user, else the verified session.
+   * Undefined for an anonymous caller without a session, who can store nothing outside `global`.
+   */
+  private get owner(): string | undefined {
+    const user = this.signedInIdentity;
+    if (user) return `user:${user}`;
+    const session = this.verifiedSessionId;
+    return session ? `session:${session}` : undefined;
+  }
+
+  /**
+   * The owner a value of `scope` is indexed under, when something needs the index: `quota` counts it, the retention
+   * sweep reads its age, and erasure finds a signed-in user's session and tool values by it (they live under the
+   * session id). `global` values are indexed only for the sweep.
+   */
+  private indexOwnerFor(scope: RememberScope): string | undefined {
+    if (scope === 'global') return this.config.retention?.global ? GLOBAL_OWNER : undefined;
+    const owner = this.owner;
+    if (!owner) return undefined;
+    if (this.config.quota || this.config.retention?.[scope]) return owner;
+    return scope !== 'user' && this.signedInIdentity && this.verifiedSessionId ? owner : undefined;
+  }
+
+  /** A TTL no longer than the scope's `retention`. */
+  private withinRetention(scope: RememberScope, ttlSeconds: number | undefined): number | undefined {
+    const retention = this.config.retention?.[scope];
+    if (!retention) return ttlSeconds;
+    return ttlSeconds ? Math.min(ttlSeconds, retention) : retention;
+  }
+
+  /** A deadline no later than `createdAt` plus the scope's `retention`. */
+  private expiryWithinRetention(scope: RememberScope, createdAt: number, expiresAt: number | undefined) {
+    const retention = this.config.retention?.[scope];
+    if (!retention) return expiresAt;
+    const limit = createdAt + retention * 1000;
+    return expiresAt === undefined ? limit : Math.min(expiresAt, limit);
+  }
+
+  /** Refuse a write that would take the caller past `quota`, counting the value it replaces once. */
+  private async assertWithinQuota(scope: RememberScope, entry: RememberIndexEntry): Promise<void> {
+    const quota = this.config.quota;
+    const owner = scope === 'global' ? undefined : this.owner;
+    if (!quota || !owner) return;
+    const index = await ownerIndex(this.store, this.keyPrefix, owner);
+    const replaced = index.get(ownerIndexKey(this.keyPrefix, owner, entry.key));
+    const entries = index.size + (replaced ? 0 : 1);
+    if (quota.maxEntries !== undefined && entries > quota.maxEntries) {
+      throw new RememberQuotaExceededError('maxEntries', quota.maxEntries);
+    }
+    const bytes = [...index.values()].reduce((sum, indexed) => sum + indexed.bytes, 0) - (replaced?.bytes ?? 0);
+    if (quota.maxBytes !== undefined && bytes + entry.bytes > quota.maxBytes) {
+      throw new RememberQuotaExceededError('maxBytes', quota.maxBytes);
+    }
+  }
+
+  private async writeIndexEntry(entry: RememberIndexEntry, ttlSeconds: number | undefined): Promise<void> {
+    const owner = this.indexOwnerFor(entry.scope);
+    if (!owner) return;
+    await this.store.setValue(ownerIndexKey(this.keyPrefix, owner, entry.key), JSON.stringify(entry), ttlSeconds);
+  }
+
+  private async deleteIndexEntry(scope: RememberScope, storageKey: string): Promise<void> {
+    const owner = this.indexOwnerFor(scope);
+    if (owner) await this.store.delete(ownerIndexKey(this.keyPrefix, owner, storageKey));
+  }
+
+  private identityRequired(): RememberIdentityError {
+    return new RememberIdentityError(
+      'Remember cannot forget everything for an unauthenticated request without a verified session: there is no ' +
+        'caller to erase for. Authenticate the request or use a stateful transport.',
+    );
+  }
+
   /**
    * Build the full storage key including scope prefix.
    */
@@ -348,7 +512,7 @@ export class RememberAccessor {
    * The entry of `key` in `scope`. Tool-scoped memory stored by 1.x, under the tool's `owner:name` name (and
    * encrypted for it), is read when the 2.0 name has no entry.
    */
-  private async readScopedEntry<T>(key: string, scope: RememberScope): Promise<RememberEntry<T> | undefined> {
+  private async readScopedEntry<T>(key: string, scope: RememberScope): Promise<StoredEntry<T> | undefined> {
     const entry = await this.readEntry<T>(this.buildStorageKey(key, scope), scope);
     if (entry || scope !== 'tool') return entry;
     // TODO(3.0): remove the 1.x tool-name fallback.
@@ -489,7 +653,7 @@ export class RememberAccessor {
     storageKey: string,
     scope: RememberScope,
     toolName = this.toolName,
-  ): Promise<RememberEntry<T> | undefined> {
+  ): Promise<StoredEntry<T> | undefined> {
     const stored = await this.store.getValue<unknown>(storageKey);
     if (!stored) return undefined;
     // Entries a Redis or Upstash store wrote before it JSON-encoded strings come back already parsed.
@@ -500,8 +664,10 @@ export class RememberAccessor {
       : this.parseEntry<T>(raw);
     if (!entry) return undefined;
 
-    if (entry.expiresAt && Date.now() > entry.expiresAt) {
+    const expiresAt = this.expiryWithinRetention(scope, entry.createdAt, entry.expiresAt);
+    if (expiresAt && Date.now() > expiresAt) {
       await this.store.delete(storageKey);
+      await this.deleteIndexEntry(scope, storageKey);
       return undefined;
     }
     return entry;
@@ -528,6 +694,7 @@ export function createRememberAccessor(
   ctx: FrontMcpContext,
   config: RememberPluginOptions,
   logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+  embedder?: RememberEmbedder,
 ): RememberAccessor {
-  return new RememberAccessor(store, ctx, config, logger);
+  return new RememberAccessor(store, ctx, config, logger, embedder);
 }

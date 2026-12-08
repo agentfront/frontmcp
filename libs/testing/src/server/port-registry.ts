@@ -104,6 +104,20 @@ export const E2E_PORT_RANGES = {
   'demo-e2e-secure-defaults': { start: 50700, size: 20 },
   // Agent auth E2E tests: ID-JAG and DPoP (50720-50729)
   'demo-e2e-agent-auth': { start: 50720, size: 10 },
+  // Idempotency E2E tests (50800-50809)
+  'demo-e2e-idempotency': { start: 50800, size: 10 },
+
+  // File-based registration E2E tests (50810-50819)
+  'demo-e2e-discovery': { start: 50810, size: 10 },
+
+  // Generated security suite E2E tests (50820-50829)
+  'demo-e2e-security-suite': { start: 50820, size: 10 },
+
+  // Dev tunnel E2E tests (50830-50839)
+  'demo-e2e-dev-tunnel': { start: 50830, size: 10 },
+
+  // Connected-service recipes E2E tests (50840-50849)
+  'demo-e2e-recipes': { start: 50840, size: 10 },
 
   // Mock servers and utilities (50900-50999)
   'mock-oauth': { start: 50900, size: 10 },

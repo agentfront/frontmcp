@@ -15,6 +15,7 @@ export const FrontMcpLocalAppTokens: RawMetadataShape<LocalAppMetadata> = {
   tools: tokenFactory.meta('tools'),
   resources: tokenFactory.meta('resources'),
   prompts: tokenFactory.meta('prompts'),
+  discover: tokenFactory.meta('discover'),
   agents: tokenFactory.meta('agents'),
   skills: tokenFactory.meta('skills'),
   jobs: tokenFactory.meta('jobs'),

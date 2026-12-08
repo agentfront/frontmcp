@@ -18,12 +18,20 @@ import {
 import { vercelKvRemovedMessage, type RedisClientInput } from '@frontmcp/utils';
 
 import { createRememberAccessor } from './providers/remember-accessor.provider';
+import { RememberEraser } from './providers/remember-eraser.provider';
 import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
+import { retentionSweepDuty } from './providers/remember-retention.duty';
+import { embedderOf } from './providers/remember-semantic';
 import { RememberStorageProvider } from './providers/remember-storage.provider';
 import RememberUpstashProvider from './providers/remember-upstash.provider';
 import { RememberConfigurationError } from './remember.errors';
-import { RememberAccessorToken, RememberConfigToken, RememberStoreToken } from './remember.symbols';
+import {
+  RememberAccessorToken,
+  RememberConfigToken,
+  RememberEraserToken,
+  RememberStoreToken,
+} from './remember.symbols';
 import type { RememberPluginOptions, RememberPluginOptionsInput } from './remember.types';
 import { createRememberTools } from './tools/remember-tools.factory';
 
@@ -47,6 +55,9 @@ function withCheckedOptions(options: RememberPluginOptionsInput): RememberPlugin
       'RememberPlugin encryption.customKey must not be empty; omit it to derive keys from the server secret',
     );
   }
+  assertPositiveIntegers('quota', { ...options.quota });
+  const { sweepEvery: _sweepEvery, ...retention } = options.retention ?? {};
+  assertPositiveIntegers('retention', retention);
   const { defaultTTL } = options;
   if (defaultTTL === undefined) return options;
   if (defaultTTL === 0) return { ...options, defaultTTL: undefined };
@@ -56,6 +67,16 @@ function withCheckedOptions(options: RememberPluginOptionsInput): RememberPlugin
     );
   }
   return options;
+}
+
+/** Refuse a `quota` or `retention` value that is not a whole number above zero. */
+function assertPositiveIntegers(option: string, values: Record<string, unknown>): void {
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined || (Number.isInteger(value) && (value as number) > 0)) continue;
+    throw new RememberConfigurationError(
+      `RememberPlugin ${option}.${name} must be a whole number above zero, got ${String(value)}`,
+    );
+  }
 }
 
 /**
@@ -132,7 +153,7 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
    * `list_memories`, under `tools.prefix`.
    */
   static override dynamicTools = (options: RememberPluginOptionsInput): readonly ToolType[] =>
-    options.tools?.enabled ? createRememberTools(options.tools.prefix) : [];
+    options.tools?.enabled ? createRememberTools(options.tools.prefix, options.semantic !== undefined) : [];
 
   /** A store on Redis, which a browser refuses at startup (#1033): Upstash, over HTTPS, is not one. */
   static override browserStores = (
@@ -322,11 +343,29 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
     // ─────────────────────────────────────────────────────────────────────────
 
     providers.push({
+      name: 'remember:eraser',
+      provide: RememberEraserToken,
+      inject: () => [RememberStoreToken, RememberConfigToken] as const,
+      useFactory: (store, cfg) => new RememberEraser(store, cfg),
+    });
+
+    if (config.retention) {
+      const RetentionDuty = retentionSweepDuty(config.retention.sweepEvery);
+      providers.push({
+        name: 'remember:retention',
+        provide: RetentionDuty,
+        inject: () => [RememberStoreToken, RememberConfigToken, FrontMcpLogger] as const,
+        useFactory: (store, cfg, logger) => new RetentionDuty(store, cfg, logger),
+      });
+    }
+
+    const embedder = config.semantic ? embedderOf(config.semantic) : undefined;
+    providers.push({
       name: 'remember:accessor',
       provide: RememberAccessorToken,
       scope: ProviderScope.CONTEXT,
       inject: () => [RememberStoreToken, FRONTMCP_CONTEXT, RememberConfigToken, FrontMcpLogger] as const,
-      useFactory: (store, ctx, cfg, logger) => createRememberAccessor(store, ctx, cfg, logger),
+      useFactory: (store, ctx, cfg, logger) => createRememberAccessor(store, ctx, cfg, logger, embedder),
     });
 
     return providers;

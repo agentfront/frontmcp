@@ -22,6 +22,7 @@ import { packageManagerCommand, runTool, type ToolCommand } from '../../shared/t
 import { CLOUDFLARE_DOCS_URL } from '../build/adapters/cloudflare';
 import { buildVercelJson } from '../build/adapters/vercel-config';
 import { buildSkillsSection } from '../skills/install';
+import { SECURITY_GUIDANCE, securitySuiteFiles } from './security-suite';
 
 // Inline skill manifest types to avoid build dependency on @frontmcp/skills source
 interface SkillCatalogEntry {
@@ -57,6 +58,8 @@ export interface CreateOptions {
   packageManager: PackageManager;
   nxScaffolded?: boolean;
   skillsBundle?: SkillsBundle;
+  /** File-based registration: tools found in `src/tools` by `frontmcp discover`, no list in the app. */
+  discover?: boolean;
 }
 
 export interface CreateFlags {
@@ -67,6 +70,7 @@ export interface CreateFlags {
   pm?: PackageManager;
   nx?: boolean;
   skills?: SkillsBundle;
+  discover?: boolean;
 }
 
 interface PmConfig {
@@ -176,7 +180,11 @@ async function scaffoldFileIfMissing(baseDir: string, p: string, content: string
  * `pm start/socket`, and `skills install/export` — see the matching
  * `deployment/frontmcp-config` docs page for the full surface.
  */
-function renderFrontmcpConfigTemplate(projectName: string, deploymentTarget: DeploymentTarget): string {
+function renderFrontmcpConfigTemplate(
+  projectName: string,
+  deploymentTarget: DeploymentTarget,
+  discover = false,
+): string {
   const safeName = sanitizeForFolder(projectName);
   // Every value of `DeploymentTarget` ('node' | 'vercel' | 'lambda' |
   // 'cloudflare') ships HTTP, so the scaffold only ever emits the HTTP
@@ -216,7 +224,7 @@ ${transportBlock}
     shared: {},
     dev: { NODE_ENV: 'development' },
   },
-${clientBlock}
+${clientBlock}${discover ? '\n  // Tools, resources and prompts in src/tools, src/resources, src/prompts: see src/discovered.generated.ts\n  discover: true,' : ''}
 });
 `;
 }
@@ -242,6 +250,19 @@ import AddTool from './tools/add.tool';
   id: 'calc',
   name: 'Calculator',
   tools: [AddTool],
+})
+export class CalcApp {}
+`;
+
+const TEMPLATE_CALC_APP_DISCOVER_TS = `
+import { App } from '@frontmcp/sdk';
+import { discovered } from './discovered.generated';
+
+// Every file in src/tools is a tool: frontmcp dev, build and test regenerate discovered.generated.ts.
+@App({
+  id: 'calc',
+  name: 'Calculator',
+  discover: discovered,
 })
 export class CalcApp {}
 `;
@@ -417,6 +438,7 @@ Run tests with \`${cfg.run} test\` (which runs \`frontmcp test\` under the hood)
 - Split tests by app/feature: \`e2e/calc.e2e.spec.ts\`, \`e2e/my-feature.e2e.spec.ts\`
 - Do NOT create a standalone \`jest.e2e.config.ts\` — \`frontmcp test\` auto-generates the correct Jest/SWC config
 
+${SECURITY_GUIDANCE}
 ## Docker
 
 Docker Compose config is in \`ci/docker-compose.yml\` (includes Redis); run it with \`--env-file ci/.env.docker\` (the \`docker:*\` scripts do), after setting \`MCP_SESSION_SECRET\` there. \`ci/.env.docker\` is git-ignored; after cloning, copy \`ci/.env.docker.example\` to it. Redis-only: \`docker compose -f ci/docker-compose.yml --env-file ci/.env.docker up redis -d\`.
@@ -480,7 +502,9 @@ Do NOT run \`npx tsx src/main.ts\` directly — always use \`${cfg.run} dev\`.
 - \`src/*.app.ts\` — App definitions with \`@App\` decorator
 - \`src/tools/*.tool.ts\` — Tool implementations extending \`ToolContext\`
 - \`e2e/*.e2e.spec.ts\` — E2E tests using \`@frontmcp/testing\`
-`;
+- \`e2e/security/\` — security regression suite (caller isolation, tokens, hidden tools, secrets in logs)
+
+${SECURITY_GUIDANCE}`;
 }
 
 const TEMPLATE_ENV_EXAMPLE = `
@@ -1223,6 +1247,7 @@ No additional secrets required - uses \`GITHUB_TOKEN\` for GHCR.
   }
 
   readme += `├── e2e/               # E2E tests
+│   └── security/      # Security regression suite (isolation, tokens, hidden tools, logs)
 ├── package.json       # Dependencies and scripts
 ├── src/
 │   ├── main.ts        # Server entry point
@@ -1766,19 +1791,30 @@ async function scaffoldProject(options: CreateOptions): Promise<void> {
 
   // Scaffold base files
   await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'main.ts'), TEMPLATE_MAIN_TS);
-  await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'calc.app.ts'), TEMPLATE_CALC_APP_TS);
+  await scaffoldFileIfMissing(
+    targetDir,
+    path.join(targetDir, 'src', 'calc.app.ts'),
+    options.discover ? TEMPLATE_CALC_APP_DISCOVER_TS : TEMPLATE_CALC_APP_TS,
+  );
   await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'tools', 'add.tool.ts'), TEMPLATE_ADD_TOOL_TS);
+  if (options.discover) {
+    const { syncDiscovered } = await import('../discover/discover.js');
+    await syncDiscovered(targetDir, true);
+  }
 
   // Issue #400 — emit a starter frontmcp.config.ts so subsequent CLI runs
   // pick up entry / port / env / client snippets without re-typing them.
   await scaffoldFileIfMissing(
     targetDir,
     path.join(targetDir, 'frontmcp.config.ts'),
-    renderFrontmcpConfigTemplate(projectName, deploymentTarget),
+    renderFrontmcpConfigTemplate(projectName, deploymentTarget, options.discover),
   );
 
   // E2E scaffolding (jest config auto-generated by `frontmcp test`)
   await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'e2e', 'server.e2e.spec.ts'), TEMPLATE_E2E_TEST_TS);
+  for (const [file, content] of Object.entries(securitySuiteFiles())) {
+    await scaffoldFileIfMissing(targetDir, path.join(targetDir, ...file.split('/')), content);
+  }
 
   // Skills scaffolding
   await scaffoldSkills(targetDir, options);
@@ -1970,6 +2006,8 @@ async function upsertPackageJsonWithTarget(
     devDependencies: {
       ...(deploymentTarget === 'cloudflare' ? { wrangler: WRANGLER_VERSION_RANGE } : {}),
       '@frontmcp/testing': frontmcpLibRange,
+      '@frontmcp/plugin-cache': frontmcpLibRange,
+      '@frontmcp/plugin-remember': frontmcpLibRange,
       '@swc/core': '^1.11.29',
       '@swc/helpers': '^0.5.20',
       '@swc/jest': '^0.2.37',
@@ -2068,6 +2106,7 @@ export async function runCreate(projectArg?: string, flags?: CreateFlags): Promi
     if (flags?.cicd !== undefined) options.enableGitHubActions = flags.cicd;
     if (flags?.pm) options.packageManager = flags.pm;
     if (flags?.skills) options.skillsBundle = flags.skills;
+    if (flags?.discover) options.discover = true;
     if (projectArg) options.projectName = projectArg;
 
     if (!options.projectName) {
@@ -2084,7 +2123,7 @@ export async function runCreate(projectArg?: string, flags?: CreateFlags): Promi
   const p = await clack();
   p.intro('Create a new FrontMCP project');
 
-  const options = await collectOptions(projectArg, flags);
+  const options = { ...(await collectOptions(projectArg, flags)), ...(flags?.discover && { discover: true }) };
   if (!options.nxScaffolded) await scaffoldProject(options);
 
   p.outro('Done!');

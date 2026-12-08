@@ -5,6 +5,7 @@ import * as path from 'path';
 import { fileExists, mkdir, mkdtemp, readFileSync, rm, runCmd, writeFile } from '@frontmcp/utils';
 
 import { runCreate, validateCreateFlags } from '../create';
+import { securitySuiteFiles } from '../security-suite';
 
 // Mock runCmd to prevent actual package manager execution (used only in Nx scaffold path)
 jest.mock('@frontmcp/utils', () => {
@@ -98,6 +99,32 @@ describe('runCreate', () => {
       expect(consoleLogs.some((log) => log.includes('Deployment: node'))).toBe(true);
       expect(consoleLogs.some((log) => log.includes('Redis: docker'))).toBe(true);
       expect(consoleLogs.some((log) => log.includes('GitHub Actions: Yes'))).toBe(true);
+    });
+
+    it('adds the security regression suite and the security rules to the agent instructions (#1640)', async () => {
+      await runCreate('secure-project', { yes: true });
+
+      const root = path.join(tempDir, 'secure-project');
+      for (const file of Object.keys(securitySuiteFiles())) {
+        expect(readFileSync(path.join(root, ...file.split('/')), 'utf8')).toBe(securitySuiteFiles()[file]);
+      }
+      const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+      expect(Object.keys(pkg.devDependencies)).toEqual(
+        expect.arrayContaining(['@frontmcp/plugin-cache', '@frontmcp/plugin-remember']),
+      );
+      expect(readFileSync(path.join(root, 'AGENTS.md'), 'utf8')).toContain('## Security rules');
+    });
+
+    it('scaffolds file-based registration with --discover (#1639)', async () => {
+      await runCreate('discover-project', { yes: true, discover: true });
+
+      const root = path.join(tempDir, 'discover-project');
+      const app = readFileSync(path.join(root, 'src', 'calc.app.ts'), 'utf8');
+      const generated = readFileSync(path.join(root, 'src', 'discovered.generated.ts'), 'utf8');
+      expect(app).toContain('discover: discovered');
+      expect(app).not.toContain('tools: [AddTool]');
+      expect(generated).toContain("import tool0 from './tools/add.tool';");
+      expect(readFileSync(path.join(root, 'frontmcp.config.ts'), 'utf8')).toContain('discover: true,');
     });
 
     it('should override deployment target with --target flag', async () => {

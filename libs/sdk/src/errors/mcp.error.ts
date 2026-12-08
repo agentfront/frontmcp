@@ -1190,22 +1190,31 @@ export function isPublicError(error: any): error is PublicMcpError {
 }
 
 /**
- * An authorities policy refused the caller. Public, so the caller and the model learn why.
- * `tools/call` answers it with an `isError: true` result whose `_meta.code` is `'AUTHORITY_DENIED'`; a request
- * that answers errors as JSON-RPC errors (`resources/read`, `prompts/get`) gets -32003 (FORBIDDEN).
+ * An authorities policy refused the caller. `tools/call` answers it with an `isError: true` result whose `_meta.code`
+ * is `'AUTHORITY_DENIED'`; a request that answers errors as JSON-RPC errors (`resources/read`, `prompts/get`) gets
+ * -32003 (FORBIDDEN). The answer names the entry only, in every environment, as a refused completion completes
+ * nothing (#1751): it carries no policy, expected or actual values, and no data but the scopes that would grant it
+ * (`authorities.scopeMapping`), which a client can ask for. The server log says why.
  */
 export class AuthorityDeniedMcpError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
-  private readonly denialData: Record<string, unknown> | undefined;
+  private readonly requiredScopes: string[] | undefined;
+  private readonly entryMessage: string;
 
   constructor(denied: AuthorityDeniedError) {
     super(denied.message, denied.code, denied.statusCode);
-    this.denialData = denied.toJsonRpcError().data;
+    this.requiredScopes = denied.requiredScopes;
+    this.entryMessage = `Access denied to ${denied.entryType} "${denied.entryName}"`;
   }
 
-  /** The denial's own data: the entry, the policy that denied it and the scopes `authorities.scopeMapping` says grant it. */
+  /** The entry only; the denial itself stays in the server log. */
+  override getPublicMessage(): string {
+    return this.entryMessage;
+  }
+
+  /** The scopes that would grant the entry, when `authorities.scopeMapping` names some. */
   override publicData(): Record<string, unknown> {
-    return { ...(this.denialData ?? {}) };
+    return this.requiredScopes?.length ? { requiredScopes: this.requiredScopes } : {};
   }
 
   toJsonRpcError(): { code: number; message: string; data?: Record<string, unknown> } {

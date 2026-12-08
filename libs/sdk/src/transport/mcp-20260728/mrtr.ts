@@ -17,6 +17,8 @@
  * Entries are therefore replayed, not resumed — which is why keys are derived
  * from the call ORDER (`elicit-1`, `sampling-1`, `roots-1`, …) rather than
  * randomly: the second run must line its calls up with the first run's answers.
+ * Code that runs several calls in one request keys each call's requests in a
+ * scope of its own (`runInInputScope`), so parallel calls never swap answers.
  *
  * `requestState` accumulates every answer gathered so far, so a multi-step tool
  * converges even if the client only echoes the most recent `inputResponses`.
@@ -25,6 +27,7 @@
  */
 import type { InputRequests, InputResponses } from '@frontmcp/protocol';
 
+import { getInputScope } from '../../context/input-scope';
 import { type ElicitStatus } from '../../elicitation';
 import { InputRequiredSignal, InvalidInputError, MissingClientCapabilityError } from '../../errors';
 import { encodeRequestState, type RequestStateBinding } from './request-state';
@@ -109,8 +112,14 @@ export class MrtrExchange {
   /** Requests raised during THIS run that the client still has to answer. */
   private readonly pending: InputRequests = {};
 
-  /** Per-kind call counters, used to derive stable keys across a replay. */
-  private readonly counters: Record<MrtrRequestKind, number> = { elicitation: 0, sampling: 0, roots: 0 };
+  /** Per-scope, per-kind call counters, used to derive stable keys across a replay. */
+  private readonly counters = new Map<string, Record<MrtrRequestKind, number>>();
+
+  /** Values carried over from the previous round's verified `requestState`. */
+  private readonly carriedValues: Record<string, string>;
+
+  /** Values this round carries to the retry in its `requestState`. */
+  private readonly carriedOn: Record<string, string>;
 
   readonly clientCapabilities: Record<string, unknown>;
 
@@ -121,6 +130,12 @@ export class MrtrExchange {
    */
   readonly clientDeclaredRevision: boolean;
 
+  /**
+   * Whether this request is a retry of one answered `input_required`: it carries `inputResponses`, or a verified
+   * `requestState`.
+   */
+  readonly retried: boolean;
+
   private readonly binding: RequestStateBinding;
 
   constructor(params: {
@@ -128,6 +143,8 @@ export class MrtrExchange {
     inputResponses?: InputResponses;
     /** Answers carried over from earlier rounds via a verified `requestState`. */
     carriedResponses?: InputResponses;
+    /** Values the server carried over from the previous round via a verified `requestState`. */
+    carriedValues?: Record<string, string>;
     /** Capabilities the client declared for this request. */
     clientCapabilities: Record<string, unknown>;
     /** Principal + request digest that new state will be bound to. */
@@ -138,6 +155,12 @@ export class MrtrExchange {
     // Fresh `inputResponses` win over carried ones for the same key: the client
     // is answering the question we just asked.
     this.responses = { ...(params.carriedResponses ?? {}), ...(params.inputResponses ?? {}) };
+    this.retried =
+      Object.keys(params.inputResponses ?? {}).length > 0 ||
+      Object.keys(params.carriedResponses ?? {}).length > 0 ||
+      Object.keys(params.carriedValues ?? {}).length > 0;
+    this.carriedValues = Object.assign(Object.create(null), params.carriedValues);
+    this.carriedOn = Object.assign(Object.create(null), params.carriedValues);
     this.clientCapabilities = params.clientCapabilities;
     this.clientDeclaredRevision = params.clientDeclaredRevision ?? true;
     this.binding = params.binding;
@@ -194,7 +217,30 @@ export class MrtrExchange {
     }
 
     this.pending[key] = { method, params };
-    throw new InputRequiredSignal(this.pending, encodeRequestState(this.responses, this.binding));
+    throw new InputRequiredSignal(this.pending, this.requestState());
+  }
+
+  /**
+   * The value a previous round of this request carried under `name` (see {@link carry}), from its verified
+   * `requestState`; undefined in a first round, or when the client sent no state, or state that failed verification.
+   */
+  carried(name: string): string | undefined {
+    return Object.hasOwn(this.carriedValues, name) ? this.carriedValues[name] : undefined;
+  }
+
+  /**
+   * Carries `value` under `name` to the retry, in the `requestState` minted from now on: integrity-protected and
+   * bound to the caller and this request, like the answers; undefined stops carrying it. A value carried in from the
+   * previous round is carried on unless replaced.
+   */
+  carry(name: string, value: string | undefined): void {
+    if (value === undefined) delete this.carriedOn[name];
+    else this.carriedOn[name] = value;
+  }
+
+  /** A `requestState` for the client to echo: the answers so far and the carried values, as they are now. */
+  requestState(): string {
+    return encodeRequestState(this.responses, this.binding, undefined, this.carriedOn);
   }
 
   /**
@@ -222,9 +268,14 @@ export class MrtrExchange {
     );
   }
 
+  /** The next key of `kind` in the input scope of the calling code (`<scope>/<kind>-<n>`), counted per scope. */
   private nextKeyOf(kind: MrtrRequestKind): string {
-    this.counters[kind] += 1;
-    return `${kind}-${this.counters[kind]}`;
+    const scope = getInputScope();
+    const counters = this.counters.get(scope ?? '') ?? { elicitation: 0, sampling: 0, roots: 0 };
+    this.counters.set(scope ?? '', counters);
+    counters[kind] += 1;
+    const key = `${kind}-${counters[kind]}`;
+    return scope === undefined ? key : `${scope}/${key}`;
   }
 
   /** Resolve the next `sample()` call. */

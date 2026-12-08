@@ -30,7 +30,15 @@
           "outExtension": {
             ".js": ".js"
           },
-          "external": ["@frontmcp/lazy-zod", "ioredis", "@frontmcp/sdk", "@frontmcp/utils", "zod", "reflect-metadata"]
+          "external": [
+            "@frontmcp/lazy-zod",
+            "ioredis",
+            "@frontmcp/sdk",
+            "@frontmcp/utils",
+            "vectoriadb",
+            "zod",
+            "reflect-metadata"
+          ]
         }
       }
     },
@@ -52,7 +60,15 @@
           "outExtension": {
             ".js": ".mjs"
           },
-          "external": ["@frontmcp/lazy-zod", "ioredis", "@frontmcp/sdk", "@frontmcp/utils", "zod", "reflect-metadata"]
+          "external": [
+            "@frontmcp/lazy-zod",
+            "ioredis",
+            "@frontmcp/sdk",
+            "@frontmcp/utils",
+            "vectoriadb",
+            "zod",
+            "reflect-metadata"
+          ]
         }
       }
     },

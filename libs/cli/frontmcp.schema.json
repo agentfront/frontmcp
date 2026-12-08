@@ -1370,6 +1370,34 @@
         }
       },
       "additionalProperties": false
+    },
+    "discover": {
+      "description": "File-based registration: folders whose files frontmcp discover registers, and the file it writes.",
+      "anyOf": [
+        { "type": "boolean", "const": true },
+        {
+          "type": "object",
+          "properties": {
+            "tools": { "description": "Folder of tool files (default src/tools).", "type": "string", "minLength": 1 },
+            "resources": {
+              "description": "Folder of resource files (default src/resources).",
+              "type": "string",
+              "minLength": 1
+            },
+            "prompts": {
+              "description": "Folder of prompt files (default src/prompts).",
+              "type": "string",
+              "minLength": 1
+            },
+            "out": {
+              "description": "The generated file (default src/discovered.generated.ts).",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "required": ["name", "deployments"],

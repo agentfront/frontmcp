@@ -26,6 +26,7 @@ import type { EntrySchema, JsonSchemaObject, StandardSchemaV1 } from '../../sche
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type RawZodShape } from '../types';
 import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
+import { toolIdempotencySchema, type ToolIdempotency } from './idempotency.metadata';
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
 import { type ToolUIConfig } from './tool-ui.metadata';
@@ -516,6 +517,21 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
   timeout?: TimeoutConfig;
 
   /**
+   * Replay a call's result when the same caller calls again with the same idempotency key and arguments, instead of
+   * running the tool twice. The key comes from the request's `_meta['frontmcp/idempotency-key']`, or from FrontMCP for
+   * the calls it makes again itself (a CodeCall script's call, a task, an elicitation re-run). The same key with other
+   * arguments is refused with `IDEMPOTENCY_KEY_CONFLICT`; a call still running with that key, with
+   * `IDEMPOTENCY_KEY_IN_PROGRESS`. Only a successful result is stored: a failed call can be sent again. Results are
+   * kept in the server's `idempotency.store`, for `ttl` seconds (default: `idempotency.ttl`, else 24 hours).
+   *
+   * @example
+   * ```typescript
+   * @Tool({ name: 'charge_card', inputSchema: { amount: z.number() }, idempotent: { ttl: 3600 } })
+   * ```
+   */
+  idempotent?: ToolIdempotency;
+
+  /**
    * Environment availability constraint.
    * When set, the tool is only discoverable and executable in matching environments.
    * Fields are AND-ed (all must match), values within a field are OR-ed (any can match).
@@ -635,6 +651,7 @@ export const frontMcpToolMetadataSchema = z
     rateLimit: rateLimitConfigSchema.optional(),
     concurrency: concurrencyConfigSchema.optional(),
     timeout: timeoutConfigSchema.optional(),
+    idempotent: toolIdempotencySchema.optional(),
     availableWhen: entryAvailabilitySchema.optional(),
     enabled: enabledOptionSchema.optional(),
     execution: z

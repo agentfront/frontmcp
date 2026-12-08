@@ -31,7 +31,7 @@ export function storeKeyOf(secret?: string): Uint8Array {
  * The handle a store keeps `name` under: an HMAC of it under the server's key, in a UUID's shape, so the keys a record
  * is stored and encrypted under cannot be made from what a client knows (a run id, a kept name, a session).
  */
-export function sealedHandleOf(key: Uint8Array, purpose: 'run' | 'kept', name: string): string {
+export function sealedHandleOf(key: Uint8Array, purpose: 'run' | 'kept' | 'link', name: string): string {
   const hex = bytesToHex(hmacSha256(key, encoder.encode(`codecall-${purpose}:${name}`)));
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }

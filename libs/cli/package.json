@@ -50,6 +50,14 @@
     "yauzl": "^3.2.0",
     "yazl": "^3.3.1"
   },
+  "peerDependencies": {
+    "@ngrok/ngrok": "^1.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@ngrok/ngrok": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/yauzl": "^2.10.3",

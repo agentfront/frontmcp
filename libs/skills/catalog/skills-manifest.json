@@ -69,6 +69,10 @@
           "description": "tool({...})(handler) — when to pick over a class, register, ctx parameter."
         },
         {
+          "name": "idempotency",
+          "description": "this.idempotencyKey on every call, and @Tool({ idempotent }) to replay a repeated call's result instead of running it twice."
+        },
+        {
           "name": "input-schema",
           "description": "Define the tool's input contract — raw Zod shapes, other Standard Schema libraries, JSON Schema, refinements, defaults, optional fields."
         },
@@ -77,7 +81,10 @@
           "description": "Define the tool's output contract — Zod shape, primitives, media, multi-content arrays."
         },
         { "name": "quick-start", "description": "60-second tour — minimal tool, schemas, registration, calling it." },
-        { "name": "registration", "description": "@App({ tools }) vs @FrontMcp({ tools }), multi-app composition." },
+        {
+          "name": "registration",
+          "description": "@App({ tools }) vs @FrontMcp({ tools }), file-based registration with @App({ discover }), multi-app composition."
+        },
         {
           "name": "remote-and-esm",
           "description": "Tool.esm / Tool.remote — load tools from npm packages or remote MCP servers."
@@ -1333,6 +1340,11 @@
               ]
             }
           ]
+        },
+        {
+          "name": "identity-provider-presets",
+          "description": "Tested auth presets for Auth0, Okta, Microsoft Entra ID, Keycloak, Clerk and WorkOS, in transparent and remote mode.",
+          "examples": []
         },
         {
           "name": "setup-redis",
@@ -2670,6 +2682,11 @@
       "priority": 10,
       "references": [
         {
+          "name": "connected-service-recipes",
+          "description": "Tested recipes for tools that act on a user's GitHub, Slack, Notion, Google Workspace and Salesforce through authProviders, and the integrations gallery.",
+          "examples": []
+        },
+        {
           "name": "example-knowledge-base",
           "description": "Multi-app knowledge base with vector storage, semantic search, AI research agent, and audit plugin",
           "examples": [
@@ -3465,6 +3482,17 @@
           ]
         }
       ]
+    },
+    {
+      "name": "frontmcp-security-review",
+      "category": "production",
+      "description": "Review a FrontMCP server change for security, and keep its security regression suite passing. Use before merging changes to auth, tokens, sessions, storage (Remember, cache, credentials, tasks), logging, or any tool that reads or writes per-user data; when adding a tool that touches another system on the user's behalf; and when the generated e2e/security suite fails. Covers caller isolation, token checks (expiry, issuer, audience), hidden and internal tools, secrets in logs and errors, untrusted recalled or fetched content, and how to add a regression test for each rule. Triggers: security review, security audit, isolation, cross-user, token validation, secrets in logs, prompt injection, hidden tool, e2e/security.",
+      "path": "frontmcp-security-review",
+      "targets": ["all"],
+      "hasResources": false,
+      "tags": ["security", "review", "isolation", "tokens", "secrets", "testing", "production"],
+      "bundle": ["recommended", "full"],
+      "priority": 9
     },
     {
       "name": "frontmcp-setup",

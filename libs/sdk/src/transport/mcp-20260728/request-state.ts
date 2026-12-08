@@ -46,6 +46,8 @@ export const MAX_REQUEST_STATE_BYTES = 256 * 1024;
 interface RequestStatePayload {
   /** Answers gathered so far, keyed by input-request key. */
   r: InputResponses;
+  /** Values the server carries to the retry, by name (see `MrtrExchange.carry`). */
+  c?: Record<string, string>;
   /** Authenticated principal this state was minted for. */
   p: string;
   /** Digest binding the state to the originating request. */
@@ -62,7 +64,7 @@ export interface RequestStateBinding {
 }
 
 export type RequestStateDecodeResult =
-  | { ok: true; responses: InputResponses }
+  | { ok: true; responses: InputResponses; carried?: Record<string, string> }
   | {
       ok: false;
       reason: 'absent' | 'malformed' | 'bad-signature' | 'expired' | 'principal-mismatch' | 'request-mismatch';
@@ -186,14 +188,16 @@ function sign(body: string): string {
   return base64urlEncode(hmacSha256(getRequestStateKey(), encoder.encode(body)));
 }
 
-/** Mint an integrity-protected `requestState`. */
+/** Mint an integrity-protected `requestState`, with the values the server carries to the retry, when any. */
 export function encodeRequestState(
   responses: InputResponses,
   binding: RequestStateBinding,
   ttlMs: number = DEFAULT_REQUEST_STATE_TTL_MS,
+  carried: Record<string, string> = {},
 ): string {
   const payload: RequestStatePayload = {
     r: responses,
+    ...(Object.keys(carried).length > 0 && { c: carried }),
     p: binding.principal,
     b: binding.binding,
     e: Date.now() + ttlMs,
@@ -239,5 +243,13 @@ export function decodeRequestState(state: unknown, expected: RequestStateBinding
   if (payload.p !== expected.principal) return { ok: false, reason: 'principal-mismatch' };
   if (payload.b !== expected.binding) return { ok: false, reason: 'request-mismatch' };
 
-  return { ok: true, responses: payload.r };
+  return { ok: true, responses: payload.r, ...(payload.c !== undefined && { carried: carriedValuesOf(payload.c) }) };
+}
+
+/** The carried values of a verified payload: its string values only, in an object without a prototype. */
+function carriedValuesOf(carried: unknown): Record<string, string> {
+  const values: Record<string, string> = Object.create(null);
+  if (typeof carried !== 'object' || carried === null || Array.isArray(carried)) return values;
+  for (const [name, value] of Object.entries(carried)) if (typeof value === 'string') values[name] = value;
+  return values;
 }

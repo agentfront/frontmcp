@@ -7,6 +7,7 @@ const runIdSchema = z.string().length(36).describe('The runId of a codecall.exec
 export const resumeToolDescription = `Resume a run whose codecall.execute result has "paused": it stopped before a call that did not run.
 The calls that ran (before it, and beside it in a parallel()) get their recorded results without running again; the paused call runs now, then the rest of the script.
 Fix the cause first: a person approves it, or send corrected "arguments" for that call only.
+A run a tool's request to the client stopped (input, credentials) is paused too (codecall.status shows it): the client's retry of the same request continues it on its own.
 The answer is a codecall.execute result, which may pause again. A run resumes once; after "expiresAt" it is not found.`;
 
 /** A codecall.execute result, listed loosely: the description says so, and execute's outputSchema lists it. */
