@@ -227,7 +227,7 @@ may run, and a store that cannot read the link refuses it as retryable (`RUN_LOO
 anew; a request that cannot be linked answers with the paused `runId` to continue with `codecall.resume` instead of
 the signal. A call that
 stopped for the client counts once against a budget. A run that cannot pause lets the signal out only from
-`codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the stopped ones
+`codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the one whose request goes out
 reached its tool, so the retry runs the script again and repeats only reads; otherwise it
 ends `tool_error`, whose message says to call the tool on its own with `codecall.invoke`, and the signal does not go
 out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a signal

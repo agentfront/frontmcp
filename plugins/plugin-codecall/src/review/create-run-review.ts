@@ -146,10 +146,19 @@ export function effectsSoFarOf(
   };
 }
 
-/** The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run so far. */
-export function effectsBesidesOf(caller: RunReviewCaller, positions?: ReadonlySet<number>): string[] {
+/**
+ * The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run so far. A call at
+ * `entered` reached its tool before a client signal stopped it, so it counts although its retry runs it again.
+ */
+export function effectsBesidesOf(
+  caller: RunReviewCaller,
+  positions?: ReadonlySet<number>,
+  entered?: ReadonlySet<number>,
+): string[] {
+  const reached = (entry: CodeCallJournalEntry) =>
+    ranItsTool(caller.journal, entry) || (entry.kind === undefined && entered?.has(entry.position) === true);
   const ranTools = entriesBefore(caller.journal)
-    .filter((entry) => !positions?.has(entry.position) && ranItsTool(caller.journal, entry))
+    .filter((entry) => !positions?.has(entry.position) && reached(entry))
     .map((entry) => entry.tool);
   return [...new Set(ranTools)].filter((name) => !isReadOnlyTool(caller, name));
 }

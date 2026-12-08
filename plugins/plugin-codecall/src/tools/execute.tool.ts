@@ -146,10 +146,17 @@ interface ReviewedAttempt {
   stoppedFor?: unknown;
   /** The positions of the calls that failed with a client signal themselves. */
   stoppedAt?: ReadonlySet<number>;
+  /** The position of the call whose signal goes out: the one call the client's answer lets run again. */
+  signalAt?: number;
+  /** The positions of the calls that failed with a client signal after they entered their tool. */
+  enteredAt?: ReadonlySet<number>;
   /** Set when the signal is the request for the person's approval CodeCall asked itself (protocol 2026-07-28). */
   askedClient?: true;
-  /** The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run. */
-  effectsBesides: (positions?: ReadonlySet<number>) => readonly string[];
+  /**
+   * The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run, with the calls at
+   * `entered`, which a client signal stopped after they entered their tool.
+   */
+  effectsBesides: (positions?: ReadonlySet<number>, entered?: ReadonlySet<number>) => readonly string[];
 }
 
 /** Thrown by a run a client signal stopped: `result` is what its record keeps, `signal` what the client gets. */
@@ -158,6 +165,8 @@ class RunStoppedForClient extends Error {
     readonly signal: unknown,
     readonly result: CodeCallExecuteResult,
     readonly positions: ReadonlySet<number>,
+    readonly signalAt: number | undefined,
+    readonly entered: ReadonlySet<number>,
   ) {
     super('the run stopped for its client');
   }
@@ -185,9 +194,10 @@ function signalCodeOf(signal: unknown): string {
  * tool on its own, and the signal does not go out. Undefined when the retry repeats no such call.
  */
 function unretriedStopOf(attempt: ReviewedAttempt, resumeRequest: boolean): CodeCallExecuteResult | undefined {
-  const { stoppedFor, stoppedAt, result } = attempt;
+  const { stoppedFor, signalAt, enteredAt, result } = attempt;
   if (stoppedFor === undefined || result.status !== 'tool_error') return undefined;
-  const effects = attempt.effectsBesides(stoppedAt);
+  // Only the call whose request goes out is asked again: a call beside it that asked too after it entered its tool ran
+  const effects = attempt.effectsBesides(signalAt === undefined ? undefined : new Set([signalAt]), enteredAt);
   if (!resumeRequest && effects.length === 0) return undefined;
   const { toolName } = result.error;
   const needs = NEEDS_BY_CODE[signalCodeOf(stoppedFor)] ?? 'the client';
@@ -737,13 +747,15 @@ export abstract class CodeCallScriptTool extends ToolContext {
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
     const effectsSoFar = () => approval.effectsSoFar();
-    const effectsBesides = (positions?: ReadonlySet<number>) => effectsBesidesOf(caller, positions);
+    const effectsBesides = (positions?: ReadonlySet<number>, entered?: ReadonlySet<number>) =>
+      effectsBesidesOf(caller, positions, entered);
     try {
       const result = await this.runScript(input, journal, review, budgets);
       return { result, journal, review, budgets, effectsSoFar, effectsBesides };
     } catch (error: unknown) {
       if (!(error instanceof RunStoppedForClient)) throw error;
-      const stopped = { stoppedFor: error.signal, stoppedAt: error.positions };
+      const { signal, positions, signalAt, entered } = error;
+      const stopped = { stoppedFor: signal, stoppedAt: positions, signalAt, enteredAt: entered };
       return { result: error.result, journal, review, budgets, effectsSoFar, effectsBesides, ...stopped };
     }
   }
@@ -837,7 +849,15 @@ export abstract class CodeCallScriptTool extends ToolContext {
     // call failed with. It stops the run, whatever the script catches; the run is kept, and this tool fails with the
     // signal unwrapped, as `this.callTool()` passes it through, so the client still sees it. `positions` are the
     // calls that failed with a signal themselves.
-    let stoppedFor: { signal: unknown; error: ToolCallError; positions: Set<number> } | undefined;
+    let stoppedFor:
+      | {
+          signal: unknown;
+          error: ToolCallError;
+          positions: Set<number>;
+          signalAt: number | undefined;
+          entered: Set<number>;
+        }
+      | undefined;
     const stopSoFar = () => stoppedFor;
     // A call the stop kept from its tool never ran, and a call that failed with a signal did not finish: a retry or a
     // resume runs it again rather than answering it from the record
@@ -1001,9 +1021,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
           const failure = failureOf(error);
           const sanitizedError = toolCallErrorOf(failure, name);
           if (passesThroughCallTool(failure) && failure !== stopSoFar()?.signal) {
-            const stop = stopSoFar() ?? { signal: failure, error: sanitizedError, positions: new Set<number>() };
+            const position = call && call.callIndex + 1;
+            const stop = stopSoFar() ?? {
+              signal: failure,
+              error: sanitizedError,
+              positions: new Set<number>(),
+              signalAt: position,
+              entered: new Set<number>(),
+            };
             stoppedFor = stop;
-            if (call) stop.positions.add(call.callIndex + 1);
+            if (position !== undefined) stop.positions.add(position);
+            if (position !== undefined && enteredTool) stop.entered.add(position);
             markStopped(call);
             // The call did not finish: what admitting it took goes back, and its retry is admitted again
             await budgetedCall?.cancel();
@@ -1231,6 +1259,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
           stoppedFor.signal,
           { status: 'tool_error', error: { source: 'tool', toolName, message, code } },
           stoppedFor.positions,
+          stoppedFor.signalAt,
+          stoppedFor.entered,
         );
       }
       // Type-safe error handling

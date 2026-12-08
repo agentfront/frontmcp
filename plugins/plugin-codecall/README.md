@@ -357,8 +357,9 @@ at that call, the calls that completed before it and beside it with their result
 - **Budgets.** A call that stopped for the client gives back what admitting it took, so the call counts once across
   the stop and its retry. Replayed calls are not counted again.
 - **When the run cannot pause** (no owner, `runs.resume` off, a call still running, results past
-  `runs.maxRecordBytes`): the request goes out only from `codecall.execute`, and only when no call besides the stopped
-  ones reached a tool without `readOnlyHint`, so the retry runs the script again and repeats only reads (it keeps the
+  `runs.maxRecordBytes`): the request goes out only from `codecall.execute`, and only when no call besides the one whose
+  request goes out reached a tool without `readOnlyHint` (a call beside it that asked too, after it entered its tool,
+  counts), so the retry runs the script again and repeats only reads (it keeps the
   run id, so the calls ask under the same keys). Otherwise the run ends `tool_error`, saying to call the tool on its own
   with `codecall.invoke`, and the request does not go out.
 

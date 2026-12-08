@@ -73,10 +73,41 @@ class AskDeployTool extends ToolContext {
   }
 }
 
+const askAfter = (ms: number) =>
+  new Promise<never>((_resolve, reject) =>
+    setTimeout(
+      () =>
+        reject(
+          new InputRequiredSignal(
+            { [`elicitation-${ms}`]: { method: 'elicitation/create', params: { message: 'Which one?' } } },
+            'request-state',
+          ),
+        ),
+      ms,
+    ),
+  );
+
+/** Asks for input a moment after it starts, and writes nothing. */
+@Tool({ name: 'pick.first', description: 'Asks the client for input', inputSchema: {} })
+class PickFirstTool extends ToolContext {
+  async execute(): Promise<never> {
+    return askAfter(20);
+  }
+}
+
+/** Writes a note, then asks for input: a retry of the script writes it again. */
+@Tool({ name: 'notes.ask', description: 'Writes a note, then asks the client for input', inputSchema: {} })
+class WriteThenAskTool extends ToolContext {
+  async execute(): Promise<never> {
+    ran.push('notes.ask');
+    return askAfter(30);
+  }
+}
+
 @App({
   id: 'ops',
   name: 'Ops',
-  tools: [GetOrderTool, RefundOrderTool, ConfirmDeployTool, AskDeployTool],
+  tools: [GetOrderTool, RefundOrderTool, ConfirmDeployTool, AskDeployTool, PickFirstTool, WriteThenAskTool],
   plugins: [CodeCallPlugin.init({ mode: 'codecall_only', runs: { storage: { type: 'memory' } } })],
 })
 class OpsApp {}
@@ -180,6 +211,21 @@ describe('CodeCall: a codecall.execute run a request for client input stops, on 
         'is left of the script.',
     );
     expect(ran).toEqual(['orders.refund']);
+  });
+
+  it('ends the run tool_error without asking when a parallel call that also asked wrote before it asked', async () => {
+    const asked = await execute(
+      "return await parallel(['pick', 'note'], (what) =>\n" +
+        "  what === 'pick'\n" +
+        "    ? callTool('pick.first', {}, { throwOnError: false })\n" +
+        "    : callTool('notes.ask', {}, { throwOnError: false }),\n" +
+        ');',
+    );
+
+    expect(asked.result?.resultType).not.toBe('input_required');
+    expect(asked.result?.structuredContent).toMatchObject({ status: 'tool_error', error: { toolName: 'pick.first' } });
+    expect(asked.result?.structuredContent?.error?.message).toContain('"notes.ask" already ran');
+    expect(ran).toEqual(['notes.ask']);
   });
 
   it('asks the client when the script caught the request and the stop kept a call with effects from its tool', async () => {
