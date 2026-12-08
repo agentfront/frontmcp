@@ -522,8 +522,11 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
    * running the tool twice. The key comes from the request's `_meta['frontmcp/idempotency-key']`, or from FrontMCP for
    * the calls it makes again itself (a CodeCall script's call, a task, an elicitation re-run). The same key with other
    * arguments is refused with `IDEMPOTENCY_KEY_CONFLICT`; a call still running with that key, with
-   * `IDEMPOTENCY_KEY_IN_PROGRESS`. Only a successful result is stored: a failed call can be sent again. Results are
-   * kept in the server's `idempotency.store`, for `ttl` seconds (default: `idempotency.ttl`, else 24 hours).
+   * `IDEMPOTENCY_KEY_IN_PROGRESS`. A successful result is stored as sent, after the hooks after `execute()`: a call
+   * whose tool failed can be sent again. Once `execute()` returned, a failure after it (an output the `outputSchema`
+   * still refuses, a hook or stage that throws) is stored as the answer the caller got, which a repeat gets without
+   * running the tool again. A call that asks for input keeps its key for the call that brings it, which goes on from
+   * the output `execute()` returned. Results are kept in the server's `idempotency.store`, for `ttl` seconds (default: `idempotency.ttl`, else 24 hours).
    *
    * @example
    * ```typescript

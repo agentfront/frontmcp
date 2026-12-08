@@ -11,7 +11,7 @@ import type { RedisClientRememberPluginOptions, RedisRememberPluginOptions } fro
 import {
   callerKeyOf,
   doubledPrefixKey,
-  doubledPrefixPattern,
+  doubledPrefixScan,
   prefixedStoreKey,
   prefixedStorePattern,
   SET_IF_NEITHER_KEY_EXISTS_SCRIPT,
@@ -20,6 +20,13 @@ import type { RememberStoreInterface } from './remember-store.interface';
 
 /** Deletes KEYS[1] only while it holds ARGV[1]. */
 const DELETE_IF_EQUALS_SCRIPT = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`;
+
+/** Sets KEYS[1] to ARGV[2], with ARGV[3] seconds of TTL when it is not empty, only while it holds ARGV[1]. */
+const REPLACE_IF_EQUALS_SCRIPT = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+if ARGV[3] ~= '' then redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) else redis.call('SET', KEYS[1], ARGV[2]) end
+return 1
+`;
 
 /**
  * Combined options type for Redis provider.
@@ -203,6 +210,22 @@ export default class RememberRedisProvider implements RememberStoreInterface {
     return Number(await this.client.eval(DELETE_IF_EQUALS_SCRIPT, 1, fullKey, JSON.stringify(expected))) === 1;
   }
 
+  /** Set a key to `value` only while it holds `expected`, compared and written by one script. */
+  async replaceIfEquals(key: string, expected: unknown, value: unknown, ttlSeconds?: number): Promise<boolean> {
+    const fullKey = prefixedStoreKey(this.keyPrefix, key);
+    const ttl = ttlSeconds ?? this.defaultTTL;
+    const ttlArgument = ttl !== undefined && ttl > 0 ? String(ttl) : '';
+    const replaced = await this.client.eval(
+      REPLACE_IF_EQUALS_SCRIPT,
+      1,
+      fullKey,
+      JSON.stringify(expected),
+      JSON.stringify(value),
+      ttlArgument,
+    );
+    return Number(replaced) === 1;
+  }
+
   /**
    * Check if a key exists.
    */
@@ -221,9 +244,11 @@ export default class RememberRedisProvider implements RememberStoreInterface {
     for (const key of await this.scan(prefixedStorePattern(this.keyPrefix, pattern))) {
       result.add(callerKeyOf(this.keyPrefix, pattern, key));
     }
-    const doubledPattern = doubledPrefixPattern(this.keyPrefix, pattern);
-    if (doubledPattern) {
-      for (const key of await this.scan(doubledPattern)) result.add(key.slice(this.keyPrefix.length));
+    const doubled = doubledPrefixScan(this.keyPrefix, pattern);
+    if (doubled) {
+      for (const key of await this.scan(doubled.match)) {
+        if (doubled.matches(key)) result.add(key.slice(this.keyPrefix.length));
+      }
     }
     return [...result];
   }

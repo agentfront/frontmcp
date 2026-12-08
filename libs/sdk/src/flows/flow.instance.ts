@@ -929,7 +929,19 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       await runStageGroup((plan as any).error, false, { ignoreRespond: true });
     };
 
-    const runFinalizeStage = async (options?: { suppressErrors?: boolean }) => {
+    const runFinalizeStage = async (options?: { suppressErrors?: boolean }): Promise<StageResult> => {
+      try {
+        return await runFinalizeStages(options);
+      } finally {
+        try {
+          await context.afterFinalizeStages?.();
+        } catch (error) {
+          this.logger.warn('Ignored a throw from afterFinalizeStages()', { flow: name, error: describeValue(error) });
+        }
+      }
+    };
+
+    const runFinalizeStages = async (options?: { suppressErrors?: boolean }): Promise<StageResult> => {
       const finalizeGroup: string[] | undefined = (plan as any).finalize;
       if (!finalizeGroup || finalizeGroup.length === 0) {
         // A flow without a finalize stage still runs its Finally('finalize') hooks once it ends, however it

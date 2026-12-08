@@ -2,6 +2,7 @@ import { App } from '@frontmcp/sdk';
 
 import { AuditedFlowWorkflow, AuditedGreetJob, FlakyCountJob } from './jobs/audited.jobs';
 import {
+  HeldAnswerJob,
   LateAnsweredJob,
   NeverCheckedJob,
   ReplacedStuckJob,
@@ -22,6 +23,7 @@ import { ClearJobAuditTool, GetJobAuditTool } from './tools/job-audit.tools';
     FlakyCountJob,
     NeverCheckedJob,
     LateAnsweredJob,
+    HeldAnswerJob,
     SkipAnsweredJob,
     ReplacedStuckJob,
     SlowlyCheckedJob,

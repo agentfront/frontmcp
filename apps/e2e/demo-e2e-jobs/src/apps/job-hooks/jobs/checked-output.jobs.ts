@@ -65,6 +65,19 @@ export class LateAnsweredJob extends JobContext {
 }
 
 @Job({
+  name: 'held-answer',
+  description: 'Returns one hour; a plugin holds its answer after finalize until the run is cancelled',
+  inputSchema: {},
+  outputSchema: doubledHours,
+  outputJsonSchema: hoursJsonSchema,
+})
+export class HeldAnswerJob extends JobContext {
+  async execute() {
+    return { hours: 1 };
+  }
+}
+
+@Job({
   name: 'skip-answered',
   description: 'Returns one hour; a plugin skips finalize and answers with hours its validator refuses',
   inputSchema: {},

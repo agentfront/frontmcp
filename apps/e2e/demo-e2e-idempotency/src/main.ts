@@ -22,6 +22,7 @@ const idempotencyFile = process.env['IDEMPOTENCY_SQLITE'];
         tenant: 'org',
       }
     : { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
+  elicitation: { enabled: true },
   idempotency: idempotencyFile ? { store: { sqlite: { path: idempotencyFile } } } : undefined,
   transport: { protocol: { json: true, legacy: true, strictSession: false } },
 })

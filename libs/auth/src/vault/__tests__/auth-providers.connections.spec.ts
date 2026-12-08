@@ -282,7 +282,7 @@ describe('revokeAll() and a credential source', () => {
 
 describe('a credential source that lists connections', () => {
   /** A source keeping `crm:work` and `crm:home` for alice, which the vault never kept. */
-  function listingSource(steps: string[], withDelete = true): CredentialSource {
+  function listingSource(steps: string[], withDelete = true, withDeleteUser = true): CredentialSource {
     const kept = new Map([
       ['crm:work', apiKey('crm-work-only-in-source')],
       ['crm:home', apiKey('crm-home-only-in-source')],
@@ -299,10 +299,12 @@ describe('a credential source that lists connections', () => {
           kept.clear();
         },
       }),
-      deleteUser: async () => {
-        steps.push('source.deleteUser');
-        kept.clear();
-      },
+      ...(withDeleteUser && {
+        deleteUser: async () => {
+          steps.push('source.deleteUser');
+          kept.clear();
+        },
+      }),
     };
   }
 
@@ -338,6 +340,58 @@ describe('a credential source that lists connections', () => {
       ['work', 'crm-work-only-in-source', 'user-deleted'],
     ]);
     expect(steps).toEqual(['list crm alice', 'source.deleteUser']);
+  });
+
+  it('refuses deleteUser() while a source without deleteUser() keeps a connection it lists, before revoking anything', async () => {
+    const steps: string[] = [];
+    const revoked: Array<[string | undefined, string, string]> = [];
+    const env = await setUp([provider({ onRevoke: revoking(revoked) })], listingSource(steps, true, false));
+    await env.accessor.set('crm', apiKey('crm-kept-in-vault'));
+
+    await expect(env.vault.deleteUser({ sub: 'alice' })).rejects.toThrow(CredentialChangeRefusedError);
+
+    expect(revoked).toEqual([]);
+    expect(steps).toEqual(['list crm alice']);
+    expect((await env.accessorOf().get('crm'))?.credential).toEqual(apiKey('crm-kept-in-vault'));
+  });
+
+  it('refuses deleteUser() while a source without deleteUser() keeps an expired connection onRevoke would revoke', async () => {
+    const revoked: Array<[string | undefined, string, string]> = [];
+    const expired: Credential = { type: 'bearer', token: 'crm-work-expired', expiresAt: Date.now() - 1000 };
+    const source: CredentialSource = {
+      get: async ({ connection }) => (connection === 'work' ? expired : null),
+      listConnections: async () => ['work'],
+    };
+    const env = await setUp([provider({ onRevoke: revoking(revoked) })], source);
+
+    await expect(env.vault.deleteUser({ sub: 'alice' })).rejects.toThrow('has no deleteUser()');
+
+    expect(revoked).toEqual([]);
+  });
+
+  it('deletes a user when a source without deleteUser() keeps only an expired connection of a provider without onRevoke', async () => {
+    const expired: Credential = { type: 'bearer', token: 'crm-work-expired', expiresAt: Date.now() - 1000 };
+    const source: CredentialSource = {
+      get: async ({ connection }) => (connection === 'work' ? expired : null),
+      listConnections: async () => ['work'],
+    };
+    const env = await setUp([provider()], source);
+
+    await expect(env.vault.deleteUser({ sub: 'alice' })).resolves.toEqual([]);
+  });
+
+  it('lets revokeAll() revoke upstream no credential only a source without delete() keeps', async () => {
+    const revoked: Array<[string | undefined, string, string]> = [];
+    let reads = 0;
+    const source: CredentialSource = {
+      get: async ({ connection }) => (connection === 'work' && ++reads > 1 ? apiKey('crm-work-only-in-source') : null),
+      listConnections: async () => ['work'],
+    };
+    const env = await setUp([provider({ onRevoke: revoking(revoked) })], source);
+
+    await env.accessor.revokeAll();
+
+    expect(revoked).toEqual([]);
   });
 
   it('refuses revokeAll() while a source without delete() keeps a connection it lists', async () => {

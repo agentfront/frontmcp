@@ -149,6 +149,8 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
   // The rest are constructed exactly once below and referenced through
   // closures that fire after all bindings exist.
   let upstream: UpstreamClient | undefined;
+  // The restarted child's upstream while the client's handshake is replayed on it: shutdown closes it.
+  let replaying: UpstreamClient | undefined;
 
   function buildUpstreamForChild(child: ChildProcess, info: ChildReadyInfo): UpstreamClient {
     if (runtime.mode === 'http' && info.socketPath) {
@@ -181,6 +183,7 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
   // deferred until `teardownReady` flips.
   let stdinClosed = false;
   let teardownReady = false;
+  let stopping = false;
 
   // ─── construct framer + FSM. Closures bind to each other by reference,
   // so referencing `fsm`/`framer` inside a callback executed at runtime
@@ -245,16 +248,21 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
       // nothing of it. Replay it first, so buffered requests land in an
       // initialized session.
       if (clientInitialize) {
+        replaying = next;
         try {
+          if (stopping) throw new Error('the dev bridge is shutting down');
           const result = await next.reinitialize(clientInitialize, clientInitialized);
           log.info('client-handshake-replayed');
           // The new code may expose different tools/resources/prompts.
           for (const notification of listChangedNotifications(result)) await framer.write(notification);
+          if (stopping) throw new Error('the dev bridge is shutting down');
         } catch (err) {
           log.error('client-handshake-replay-failed', { error: err instanceof Error ? err.message : String(err) });
           // Without the client's session every drained request would fail: fail this launch.
           await next.close().catch(() => undefined);
           throw err;
+        } finally {
+          replaying = undefined;
         }
       }
       upstream = next;
@@ -297,26 +305,32 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     rootDir: launch.cwd,
     log,
     ignorePaths: discovery.outFile ? [discovery.outFile] : [],
+    // One restart at a time; changes seen before a queued restart begins are covered by it.
     onChange: (trigger) => {
       fsm.onWatcherEvent(trigger);
-      void (async () => {
+      if (restartQueued) return;
+      restartQueued = true;
+      restarting = restarting.then(async () => {
+        restartQueued = false;
         try {
           await discovery.sync((message) => log.info('discover', { message }));
         } catch (err) {
           log.warn('discover-failed', { error: (err as Error).message });
         }
+        if (stopping) return;
         try {
           await supervisor.restart();
         } catch (err) {
           log.error('restart-failed', { error: (err as Error).message });
         }
-      })();
+      });
     },
   });
+  let restarting: Promise<void> = Promise.resolve();
+  let restartQueued = false;
   watcher.start();
 
   // ─── teardown wiring ───
-  let stopping = false;
   let resolveStopped: () => void = () => undefined;
   const stopped = new Promise<void>((resolve) => {
     resolveStopped = resolve;
@@ -325,6 +339,8 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     if (stopping) return;
     stopping = true;
     log.info('bridge-stop', { signal });
+    // From here a write to a client that stopped reading settles at once instead of waiting for drain.
+    framer.stop();
     try {
       await fsm.stop();
     } catch (err) {
@@ -335,17 +351,19 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     } catch (err) {
       log.error('watcher-stop-error', { error: (err as Error).message });
     }
+    await replaying?.close().catch(() => undefined);
     try {
       await upstream?.close();
     } catch (err) {
       log.error('upstream-stop-error', { error: (err as Error).message });
     }
+    // Stopping the child first ends a restart that waits on its readiness; a restart not yet spawned no longer spawns.
     try {
       await supervisor.stop();
     } catch (err) {
       log.error('supervisor-stop-error', { error: (err as Error).message });
     }
-    framer.stop();
+    await restarting;
     await devEvents?.flush();
     await log.close();
     resolveStopped();

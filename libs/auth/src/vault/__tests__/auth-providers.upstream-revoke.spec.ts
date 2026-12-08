@@ -306,6 +306,54 @@ describe('onRevoke', () => {
     },
   );
 
+  it.each([
+    ['revoke()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revoke('crm')],
+    ['revokeAll()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revokeAll()],
+  ])(
+    'refuses %s of an expired credential with a refresh token only a source without delete() keeps',
+    async (_call, revoke) => {
+      const revoked: Revoked[] = [];
+      const expired: Credential = {
+        type: 'oauth',
+        accessToken: CRM_TOKEN,
+        refreshToken: 'crm-placeholder-refresh-token',
+        tokenType: 'Bearer',
+        expiresAt: Date.now() - 1000,
+        scopes: [],
+      };
+      const source: CredentialSource = { get: async ({ provider: name }) => (name === 'crm' ? expired : null) };
+      const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], source);
+
+      await expect(revoke(env)).rejects.toThrow('so onRevoke could not revoke it upstream');
+
+      expect(revoked).toEqual([]);
+    },
+  );
+
+  it('revokes a credential when a source without delete() keeps only an expired one of a provider without onRevoke', async () => {
+    const expired: Credential = { type: 'bearer', token: CRM_TOKEN, expiresAt: Date.now() - 1000 };
+    const env = await setUp([provider('crm')], { get: async () => expired });
+    await env.accessor.set('crm', { type: 'bearer', token: 'crm-placeholder-kept' });
+
+    await env.accessor.revoke('crm');
+
+    expect(await env.accessor.has('crm')).toBe(false);
+  });
+
+  it('does not revoke upstream a credential a source without delete() gives only after the check, as it cannot delete it', async () => {
+    const revoked: Revoked[] = [];
+    let reads = 0;
+    const source: CredentialSource = {
+      get: async ({ provider: name }) => (name === 'crm' && ++reads > 1 ? { type: 'bearer', token: CRM_TOKEN } : null),
+    };
+    const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], source);
+
+    await env.accessor.revoke('crm');
+
+    expect(reads).toBe(1);
+    expect(revoked).toEqual([]);
+  });
+
   it('revokes upstream a credential the vault keeps when a source without delete() keeps none', async () => {
     const revoked: Revoked[] = [];
     const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], { get: async () => null });

@@ -33,10 +33,15 @@ function isUnder(candidate: string, root: string): boolean {
 }
 
 /**
- * Whether the file at `target`, or the `index.html` of the directory at `target`, resolves outside `realRoot`
- * through a symlink. `send` follows symlinks, and its `..` and dotfile checks read the path as written.
+ * Whether the request path `pathname` (decoded) names a file outside `root`: by `..` as written, or, for the file at
+ * it or the `index.html` of the directory at it, through a symlink that resolves outside `realRoot`. `send` follows
+ * symlinks, and its `..` and dotfile checks read the path as written. The path is confined to `root` here, where the
+ * file system reads it.
  */
-async function resolvesOutside(target: string, realRoot: string): Promise<boolean> {
+export async function resolvesOutside(pathname: string, root: string, realRoot: string): Promise<boolean> {
+  const target = path.resolve(root, `.${pathname}`);
+  const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  if (target !== root && !target.startsWith(rootPrefix)) return true;
   const real = await realpath(target).catch(() => undefined);
   // Nothing there: `send` answers 404.
   if (real === undefined) return false;
@@ -175,12 +180,11 @@ export class UserContentListener {
   }
 
   /**
-   * A 404 for a file, or a directory's `index.html`, that a symlink under `root` points outside it; a symlink that
-   * stays under `root` is served. The path is checked when the request comes in: a process that can replace entries
-   * under `root` while the file is being served can still race it.
+   * A 404 for a path that leaves `root` by `..`, and for a file, or a directory's `index.html`, that a symlink under
+   * `root` points outside it; a symlink that stays under `root` is served. The path is checked when the request comes
+   * in: a process that can replace entries under `root` while the file is being served can still race it.
    */
   private confinedToRoot(root: string, realRoot: string): express.RequestHandler {
-    const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
     return (req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
       let pathname: string;
@@ -190,10 +194,9 @@ export class UserContentListener {
         // `send` answers a malformed path itself.
         return next();
       }
-      const target = path.resolve(root, `.${pathname}`);
-      // A null byte or `..` out of root: `send` refuses those as written.
-      if (pathname.includes('\0') || (target !== root && !target.startsWith(rootPrefix))) return next();
-      resolvesOutside(target, realRoot).then(
+      // A null byte: `send` refuses it as written.
+      if (pathname.includes('\0')) return next();
+      resolvesOutside(pathname, root, realRoot).then(
         (outside) => (outside ? res.status(404).type('text/plain').send('Not Found') : next()),
         next,
       );

@@ -202,6 +202,25 @@ describe('stdio-framer (issue #399)', () => {
     expect(resolved).toBe(true);
   });
 
+  it('settles a write held by backpressure on stop(), and a write after stop() at once', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough({ highWaterMark: 1 });
+    const { logger } = makeLog();
+    const framer = createStdioFramer({ input, output, log: logger, onFrame: () => undefined });
+    framer.start();
+    const held = framer.write({ jsonrpc: '2.0', id: 1, result: { payload: 'x'.repeat(1024) } });
+
+    framer.stop();
+    const afterStop = framer.write({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+
+    await expect(
+      Promise.race([
+        Promise.all([held, afterStop]).then(() => 'settled'),
+        new Promise((r) => setTimeout(r, 200, 'hung')),
+      ]),
+    ).resolves.toBe('settled');
+  });
+
   it('calls onClose exactly once when the input stream ends', async () => {
     const input = new PassThrough();
     const output = new PassThrough();

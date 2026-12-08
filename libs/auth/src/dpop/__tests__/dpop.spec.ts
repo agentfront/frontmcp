@@ -220,6 +220,49 @@ describe('DPoP helpers', () => {
     expect(bodies).toEqual(['{"id":2}', '{"id":2}']);
   });
 
+  it('rejects and cancels the body when the request is aborted while its body is still being read', async () => {
+    const key = await DpopKey.generate();
+    const server = jest.fn(async () => new Response('{}', { status: 200 }));
+    const send = dpopFetch(key, 'tok', server as unknown as typeof fetch);
+    const cancelled = jest.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{'));
+      },
+      cancel: cancelled,
+    });
+    const controller = new AbortController();
+
+    const pending = send(
+      new Request(URL_, { method: 'POST', body, duplex: 'half', signal: controller.signal } as RequestInit),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort(new Error('stop'));
+
+    await expect(pending).rejects.toThrow('stop');
+    expect(cancelled).toHaveBeenCalled();
+    expect(server).not.toHaveBeenCalled();
+  });
+
+  it('rejects at once for a request whose signal is already aborted', async () => {
+    const key = await DpopKey.generate();
+    const server = jest.fn(async () => new Response('{}', { status: 200 }));
+    const send = dpopFetch(key, 'tok', server as unknown as typeof fetch);
+    const body = new ReadableStream<Uint8Array>({ start() {} });
+
+    await expect(
+      send(
+        new Request(URL_, {
+          method: 'POST',
+          body,
+          duplex: 'half',
+          signal: AbortSignal.abort(new Error('gone')),
+        } as RequestInit),
+      ),
+    ).rejects.toThrow('gone');
+    expect(server).not.toHaveBeenCalled();
+  });
+
   it('does not retry a streamed body it cannot send twice', async () => {
     const key = await DpopKey.generate();
     const server = jest.fn(

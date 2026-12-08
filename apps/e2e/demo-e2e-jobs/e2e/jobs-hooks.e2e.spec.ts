@@ -105,6 +105,26 @@ test.describe('Job hooks E2E (#700)', () => {
     );
   });
 
+  test('a run cancelled while a hook holds its answer after finalize ends as cancelled', async ({ mcp }) => {
+    await mcp.tools.call('clear-job-audit', {});
+
+    const execution = mcp.tools.call('execute_job', { name: 'held-answer', input: {} });
+    let runId: string | undefined;
+    for (let poll = 0; poll < 100 && !runId; poll++) {
+      const audit = await mcp.tools.call('get-job-audit', {});
+      runId = audit.json<{ entries: AuditEntry[] }>().entries.find((entry) => entry.job === 'held-answer')?.runId;
+      if (!runId) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    if (!runId) throw new Error('the held-answer run was not audited');
+    const cancelled = await mcp.tools.call('cancel_job', { runId });
+    const result = await execution;
+
+    expect(cancelled).toBeSuccessful();
+    expect(result).toBeError('JOB_CANCELLED');
+    const status = await mcp.tools.call('get_job_status', { runId });
+    expect(status.json<{ state: string }>().state).toBe('cancelled');
+  });
+
   test('an answer a hook gives in place of finalize is checked by the output validator', async ({ mcp }) => {
     const result = await mcp.tools.call('execute_job', { name: 'skip-answered', input: {} });
 

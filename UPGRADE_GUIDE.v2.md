@@ -355,7 +355,10 @@ How `revokeAll()` and `deleteUser()` find credentials (BC2-074):
   (RFC 7009). It runs before the copies are deleted; with `strictRevoke: true` a failure keeps them and throws.
 - Optional: with `authProvidersVault.source` and providers with `connections: true`, give the source
   `listConnections(request)`, answering the connection ids it keeps for the caller. `revokeAll()` and `deleteUser()`
-  then revoke upstream the connections only the source keeps too; without it, only those the vault lists are.
+  then revoke upstream the connections only the source keeps too; without it, only those the vault lists are. A
+  source that cannot delete what it keeps (no `delete()` for `revoke()` and `revokeAll()`, no `deleteUser()` for
+  `deleteUser()`) makes the call throw `CredentialChangeRefusedError` while it keeps a live credential, or one
+  `onRevoke` would revoke.
 
 Several accounts per provider, and provider names (BC2-075):
 
@@ -694,8 +697,10 @@ same REST API: replace `'vercel-kv'` with `'upstash'`, a `vercelKv` block with `
 `@upstash/redis`. Upstash reads `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; a store Vercel migrated keeps
 its URL and token in `KV_REST_API_URL` and `KV_REST_API_TOKEN`, so pass those as `url` and `token`, or set the same
 values under the Upstash names. `frontmcp upgrade` makes these edits where the config is a literal. A production server that
-left its store to auto-detection with only `KV_REST_API_URL` and `KV_REST_API_TOKEN` set no longer starts: set the
-Upstash variables, or `type: 'memory'` where process memory is what you want.
+left its store to auto-detection with only `KV_REST_API_URL` and `KV_REST_API_TOKEN` set no longer starts. Install
+`@upstash/redis` and set `type: 'upstash'` with the same values copied to `UPSTASH_REDIS_REST_URL` and
+`UPSTASH_REDIS_REST_TOKEN` or passed as `upstash: { url, token }` (the Upstash store does not read the `KV_REST_API_*`
+variables), or set `type: 'memory'` where process memory is what you want.
 
 ```typescript
 // 1.x
@@ -705,8 +710,11 @@ await createStorage({ type: 'vercel-kv' })
 
 // 2.0
 @FrontMcp({ redis: { provider: 'upstash', url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] } })
-RememberPlugin.init({ type: 'upstash' })
-await createStorage({ type: 'upstash' })
+RememberPlugin.init({ type: 'upstash' }) // UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN
+await createStorage({
+  type: 'upstash',
+  upstash: { url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] },
+})
 ```
 
 To check: start the server once. The keys stay where they were (same `keyPrefix`), so sessions and cached entries are

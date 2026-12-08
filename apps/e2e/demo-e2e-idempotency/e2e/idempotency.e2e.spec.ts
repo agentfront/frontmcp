@@ -53,6 +53,65 @@ test.describe('Idempotency keys E2E', () => {
     expect(again.raw._meta?.['frontmcp/idempotency']).toBeUndefined();
   });
 
+  test('keeps the refusal of an output the schema refuses, so a repeat does not charge again', async ({ mcp }) => {
+    const before = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+    const refused = await mcp.tools.call('misreported_charge', { amount: 8 }, { idempotencyKey: 'misreported-1' });
+    const repeat = await mcp.tools.call('misreported_charge', { amount: 8 }, { idempotencyKey: 'misreported-1' });
+    const after = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+
+    expect(refused).toBeError('INVALID_OUTPUT');
+    expect(repeat).toBeError('INVALID_OUTPUT');
+    expect(after - before).toBe(1);
+  });
+
+  test('keeps the answer a hook after execute() repaired, so a repeat replays it and does not charge again', async ({
+    mcp,
+  }) => {
+    const before = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+    const first = await mcp.tools.call('repaired_charge', { amount: 6 }, { idempotencyKey: 'repaired-1' });
+    const repeat = await mcp.tools.call('repaired_charge', { amount: 6 }, { idempotencyKey: 'repaired-1' });
+    const after = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+
+    expect(first).toBeSuccessful();
+    expect(first.raw.structuredContent).toMatchObject({ amount: 6 });
+    expect(repeat).toBeSuccessful();
+    expect(repeat.raw.structuredContent).toEqual(first.raw.structuredContent);
+    expect(repeat.raw._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+    expect(after - before).toBe(1);
+  });
+
+  test('keeps the error of a call a hook failed after the charge, so a repeat does not charge again', async ({
+    mcp,
+  }) => {
+    const before = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+    const failed = await mcp.tools.call('hook_failed_charge', { amount: 5 }, { idempotencyKey: 'hook-failed-1' });
+    const repeat = await mcp.tools.call('hook_failed_charge', { amount: 5 }, { idempotencyKey: 'hook-failed-1' });
+    const after = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+
+    expect(failed).toBeError();
+    const code = (failed.raw._meta as { code?: string }).code;
+    expect(code).toBeDefined();
+    expect(repeat).toBeError(code);
+    expect(after - before).toBe(1);
+  });
+
+  test('replays the connect request a hook raised after the charge, with its data, and does not charge again', async ({
+    mcp,
+  }) => {
+    const before = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+    const first = await mcp.tools.call('connect_after_charge', { amount: 4 }, { idempotencyKey: 'connect-1' });
+    const repeat = await mcp.tools.call('connect_after_charge', { amount: 4 }, { idempotencyKey: 'connect-1' });
+    const after = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+
+    const data = { providers: ['crm'], authUrl: 'https://crm.example.com/connect' };
+    expect(first).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect(first.raw._meta).toMatchObject(data);
+    expect(repeat).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect(repeat.raw._meta).toMatchObject(data);
+    expect(repeat.raw.content).toEqual(first.raw.content);
+    expect(after - before).toBe(1);
+  });
+
   test('replays a result whose output holds a Date, as the first call sent it', async ({ mcp }) => {
     const first = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
     const repeat = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });

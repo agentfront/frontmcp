@@ -180,6 +180,14 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
   }
 
   /**
+   * Runs once the run's finalize stages ended, however they ended: also when a stage or hook failed before the
+   * `finalize` stage ran. Where a flow lets go of what it holds for the run; what it throws is logged and dropped.
+   */
+  async afterFinalizeStages(): Promise<void> {
+    return undefined;
+  }
+
+  /**
    * A provider for a hook or stage: one of the run's own (its request's context providers included), else one of
    * the server's, else one of the app that owns the entry the run serves (its tool, resource, prompt or job).
    */

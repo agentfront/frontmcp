@@ -4,7 +4,7 @@ import { assertValidPattern, createUpstashClient, type UpstashConnection } from 
 import {
   callerKeyOf,
   doubledPrefixKey,
-  doubledPrefixPattern,
+  doubledPrefixScan,
   prefixedStoreKey,
   prefixedStorePattern,
   SET_IF_NEITHER_KEY_EXISTS_SCRIPT,
@@ -177,9 +177,11 @@ export default class RememberUpstashProvider implements RememberStoreInterface {
     for (const key of await this.scan(prefixedStorePattern(this.keyPrefix, pattern))) {
       result.add(callerKeyOf(this.keyPrefix, pattern, key));
     }
-    const doubledPattern = doubledPrefixPattern(this.keyPrefix, pattern);
-    if (doubledPattern) {
-      for (const key of await this.scan(doubledPattern)) result.add(key.slice(this.keyPrefix.length));
+    const doubled = doubledPrefixScan(this.keyPrefix, pattern);
+    if (doubled) {
+      for (const key of await this.scan(doubled.match)) {
+        if (doubled.matches(key)) result.add(key.slice(this.keyPrefix.length));
+      }
     }
     return [...result];
   }

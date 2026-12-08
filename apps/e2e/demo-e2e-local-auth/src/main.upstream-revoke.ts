@@ -1,10 +1,15 @@
 // A local-mode server whose providers revoke upstream with onRevoke, on a SQLite vault and a credential source that
 // keeps one credential (e2e/local-auth-upstream-revoke.e2e.spec.ts). REVOCATION_URL is the spec's fake RFC 7009 endpoint.
-// READ_ONLY_SOURCE=1 gives the credential source no delete().
+// READ_ONLY_SOURCE=1 gives the credential source no delete(), and an expired `billing` credential with a refresh token.
 import type { Credential, CredentialRevokeContext, CredentialSource, CredentialSourceRequest } from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
-import { MAIL_WORK_SOURCE_TOKEN, NOTES_SOURCE_TOKEN, UpstreamRevokeApp } from './apps/upstream-revoke';
+import {
+  BILLING_SOURCE_REFRESH_TOKEN,
+  MAIL_WORK_SOURCE_TOKEN,
+  NOTES_SOURCE_TOKEN,
+  UpstreamRevokeApp,
+} from './apps/upstream-revoke';
 
 const port = parseInt(process.env['PORT'] ?? '3163', 10);
 const revocationUrl = process.env['REVOCATION_URL'] ?? 'http://127.0.0.1:9/revoke';
@@ -33,12 +38,22 @@ const keptBySource = new Map([
   ['mail:work', MAIL_WORK_SOURCE_TOKEN],
 ]);
 const nameOf = (name: string, connection?: string) => (connection ? `${name}:${connection}` : name);
+const readOnly = process.env['READ_ONLY_SOURCE'] === '1';
+const expiredBilling: Credential = {
+  type: 'oauth',
+  accessToken: 'billing-e2e-source-access-placeholder',
+  refreshToken: BILLING_SOURCE_REFRESH_TOKEN,
+  tokenType: 'Bearer',
+  expiresAt: 1,
+  scopes: [],
+};
 const source: CredentialSource = {
   get: async ({ provider: name, connection }) => {
+    if (readOnly && name === 'billing' && !connection) return expiredBilling;
     const token = keptBySource.get(nameOf(name, connection));
     return token ? { type: 'bearer', token } : null;
   },
-  ...(process.env['READ_ONLY_SOURCE'] !== '1' && {
+  ...(!readOnly && {
     delete: async ({ provider: name, connection, allConnections }: CredentialSourceRequest) => {
       for (const kept of [...keptBySource.keys()]) {
         if (kept === nameOf(name, connection) || (allConnections && kept.startsWith(`${name}:`))) {
@@ -87,6 +102,7 @@ const provider = (name: string) => ({
       { ...provider('ledger'), onRevoke: revokeAt, strictRevoke: true },
       { ...provider('wiki'), onRevoke: revokeAt },
       { ...provider('notes'), onRevoke: revokeAt },
+      { ...provider('billing'), onRevoke: revokeAt },
       { ...provider('mail'), connections: true, onRevoke: revokeAt },
     ],
   },

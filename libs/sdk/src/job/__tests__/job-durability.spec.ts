@@ -416,6 +416,36 @@ class InterruptedAtEndStore extends MemoryJobStateStore {
   }
 }
 
+/** A store whose first completion write is kept but answers with an error, as a store whose expiry write failed. */
+class CompletionKeptThenThrowsStore extends MemoryJobStateStore {
+  private thrown = false;
+
+  override async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+  ): Promise<boolean> {
+    const written = await super.updateUnfinishedRun(runId, updates);
+    if (updates.state === 'completed' && !this.thrown) {
+      this.thrown = true;
+      throw new Error('expiry write failed');
+    }
+    return written;
+  }
+}
+
+/** A store on which another attempt's completion is kept just before this one's completion is written. */
+class OtherCompletionAtEndStore extends MemoryJobStateStore {
+  override async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+  ): Promise<boolean> {
+    if (updates.state === 'completed') {
+      await super.updateRun(runId, { state: 'completed', attempt: 7, result: { ok: false }, completedAt: Date.now() });
+    }
+    return super.updateUnfinishedRun(runId, updates);
+  }
+}
+
 /** A store on which another process ends a run as its detached runner records itself on it. */
 class EndedAtTakeoverStore extends MemoryJobStateStore {
   override async updateUnfinishedRun(
@@ -622,6 +652,29 @@ describe('durable jobs', () => {
 
       await waitFor(() => cleanups.includes('c7:cancel'), 'the cleanup');
       expect((await store.getRun(started.runId))?.state).toBe('cancelled');
+      await manager.dispose();
+    });
+
+    it('reports a completion the store kept before its write failed as completed', async () => {
+      const store = new CompletionKeptThenThrowsStore();
+      const scope = scopeOf(server);
+      const manager = new JobExecutionManager(store, scope.logger, undefined, scope);
+
+      const answer = await manager.executeJob(jobOf(server, 'quick_job'), { tag: 'kept' });
+
+      expect(answer).toEqual(expect.objectContaining({ state: 'completed', result: { ok: true } }));
+      expect((await store.getRun(answer.runId))?.state).toBe('completed');
+      await manager.dispose();
+    });
+
+    it("never reports a completion another attempt stored as this run's", async () => {
+      const store = new OtherCompletionAtEndStore();
+      const scope = scopeOf(server);
+      const manager = new JobExecutionManager(store, scope.logger, undefined, scope);
+
+      await expect(manager.executeJob(jobOf(server, 'quick_job'), { tag: 'other' })).rejects.toMatchObject({
+        code: 'JOB_INTERRUPTED',
+      });
       await manager.dispose();
     });
 

@@ -242,7 +242,7 @@ export const codeCallVmOptionsSchema = z
     rapidEnumerationThreshold: z.number().int().positive().optional(),
 
     /**
-     * Per-tool values of `rapidEnumerationThreshold`, by tool name, e.g. `{ 'users:get': 100 }`.
+     * Per-tool values of `rapidEnumerationThreshold`, by tool name, e.g. `{ 'users.get': 100 }`.
      */
     rapidEnumerationOverrides: z.record(z.string(), z.number().int().positive()).optional(),
   })

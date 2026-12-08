@@ -1003,10 +1003,27 @@ export class JobExecutionManager {
         }
         continue;
       }
-      // A hook may keep the flow from recording, or the run store failed its write; the run record
-      // still gets the outcome. The job ran: a store error from here on is never retried.
+      // The flow records a completed attempt only once its answer is checked, here: a store that fails the
+      // write gets it once more. The job ran: a store error from here on is never retried.
       const { result, logs } = answer;
-      await run.ensureRecorded({ state: 'completed', attempt, result, logs });
+      const completed: JobAttemptOutcome = { state: 'completed', attempt, result, logs };
+      try {
+        await run.ensureRecorded(completed);
+      } catch (error) {
+        this.logger.warn(
+          `Could not record run ${runId} as completed, writing it once more: ${toJobError(error).message}`,
+        );
+        await run.ensureRecorded(completed);
+      }
+      // A cancel that came while a hook still held the answer ended the run, as its record says; so did another
+      // process that took the run for gone, and runs the job's cleanup itself
+      if (run.endedAs === 'cancelled') {
+        await run.cleanUp('cancel');
+        throw new JobCancelledError(runId);
+      }
+      if (run.endedAs !== 'completed') {
+        throw new JobInterruptedError(runId, 'another process ended it before its completion was recorded');
+      }
       // Every attempt's lines, as the run record keeps them
       return { runId, result, state: 'completed', logs: [...run.logs] };
     }
@@ -1028,14 +1045,15 @@ export class JobExecutionManager {
     runId: string,
     outcome: JobAttemptOutcome,
     logs: readonly string[],
-  ): Promise<void> {
+  ): Promise<JobExecutionState | undefined> {
     await this.progressFlushers.get(runId)?.flush();
     // The outcome carries every line logged so far
     this.logFlushers.get(runId)?.drop();
     const state = await this.withRunLock(runId, () => this.writeOutcome(runId, outcome, logs));
-    if (!state) return;
+    if (!state) return undefined;
     const attempt = state === 'retrying' ? { attempt: outcome.attempt } : {};
     await this.notify({ type: 'job:status', runId, state, jobName: job.name, ...attempt });
+    return state;
   }
 
   /**
@@ -1083,14 +1101,19 @@ export class JobExecutionManager {
 
   /**
    * Write the state a run moves to unless it already ended, answering the state written; when another process
-   * ended it first, a cancel is still this run's end to tell, and any other end is not.
+   * ended it first, a cancel is still this run's end to tell, and any other end is not; neither is a completion,
+   * unless it is this attempt's with this result (an earlier write the store kept before it failed).
    */
   private async writeEnd(
     runId: string,
     update: Partial<JobRunRecord | WorkflowRunRecord> & { state: JobExecutionState },
   ): Promise<JobExecutionState | undefined> {
     if (await this.write(runId, update)) return update.state;
-    return (await this.stateStore.getRun(runId))?.state === 'cancelled' ? 'cancelled' : undefined;
+    const stored = await this.stateStore.getRun(runId);
+    if (stored?.state === 'cancelled') return 'cancelled';
+    return update.state === 'completed' && stored?.state === 'completed' && sameCompletion(stored, update)
+      ? 'completed'
+      : undefined;
   }
 
   // ---- Private: background execution ----
@@ -1324,11 +1347,18 @@ class RunRecorder implements JobRunRecorder {
   private ended: string[] = [];
   /** The lines the running attempt logged so far. */
   private current: string[] = [];
+  /** The state the run record took when the run's last attempt was written: `cancelled` when a cancel won. */
+  endedAs?: JobExecutionState;
+  /** The last attempt's run of the job's `cleanup`. */
+  private cleanup?: (reason: JobInterruptReason) => Promise<void>;
 
   constructor(
     readonly runId: string,
     readonly maxAttempts: number,
-    private readonly write: (outcome: JobAttemptOutcome, logs: readonly string[]) => Promise<void>,
+    private readonly write: (
+      outcome: JobAttemptOutcome,
+      logs: readonly string[],
+    ) => Promise<JobExecutionState | undefined>,
     private readonly writeProgress: (progress: JobRunProgress) => Promise<void>,
     private readonly writeLogs: (logs: string[]) => void,
   ) {}
@@ -1352,14 +1382,27 @@ class RunRecorder implements JobRunRecorder {
   async recordAttempt(outcome: JobAttemptOutcome): Promise<void> {
     if (outcome.state !== 'retrying') this.finished = true;
     // A completed attempt's answer carries its lines (a hook may have answered for it)
-    this.ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
+    const taken = this.current.length;
+    const ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
+    const state = await this.write(outcome, ended);
+    if (outcome.state !== 'retrying') this.endedAs = state;
+    // Lines the ended attempt logged while the write was pending are kept with it, for the next write
+    this.ended = [...ended, ...this.current.slice(taken)];
     this.current = [];
-    await this.write(outcome, this.ended);
     this.recorded.add(outcome.attempt);
   }
 
   async ensureRecorded(outcome: JobAttemptOutcome): Promise<void> {
     if (!this.recorded.has(outcome.attempt)) await this.recordAttempt(outcome);
+  }
+
+  keepCleanup(cleanup: (reason: JobInterruptReason) => Promise<void>): void {
+    this.cleanup = cleanup;
+  }
+
+  /** Run the last attempt's job `cleanup`, unless it already ran. */
+  async cleanUp(reason: JobInterruptReason): Promise<void> {
+    await this.cleanup?.(reason);
   }
 }
 
@@ -1399,6 +1442,16 @@ function storedRunError(error: Error): { message: string; name: string } {
 /** What a cancel writes to the run record. */
 function cancelledUpdate(reason: JobCancelledError): Partial<JobRunRecord> & { state: 'cancelled' } {
   return { state: 'cancelled', error: { message: reason.message, name: reason.name }, completedAt: Date.now() };
+}
+
+/** Whether a stored completion is the one `update` writes: the same attempt, with the same result. */
+function sameCompletion(stored: JobRunRecord, update: Partial<JobRunRecord>): boolean {
+  if (stored.attempt !== update.attempt) return false;
+  try {
+    return JSON.stringify(stored.result) === JSON.stringify(update.result);
+  } catch {
+    return false;
+  }
 }
 
 /** The state a run ends in when its last attempt failed with `error`. */

@@ -57,6 +57,28 @@ describe('IdempotencyLedger', () => {
     );
   });
 
+  it('hands a checkpoint to one repeat, which holds the key until it keeps the result', async () => {
+    const resumable = (output: unknown) => typeof output === 'object' && output !== null && 'awaitingInput' in output;
+    const ledger = new IdempotencyLedger(storage);
+    const first = await ledger.claim(call({ resumable }));
+    if (first.replay) throw new Error('expected a claim');
+    await first.complete({ awaitingInput: { executed: { output: { chargeId: 'ch_1' } } } });
+
+    const resumed = await ledger.claim(call({ resumable }));
+    if (resumed.replay) throw new Error('expected the checkpoint to be resumed');
+    expect(resumed.resumed).toEqual({ awaitingInput: { executed: { output: { chargeId: 'ch_1' } } } });
+    await expect(ledger.claim(call({ resumable }))).rejects.toBeInstanceOf(IdempotencyKeyInProgressError);
+    await expect(ledger.claim(call({ resumable, arguments: { amount: 1 } }))).rejects.toBeInstanceOf(
+      IdempotencyKeyConflictError,
+    );
+    await resumed.complete({ chargeId: 'ch_1', receipt: 'r_1' });
+
+    await expect(ledger.claim(call({ resumable }))).resolves.toEqual({
+      replay: true,
+      output: { chargeId: 'ch_1', receipt: 'r_1' },
+    });
+  });
+
   it('refuses a repeat while the first call still runs', async () => {
     const ledger = new IdempotencyLedger(storage);
     await ledger.claim(call());

@@ -486,8 +486,10 @@ export class RememberAccessor {
   /**
    * Writes a value after its index entry, so a failed write never leaves a value that quota, the retention sweep and
    * erasure cannot see, and checks the quota with that entry already in the index: writers racing for the last slot
-   * may all be refused, but never all pass. A refused or failed write puts the previous index entry back, only while
-   * the index still holds its own entry; writes of one key on this instance run one at a time.
+   * may all be refused, but never all pass. A refused or failed write, the index write itself included, puts the
+   * previous index entry back, only while the index still holds its own entry (an index write that never landed puts
+   * nothing back); writes of one key on this instance run one at a time. The index entry gets its TTL only once the
+   * value is written, so it cannot expire before a rollback has put the previous one back.
    */
   private async writeIndexedValue(
     key: string,
@@ -500,36 +502,59 @@ export class RememberAccessor {
     const write = async () => {
       const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
       const written = JSON.stringify({ ...entry, writeId: randomUUID() });
-      if (indexKey) await this.store.setValue(indexKey, written, ttlSeconds);
       try {
+        if (indexKey) await this.store.setValue(indexKey, written);
         await this.assertWithinQuota(entry);
         await this.store.setValue(entry.key, serialized, ttlSeconds);
       } catch (error) {
         if (indexKey) await this.restoreIndexEntry(indexKey, written, previous);
         throw error;
       }
+      if (indexKey && ttlSeconds !== undefined) await this.expireIndexEntry(indexKey, written, ttlSeconds);
     };
     await (indexKey ? oneWriteAtATime(this.store, indexKey, write) : write());
     // The 1.x copy goes only once its replacement is written
     await this.forgetLegacyToolEntry(key, entry.scope);
   }
 
+  /** Gives `indexKey` its TTL while it still holds `written`: an entry another operation replaced or erased stays so. */
+  private async expireIndexEntry(indexKey: string, written: string, ttlSeconds: number): Promise<void> {
+    if (this.store.replaceIfEquals) {
+      await this.store.replaceIfEquals(indexKey, written, written, ttlSeconds);
+      return;
+    }
+    if ((await this.store.getValue<unknown>(indexKey)) === written) {
+      await this.store.setValue(indexKey, written, ttlSeconds);
+    }
+  }
+
   /**
-   * Puts `previous` back under `indexKey` (or deletes it) while it still holds `written`: a store that compares and
-   * deletes in one step does so, and the previous entry is then put back only where no other write set one meanwhile.
+   * Puts `previous` back under `indexKey` (or deletes it) while it still holds `written`, in one step on a store that
+   * compares and replaces (or deletes): the previous entry is never missing meanwhile, so a write of another key cannot
+   * take its slot. A store that compares and deletes, and sets only an absent key, deletes and then puts it back only
+   * where no other write set one meanwhile. Other stores read and then write, and a write landing between the two can
+   * be overwritten. Nothing is put back once the index no longer holds `written`, including when it never did.
    */
   private async restoreIndexEntry(indexKey: string, written: string, previous: RememberIndexEntry | undefined) {
     const now = Date.now();
     const restored = previous && !isExpiredIndexEntry(previous, now) ? previous : undefined;
     const ttlSeconds = restored?.expiresAt !== undefined ? remainingSeconds(restored.expiresAt, now) : undefined;
-    if (this.store.deleteIfEquals) {
-      if (!(await this.store.deleteIfEquals(indexKey, written)) || !restored) return;
-      if (this.store.setIfAbsent) await this.store.setIfAbsent(indexKey, JSON.stringify(restored), ttlSeconds);
-      else await this.store.setValue(indexKey, JSON.stringify(restored), ttlSeconds);
+    if (restored && this.store.replaceIfEquals) {
+      await this.store.replaceIfEquals(indexKey, written, JSON.stringify(restored), ttlSeconds);
+      return;
+    }
+    if (!restored && this.store.deleteIfEquals) {
+      await this.store.deleteIfEquals(indexKey, written);
+      return;
+    }
+    if (restored && this.store.deleteIfEquals && this.store.setIfAbsent) {
+      if (await this.store.deleteIfEquals(indexKey, written)) {
+        await this.store.setIfAbsent(indexKey, JSON.stringify(restored), ttlSeconds);
+      }
       return;
     }
     const current = await this.store.getValue<unknown>(indexKey);
-    if (current !== undefined && current !== written) return;
+    if (current !== written) return;
     if (restored) await this.store.setValue(indexKey, JSON.stringify(restored), ttlSeconds);
     else await this.store.delete(indexKey);
   }

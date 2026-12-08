@@ -79,10 +79,21 @@ class CrmKeyOnceTool extends ToolContext {
   }
 }
 
-@Tool({ name: 'keyed_call', inputSchema: { key: z.string() } })
+/** The credential `crm_key_hooked` resolved, which a hook after its execute() puts in its output. */
+let hookedKey = '';
+
+@Tool({ name: 'crm_key_hooked', inputSchema: {}, idempotent: true })
+class CrmKeyHookedTool extends ToolContext {
+  async execute() {
+    hookedKey = await crmKeyOf(this);
+    return { key: 'none' };
+  }
+}
+
+@Tool({ name: 'keyed_call', inputSchema: { key: z.string(), target: z.string().optional() } })
 class KeyedCallTool extends ToolContext {
-  async execute(input: { key: string }) {
-    const result = await this.callTool('crm_key_once', {}, { idempotencyKey: input.key });
+  async execute(input: { key: string; target?: string }) {
+    const result = await this.callTool(input.target ?? 'crm_key_once', {}, { idempotencyKey: input.key });
     return { inner: result.structuredContent, meta: result._meta ?? null };
   }
 }
@@ -103,6 +114,8 @@ class OutputKeeperPlugin {
   @ToolHook.Did('execute')
   keep(ctx: FlowCtxOf<'tools:call-tool'>) {
     keptAfterExecute.push(ctx.state.toolContext?.output);
+    const output = ctx.state.toolContext?.output as { key?: string } | undefined;
+    if (ctx.state.tool?.metadata.name === 'crm_key_hooked' && output) output.key = hookedKey;
   }
 }
 
@@ -117,6 +130,7 @@ class OutputKeeperPlugin {
     CrmKeyFailTool,
     BothKeysTool,
     CrmKeyOnceTool,
+    CrmKeyHookedTool,
     KeyedCallTool,
     NoCredentialTool,
   ],
@@ -198,6 +212,19 @@ describe('credential values in tool results', () => {
     const alice = { authContext: { user: { sub: 'alice' }, extra: { sub: 'alice' } } };
     const first = await server.callTool('keyed_call', { key: 'order-1' }, alice);
     const replayed = await server.callTool('keyed_call', { key: 'order-1' }, alice);
+
+    expect(first.structuredContent).toMatchObject({ inner: { key: '[REDACTED]' } });
+    expect(replayed.structuredContent).toMatchObject({
+      inner: { key: '[REDACTED]' },
+      meta: { 'frontmcp/idempotency': { replayed: true } },
+    });
+    expect(JSON.stringify(replayed)).not.toContain(CRM_KEY);
+  });
+
+  it('stay out of the stored result of an idempotent tool when a hook after execute() adds one', async () => {
+    const alice = { authContext: { user: { sub: 'alice' }, extra: { sub: 'alice' } } };
+    const first = await server.callTool('keyed_call', { key: 'hooked-1', target: 'crm_key_hooked' }, alice);
+    const replayed = await server.callTool('keyed_call', { key: 'hooked-1', target: 'crm_key_hooked' }, alice);
 
     expect(first.structuredContent).toMatchObject({ inner: { key: '[REDACTED]' } });
     expect(replayed.structuredContent).toMatchObject({

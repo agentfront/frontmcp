@@ -2,7 +2,8 @@
  * A provider's `onRevoke` on a real local-mode server with a SQLite vault (#1674): `revoke()`, `revokeAll()` and
  * `deleteUser()` call a fake RFC 7009 revocation endpoint before the vault deletes its copy, a failure is reported and
  * the copy deleted unless `strictRevoke` is set, `revokeAll()` finds a credential only the vault's index lists, and a
- * credential only the credential source keeps (a named connection it lists included) is revoked upstream too.
+ * credential only the credential source keeps (a named connection it lists included) is revoked upstream too, when the
+ * source can delete it; a source that cannot delete one it keeps refuses the revocation or the user deletion.
  */
 import * as fs from 'fs';
 import { createServer, type Server } from 'http';
@@ -226,6 +227,22 @@ describe('onRevoke with a credential source that has no delete()', () => {
     ['revokeAll()', 'revoke-all', {}],
   ])('refuses %s of a credential only the source keeps without revoking it upstream', async (_call, tool, args) => {
     const result = await client.tools.call(tool, args);
+
+    expect(result).toBeError();
+    expect((result.raw._meta as { code?: string }).code).toBe('CREDENTIAL_CHANGE_REFUSED');
+    expect(endpoint.received).toEqual([]);
+  });
+
+  it('refuses revoke() of an expired credential with a refresh token only the source keeps', async () => {
+    const result = await client.tools.call('revoke-one', { provider: 'billing' });
+
+    expect(result).toBeError();
+    expect((result.raw._meta as { code?: string }).code).toBe('CREDENTIAL_CHANGE_REFUSED');
+    expect(endpoint.received).toEqual([]);
+  });
+
+  it('refuses deleteUser() while a source without deleteUser() keeps a connection it lists', async () => {
+    const result = await client.tools.call('delete-me', {});
 
     expect(result).toBeError();
     expect((result.raw._meta as { code?: string }).code).toBe('CREDENTIAL_CHANGE_REFUSED');

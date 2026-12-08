@@ -12,6 +12,7 @@ import type { FrontMcpContextValue } from '../types';
 jest.mock('@frontmcp/sdk', () => ({
   formatToolsForPlatform: (tools: unknown) => tools,
   formatResultForPlatform: (result: unknown) => result,
+  providerToolNamesFor: () => ({ toProvider: (name: string) => name, toMcp: (name: string) => name }),
 }));
 
 jest.mock('@frontmcp/utils', () => ({
