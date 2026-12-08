@@ -39,7 +39,7 @@ import { tool as toolDecorator } from '../common/decorators/tool.decorator';
 import { runOnSurface } from '../context/call-surface';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
-import { runAsTool } from '../context/running-tool';
+import { runAsTool, runningToolOf } from '../context/running-tool';
 import {
   AgentConfigKeyNotFoundError,
   AgentConfigurationError,
@@ -939,7 +939,7 @@ export class AgentInstance<
       // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled` or `authorities`
       await this.assertToolEnabled(tool);
       await this.assertToolAuthorized(tool, ctx.authInfo, args);
-      const runningTool = { name: tool.name, fullName: tool.fullName };
+      const runningTool = runningToolOf(tool);
       // The tool's code sees the agent's surface as `getCallSurface()`, as it would through the flow.
       return runOnSurface(AGENT_SURFACE, async () => {
         // The agent's context providers are the agent's, not the tool's: the tool builds its own.

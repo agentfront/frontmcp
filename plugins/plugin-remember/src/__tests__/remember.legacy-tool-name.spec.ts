@@ -80,6 +80,9 @@ describe('RememberAccessor 1.x tool names', () => {
     expect(legacyToolNameOf({ name: 'notes', fullName: 'notebook.notes' })).toBe('notebook:notes');
     expect(legacyToolNameOf({ name: 'notes', fullName: 'acme.api.notes' })).toBe('acme.api:notes');
     expect(legacyToolNameOf({ name: 'get.status', fullName: 'status.get.status' })).toBe('status:get.status');
+    expect(legacyToolNameOf({ name: 'esm.echo', fullName: 'billing.esm.echo', namespace: 'esm' })).toBe(
+      'billing:esm:echo',
+    );
     expect(legacyToolNameOf({ name: 'notes', fullName: 'notes' })).toBeUndefined();
     expect(legacyToolNameOf(undefined)).toBeUndefined();
   });
@@ -93,6 +96,22 @@ describe('RememberAccessor 1.x tool names', () => {
     await expect(accessor.list({ scope: 'tool' })).resolves.toEqual(['note']);
     await accessor.forget('note', { scope: 'tool' });
     expect(store.data.size).toBe(0);
+  });
+
+  it('reads, updates and forgets the 1.x value of a package tool, whose namespace 1.x joined with ":"', async () => {
+    runningTool = { name: 'esm.echo', fullName: 'billing.esm.echo', namespace: 'esm' };
+    const legacyPrefix = `remember:v2:tool:${encodeURIComponent('billing:esm:echo')}:${SESSION}:`;
+    store.data.set(`${legacyPrefix}note`, await legacyValue('from 1.x', 'billing:esm:echo'));
+
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
+    await expect(accessor.list({ scope: 'tool' })).resolves.toEqual(['note']);
+    await expect(accessor.update('note', 'updated', { scope: 'tool' })).resolves.toBe(true);
+    expect(store.data.has(`${legacyPrefix}note`)).toBe(false);
+    await expect(accessor.get('note', { scope: 'tool' })).resolves.toBe('updated');
+
+    store.data.set(`${legacyPrefix}other`, await legacyValue('older', 'billing:esm:echo'));
+    await accessor.forget('other', { scope: 'tool' });
+    expect(store.data.has(`${legacyPrefix}other`)).toBe(false);
   });
 
   it.each(['forget', 'set', 'update'] as const)(

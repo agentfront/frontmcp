@@ -9,6 +9,7 @@ import {
   tenantOf,
   type FrontMcpContext,
   type FrontMcpLogger,
+  type RunningTool,
 } from '@frontmcp/sdk';
 import { escapeGlob, NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
@@ -58,16 +59,22 @@ function byteLength(text: string): number {
 /**
  * The 1.x full name of a tool, whose owner id and name were joined with `:`: `notebook:notes` for `notebook.notes`.
  * The running tool's `name` marks where its owner id ends, so a dotted owner id or name keeps its dots
- * (`acme.api:notes` for app `acme.api`). `undefined` for a tool with no owner prefix. Tool-scoped memory stored under
- * it is read when the 2.0 name has none, so it survives the upgrade; new values are written under the 2.0 name only.
+ * (`acme.api:notes` for app `acme.api`), and an `App.esm()` or `App.remote()` namespace was joined with `:` too
+ * (`billing:esm:echo` for `billing.esm.echo`). `undefined` for a tool with no owner prefix. Tool-scoped memory stored
+ * under it is read when the 2.0 name has none, so it survives the upgrade; new values are written under the 2.0 name.
  *
  * TODO(3.0): remove the 1.x tool-name fallback.
  */
-export function legacyToolNameOf(tool: { name: string; fullName: string } | undefined): string | undefined {
+export function legacyToolNameOf(tool: RunningTool | undefined): string | undefined {
   if (!tool) return undefined;
   const ownerEnd = tool.fullName.length - tool.name.length - NAMESPACED_NAME_SEPARATOR.length;
   if (ownerEnd <= 0 || !tool.fullName.endsWith(`${NAMESPACED_NAME_SEPARATOR}${tool.name}`)) return undefined;
-  return `${tool.fullName.slice(0, ownerEnd)}:${tool.name}`;
+  const namespacePrefix = tool.namespace && `${tool.namespace}${NAMESPACED_NAME_SEPARATOR}`;
+  const name =
+    namespacePrefix && tool.name.startsWith(namespacePrefix)
+      ? `${tool.namespace}:${tool.name.slice(namespacePrefix.length)}`
+      : tool.name;
+  return `${tool.fullName.slice(0, ownerEnd)}:${name}`;
 }
 
 /**

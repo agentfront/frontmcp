@@ -59,7 +59,7 @@ import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/
 import { countBuiltin, errorCodeLabel } from '../../common/utils/builtin-counters';
 import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
 import { runOnSurface } from '../../context/call-surface';
-import { getRunningTool, runAsTool } from '../../context/running-tool';
+import { getRunningTool, runAsTool, runningToolOf } from '../../context/running-tool';
 import { canDeliverNotifications, handleWaitingFallback, type FallbackHandlerDeps } from '../../elicitation/helpers';
 import { resolveElicitationOwner } from '../../elicitation/helpers/fallback.helper';
 import {
@@ -1147,7 +1147,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       const executionAbort = linkedAbortController((ctx as { signal?: AbortSignal }).signal);
       this.state.set('executionAbort', executionAbort);
       // Built as the tool, so work its class starts during construction is attributed to it.
-      const context = runAsTool({ name: tool.name, fullName: tool.fullName }, () =>
+      const context = runAsTool(runningToolOf(tool), () =>
         tool.create(input.arguments, {
           ...ctx,
           progressToken,
@@ -1428,7 +1428,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
 
     const running = runOnSurface(callSurfaceOf(this.input.ctx), () =>
-      runAsTool({ name: tool.name, fullName: tool.fullName }, async () => {
+      runAsTool(runningToolOf(tool), async () => {
         await this.input.ctx.beforeExecute?.();
         if (toolContext.signal?.aborted) return;
         toolContext.output = await toolContext.execute(toolContext.input);
