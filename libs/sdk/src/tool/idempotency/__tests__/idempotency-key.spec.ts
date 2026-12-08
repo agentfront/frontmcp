@@ -75,9 +75,9 @@ describe('idempotencyStorageConfig', () => {
       prefix: 'mcp:idempotency:',
       fallback: 'error',
     });
-    expect(idempotencyStorageConfig({ redis: { provider: 'upstash' }, sqlite: { path: '/tmp/s.sqlite' } })).toMatchObject(
-      { type: 'upstash' },
-    );
+    expect(
+      idempotencyStorageConfig({ redis: { provider: 'upstash' }, sqlite: { path: '/tmp/s.sqlite' } }),
+    ).toMatchObject({ type: 'upstash' });
   });
 
   it('keeps results in memory with store: false', () => {

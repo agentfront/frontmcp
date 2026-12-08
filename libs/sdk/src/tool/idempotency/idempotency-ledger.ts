@@ -1,4 +1,4 @@
-import { canonicalJson, randomUUID, sha256Hex, type StorageAdapter } from '@frontmcp/utils';
+import { canonicalJson, randomUUID, sha256Hex, type RootStorage } from '@frontmcp/utils';
 
 import { IdempotencyKeyConflictError, IdempotencyKeyInProgressError } from '../../errors/idempotency.errors';
 
@@ -10,20 +10,27 @@ export interface IdempotentCall {
   arguments: unknown;
   /** Seconds a completed result is replayed. */
   ttlSeconds: number;
-  /** Seconds a running call holds its key before another call may claim it (a crashed process frees it). */
+  /** Seconds a running call holds its key, renewed while it runs; a crashed process frees it when they end. */
   leaseSeconds: number;
 }
 
 /** The call's result to replay, or the key claimed for this run. */
 export type IdempotencyClaim =
   | { replay: true; output: unknown }
-  | { replay: false; complete(output: unknown): Promise<void>; release(): Promise<void> };
+  | {
+      replay: false;
+      /** Keep the result, unless another call claimed the key after this claim's lease ended (then it rejects). */
+      complete(output: unknown): Promise<void>;
+      release(): Promise<void>;
+      /** Keep the key of a call that timed out held while `running` still runs, and then until its lease ends. */
+      holdWhile(running: Promise<unknown>): void;
+    };
 
 type LedgerRecord =
   | { state: 'running'; claim: string; argumentsHash: string }
   | { state: 'done'; argumentsHash: string; output: unknown };
 
-type LedgerStorage = Pick<StorageAdapter, 'get' | 'set' | 'delete'>;
+type LedgerStorage = Pick<RootStorage, 'get' | 'set' | 'setIfEquals' | 'expireIfEquals' | 'deleteIfEquals'>;
 
 function parseRecord(raw: string | null): LedgerRecord | undefined {
   if (raw === null) return undefined;
@@ -32,6 +39,21 @@ function parseRecord(raw: string | null): LedgerRecord | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Renew a running claim's lease every third of it until stopped or lost, so a call that runs longer keeps its key. */
+function renewLease(storage: LedgerStorage, recordKey: string, running: string, leaseSeconds: number): () => void {
+  const timer = setInterval(
+    () => {
+      storage.expireIfEquals(recordKey, running, leaseSeconds).then(
+        (held) => held || clearInterval(timer),
+        () => undefined,
+      );
+    },
+    Math.max(1, Math.floor(leaseSeconds / 3)) * 1000,
+  );
+  (timer as { unref?: () => void }).unref?.();
+  return () => clearInterval(timer);
 }
 
 /**
@@ -45,8 +67,8 @@ export class IdempotencyLedger {
     const recordKey = sha256Hex(canonicalJson([call.owner, call.tool, call.key]));
     const argumentsHash = sha256Hex(canonicalJson(call.arguments ?? {}));
     const claim = randomUUID();
-    const running: LedgerRecord = { state: 'running', claim, argumentsHash };
-    await this.storage.set(recordKey, JSON.stringify(running), {
+    const running = JSON.stringify({ state: 'running', claim, argumentsHash } satisfies LedgerRecord);
+    await this.storage.set(recordKey, running, {
       ifNotExists: true,
       ttlSeconds: call.leaseSeconds,
     });
@@ -59,15 +81,22 @@ export class IdempotencyLedger {
     if (record.argumentsHash !== argumentsHash) throw new IdempotencyKeyConflictError(call.tool);
     if (record.state === 'done') return { replay: true, output: record.output };
 
+    const stopRenewing = renewLease(this.storage, recordKey, running, call.leaseSeconds);
     return {
       replay: false,
       complete: async (output) => {
-        const done: LedgerRecord = { state: 'done', argumentsHash, output };
-        await this.storage.set(recordKey, JSON.stringify(done), { ttlSeconds: call.ttlSeconds });
+        stopRenewing();
+        const done = JSON.stringify({ state: 'done', argumentsHash, output } satisfies LedgerRecord);
+        if (!(await this.storage.setIfEquals(recordKey, running, done, { ttlSeconds: call.ttlSeconds }))) {
+          throw new Error(`The key of ${call.tool} was claimed again after its lease ended; the result was not kept`);
+        }
       },
       release: async () => {
-        const current = parseRecord(await this.storage.get(recordKey));
-        if (current?.state === 'running' && current.claim === claim) await this.storage.delete(recordKey);
+        stopRenewing();
+        await this.storage.deleteIfEquals(recordKey, running);
+      },
+      holdWhile: (execution) => {
+        execution.then(stopRenewing, stopRenewing);
       },
     };
   }

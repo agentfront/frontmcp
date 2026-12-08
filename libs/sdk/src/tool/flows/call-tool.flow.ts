@@ -1419,6 +1419,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       owner: () => idempotencyOwner(toolContext.tryGetContext()),
       arguments: this.state.required.input.arguments,
       serverTtlSeconds: this.scope.metadata.idempotency?.ttl,
+      timeoutMs,
       ledger: () => (this.scope as Scope).idempotencyLedger(),
     });
     if (idempotency?.replay) {
@@ -1451,8 +1452,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       }
       const redaction = redactHandedOutCredentialsInError(this.credentialsRequest(), error);
       if (redaction?.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'threw an error carrying');
-      // A timed-out call may still finish: its key stays held until the lease ends, so a repeat cannot run it twice
-      if (!(error instanceof ExecutionTimeoutError)) await idempotency?.release();
+      // A timed-out call may still run: its key stays held until it stops and its lease ends, so no repeat runs it
+      if (error instanceof ExecutionTimeoutError) idempotency?.holdWhile(running);
+      else await idempotency?.release();
       // FlowControl is a control-flow signal (this.fail / this.handled
       // from inside the tool). Re-throw without wrapping so callers (HTTP /
       // Direct / CLI) can extract the originating error from `originalError`

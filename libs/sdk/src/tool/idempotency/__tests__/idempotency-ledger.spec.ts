@@ -100,4 +100,58 @@ describe('IdempotencyLedger', () => {
       jest.useRealTimers();
     }
   });
+
+  describe('while a call runs', () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('renews its lease, so a call that runs past the lease keeps its key', async () => {
+      const ledger = new IdempotencyLedger(storage);
+      const first = await ledger.claim(call({ leaseSeconds: 3 }));
+      if (first.replay) throw new Error('expected a claim');
+
+      await jest.advanceTimersByTimeAsync(10_000);
+
+      await expect(ledger.claim(call())).rejects.toBeInstanceOf(IdempotencyKeyInProgressError);
+      await first.complete({ chargeId: 'ch_1' });
+      expect(await ledger.claim(call())).toEqual({ replay: true, output: { chargeId: 'ch_1' } });
+    });
+
+    it('holds the key of a timed-out call until it stops running, then until its lease ends', async () => {
+      const ledger = new IdempotencyLedger(storage);
+      const first = await ledger.claim(call({ leaseSeconds: 3 }));
+      if (first.replay) throw new Error('expected a claim');
+      let stop!: () => void;
+      first.holdWhile(new Promise<void>((resolve) => (stop = resolve)));
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      await expect(ledger.claim(call())).rejects.toBeInstanceOf(IdempotencyKeyInProgressError);
+
+      stop();
+      await jest.advanceTimersByTimeAsync(4_000);
+      expect((await ledger.claim(call())).replay).toBe(false);
+    });
+
+    it('keeps a late result from replacing the claim of a call that took the key after the lease ended', async () => {
+      const ledger = new IdempotencyLedger(storage);
+      const late = await ledger.claim(call({ leaseSeconds: 3 }));
+      if (late.replay) throw new Error('expected a claim');
+      const [recordKey] = await storage.keys('*');
+      await storage.delete(recordKey);
+      const current = await ledger.claim(call());
+      if (current.replay) throw new Error('expected a claim');
+
+      await expect(late.complete({ chargeId: 'ch_late' })).rejects.toThrow();
+      await late.release();
+
+      await expect(ledger.claim(call())).rejects.toBeInstanceOf(IdempotencyKeyInProgressError);
+      await current.complete({ chargeId: 'ch_2' });
+      expect(await ledger.claim(call())).toEqual({ replay: true, output: { chargeId: 'ch_2' } });
+    });
+  });
 });
