@@ -164,8 +164,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +772 and +778: configs parse http and transport options by the keys they set (#948)
   // Then +204 and +205: the well-known discovery flows load with their first request (#948)
   // Then +394 and +388: stand-ins keep fewer fields and parse without zod's JIT, and leftovers leave startup (#948)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_422_794 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_429_997 },
+  // Then +9,159 and +9,163: the review fixes of the 2.0 stack (name collisions, async output checks, flow owners)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_431_953 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_439_160 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -254,7 +255,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +90: configs parse http and transport options by the keys they set (#948)
 // Then +61: the well-known discovery flows load with their first request (#948)
 // Then +356: stand-ins keep fewer fields and parse without zod's JIT, and leftovers leave startup (#948)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 830_393;
+// Then +820: the review fixes of the 2.0 stack (name collisions, async output checks, flow owners)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 831_213;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
