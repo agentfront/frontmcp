@@ -5,13 +5,15 @@
  *   - protocol 2026-07-28: `input_required`, and the retry with the answers (in a `codecall.execute` run and in a
  *     resumed one), on the server that asked or the other one; two retries at once continue it once; a tool that runs
  *     two scripts in one request gets each its own continuation, and a script that already ended after a write is
- *     refused on the retry; corrected arguments too large for the paused run are refused;
+ *     refused on the retry; corrected arguments too large for the paused run are refused; `codecall.cancel` removes
+ *     the run's request link, and the retry and a resume then answer `RUN_CANCELLED`;
  *   - protocol 2025-11-25: a tool's question is asked inline, in a run and in a resumed run; a credential stop is
  *     continued by the same request once the user connected.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
@@ -113,6 +115,21 @@ describe('CodeCall runs a client signal stopped, continued by the retry E2E', ()
     return (listed.result?.structuredContent?.activities ?? []).filter(({ description }) =>
       description.startsWith(marker),
     ).length;
+  }
+
+  /** How many request links to paused runs the servers' shared store holds. */
+  function storedLinks(): number {
+    const db = new DatabaseSync(join(dir, 'runs.sqlite'), { readOnly: true });
+    try {
+      const row = db
+        .prepare(
+          "SELECT COUNT(*) AS links FROM kv WHERE key LIKE '%:links:%' AND (expires_at IS NULL OR expires_at > ?)",
+        )
+        .get(Date.now()) as { links: number };
+      return row.links;
+    } finally {
+      db.close();
+    }
   }
 
   beforeAll(async () => {
@@ -257,6 +274,29 @@ describe('CodeCall runs a client signal stopped, continued by the retry E2E', ()
       const resumed = await call(first, token, 'codecall.resume', correct(`${marker} second`));
       expect(resumed.result?.structuredContent).toMatchObject({ status: 'ok', result: 'logged' });
       expect(await logged(first, marker)).toBe(2);
+    });
+
+    it('removes the request link on cancel, and answers RUN_CANCELLED to the retry and to a resume on either server', async () => {
+      const marker = `cancelled-e2e-${Date.now()}`;
+      const asked = await call(first, token, 'codecall.execute', { script: logThenConfirm(marker) });
+      const runId = Object.keys(asked.result?.inputRequests ?? {})[0].split('/')[1];
+      const linksBefore = storedLinks();
+
+      const cancelled = await call(first, token, 'codecall.cancel', { runId });
+      const linksAfter = storedLinks();
+      const retried = await call(
+        second,
+        token,
+        'codecall.execute',
+        { script: logThenConfirm(marker) },
+        accepting(asked),
+      );
+      const resumed = await call(second, token, 'codecall.resume', { runId });
+
+      expect(cancelled.result?.structuredContent).toMatchObject({ runId, status: 'cancelled' });
+      expect(linksAfter).toBe(linksBefore - 1);
+      expect([codeOf(retried), codeOf(resumed)]).toEqual(['RUN_CANCELLED', 'RUN_CANCELLED']);
+      expect(await logged(first, marker)).toBe(1);
     });
 
     it("refuses another caller's retry, and keeps the run paused for its owner", async () => {

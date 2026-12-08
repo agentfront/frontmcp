@@ -22,3 +22,8 @@ export function continuationOf(text: string | undefined): CarriedRunContinuation
 export function requestKeyOf(tool: string, args: unknown): string {
   return `${tool}:${sha256Hex(canonicalJson(args ?? null))}`;
 }
+
+/** The key of the `codecall.execute` request that ran `script` with `allowedTools`: the request a paused run is linked to. */
+export function executeRequestKeyOf({ script, allowedTools }: { script: string; allowedTools?: string[] }): string {
+  return requestKeyOf('codecall.execute', { script, allowedTools });
+}

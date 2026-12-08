@@ -91,6 +91,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of :
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
+- [BC2-120](BREAKING_CHANGES.v2.md#bc2-120-a-cancelled-codecall-run-answers-run_cancelled): A cancelled CodeCall run answers RUN_CANCELLED
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
@@ -149,6 +150,7 @@ included (`@frontmcp/testing`, `connect()`, the LLM adapters).
 | An OpenAPI argument of the wrong shape                                                                                                              | masked `TOOL_EXECUTION_ERROR`                                                                                    | `INVALID_INPUT`, its message public, never the value                                                                                                                                           | BC2-036 |
 | `ApprovalRequiredError` (the approval plugin refuses a call)                                                                                        | `_meta.code: APPROVAL_REQUIRED` only; `-32600` outside `tools/call`                                              | `_meta.approval: { tool, state, options? }`; `-32003` outside `tools/call`                                                                                                                     | BC2-029 |
 | CodeCall's `SelfReferenceError`, `ToolAccessDeniedError`, `ToolNotFoundError`                                                                       | masked `TOOL_EXECUTION_ERROR`                                                                                    | `SELF_REFERENCE`, `ACCESS_DENIED`, `TOOL_NOT_FOUND`                                                                                                                                            | BC2-029 |
+| `codecall.resume`, `codecall.cancel` or a client's retry of a run `codecall.cancel` ended                                                           | `RUN_NOT_PAUSED` (409)                                                                                           | `RUN_CANCELLED` (410)                                                                                                                                                                          | BC2-120 |
 
 To verify: run your client's tests against a 2.0 server, and in production check that each error your server means
 for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP error: a plain `Error` reads as
@@ -578,6 +580,7 @@ Cache, config, CodeCall and the dashboard.
 - [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
+- [BC2-120](BREAKING_CHANGES.v2.md#bc2-120-a-cancelled-codecall-run-answers-run_cancelled): A cancelled CodeCall run answers RUN_CANCELLED
 
 - **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
   `.env` by default; remove `applyPort`.
@@ -596,6 +599,14 @@ Cache, config, CodeCall and the dashboard.
   each call your tests make succeeds, and the dashboard page loads its graph (it calls `dashboard.graph`).
 - Runs paused before the upgrade: one whose journal names a tool by a 1.x `owner:name` is not resumed
   (`codecall.resume` answers `denied`); run its script again with the 2.0 names.
+
+**A cancelled CodeCall run (BC2-120).**
+
+- Check: clients and tests that read `RUN_NOT_PAUSED` after `codecall.cancel`.
+- Change: read `RUN_CANCELLED` (410) there. `RUN_NOT_PAUSED` now means only that the run is being resumed, went on, or
+  ended. On protocol 2025-11-25 the same `codecall.execute` after a cancel is a new run.
+- Verify: cancel a paused run, then call `codecall.resume` with its `runId`: the answer's `_meta.code` is
+  `RUN_CANCELLED`.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

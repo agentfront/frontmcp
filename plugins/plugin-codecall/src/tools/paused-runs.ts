@@ -17,6 +17,15 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
+/** A run `codecall.cancel` ended: it is never resumed or continued. */
+export function runCancelledError(runId: string): PublicMcpError {
+  return new PublicMcpError(
+    `Run "${runId}" was cancelled with codecall.cancel: it is not resumed, and nothing runs again`,
+    'RUN_CANCELLED',
+    410,
+  );
+}
+
 /**
  * A run a client signal stopped that could not pause: it is not resumed. Such a run's signal went out only because no
  * call with effects ran before it, so running the script again repeats reads only.
@@ -122,6 +131,7 @@ export async function readPausedRun(
   if (paused) return paused;
   const record = await runs.read(runId, caller);
   if (!record || record.status === 'paused') throw runNotFoundError(runId);
+  if (record.status === 'cancelled') throw runCancelledError(runId);
   if (record.stoppedForClient) throw runStoppedForClientError(runId, record.status);
   throw runNotPausedError(runId, record.status);
 }

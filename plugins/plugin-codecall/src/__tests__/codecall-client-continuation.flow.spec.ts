@@ -438,6 +438,32 @@ describe('CodeCall: a run a client signal stops, continued by the retry (2026-07
     expect(ran).toEqual(['orders.refund', 'deploy.confirm']);
   });
 
+  it('answers RUN_CANCELLED to a retry, and to a resume, of a run codecall.cancel ended, and runs nothing again', async () => {
+    const script = refundThenConfirm('order-cancelled');
+    const link = jest.spyOn(CodeCallRunStore.prototype, 'link');
+    const asked = await call(handler, ada, 'codecall.execute', { script });
+    const runId = Object.keys(asked.result?.inputRequests ?? {})[0].split('/')[1];
+    const store = link.mock.contexts[0] as CodeCallRunStore;
+    const [caller, request] = link.mock.calls[0];
+    expect(await store.linked(caller, request)).toMatchObject({ runId });
+
+    const cancelled = await call(handler, ada, 'codecall.cancel', { runId });
+    const linkAfterCancel = await store.linked(caller, request);
+    const retried = await call(
+      handler,
+      ada,
+      'codecall.execute',
+      { script },
+      retryOf(asked, () => ACCEPT),
+    );
+    const resumed = await call(handler, ada, 'codecall.resume', { runId });
+
+    expect(cancelled.result?.structuredContent).toMatchObject({ runId, status: 'cancelled' });
+    expect(linkAfterCancel).toBeUndefined();
+    expect([codeOf(retried), codeOf(resumed)]).toEqual(['RUN_CANCELLED', 'RUN_CANCELLED']);
+    expect(ran).toEqual(['orders.refund']);
+  });
+
   it("never lets another caller continue the run: its requestState is refused, and the run stays the owner's", async () => {
     const script = refundThenConfirm('order-6');
     const asked = await call(handler, ada, 'codecall.execute', { script });
@@ -817,6 +843,41 @@ describe('CodeCall: a run a client signal stopped, continued by the same request
 
     expect(late.code).toBe('RUN_NOT_PAUSED');
     expect(ran).toEqual(['orders.refund', 'github.deploy']);
+  });
+
+  it('drops the link when codecall.cancel ends the run, so the same request is a new run, as after the pause expires', async () => {
+    const script = DEPLOY_AFTER_REFUND('o-2025-cancelled');
+    const link = jest.spyOn(CodeCallRunStore.prototype, 'link');
+    expect((await execute(script)).code).toBe('TOOL_CREDENTIALS_REQUIRED');
+    const store = link.mock.contexts[0] as CodeCallRunStore;
+    const [caller, request, { runId }] = link.mock.calls[0];
+
+    const cancelled = (await client.callTool('codecall.cancel', { runId })) as CallToolResult;
+    const linkAfterCancel = await store.linked(caller, request);
+    githubConnected = true;
+    const again = await execute(script);
+
+    expect(cancelled.structuredContent).toMatchObject({ runId, status: 'cancelled' });
+    expect(linkAfterCancel).toBeUndefined();
+    expect(again.answer).toMatchObject({ status: 'ok', result: { deployed: true } });
+    expect(again.answer?.runId).not.toBe(runId);
+    expect(ran).toEqual(['orders.refund', 'orders.refund', 'github.deploy']);
+  });
+
+  it('answers RUN_CANCELLED to the same request when the link outlived the cancel, and runs nothing again', async () => {
+    const script = DEPLOY_AFTER_REFUND('o-2025-cancel-unlinked');
+    const link = jest.spyOn(CodeCallRunStore.prototype, 'link');
+    await execute(script);
+    const [, , { runId }] = link.mock.calls[0];
+    jest.spyOn(CodeCallRunStore.prototype, 'unlink').mockRejectedValueOnce(new Error('storage is down'));
+
+    const cancelled = (await client.callTool('codecall.cancel', { runId })) as CallToolResult;
+    githubConnected = true;
+    const again = await execute(script);
+
+    expect(cancelled.structuredContent).toMatchObject({ runId, status: 'cancelled' });
+    expect(again.code).toBe('RUN_CANCELLED');
+    expect(ran).toEqual(['orders.refund']);
   });
 
   it('runs a script that is not linked to a stopped run as a new run', async () => {

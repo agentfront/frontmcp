@@ -238,7 +238,8 @@ recorded results and the script's variables never change. A run that pauses at t
 later resume without `arguments` runs the call with them. Arguments that would take the record past
 `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), and the run stays paused as it was. The answer is a `codecall.execute` result, which may pause
 again at a later call. `codecall.status` reads a run's status (`paused` and until when, `resuming` while a resume
-runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run.
+runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run: a later resume or retry of it gets
+`RUN_CANCELLED`.
 
 - **Only before the call ran.** Whether a call reached its tool comes from FrontMCP's call flow (its input
   validation stage, the review hooks, and the call flow entering the tool's `execute()`), never from a tool's error
@@ -350,12 +351,14 @@ at that call, the calls that completed before it and beside it with their result
   once get one question each, and each gets its own answer, whatever order they ask in on the retry. Every call that
   asked runs again on the retry; none is answered from the record.
 - **Once.** The retry claims the pause as a resume does: of two retries, on this instance or another one sharing the
-  storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired, was
-  cancelled, or already went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), and nothing runs again. A retry whose
+  storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired or already
+  went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), one whose run `codecall.cancel` ended gets `RUN_CANCELLED`,
+  and nothing runs again. A retry whose
   replay does not match the record ends `RunDivergedError` before any call runs live. On 2025-11-25 the same request
   is linked to the run until its pause expires, and for as long as a continuation of it may run: meanwhile it is
   refused (`RUN_NOT_PAUSED`) once the run is being continued, went on or ended, and when the store cannot read the
-  link it is refused as retryable (`RUN_LOOKUP_FAILED`), never run anew. After that it is a new run. A continuation
+  link it is refused as retryable (`RUN_LOOKUP_FAILED`), never run anew. `codecall.cancel` removes the link. After
+  that it is a new run. A continuation
   that ends before any call (its script review refused it) keeps the run paused and linked, with the corrected
   arguments a `codecall.resume` sent, so the next retry runs the call as corrected.
 - **Budgets.** A call that stopped for the client gives back what admitting it took, so the call counts once across
