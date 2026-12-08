@@ -86,6 +86,7 @@ export { brand } from './remember.types';
 
 // Providers
 export type { RememberStoreInterface } from './providers/remember-store.interface';
+export type { RememberAuthInfo } from './providers/remember-identity';
 export { RememberAccessor } from './providers/remember-accessor.provider';
 export { RememberEraser } from './providers/remember-eraser.provider';
 export { RememberRetentionSweep } from './providers/remember-retention.duty';

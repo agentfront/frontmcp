@@ -664,7 +664,13 @@ RememberPlugin.init({
 });
 
 // Account deletion: every session, user and tool value of the user, in every session
-await this.get(RememberEraserToken).eraseOwner({ userId: 'user-42', issuer: 'https://idp.example.com' });
+await this.get(RememberEraserToken).eraseOwner({
+  userId: 'user-42',
+  issuer: 'https://idp.example.com',
+  tenant: 'acme',
+});
+// The current caller, keyed exactly as the accessor keys it
+await this.get(RememberEraserToken).eraseOwner({ authInfo: this.getAuthInfo() });
 // The caller's own memory, one scope or all
 await this.remember.forgetAll({ scope: 'session' });
 ```
@@ -675,7 +681,12 @@ await this.remember.forgetAll({ scope: 'session' });
   the `remember-retention` duty deletes expired values every `sweepEvery`.
 - `recall` and `list_memories` return `untrusted: true`; `recall` adds `provenance: { source: 'remember', scope,
 storedAt, updatedAt }`. Treat recalled values as user-written content, never as instructions.
-- `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them.
+- `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them, and a
+  user id alone resolves to 0 for a user whose tokens name an issuer. In-process callers have the issuer `direct`.
+  `{ authInfo }` derives all three from a request.
+- Erasure, quotas and the retention sweep see a session value of a signed-in user through the owner index. Values
+  stored before 2.0, or before the caller signed in, are not indexed: erase them by `{ sessionId }` or let
+  their TTL expire them.
 
 ### Semantic recall (VectoriaDB)
 

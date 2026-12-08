@@ -1,17 +1,14 @@
 import {
   getRunningTool,
   isAnonymousSubject,
-  issuerTenantSubjectKey,
   Provider,
   ProviderScope,
-  resolveIssuer,
   STATELESS_SESSION_ID,
-  tenantOf,
   type FrontMcpContext,
   type FrontMcpLogger,
   type RunningTool,
 } from '@frontmcp/sdk';
-import { escapeGlob, NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
+import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
 import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
@@ -30,12 +27,15 @@ import type {
   RememberSearchResult,
   RememberSetOptions,
 } from '../remember.types';
-import { RememberEraser } from './remember-eraser.provider';
+import { callerErasure, RememberEraser } from './remember-eraser.provider';
+import { signedInIdentityOf, userIdentityOf, userIdOf, verifiedSessionIdOf } from './remember-identity';
 import {
   encodeKeyPart,
   isExpiredIndexEntry,
+  keysUnder,
   ownerIndex,
   ownerIndexKey,
+  readIndexEntry,
   STORAGE_LAYOUT_VERSION,
   type RememberIndexEntry,
 } from './remember-owner-index';
@@ -193,10 +193,7 @@ export class RememberAccessor {
       scope,
       ...(entry.expiresAt !== undefined && { expiresAt: entry.expiresAt }),
     };
-    await this.assertWithinQuota(scope, indexEntry);
-    await this.store.setValue(storageKey, serialized, ttlSeconds);
-    await this.forgetLegacyToolEntry(key, scope);
-    await this.writeIndexEntry(indexEntry, ttlSeconds);
+    await this.writeIndexedValue(key, indexEntry, serialized, ttlSeconds);
     return entry;
   }
 
@@ -247,18 +244,9 @@ export class RememberAccessor {
    * @returns How many values were deleted
    */
   async forgetAll(options: RememberForgetAllOptions = {}): Promise<number> {
-    const owner = this.owner;
-    if (!owner) throw this.identityRequired();
-    const userIdentity = this.signedInIdentity;
-    const sessionIdentities = [this.verifiedSessionId, userIdentity && `stateless-user:${userIdentity}`].filter(
-      (identity): identity is string => typeof identity === 'string',
-    );
-    return new RememberEraser(this.store, this.config).erase({
-      owner,
-      userIdentity,
-      sessionIdentities,
-      scope: options.scope,
-    });
+    const erasure = callerErasure(this.ctx.authInfo);
+    if (!erasure) throw this.identityRequired();
+    return new RememberEraser(this.store, this.config).erase({ ...erasure, scope: options.scope });
   }
 
   /**
@@ -321,10 +309,7 @@ export class RememberAccessor {
   ): Promise<Array<[string, StoredEntry<T>]>> {
     const scopePrefix = this.buildScopePrefix(scope, toolName);
     // An id may hold `*`, which encoding keeps: the ids are matched literally, and the prefix checked again.
-    const literalPrefix = this.keyPrefix + escapeGlob(scopePrefix.slice(this.keyPrefix.length));
-    const storageKeys = (await this.store.keys(literalPrefix + pattern)).filter((storageKey) =>
-      storageKey.startsWith(scopePrefix),
-    );
+    const storageKeys = await keysUnder(this.store, this.keyPrefix, scopePrefix, pattern);
     const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry<T>(storageKey, scope, toolName)));
     return storageKeys.flatMap((storageKey, index) => {
       const entry = entries[index];
@@ -387,10 +372,7 @@ export class RememberAccessor {
       scope,
       ...(expiresAt !== undefined && { expiresAt }),
     };
-    await this.assertWithinQuota(scope, indexEntry);
-    await this.store.setValue(storageKey, serialized, storageTtl);
-    await this.forgetLegacyToolEntry(key, scope);
-    await this.writeIndexEntry(indexEntry, storageTtl);
+    await this.writeIndexedValue(key, indexEntry, serialized, storageTtl);
     return true;
   }
 
@@ -412,14 +394,7 @@ export class RememberAccessor {
    * Get the user ID from context (if available).
    */
   get userId(): string | undefined {
-    // Try to get userId from various auth info fields
-    const authInfo = this.ctx.authInfo;
-    return (
-      (authInfo?.extra?.['userId'] as string | undefined) ??
-      (authInfo?.extra?.['sub'] as string | undefined) ??
-      authInfo?.clientId ??
-      undefined
-    );
+    return userIdOf(this.ctx.authInfo);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -432,16 +407,12 @@ export class RememberAccessor {
    * server sets `auth.tenant`.
    */
   private get userIdentity(): string | undefined {
-    const userId = this.userId;
-    if (!userId) return undefined;
-    const authInfo = this.ctx.authInfo as Partial<Record<string, unknown>> | undefined;
-    return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(this.ctx.authInfo), userId);
+    return userIdentityOf(this.ctx.authInfo);
   }
 
   /** The signed-in user's identity, or undefined for an anonymous caller. */
   private get signedInIdentity(): string | undefined {
-    const userId = this.userId;
-    return userId && !isAnonymousSubject(userId) ? this.userIdentity : undefined;
+    return signedInIdentityOf(this.ctx.authInfo);
   }
 
   /**
@@ -483,10 +454,53 @@ export class RememberAccessor {
     return expiresAt === undefined ? limit : Math.min(expiresAt, limit);
   }
 
-  /** Refuse a write that would take the caller past `quota`, counting the value it replaces once and no expired one. */
-  private async assertWithinQuota(scope: RememberScope, entry: RememberIndexEntry): Promise<void> {
+  /**
+   * Writes a value after its index entry, so a failed write never leaves a value that quota, the retention sweep and
+   * erasure cannot see, and checks the quota with that entry already in the index: writers racing for the last slot
+   * may all be refused, but never all pass. A refused or failed write puts the previous index entry back.
+   */
+  private async writeIndexedValue(
+    key: string,
+    entry: RememberIndexEntry,
+    serialized: string,
+    ttlSeconds: number | undefined,
+  ): Promise<void> {
+    const owner = this.indexOwnerFor(entry.scope);
+    const indexKey = owner && ownerIndexKey(this.keyPrefix, owner, entry.key);
+    const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
+    const written = JSON.stringify(entry);
+    if (indexKey) await this.store.setValue(indexKey, written, ttlSeconds);
+    try {
+      await this.assertWithinQuota(entry);
+      await this.store.setValue(entry.key, serialized, ttlSeconds);
+    } catch (error) {
+      if (indexKey) await this.restoreIndexEntry(indexKey, written, previous);
+      throw error;
+    }
+    // The 1.x copy goes only once its replacement is written
+    await this.forgetLegacyToolEntry(key, entry.scope);
+  }
+
+  /** Puts `previous` back under `indexKey` (or deletes it), unless a concurrent write replaced the entry written. */
+  private async restoreIndexEntry(indexKey: string, written: string, previous: RememberIndexEntry | undefined) {
+    const current = await readIndexEntry(this.store, indexKey);
+    if (current && JSON.stringify(current) !== written) return;
+    const now = Date.now();
+    if (!previous || isExpiredIndexEntry(previous, now)) {
+      await this.store.delete(indexKey);
+      return;
+    }
+    const ttlSeconds = previous.expiresAt !== undefined ? remainingSeconds(previous.expiresAt, now) : undefined;
+    await this.store.setValue(indexKey, JSON.stringify(previous), ttlSeconds);
+  }
+
+  /**
+   * Refuse a write that takes the caller past `quota`. The owner index already holds `entry` (it replaced the entry of
+   * the value it replaces), and expired entries do not count.
+   */
+  private async assertWithinQuota(entry: RememberIndexEntry): Promise<void> {
     const quota = this.config.quota;
-    const owner = scope === 'global' ? undefined : this.owner;
+    const owner = entry.scope === 'global' ? undefined : this.owner;
     if (!quota || !owner) return;
     const now = Date.now();
     const index = new Map(
@@ -494,21 +508,15 @@ export class RememberAccessor {
         ([, indexed]) => !isExpiredIndexEntry(indexed, now),
       ),
     );
-    const replaced = index.get(ownerIndexKey(this.keyPrefix, owner, entry.key));
-    const entries = index.size + (replaced ? 0 : 1);
-    if (quota.maxEntries !== undefined && entries > quota.maxEntries) {
+    // A store whose listing lags (Cloudflare KV) may not list the entry just written yet.
+    index.set(ownerIndexKey(this.keyPrefix, owner, entry.key), entry);
+    if (quota.maxEntries !== undefined && index.size > quota.maxEntries) {
       throw new RememberQuotaExceededError('maxEntries', quota.maxEntries);
     }
-    const bytes = [...index.values()].reduce((sum, indexed) => sum + indexed.bytes, 0) - (replaced?.bytes ?? 0);
-    if (quota.maxBytes !== undefined && bytes + entry.bytes > quota.maxBytes) {
+    const bytes = [...index.values()].reduce((sum, indexed) => sum + indexed.bytes, 0);
+    if (quota.maxBytes !== undefined && bytes > quota.maxBytes) {
       throw new RememberQuotaExceededError('maxBytes', quota.maxBytes);
     }
-  }
-
-  private async writeIndexEntry(entry: RememberIndexEntry, ttlSeconds: number | undefined): Promise<void> {
-    const owner = this.indexOwnerFor(entry.scope);
-    if (!owner) return;
-    await this.store.setValue(ownerIndexKey(this.keyPrefix, owner, entry.key), JSON.stringify(entry), ttlSeconds);
   }
 
   private async deleteIndexEntry(scope: RememberScope, storageKey: string): Promise<void> {
@@ -565,13 +573,9 @@ export class RememberAccessor {
    * transport's shared `__stateless__` id identifies no one.
    */
   private get verifiedSessionId(): string | undefined {
-    const authInfo = this.ctx.authInfo;
     // The first usable id: a stateless transport's `__stateless__` must not hide a session that
     // session verification recorded in `extra.sessionId`.
-    return [authInfo?.sessionId, authInfo?.extra?.['sessionId']].find(
-      (candidate): candidate is string =>
-        typeof candidate === 'string' && candidate.length > 0 && candidate !== STATELESS_SESSION_ID,
-    );
+    return verifiedSessionIdOf(this.ctx.authInfo);
   }
 
   /**

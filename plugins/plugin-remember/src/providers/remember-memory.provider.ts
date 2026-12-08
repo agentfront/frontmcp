@@ -119,6 +119,14 @@ export default class RememberMemoryProvider implements RememberStoreInterface {
     this.memory.delete(key);
   }
 
+  /** Delete a key only while it holds `expected`: the runtime is single-threaded, so the check and delete are one step. */
+  async deleteIfEquals(key: string, expected: unknown): Promise<boolean> {
+    const entry = this.memory.get(key);
+    if (!entry || this.isExpired(entry) || entry.value !== JSON.stringify(expected)) return false;
+    await this.delete(key);
+    return true;
+  }
+
   /**
    * Check if a key exists (and is not expired).
    */

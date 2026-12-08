@@ -1,4 +1,4 @@
-import { escapeGlob } from '@frontmcp/utils';
+import { createGlobMatcher, escapeGlob } from '@frontmcp/utils';
 
 import type { RememberScope } from '../remember.types';
 import type { RememberStoreInterface } from './remember-store.interface';
@@ -36,9 +36,31 @@ export function allOwnerIndexPattern(keyPrefix: string): string {
   return `${escapeGlob(`${keyPrefix}${STORAGE_LAYOUT_VERSION}:owner:`)}*`;
 }
 
-/** The glob of an owner's index entries, with the owner matched literally. */
-export function ownerIndexPattern(keyPrefix: string, owner: string): string {
-  return `${escapeGlob(ownerIndexPrefix(keyPrefix, owner))}*`;
+/** The longest glob the stores take: longer ones are refused, as a guard on pattern matching. */
+const MAX_GLOB_LENGTH = 500;
+
+/**
+ * The keys under `prefix` (which starts with the store's `keyPrefix`, kept as is so a store that adds it recognises
+ * it), its rest matched literally, whose remainder matches the glob `pattern`. A prefix too long for one glob (a session
+ * id can run to hundreds of characters) is listed by its first part and checked in full here.
+ */
+export async function keysUnder(
+  store: RememberStoreInterface,
+  keyPrefix: string,
+  prefix: string,
+  pattern = '*',
+): Promise<string[]> {
+  const rest = prefix.slice(keyPrefix.length);
+  const literal = keyPrefix + escapeGlob(rest);
+  if (literal.length + pattern.length <= MAX_GLOB_LENGTH) {
+    return (await store.keys(literal + pattern)).filter((key) => key.startsWith(prefix));
+  }
+  const head =
+    keyPrefix + escapeGlob(rest.slice(0, Math.max(0, Math.floor((MAX_GLOB_LENGTH - 1 - keyPrefix.length) / 2))));
+  const matchesRemainder = pattern === '*' ? () => true : createGlobMatcher(pattern);
+  return (await store.keys(`${head}*`)).filter(
+    (key) => key.startsWith(prefix) && matchesRemainder(key.slice(prefix.length)),
+  );
 }
 
 /** The index entry key of `storageKey` for `owner`. */
@@ -51,7 +73,11 @@ export async function readIndexEntry(
   store: RememberStoreInterface,
   indexKey: string,
 ): Promise<RememberIndexEntry | undefined> {
-  const stored = await store.getValue<unknown>(indexKey);
+  return parseIndexEntry(await store.getValue<unknown>(indexKey));
+}
+
+/** An index entry from what the store returned for its key; undefined when it is not one. */
+export function parseIndexEntry(stored: unknown): RememberIndexEntry | undefined {
   const parsed = typeof stored === 'string' ? safeParse(stored) : stored;
   if (typeof parsed !== 'object' || parsed === null) return undefined;
   const entry = parsed as Partial<RememberIndexEntry>;
@@ -72,7 +98,7 @@ export async function ownerIndex(
   keyPrefix: string,
   owner: string,
 ): Promise<Map<string, RememberIndexEntry>> {
-  const indexKeys = await store.keys(ownerIndexPattern(keyPrefix, owner));
+  const indexKeys = await keysUnder(store, keyPrefix, ownerIndexPrefix(keyPrefix, owner));
   const entries = await Promise.all(indexKeys.map((indexKey) => readIndexEntry(store, indexKey)));
   const index = new Map<string, RememberIndexEntry>();
   indexKeys.forEach((indexKey, position) => {

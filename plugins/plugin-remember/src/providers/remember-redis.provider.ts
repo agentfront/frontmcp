@@ -16,6 +16,9 @@ import {
 } from './remember-key-prefix';
 import type { RememberStoreInterface } from './remember-store.interface';
 
+/** Deletes KEYS[1] only while it holds ARGV[1]. */
+const DELETE_IF_EQUALS_SCRIPT = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`;
+
 /**
  * Combined options type for Redis provider.
  */
@@ -190,6 +193,12 @@ export default class RememberRedisProvider implements RememberStoreInterface {
   async delete(key: string): Promise<void> {
     await this.client.del(prefixedStoreKey(this.keyPrefix, key));
     await this.deleteDoubledPrefixKey(key);
+  }
+
+  /** Delete a key only while it holds `expected`, compared and deleted by one script. */
+  async deleteIfEquals(key: string, expected: unknown): Promise<boolean> {
+    const fullKey = prefixedStoreKey(this.keyPrefix, key);
+    return Number(await this.client.eval(DELETE_IF_EQUALS_SCRIPT, 1, fullKey, JSON.stringify(expected))) === 1;
   }
 
   /**

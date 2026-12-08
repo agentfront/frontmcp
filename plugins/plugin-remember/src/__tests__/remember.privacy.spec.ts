@@ -110,6 +110,44 @@ describe('Remember privacy (#1635)', () => {
       });
     });
 
+    it('lets parallel writers past maxEntries no further than the limit, and leaves no orphan index entry', async () => {
+      const alice = new RememberAccessor(store, caller('alice', 'session-a'), config({ quota: { maxEntries: 5 } }));
+
+      const results = await Promise.allSettled(Array.from({ length: 10 }, (_, n) => alice.set(`k${n}`, n)));
+
+      const stored = valueKeys(await store.keys('remember:*'));
+      const indexed = (await store.keys('remember:*')).filter((key) => key.includes(':v2:owner:'));
+      expect(stored.length).toBeLessThanOrEqual(5);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(stored.length);
+      expect(indexed).toHaveLength(stored.length);
+      results
+        .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+        .forEach((result) => expect(result.reason).toBeInstanceOf(RememberQuotaExceededError));
+    });
+
+    it('writes the index entry before the value, and puts the replaced entry back when the value write fails', async () => {
+      const alice = new RememberAccessor(store, caller('alice', 'session-a'), config({ quota: { maxEntries: 5 } }));
+      await alice.set('one', 1);
+      const [indexKey] = (await store.keys('remember:*')).filter((key) => key.includes(':v2:owner:'));
+      const indexBefore = await store.getValue(indexKey);
+      const writes: string[] = [];
+      const setValue = store.setValue.bind(store);
+      jest.spyOn(store, 'setValue').mockImplementation(async (key, value, ttl) => {
+        writes.push(key.includes(':v2:owner:') ? 'index' : 'value');
+        if (!key.includes(':v2:owner:')) throw new Error('store unavailable');
+        return setValue(key, value, ttl);
+      });
+
+      await expect(alice.set('one', 'x'.repeat(100))).rejects.toThrow('store unavailable');
+      await expect(alice.set('two', 2)).rejects.toThrow('store unavailable');
+
+      expect(writes.slice(0, 2)).toEqual(['index', 'value']);
+      await expect(store.getValue(indexKey)).resolves.toEqual(indexBefore);
+      expect((await store.keys('remember:*')).filter((key) => key.includes(':v2:owner:'))).toEqual([indexKey]);
+      jest.restoreAllMocks();
+      await expect(alice.get('one')).resolves.toBe(1);
+    });
+
     it('keeps quotas per owner', async () => {
       const options = config({ quota: { maxEntries: 1 } });
       await new RememberAccessor(store, caller('alice', 'session-a'), options).set('one', 1);
@@ -155,6 +193,37 @@ describe('Remember privacy (#1635)', () => {
         expect.stringContaining('remember:v2:user:'),
       ]);
     });
+
+    it.each<StoreKind>(['memory', 'redis'])(
+      'keeps a value a concurrent set() replaced after the sweep read its index (%s store)',
+      async (kind) => {
+        const raceStore = await createStore(kind);
+        const options = config({ retention: { session: 3600 } });
+        const alice = new RememberAccessor(raceStore, caller('alice', 'session-a'), options);
+        await alice.set('draft', 'old');
+        now += 120_000;
+        const sweep = new RememberRetentionSweep(raceStore, config({ retention: { session: 60 } }));
+
+        for (const replaceAfterIndexRead of [1, 2]) {
+          let indexReads = 0;
+          const getValue = raceStore.getValue.bind(raceStore);
+          const spy = jest.spyOn(raceStore, 'getValue').mockImplementation(async (key, fallback) => {
+            const stored = await getValue(key, fallback);
+            if (key.includes(':v2:owner:') && ++indexReads === replaceAfterIndexRead) {
+              await alice.set('draft', `fresh-${replaceAfterIndexRead}`);
+            }
+            return stored;
+          });
+
+          await sweep.sweep(now);
+          spy.mockRestore();
+
+          await expect(alice.get('draft')).resolves.toBe(`fresh-${replaceAfterIndexRead}`);
+          now += 120_000;
+        }
+        await raceStore.close();
+      },
+    );
 
     it('registers the sweep as a duty only when retention is set', () => {
       const names = (options: object) =>
