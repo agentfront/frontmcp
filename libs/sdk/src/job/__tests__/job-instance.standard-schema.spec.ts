@@ -7,7 +7,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { createMockOwner, createMockProviderRegistry } from '../../__test-utils__/mocks';
 import { JobContext, type JobMetadata, type WorkflowEntry } from '../../common';
 import { JobKind, type JobRecord } from '../../common/records/job.record';
-import { EntrySchemaError, InvalidInputError } from '../../errors';
+import { EntrySchemaError, InvalidInputError, InvalidOutputError } from '../../errors';
 import { parseWorkflowInput } from '../../workflow/workflow.utils';
 import { JobInstance } from '../job.instance';
 
@@ -55,6 +55,32 @@ describe('JobInstance with a Standard Schema', () => {
     const job = scaleJob({ inputSchema: valibotInput, inputJsonSchema });
     await job.ready;
     expect(job.getInputJsonSchema()).toEqual(inputJsonSchema);
+  });
+
+  describe('an asynchronous output validator', () => {
+    const hoursJsonSchema = { type: 'object', properties: { hours: { type: 'number' } }, required: ['hours'] };
+    const asyncHours = v.objectAsync({
+      hours: v.pipeAsync(
+        v.number(),
+        v.transformAsync(async (hours) => hours * 2),
+      ),
+    });
+
+    it('validates the output and its transform once awaited', async () => {
+      const job = scaleJob({ outputSchema: asyncHours, outputJsonSchema: hoursJsonSchema });
+      await job.ready;
+
+      await expect(job.parseOutputAsync({ hours: 24 })).resolves.toEqual({ hours: 48 });
+      await expect(job.parseOutputAsync({ hours: 'a day' } as never)).rejects.toBeInstanceOf(InvalidOutputError);
+    });
+
+    it('still checks a synchronous schema through the async path', async () => {
+      const job = scaleJob({ outputSchema: type({ city: 'string', hours: 'number' }) });
+      await job.ready;
+
+      await expect(job.parseOutputAsync({ city: 'Paris', hours: 48 })).resolves.toEqual({ city: 'Paris', hours: 48 });
+      await expect(job.parseOutputAsync({ city: 'Paris' } as never)).rejects.toBeInstanceOf(InvalidOutputError);
+    });
   });
 
   it('keeps a Zod raw shape working', async () => {

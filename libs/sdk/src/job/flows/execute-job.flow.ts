@@ -26,6 +26,7 @@ import {
   interruptReasonOf,
   parseJobInput,
   runJobCleanup,
+  settledWithin,
   toJobError,
   untilAborted,
   willRetryJobAttempt,
@@ -103,6 +104,8 @@ const stateSchema = z.object({
   output: z.custom<JobOutput>(),
   /** The attempt's answer: set by `validateOutput`, or by a hook that answered for the job with `respond()`. */
   answer: outputSchema,
+  /** The answer a hook gave with `respond()`, until it is checked against the job's `outputSchema`. */
+  answerToCheck: outputSchema,
   /** Why the attempt failed, set by the flow runner before the finalize stages. */
   flowError: z.instanceof(Error),
 });
@@ -171,6 +174,11 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
   logger = this.scopeLogger.child('ExecuteJobFlow');
 
+  /** Why the answer a hook gave was refused: the attempt fails with it instead of answering. */
+  private refusedAnswer?: Error;
+  /** Set once `finalize` settled the answer: a later `respond()` is checked at once. */
+  private answerSettled = false;
+
   @Stage('parseInput')
   async parseInput() {
     const { job, input, attempt, ctx } = this.input;
@@ -199,11 +207,23 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** The input must match the job's `inputSchema`; a mismatch fails the attempt with `INVALID_INPUT`, which is not retried. */
+  /**
+   * The input must match the job's `inputSchema`; a mismatch fails the attempt with `INVALID_INPUT`, which is not retried.
+   * A cancel or shutdown stops the wait for an asynchronous validator, and past `ctx.timeoutMs` the attempt fails with
+   * `JobTimeoutError`.
+   */
   @Stage('validateInput')
   async validateInput() {
     const { job } = this.state.required;
-    this.state.set('parsedInput', await parseJobInput(job, this.state.input));
+    const { signal, timeoutMs } = this.input.ctx;
+    const parsing = parseJobInput(job, this.state.input);
+    const timedOut = (ms: number) => new JobTimeoutError(job.name, ms);
+    try {
+      this.state.set('parsedInput', await settledWithin(parsing, signal, timeoutMs, timedOut));
+    } catch (error) {
+      this.throwIfAborted();
+      throw error;
+    }
   }
 
   /**
@@ -293,12 +313,21 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     this.state.set('output', output);
   }
 
-  /** The result must match the job's `outputSchema`; a mismatch fails the attempt, which is not retried. */
+  /**
+   * The result must match the job's `outputSchema`, whose validator may be asynchronous; a mismatch fails the attempt,
+   * which is not retried. A cancel or shutdown stops the wait.
+   */
   @Stage('validateOutput')
   async validateOutput() {
     this.throwIfAborted();
-    const { job, jobContext } = this.state.required;
-    const result = job.parseOutput(this.state.output);
+    const { job, jobContext, attemptAbort } = this.state.required;
+    let result: unknown;
+    try {
+      result = await untilAborted(job.parseOutputAsync(this.state.output), attemptAbort.signal);
+    } catch (error) {
+      this.throwIfAborted();
+      throw error;
+    }
     this.state.set('answer', { result, logs: [...jobContext.getLogs()] });
   }
 
@@ -323,6 +352,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
    */
   @Stage('updateRunState')
   async updateRunState() {
+    await this.settleAnswer();
     const run = this.input.ctx.run;
     if (!run) return;
     const { attempt } = this.input;
@@ -345,6 +375,9 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
   @Stage('finalize')
   async finalize() {
+    await this.settleAnswer();
+    this.answerSettled = true;
+    if (this.refusedAnswer) throw this.refusedAnswer;
     const { flowError, answer } = this.state;
     if (flowError || !answer) return;
     this.respond(answer);
@@ -352,17 +385,33 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
   /**
    * Answer for the job. A hook's answer is checked against the job's `outputSchema`, as `execute()`'s result
-   * is: undeclared fields are dropped, and a mismatch fails the attempt with `InvalidOutputError`.
+   * is: undeclared fields are dropped, and a mismatch fails the attempt with `InvalidOutputError`. The check, which
+   * may be asynchronous, runs before the attempt records or returns the answer.
    */
   override respond(output: FlowOutputOf<typeof name>) {
-    const answer = output === this.state.answer ? output : this.checkedAnswer(output);
-    this.state.set('answer', answer);
+    if (output === this.state.answer) throw FlowControl.respond(output);
+    const answer = outputSchema.parse(output);
+    if (this.answerSettled) {
+      const checked = { result: this.input.job.parseOutput(answer.result as JobOutput), logs: answer.logs };
+      this.state.set('answer', checked);
+      throw FlowControl.respond(checked);
+    }
+    this.state.set('answerToCheck', answer);
     throw FlowControl.respond(answer);
   }
 
-  private checkedAnswer(output: FlowOutputOf<typeof name>): FlowOutputOf<typeof name> {
-    const { result, logs } = outputSchema.parse(output);
-    return { result: this.input.job.parseOutput(result as JobOutput), logs };
+  /** Check the answer a hook gave against the job's `outputSchema`: it becomes the answer, or the attempt fails. */
+  private async settleAnswer(): Promise<void> {
+    const answer = this.state.answerToCheck;
+    if (!answer) return;
+    this.state.set({ answerToCheck: undefined });
+    try {
+      const result = await this.input.job.parseOutputAsync(answer.result as JobOutput);
+      this.state.set('answer', { result, logs: answer.logs });
+    } catch (error) {
+      this.refusedAnswer = toJobError(error);
+      if (!this.state.flowError) this.state.set('flowError', this.refusedAnswer);
+    }
   }
 
   private throwIfAborted(): void {

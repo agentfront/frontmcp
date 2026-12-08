@@ -18,17 +18,24 @@ import {
   JobRunnerUnavailableError,
   JobRunNotFoundError,
   JobTimeoutError,
+  WorkflowTimeoutError,
 } from '../../errors';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { isAlive } from '../../task/helpers/process-liveness';
-import { WorkflowEngine, type WorkflowStepRunResult } from '../../workflow/engine/workflow.engine';
+import {
+  DEFAULT_WORKFLOW_TIMEOUT_MS,
+  WorkflowEngine,
+  type WorkflowStepRunResult,
+} from '../../workflow/engine/workflow.engine';
 import { parseWorkflowInput } from '../../workflow/workflow.utils';
 import { type JobAdmissionGate } from '../job-admission';
 import {
   abortableDelay,
+  cleanupTimeoutMs,
   retryDelayMs,
   runJobAttemptFlow,
   runJobCleanup,
+  settledWithin,
   toJobError,
   willRetryJobAttempt,
   type JobAttemptOutcome,
@@ -560,17 +567,22 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no workflow named "${record.workflowName}"`);
       return;
     }
-    let workflowInput: Record<string, unknown>;
-    try {
-      // The caller's input, parsed here once, as a detached job's attempt parses its own
-      workflowInput = await parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
-    } catch (error) {
-      await this.endRun(record, toJobError(error));
-      return;
-    }
+    // Held from here, so the boot lease cannot lapse while an asynchronous validator checks the input
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, runner.id, warn).hold();
     try {
+      let workflowInput: Record<string, unknown>;
+      try {
+        // The caller's input, parsed here once, as a detached job's attempt parses its own, within the run's timeout
+        const timeoutMs =
+          workflow.metadata.timeout ?? this.options.defaultWorkflowTimeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS;
+        const parsing = parseWorkflowInput(workflow, record.input as Record<string, unknown> | undefined);
+        const timedOut = (ms: number) => new WorkflowTimeoutError(workflow.name, ms);
+        workflowInput = await settledWithin(parsing, undefined, timeoutMs, timedOut);
+      } catch (error) {
+        await this.endRun(record, toJobError(error));
+        return;
+      }
       if (!(await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } })))
         return;
       const opts = withBackgroundContext<ExecuteWorkflowOptions>(
@@ -805,7 +817,9 @@ export class JobExecutionManager {
         this.scope ?? job.providers.getActiveScope(),
       );
       const contextProviders = context ? await jobContextProviders(job, context) : undefined;
-      const instance = job.create(await job.parseInput(record.input), {
+      const notValidated = (ms: number) => new Error(`its input was not validated within ${ms} ms`);
+      const input = await settledWithin(job.parseInput(record.input), undefined, cleanupTimeoutMs(job), notValidated);
+      const instance = job.create(input, {
         authInfo: {},
         contextProviders,
         attempt: record.attempt,

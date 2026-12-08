@@ -1,5 +1,6 @@
 import { App } from '@frontmcp/sdk';
 
+import RoundHoursJob from './jobs/round-hours.job';
 import ScaleForecastJob from './jobs/scale-forecast.job';
 import CountReportTool from './tools/count-report.tool';
 import EitherShapeTool from './tools/either-shape.tool';
@@ -25,7 +26,7 @@ import PlanTripWorkflow from './workflows/plan-trip.workflow';
     CountReportTool,
     EitherShapeTool,
   ],
-  jobs: [ScaleForecastJob],
+  jobs: [ScaleForecastJob, RoundHoursJob],
   workflows: [PlanTripWorkflow],
 })
 export class ForecastApp {}

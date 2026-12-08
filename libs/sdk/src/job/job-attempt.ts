@@ -185,7 +185,8 @@ export async function runJobCleanup(
 ): Promise<void> {
   const cleanup = job.metadata.cleanup;
   if (!cleanup) return;
-  const { run, timeoutMs = DEFAULT_CLEANUP_TIMEOUT_MS } = typeof cleanup === 'function' ? { run: cleanup } : cleanup;
+  const run = typeof cleanup === 'function' ? cleanup : cleanup.run;
+  const timeoutMs = cleanupTimeoutMs(job);
   try {
     if (await outlasts(() => run(jobContext, reason), timeoutMs)) {
       logger.warn(`cleanup: the ${reason} cleanup did not finish within ${timeoutMs} ms`);
@@ -193,6 +194,12 @@ export async function runJobCleanup(
   } catch (error) {
     logger.warn(`cleanup: the ${reason} cleanup failed: ${toJobError(error).message}`);
   }
+}
+
+/** How long the job's `cleanup` may take: its own `timeoutMs`, else {@link DEFAULT_CLEANUP_TIMEOUT_MS}. */
+export function cleanupTimeoutMs(job: JobEntry): number {
+  const cleanup = job.metadata.cleanup;
+  return (typeof cleanup === 'object' ? cleanup.timeoutMs : undefined) ?? DEFAULT_CLEANUP_TIMEOUT_MS;
 }
 
 /** What the job's `cleanup` is told about why its attempt stopped, from the reason its signal was aborted with. */
@@ -210,6 +217,30 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
     else signal.addEventListener('abort', aborted, { once: true });
     work.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted));
   });
+}
+
+/**
+ * `work`'s outcome, or a rejection with `signal`'s reason as soon as it aborts, or with `timedOut(timeoutMs)` once
+ * `timeoutMs` passes (no limit when unset or 0); `work` itself keeps going.
+ */
+export async function settledWithin<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  timeoutMs: number | undefined,
+  timedOut: (timeoutMs: number) => Error,
+): Promise<T> {
+  if (!signal && !timeoutMs) return work;
+  const bound = new AbortController();
+  const follow = () => bound.abort(signal?.reason);
+  if (signal?.aborted) follow();
+  else signal?.addEventListener('abort', follow, { once: true });
+  const timer = timeoutMs ? setTimeout(() => bound.abort(timedOut(timeoutMs)), timeoutMs) : undefined;
+  try {
+    return await untilAborted(work, bound.signal);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', follow);
+  }
 }
 
 /** Wait `ms`, or reject with `signal`'s reason as soon as it aborts. */

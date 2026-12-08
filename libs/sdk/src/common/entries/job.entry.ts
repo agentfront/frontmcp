@@ -103,7 +103,11 @@ export abstract class JobEntry<
 
   abstract parseInput(input: unknown): Promise<In>;
 
+  /** The result as `outputSchema` accepts it; an `outputSchema` whose validator is asynchronous needs {@link parseOutputAsync}. */
   abstract parseOutput(raw: Out | Partial<Out>): unknown;
+
+  /** {@link parseOutput}, awaiting an `outputSchema` whose validator is asynchronous (a Standard Schema's may be). */
+  abstract parseOutputAsync(raw: Out | Partial<Out>): Promise<unknown>;
 
   abstract safeParseOutput(raw: Out | Partial<Out>): SafeTransformResult<unknown>;
 }
