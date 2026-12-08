@@ -26,6 +26,9 @@ export const BROWSER_SIGNIN_MAX_AGE_SECONDS = 30 * 24 * 3600;
 /** How many users one browser's cookie names at most: the latest sign-ins. */
 export const BROWSER_SIGNIN_MAX_USERS = 5;
 
+/** The most bytes a browser keeps for one cookie's name and value together (RFC 6265 §6.1, Chromium's limit). */
+export const BROWSER_SIGNIN_COOKIE_MAX_BYTES = 4096;
+
 const BROWSER_SIGNIN_KIND = 'browser-signin';
 
 /** A user who signed in in the browser, and until when that counts (epoch milliseconds). */
@@ -71,7 +74,10 @@ export function readBrowserSignins(
   );
 }
 
-/** The cookie value naming `owner` first, then the earlier sign-ins it keeps, at most {@link BROWSER_SIGNIN_MAX_USERS}. */
+/**
+ * The cookie value naming `owner` first, then the earlier sign-ins it keeps: at most {@link BROWSER_SIGNIN_MAX_USERS},
+ * fewer when the oldest must go for the cookie to fit {@link BROWSER_SIGNIN_COOKIE_MAX_BYTES}.
+ */
 export function browserSigninCookieValue(
   earlier: BrowserSignin[],
   owner: UserStoreOwner,
@@ -85,7 +91,14 @@ export function browserSigninCookieValue(
     0,
     BROWSER_SIGNIN_MAX_USERS,
   );
-  return base64urlEncode(new TextEncoder().encode(signData({ kind: BROWSER_SIGNIN_KIND, users }, { secret })));
+  const encode = () =>
+    base64urlEncode(new TextEncoder().encode(signData({ kind: BROWSER_SIGNIN_KIND, users }, { secret })));
+  let value = encode();
+  while (users.length > 1 && BROWSER_SIGNIN_SECURE_COOKIE.length + value.length > BROWSER_SIGNIN_COOKIE_MAX_BYTES) {
+    users.pop();
+    value = encode();
+  }
+  return value;
 }
 
 /** Whether the browser of a `Cookie` header signed in to this server as `owner`, with its tenant when it has one. */

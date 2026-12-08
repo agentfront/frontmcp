@@ -1,7 +1,9 @@
 import { signData } from '@frontmcp/utils';
 
+import { issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
 import { qualifiedUser } from '../../utils/user-store-owner';
 import {
+  BROWSER_SIGNIN_COOKIE_MAX_BYTES,
   BROWSER_SIGNIN_MAX_AGE_SECONDS,
   BROWSER_SIGNIN_MAX_USERS,
   browserSignedInAs,
@@ -85,6 +87,27 @@ describe('the browser sign-in cookie', () => {
 
     expect(browserSignedInAs(cookieHeader(value), tenantA, SECRET)).toBe(true);
     expect(browserSignedInAs(cookieHeader(value), tenantB, SECRET)).toBe(true);
+  });
+
+  it('drops the oldest sign-ins until the secure cookie fits a browser, keeping the latest user', () => {
+    const issuer = `https://${'i'.repeat(72)}.example`;
+    const tenantUser = (n: number) => {
+      const sub = `${n}${'s'.repeat(254)}`;
+      return qualifiedUser(sub, issuerTenantSubjectKey(issuer, `${n}`.padEnd(36, 't'), sub));
+    };
+    let users = readBrowserSignins(undefined, SECRET);
+    let value = '';
+    for (const n of [1, 2, 3, 4, 5]) {
+      value = browserSigninCookieValue(users, tenantUser(n), SECRET);
+      users = readBrowserSignins(cookieHeader(value, true), SECRET, { secure: true });
+    }
+
+    expect(browserSigninCookieName({ secure: true }).length + value.length).toBeLessThanOrEqual(
+      BROWSER_SIGNIN_COOKIE_MAX_BYTES,
+    );
+    expect(browserSignedInAs(cookieHeader(value, true), tenantUser(5), SECRET, { secure: true })).toBe(true);
+    expect(users[0]?.sub).toBe(tenantUser(5).sub);
+    expect(users.length).toBeLessThan(BROWSER_SIGNIN_MAX_USERS);
   });
 });
 
