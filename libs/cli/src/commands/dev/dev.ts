@@ -225,10 +225,12 @@ export async function resolveDevLaunch(opts: ParsedArgs, options: ResolveDevLaun
           log: options.log,
         });
   // A port the stdio bridge or `--auto-port` picked must be the one the server listens on, so it goes ahead of code
+  // So does the port a `--tunnel` forwards to: a hard-coded `http.port` would leave the tunnel pointing at nothing
   const portAheadOfCode =
     cliPort !== undefined ||
     envPortSet ||
     !!options.autoPortWhenUnset ||
+    !!args.tunnel ||
     port !== requestedDevPort({ port: cliPort, envPort, fallbackPort: configPort });
 
   // Issue #446 — honor the configured MCP mount path in dev. `transport.http.path`

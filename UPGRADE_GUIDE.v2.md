@@ -645,7 +645,7 @@ The Anthropic adapter, step scheduling and run errors.
 
 - **BC2-022:** `frontmcp dev` passes `--port`, or the `PORT` it found, to the server as `PORT`, and
   `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A port `--auto-port` picked
-  because the requested one was busy goes as `PORT`. A built node or distributed
+  because the requested one was busy goes as `PORT`, and so does the port a `--tunnel` forwards to. A built node or distributed
   server reads a deployment's `server.http.port` as `FRONTMCP_HTTP_PORT` too. Remove `transport.http.preferEnvPort`.
 
 ### Servers in the browser
