@@ -117,6 +117,13 @@ export class StorageJobStateStore implements JobStateStore {
     return claimed;
   }
 
+  async claimCleanup(runId: string, runnerId: string): Promise<boolean> {
+    const key = cleanupClaimKey(runId, runnerId);
+    const claimed = (await this.storage.incr(key)) === 1;
+    if (claimed) await this.storage.expire(key, this.ttlSeconds);
+    return claimed;
+  }
+
   async readLeases(key: string): Promise<string> {
     return (await this.storage.get(leaseKey(key))) ?? '';
   }
@@ -175,4 +182,8 @@ function leaseKey(key: string): string {
 
 function claimKey(runId: string): string {
   return `claim:${runId}`;
+}
+
+function cleanupClaimKey(runId: string, runnerId: string): string {
+  return `cleanup-claim:${runId}:${runnerId}`;
 }

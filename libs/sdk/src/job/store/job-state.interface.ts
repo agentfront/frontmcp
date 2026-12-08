@@ -34,6 +34,13 @@ export interface JobRunnerInfo {
   hostname?: string;
 }
 
+/** The job cleanup an ended run still owes, and the process running it. */
+export interface JobCleanupPending {
+  runner: JobRunnerInfo;
+  /** When `runner` took the cleanup on. */
+  since: number;
+}
+
 export interface JobRunRecord {
   runId: string;
   jobId: string;
@@ -69,6 +76,11 @@ export interface JobRunRecord {
   runner?: JobRunnerInfo;
   /** The scope whose job registry holds the job. */
   scopeId?: string;
+  /**
+   * Set with the end of a run whose runner was gone, while its job's cleanup is owed, and removed when the cleanup
+   * ends. A server that finds it after its runner is gone runs the cleanup.
+   */
+  cleanupPending?: JobCleanupPending;
 }
 
 export interface WorkflowRunRecord extends JobRunRecord {
@@ -121,6 +133,11 @@ export interface JobStateStore {
   isRunnerAlive?(runnerId: string): Promise<boolean>;
   /** True for the one caller that claims an orphaned run, so only one process ends it and runs its cleanup. */
   claimRun?(runId: string): Promise<boolean>;
+  /**
+   * True for the one caller that takes over the cleanup a gone runner `runnerId` left owed on a run (its
+   * `cleanupPending`), so the cleanup runs once however many processes reconcile.
+   */
+  claimCleanup?(runId: string, runnerId: string): Promise<boolean>;
   /**
    * The value `key` holds, `''` when none. With {@link swapLeases}, the leases `jobs.admission` with `scope: 'machine'`
    * keeps: one value per machine, which lists its running attempts.

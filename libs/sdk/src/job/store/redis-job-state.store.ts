@@ -246,6 +246,11 @@ export class RedisJobStateStore implements JobStateStore {
     return (await this.client.set(`${this.keyPrefix}claim:${runId}`, '1', 'NX', 'EX', this.ttlSeconds)) === 'OK';
   }
 
+  async claimCleanup(runId: string, runnerId: string): Promise<boolean> {
+    const key = `${this.keyPrefix}cleanup-claim:${runId}:${runnerId}`;
+    return (await this.client.set(key, '1', 'NX', 'EX', this.ttlSeconds)) === 'OK';
+  }
+
   async readLeases(key: string): Promise<string> {
     return (await this.client.get(this.leaseKey(key))) ?? '';
   }
