@@ -172,8 +172,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +611 and +611: the #1839 re-review fixes (connect links with a code where no browser binds them, idempotent UI replays)
   // Then +1,087 and +1,087: the 2.0 review alignment (idempotent refusals kept, in-place output edits parsed again)
   // Then -472 and -470: the #1851 review fixes (an idempotent key settled from the answer finalize sends)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_437_807 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_445_018 },
+  // Then +1,702 and +1,702: the #1851 re-review fixes (idempotent input checkpoints, whole refusals replayed)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_439_509 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_446_720 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
