@@ -14,7 +14,7 @@ import {
   type CredentialProviderConfig,
   type CredentialUseEvent,
 } from '@frontmcp/auth';
-import { MemoryStorageAdapter } from '@frontmcp/utils';
+import { awaitOutsideRequest, MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -34,6 +34,14 @@ import {
   type AuthProvidersConnectOptions,
 } from '../auth-providers.connect';
 import { CREDENTIAL_CHANGES } from '../credential-changes';
+
+jest.mock('@frontmcp/utils', () => {
+  const actual = jest.requireActual('@frontmcp/utils');
+  return {
+    ...actual,
+    awaitOutsideRequest: jest.fn((pending: Promise<unknown>) => actual.awaitOutsideRequest(pending)),
+  };
+});
 
 @Tool({ name: 'crm_contact', inputSchema: {}, authProviders: ['crm'] })
 class CrmContactTool extends ToolContext {
@@ -818,6 +826,14 @@ describe('showing a confirmation code by form on a session (#1849)', () => {
       mode: 'form',
     });
     expect(elicit.mock.calls[0][1].safeParse({}).success).toBe(true);
+  });
+
+  it("waits for the form outside the request turn, so the client's other requests can run meanwhile", async () => {
+    const elicit = jest.fn().mockResolvedValue({ status: 'accept' });
+    (awaitOutsideRequest as jest.Mock).mockClear();
+
+    expect(await connectWith().showConfirmationCode(sessionContext(elicit), page)).toBe(true);
+    expect(awaitOutsideRequest).toHaveBeenCalledWith(elicit.mock.results[0].value);
   });
 
   it('reports not shown, with a warning that names no code, when the elicitation fails or there is no transport', async () => {
