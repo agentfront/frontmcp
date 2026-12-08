@@ -18,7 +18,7 @@ export default class LateAnswerPlugin {
     if (flowCtx.state.job?.name === 'skip-answered') return flowCtx.respond({ result: { hours: 'four' }, logs: [] });
     await next();
     if (flowCtx.state.job?.name === 'late-answered') flowCtx.respond({ result: { hours: 4 }, logs: [] });
-    if (flowCtx.state.job?.name === 'held-answer') await untilAborted(flowCtx.input.ctx.signal, 5000);
+    if (flowCtx.state.job?.name === 'held-answer') await untilAborted(flowCtx.state.attemptAbort?.signal, 5000);
   }
 }
 
