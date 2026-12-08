@@ -667,7 +667,7 @@ Once jobs are registered, the SDK exposes these MCP tools (snake_case per ecosys
 | `update_job`     | Update a dynamic job's script, schemas, description or tags — **opt-in** |
 | `remove_job`     | Remove a dynamic job by name (`hideFromDiscovery: true`)                 |
 
-Workflows expose a parallel set: `list_workflows`, `execute_workflow`, `get_workflow_status`, `register_workflow`, `update_workflow`, `remove_workflow`.
+Workflows expose a parallel set: `list_workflows`, `execute_workflow`, `get_workflow_status`, `register_workflow`, `update_workflow`, `remove_workflow`. `register_workflow` and `update_workflow` take `startStepsWhenReady` as `@Workflow` does: each step starts as soon as the steps it depends on are done (the default), and `false` runs the ready steps as a batch, as 1.x did (BC2-050).
 
 `register_job` / `register_workflow` take a **raw script string** and register it as an executable job, and `update_job` / `update_workflow` replace a dynamic entry's fields with the ones given (an entry declared in code can't be updated; the entry's `update` rules decide who may, and a caller they deny reads it as unknown). A run already started keeps the definition it started with. Since 1.14 an entry registered at runtime belongs to the caller who registered it (their subject and token issuer, or their session when they are anonymous): only that caller changes it with `update_job` / `update_workflow` or removes it with `remove_job` / `remove_workflow`, and anyone else reads it as unknown, unless the entry declares `update` / `delete` rules they pass. Since 1.7.2 they are not registered unless you opt in:
 
