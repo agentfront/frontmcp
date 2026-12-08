@@ -1130,9 +1130,9 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const written = typeof response?.statusCode === 'number' ? response.statusCode : undefined;
     const refusal =
       this.error && response?.headersSent !== true
-        ? (mcpFlowErrorOutput(this.error, { body: this.rawInput.request.body }) as { status?: unknown } | undefined)
+        ? mcpFlowErrorOutput(this.error, { body: this.rawInput.request.body })
         : undefined;
-    const refused = typeof refusal?.status === 'number' ? refusal.status : undefined;
+    const refused = refusal && 'status' in refusal ? refusal.status : undefined;
     const status = typeof responded === 'number' ? responded : (refused ?? written ?? 200);
     countBuiltin(metrics, 'httpRequests', {
       transport: this.state.get('intent') ?? 'unknown',
