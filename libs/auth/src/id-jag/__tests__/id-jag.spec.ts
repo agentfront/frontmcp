@@ -1,5 +1,6 @@
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
+import { idJagConfigSchema } from '../../options/shared.schemas';
 import {
   ID_JAG_TOKEN_TYPE,
   ID_TOKEN_TYPE,
@@ -8,7 +9,6 @@ import {
   JWT_BEARER_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
 } from '../id-jag';
-import { idJagConfigSchema } from '../../options/shared.schemas';
 import { redeemIdJag, requestIdJag, TokenEndpointError } from '../id-jag.client';
 
 const IDP = 'https://acme.idp.example';
@@ -94,7 +94,12 @@ describe('auth.idJag options', () => {
   it('keeps the subjects of several issuers apart', () => {
     const second = { issuer: 'https://other.idp', jwks: keys };
     expect(parse([{ issuer: IDP, jwks: keys }]).success).toBe(true);
-    expect(parse([{ issuer: IDP, jwks: keys }, { ...second, subjectPrefix: 'other:' }]).success).toBe(true);
+    expect(
+      parse([
+        { issuer: IDP, jwks: keys },
+        { ...second, subjectPrefix: 'other:' },
+      ]).success,
+    ).toBe(true);
     expect(parse([{ issuer: IDP, jwks: keys }, second]).success).toBe(false);
     expect(parse([{ issuer: IDP, jwks: keys, subjectPrefix: '' }, second]).success).toBe(false);
     expect(
@@ -185,7 +190,12 @@ describe('ID-JAG client', () => {
   it('accepts an http token endpoint on a loopback host, and never follows a redirect', async () => {
     const fetchMock = fakeFetch(200, { access_token: 'at', token_type: 'Bearer' });
 
-    await redeemIdJag({ tokenEndpoint: 'http://127.0.0.1:4000/token', clientId: 'agent', assertion: 'jag', fetch: fetchMock });
+    await redeemIdJag({
+      tokenEndpoint: 'http://127.0.0.1:4000/token',
+      clientId: 'agent',
+      assertion: 'jag',
+      fetch: fetchMock,
+    });
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.redirect).toBe('error');
