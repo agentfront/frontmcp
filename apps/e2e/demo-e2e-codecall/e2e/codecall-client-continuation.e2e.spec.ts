@@ -3,7 +3,8 @@
  * request to the client stops is kept paused, and the client's retry continues it on either server without running
  * the calls that completed again.
  *   - protocol 2026-07-28: `input_required`, and the retry with the answers (in a `codecall.execute` run and in a
- *     resumed one), on the server that asked or the other one; two retries at once continue it once;
+ *     resumed one), on the server that asked or the other one; two retries at once continue it once; a tool that runs
+ *     two scripts in one request gets each its own continuation;
  *   - protocol 2025-11-25: a tool's question is asked inline, in a run and in a resumed run; a credential stop is
  *     continued by the same request once the user connected.
  */
@@ -30,7 +31,7 @@ interface WireAnswer {
     resultType?: string;
     inputRequests?: Record<string, unknown>;
     requestState?: string;
-    structuredContent?: RunAnswer & { activities?: Array<{ description: string }> };
+    structuredContent?: RunAnswer & { activities?: Array<{ description: string }>; read?: unknown; deploy?: unknown };
     isError?: boolean;
     _meta?: { code?: string };
   };
@@ -207,6 +208,20 @@ describe('CodeCall runs a client signal stopped, continued by the retry E2E', ()
       expect(answers.filter((answer) => answer.result?.structuredContent?.status === 'ok')).toHaveLength(1);
       expect(answers.filter((answer) => codeOf(answer) === 'RUN_NOT_PAUSED')).toHaveLength(1);
       expect((await logged(first, marker)) + (await logged(second, marker))).toBe(1);
+    });
+
+    it('gives each of two codecall.execute calls in one request only its own continuation', async () => {
+      const marker = `checked-e2e-${Date.now()}`;
+      const asked = await call(first, token, 'deploys-checked', { marker });
+      expect(asked.result?.resultType).toBe('input_required');
+
+      const answered = await call(first, token, 'deploys-checked', { marker }, accepting(asked));
+
+      expect(answered.result?.structuredContent).toMatchObject({
+        read: { status: 'ok' },
+        deploy: { status: 'ok', result: { confirmed: true } },
+      });
+      expect(await logged(first, marker)).toBe(1);
     });
 
     it("refuses another caller's retry, and keeps the run paused for its owner", async () => {
