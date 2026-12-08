@@ -29,7 +29,7 @@ import {
   ServerNotFoundError,
 } from '../errors';
 import type { HealthService } from '../health';
-import { ServerReadinessProbes } from '../health/server-readiness-probes';
+import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import type { FileLogTransportInstance } from '../logger/instances/instance.file-logger';
 import LoggerRegistry from '../logger/logger.registry';
 import type { MetricsService } from '../metrics';

@@ -22,7 +22,7 @@ import {
 import { findProjectRoot } from '../common/types/options/sqlite/resolve';
 import { UnsafeDutyStoreError } from '../errors/duty.errors';
 import { isManifestMode } from '../front-mcp/manifest-mode.flag';
-import { ServerReadinessProbes } from '../health/server-readiness-probes';
+import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import type ProviderRegistry from '../provider/provider.registry';
 import { findReplaceableDirectory } from '../server/security/replaceable-directory';
 
