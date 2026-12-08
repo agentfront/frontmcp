@@ -95,6 +95,15 @@ describe.each([
     expect(await response.text()).toBe(`ok GET second.test:${port}`);
   });
 
+  it('refuses a host the allow list names when it resolves to an address a deny entry lists', async () => {
+    await expect(
+      egressSendFor({ allow: ['internal.test'], deny: ['127.0.0.0/8'] })(`http://internal.test:${port}/`, {}),
+    ).rejects.toMatchObject({
+      code: 'EGRESS_DENIED',
+      message: expect.stringContaining('internal.test resolves to 127.0.0.1, listed in fetch.egress.deny'),
+    });
+  });
+
   it('refuses what a deny entry lists, over allowPrivate', async () => {
     await expect(
       egressSendFor({ allowPrivate: true, deny: ['127.0.0.0/8'] })(`http://internal.test:${port}/`, {}),
