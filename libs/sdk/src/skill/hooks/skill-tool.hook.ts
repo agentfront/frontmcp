@@ -184,9 +184,13 @@ export function createSkillToolGuardHook(
 
   async function authorizeInActiveSession(names: readonly string[]): Promise<void> {
     const session = sessionManager.getActiveSession();
-    // The first name the allowlist holds, else the name without a namespace or owner, as 1.x checked it
+    // A denial under any of the names wins; else the first name the allowlist holds, else the name without a
+    // namespace or owner, as 1.x checked it
     const allowlist = sessionManager.getToolAllowlist();
-    const toolName = names.find((name) => allowlist.includes(name)) ?? names[names.length - 1];
+    const toolName =
+      names.find((name) => sessionManager.isToolDenied(name)) ??
+      names.find((name) => allowlist.includes(name)) ??
+      names[names.length - 1];
 
     if (!session?.activeSkillId) {
       // Allowed unless the session manager requires a skill to be activated first

@@ -226,6 +226,32 @@ describe('SkillToolGuardHook', () => {
       });
     });
 
+    it('blocks a call by the qualified name when the session denied the bare name', async () => {
+      const HookClass = createSkillToolGuardHook(sessionManager, {});
+      const hook = new HookClass();
+      const esmSkill: SkillContent = { ...mockSkillContent, tools: [{ name: 'esm.allowed_tool', purpose: 'A' }] };
+
+      await sessionManager.runWithSession('session-1', async () => {
+        sessionManager.activateSkill('test-skill', esmSkill, {
+          ...mockLoadResult,
+          availableTools: ['esm.allowed_tool'],
+        });
+        sessionManager.denyToolForSession('allowed_tool');
+
+        const ctx = {
+          state: {
+            tool: {
+              name: 'esm.allowed_tool',
+              metadata: { name: 'esm.allowed_tool', annotations: { 'frontmcp:esmTool': 'allowed_tool' } },
+              fullName: 'esm-app.esm.allowed_tool',
+            },
+          },
+        } as SkillToolHookContext;
+
+        await expect(hook.checkSkillToolAuthorization(ctx)).rejects.toThrow(ToolNotAllowedError);
+      });
+    });
+
     it('never cuts a dotted tool name at an arbitrary dot', async () => {
       const HookClass = createSkillToolGuardHook(sessionManager, {});
       const hook = new HookClass();
