@@ -299,24 +299,28 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     ignorePaths: discovery.outFile ? [discovery.outFile] : [],
     onChange: (trigger) => {
       fsm.onWatcherEvent(trigger);
-      void (async () => {
+      const restart = (async () => {
         try {
           await discovery.sync((message) => log.info('discover', { message }));
         } catch (err) {
           log.warn('discover-failed', { error: (err as Error).message });
         }
+        if (stopping) return;
         try {
           await supervisor.restart();
         } catch (err) {
           log.error('restart-failed', { error: (err as Error).message });
         }
       })();
+      restarts.add(restart);
+      void restart.finally(() => restarts.delete(restart));
     },
   });
+  let stopping = false;
+  const restarts = new Set<Promise<void>>();
   watcher.start();
 
   // ─── teardown wiring ───
-  let stopping = false;
   let resolveStopped: () => void = () => undefined;
   const stopped = new Promise<void>((resolve) => {
     resolveStopped = resolve;
@@ -335,6 +339,7 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     } catch (err) {
       log.error('watcher-stop-error', { error: (err as Error).message });
     }
+    await Promise.all(restarts);
     try {
       await upstream?.close();
     } catch (err) {

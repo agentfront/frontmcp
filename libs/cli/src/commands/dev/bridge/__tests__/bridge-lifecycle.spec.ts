@@ -7,6 +7,8 @@ import { runDevBridge } from '../index';
 
 const supervisorStop = jest.fn(async () => undefined);
 const supervisorStart = jest.fn(async () => undefined);
+const supervisorRestart = jest.fn(async () => undefined);
+let watcherOptions: { onChange?: (trigger: string) => void } = {};
 const watcherStop = jest.fn();
 const framerWrite = jest.fn(async (_frame: JsonRpcFrame) => undefined);
 const fsmOnChildReady = jest.fn();
@@ -31,14 +33,17 @@ const mockSdkPredatesReadySentinel = jest.fn((_directory: string) => false);
 jest.mock('../child-supervisor', () => ({
   createChildSupervisor: (options: typeof supervisorOptions) => {
     supervisorOptions = options;
-    return { start: supervisorStart, stop: supervisorStop, restart: jest.fn() };
+    return { start: supervisorStart, stop: supervisorStop, restart: supervisorRestart };
   },
   resolveChildCommand: () => ({ command: process.execPath, args: [] }),
   resolveProjectTsxLoader: () => undefined,
   sdkPredatesReadySentinel: (directory: string) => mockSdkPredatesReadySentinel(directory),
 }));
 jest.mock('../watcher', () => ({
-  createDevWatcher: () => ({ start: jest.fn(), stop: watcherStop }),
+  createDevWatcher: (options: typeof watcherOptions) => {
+    watcherOptions = options;
+    return { start: jest.fn(), stop: watcherStop };
+  },
 }));
 jest.mock('@frontmcp/utils', () => ({
   ...jest.requireActual('@frontmcp/utils'),
@@ -83,6 +88,7 @@ describe('runDevBridge lifecycle (dev --stdio must not return while the child is
     jest.clearAllMocks();
     framerOptions = {};
     supervisorOptions = {};
+    watcherOptions = {};
     fsmOptions = {};
     upstreams.length = 0;
   });
@@ -131,6 +137,41 @@ describe('runDevBridge lifecycle (dev --stdio must not return while the child is
     releaseBoot();
     await run;
 
+    expect(supervisorStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not restart the child for a change seen just before shutdown', async () => {
+    const run = runDevBridge({ _: [], stdio: true } as never);
+    await new Promise((r) => setTimeout(r, 10));
+
+    watcherOptions.onChange?.('src/a.ts');
+    framerOptions.onClose?.();
+    await run;
+
+    expect(supervisorRestart).not.toHaveBeenCalled();
+    expect(supervisorStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a restart in progress before it stops the child', async () => {
+    let releaseRestart: () => void = () => undefined;
+    supervisorRestart.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          releaseRestart = () => resolve(undefined);
+        }),
+    );
+    const run = runDevBridge({ _: [], stdio: true } as never);
+    await new Promise((r) => setTimeout(r, 10));
+
+    watcherOptions.onChange?.('src/a.ts');
+    await new Promise((r) => setTimeout(r, 10));
+    framerOptions.onClose?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(supervisorRestart).toHaveBeenCalledTimes(1);
+    expect(supervisorStop).not.toHaveBeenCalled();
+
+    releaseRestart();
+    await run;
     expect(supervisorStop).toHaveBeenCalledTimes(1);
   });
 
