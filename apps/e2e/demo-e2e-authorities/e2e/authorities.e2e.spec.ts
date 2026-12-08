@@ -133,6 +133,23 @@ describe('Authorities E2E', () => {
     });
   });
 
+  describe('An agent runs with the arguments its authorities decided on', () => {
+    it('hands the agent the parse the rule saw, not a second parse of it', async () => {
+      const client = await connectWithClaims({ sub: 'user-1' });
+      const result = await client.tools.call('invoke_seat-count', { seats: 1 });
+      expect(result).toBeSuccessful();
+      expect(result.raw.structuredContent).toEqual({ seats: 2 });
+      await client.disconnect();
+    });
+
+    it('refuses arguments the rule refuses once parsed', async () => {
+      const client = await connectWithClaims({ sub: 'user-1' });
+      const result = await client.tools.call('invoke_seat-count', { seats: 2 });
+      expect(result).toBeError();
+      await client.disconnect();
+    });
+  });
+
   // =============================================
   // RBAC — Permissions
   // =============================================
