@@ -323,8 +323,27 @@ describe('handleUIResourceRead — custom resourceUri and unknown widgets (#645)
 
   it('resolves the app-qualified widget name of a registered tool', () => {
     const registry = new ToolUIRegistry();
-    registry.registerTool('lookup');
+    registry.registerTool('lookup', undefined, ['crm.lookup']);
 
     expect(handleUIResourceRead('ui://widget/crm.lookup.html', registry).result).toBeDefined();
+  });
+
+  it('serves the compiled page of a tool whose owner id has a dot, by the name tools/list gives it', () => {
+    const registry = new ToolUIRegistry();
+    registry.registerTool('lookup', undefined, ['crm.eu.lookup']);
+    (registry as unknown as { widgets: Map<string, string> }).widgets.set('lookup', '<p>compiled lookup</p>');
+
+    const read = handleUIResourceRead('ui://widget/crm.eu.lookup.html', registry);
+
+    expect(registry.hasTool('crm.eu.lookup')).toBe(true);
+    expect(registry.widgetToolName('ui://widget/crm.eu.lookup.html')).toBe('lookup');
+    expect(read.result?.contents[0]).toMatchObject({ text: '<p>compiled lookup</p>' });
+  });
+
+  it('answers no widget for a dotted name no tool is listed under', () => {
+    const registry = new ToolUIRegistry();
+    registry.registerTool('lookup', undefined, ['crm.lookup']);
+
+    expect(handleUIResourceRead('ui://widget/admin.lookup.html', registry).error).toBeDefined();
   });
 });

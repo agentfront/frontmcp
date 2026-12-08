@@ -6,7 +6,6 @@
 
 import type { RenderToolTemplateOptions } from '@frontmcp/uipack/adapters';
 import type { ImportResolver } from '@frontmcp/uipack/resolver';
-import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { InternalMcpError } from '../../errors/mcp.error';
 import { ToolUiConfigurationError } from '../../errors/tool-ui.errors';
@@ -70,6 +69,7 @@ export class ToolUIRegistry {
   private resourceMeta = new Map<string, UIResourceMeta>();
   private uiTools = new Set<string>();
   private customUris = new Map<string, string>();
+  private listedNames = new Map<string, string>();
   private widgetUrls = new Map<string, WidgetUrlSource>();
   private resolver?: ImportResolver;
   private readonly options: ToolUIRegistryOptions;
@@ -96,9 +96,15 @@ export class ToolUIRegistry {
    * `tools/list` advertises that URI verbatim, so `resources/read` must resolve it back to the
    * tool; and only registered tools may be served a placeholder widget.
    */
-  registerTool(toolName: string, resourceUri?: string): void {
+  registerTool(toolName: string, resourceUri?: string, listedNames: readonly string[] = []): void {
     this.uiTools.add(toolName);
     if (resourceUri) this.customUris.set(resourceUri, toolName);
+    for (const listedName of listedNames) if (listedName !== toolName) this.listedNames.set(listedName, toolName);
+  }
+
+  /** The name `toolName`'s widget is kept under, for any name `tools/list` gives the tool (`billing.report` → `report`). */
+  registeredToolName(toolName: string): string {
+    return this.listedNames.get(toolName) ?? toolName;
   }
 
   /** Loads the rendering machinery (`@frontmcp/uipack`) once a tool with a UI needs it; only rendering needs it. */
@@ -172,7 +178,8 @@ export class ToolUIRegistry {
 
   /** The name of the tool whose widget `uri` names: by its custom `ui.resourceUri`, else the `ui://widget/` form. */
   widgetToolName(uri: string): string | undefined {
-    return this.resolveCustomUri(uri) ?? parseWidgetUri(uri)?.toolName;
+    const toolName = this.resolveCustomUri(uri) ?? parseWidgetUri(uri)?.toolName;
+    return toolName === undefined ? undefined : this.registeredToolName(toolName);
   }
 
   /** Whether `uri` names the widget of a tool that declared a UI. */
@@ -181,14 +188,10 @@ export class ToolUIRegistry {
     return toolName !== undefined && this.hasTool(toolName);
   }
 
-  /**
-   * Whether `name` (or its app-qualified form `app.name`) is a tool with a UI.
-   */
+  /** Whether `name`, or a name `tools/list` gives the tool (its full name `owner.name`), is a tool with a UI. */
   hasTool(name: string): boolean {
     const known = (n: string) => this.uiTools.has(n) || this.widgets.has(n) || this.resourceMeta.has(n);
-    if (known(name)) return true;
-    const sep = name.indexOf(NAMESPACED_NAME_SEPARATOR);
-    return sep > 0 && known(name.slice(sep + 1));
+    return known(name) || known(this.registeredToolName(name));
   }
 
   getStaticWidget(name: string): string | undefined {

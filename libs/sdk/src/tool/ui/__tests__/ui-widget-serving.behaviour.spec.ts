@@ -127,7 +127,8 @@ describe('widget URIs advertised by tools/list read back (GHSA-xp6r-ggxc-j7q8)',
     const { message } = await rpc20260728(server.handler, 'resources/read', { uri: resourceUri });
 
     expect(message.error).toBeUndefined();
-    expect(widgetText(message)).toContain(namespaced?.name);
+    // The page of the tool the qualified name stands for, kept under the tool's own name
+    expect(widgetText(message)).toContain('window.__mcpToolName = "lookup"');
   });
 
   it.each([

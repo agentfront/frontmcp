@@ -136,8 +136,10 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
 
   logger = this.scopeLogger.child('ToolsListFlow');
 
-  /** The names hooks asked `removeTool` to leave out, applied to the tools whenever `findTools` finds them. */
-  private readonly removedToolNames = new Set<string>();
+  /** The names hooks asked `removeTool` to leave out before the tools were found, applied when `findTools` finds them. */
+  private readonly removedBeforeFound = new Set<string>();
+  /** The tools `removeTool` left out: those its name matched among the tools its hook was given. */
+  private readonly removedTools = new Set<ToolEntry>();
 
   private sample<T>(arr: T[], n = 5): T[] {
     return arr.slice(0, n);
@@ -326,7 +328,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
 
       this.state.set(
         'tools',
-        tools.filter(({ tool }) => !this.isRemoved(tool)),
+        tools.filter(({ tool }) => !toolNamesOf(tool).some((name) => this.removedBeforeFound.has(name))),
       );
       this.state.set('foundTools', tools);
       this.logger.verbose('findTools:done');
@@ -398,19 +400,32 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
     );
   }
 
-  /** Leave a tool out of this listing, by its listed or its own name: for a hook on any stage up to `parseTools`. */
+  /**
+   * Leave a tool out of this listing, by its listed or its own name: for a hook on any stage up to `parseTools`.
+   * Once the tools are found it removes the matching tools among those its hook was given (an app's hook, its app's
+   * tools), so another app's tool of that name stays listed.
+   */
   removeTool(name: string): void {
-    this.removedToolNames.add(name);
     const { tools, resolvedTools } = this.state;
-    const keptTools = tools?.filter(({ tool }) => !this.isRemoved(tool));
-    const keptResolvedTools = resolvedTools?.filter(({ tool, finalName }) => !this.isRemoved(tool, finalName));
-    if (keptTools) this.state.set('tools', keptTools);
-    if (keptResolvedTools) this.state.set('resolvedTools', keptResolvedTools);
-  }
-
-  private isRemoved(tool: { fullName: string; metadata: { id?: string; name: string } }, finalName?: string): boolean {
-    const names = [finalName, tool.fullName, tool.metadata.id ?? tool.metadata.name];
-    return names.some((name) => name !== undefined && this.removedToolNames.has(name));
+    if (!tools && !resolvedTools) {
+      this.removedBeforeFound.add(name);
+      return;
+    }
+    for (const { tool } of tools ?? []) if (toolNamesOf(tool).includes(name)) this.removedTools.add(tool);
+    for (const { tool, finalName } of resolvedTools ?? []) {
+      if (finalName === name || toolNamesOf(tool).includes(name)) this.removedTools.add(tool);
+    }
+    if (tools)
+      this.state.set(
+        'tools',
+        tools.filter(({ tool }) => !this.removedTools.has(tool)),
+      );
+    if (resolvedTools) {
+      this.state.set(
+        'resolvedTools',
+        resolvedTools.filter(({ tool }) => !this.removedTools.has(tool)),
+      );
+    }
   }
 
   /** A tool for the MCP Apps page only (`_meta.ui.visibility: ['app']`) is listed only to a client that renders it. */
@@ -750,4 +765,9 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
       throw error;
     }
   }
+}
+
+/** The names `removeTool` matches a tool by, besides the name the listing gives it. */
+function toolNamesOf(tool: ToolEntry): string[] {
+  return [tool.fullName, tool.metadata.id ?? tool.metadata.name];
 }

@@ -137,6 +137,35 @@ class AuditApp {}
 @App({ id: 'growth', name: 'Growth', tools: [toolNamed('grow')], plugins: [AddsOne] })
 class GrowthApp {}
 
+/** Removes one tool by name from its app's tools with `removeTool`. */
+@Plugin({ name: 'removes-by-name' })
+class RemovesByName extends DynamicPlugin<{ name: string }> {
+  constructor(readonly options: { name: string }) {
+    super();
+  }
+
+  @ListToolsHook.Did('filterByAuthorities')
+  remove(ctx: FlowCtxOf<'tools:list-tools'>) {
+    (ctx as unknown as { removeTool(name: string): void }).removeTool(this.options.name);
+  }
+}
+
+@App({
+  id: 'refunds',
+  name: 'Refunds',
+  tools: [toolNamed('refund'), toolNamed('void')],
+  plugins: [RemovesByName.init({ name: 'refund' })],
+})
+class RefundsApp {}
+
+@App({
+  id: 'payouts',
+  name: 'Payouts',
+  tools: [toolNamed('refund'), toolNamed('void')],
+  plugins: [RemovesByName.init({ name: 'void' })],
+})
+class PayoutsApp {}
+
 @Tool({ name: 'shared_query', inputSchema: {} })
 class SharedQueryTool extends ToolContext {
   async execute() {
@@ -232,6 +261,13 @@ describe("an app's plugin hooks see only that app's entries", () => {
     await server.callTool('no_such_tool', {}).catch(() => undefined);
 
     expect(calls).toEqual(['billing:charge']);
+  });
+
+  it("keeps another app's tool of a name an app's hook removed with removeTool", async () => {
+    server = await serve([RefundsApp, PayoutsApp]);
+    const { tools } = await server.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['payouts.refund', 'refunds.void']);
   });
 
   it('lists the tool one plugin installed on two apps contributes once, and serves it', async () => {
