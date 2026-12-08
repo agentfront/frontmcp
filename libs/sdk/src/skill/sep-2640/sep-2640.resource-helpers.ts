@@ -58,7 +58,12 @@ export function getSepServedSkills(scope: ScopeEntry): SkillEntry[] {
 export async function getExternalProviderSkills(scope: ScopeEntry): Promise<SkillMetadata[]> {
   const registry = scope.skills;
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return [];
-  const { skills } = await registry.listSkills({ limit: Number.MAX_SAFE_INTEGER });
+  const skills: SkillMetadata[] = [];
+  for (;;) {
+    const page = await registry.listSkills({ offset: skills.length, limit: Number.MAX_SAFE_INTEGER });
+    skills.push(...page.skills);
+    if (!page.hasMore || page.skills.length === 0) break;
+  }
   return skills.filter((metadata) => !registry.findByName(metadata.name) && !brokenAgentSkillRule(metadata));
 }
 

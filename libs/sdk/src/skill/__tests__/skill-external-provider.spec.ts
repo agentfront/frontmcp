@@ -177,6 +177,37 @@ describe('skillsConfig.externalProvider', () => {
     expect((skillMd.contents[0] as { text?: string }).text).toContain('Do the remote thing.');
   });
 
+  it('lists every skill of a read-only provider that caps its pages, across skills/list pages', async () => {
+    const stored: SkillContent[] = Array.from({ length: 120 }, (_, index) => ({
+      ...remoteSkill,
+      id: `remote-${String(index).padStart(3, '0')}`,
+      name: `remote-${String(index).padStart(3, '0')}`,
+    }));
+    class CappedProvider extends InMemoryExternalProvider {
+      protected override async fetchSkill(skillId: string): Promise<SkillContent | null> {
+        return stored.find((content) => content.id === skillId) ?? null;
+      }
+      protected override async fetchSkills(options?: { offset?: number; limit?: number }): Promise<SkillContent[]> {
+        const offset = options?.offset ?? 0;
+        return stored.slice(offset, offset + Math.min(options?.limit ?? 50, 100));
+      }
+      protected override async countExternal(): Promise<number> {
+        return stored.length;
+      }
+    }
+    client = await connectWith([BareApp], new CappedProvider({ mode: 'read-only' }));
+
+    const uris: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await client.listSkills(cursor === undefined ? undefined : { cursor });
+      uris.push(...page.skills.map((entry) => entry.uri));
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+
+    expect(uris).toEqual(stored.map((content) => `skill://${content.name}/SKILL.md`));
+  });
+
   it("serves a read-only provider's skills through skill:// on a server that declares none", async () => {
     client = await connectWith([BareApp], new InMemoryExternalProvider({ mode: 'read-only' }));
 
