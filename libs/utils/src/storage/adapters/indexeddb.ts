@@ -237,15 +237,30 @@ export class IndexedDBStorageAdapter extends BaseStorageAdapter {
       if (existing === null) return;
     }
 
+    const entry = await this.entryFor(key, value, options);
+    await this.idbRequest(this.getStore('readwrite').put(entry));
+  }
+
+  /** Write `value` under `key` only while no record is stored there, in one step: whether it was written. */
+  protected async addIfAbsent(key: string, value: string): Promise<boolean> {
+    const entry = await this.entryFor(key, value);
+    try {
+      await this.idbRequest(this.getStore('readwrite').add(entry));
+      return true;
+    } catch (error) {
+      if ((error as { name?: unknown } | null)?.name === 'ConstraintError') return false;
+      throw error;
+    }
+  }
+
+  private async entryFor(key: string, value: string, options?: SetOptions): Promise<StoredEntry> {
     const entry: StoredEntry = this.encryptionKey
       ? { k: this.key(key), v: '', _enc: await sealValue(this.encryptionKey, value, this.additionalDataFor(key)) }
       : { k: this.key(key), v: value };
     if (options?.ttlSeconds) {
       entry.e = Date.now() + options.ttlSeconds * 1000;
     }
-
-    const store = this.getStore('readwrite');
-    await this.idbRequest(store.put(entry));
+    return entry;
   }
 
   async delete(key: string): Promise<boolean> {
