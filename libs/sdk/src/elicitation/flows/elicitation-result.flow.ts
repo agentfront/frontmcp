@@ -166,6 +166,12 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
       return;
     }
 
+    // A form with no fields (a message the user accepts, such as a confirmation code) may be accepted with no content
+    if (content === undefined && hasNoFields(pendingRecord.requestedSchema)) {
+      this.logger.verbose('validateContent:skip (accepted form with no fields)');
+      return;
+    }
+
     // Validate content against stored schema
     const validationResult = validateElicitationContent(content, pendingRecord.requestedSchema);
 
@@ -250,3 +256,13 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
 }
 
 export { ElicitationResultFlow };
+
+/** Whether a form's JSON Schema asks for nothing: no properties and nothing required. */
+function hasNoFields(schema: Record<string, unknown>): boolean {
+  const properties = schema['properties'];
+  const required = schema['required'];
+  const noProperties =
+    properties === undefined ||
+    (typeof properties === 'object' && properties !== null && Object.keys(properties).length === 0);
+  return noProperties && (!Array.isArray(required) || required.length === 0);
+}
