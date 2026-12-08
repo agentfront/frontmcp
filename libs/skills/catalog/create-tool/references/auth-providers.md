@@ -470,7 +470,10 @@ Two guards decide who can use a link (#1694):
   asks for none. That is the answer for a client without URL-mode elicitation, and for one that has it when the answer
   asks it nothing: a 2026-07-28 retry that already carries its answer, a tool whose other provider has no connect page,
   or a task. Where links are not bound (`transparent` mode, `requireSignedInBrowser: false`), every link asks for the
-  code and the `isError` result gives the model no link: only a client with URL-mode elicitation can connect.
+  code. A client without URL-mode elicitation that shows forms is shown the code in a form elicitation first (an empty
+  form; on 2026-07-28 an `input_required` round whose retry keeps the same link). Once the user accepts it, the
+  `isError` result gives the model the link, which takes a value only with that code. A decline, a client that shows
+  no elicitation, or a task gets no link.
 
 ## Several accounts per provider
 

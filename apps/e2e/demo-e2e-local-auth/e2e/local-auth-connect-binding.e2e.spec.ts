@@ -52,6 +52,7 @@ async function call20260728(
   baseUrl: string,
   token: string,
   params: Record<string, unknown>,
+  capabilities: Record<string, unknown> = URL_ELICITATION,
 ): Promise<{ result?: Record<string, unknown>; error?: { code: number } }> {
   const response = await fetch(baseUrl, {
     method: 'POST',
@@ -71,7 +72,7 @@ async function call20260728(
         ...params,
         _meta: {
           'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-          'io.modelcontextprotocol/clientCapabilities': URL_ELICITATION,
+          'io.modelcontextprotocol/clientCapabilities': capabilities,
           'io.modelcontextprotocol/clientInfo': { name: 'connect-binding-e2e', version: '1.0.0' },
         },
       },
@@ -336,8 +337,8 @@ describe('a connect link with confirmationCode on a server that binds no link to
     if (server) await server.stop();
   });
 
-  it('gives a client without URL-mode elicitation no link that skips the code', async () => {
-    const alice = await signedInClient(baseUrl, newBrowser(), 'sk-test-alice');
+  it('gives a client that shows no elicitation at all no link that skips the code', async () => {
+    const alice = await signedInClient(baseUrl, newBrowser(), 'sk-test-alice', {});
     try {
       const result = await alice.tools.call('ticketing-status', {});
 
@@ -347,6 +348,87 @@ describe('a connect link with confirmationCode on a server that binds no link to
     } finally {
       await alice.disconnect();
     }
+  });
+
+  it('shows a client without URL elicitation the code by form, then gives the model a link that needs it (#1849)', async () => {
+    const strangerBrowser = newBrowser();
+    const carol = await signedInClient(baseUrl, newBrowser(), 'sk-test-carol', { elicitation: { form: {} } });
+    const shown: Array<{ mode?: string; message: string }> = [];
+    carol.onElicitation(async (request) => {
+      shown.push({ mode: request.mode, message: request.message });
+      return { action: 'accept', content: {} };
+    });
+    try {
+      const result = await carol.tools.call('ticketing-status', {});
+      const connectUrl = (result.raw._meta as ConnectAnswerData | undefined)?.authUrl ?? '';
+      const code = shown[0]?.message.match(/confirmation code: ([0-9A-Z]{4}-[0-9A-Z]{4})/)?.[1] ?? '';
+
+      expect(shown).toHaveLength(1);
+      expect(shown[0].mode).toBe('form');
+      expect(result.isError).toBe(true);
+      expect(connectUrl).toContain('/oauth/connect?token=');
+      expect(JSON.stringify(result.raw)).not.toContain(code);
+      expect(await (await submit(strangerBrowser, baseUrl, connectUrl, 'tk_planted_0000', '')).text()).toContain(
+        'The confirmation code does not match this link.',
+      );
+      expect(await (await submit(strangerBrowser, baseUrl, connectUrl, 'tk_carol_f0rm', code)).text()).toContain(
+        'is now connected',
+      );
+      expect((await carol.tools.call('ticketing-status', {})).json<{ keyEndsWith: string }>()).toEqual({
+        keyEndsWith: 'f0rm',
+      });
+    } finally {
+      await carol.disconnect();
+    }
+  });
+
+  it('gives no link to a client whose user declines the code', async () => {
+    const dave = await signedInClient(baseUrl, newBrowser(), 'sk-test-dave', { elicitation: { form: {} } });
+    dave.onElicitation(async () => ({ action: 'decline' }));
+    try {
+      const result = await dave.tools.call('ticketing-status', {});
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.raw)).not.toContain('/oauth/connect');
+    } finally {
+      await dave.disconnect();
+    }
+  });
+
+  it('shows a 2026-07-28 client the code by form, and its retry gets the link of that code (#1849)', async () => {
+    const browser = newBrowser();
+    const token = await signInWithApiKey(baseUrl, {
+      clientId: CLIENT_ID,
+      redirectUri: REDIRECT_URI,
+      apiKey: 'sk-test-erin',
+      browser,
+    });
+    const formOnly = { elicitation: { form: {} } };
+    const first = await call20260728(baseUrl, token, { name: 'ticketing-status', arguments: {} }, formOnly);
+    const [key, asked] = Object.entries(
+      first.result?.['inputRequests'] as Record<string, { params: { mode: string; message: string } }>,
+    )[0];
+    const code = asked.params.message.match(/confirmation code: ([0-9A-Z]{4}-[0-9A-Z]{4})/)?.[1] ?? '';
+
+    const retry = await call20260728(
+      baseUrl,
+      token,
+      {
+        name: 'ticketing-status',
+        arguments: {},
+        inputResponses: { [key]: { action: 'accept', content: {} } },
+        requestState: first.result?.['requestState'],
+      },
+      formOnly,
+    );
+    const connectUrl = String((retry.result?.['_meta'] as ConnectAnswerData | undefined)?.authUrl);
+
+    expect(asked.params.mode).toBe('form');
+    expect(JSON.stringify(first.result)).not.toContain('/oauth/connect');
+    expect(retry.result?.['isError']).toBe(true);
+    expect(await (await submit(newBrowser(), baseUrl, connectUrl, 'tk_erin_mrtr', code)).text()).toContain(
+      'is now connected',
+    );
   });
 
   it('takes a value through the elicited link only with its code, in any browser', async () => {

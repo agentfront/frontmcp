@@ -1287,7 +1287,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
     toolContext.mark('checkToolCredentials');
 
-    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token));
+    const toolId = tool.fullName || tool.metadata.name;
+    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token), {
+      toolId,
+      askClient: !isTaskRunContext(this.input.ctx),
+    });
 
     if (!result.evaluated) {
       // No credential accessor wired — cannot gate. Preserve legacy behavior.
@@ -1300,7 +1304,6 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const toolId = tool.fullName || tool.metadata.name;
     const missingNames = result.missing.map((m) => m.name);
     this.logger.info(
       `checkToolCredentials: tool "${toolId}" missing required credential(s): ${missingNames.join(', ')}`,

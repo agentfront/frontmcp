@@ -24,7 +24,8 @@
  * trails: only the public message adds it. With `authProvidersVault.confirmationCode`, a provider's URL elicitation
  * opens a link that asks for a code, and only its message shows the code. Where links are bound to a signed-in browser,
  * the link the model reads asks for none, so an answer that asks the client nothing (a retry that already carries its
- * answer, another provider without a page, a task) still gives a page the user can complete; elsewhere it gets none.
+ * answer, another provider without a page, a task) still gives a page the user can complete. Elsewhere it gets one only
+ * after the call-tool gate showed the code in a form elicitation the user accepted (#1849).
  */
 import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
 import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';

@@ -28,6 +28,8 @@
  * The error answers itself (see `toMcpAnswer`): a client that declared URL-mode
  * elicitation is asked to open each missing provider's connect page, and any
  * other client gets an `isError` result telling the model what to ask the user.
+ * Where a link asks for a confirmation code that only a URL elicitation would show (links bound to no browser), a
+ * client that can show a form is shown the code that way first, and the result then gives the model the link (#1849).
  */
 import {
   AUTH_PROVIDERS_ACCESSOR,
@@ -40,7 +42,7 @@ import type { Token } from '@frontmcp/di';
 import { AUTH_PROVIDERS_CONNECT, type AuthProvidersConnect } from '../../auth/vault/auth-providers.connect';
 import type { NormalizedToolAuthProvider } from '../../common/metadata/tool.metadata';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
-import { ToolCredentialsRequiredError } from '../../errors';
+import { isInputRequired, ToolCredentialsRequiredError } from '../../errors';
 
 /** Outcome for a single required provider whose credential is unavailable. */
 export interface MissingProvider {
@@ -70,8 +72,17 @@ interface AuthProvidersLike {
   get(name: string, options?: { connection?: string }): Promise<unknown | null>;
 }
 
-/** The connect page of a provider's connection for the caller. */
-type ConnectPageOf = (name: string, connection?: string) => ReturnType<AuthProvidersConnect['linkFor']>;
+/** The connect pages of the caller, and how its client is shown a confirmation code, when it can be. */
+interface ConnectPages {
+  linkFor(name: string, connection?: string): ReturnType<AuthProvidersConnect['linkFor']>;
+  showCode?(page: { provider: string; code: string; key: string }): Promise<boolean>;
+}
+
+/** How the gate runs: the tool it gates, and whether it may ask the client (not in a task's background run). */
+export interface CredentialGateOptions {
+  toolId?: string;
+  askClient?: boolean;
+}
 
 /** Minimal shape of the wired `this.credentials` accessor we depend on. */
 interface CredentialsLike {
@@ -99,6 +110,7 @@ function isCredentialsLike(v: unknown): v is CredentialsLike {
 export async function evaluateToolCredentialGate(
   providers: NormalizedToolAuthProvider[],
   tryGet: <T>(token: Token<T>) => T | undefined,
+  options: CredentialGateOptions = {},
 ): Promise<CredentialGateResult> {
   const required = providers.filter((p) => p.required);
   if (required.length === 0) {
@@ -115,22 +127,41 @@ export async function evaluateToolCredentialGate(
     return { evaluated: false, missing: [] };
   }
 
-  const connectPages = connectPagesOf(tryGet);
+  const connectPages = connectPagesOf(tryGet, options);
   const missing: MissingProvider[] = [];
+  // On 2026-07-28 each code shown is a question of its own; the last signal asks all of them in one round
+  let inputRequired: unknown;
   for (const provider of required) {
-    const missingProvider = await missingProviderOf(provider, authProviders, credentials, connectPages);
-    if (missingProvider) missing.push(missingProvider);
+    try {
+      const missingProvider = await missingProviderOf(provider, authProviders, credentials, connectPages);
+      if (missingProvider) missing.push(missingProvider);
+    } catch (error) {
+      if (!isInputRequired(error)) throw error;
+      inputRequired = error;
+    }
   }
+  if (inputRequired) throw inputRequired;
 
   return { evaluated: true, missing };
 }
 
 /** The connect page of a provider for the caller, when a provider declares `connect`. */
-function connectPagesOf(tryGet: <T>(token: Token<T>) => T | undefined): ConnectPageOf | undefined {
+function connectPagesOf(
+  tryGet: <T>(token: Token<T>) => T | undefined,
+  options: CredentialGateOptions,
+): ConnectPages | undefined {
   const connect = tryGet(AUTH_PROVIDERS_CONNECT);
   if (!connect) return undefined;
   const context = tryGet(FRONTMCP_CONTEXT);
-  return (name, connection) => connect.linkFor(name, context, connection);
+  const { toolId, askClient } = options;
+  return {
+    linkFor: (name, connection) => connect.linkFor(name, context, connection),
+    ...(context &&
+      askClient &&
+      toolId !== undefined && {
+        showCode: (page) => connect.showConfirmationCode(context, { ...page, toolId }),
+      }),
+  };
 }
 
 /**
@@ -156,7 +187,7 @@ async function missingProviderOf(
   provider: Pick<NormalizedToolAuthProvider, 'name' | 'connection'>,
   authProviders: AuthProvidersLike | undefined,
   credentials: CredentialsLike | undefined,
-  connectPages: ConnectPageOf | undefined,
+  connectPages: ConnectPages | undefined,
 ): Promise<MissingProvider | undefined> {
   const { connection } = provider;
   const name = credentialNameOf(provider.name, connection);
@@ -193,10 +224,12 @@ async function missingProviderOf(
   }
 
   // 3. The provider's connect page, for a caller connected by neither
-  const connectPage = connectPages?.(provider.name, connection);
+  const connectPage = connectPages?.linkFor(provider.name, connection);
   if (connectPage && 'url' in connectPage) {
-    const { url, confirmationCode, codeFreeUrl } = connectPage;
+    const { url, confirmationCode, codeFreeUrl, codeKey } = connectPage;
     if (confirmationCode === undefined) return { name, authUrl: url };
+    const shown = codeKey && (await connectPages?.showCode?.({ provider: name, code: confirmationCode, key: codeKey }));
+    if (shown) return { name, authUrl: url };
     return { name, ...(codeFreeUrl && { authUrl: codeFreeUrl }), confirmation: { url, code: confirmationCode } };
   }
   if (connectPage) return { name, signInRequired: true };
