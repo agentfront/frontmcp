@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 import { transformSync } from 'esbuild';
 
-import { exportInPlace, shareInteropViews } from './cjs-interop-in-place.mjs';
+import { exportInPlace, isRewritten, shareInteropViews } from './cjs-interop-in-place.mjs';
 
 const ENTRY = `export const a = 1; export function b() { return 2; } export * from 'dep';`;
 
@@ -70,4 +75,45 @@ test('hands back a module flagged __esModule itself, with the values esbuild rea
   assert.equal(shared.first.value, original.first.value);
   assert.equal(shared.second, original.second);
   assert.equal(shared.second, 'd');
+});
+
+test("rewrites both helpers when esbuild's lineLimit breaks them across lines", () => {
+  const entry = `import * as a from 'cjs'; export const first = a; export const b = 2;`;
+  const { code } = transformSync(entry, { format: 'cjs', minifyWhitespace: true, lineLimit: 10 });
+  assert.ok(code.split('\n').length > 20);
+
+  const rewritten = shareInteropViews(exportInPlace(code));
+
+  assert.ok(rewritten);
+  assert.match(rewritten, /__esmViews/);
+  assert.doesNotMatch(rewritten, /__toCommonJS\n?\(/);
+  const cjs = { value: 1 };
+  const module = { exports: {} };
+  vm.runInNewContext(`(function (module, exports, require) {${rewritten}\n})`)(module, module.exports, () => cjs);
+  assert.equal(module.exports.first.value, 1);
+  assert.equal(module.exports.b, 2);
+  assert.equal(module.exports.__esModule, true);
+});
+
+test('a second run on an already rewritten file leaves it as it is, and a file with neither helper still fails', (t) => {
+  const script = fileURLToPath(new URL('./cjs-interop-in-place.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'cjs-interop-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const built = join(dir, 'index.js');
+  const plain = join(dir, 'plain.js');
+  const entry = `import * as a from 'cjs'; export const first = a; export const b = 2;`;
+  writeFileSync(built, transformSync(entry, { format: 'cjs', minifyWhitespace: true, lineLimit: 200 }).code);
+  writeFileSync(plain, 'module.exports = {};');
+
+  execFileSync(process.execPath, [script, built]);
+  const once = readFileSync(built, 'utf8');
+  assert.ok(isRewritten(once));
+  execFileSync(process.execPath, [script, built]);
+
+  assert.equal(readFileSync(built, 'utf8'), once);
+  assert.equal(isRewritten('module.exports = {};'), false);
+  assert.throws(
+    () => execFileSync(process.execPath, [script, plain], { stdio: 'pipe' }),
+    /neither esbuild interop helper/,
+  );
 });

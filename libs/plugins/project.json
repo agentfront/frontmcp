@@ -23,6 +23,7 @@
         "assets": ["libs/plugins/README.md", "LICENSE", "libs/plugins/package.json"],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".js"
           },
@@ -52,6 +53,7 @@
         "platform": "node",
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".mjs"
           },

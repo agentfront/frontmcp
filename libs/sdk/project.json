@@ -50,6 +50,7 @@
         "skipTypeCheck": true,
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": { ".js": ".mjs" },
           "external": [
             "@frontmcp/sdk",

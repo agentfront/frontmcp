@@ -37,6 +37,7 @@
         ],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".js"
           },
@@ -90,6 +91,7 @@
         ],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".mjs"
           },

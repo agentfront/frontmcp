@@ -3,6 +3,7 @@ const { mcpSdkImports } = require('./esbuild.mcp-sdk');
 
 module.exports = {
   minifyWhitespace: true,
+  lineLimit: 200,
   outExtension: { '.js': '.js' },
   external: [
     '@frontmcp/lazy-zod',

@@ -3,6 +3,7 @@ const { bundledZod } = require('./esbuild.zod');
 
 module.exports = {
   minifyWhitespace: true,
+  lineLimit: 200,
   outExtension: { '.js': '.js' },
   external: ['zod', 'zod/*'],
   plugins: [bundledZod],

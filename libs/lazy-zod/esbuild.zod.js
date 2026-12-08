@@ -78,6 +78,7 @@ async function buildZod(outdir) {
     platform: 'node',
     target: 'node24',
     minifyWhitespace: true,
+    lineLimit: 200,
     charset: 'ascii',
     legalComments: 'none',
     banner: { js: `/* zod ${require('zod/package.json').version}, MIT, see zod.LICENSE */` },
