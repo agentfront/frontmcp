@@ -213,11 +213,16 @@ RememberPlugin.init({
 entries for the scopes the configuration indexes (all with `quota`, each scope with a `retention`), with when each value
 was stored, read from the value. It writes an entry only where none is, so it never replaces one a write set; it
 records in the store (`<keyPrefix>__reindex__`) once it went over every value, after which each run reads that one key;
-a run that stopped continues on the next start, and a scope added to `retention` later is indexed then. Call
-`this.get(RememberReindexToken).reindex()` to run it yourself; it resolves to `{ indexed, complete, alreadyDone }`.
+a run that stopped, or failed to list the store's keys, continues on the next start, and a scope added to `retention`
+later is indexed then. Call `this.get(RememberReindexToken).reindex()` to run it yourself; it resolves to
+`{ indexed, complete, alreadyDone }`. A value it cannot decrypt or parse gets no entry.
+It needs a store with an atomic insert (`setIfAbsent`): the `memory`, `redis` and `upstash` types, or a custom store
+that has one. On `type: 'storage'` it writes nothing and logs a warning, as a write could set an entry between its
+check and its insert.
 A session or tool value is indexed under its session (`stateless-user:` sessions under their user): a value a
 signed-in user stored in a session before 2.0 stays out of that user's erasure, as its key names no user; erase it by
-`{ sessionId }`, or let retention remove it.
+`{ sessionId }`, or let retention remove it. When that user writes the key again, the session's entry goes, so
+retention counts the new value from when it was written.
 
 ## Semantic recall
 

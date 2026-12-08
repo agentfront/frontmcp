@@ -51,7 +51,7 @@ const STATELESS_USER = 'stateless-user:';
  * sweep removes them and erasure by owner finds them. It indexes the scopes this configuration indexes (all of them
  * with `quota`, each scope with a `retention`), writes an entry only where none is (never over one a 2.0 write set),
  * and records when it went over the whole store: a second run reads one key, and one that stopped picks up where the
- * index has no entry yet.
+ * index has no entry yet. It needs the store's atomic `setIfAbsent`, and writes nothing on a store without one.
  *
  * A session or tool value is indexed under its session; a value a signed-in user stored in a session is indexed by 2.0
  * under the user, which the storage key does not name, so erasing that user leaves it: erase it with
@@ -84,6 +84,13 @@ export class RememberReindex {
     const marker = await this.readMarker();
     if (scopes.every((scope) => marker?.scopes.includes(scope)))
       return { indexed: 0, complete: true, alreadyDone: true };
+    if (!this.store.setIfAbsent) {
+      this.logger?.warn(
+        'Remember reindex: this store has no atomic insert (setIfAbsent), so it writes no index entries: one could ' +
+          'replace the entry a write just set. Use the memory, redis or upstash type to reindex.',
+      );
+      return { indexed: 0, complete: false, alreadyDone: false };
+    }
     let indexed = 0;
     let complete = true;
     for (const scope of scopes) {
@@ -119,11 +126,12 @@ export class RememberReindex {
     if (stored === undefined || stored === null) return false;
     const raw = typeof stored === 'string' ? stored : JSON.stringify(stored);
     const entry = await this.readEntry(raw, location);
-    const expiresAt = entry?.expiresAt;
+    if (!entry) return false;
+    const expiresAt = entry.expiresAt;
     const indexEntry: RememberIndexEntry = {
       key,
       bytes: new TextEncoder().encode(raw).byteLength,
-      createdAt: typeof entry?.createdAt === 'number' ? entry.createdAt : now,
+      createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : now,
       scope,
       ...(typeof expiresAt === 'number' && { expiresAt }),
       writeId: randomUUID(),
@@ -131,20 +139,13 @@ export class RememberReindex {
     if (isExpiredIndexEntry(indexEntry, now)) return false;
     const ttlSeconds = indexEntry.expiresAt === undefined ? undefined : Math.ceil((indexEntry.expiresAt - now) / 1000);
     const written = JSON.stringify(indexEntry);
-    if (!(await this.writeIfAbsent(indexKey, written, ttlSeconds))) return false;
+    if (!(await this.store.setIfAbsent?.(indexKey, written, ttlSeconds))) return false;
     if (await this.store.exists(key)) return true;
     if (this.store.deleteIfEquals) await this.store.deleteIfEquals(indexKey, written);
     else if (parseIndexEntry(await this.store.getValue(indexKey))?.writeId === indexEntry.writeId) {
       await this.store.delete(indexKey);
     }
     return false;
-  }
-
-  private async writeIfAbsent(indexKey: string, written: string, ttlSeconds: number | undefined): Promise<boolean> {
-    if (this.store.setIfAbsent) return this.store.setIfAbsent(indexKey, written, ttlSeconds);
-    if (await this.store.exists(indexKey)) return false;
-    await this.store.setValue(indexKey, written, ttlSeconds);
-    return true;
   }
 
   /** The value's entry, decrypted as the accessor would for its scope and identity; undefined when unreadable. */

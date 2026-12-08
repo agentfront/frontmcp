@@ -16,7 +16,7 @@ import type { RememberStoreInterface } from '../providers/remember-store.interfa
 import { RememberQuotaExceededError } from '../remember.errors';
 import RememberPlugin from '../remember.plugin';
 import type { RememberPluginOptions } from '../remember.types';
-import { createStore, type StoreKind } from './fixtures/remember-stores.fixture';
+import { createStore, InMemoryUpstash, upstashStoreOn, type StoreKind } from './fixtures/remember-stores.fixture';
 
 const config = (overrides: Partial<RememberPluginOptions> = {}): RememberPluginOptions =>
   ({ type: 'memory', keyPrefix: 'remember:', skipLegacyPurge: true, ...overrides }) as RememberPluginOptions;
@@ -29,7 +29,6 @@ function caller(user: string | undefined, session: string | undefined): FrontMcp
 }
 
 const isIndexKey = (key: string) => key.includes(':v2:owner:');
-const MINUTE = 60_000;
 
 /** Values in the layout 1.x left them: stored, encrypted, with no owner index entry beside them. */
 async function seedValuesOf1x(store: RememberStoreInterface): Promise<void> {
@@ -42,7 +41,7 @@ async function seedValuesOf1x(store: RememberStoreInterface): Promise<void> {
   for (const key of (await store.keys('remember:*')).filter(isIndexKey)) await store.delete(key);
 }
 
-describe.each<StoreKind>(['memory', 'redis', 'upstash', 'storage'])('Remember reindex (%s store)', (kind) => {
+describe.each<StoreKind>(['memory', 'redis', 'upstash'])('Remember reindex (%s store)', (kind) => {
   let store: RememberStoreInterface;
   let now = 1_000_000_000;
   const previousSecret = process.env['REMEMBER_SECRET'];
@@ -167,11 +166,73 @@ describe.each<StoreKind>(['memory', 'redis', 'upstash', 'storage'])('Remember re
     expect((await ownerIndex(store, 'remember:', 'user:carol')).size).toBe(1);
   });
 
+  it('skips a value it cannot decrypt, as the accessor reads none from it', async () => {
+    await store.setValue('remember:v2:session:session-z:broken', 'not an entry');
+
+    const result = await new RememberReindex(store, config({ retention: { session: 3600 } })).reindex();
+
+    expect(result).toEqual({ indexed: 2, complete: true, alreadyDone: false });
+    expect((await ownerIndex(store, 'remember:', 'session:session-z')).size).toBe(0);
+  });
+
+  it('never lets the session entry it wrote remove what a signed-in user stored over that value later', async () => {
+    const options = config({ retention: { session: 60 } });
+    await new RememberAccessor(store, caller('carol', 'session-c'), config()).set('draft', 'before 2.0');
+    for (const key of (await store.keys('remember:*')).filter(isIndexKey)) await store.delete(key);
+    await new RememberReindex(store, options).reindex();
+    now += 40_000;
+    const carol = new RememberAccessor(store, caller('carol', 'session-c'), options);
+    await carol.set('draft', 'after 2.0');
+    now += 21_000;
+
+    await new RememberRetentionSweep(store, options).sweep(now);
+
+    await expect(carol.get('draft')).resolves.toBe('after 2.0');
+  });
+
   it('indexes nothing under a configuration with neither quota nor retention', async () => {
     await expect(new RememberReindex(store, config()).reindex()).resolves.toEqual({
       indexed: 0,
       complete: true,
       alreadyDone: true,
+    });
+  });
+});
+
+describe('Remember reindex on a store with no atomic insert', () => {
+  it('writes no index entry and no marker, and says so, since it could replace an entry a write just set', async () => {
+    const store = await createStore('storage');
+    await seedValuesOf1x(store);
+    const logger = { info: jest.fn(), warn: jest.fn() };
+
+    const result = await new RememberReindex(store, config({ quota: { maxEntries: 10 } }), logger).reindex();
+
+    expect(result).toEqual({ indexed: 0, complete: false, alreadyDone: false });
+    expect((await store.keys('remember:*')).filter(isIndexKey)).toEqual([]);
+    expect(await store.getValue('remember:__reindex__')).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('setIfAbsent'));
+    await store.close();
+  });
+});
+
+describe('Remember reindex when the store cannot list its keys', () => {
+  it('fails without recording that it ran, so the next run indexes them', async () => {
+    const server = new InMemoryUpstash();
+    const store = upstashStoreOn(server);
+    await seedValuesOf1x(store);
+    const options = config({ quota: { maxEntries: 10 } });
+    const scan = jest.spyOn(server, 'scan').mockRejectedValue(new Error('SCAN failed'));
+    const keys = jest.spyOn(server, 'keys').mockRejectedValue(new Error('KEYS failed'));
+
+    await expect(new RememberReindex(store, options).reindex()).rejects.toThrow('KEYS failed');
+    expect(await store.getValue('remember:__reindex__')).toBeUndefined();
+    scan.mockRestore();
+    keys.mockRestore();
+
+    await expect(new RememberReindex(store, options).reindex()).resolves.toEqual({
+      indexed: 3,
+      complete: true,
+      alreadyDone: false,
     });
   });
 });

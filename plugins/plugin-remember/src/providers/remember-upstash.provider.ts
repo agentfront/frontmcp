@@ -211,13 +211,8 @@ export default class RememberUpstashProvider implements RememberStoreInterface {
         found.push(...keys);
       } while (String(cursor) !== '0');
     } catch {
-      // Fallback to keys command if scan not available
-      try {
-        found.push(...(await kv.keys(match)));
-      } catch {
-        // If keys also fails, return empty array
-        console.warn('[RememberPlugin:Upstash] keys() operation not supported');
-      }
+      // KEYS when SCAN fails; when KEYS fails too, the error goes to the caller, as an empty list would read as no keys
+      found.push(...(await kv.keys(match)));
     }
     return found;
   }
