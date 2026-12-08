@@ -56,16 +56,18 @@ function byteLength(text: string): number {
 }
 
 /**
- * The 1.x full name of a tool, whose owner and name were joined with `:`: `notebook:notes` for `notebook.notes` (the
- * first `.` becomes `:`). `undefined` for a name with no `.`. Tool-scoped memory stored under it is read when the 2.0
- * name has none, so it survives the upgrade; new values are written under the 2.0 name only.
+ * The 1.x full name of a tool, whose owner id and name were joined with `:`: `notebook:notes` for `notebook.notes`.
+ * The running tool's `name` marks where its owner id ends, so a dotted owner id or name keeps its dots
+ * (`acme.api:notes` for app `acme.api`). `undefined` for a tool with no owner prefix. Tool-scoped memory stored under
+ * it is read when the 2.0 name has none, so it survives the upgrade; new values are written under the 2.0 name only.
  *
  * TODO(3.0): remove the 1.x tool-name fallback.
  */
-export function legacyToolNameOf(toolName: string): string | undefined {
-  const at = toolName.indexOf(NAMESPACED_NAME_SEPARATOR);
-  if (at < 0) return undefined;
-  return `${toolName.slice(0, at)}:${toolName.slice(at + NAMESPACED_NAME_SEPARATOR.length)}`;
+export function legacyToolNameOf(tool: { name: string; fullName: string } | undefined): string | undefined {
+  if (!tool) return undefined;
+  const ownerEnd = tool.fullName.length - tool.name.length - NAMESPACED_NAME_SEPARATOR.length;
+  if (ownerEnd <= 0 || !tool.fullName.endsWith(`${NAMESPACED_NAME_SEPARATOR}${tool.name}`)) return undefined;
+  return `${tool.fullName.slice(0, ownerEnd)}:${tool.name}`;
 }
 
 /**
@@ -178,8 +180,8 @@ export class RememberAccessor {
 
     const indexEntry: RememberIndexEntry = { key: storageKey, bytes: byteLength(serialized), createdAt: now, scope };
     await this.assertWithinQuota(scope, indexEntry);
-    await this.store.setValue(storageKey, serialized, ttlSeconds);
     await this.forgetLegacyToolEntry(key, scope);
+    await this.store.setValue(storageKey, serialized, ttlSeconds);
     await this.writeIndexEntry(indexEntry, ttlSeconds);
     return entry;
   }
@@ -219,8 +221,8 @@ export class RememberAccessor {
   async forget(key: string, options: RememberForgetOptions = {}): Promise<void> {
     const scope = options.scope ?? 'session';
     const storageKey = this.buildStorageKey(key, scope);
-    await this.store.delete(storageKey);
     await this.forgetLegacyToolEntry(key, scope);
+    await this.store.delete(storageKey);
     await this.deleteIndexEntry(scope, storageKey);
   }
 
@@ -267,7 +269,7 @@ export class RememberAccessor {
     const scope = options.scope ?? 'session';
     const keys = (await this.scopeEntries(scope, options.pattern)).map(([key]) => key);
     // TODO(3.0): remove the 1.x tool-name fallback.
-    const legacyToolName = scope === 'tool' ? legacyToolNameOf(this.toolName) : undefined;
+    const legacyToolName = scope === 'tool' ? legacyToolNameOf(getRunningTool()) : undefined;
     if (!legacyToolName) return keys;
     const legacyKeys = (await this.scopeEntries(scope, options.pattern, legacyToolName)).map(([key]) => key);
     return [...new Set([...keys, ...legacyKeys])];
@@ -371,8 +373,8 @@ export class RememberAccessor {
       scope,
     };
     await this.assertWithinQuota(scope, indexEntry);
-    await this.store.setValue(storageKey, serialized, storageTtl);
     await this.forgetLegacyToolEntry(key, scope);
+    await this.store.setValue(storageKey, serialized, storageTtl);
     await this.writeIndexEntry(indexEntry, storageTtl);
     return true;
   }
@@ -516,20 +518,20 @@ export class RememberAccessor {
     const entry = await this.readEntry<T>(this.buildStorageKey(key, scope), scope);
     if (entry || scope !== 'tool') return entry;
     // TODO(3.0): remove the 1.x tool-name fallback.
-    const legacyToolName = legacyToolNameOf(this.toolName);
+    const legacyToolName = legacyToolNameOf(getRunningTool());
     if (!legacyToolName) return undefined;
     return this.readEntry<T>(this.buildStorageKey(key, scope, legacyToolName), scope, legacyToolName);
   }
 
   /**
-   * Deletes the 1.x entry of a tool-scoped `key` once the 2.0 one is written or forgotten, so the fallback read never
-   * brings an older value back.
+   * Deletes the 1.x entry of a tool-scoped `key` before the 2.0 one is written or forgotten: if that write or delete
+   * then fails, the fallback read still cannot bring the older value back.
    *
    * TODO(3.0): remove the 1.x tool-name fallback.
    */
   private async forgetLegacyToolEntry(key: string, scope: RememberScope): Promise<void> {
     if (scope !== 'tool') return;
-    const legacyToolName = legacyToolNameOf(this.toolName);
+    const legacyToolName = legacyToolNameOf(getRunningTool());
     if (legacyToolName) await this.store.delete(this.buildStorageKey(key, scope, legacyToolName));
   }
 
