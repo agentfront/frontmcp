@@ -66,6 +66,20 @@ describe('idempotencyStorageConfig', () => {
     expect(idempotencyStorageConfig({})).toMatchObject({ type: 'memory' });
   });
 
+  it('shares results through Upstash, from idempotency.store.redis or the server redis', () => {
+    const upstash = { provider: 'upstash' as const, url: 'https://eu1.upstash.io', token: 'upstash-token' };
+
+    expect(idempotencyStorageConfig({ idempotency: { store: { redis: upstash } } })).toEqual({
+      type: 'upstash',
+      upstash: { url: 'https://eu1.upstash.io', token: 'upstash-token' },
+      prefix: 'mcp:idempotency:',
+      fallback: 'error',
+    });
+    expect(idempotencyStorageConfig({ redis: { provider: 'upstash' }, sqlite: { path: '/tmp/s.sqlite' } })).toMatchObject(
+      { type: 'upstash' },
+    );
+  });
+
   it('keeps results in memory with store: false', () => {
     expect(
       idempotencyStorageConfig({ idempotency: { store: false }, redis: { provider: 'redis', host: 'localhost' } }),

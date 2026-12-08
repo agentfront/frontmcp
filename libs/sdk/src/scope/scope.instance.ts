@@ -1951,7 +1951,10 @@ export class Scope extends ScopeEntry {
     return this._elicitationStore;
   }
 
-  /** The store of `idempotent` tools' results, opened on the first call that needs it and closed with the scope. */
+  /**
+   * The store of `idempotent` tools' results, opened on the first call that needs it and closed with the scope. A
+   * failed open is tried again on the next call.
+   */
   idempotencyLedger(): Promise<IdempotencyLedger> {
     this.idempotencyLedgerPromise ??= (async () => {
       const { openIdempotencyLedger } = await import('../tool/idempotency/idempotency-store.js');
@@ -1962,7 +1965,10 @@ export class Scope extends ScopeEntry {
       });
       this.onDispose(close);
       return ledger;
-    })();
+    })().catch((error: unknown) => {
+      this.idempotencyLedgerPromise = undefined;
+      throw error;
+    });
     return this.idempotencyLedgerPromise;
   }
 
