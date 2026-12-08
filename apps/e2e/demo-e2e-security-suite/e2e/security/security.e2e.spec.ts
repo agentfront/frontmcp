@@ -92,7 +92,7 @@ describe('Security regressions', () => {
     it('never writes a bearer token to the logs', async () => {
       const token = await suite.tokens.createTestToken({ sub: 'carol' });
       await suite.initializeWith(token);
-      const client = await suite.connect('carol');
+      const client = await suite.connect('carol', token);
       await client.tools.call('security_read_note', {});
       await client.disconnect();
 

@@ -3,8 +3,8 @@ import { McpTestClient, MockOAuthServer, TestServer, TestTokenFactory } from '@f
 export interface SecuritySuite {
   server: TestServer;
   tokens: TestTokenFactory;
-  /** A client signed in as `sub` with a valid token. */
-  connect(sub: string): Promise<McpTestClient>;
+  /** A client signed in as `sub`, with `token` or a new valid token. */
+  connect(sub: string, token?: string): Promise<McpTestClient>;
   /** A raw POST to the MCP endpoint with `token`, for tokens the server must refuse. */
   initializeWith(token: string): Promise<Response>;
   stop(): Promise<void>;
@@ -23,21 +23,26 @@ export async function startSecuritySuite(): Promise<SecuritySuite> {
   const { baseUrl } = await idp.start();
 
   const entry = process.env['SECURITY_SERVER_ENTRY'] ?? 'e2e/security/security-server.ts';
-  const server = await TestServer.start({
-    command: `npx tsx ${entry}`,
-    env: { IDP_PROVIDER_URL: baseUrl, IDP_EXPECTED_AUDIENCE: issuer },
-    startupTimeout: 60_000,
-  });
+  let server: TestServer;
+  try {
+    server = await TestServer.start({
+      command: `npx tsx ${entry}`,
+      env: { IDP_PROVIDER_URL: baseUrl, IDP_EXPECTED_AUDIENCE: issuer },
+      startupTimeout: 60_000,
+    });
+  } catch (error) {
+    await idp.stop();
+    throw error;
+  }
 
   return {
     server,
     tokens,
-    async connect(sub) {
-      const token = await tokens.createTestToken({ sub, claims: { sub } });
+    async connect(sub, token) {
       return McpTestClient.create({
         baseUrl: server.info.baseUrl,
         transport: 'streamable-http',
-        auth: { token },
+        auth: { token: token ?? (await tokens.createTestToken({ sub, claims: { sub } })) },
       }).buildAndConnect();
     },
     initializeWith(token) {
@@ -61,8 +66,11 @@ export async function startSecuritySuite(): Promise<SecuritySuite> {
       });
     },
     async stop() {
-      await server.stop();
-      await idp.stop();
+      try {
+        await server.stop();
+      } finally {
+        await idp.stop();
+      }
     },
   };
 }
