@@ -172,7 +172,9 @@ async function createAdapter(type: StorageType, config: StorageConfig): Promise<
  * @param config - Storage configuration
  * @returns Promise<RootStorage> - Namespaced storage instance
  * @throws VercelKvRemovedError for a config that names Vercel KV, and in production when auto-detection finds only
- *   `KV_REST_API_URL` and `KV_REST_API_TOKEN` (BC2-052): set `type: 'upstash'`, or `type: 'memory'` / `fallback: 'memory'`
+ *   `KV_REST_API_URL` and `KV_REST_API_TOKEN` (BC2-052): install `@upstash/redis` and set `type: 'upstash'`, with the
+ *   values copied to `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` or passed as `upstash: { url, token }`
+ *   (the Upstash adapter does not read the `KV_REST_API_*` variables); or `type: 'memory'` / `fallback: 'memory'`
  *
  * @example Basic usage with auto-detection
  * ```typescript
