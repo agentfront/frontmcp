@@ -65,7 +65,24 @@ class ChargeThenConnectTool extends ToolContext {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [ChargeThenAskTool, AskThenChargeTool, ChargeThenConnectTool] })
+@Tool({ name: 'bigint_then_ask', inputSchema: {}, idempotent: true })
+class BigintThenAskTool extends ToolContext {
+  async execute() {
+    charges += 1;
+    return { units: BigInt(7) };
+  }
+
+  @ToolHook.Did('execute')
+  async askForReceipt() {
+    await this.elicit('Send a receipt?', z.object({ receipt: z.boolean() }));
+  }
+}
+
+@App({
+  id: 'shop',
+  name: 'Shop',
+  tools: [ChargeThenAskTool, AskThenChargeTool, ChargeThenConnectTool, BigintThenAskTool],
+})
 class ShopApp {}
 
 const FORM_ELICITATION = { elicitation: { form: {} } };
@@ -158,6 +175,16 @@ describe('idempotent calls that ask for input under MCP 2026-07-28', () => {
     expect(repeat.result?.['_meta']).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
     expect(charges).toBe(1);
     expect(asked).toBe(2);
+  });
+
+  it('never runs a tool again whose checkpoint the ledger could not store, and refuses the retry', async () => {
+    const asking = await call('bigint_then_ask', { arguments: {} }, 'bigint-1');
+    expect((asking.result as InputRequired).resultType).toBe('input_required');
+
+    const answered = await answer('bigint_then_ask', {}, 'bigint-1', asking, { receipt: true });
+
+    expect(answered.result).toMatchObject({ isError: true });
+    expect(charges).toBe(1);
   });
 
   it("replays a refusal after the tool ran with the error's data and its connect link", async () => {

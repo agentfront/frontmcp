@@ -1676,10 +1676,15 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         ? claim.complete(redactHandedOutCredentials(this.credentialsRequest(), record)?.value ?? record)
         : claim.release());
     } catch (error) {
-      this.logger.warn('could not store the idempotent result; a repeat runs the tool again', {
+      this.logger.warn('could not store the idempotent result', {
         error: error instanceof Error ? error.message : String(error),
       });
-      await claim.release().catch(() => undefined);
+      // A tool that ran keeps its key with a refusal, so a repeat never runs it again
+      if (!record || !this.toolRan) await claim.release().catch(() => undefined);
+      else {
+        const refusal = idempotentRefusalOf(new InternalMcpError('The result of this call could not be kept'));
+        await claim.complete(refusal).catch(() => undefined);
+      }
     }
   }
 

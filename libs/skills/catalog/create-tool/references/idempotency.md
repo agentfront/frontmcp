@@ -73,6 +73,10 @@ For a call with a key, the first call claims it and runs. Then:
   a repeat gets the same answer (its code, data and any connect page it asks the user to open) until the TTL ends.
   Fix the cause, then call it with a new key. A timed-out call keeps the key until its lease ends (its
   `timeout.executeMs` plus 30 seconds, else 5 minutes), because it may still finish.
+- When the store cannot keep the result or the checkpoint of a call whose `execute()` returned (a value JSON cannot
+  hold, such as a bigint, in an output kept while the call waits for input), the key keeps a refusal instead, and a
+  repeat gets it without running the tool. A server that stops after `execute()` returned and before the result is
+  kept leaves the key held until its lease ends; a repeat after that runs the tool again.
 - A call that asks for input (`this.elicit()` under protocol 2026-07-28, in `execute()` or a hook after it, or an
   elicitation fallback) keeps the key, bound to its arguments, for the call that brings the input. That call goes on
   from the output `execute()` returned: a hook after it gets the answer, and the tool does not run again.
