@@ -7,6 +7,8 @@ import {
   performElicit,
   performListRoots,
   performSample,
+  type ElicitContentOf,
+  type ElicitFormSchema,
   type Root,
   type SampleOptions,
   type SampleResult,
@@ -358,11 +360,11 @@ export abstract class ToolContext<
    * }
    * ```
    */
-  protected async elicit<S extends ZodType>(
+  protected async elicit<S extends ElicitFormSchema>(
     message: string,
     requestedSchema: S,
     options?: ElicitOptions,
-  ): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> {
+  ): Promise<ElicitResult<ElicitContentOf<S>>> {
     return performElicit(
       {
         sessionId: this.context.sessionId,

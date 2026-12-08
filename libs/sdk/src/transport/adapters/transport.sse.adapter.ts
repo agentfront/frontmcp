@@ -1,4 +1,4 @@
-import { toJSONSchema, type ZodType } from '@frontmcp/lazy-zod';
+import { type ZodType } from '@frontmcp/lazy-zod';
 import { type RequestId } from '@frontmcp/protocol';
 
 import { type ServerResponse } from '../../common';
@@ -168,7 +168,9 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     const params: Record<string, unknown> = {
       mode,
       message,
-      requestedSchema: toJSONSchema(requestedSchema as ZodType),
+      requestedSchema: (await import('../../schema/entry-schema.js')).elicitRequestedSchemaOf(
+        requestedSchema as ZodType,
+      ),
     };
 
     // URL mode names the page to open and the id that correlates its completion
