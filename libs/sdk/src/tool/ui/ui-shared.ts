@@ -392,7 +392,7 @@ export interface ParsedWidgetUri {
  * actually closes it; this narrower pattern is the second line, keeping HTML metacharacters
  * out of the value in the first place.
  *
- * `tools/list` advertises the name percent-encoded (`app:tool` becomes `app%3Atool`), so the
+ * `tools/list` advertises the name percent-encoded (a 2.0 name, `app.tool`, needs no escape), so the
  * segment may carry `%` escapes. They are decoded first and the decoded name is checked against
  * the tool-name charset: the MCP characters (letters, digits, `_ - . /`) plus the `:` of
  * app-qualified names and `@`. An escape that decodes to anything else is rejected.

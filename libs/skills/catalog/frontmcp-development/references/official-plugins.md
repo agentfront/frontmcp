@@ -914,10 +914,11 @@ saw; outside `tools/call` the approval errors now answer `-32003` (403) or `-326
 the message is never replaced by `Internal FrontMCP error` and never carries a stack trace (releases
 up to 1.8.5 wrapped refusals as internal server errors).
 
-Approvals are looked up by the tool's full name, `<owner id>:<tool name>`, so pass that name to
+Approvals are looked up by the tool's full name, `<owner id>.<tool name>`, so pass that name to
 `this.approval` grant and check methods. The owner is the app that declares the tool, or the
-adapter or plugin that provides it (`my-app:file_write` for a tool declared on app `my-app`,
-`github-api:create_issue` for one its `github-api` adapter provides). Session approvals belong to a
+adapter or plugin that provides it (`my-app.file_write` for a tool declared on app `my-app`,
+`github-api.create_issue` for one its `github-api` adapter provides). An approval stored under the
+1.x `<owner id>:<tool name>` id is still read until 3.0 (BC2-045). Session approvals belong to a
 session the server verified (`FrontMcpContext.verifiedSessionId`). A stateless request has none -- it
 carries the shared stateless session id, or sends no `mcp-session-id` and runs under a fresh
 per-request id -- so it is keyed by the authenticated principal (`authInfo.extra.userId`, then
