@@ -5,10 +5,19 @@ import ChargeCountTool from './tools/charge-count.tool';
 import IssueReceiptTool from './tools/issue-receipt.tool';
 import MisreportedChargeTool from './tools/misreported-charge.tool';
 import ReceiptCardTool from './tools/receipt-card.tool';
+import RepairedChargeTool from './tools/repaired-charge.tool';
 import StampedQuoteTool from './tools/stamped-quote.tool';
 
 @App({
   name: 'payments',
-  tools: [ChargeCardTool, ChargeCountTool, IssueReceiptTool, MisreportedChargeTool, ReceiptCardTool, StampedQuoteTool],
+  tools: [
+    ChargeCardTool,
+    ChargeCountTool,
+    IssueReceiptTool,
+    MisreportedChargeTool,
+    ReceiptCardTool,
+    RepairedChargeTool,
+    StampedQuoteTool,
+  ],
 })
 export class PaymentsApp {}
