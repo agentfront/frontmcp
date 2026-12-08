@@ -13,7 +13,7 @@ import { FlowControl } from './flow.interface';
  * @template Params - Type for URI template parameters (defaults to generic string record)
  * @template Out - Type for the resource output
  */
-export interface ResourceInterface<Params extends Record<string, string> = Record<string, string>, Out = unknown> {
+export interface ResourceInterface<Params extends Record<string, any> = Record<string, string>, Out = unknown> {
   execute(uri: string, params: Params): Promise<Out>;
 }
 
@@ -53,7 +53,7 @@ export type FunctionResourceType = (...args: any[]) => any;
  * @template Params - Type for URI template parameters
  * @template Out - Type for the resource output
  */
-export type ResourceType<Params extends Record<string, string> = Record<string, string>, Out = unknown> =
+export type ResourceType<Params extends Record<string, any> = Record<string, any>, Out = unknown> =
   | Type<ResourceInterface<Params, Out>>
   | FunctionResourceType
   | string
@@ -67,12 +67,11 @@ type HistoryEntry<T> = {
   note?: string;
 };
 
-export type ResourceCtorArgs<Params extends Record<string, string> = Record<string, string>> =
-  ExecutionContextBaseArgs & {
-    metadata: ResourceMetadata | ResourceTemplateMetadata;
-    uri: string;
-    params: Params;
-  };
+export type ResourceCtorArgs<Params extends Record<string, any> = Record<string, string>> = ExecutionContextBaseArgs & {
+  metadata: ResourceMetadata | ResourceTemplateMetadata;
+  uri: string;
+  params: Params;
+};
 
 /**
  * Abstract base class for resource execution contexts.
@@ -80,7 +79,7 @@ export type ResourceCtorArgs<Params extends Record<string, string> = Record<stri
  * @template Out - Type for the resource output
  */
 export abstract class ResourceContext<
-  Params extends Record<string, string> = Record<string, string>,
+  Params extends Record<string, any> = Record<string, string>,
   Out = unknown,
 > extends ExecutionContextBase<Out> {
   protected readonly resourceId: string;

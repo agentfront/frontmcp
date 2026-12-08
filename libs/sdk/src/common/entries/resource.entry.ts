@@ -34,7 +34,7 @@ export type ResourceSafeTransformResult<T> = { success: true; data: T } | { succ
  * @template Out - Type for the resource output
  */
 export abstract class ResourceEntry<
-  Params extends Record<string, string> = Record<string, string>,
+  Params extends Record<string, any> = Record<string, string>,
   Out = unknown,
 > extends BaseEntry<AnyResourceRecord, ResourceInterface<Params, Out>, ResourceMetadata | ResourceTemplateMetadata> {
   owner: EntryOwnerRef;
@@ -77,6 +77,12 @@ export abstract class ResourceEntry<
    * @param ctx Request context with auth info
    */
   abstract create(uri: string, params: Params, ctx: ResourceReadExtra): ResourceContext<Params, Out>;
+
+  /**
+   * The parameters `execute()` gets: for a template with `paramsSchema`, the value the schema gives for those taken
+   * from the URI (a refusal is `INVALID_INPUT` with each issue's path, #1841); otherwise the parameters as they are.
+   */
+  abstract parseParams(params: Record<string, string>): Promise<Params>;
 
   /**
    * Convert the raw resource return value (Out) into an MCP ReadResourceResult.

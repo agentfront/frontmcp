@@ -74,7 +74,7 @@ export function createEsmToolContextClass(
  * @param resourceName - The name of the resource (for debugging)
  * @returns A ResourceContext class that reads the ESM resource locally
  */
-export function createEsmResourceContextClass<Params extends Record<string, string> = Record<string, string>>(
+export function createEsmResourceContextClass<Params extends Record<string, any> = Record<string, string>>(
   readFn: EsmResourceReadHandler,
   resourceName: string,
 ): Type<ResourceContext<Params, ReadResourceResult>> {
