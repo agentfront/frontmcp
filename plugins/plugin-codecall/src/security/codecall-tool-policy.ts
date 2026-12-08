@@ -70,7 +70,7 @@ export function isOfferedToCaller(
 export interface CodeCallPolicyTool {
   /** The tool's own name: the `name` search indexes and `includeTools` receives. */
   name: string;
-  /** The qualified `<owner>:<name>` spelling, which the flow dispatches as well. */
+  /** The qualified `<owner>.<name>` spelling, which the flow dispatches as well. */
   fullName?: string;
   /**
    * Further spellings, such as the name the caller asked for.
