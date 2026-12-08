@@ -7,6 +7,14 @@ import BriefJsonSchemaPrompt from './prompts/brief-json-schema.prompt';
 import BriefTypeBoxPrompt from './prompts/brief-typebox.prompt';
 import BriefValibotPrompt from './prompts/brief-valibot.prompt';
 import BriefZodPrompt from './prompts/brief-zod.prompt';
+import {
+  ForecastDayArkType,
+  ForecastDayJsonSchema,
+  ForecastDayTypeBox,
+  ForecastDayValibot,
+  ForecastDayZod,
+  ForecastWeek,
+} from './resources/forecast-day.templates';
 import CountReportTool from './tools/count-report.tool';
 import EitherShapeTool from './tools/either-shape.tool';
 import ForecastArkTypeTool from './tools/forecast-arktype.tool';
@@ -32,6 +40,14 @@ import PlanTripWorkflow from './workflows/plan-trip.workflow';
     SearchTextTool,
     CountReportTool,
     EitherShapeTool,
+  ],
+  resources: [
+    ForecastDayZod,
+    ForecastDayValibot,
+    ForecastDayArkType,
+    ForecastDayTypeBox,
+    ForecastDayJsonSchema,
+    ForecastWeek,
   ],
   prompts: [BriefZodPrompt, BriefValibotPrompt, BriefArkTypePrompt, BriefTypeBoxPrompt, BriefJsonSchemaPrompt],
   jobs: [ScaleForecastJob, RoundHoursJob],

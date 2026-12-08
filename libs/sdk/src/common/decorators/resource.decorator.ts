@@ -8,6 +8,7 @@ import {
   registerWorkerResourceHandler,
   type WorkerResourceClass,
 } from '../../offload/worker-resources';
+import type { EntrySchema, InferEntrySchema } from '../../schema/entry-schema.types';
 import { type ResourceContext } from '../interfaces';
 // ═══════════════════════════════════════════════════════════════════
 // STATIC METHODS: Resource.esm() and Resource.remote()
@@ -95,9 +96,16 @@ export type FrontMcpResourceExecuteHandler = (
   ...tokens: any[]
 ) => ReadResourceResult | Promise<ReadResourceResult>;
 
-export type FrontMcpResourceTemplateExecuteHandler = (
+/** The parameters `execute()` gets: the value `paramsSchema` gives (#1841), else the strings taken from the URI. */
+export type ResourceTemplateParamsOf<Metadata> = Metadata extends { paramsSchema: infer Schema }
+  ? undefined extends Schema
+    ? Record<string, string>
+    : InferEntrySchema<Schema>
+  : Record<string, string>;
+
+export type FrontMcpResourceTemplateExecuteHandler<Params = Record<string, string>> = (
   uri: ReadResourceRequest['params']['uri'],
-  params: Record<string, string>,
+  params: Params,
   ...tokens: any[]
 ) => ReadResourceResult | Promise<ReadResourceResult>;
 
@@ -151,11 +159,15 @@ function frontMcpResource<T extends ResourceMetadata>(
  */
 function frontMcpResourceTemplate<T extends ResourceTemplateMetadata>(
   providedMetadata: T,
-): (handler: FrontMcpResourceTemplateExecuteHandler) => () => FrontMcpResourceTemplateExecuteHandler {
+): (
+  handler: FrontMcpResourceTemplateExecuteHandler<ResourceTemplateParamsOf<T>>,
+) => () => FrontMcpResourceTemplateExecuteHandler<ResourceTemplateParamsOf<T>> {
   const workerModule = workerModuleOf(providedMetadata);
   return (execute) => {
     const metadata = frontMcpResourceTemplateMetadataSchema.parse(providedMetadata, PARSE_ONCE);
-    if (metadata.worker) registerWorkerResourceHandler(execute, metadata, workerModule);
+    // A worker gets the parameters as paramsSchema gave them, as the handler does
+    if (metadata.worker)
+      registerWorkerResourceHandler(execute as FrontMcpResourceTemplateExecuteHandler, metadata, workerModule);
     const resourceFunction = function () {
       return execute;
     };
@@ -230,7 +242,7 @@ type __R<C extends __Ctor> = C extends new (...a: any[]) => infer R
 
 // ---------- friendly branded errors ----------
 type __MustExtendResourceCtx<C extends __Ctor> =
-  __R<C> extends ResourceContext ? unknown : { 'Resource class error': 'Class must extend ResourceContext' };
+  __R<C> extends ResourceContext<any, any> ? unknown : { 'Resource class error': 'Class must extend ResourceContext' };
 
 type ResourceDecorator = {
   (metadata: ResourceMetadata): <C extends __Ctor>(cls: C & __MustExtendResourceCtx<C>) => C;
@@ -238,7 +250,25 @@ type ResourceDecorator = {
   remote: typeof resourceRemote;
 };
 
+type __ExecParams<C extends __Ctor> = __R<C> extends { execute: (...args: infer P) => unknown } ? P : never;
+type __IsAny<T> = 0 extends 1 & T ? true : false;
+
+// execute()'s second parameter must be exactly what paramsSchema gives, or left out
+type __MustParams<C extends __Ctor, Params> =
+  __IsAny<Params> extends true
+    ? unknown
+    : __ExecParams<C> extends readonly [unknown, infer Param, ...unknown[]]
+      ? [Param] extends [Params]
+        ? [Params] extends [Param]
+          ? unknown
+          : { 'execute() parameter error': 'params type is too wide for paramsSchema.'; expected_params_type: Params }
+        : { 'execute() parameter error': 'params type does not match paramsSchema.'; expected_params_type: Params }
+      : unknown;
+
 type ResourceTemplateDecorator = {
+  <S extends EntrySchema>(
+    metadata: Omit<ResourceTemplateMetadata, 'paramsSchema'> & { paramsSchema: S },
+  ): <C extends __Ctor>(cls: C & __MustExtendResourceCtx<C> & __MustParams<C, InferEntrySchema<S>>) => C;
   (metadata: ResourceTemplateMetadata): <C extends __Ctor>(cls: C & __MustExtendResourceCtx<C>) => C;
 };
 

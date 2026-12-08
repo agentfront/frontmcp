@@ -45,7 +45,7 @@ export function createRemoteToolContextClass(
  * @param remoteAppId - The ID of the remote app
  * @returns A ResourceContext class that reads resources from the remote server
  */
-export function createRemoteResourceContextClass<Params extends Record<string, string> = Record<string, string>>(
+export function createRemoteResourceContextClass<Params extends Record<string, any> = Record<string, string>>(
   mcpClient: McpClientService,
   remoteAppId: string,
 ): Type<ResourceContext<Params, ReadResourceResult>> {

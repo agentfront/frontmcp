@@ -1983,3 +1983,36 @@ const args = await prompt.parseArguments({ city: 'Paris', days: '3' }); // { cit
 ```
 
 **Automatic fix:** no
+
+## BC2-141: Resource templates take paramsSchema, and ResourceEntry has parseParams()
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a resource template's parameters are the strings `matchUri()` takes from the URI, passed to `execute()` as they are, and `ResourceContext`'s `Params` must be `Record<string, string>` (#1841). In 2.0 `@ResourceTemplate` also takes `paramsSchema`: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object whose keys are the template's variables. `resources/read` validates the parameters with it before the context is created, and `execute()` gets the value it gives, so `z.coerce.number()` gives a number; invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`. A schema whose JSON Schema is not an object, or names a property the URI template has no variable for, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`). `@ResourceTemplate` checks `execute()`'s `params` against the schema, `resourceTemplate({ paramsSchema })` types its handler, and `Params` may be any `Record<string, any>` (`ResourceContext<{ id: number }>`). `ResourceEntry` gains the abstract `parseParams(params)`, which returns a Promise of the parameters `execute()` gets. What stays the same: a template without `paramsSchema` gets the strings as in 1.x. To change: a class that extends `ResourceEntry` itself implements `parseParams()` (return the parameters to keep 1.x behaviour). 1.x gives no notice.
+
+**Before:**
+
+```typescript
+// 1.x: the parameters are the strings taken from the URI
+@ResourceTemplate({ name: 'order', uriTemplate: 'orders://{id}' })
+class OrderResource extends ResourceContext<{ id: string }> {
+  async execute(uri: string, params: { id: string }) {
+    return { id: Number(params.id) };
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: paramsSchema validates them and execute() gets the value it gives
+@ResourceTemplate({ name: 'order', uriTemplate: 'orders://{id}', paramsSchema: { id: z.coerce.number().int() } })
+class OrderResource extends ResourceContext<{ id: number }> {
+  async execute(uri: string, params: { id: number }) {
+    return { id: params.id };
+  }
+}
+// orders://abc answers -32602, data.code INVALID_INPUT, issue path ['id']
+```
+
+**Automatic fix:** no

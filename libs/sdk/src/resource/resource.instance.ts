@@ -20,17 +20,18 @@ import {
   type ScopeEntry,
 } from '../common';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
-import { InvalidRegistryKindError } from '../errors';
-import { InvalidHookFlowError } from '../errors/mcp.error';
+import { EntrySchemaError, InvalidRegistryKindError } from '../errors';
+import { InvalidHookFlowError, InvalidInputError } from '../errors/mcp.error';
 import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
+import { resolveEntrySchema } from '../schema/entry-schema';
 import { buildResourceContent as buildParsedResourceResult } from '../utils/content.utils';
 import { resourceClassHooksJoin } from './flows/read-resource.flow';
 
 export class ResourceInstance<
-  Params extends Record<string, string> = Record<string, string>,
+  Params extends Record<string, any> = Record<string, string>,
   Out = unknown,
 > extends ResourceEntry<Params, Out> {
   private readonly _providers: ProviderRegistry;
@@ -65,6 +66,7 @@ export class ResourceInstance<
       this.uriTemplate = templateMetadata.uriTemplate;
       // Pre-parse the URI template for efficient matching
       this.templateInfo = parseUriTemplate(this.uriTemplate);
+      assertParamsSchemaFitsTemplate(templateMetadata, this.templateInfo.paramNames);
     } else {
       const resourceMetadata = record.metadata as ResourceMetadata;
       this.uri = resourceMetadata.uri;
@@ -215,6 +217,14 @@ export class ResourceInstance<
   /**
    * Create a resource context (class or function wrapper).
    */
+  override async parseParams(params: Record<string, string>): Promise<Params> {
+    const paramsSchema = this.isTemplate ? (this.metadata as ResourceTemplateMetadata).paramsSchema : undefined;
+    if (paramsSchema === undefined) return params as Params;
+    const parsed = await resolveEntrySchema(paramsSchema).zod.safeParseAsync(params);
+    if (!parsed.success) throw new InvalidInputError('Invalid resource template parameters', parsed.error.issues);
+    return parsed.data as Params;
+  }
+
   override create(uri: string, params: Params, ctx: ResourceReadExtra): ResourceContext<Params, Out> {
     const metadata = this.metadata;
     // Use context-aware providers from flow if available
@@ -301,7 +311,7 @@ export class ResourceInstance<
  * Resource context for function-decorated resources.
  */
 class FunctionResourceContext<
-  Params extends Record<string, string> = Record<string, string>,
+  Params extends Record<string, any> = Record<string, string>,
   Out = unknown,
 > extends ResourceContext<Params, Out> {
   constructor(
@@ -322,5 +332,30 @@ function requestAuthInfoOf(scope: { providers: Pick<ProviderRegistry, 'get'> }):
     return scope.providers.get(FrontMcpContextStorage).getStore()?.authInfo ?? {};
   } catch {
     return {};
+  }
+}
+
+/**
+ * A template's `paramsSchema` must describe an object whose properties are the template's variables (#1841). Checked
+ * against the schema's JSON Schema at startup; a Standard Schema that gives none is checked only when a read runs.
+ */
+function assertParamsSchemaFitsTemplate(metadata: ResourceTemplateMetadata, variables: string[]): void {
+  if (metadata.paramsSchema === undefined) return;
+  const entry = `Resource template "${metadata.name}"`;
+  let json: Record<string, unknown> | undefined;
+  try {
+    json = resolveEntrySchema(metadata.paramsSchema).jsonSchema('input');
+  } catch {
+    return;
+  }
+  if (!json) return;
+  if (json['type'] !== 'object') {
+    throw new EntrySchemaError(`${entry}: its paramsSchema must describe an object of the template's variables.`);
+  }
+  const unknown = Object.keys((json['properties'] ?? {}) as object).filter((name) => !variables.includes(name));
+  if (unknown.length > 0) {
+    throw new EntrySchemaError(
+      `${entry}: its paramsSchema names ${unknown.join(', ')}, which ${metadata.uriTemplate} has no variable for.`,
+    );
   }
 }

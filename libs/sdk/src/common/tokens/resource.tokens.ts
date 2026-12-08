@@ -24,6 +24,7 @@ export const FrontMcpResourceTemplateTokens = {
   name: tokenFactory.meta('name'),
   title: tokenFactory.meta('title'),
   uriTemplate: tokenFactory.meta('uriTemplate'),
+  paramsSchema: tokenFactory.meta('paramsSchema'),
   description: tokenFactory.meta('description'),
   mimeType: tokenFactory.meta('mimeType'),
   icons: tokenFactory.meta('icons'),
