@@ -1,5 +1,7 @@
+import { isCleanupPending } from './cleanup-pending';
 import {
   FINISHED_JOB_STATES,
+  type JobCleanupPending,
   type JobExecutionState,
   type JobRunRecord,
   type JobStateStore,
@@ -173,6 +175,17 @@ export class MemoryJobStateStore implements JobStateStore {
 
   async isRunnerAlive(runnerId: string): Promise<boolean> {
     return (this.runnerExpiries.get(runnerId) ?? 0) > Date.now();
+  }
+
+  async swapCleanupPending(
+    runId: string,
+    expected: JobCleanupPending,
+    next: JobCleanupPending | undefined,
+  ): Promise<boolean> {
+    const existing = this.liveRun(runId);
+    if (!existing || !isCleanupPending(existing.cleanupPending, expected)) return false;
+    this.merge(existing, { cleanupPending: next });
+    return true;
   }
 
   async claimRun(runId: string): Promise<boolean> {

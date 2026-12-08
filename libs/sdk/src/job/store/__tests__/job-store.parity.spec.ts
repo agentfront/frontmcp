@@ -14,8 +14,9 @@ import { createJobDefinitionStore } from '../job-definition-store.factory';
 import { type JobDefinitionStore } from '../job-definition.interface';
 import { createJobStateStore } from '../job-state-store.factory';
 import { type JobRunRecord, type JobStateStore } from '../job-state.interface';
-import { RedisJobStateStore, type RedisStateStoreLike } from '../redis-job-state.store';
+import { RedisJobStateStore } from '../redis-job-state.store';
 import { StorageJobStateStore } from '../storage-job-state.store';
+import { fakeRedis } from './fake-redis';
 
 let dir: string;
 let dbPath: string;
@@ -43,63 +44,6 @@ function run(runId: string, overrides: Partial<JobRunRecord> = {}): JobRunRecord
     logs: [],
     background: true,
     ...overrides,
-  };
-}
-
-/** The Redis commands the Redis job state store sends, kept in Maps. Its key patterns end in `*`. */
-function fakeRedis(): RedisStateStoreLike {
-  const values = new Map<string, string>();
-  const expiries = new Map<string, number>();
-  function live(key: string): string | undefined {
-    const expiry = expiries.get(key);
-    if (expiry !== undefined && expiry <= Date.now()) {
-      values.delete(key);
-      expiries.delete(key);
-    }
-    return values.get(key);
-  }
-  const sets = new Map<string, Set<string>>();
-  function setOf(key: string): Set<string> {
-    let set = sets.get(key);
-    if (!set) {
-      set = new Set();
-      sets.set(key, set);
-    }
-    return set;
-  }
-  return {
-    get: async (key) => live(key) ?? null,
-    set: async (key, value, ...args) => {
-      if (args.includes('NX') && live(key) !== undefined) return null;
-      const ex = args.indexOf('EX');
-      if (ex >= 0) expiries.set(key, Date.now() + Number(args[ex + 1]) * 1000);
-      else expiries.delete(key);
-      values.set(key, value);
-      return 'OK';
-    },
-    del: async (key) => (values.delete(String(key)) ? 1 : 0),
-    expire: async (key, seconds) => {
-      if (live(key) === undefined) return 0;
-      expiries.set(key, Date.now() + seconds * 1000);
-      return 1;
-    },
-    sadd: async (key, ...members) => {
-      members.forEach((member) => setOf(key).add(member));
-      return members.length;
-    },
-    srem: async (key, ...members) => members.filter((member) => setOf(key).delete(member)).length,
-    smembers: async (key) => [...setOf(key)],
-    // The one script the store runs: swap a lease list while it holds the expected value
-    eval: async (_script, _keys, key, expected, next, ttlSeconds) => {
-      if ((live(String(key)) ?? '') !== expected) return 0;
-      values.set(String(key), String(next));
-      expiries.set(String(key), Date.now() + Number(ttlSeconds) * 1000);
-      return 1;
-    },
-    scan: async (_cursor, _match, pattern) => [
-      '0',
-      [...values.keys()].filter((key) => key.startsWith(String(pattern).replace(/\*$/, ''))),
-    ],
   };
 }
 
@@ -237,6 +181,39 @@ describe.each(stateBackends)('%s job state store', (_backend, open) => {
     expect(await store.claimRun?.('r1')).toBe(true);
     expect(await store.claimRun?.('r1')).toBe(false);
     expect(await store.claimRun?.('r2')).toBe(true);
+  });
+
+  it('swaps the cleanup a run owes for one caller, only while it is still the expected one', async () => {
+    const mark = (id: string, since: number) => ({ runner: { kind: 'inline' as const, id, pid: 42 }, since });
+    await store.createRun(run('r1', { state: 'interrupted', cleanupPending: mark('runner-a', 1) }));
+
+    const taken = await Promise.all([
+      store.swapCleanupPending?.('r1', mark('runner-a', 1), mark('runner-b', 2)),
+      store.swapCleanupPending?.('r1', mark('runner-a', 1), mark('runner-c', 3)),
+    ]);
+
+    expect(taken.filter(Boolean)).toHaveLength(1);
+    const owner = (await store.getRun('r1'))?.cleanupPending;
+    expect(await store.swapCleanupPending?.('r1', mark('runner-a', 1), undefined)).toBe(false);
+    expect(await store.swapCleanupPending?.('r1', { ...owner!, since: 9 }, undefined)).toBe(false);
+    expect((await store.getRun('r1'))?.cleanupPending).toEqual(owner);
+    expect(await store.swapCleanupPending?.('r1', owner!, undefined)).toBe(true);
+    expect((await store.getRun('r1'))?.cleanupPending).toBeUndefined();
+    expect(await store.swapCleanupPending?.('r1', owner!, mark('runner-d', 4))).toBe(false);
+    expect(await store.swapCleanupPending?.('r2', mark('runner-a', 1), undefined)).toBe(false);
+  });
+
+  it('keeps the cleanup an ended run owes until an update removes it', async () => {
+    const runner = { kind: 'inline' as const, id: 'runner-a', pid: 42, hostname: 'box' };
+    await store.createRun(run('r1', { state: 'running' }));
+
+    await store.updateUnfinishedRun?.('r1', { state: 'interrupted', cleanupPending: { runner, since: 5 } });
+    expect((await store.getRun('r1'))?.cleanupPending).toEqual({ runner, since: 5 });
+    expect((await store.listRuns())[0]?.cleanupPending).toEqual({ runner, since: 5 });
+
+    await store.updateRun('r1', { cleanupPending: undefined });
+    expect((await store.getRun('r1'))?.cleanupPending).toBeUndefined();
+    expect((await store.getRun('r1'))?.state).toBe('interrupted');
   });
 
   it('creates a run once when two callers create it at once, and never over a stored one', async () => {

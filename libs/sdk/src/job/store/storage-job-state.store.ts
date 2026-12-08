@@ -1,7 +1,9 @@
 import { randomUUID, type NamespacedStorage } from '@frontmcp/utils';
 
+import { isCleanupPending } from './cleanup-pending';
 import {
   FINISHED_JOB_STATES,
+  type JobCleanupPending,
   type JobExecutionState,
   type JobRunRecord,
   type JobStateStore,
@@ -50,11 +52,27 @@ export class StorageJobStateStore implements JobStateStore {
   }
 
   async updateUnfinishedRun(runId: string, updates: Partial<RunRecord>): Promise<boolean> {
+    return this.updateRunIf(runId, (run) => !FINISHED_JOB_STATES.has(run.state), updates);
+  }
+
+  async swapCleanupPending(
+    runId: string,
+    expected: JobCleanupPending,
+    next: JobCleanupPending | undefined,
+  ): Promise<boolean> {
+    return this.updateRunIf(runId, (run) => isCleanupPending(run.cleanupPending, expected), { cleanupPending: next });
+  }
+
+  private async updateRunIf(
+    runId: string,
+    applies: (run: RunRecord) => boolean,
+    updates: Partial<RunRecord>,
+  ): Promise<boolean> {
     for (let swaps = 0; swaps < MAX_SWAPS; swaps++) {
       const raw = await this.storage.get(runKey(runId));
       if (!raw) return false;
       const existing = parseRun(raw);
-      if (FINISHED_JOB_STATES.has(existing.state)) return false;
+      if (!applies(existing)) return false;
       const next = JSON.stringify(updatedRun(existing, updates));
       if (!(await this.storage.setIfEquals(runKey(runId), raw, next))) continue;
       await this.storage.expireIfEquals(runKey(runId), next, this.ttlSeconds);
