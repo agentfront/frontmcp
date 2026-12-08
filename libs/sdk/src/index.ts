@@ -253,13 +253,14 @@ export {
   type output,
 } from '@frontmcp/lazy-zod';
 
-// Schemas from any library: Zod, any Standard Schema (Valibot, ArkType, ...) or a plain JSON Schema object
+// Schemas from any library: Zod, any Standard Schema (Valibot, ArkType, ...), TypeBox or a plain JSON Schema object
 export {
   jsonSchema,
   type EntrySchema,
   type InferEntrySchema,
   type JsonSchemaObject,
   type StandardSchemaV1,
+  type TypeBoxSchema,
   type TypedJsonSchema,
 } from './schema';
 

@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 
+import { Type } from '@sinclair/typebox';
 import { toStandardJsonSchema } from '@valibot/to-json-schema';
 import { type } from 'arktype';
 import * as v from 'valibot';
@@ -46,6 +47,36 @@ class ArkTypeTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'typebox',
+  inputSchema: Type.Object({ city: Type.String(), days: Type.Optional(Type.Number()) }),
+  outputSchema: Type.Object({ temp: Type.Number() }),
+})
+class TypeBoxTool extends ToolContext {
+  async execute(input: { city: string; days?: number }) {
+    return { temp: input.days ?? 0 };
+  }
+}
+
+/** The shape of a TypeBox 1.x schema, which carries no value type: name it with jsonSchema<Static<typeof Schema>>(). */
+interface TypeBoxOneObject {
+  readonly '~kind': 'Object';
+  readonly type: 'object';
+  readonly properties: { readonly city: { readonly '~kind': 'String'; readonly type: 'string' } };
+}
+const typeBoxOneForecast = Object.defineProperty(
+  { type: 'object', properties: { city: { type: 'string' } } },
+  '~kind',
+  { value: 'Object', enumerable: false },
+) as unknown as TypeBoxOneObject;
+
+@Tool({ name: 'typebox-one', inputSchema: jsonSchema<{ city: string }>(typeBoxOneForecast) })
+class TypeBoxOneTool extends ToolContext {
+  async execute(input: { city: string }) {
+    return { city: input.city };
+  }
+}
+
 @Tool({ name: 'json-schema', inputSchema: forecastJsonSchema })
 class JsonSchemaTool extends ToolContext {
   async execute(input: Record<string, unknown>) {
@@ -58,6 +89,17 @@ class TypedJsonSchemaTool extends ToolContext {
   async execute(input: { city: string }) {
     return { city: input.city };
   }
+}
+
+function _testTypeBoxWrongParam() {
+  // @ts-expect-error - execute() param { city: number } does not match the TypeBox input { city: string }
+  @Tool({ name: 'typebox-wrong', inputSchema: Type.Object({ city: Type.String() }) })
+  class TypeBoxWrongParam extends ToolContext {
+    async execute(input: { city: number }) {
+      return input;
+    }
+  }
+  void TypeBoxWrongParam;
 }
 
 function _testValibotWrongParam() {
@@ -148,6 +190,9 @@ void _testJobWrongParam;
 void _testAgentWrongParam;
 void ValibotTool;
 void ArkTypeTool;
+void TypeBoxTool;
+void TypeBoxOneTool;
+void _testTypeBoxWrongParam;
 void JsonSchemaTool;
 void TypedJsonSchemaTool;
 void _testValibotWrongParam;

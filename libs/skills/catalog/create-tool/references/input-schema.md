@@ -32,9 +32,10 @@ See [`rules/input-schema-is-raw-shape.md`](../rules/input-schema-is-raw-shape.md
 
 ## Other schema libraries
 
-`inputSchema` and `outputSchema` also take any [Standard Schema](https://standardschema.dev) (Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the default and needs no extra package.
+`inputSchema` and `outputSchema` also take any [Standard Schema](https://standardschema.dev) (Valibot, ArkType, Effect Schema, ...), a TypeBox schema or a plain JSON Schema object. Zod stays the default and needs no extra package.
 
 ```typescript
+import { Type } from '@sinclair/typebox';
 import { toStandardJsonSchema } from '@valibot/to-json-schema';
 import { type } from 'arktype';
 import * as v from 'valibot';
@@ -56,6 +57,12 @@ class ForecastValibotTool extends ToolContext {
 // ArkType: its schemas give a JSON Schema themselves
 @Tool({ name: 'forecast_arktype', inputSchema: type({ city: 'string>=2', 'days?': 'number' }) })
 
+// TypeBox 0.34 (@sinclair/typebox): its schemas are JSON Schema, and execute() is typed from Static
+@Tool({
+  name: 'forecast_typebox',
+  inputSchema: Type.Object({ city: Type.String({ minLength: 2 }), days: Type.Optional(Type.Number()) }),
+})
+
 // Plain JSON Schema: jsonSchema<T>() types execute()'s input
 @Tool({
   name: 'forecast_json',
@@ -67,6 +74,7 @@ class ForecastValibotTool extends ToolContext {
 - `tools/list` lists the library's JSON Schema (`~standard.jsonSchema`). For a schema that gives none, set `inputJsonSchema` (or `outputJsonSchema`); without it the server does not start (`ENTRY_SCHEMA_INVALID`, naming the tool).
 - The input's JSON Schema must describe an object, as MCP lists a tool's arguments as an object.
 - `execute()` is typed from the schema. A plain JSON Schema gives `Record<string, unknown>` unless wrapped in `jsonSchema<T>()`.
+- TypeBox schemas are JSON Schema: they validate through the JSON Schema validator and list without TypeBox's markers. A TypeBox 0.34 schema types `execute()` itself; a TypeBox 1.x (`typebox`) schema carries no value type, so wrap it: `jsonSchema<Static<typeof Forecast>>(Forecast)`.
 - Jobs, agents and a workflow's `inputSchema` take the same schemas.
 
 ## Field types

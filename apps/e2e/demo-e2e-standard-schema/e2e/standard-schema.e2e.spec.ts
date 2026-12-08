@@ -1,10 +1,16 @@
 /**
- * #1627: tools declared with Zod, Valibot, ArkType or a plain JSON Schema list the same JSON Schema, validate their
+ * #1627, #1841: tools declared with Zod, Valibot, ArkType, TypeBox or a plain JSON Schema list the same JSON Schema, validate their
  * arguments and output with their own library, and answer invalid arguments with the same INVALID_INPUT result.
  */
 import { expect, test } from '@frontmcp/testing';
 
-const forecastTools = ['forecast-zod', 'forecast-valibot', 'forecast-arktype', 'forecast-json-schema'];
+const forecastTools = [
+  'forecast-zod',
+  'forecast-valibot',
+  'forecast-arktype',
+  'forecast-typebox',
+  'forecast-json-schema',
+];
 
 function withoutDialect(schema: unknown): Record<string, unknown> {
   const { $schema: _dialect, ...rest } = (schema ?? {}) as Record<string, unknown>;

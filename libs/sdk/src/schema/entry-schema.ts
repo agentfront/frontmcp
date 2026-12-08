@@ -9,7 +9,7 @@ export type JsonSchema = Record<string, unknown>;
 
 /** An entry's schema, whatever library declared it, as the Zod schema FrontMCP parses with and its JSON Schema. */
 export interface ResolvedEntrySchema {
-  /** `'zod'`, `'json-schema'`, or the vendor a Standard Schema names (`'valibot'`, `'arktype'`, ...). */
+  /** `'zod'`, `'json-schema'`, `'typebox'`, or the vendor a Standard Schema names (`'valibot'`, `'arktype'`, ...). */
   readonly vendor: string;
   /** The schema itself for Zod, `z.object()` of a raw shape; any other schema validates inside it through its own validator. */
   readonly zod: ZodType;
@@ -20,6 +20,9 @@ export interface ResolvedEntrySchema {
 }
 
 const JSON_SCHEMA_TARGETS = ['draft-2020-12', 'draft-07'] as const;
+
+/** The symbol TypeBox 0.34 marks its schemas with; TypeBox 1.x uses a non-enumerable `~kind` string instead. */
+const TYPEBOX_KIND = Symbol.for('TypeBox.Kind');
 
 const resolvedSchemas = new WeakMap<object, ResolvedEntrySchema>();
 const bridgeSources = new WeakMap<ZodType, ResolvedEntrySchema>();
@@ -145,6 +148,7 @@ function resolveUncached(schema: object): ResolvedEntrySchema {
   if (isZodSchema(schema)) return zodSchema(schema);
   if (isStandardSchema(schema)) return standardSchema(schema);
   if (isZodRawShape(schema)) return zodSchema(eagerZ.object(schema), schema);
+  if (isTypeBoxSchema(schema)) return jsonSchemaObject(JSON.parse(JSON.stringify(schema)), 'typebox');
   if (isPlainObject(schema)) return jsonSchemaObject(schema);
   throw unsupportedSchema(schema);
 }
@@ -168,14 +172,22 @@ function standardSchema(schema: StandardSchemaV1): ResolvedEntrySchema {
   );
 }
 
-function jsonSchemaObject(schema: JsonSchemaObject): ResolvedEntrySchema {
+/** A TypeBox schema, of 0.34 or 1.x: JSON Schema with TypeBox's markers, which the listed copy leaves out. */
+export function isTypeBoxSchema(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  if (TYPEBOX_KIND in value) return true;
+  const kind = Object.getOwnPropertyDescriptor(value, '~kind');
+  return typeof kind?.value === 'string' && kind.enumerable === false;
+}
+
+function jsonSchemaObject(schema: JsonSchemaObject, vendor = 'json-schema'): ResolvedEntrySchema {
   let check: JsonSchemaCheck | undefined;
   const validate = (value: unknown): StandardSchemaV1.Result<unknown> => {
     check ??= compileJsonSchemaCheck(schema);
     const issues = check(value);
     return issues ? { issues } : { value };
   };
-  return bridged('json-schema', validate, () => ({ ...schema }));
+  return bridged(vendor, validate, () => ({ ...schema }));
 }
 
 type Validate = (value: unknown) => StandardSchemaV1.Result<unknown> | Promise<StandardSchemaV1.Result<unknown>>;

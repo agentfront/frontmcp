@@ -770,8 +770,12 @@ read as before. A server that reaches Redis over TCP can use `redis: { url: proc
 ### Schemas from any library (#1627)
 
 The `inputSchema` and `outputSchema` of a tool, job or agent, and a workflow's `inputSchema`, take a Zod raw shape or
-schema as before, any Standard Schema (Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the
-default and needs no new package.
+schema as before, any Standard Schema (Valibot, ArkType, Effect Schema, ...), a TypeBox schema or a plain JSON Schema
+object. Zod stays the default and needs no new package.
+
+- TypeBox schemas are JSON Schema (#1841): they validate through the JSON Schema validator and list without TypeBox's
+  markers. A TypeBox 0.34 schema types the handler from `Static`; type a TypeBox 1.x schema with
+  `jsonSchema<Static<typeof Forecast>>(Forecast)`.
 
 - Validation runs through the library's own `~standard.validate`, sync or async. Invalid arguments answer the same
   `INVALID_INPUT` result for every library, each issue with its `path` and `message`.
