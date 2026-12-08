@@ -167,6 +167,59 @@ describe('DPoP helpers', () => {
     expect(bodies).toEqual(['{"id":1}', '{"id":1}']);
   });
 
+  it('sends a Request body larger than the replay limit once, whole, and does not hold it for a retry', async () => {
+    const key = await DpopKey.generate();
+    const sizes: number[] = [];
+    const server = jest.fn(async (request: Request) => {
+      sizes.push((await request.arrayBuffer()).byteLength);
+      return new Response('{}', {
+        status: 401,
+        headers: { 'www-authenticate': 'DPoP error="use_dpop_nonce"', 'dpop-nonce': 'n-1' },
+      });
+    });
+    const send = dpopFetch(key, 'tok', server as unknown as typeof fetch);
+    const chunk = new Uint8Array(256 * 1024);
+    let left = 8;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (left-- > 0) controller.enqueue(chunk);
+        else controller.close();
+      },
+    });
+
+    const response = await send(new Request(URL_, { method: 'POST', body, duplex: 'half' } as RequestInit));
+
+    expect(response.status).toBe(401);
+    expect(sizes).toEqual([8 * 256 * 1024]);
+  });
+
+  it('sends a streamed Request body within the replay limit again on the nonce retry', async () => {
+    const key = await DpopKey.generate();
+    const bodies: string[] = [];
+    const server = jest.fn(async (request: Request) => {
+      bodies.push(await request.text());
+      return bodies.length === 1
+        ? new Response('{}', {
+            status: 401,
+            headers: { 'www-authenticate': 'DPoP error="use_dpop_nonce"', 'dpop-nonce': 'n-1' },
+          })
+        : new Response('{}', { status: 200 });
+    });
+    const send = dpopFetch(key, 'tok', server as unknown as typeof fetch);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"id":'));
+        controller.enqueue(new TextEncoder().encode('2}'));
+        controller.close();
+      },
+    });
+
+    const response = await send(new Request(URL_, { method: 'POST', body, duplex: 'half' } as RequestInit));
+
+    expect(response.status).toBe(200);
+    expect(bodies).toEqual(['{"id":2}', '{"id":2}']);
+  });
+
   it('does not retry a streamed body it cannot send twice', async () => {
     const key = await DpopKey.generate();
     const server = jest.fn(
