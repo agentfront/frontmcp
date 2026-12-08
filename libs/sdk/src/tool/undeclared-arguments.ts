@@ -4,7 +4,10 @@ import { hasTransform } from '@frontmcp/lazy-zod';
 /** A key path as its segments, `[]` standing for the items of an array, so a key named `a.b` stays one segment. */
 export type ArgumentKeyPath = readonly string[];
 
-/** The argument key paths parsing dropped, sorted and unique; below a field with a transform none are compared. */
+/**
+ * The argument key paths parsing dropped, sorted and unique. A value parsing replaced with one of another kind (a
+ * transform to a string, say) dropped no key; below a field with a transform none are compared.
+ */
 export function findUndeclaredArguments(
   shape: Readonly<Record<string, unknown>>,
   sent: unknown,
@@ -14,11 +17,11 @@ export function findUndeclaredArguments(
   const walk = (source: unknown, target: unknown, path: ArgumentKeyPath): void => {
     if (source === target) return;
     if (Array.isArray(source)) {
-      source.forEach((item, index) => walk(item, Array.isArray(target) ? target[index] : undefined, [...path, '[]']));
+      if (Array.isArray(target)) source.forEach((item, index) => walk(item, target[index], [...path, '[]']));
       return;
     }
-    if (!isPlainRecord(source)) return;
-    const targetRecord = isPlainRecord(target) ? target : {};
+    if (!isPlainRecord(source) || !isPlainRecord(target)) return;
+    const targetRecord = target;
     for (const [key, value] of Object.entries(source)) {
       if (value === undefined) continue;
       const keyPath = [...path, key];
@@ -28,6 +31,63 @@ export function findUndeclaredArguments(
   };
   walk(sent, parsed, []);
   return [...dropped.values()].sort((left, right) => formatKeyPath(left).localeCompare(formatKeyPath(right)));
+}
+
+/**
+ * Whether a JSON Schema declares `keyPath`: an object it allows at the parent path lists the key in `properties`, or
+ * takes keys it does not list. A path the schema does not resolve to an object counts as declared.
+ */
+export function jsonSchemaDeclaresKeyPath(
+  schema: Readonly<Record<string, unknown>>,
+  keyPath: ArgumentKeyPath,
+): boolean {
+  const definitions = { ...asRecord(schema['definitions']), ...asRecord(schema['$defs']) };
+  let level = jsonSchemaBranches(schema, definitions);
+  for (const segment of keyPath.slice(0, -1)) {
+    const next = level.flatMap((node) =>
+      jsonSchemaBranches(segment === '[]' ? node['items'] : asRecord(node['properties'])[segment], definitions),
+    );
+    level = [...new Set(next)];
+  }
+  const key = keyPath[keyPath.length - 1];
+  const objects = level.filter((node) => node['type'] === 'object' || node['properties'] !== undefined);
+  return (
+    objects.length === 0 ||
+    objects.some(
+      (node) =>
+        Object.prototype.hasOwnProperty.call(asRecord(node['properties']), key) ||
+        node['patternProperties'] !== undefined ||
+        node['additionalProperties'] === true ||
+        isPlainRecord(node['additionalProperties']),
+    )
+  );
+}
+
+type JsonSchemaNode = Record<string, unknown>;
+
+/** What a JSON Schema node can be: itself, its local `$ref` target, and each member of its `anyOf` / `oneOf` / `allOf`. */
+function jsonSchemaBranches(
+  node: unknown,
+  definitions: Record<string, unknown>,
+  followed: ReadonlySet<string> = new Set(),
+): JsonSchemaNode[] {
+  if (!isPlainRecord(node)) return [];
+  const ref = node['$ref'];
+  const target =
+    typeof ref === 'string' && !followed.has(ref) ? definitions[ref.slice(ref.lastIndexOf('/') + 1)] : undefined;
+  const nextFollowed = typeof ref === 'string' ? new Set([...followed, ref]) : followed;
+  const members = ['anyOf', 'oneOf', 'allOf'].flatMap((keyword) =>
+    Array.isArray(node[keyword]) ? (node[keyword] as unknown[]) : [],
+  );
+  return [
+    node,
+    ...jsonSchemaBranches(target, definitions, nextFollowed),
+    ...members.flatMap((member) => jsonSchemaBranches(member, definitions, nextFollowed)),
+  ];
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return isPlainRecord(value) ? value : {};
 }
 
 /** The keys declared below `parentPath`: those of every object the schema allows there, `[]` standing for array items. */

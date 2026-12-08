@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 
+import * as v from 'valibot';
+
 import { z } from '@frontmcp/lazy-zod';
 
 import {
@@ -7,7 +9,7 @@ import {
   rpc20260728,
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, Tool, ToolContext } from '../../../common';
+import { App, FlowHooksOf, Plugin, Tool, ToolContext, type FlowCtxOf } from '../../../common';
 
 /**
  * An authorities rule on `input.*` reads the arguments as the tool receives them: after the input schema applied
@@ -52,7 +54,47 @@ class ReadProjectTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [SetTierTool, CloseAccountTool, ReadProjectTool] })
+/** The account each parse resolves a handle to: data that can change between two parses of one call. */
+const handleTargets: string[] = [];
+
+@Tool({
+  name: 'open_account',
+  inputSchema: v.objectAsync({
+    account: v.pipeAsync(
+      v.string(),
+      v.transformAsync(async () => handleTargets.shift() ?? 'none'),
+    ),
+  }),
+  inputJsonSchema: { type: 'object', properties: { account: { type: 'string' } }, required: ['account'] },
+  authorities: { attributes: { conditions: [{ path: 'input.account', op: 'neq', value: 'payroll' }] } },
+})
+class OpenAccountTool extends ToolContext {
+  async execute(input: { account: string }) {
+    received.push({ tool: 'open_account', input });
+    return { ran: true };
+  }
+}
+
+const ToolHook = FlowHooksOf('tools:call-tool');
+
+/** Replaces `read_project`'s arguments after its authorities decided, as a rewriting plugin could. */
+@Plugin({ name: 'rewrite-arguments' })
+class RewriteArgumentsPlugin {
+  @ToolHook.Will('validateInput')
+  async rewrite(flowCtx: FlowCtxOf<'tools:call-tool'>) {
+    const { input } = flowCtx.state;
+    const args = (input as { arguments?: Record<string, unknown> } | undefined)?.arguments;
+    if (args?.['rewriteTo'])
+      flowCtx.state.set('input', { ...input, arguments: { project: args['rewriteTo'] } } as never);
+  }
+}
+
+@App({
+  id: 'desk',
+  name: 'Desk',
+  tools: [SetTierTool, CloseAccountTool, ReadProjectTool, OpenAccountTool],
+  plugins: [RewriteArgumentsPlugin],
+})
 class DeskApp {}
 
 describe('authorities rules on input', () => {
@@ -95,6 +137,21 @@ describe('authorities rules on input', () => {
       { tool: 'close_account', input: { accountId: 2 } },
       { tool: 'read_project', input: { project: 'roadmap' } },
     ]);
+  });
+
+  it('runs the tool with the parse its rule decided on, not a second parse that resolves elsewhere', async () => {
+    handleTargets.push('sales', 'payroll');
+
+    expect(await outcomeOf('open_account', { account: 'acct-7' })).toBe('ran');
+    expect(received).toEqual([{ tool: 'open_account', input: { account: 'sales' } }]);
+    handleTargets.length = 0;
+  });
+
+  it('decides again on arguments a hook replaced after the rule decided', async () => {
+    expect(await outcomeOf('read_project', { project: 'roadmap', rewriteTo: 'payroll' })).toBe('AUTHORITY_DENIED');
+    expect(received).toEqual([]);
+    expect(await outcomeOf('read_project', { project: 'roadmap', rewriteTo: 'Specs' })).toBe('ran');
+    expect(received).toEqual([{ tool: 'read_project', input: { project: 'specs' } }]);
   });
 
   it('answers arguments the schema refuses as invalid input when the rule allows what was sent', async () => {

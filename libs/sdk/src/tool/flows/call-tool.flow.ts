@@ -29,7 +29,6 @@ import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/autho
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
-import { argumentsAsParsed } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   acquireConcurrencySlots,
@@ -57,7 +56,7 @@ import {
 import { callSurfaceOf, entryUnavailableError, isOfferedOnSurface } from '../../common/availability';
 import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-policy';
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
-import { countBuiltin } from '../../common/utils/builtin-counters';
+import { countBuiltin, errorCodeLabel } from '../../common/utils/builtin-counters';
 import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
 import { runOnSurface } from '../../context/call-surface';
 import { getRunningTool, runAsTool } from '../../context/running-tool';
@@ -85,13 +84,13 @@ import {
   ToolNotConsentedError,
   ToolNotFoundError,
 } from '../../errors';
-import { answeringErrorOf, entryFailure } from '../../errors/mcp-answer';
+import { answeringErrorOf, entryFailure, failureOf } from '../../errors/mcp-answer';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
-import { declaredShapeOf } from '../../schema/entry-schema';
+import { declaredShapeOf, isZodRawShape, isZodSchema } from '../../schema/entry-schema';
 import { type Scope } from '../../scope';
 import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
@@ -106,11 +105,17 @@ import { type IdempotencyClaim } from '../idempotency/idempotency-ledger';
 import { claimIdempotentCall, isFailedResult } from '../idempotency/idempotent-call';
 import { listedSurfaceOf } from '../tool-call-gate';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
-import { asElicitationFallback, isReturnedCallToolResult } from '../tool.utils';
+import { asElicitationFallback, isReturnedCallToolResultAsync } from '../tool.utils';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
 import { hasUIConfig, WIDGET_CALL_META_KEY } from '../ui/ui-shared';
-import { findUndeclaredArguments, formatKeyPath, shortenedKeyPath } from '../undeclared-arguments';
+import {
+  findUndeclaredArguments,
+  formatKeyPath,
+  jsonSchemaDeclaresKeyPath,
+  shortenedKeyPath,
+  type ArgumentKeyPath,
+} from '../undeclared-arguments';
 import { credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
 
 /**
@@ -348,6 +353,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   /** The output the UI renders, parsed once per call (see {@link uiOutput}). */
   private declaredUiOutput?: { value: unknown };
+  /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the tool. */
+  private authorizedParse?: { input: unknown; parsed: SettledParse };
+  /** Whether `countCallOnce` counted this call. */
+  private callCounted = false;
 
   /** The tool's name (its `id`, else its `name`) once `findTool` resolved it, else the name the call asks for. */
   get toolName(): string {
@@ -1052,14 +1061,26 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!tool) return;
 
     const metadata = tool.metadata as unknown as Record<string, unknown>;
-    const authorities = metadata['authorities'];
-    if (!authorities) {
+    if (!metadata['authorities']) {
       this.logger.verbose('checkEntryAuthorities:skip (no authorities on tool)');
       return;
     }
 
+    const stateInput = this.state.input;
+    // Rules on `input.*` decide on the arguments the tool receives: validateInput hands the tool this same parse, and
+    // sent ones that do not parse fail it there
+    const parsed = await settledParse(() => tool.parseInput(stateInput as never));
+    this.authorizedParse = { input: stateInput, parsed };
+    await this.enforceAuthorities(tool, argumentsOf(stateInput, parsed));
+    this.logger.verbose('checkEntryAuthorities:done');
+  }
+
+  /** Evaluate the tool's `authorities` on `input` (the parsed arguments), and refuse the call when they deny it. */
+  private async enforceAuthorities(tool: CallToolEntry, input: Record<string, unknown>): Promise<void> {
+    const authorities = (tool.metadata as unknown as Record<string, unknown>)['authorities'];
     const engine = this.scope.authoritiesEngine;
     const ctxBuilder = this.scope.authoritiesContextBuilder;
+    if (!authorities) return;
     if (!engine || !ctxBuilder) {
       throw new AuthorityDeniedError({
         entryType: 'Tool',
@@ -1067,16 +1088,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         deniedBy: AUTHORITIES_NOT_CONFIGURED,
       });
     }
-
     const authInfo = this.state.authInfo ?? {};
-    const stateInput = this.state.input;
-    const sent = ((stateInput as Record<string, unknown>)?.['arguments'] ?? stateInput ?? {}) as Record<
-      string,
-      unknown
-    >;
-    // Rules on `input.*` decide on the arguments the tool receives; sent ones that do not parse fail validateInput
-    const input = await argumentsAsParsed(() => tool.parseInput(stateInput as never), sent);
-
     const evalCtx = ctxBuilder.build(authInfo as Record<string, unknown>, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
 
@@ -1100,8 +1112,22 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         requiredScopes,
       });
     }
+  }
 
-    this.logger.verbose('checkEntryAuthorities:done');
+  /**
+   * The arguments the tool runs with: the parse `checkEntryAuthorities` decided on, so a Standard Schema whose result
+   * can change between parses never hands the tool a value its rules did not see. Arguments a hook replaced since are
+   * parsed again, and `recheck` says to decide on them again.
+   */
+  private async parsedArgumentsFor(
+    tool: CallToolEntry,
+    input: Parameters<CallToolEntry['parseInput']>[0],
+  ): Promise<{ parsed: unknown; recheck: boolean }> {
+    const authorized = this.authorizedParse;
+    this.authorizedParse = undefined;
+    if (authorized?.input !== input) return { parsed: await tool.parseInput(input), recheck: authorized !== undefined };
+    if ('error' in authorized.parsed) throw authorized.parsed.error;
+    return { parsed: authorized.parsed.value, recheck: false };
   }
 
   @Stage('createToolCallContext')
@@ -1331,8 +1357,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
     toolContext.mark('validateInput');
 
+    let argumentsFor: { parsed: unknown; recheck: boolean };
     try {
-      toolContext.input = await tool.parseInput(input);
+      argumentsFor = await this.parsedArgumentsFor(tool, input);
+      toolContext.input = argumentsFor.parsed;
     } catch (err) {
       if (err instanceof z.ZodError) {
         throw new InvalidInputError('Invalid tool input', err.issues);
@@ -1341,6 +1369,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       this.logger.error('validateInput: failed to parse input', err);
       throw new InvalidInputError('Unknown error occurred when trying to parse input');
     }
+    if (argumentsFor.recheck) await this.enforceAuthorities(tool, argumentsOf(input, { value: argumentsFor.parsed }));
     await this.applyInputPolicy(tool, input.arguments, toolContext.input);
     this.logger.verbose('validateInput:done');
   }
@@ -1350,13 +1379,21 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const policy = resolveInputUndeclaredKeysPolicy(...toolInputPolicies(tool, this.scope));
     if (policy === 'strip') return;
     const shape = declaredShapeOf(tool.inputSchema);
-    const keyPaths = findUndeclaredArguments(shape, sent, parsed);
+    const keyPaths = this.undeclaredOfJsonSchema(tool, findUndeclaredArguments(shape, sent, parsed));
     if (keyPaths.length === 0) return;
     const messages = await import('../undeclared-arguments-message.js');
     if (policy === 'fail') throw new InvalidInputError(messages.undeclaredArgumentsRefusal(keyPaths, shape));
     this.state.set('undeclaredArgumentsNote', messages.undeclaredArgumentsNote(keyPaths, shape));
     const newKeyPaths = unreportedKeyPaths(reportedUndeclaredArguments, tool, keyPaths.map(formatKeyPath));
     if (newKeyPaths.length > 0) this.logger.warn(messages.undeclaredArgumentsWarning(tool.metadata.name, newKeyPaths));
+  }
+
+  /** For a Standard Schema, the dropped key paths its JSON Schema does not declare: the rest a transform rewrote. */
+  private undeclaredOfJsonSchema(tool: CallToolEntry, keyPaths: ArgumentKeyPath[]): ArgumentKeyPath[] {
+    const schema: unknown = tool.inputSchema;
+    if (keyPaths.length === 0 || !schema || isZodSchema(schema) || isZodRawShape(schema)) return keyPaths;
+    const json = tool.getInputJsonSchema();
+    return json ? keyPaths.filter((keyPath) => !jsonSchemaDeclaresKeyPath(json, keyPath)) : keyPaths;
   }
 
   @Stage('execute')
@@ -1628,7 +1665,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       this.logger.verbose('applyUI:skip (no UI config)');
       return;
     }
-    const rawOutput = this.uiOutput();
+    const rawOutput = await this.uiOutput();
 
     try {
       const scope = this.scope;
@@ -1780,7 +1817,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   private async applyHtmlResponse(prefix: string, renderedHtml: string | undefined, platformType: AIPlatformType) {
     const { tool, input } = this.state;
     if (!tool || !this.scope.toolUI) return;
-    const rawOutput = this.uiOutput();
+    const rawOutput = await this.uiOutput();
     const { buildHtmlResponseText, buildToolResponseContent, isUIRenderFailure } = await import('../ui/ui-render.js');
 
     let html = renderedHtml;
@@ -1819,6 +1856,18 @@ export default class CallToolFlow extends FlowBase<typeof name> {
    */
   @Stage('finalize')
   async finalize() {
+    try {
+      await this.finalizeAnswer();
+    } catch (error) {
+      // A failed finalize (an output off its schema) stops the stages after it, `countCall` included
+      const failure = error instanceof FlowControl ? (error.type === 'fail' ? failureOf(error) : undefined) : error;
+      if (failure !== undefined)
+        this.countCallOnce(failure instanceof Error ? failure : new InternalMcpError(String(failure)));
+      throw error;
+    }
+  }
+
+  private async finalizeAnswer() {
     this.logger.verbose('finalize:start');
     const { tool, rawOutput, uiResult, uiMeta, resultMeta } = this.state;
 
@@ -1845,7 +1894,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Parse and construct the MCP-compliant output using safeParseOutput
     const outputPolicies = toolOutputPolicies(tool, this.scope);
     const undeclaredKeys = resolveUndeclaredKeysPolicy(...outputPolicies);
-    const parseResult = tool.safeParseOutput(rawOutput, {
+    const parseResult = await tool.safeParseOutputAsync(rawOutput, {
       undeclaredKeys,
       onUndeclaredKeys: (keyPaths) => this.warnUndeclaredKeysOnce(tool, keyPaths),
       validateStructuredContent: resolveStructuredContentValidation(...outputPolicies),
@@ -2027,10 +2076,18 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   /** Count the call on `/metrics`, per tool, client platform and outcome, and a failure by its code. */
   @Stage('countCall')
   async countCall() {
+    this.countCallOnce(this.error);
+  }
+
+  /**
+   * Count the call once: from `countCall`, or from `finalize` when it fails, as `countCall` then never runs. A call
+   * that asks the client for input (`input_required`) is not counted: the retry that carries the answer is.
+   */
+  private countCallOnce(failure: Error | undefined): void {
     const { tool, output } = this.state;
-    if (!tool || !this.isClientCall()) return;
+    if (this.callCounted || !tool || !this.isClientCall() || failure instanceof InputRequiredSignal) return;
+    this.callCounted = true;
     const metrics = this.scope.metadata.metrics;
-    const failure = this.error;
     const failed = failure !== undefined || output?.isError === true;
     countBuiltin(metrics, 'toolCalls', {
       tool: tool.fullName,
@@ -2041,7 +2098,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const code = failure
       ? answeringErrorOf(failure, { method: 'tools/call', stage: 'execute', entryName: tool.fullName }).code
       : output?._meta?.['code'];
-    countBuiltin(metrics, 'toolErrors', { tool: tool.fullName, code: typeof code === 'string' ? code : 'UNKNOWN' });
+    countBuiltin(metrics, 'toolErrors', { tool: tool.fullName, code: errorCodeLabel(tool.fullName, code) });
   }
 
   /** Count what the answer costs on `/metrics`, per tool and per client platform. */
@@ -2148,12 +2205,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   }
 
   /** What the UI renders and echoes: what the `outputSchema` declares, and undeclared keys under 'keep'; parsed once. */
-  private uiOutput(): unknown {
+  private async uiOutput(): Promise<unknown> {
     const { tool, rawOutput } = this.state;
     if (!tool) return rawOutput;
     if (this.declaredUiOutput) return this.declaredUiOutput.value;
     const keepsUndeclaredKeys = resolveUndeclaredKeysPolicy(...toolOutputPolicies(tool, this.scope)) === 'keep';
-    this.declaredUiOutput = { value: declaredOutput(tool, rawOutput, keepsUndeclaredKeys ? 'keep' : 'strip') };
+    const value = await declaredOutput(tool, rawOutput, keepsUndeclaredKeys ? 'keep' : 'strip');
+    this.declaredUiOutput = { value };
     return this.declaredUiOutput.value;
   }
 
@@ -2198,15 +2256,35 @@ function unreportedKeyPaths(
  * renders or echoes (widget data, text content, structuredContent) must be built from this, never
  * from the raw value, or fields the schema leaves out would reach the client through the UI path.
  */
-function declaredOutput(
-  tool: Pick<ToolEntry, 'outputSchema' | 'safeParseOutput'> | undefined,
+async function declaredOutput(
+  tool: Pick<ToolEntry, 'outputSchema' | 'safeParseOutputAsync' | 'metadata'> | undefined,
   output: unknown,
   undeclaredKeys: 'strip' | 'keep',
-): unknown {
+): Promise<unknown> {
   if (!tool?.outputSchema || typeof output !== 'object' || output === null || Array.isArray(output)) return output;
-  const parsed = tool.safeParseOutput(output, { undeclaredKeys });
+  const parsed = await tool.safeParseOutputAsync(output, { undeclaredKeys });
   if (!parsed.success) return output;
-  if (isReturnedCallToolResult(tool.outputSchema, output)) return parsed.data;
+  const { outputJsonSchema } = tool.metadata;
+  if (await isReturnedCallToolResultAsync(tool.outputSchema, output, { outputJsonSchema })) return parsed.data;
   const structured = parsed.data.structuredContent;
   return typeof structured === 'object' && structured !== null && !Array.isArray(structured) ? structured : output;
+}
+
+type SettledParse = { value: unknown } | { error: unknown };
+
+async function settledParse(parse: () => Promise<unknown>): Promise<SettledParse> {
+  try {
+    return { value: await parse() };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/** The arguments authorities decide on: the parsed ones, or the sent ones when they did not parse to an object. */
+function argumentsOf(input: unknown, parsed: SettledParse): Record<string, unknown> {
+  if ('value' in parsed && typeof parsed.value === 'object' && parsed.value !== null) {
+    return parsed.value as Record<string, unknown>;
+  }
+  const sent = (input as Record<string, unknown> | undefined)?.['arguments'] ?? input ?? {};
+  return sent as Record<string, unknown>;
 }

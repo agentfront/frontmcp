@@ -44,6 +44,27 @@ export function builtinCounterEnabled(
   return !metrics.include || metrics.include.length === 0 || metrics.include.includes(COUNTER_CATEGORY[counter]);
 }
 
+/** How many distinct error codes `frontmcp_tool_errors_total` keeps per tool; a later new code counts as `OTHER`. */
+export const MAX_ERROR_CODES_PER_TOOL = 20;
+
+const ERROR_CODE_LABEL = /^[A-Za-z][\w.:-]{0,63}$/;
+const errorCodesByTool = new Map<string, Set<string>>();
+
+/**
+ * A tool's error code as a label, so a remote tool's varying `_meta.code` cannot grow the series without end: a code
+ * already kept for the tool, or a new one while it has fewer than {@link MAX_ERROR_CODES_PER_TOOL}; `OTHER` past that
+ * or for a code that is not a short identifier; `UNKNOWN` for none.
+ */
+export function errorCodeLabel(tool: string, code: unknown): string {
+  if (typeof code !== 'string' || code.length === 0) return 'UNKNOWN';
+  const kept = errorCodesByTool.get(tool) ?? new Set<string>();
+  if (kept.has(code)) return code;
+  if (!ERROR_CODE_LABEL.test(code) || kept.size >= MAX_ERROR_CODES_PER_TOOL) return 'OTHER';
+  kept.add(code);
+  errorCodesByTool.set(tool, kept);
+  return code;
+}
+
 /** Add to a built-in counter when `/metrics` serves it; never throws, so a request is never failed by its count. */
 export function countBuiltin(
   metrics: Pick<MetricsOptionsInterface, 'enabled' | 'include'> | undefined,
