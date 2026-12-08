@@ -313,7 +313,8 @@ export class DirectClientImpl implements DirectClient {
       const result: ListToolsResult = await this.mcpClient.listTools(cursor ? { cursor } : undefined);
       return { items: result.tools, nextCursor: result.nextCursor };
     });
-    this.providerToolNames = providerToolNamesFor(tools, this.platform);
+    // A name the model was given keeps its tool for the client's life, so an answer to an older list still calls it
+    this.providerToolNames = providerToolNamesFor(tools, this.platform, this.providerToolNames);
     return formatToolsForPlatform(tools, this.platform, this.providerToolNames);
   }
 

@@ -56,6 +56,17 @@ describe('mapProviderToolNames', () => {
     );
   });
 
+  it('keeps the provider names of an earlier map, and gives a new name that takes one another name', () => {
+    const first = mapProviderToolNames(['a.b']);
+    const next = mapProviderToolNames(['a_b', 'c.d'], first);
+
+    expect(next.toMcp('a_b')).toBe('a.b');
+    expect(next.toProvider('a_b')).not.toBe('a_b');
+    expect(next.toProvider('a_b')).toMatch(/^a_b_[a-z0-9]+$/);
+    expect(next.toMcp(next.toProvider('a_b'))).toBe('a_b');
+    expect(next.toProvider('c.d')).toBe('c_d');
+  });
+
   it('returns a name outside the set as it is', () => {
     const names = mapProviderToolNames(['a.b']);
 
