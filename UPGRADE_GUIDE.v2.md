@@ -583,6 +583,8 @@ Cache, config, CodeCall and the dashboard.
   and audit events (`codecall:execution:start`) keep their `:`.
 - Verify: `tools/list` shows `codecall.search`, `codecall.describe`, `codecall.execute` and the other CodeCall tools,
   each call your tests make succeeds, and the dashboard page loads its graph (it calls `dashboard.graph`).
+- Runs paused before the upgrade: one whose journal names a tool by a 1.x `owner:name` is not resumed
+  (`codecall.resume` answers `denied`); run its script again with the 2.0 names.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
