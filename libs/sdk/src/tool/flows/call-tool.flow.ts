@@ -109,7 +109,7 @@ import { linkedAbortController } from '../../utils/abort.utils';
 import { appOwnerIdOf, hookOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
 import { idempotencyOwner, resolveIdempotencyKey } from '../idempotency/idempotency-key';
 import { type IdempotencyClaim } from '../idempotency/idempotency-ledger';
-import { claimIdempotentCall, isFailedResult } from '../idempotency/idempotent-call';
+import { claimIdempotentCall, isFailedResult, type IdempotentAnswer } from '../idempotency/idempotent-call';
 import { listedSurfaceOf } from '../tool-call-gate';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResultAsync } from '../tool.utils';
@@ -358,8 +358,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   logger = this.scopeLogger.child('CallToolFlow');
 
-  /** The output the UI renders, parsed once per call (see {@link uiOutput}). */
-  private declaredUiOutput?: { value: unknown };
+  /** The output the UI renders, parsed once per output (see {@link uiOutputOf}). */
+  private declaredUiOutput?: { output: unknown; value: unknown };
+  /** The tool's output as its `outputSchema` parses it, once per output (see {@link parsedOutput}). */
+  private outputParse?: { output: unknown; parsed: ReturnType<CallToolEntry['safeParseOutputAsync']> };
+  /** An idempotent call's stored answer this call replays, as `execute` set it, with the data its UI rendered. */
+  private replay?: { output: unknown; ui?: IdempotentAnswer['ui'] };
   /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the tool. */
   private authorizedParse?: AuthorizedParse;
   /** Whether `countCallOnce` counted this call. */
@@ -1432,10 +1436,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       ledger: () => (this.scope as Scope).idempotencyLedger(),
     });
     if (idempotency?.replay) {
-      // The stored answer was validated when the call ran; finalize sends it as it is
-      const answer = idempotency.output as { _meta?: Record<string, unknown> };
+      // The stored answer was validated when the call ran; finalize sends it with the UI rendered from the stored data
+      const { answer, ui } = idempotency.output as IdempotentAnswer;
       const _meta = { ...answer._meta, ...this.state.resultMeta, [IDEMPOTENCY_REPLAY_META]: { replayed: true } };
-      this.state.set('output', outputSchema.parse({ ...answer, _meta }));
+      const output = outputSchema.parse({ ...answer, _meta });
+      this.replay = { output, ui };
+      this.state.set('output', output);
       this.logger.verbose('execute:done (idempotent replay)');
       return;
     }
@@ -1615,19 +1621,36 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** The answer finalize sends for the tool's output, which a replay sends again; undefined for an output it refuses. */
-  private async idempotentAnswerOf(output: unknown): Promise<object | undefined> {
+  /**
+   * The answer finalize sends for the tool's output, which a replay sends again, with the data a UI tool's UI renders;
+   * undefined for an output it refuses.
+   */
+  private async idempotentAnswerOf(output: unknown): Promise<IdempotentAnswer | undefined> {
     const { tool } = this.state.required;
     const policies = toolOutputPolicies(tool, this.scope);
-    const parsed = await tool.safeParseOutputAsync(output, {
-      undeclaredKeys: resolveUndeclaredKeysPolicy(...policies),
-      validateStructuredContent: resolveStructuredContentValidation(...policies),
-    });
+    const parsed = await this.parsedOutput(tool, output);
     if (!parsed.success) return undefined;
     if (!resolveAllowNonFinite(...policies) && findNonFiniteNumber(parsed.data)) return undefined;
     const ownMeta = typeof output === 'object' && output !== null ? Reflect.get(output, '_meta') : undefined;
-    if (typeof ownMeta !== 'object' || ownMeta === null) return parsed.data;
-    return { ...parsed.data, _meta: { ...parsed.data._meta, ...ownMeta } };
+    const answer =
+      typeof ownMeta === 'object' && ownMeta !== null
+        ? { ...parsed.data, _meta: { ...parsed.data._meta, ...ownMeta } }
+        : parsed.data;
+    return hasUIConfig(tool.metadata) ? { answer, ui: { data: await this.uiOutputOf(output) } } : { answer };
+  }
+
+  /** The tool's output as its `outputSchema` parses it: an output already parsed for this call is not parsed again. */
+  private parsedOutput(tool: CallToolEntry, output: unknown): ReturnType<CallToolEntry['safeParseOutputAsync']> {
+    if (this.outputParse && this.outputParse.output === output) return this.outputParse.parsed;
+    const policies = toolOutputPolicies(tool, this.scope);
+    const parsed = tool.safeParseOutputAsync(output, {
+      undeclaredKeys: resolveUndeclaredKeysPolicy(...policies),
+      onUndeclaredKeys: (keyPaths) => this.warnUndeclaredKeysOnce(tool, keyPaths),
+      validateStructuredContent: resolveStructuredContentValidation(...policies),
+      onInvalidStructuredContent: () => this.warnInvalidStructuredContentOnce(tool),
+    });
+    this.outputParse = { output, parsed };
+    return parsed;
   }
 
   @Stage('validateOutput')
@@ -1696,6 +1719,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Skip if no tool or no UI config
     if (!tool || !hasUIConfig(tool.metadata)) {
       this.logger.verbose('applyUI:skip (no UI config)');
+      return;
+    }
+    if (this.replay && !this.replay.ui) {
+      this.logger.verbose('applyUI:skip (a replay of an answer stored without UI data)');
       return;
     }
     const rawOutput = await this.uiOutput();
@@ -1902,7 +1929,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   private async finalizeAnswer() {
     this.logger.verbose('finalize:start');
-    const { tool, rawOutput, uiResult, uiMeta, resultMeta } = this.state;
+    const { tool, rawOutput, resultMeta } = this.state;
 
     if (!tool) {
       // No tool found - this is an early failure, just skip finalization
@@ -1912,11 +1939,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     if (rawOutput === undefined || this.state.flowError) {
       // A hook that skipped the tool (an Around hook that does not call next()) and set the typed
-      // `output` answers with it, as `respond()` would have
+      // `output` answers with it, as `respond()` would have; a replay gets the UI rendered from its stored data
       const { output } = this.state;
       if (rawOutput === undefined && !this.state.flowError && output !== undefined) {
         this.logger.verbose('finalize: answering with the output a hook set');
-        this.answer(output);
+        this.answer(output === this.replay?.output ? this.withUI(tool, { ...output }) : output);
       }
       // No output, or a failed run (whatever output respond() recorded before the failure): skip finalization
       // The original error will be propagated by the flow framework
@@ -1924,15 +1951,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // Parse and construct the MCP-compliant output using safeParseOutput
+    // Parse and construct the MCP-compliant output; an idempotent call's output was parsed when its answer was kept
     const outputPolicies = toolOutputPolicies(tool, this.scope);
-    const undeclaredKeys = resolveUndeclaredKeysPolicy(...outputPolicies);
-    const parseResult = await tool.safeParseOutputAsync(rawOutput, {
-      undeclaredKeys,
-      onUndeclaredKeys: (keyPaths) => this.warnUndeclaredKeysOnce(tool, keyPaths),
-      validateStructuredContent: resolveStructuredContentValidation(...outputPolicies),
-      onInvalidStructuredContent: () => this.warnInvalidStructuredContentOnce(tool),
-    });
+    const parseResult = await this.parsedOutput(tool, rawOutput);
 
     if (!parseResult.success) {
       this.logger.error('finalize: output validation failed', {
@@ -1982,29 +2003,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       result._meta = { ...result._meta, ...resultMeta };
     }
 
-    // Apply UI result if available (from applyUI stage)
-    if (uiResult) {
-      result.content = uiResult.content;
-      // A listed outputSchema describes the parsed structuredContent, which a primitive output's UI result is not
-      const keepsListedStructuredContent = result.structuredContent !== undefined && this.listsOutputSchema(tool);
-      // Set structuredContent from UI result (contains raw tool output)
-      // Cast to Record<string, unknown> since MCP protocol expects object type
-      if (
-        uiResult.structuredContent !== undefined &&
-        uiResult.structuredContent !== null &&
-        !keepsListedStructuredContent
-      ) {
-        result.structuredContent = uiResult.structuredContent as Record<string, unknown>;
-      }
-      if (uiMeta) {
-        result._meta = { ...result._meta, ...uiMeta };
-      }
-    }
-
-    const { undeclaredArgumentsNote } = this.state;
-    if (undeclaredArgumentsNote) {
-      result.content = [...result.content, { type: 'text', text: undeclaredArgumentsNote }];
-    }
+    this.withUI(tool, result);
 
     // Log the final result being sent
     this.logger.verbose('finalize: sending response', {
@@ -2031,6 +2030,26 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Respond with the properly formatted MCP result; the stages after this one may replace it
     this.answer(result);
     this.logger.verbose('finalize:done');
+  }
+
+  /** `result` with the UI `applyUI` built for the call, and the note on the undeclared arguments parsing dropped. */
+  private withUI(tool: CallToolEntry, result: z.infer<typeof outputSchema>): z.infer<typeof outputSchema> {
+    const { uiResult, uiMeta, undeclaredArgumentsNote } = this.state;
+    if (uiResult) {
+      result.content = uiResult.content;
+      // A listed outputSchema describes the parsed structuredContent, which a primitive output's UI result is not
+      const keepsListedStructuredContent = result.structuredContent !== undefined && this.listsOutputSchema(tool);
+      if (
+        uiResult.structuredContent !== undefined &&
+        uiResult.structuredContent !== null &&
+        !keepsListedStructuredContent
+      ) {
+        result.structuredContent = uiResult.structuredContent as Record<string, unknown>;
+      }
+      if (uiMeta) result._meta = { ...result._meta, ...uiMeta };
+    }
+    if (undeclaredArgumentsNote) result.content = [...result.content, { type: 'text', text: undeclaredArgumentsNote }];
+    return result;
   }
 
   /** Replace in the answer each credential value `this.authProviders` handed out during the request (#1673). */
@@ -2237,15 +2256,21 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     return (schemaMode === 'definition' || schemaMode === 'both') && isObjectSchema;
   }
 
-  /** What the UI renders and echoes: what the `outputSchema` declares, and undeclared keys under 'keep'; parsed once. */
+  /** What the UI renders and echoes for the call: a replay's stored data, else {@link uiOutputOf} the tool's output. */
   private async uiOutput(): Promise<unknown> {
-    const { tool, rawOutput } = this.state;
-    if (!tool) return rawOutput;
-    if (this.declaredUiOutput) return this.declaredUiOutput.value;
+    if (this.replay) return this.replay.ui?.data;
+    return this.uiOutputOf(this.state.rawOutput);
+  }
+
+  /** What the UI renders and echoes: what the `outputSchema` declares, and undeclared keys under 'keep'; parsed once. */
+  private async uiOutputOf(output: unknown): Promise<unknown> {
+    const { tool } = this.state;
+    if (!tool) return output;
+    if (this.declaredUiOutput && this.declaredUiOutput.output === output) return this.declaredUiOutput.value;
     const keepsUndeclaredKeys = resolveUndeclaredKeysPolicy(...toolOutputPolicies(tool, this.scope)) === 'keep';
-    const value = await declaredOutput(tool, rawOutput, keepsUndeclaredKeys ? 'keep' : 'strip');
-    this.declaredUiOutput = { value };
-    return this.declaredUiOutput.value;
+    const value = await declaredOutput(tool, output, keepsUndeclaredKeys ? 'keep' : 'strip');
+    this.declaredUiOutput = { output, value };
+    return value;
   }
 
   private warnInvalidStructuredContentOnce(tool: CallToolEntry): void {

@@ -72,6 +72,9 @@ For a call with a key, the first call claims it and runs. Then:
 - The caller is the signed-in user, else the verified session. An anonymous call without a session has the key but no
   replay, so nobody else can read its result.
 - Arguments are compared by their canonical JSON (key order does not matter).
+- The stored result is the answer the first call got, checked by the `outputSchema` once: the first caller and every
+  repeat get the same value, also from a schema whose transform gives a new value on each check. A tool with a `ui`
+  also keeps the data its UI rendered, so a repeat gets the widget or page rendered from that data again.
 
 ## Where results are kept
 

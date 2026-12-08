@@ -41,6 +41,72 @@ class QuoteTool extends ToolContext {
   }
 }
 
+let stampChecks = 0;
+
+/** An output schema that stamps each value it checks with the count of its checks so far. */
+const stampingOutput = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'test',
+    validate: (value: unknown) => ({ value: { ...(value as object), stamp: ++stampChecks } }),
+  },
+};
+
+@Tool({
+  name: 'stamped',
+  inputSchema: {},
+  outputSchema: stampingOutput,
+  outputJsonSchema: { type: 'object', properties: { stamp: { type: 'number' } } },
+  idempotent: true,
+})
+class StampedTool extends ToolContext {
+  async execute() {
+    return {};
+  }
+}
+
+let onceChecks = 0;
+
+/** An output schema that accepts the first value it checks only. */
+const checkedOnceOutput = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'test',
+    validate: (value: unknown) =>
+      ++onceChecks === 1 ? { value } : { issues: [{ message: 'checked more than once' }] },
+  },
+};
+
+@Tool({
+  name: 'checked_once',
+  inputSchema: {},
+  outputSchema: checkedOnceOutput,
+  outputJsonSchema: { type: 'object' },
+  idempotent: true,
+})
+class CheckedOnceTool extends ToolContext {
+  async execute() {
+    return { ok: true };
+  }
+}
+
+@Tool({
+  name: 'receipt_card',
+  inputSchema: {},
+  outputSchema: { total: z.number() },
+  idempotent: true,
+  ui: {
+    template: (ctx: { output: { total?: number } }) => `<b id="total">${ctx.output.total}</b>`,
+    escapeStringResults: false,
+  },
+})
+class ReceiptCardTool extends ToolContext {
+  async execute() {
+    charges += 1;
+    return { total: 5 };
+  }
+}
+
 @Tool({ name: 'echo_key', inputSchema: {} })
 class EchoKeyTool extends ToolContext {
   async execute() {
@@ -55,14 +121,18 @@ class CheckoutTool extends ToolContext {
       const result = await this.callTool(input.target ?? 'charge', input.target ? {} : { amount: input.amount }, {
         idempotencyKey: input.key,
       });
-      return { inner: result.structuredContent, meta: result._meta ?? null };
+      return { inner: result.structuredContent, meta: result._meta ?? null, parts: result.content };
     } catch (error) {
       return { failed: (error as CalledToolError).innerCode };
     }
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [ChargeTool, StampTool, QuoteTool, EchoKeyTool, CheckoutTool] })
+@App({
+  id: 'shop',
+  name: 'Shop',
+  tools: [ChargeTool, StampTool, QuoteTool, StampedTool, CheckedOnceTool, ReceiptCardTool, EchoKeyTool, CheckoutTool],
+})
 class ShopApp {}
 
 const serverConfig: FrontMcpConfigInput = {
@@ -140,6 +210,7 @@ describe('idempotent tools', () => {
     expect(repeat.structuredContent).toEqual({
       inner: (first.structuredContent as { inner: unknown }).inner,
       meta: { 'frontmcp/idempotency': { replayed: true } },
+      parts: (first.structuredContent as { parts: unknown }).parts,
     });
     expect(stamps).toBe(1);
   });
@@ -152,6 +223,38 @@ describe('idempotent tools', () => {
 
     expect(refused.structuredContent).toEqual({ failed: 'INVALID_OUTPUT' });
     expect(repeat.structuredContent).toMatchObject({ inner: { price: 2 }, meta: null });
+  });
+
+  it('sends the original caller the answer its replays send, checked by the outputSchema once', async () => {
+    const first = await server.callTool('checkout', { key: 'stamped-1', amount: 0, target: 'stamped' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'stamped-1', amount: 0, target: 'stamped' }, alice);
+
+    expect(first.structuredContent).toMatchObject({ inner: { stamp: 1 } });
+    expect(repeat.structuredContent).toMatchObject({ inner: { stamp: 1 } });
+    expect(stampChecks).toBe(1);
+  });
+
+  it('answers the original call with the output it kept, without checking it again', async () => {
+    const first = await server.callTool('checkout', { key: 'once-1', amount: 0, target: 'checked_once' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'once-1', amount: 0, target: 'checked_once' }, alice);
+
+    expect(first.structuredContent).toMatchObject({ inner: { ok: true } });
+    expect(repeat.structuredContent).toMatchObject({ inner: { ok: true } });
+  });
+
+  it("replays a UI tool's answer with its UI, rendered from the data the first call sent", async () => {
+    const first = await server.callTool('checkout', { key: 'card-1', amount: 0, target: 'receipt_card' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'card-1', amount: 0, target: 'receipt_card' }, alice);
+    type Answer = { inner: unknown; meta: Record<string, unknown>; parts: unknown };
+    const original = first.structuredContent as Answer;
+    const replayed = repeat.structuredContent as Answer;
+
+    expect(original.meta['ui/html']).toContain('<b id="total">5</b>');
+    expect(replayed.meta['ui/html']).toContain('<b id="total">5</b>');
+    expect(replayed.meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+    expect(replayed.inner).toEqual(original.inner);
+    expect(replayed.parts).toEqual(original.parts);
+    expect(charges).toBe(1);
   });
 
   it('runs a call without a key every time', async () => {

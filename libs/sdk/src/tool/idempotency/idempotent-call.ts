@@ -15,6 +15,12 @@ export interface IdempotentCallInput {
   ledger: () => Promise<IdempotencyLedger>;
 }
 
+/** What an idempotent call keeps for its replays: the answer finalize sent, and for a UI tool the data its UI rendered. */
+export interface IdempotentAnswer {
+  answer: { _meta?: Record<string, unknown> };
+  ui?: { data?: unknown };
+}
+
 /** Whether a returned value is an MCP result that reports a failure (`isError: true`): never stored. */
 export function isFailedResult(output: unknown): boolean {
   return typeof output === 'object' && output !== null && Reflect.get(output, 'isError') === true;
