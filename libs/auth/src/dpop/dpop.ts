@@ -127,7 +127,8 @@ export async function verifyDpopProof(check: DpopProofCheck): Promise<VerifiedDp
 
   const jkt = await jose.calculateJwkThumbprint(jwk, 'sha256');
   if (check.expectedJkt !== undefined && jkt !== check.expectedJkt) throw new DpopProofError('wrong_key');
-  if (check.claimOnce && !(await check.claimOnce(`dpop:${sha256Hex(`${jkt}\n${jti}`)}`, maxAge * 2 * 1000))) {
+  const claimTtlMs = (maxAge * 2 + 1) * 1000;
+  if (check.claimOnce && !(await check.claimOnce(`dpop:${sha256Hex(`${jkt}\n${jti}`)}`, claimTtlMs))) {
     throw new DpopProofError('replayed');
   }
   return { jkt, jti };
@@ -203,8 +204,7 @@ export class DpopKey {
  */
 export function dpopFetch(key: DpopKey, accessToken: string, baseFetch: typeof fetch = fetch): typeof fetch {
   let nonce: string | undefined;
-  const send = async (input: RequestInfo | URL, init: RequestInit | undefined) => {
-    const request = new Request(input, init);
+  const send = async (request: Request) => {
     const headers = new Headers(request.headers);
     headers.set('authorization', `DPoP ${accessToken}`);
     headers.set('dpop', await key.proof(request.method, request.url, { accessToken, nonce }));
@@ -213,10 +213,11 @@ export function dpopFetch(key: DpopKey, accessToken: string, baseFetch: typeof f
     return response;
   };
   return async (input, init) => {
-    const retryable = init?.body === undefined || typeof init.body === 'string';
-    const response = await send(input, init);
+    const request = new Request(input, init);
+    const replay = init?.body === undefined || typeof init.body === 'string' ? request.clone() : undefined;
+    const response = await send(request);
     const challenge = response.headers.get('www-authenticate') ?? '';
-    if (response.status !== 401 || !retryable || !challenge.includes('use_dpop_nonce')) return response;
-    return send(input, init);
+    if (response.status !== 401 || !replay || !challenge.includes('use_dpop_nonce')) return response;
+    return send(replay);
   };
 }

@@ -80,6 +80,22 @@ describe('verifyDpopProof', () => {
     expect(await refusal({ proof: once, claimOnce })).toBeUndefined();
     expect(await refusal({ proof: once, claimOnce })).toBe('replayed');
   });
+
+  it('holds the replay claim past the last second a proof is still accepted in', async () => {
+    const claimOnce = jest.fn(async (_key: string, _ttlMs: number) => true);
+
+    await verifyDpopProof({ proof: await proof(), method: 'POST', url: URL_, accessToken: 'tok', claimOnce });
+    await verifyDpopProof({
+      proof: await proof(),
+      method: 'POST',
+      url: URL_,
+      accessToken: 'tok',
+      claimOnce,
+      maxAgeSeconds: 60,
+    });
+
+    expect(claimOnce.mock.calls.map(([, ttlMs]) => ttlMs)).toEqual([601_000, 121_000]);
+  });
 });
 
 describe('DPoP helpers', () => {
@@ -128,5 +144,49 @@ describe('DPoP helpers', () => {
       { authorization: 'DPoP tok', nonce: undefined },
       { authorization: 'DPoP tok', nonce: 'n-1' },
     ]);
+  });
+
+  it('sends the body of a Request again when it retries with the nonce', async () => {
+    const key = await DpopKey.generate();
+    const bodies: string[] = [];
+    const server = jest.fn(async (request: Request) => {
+      bodies.push(await request.text());
+      if (bodies.length === 1) {
+        return new Response('{}', {
+          status: 401,
+          headers: { 'www-authenticate': 'DPoP error="use_dpop_nonce"', 'dpop-nonce': 'n-1' },
+        });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    const send = dpopFetch(key, 'tok', server as unknown as typeof fetch);
+
+    const response = await send(new Request(URL_, { method: 'POST', body: '{"id":1}' }));
+
+    expect(response.status).toBe(200);
+    expect(bodies).toEqual(['{"id":1}', '{"id":1}']);
+  });
+
+  it('does not retry a streamed body it cannot send twice', async () => {
+    const key = await DpopKey.generate();
+    const server = jest.fn(
+      async () =>
+        new Response('{}', {
+          status: 401,
+          headers: { 'www-authenticate': 'DPoP error="use_dpop_nonce"', 'dpop-nonce': 'n-1' },
+        }),
+    );
+    const send = dpopFetch(key, 'tok', server as unknown as typeof fetch);
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{}'));
+        controller.close();
+      },
+    });
+
+    const response = await send(URL_, { method: 'POST', body, duplex: 'half' } as RequestInit);
+
+    expect(response.status).toBe(401);
+    expect(server).toHaveBeenCalledTimes(1);
   });
 });
