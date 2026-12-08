@@ -29,7 +29,13 @@ import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/autho
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
-import { argumentsOf, settledParse, type SettledParse } from '../../builtin/authorities/authorities-input';
+import {
+  argumentsOf,
+  authorizedParseOf,
+  isStillAuthorized,
+  settledParse,
+  type AuthorizedParse,
+} from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   acquireConcurrencySlots,
@@ -355,7 +361,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   /** The output the UI renders, parsed once per call (see {@link uiOutput}). */
   private declaredUiOutput?: { value: unknown };
   /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the tool. */
-  private authorizedParse?: { input: unknown; parsed: SettledParse };
+  private authorizedParse?: AuthorizedParse;
   /** Whether `countCallOnce` counted this call. */
   private callCounted = false;
 
@@ -1071,7 +1077,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Rules on `input.*` decide on the arguments the tool receives: validateInput hands the tool this same parse, and
     // sent ones that do not parse fail it there
     const parsed = await settledParse(() => tool.parseInput(stateInput as never));
-    this.authorizedParse = { input: stateInput, parsed };
+    this.authorizedParse = authorizedParseOf(stateInput, parsed);
     await this.enforceAuthorities(tool, argumentsOf(stateInput, parsed));
     this.logger.verbose('checkEntryAuthorities:done');
   }
@@ -1117,8 +1123,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   /**
    * The arguments the tool runs with: the parse `checkEntryAuthorities` decided on, so a Standard Schema whose result
-   * can change between parses never hands the tool a value its rules did not see. Arguments a hook replaced since are
-   * parsed again, and `recheck` says to decide on them again.
+   * can change between parses never hands the tool a value its rules did not see. Arguments a hook changed since (the
+   * input replaced, its `arguments` assigned or edited in place) are parsed again, and `recheck` says to decide on them
+   * again.
    */
   private async parsedArgumentsFor(
     tool: CallToolEntry,
@@ -1126,7 +1133,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   ): Promise<{ parsed: unknown; recheck: boolean }> {
     const authorized = this.authorizedParse;
     this.authorizedParse = undefined;
-    if (authorized?.input !== input) return { parsed: await tool.parseInput(input), recheck: authorized !== undefined };
+    if (!isStillAuthorized(authorized, input)) {
+      return { parsed: await tool.parseInput(input), recheck: authorized !== undefined };
+    }
     if ('error' in authorized.parsed) throw authorized.parsed.error;
     return { parsed: authorized.parsed.value, recheck: false };
   }

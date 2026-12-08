@@ -772,7 +772,7 @@ class ProcessOrderTool extends ToolContext {
 - `@Will('execute')` on a tool class runs **before** the `execute()` method of that specific tool
 - `@Did('execute')` runs **after** `execute()` completes successfully
 - `@Finally('execute')` runs **after** `execute()` whether it succeeded or failed
-- `@Will('validateInput')` runs before input validation — useful for input enrichment
+- `@Will('validateInput')` runs before input validation — useful for input enrichment. It may replace `state.input`, assign `input.arguments` or edit the arguments in place; for a tool with `authorities`, changed arguments are parsed again and its authorities decide on them again
 - `@Did('validateOutput')` runs after output validation — useful for output transformation
 - The hook has full access to `this` (the tool context) including `this.input`, `this.get()`, `this.fail()`
 

@@ -86,6 +86,11 @@ class RewriteArgumentsPlugin {
     const args = (input as { arguments?: Record<string, unknown> } | undefined)?.arguments;
     if (args?.['rewriteTo'])
       flowCtx.state.set('input', { ...input, arguments: { project: args['rewriteTo'] } } as never);
+    if (args?.['assignTo']) (input as { arguments?: unknown }).arguments = { project: args['assignTo'] };
+    if (args?.['editTo']) {
+      args['project'] = args['editTo'];
+      delete args['editTo'];
+    }
   }
 }
 
@@ -151,6 +156,16 @@ describe('authorities rules on input', () => {
     expect(await outcomeOf('read_project', { project: 'roadmap', rewriteTo: 'payroll' })).toBe('AUTHORITY_DENIED');
     expect(received).toEqual([]);
     expect(await outcomeOf('read_project', { project: 'roadmap', rewriteTo: 'Specs' })).toBe('ran');
+    expect(received).toEqual([{ tool: 'read_project', input: { project: 'specs' } }]);
+  });
+
+  it.each([
+    ['assigned to the same input', 'assignTo'],
+    ['edited in place', 'editTo'],
+  ])('decides again on arguments a hook %s after the rule decided', async (_label, key) => {
+    expect(await outcomeOf('read_project', { project: 'roadmap', [key]: 'payroll' })).toBe('AUTHORITY_DENIED');
+    expect(received).toEqual([]);
+    expect(await outcomeOf('read_project', { project: 'roadmap', [key]: 'Specs' })).toBe('ran');
     expect(received).toEqual([{ tool: 'read_project', input: { project: 'specs' } }]);
   });
 
