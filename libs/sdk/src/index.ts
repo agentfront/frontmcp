@@ -485,6 +485,32 @@ export type {
 } from './event';
 export { EVENTS_EXTENSION_ID } from '@frontmcp/protocol';
 export type { EventDefinition, EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
+// The MCP files extension (experimental): file arguments, their checked bytes, downloads, and where bytes are kept
+export { fileInput } from './files/file-input';
+export { fileInputJsonSchema, type FileInputOptions } from './files/file-schema';
+export { MemoryFileStorage } from './subsystems';
+export type { MemoryFileStorageOptions } from './files/memory-file-storage';
+export type {
+  DownloadTargetRequest,
+  FileRouteRequest,
+  FileStorage,
+  FileTargetLocation,
+  IssuedDownloadTarget,
+  IssuedUploadTarget,
+  StagedUpload,
+  UploadTargetRequest,
+} from './files/file-storage.types';
+export type { FileHandle, FileOffer, OfferedFile, ToolFiles } from './files/tool-files.types';
+export { FILES_EXTENSION_ID } from '@frontmcp/protocol';
+export type {
+  DownloadTarget,
+  FileDigest,
+  FileInput,
+  FileInputDescriptor,
+  FilesExtensionSettings,
+  UploadRequiredResult,
+  UploadTarget,
+} from '@frontmcp/protocol';
 // The client side of the MCP Skills extension (SEP-2640): list, get and read skills, each file checked
 export { SkillsExtensionClient, SkillVerificationError, skillEntryProblems } from './subsystems';
 export type {

@@ -25,12 +25,17 @@
  * It is signed and bound to the caller and the originating request — see
  * {@link ./request-state}.
  */
-import type { InputRequests, InputResponses } from '@frontmcp/protocol';
+import { UPLOAD_REQUIRED_RESULT_TYPE, type InputRequests, type InputResponses } from '@frontmcp/protocol';
 
 import { getInputScope } from '../../context/input-scope';
 import { type ElicitStatus } from '../../elicitation';
-import { InputRequiredSignal, InvalidInputError, MissingClientCapabilityError } from '../../errors';
-import { encodeRequestState, type RequestStateBinding } from './request-state';
+import {
+  InputRequiredSignal,
+  InvalidInputError,
+  MissingClientCapabilityError,
+  type UploadRequiredSignal,
+} from '../../errors';
+import { encodeRequestState, type RequestStateBinding, type RequestStateDecodeFailure } from './request-state';
 
 /** Requests the client may be asked to fulfil, and the capability each needs. */
 const CAPABILITY_FOR_KIND = {
@@ -136,6 +141,15 @@ export class MrtrExchange {
    */
   readonly retried: boolean;
 
+  /** The `requestState` this request carried, as sent; undefined when it carried none. */
+  readonly receivedRequestState?: string;
+
+  /** Why the `requestState` this request carried failed verification; undefined when it verified or none came. */
+  readonly stateRejection?: Exclude<RequestStateDecodeFailure, 'absent'>;
+
+  /** When a `requestState` minted from now on expires (epoch ms); undefined for the default lifetime. */
+  private stateExpiresAt?: number;
+
   private readonly binding: RequestStateBinding;
 
   constructor(params: {
@@ -151,6 +165,8 @@ export class MrtrExchange {
     binding: RequestStateBinding;
     /** Whether the client declared this revision itself (default `true`). */
     clientDeclaredRevision?: boolean;
+    /** The `requestState` the request carried, and why it failed verification when it did. */
+    receivedRequestState?: { value: string; rejection?: Exclude<RequestStateDecodeFailure, 'absent'> };
   }) {
     // Fresh `inputResponses` win over carried ones for the same key: the client
     // is answering the question we just asked.
@@ -164,6 +180,18 @@ export class MrtrExchange {
     this.clientCapabilities = params.clientCapabilities;
     this.clientDeclaredRevision = params.clientDeclaredRevision ?? true;
     this.binding = params.binding;
+    this.receivedRequestState = params.receivedRequestState?.value;
+    this.stateRejection = params.receivedRequestState?.rejection;
+  }
+
+  /** The caller the `requestState` of this request is bound to. */
+  get principal(): string {
+    return this.binding.principal;
+  }
+
+  /** Every `requestState` minted from now on expires at `epochMs` (what it carries lives no longer). */
+  expireStateAt(epochMs: number): void {
+    this.stateExpiresAt = epochMs;
   }
 
   /** True when the client declared the capability a given request kind needs. */
@@ -240,7 +268,8 @@ export class MrtrExchange {
 
   /** A `requestState` for the client to echo: the answers so far and the carried values, as they are now. */
   requestState(): string {
-    return encodeRequestState(this.responses, this.binding, undefined, this.carriedOn);
+    const ttlMs = this.stateExpiresAt === undefined ? undefined : Math.max(0, this.stateExpiresAt - Date.now());
+    return encodeRequestState(this.responses, this.binding, ttlMs, this.carriedOn);
   }
 
   /**
@@ -317,6 +346,21 @@ export function buildInputRequiredResult(
   return {
     resultType: 'input_required',
     inputRequests: signal.inputRequests,
+    requestState: signal.requestState,
+  };
+}
+
+/**
+ * Build the `upload_required` result of the files extension. `content: []` keeps clients that parse every
+ * `tools/call` result as a `CallToolResult` from refusing it.
+ */
+export function buildUploadRequiredResult(
+  signal: Pick<UploadRequiredSignal, 'uploads' | 'requestState'>,
+): Record<string, unknown> {
+  return {
+    resultType: UPLOAD_REQUIRED_RESULT_TYPE,
+    content: [],
+    uploads: signal.uploads,
     requestState: signal.requestState,
   };
 }

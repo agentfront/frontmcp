@@ -8,11 +8,21 @@
  * Clients MAY skip it entirely and negotiate inline via per-request `_meta`,
  * which is why it must be cheap and side-effect free.
  */
-import { type DiscoverResult, type EventsExtensionSettings, type ServerCapabilities20260728 } from '@frontmcp/protocol';
+import {
+  FILES_EXTENSION_ID,
+  type DiscoverResult,
+  type EventsExtensionSettings,
+  type ServerCapabilities20260728,
+} from '@frontmcp/protocol';
 
 import { type Scope } from '../../scope';
 import { buildScopedServerOptions } from '../build-scoped-server-options';
 import { ADVERTISED_EXTENSIONS, FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS } from './protocol-20260728.constants';
+
+/** Who asks: a caller over stdio, which has no MCP address, is offered only what works there. */
+export interface DiscoverCaller {
+  viaStdio?: boolean;
+}
 
 /**
  * Project the scope's capability set into the 2026-07-28 shape.
@@ -21,13 +31,15 @@ import { ADVERTISED_EXTENSIONS, FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS } from './p
  * MCP extensions out of `experimental` into a first-class field, so anything
  * the scope already advertises is merged with the server-level extension list.
  */
-export function buildDiscoverCapabilities(scope: Scope): ServerCapabilities20260728 {
+export function buildDiscoverCapabilities(scope: Scope, caller: DiscoverCaller = {}): ServerCapabilities20260728 {
   const { capabilities } = buildScopedServerOptions(scope);
   const source = capabilities as Record<string, unknown>;
 
+  const files = scope.files?.extensionSettings({ stdio: caller.viaStdio === true });
   const extensions: Record<string, Record<string, unknown>> = {
     ...ADVERTISED_EXTENSIONS,
     ...((source['extensions'] as Record<string, Record<string, unknown>> | undefined) ?? {}),
+    ...(files && { [FILES_EXTENSION_ID]: files as Record<string, unknown> }),
   };
 
   const result: ServerCapabilities20260728 = { extensions };
@@ -49,8 +61,12 @@ export function buildDiscoverCapabilities(scope: Scope): ServerCapabilities20260
  * `resultType`, `_meta.serverInfo`, `ttlMs` and `cacheScope` are added by the
  * shared result decorator, so this returns only the method-specific fields.
  */
-export function buildDiscoverResult(scope: Scope, instructions?: string): Omit<DiscoverResult, keyof object> {
-  const capabilities = buildDiscoverCapabilities(scope);
+export function buildDiscoverResult(
+  scope: Scope,
+  instructions?: string,
+  caller: DiscoverCaller = {},
+): Omit<DiscoverResult, keyof object> {
+  const capabilities = buildDiscoverCapabilities(scope, caller);
 
   return {
     supportedVersions: [...FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS],

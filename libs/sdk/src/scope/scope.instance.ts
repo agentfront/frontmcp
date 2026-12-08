@@ -64,6 +64,7 @@ import FlowRegistry from '../flows/flow.registry';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
 import { isDirectOnly } from '../front-mcp/direct-only.flag';
+import type { FileTransfers } from '../files/file-transfers';
 import type { HaManager } from '../ha';
 import type { HealthService } from '../health';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
@@ -240,6 +241,8 @@ export class Scope extends ScopeEntry {
   private elicitationBackendType?: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
   private _persistentQuestions?: PersistentQuestions;
 
+  /** The MCP files extension, when `files` is set. */
+  private _files?: FileTransfers;
   /** Task store for MCP 2025-11-25 background tasks (optional). */
   private _taskStore?: TaskStore;
   /** Backend type for the task store (used by the orphan-sqlite WARN guard). */
@@ -1160,6 +1163,8 @@ export class Scope extends ScopeEntry {
       });
     }
 
+    await this.setUpFiles(httpServing);
+
     // Initialize channels if enabled (after notification service and all registries are ready)
     const channelsConfig = this.metadata.channels as ChannelsConfigOptions | undefined;
     if (channelsConfig?.enabled) {
@@ -1975,6 +1980,47 @@ export class Scope extends ScopeEntry {
 
   get persistentQuestions(): PersistentQuestions | undefined {
     return this._persistentQuestions;
+  }
+
+  /** The MCP files extension (`@FrontMcp({ files })`); undefined when it is off. */
+  get files(): FileTransfers | undefined {
+    return this._files;
+  }
+
+  /** Turns on the files extension when `files` is set, after checking the input schemas of the tools that take files. */
+  private async setUpFiles(httpServing: Pick<typeof import('./http-scope.helper'), 'registerCustomHttpRoutes'> | undefined) {
+    const options = this.metadata.files;
+    if (!options) return;
+    const { checkFileArguments, setUpFileTransfers } = await import('../files/files-scope.helper.js');
+    checkFileArguments(this.scopeTools.getTools(true), this.logger);
+    this._files = await setUpFileTransfers({
+      options,
+      runtime: getRuntimeContext().runtime === 'browser' ? 'browser' : 'server',
+      redis: this.metadata.redis,
+      sqlite: this.topLevelSqlite,
+      logger: this.logger,
+      entryPath: this.entryPath,
+      routeBase: this.routeBase,
+      registerRoutes:
+        httpServing &&
+        ((routes, bodyLimit) =>
+          httpServing.registerCustomHttpRoutes({
+            routes,
+            server: this.httpRouteRegistrar,
+            verifySession: async () => undefined,
+            checkClientIp: (request, response) =>
+              this.runFlow('http:ip-filter', {
+                request: request as unknown as Record<string, unknown>,
+                response: response as unknown as Record<string, unknown>,
+              }),
+            entryPath: this.entryPath,
+            routeBase: this.routeBase,
+            bodyLimit,
+            logger: this.logger,
+          })),
+    });
+    const files = this._files;
+    this.onDispose(() => files.dispose());
   }
 
   /**

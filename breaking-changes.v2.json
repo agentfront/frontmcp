@@ -785,5 +785,16 @@
     "old": "// 1.x: a nested object field was sent to the client as it was\nconst answer = await this.elicit('Where to?', z.object({ address: z.object({ city: z.string() }) }));",
     "new": "// 2.0: the same form fails with ENTRY_SCHEMA_INVALID: a form is flat\nconst answer = await this.elicit('Where to?', z.object({ city: z.string(), street: z.string() }));\n// 2.0: any schema library\nconst approval = await this.elicit('Approve?', type({ approved: 'boolean' })); // content: { approved: boolean }",
     "migration": "In 1.x `this.elicit(message, requestedSchema)` takes a Zod schema: a session client is sent `toJSONSchema()` of it, whatever its shape, so a form whose root is not an object, or that nests an object field, reached clients that can't show it, and a raw shape worked only on 2026-07-28 and in the fallback (#1841). In 2.0 it takes a Zod schema or raw shape, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object on every path (session, 2026-07-28, fallback and persistent questions): the client is sent the library's JSON Schema as `requestedSchema`, the answer is checked with the library's own validator (a mismatch is `INVALID_INPUT` with each issue's `path`, as before), and `result.content` is typed from the schema (`ElicitFormSchema`, `ElicitContentOf`). A form is a flat object, as MCP asks: a schema whose JSON Schema is not an object, has a field that is an object, or gives no JSON Schema (Valibot without `toStandardJsonSchema()`) fails the call with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`) before anything is sent. What stays the same: a Zod object of primitive, enum and array fields is sent and checked as in 1.x. To change: flatten a form with a nested object into fields of its own, or ask twice."
+  },
+  {
+    "id": "BC2-150",
+    "title": "ToolContext has a files member",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x\n@Tool({ name: 'archive', inputSchema: { folder: z.string() } })\nclass ArchiveTool extends ToolContext {\n  private files = this.get(FileStore);\n  async execute(input: { folder: string }) {\n    return this.files.list(input.folder);\n  }\n}",
+    "new": "// 2.0\n@Tool({ name: 'archive', inputSchema: { folder: z.string() } })\nclass ArchiveTool extends ToolContext {\n  private fileStore = this.get(FileStore);\n  async execute(input: { folder: string }) {\n    return this.fileStore.list(input.folder);\n  }\n}",
+    "migration": "In 1.x `ToolContext` had no `files` member, so a tool class could declare its own `files` field, getter or method. In 2.0 `ToolContext` has a `files` getter, the MCP files extension's view of the call: `this.files.get(input.file)` returns the checked bytes of a `fileInput()` argument, and `this.files.offer(...)` lists a file for download in the result. A tool class that declares a `files` field no longer compiles (`'files' is defined as an accessor in class 'ToolContext', but is overridden here in 'MyTool' as an instance property`), and one that declares a `files` getter or method hides the new one. Tools without a `files` member, and input properties named `files` (`input.files`), are unchanged. To prepare: rename the member (`attachments`, `fileStore`), or move the value to a provider and read it with `this.get()`."
   }
 ]

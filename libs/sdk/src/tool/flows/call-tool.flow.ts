@@ -73,6 +73,7 @@ import {
   AuthorizationRequiredError,
   ElicitationFallbackRequired,
   ElicitationNotSupportedError,
+  FileRefusedError,
   InputRequiredSignal,
   InternalMcpError,
   InvalidInputError,
@@ -91,11 +92,12 @@ import {
   ToolNotConsentedError,
   ToolNotFoundError,
 } from '../../errors';
-import { answeringErrorOf, entryFailure, failureOf } from '../../errors/mcp-answer';
+import { answeringErrorOf, entryFailure, failureOf, isInterimSignal } from '../../errors/mcp-answer';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
+import type { CallFiles, FilesExchange } from '../../files/file-transfers';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { declaredShapeOf, isZodRawShape, isZodSchema } from '../../schema/entry-schema';
 import { type Scope } from '../../scope';
@@ -226,6 +228,8 @@ const stateSchema = z.object({
   jsonRpcRequestId: z.union([z.string(), z.number()]).optional(),
   // The call's idempotency key: a dispatcher's, the client's `_meta['frontmcp/idempotency-key']`, or its task's
   idempotencyKey: z.string().optional(),
+  // The call's files (the files extension), as `resolveFiles` checked them; the tool reads them as `this.files`
+  toolFiles: z.custom<CallFiles>().optional(),
   // Semaphore ticket for concurrency control (set by acquireSemaphore, used by releaseSemaphore)
   semaphoreTicket: z.any().optional(),
   // Aborts the tool's this.signal: linked to the request's signal, and fired on an execution timeout
@@ -268,6 +272,9 @@ const plan = {
     // re-dispatch pays that cost once, not twice.
     'checkToolAuthorization',
     'checkEntryAuthorities',
+    // The files extension: checks the call's files, answers `upload_required` before any task is created, and
+    // confirms uploaded bytes on the retry; a Will hook here can refuse a file before targets are issued
+    'resolveFiles',
     'createTaskIfRequested',
     'createToolCallContext',
     // Credential gate runs AFTER the tool context is built (so the
@@ -665,6 +672,36 @@ export default class CallToolFlow extends FlowBase<typeof name> {
    *  - otherwise pass through: task path creates a record and responds with
    *    `CreateTaskResult`, non-task path continues the existing flow.
    */
+  @Stage('resolveFiles')
+  async resolveFiles() {
+    const transfers = this.scope.files;
+    if (!transfers) return;
+    const { tool, input } = this.state.required;
+    const ctx = this.input.ctx as { mrtrExchange?: FilesExchange; viaStdio?: boolean } | undefined;
+    const schema = tool.getInputJsonSchema();
+    const [{ passesOutOfBandFiles }, { declaredFilesOf }] = await Promise.all([
+      import('../../files/file-arguments.js'),
+      import('../../files/files-declaration.js'),
+    ]);
+    if (this.state.taskRequest && passesOutOfBandFiles(schema, input.arguments)) {
+      // A task's run re-dispatches the call without this request's exchange, so uploaded files stay with this request
+      if (tool.metadata.execution?.taskSupport === 'required') {
+        throw new FileRefusedError(`Tool "${tool.metadata.name}" runs as a task and can't take uploaded files yet`);
+      }
+      this.state.set('taskRequest', undefined);
+    }
+    const annotations = tool.metadata.annotations;
+    const toolFiles = await transfers.resolve({
+      schema,
+      args: input.arguments,
+      declared: declaredFilesOf(ctx),
+      exchange: ctx?.mrtrExchange,
+      stdio: ctx?.viaStdio === true,
+      unsafeToRepeat: annotations?.idempotentHint !== true && annotations?.readOnlyHint !== true,
+    });
+    this.state.set('toolFiles', toolFiles);
+  }
+
   @Stage('createTaskIfRequested')
   async createTaskIfRequested() {
     this.logger.verbose('createTaskIfRequested:start');
@@ -1194,6 +1231,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       context._toolNameInternal = tool.metadata.id ?? tool.metadata.name;
       context._toolInputInternal = input.arguments;
       context.idempotencyKey = this.state.idempotencyKey;
+      if (this.state.toolFiles) context._filesInternal = this.state.toolFiles;
       context._jsonRpcRequestIdInternal = this.state.jsonRpcRequestId;
       // A hook that answers with `respond(value)` ends the call before validateOutput records the output
       context._onRespondInternal = (value) => this.state.set('rawOutput', value);
@@ -1980,7 +2018,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   private async finalizeAnswer() {
     this.logger.verbose('finalize:start');
-    const { tool, rawOutput, resultMeta } = this.state;
+    const { tool, rawOutput } = this.state;
+    const filesMeta = this.state.toolFiles?.resultMeta();
+    const resultMeta = filesMeta ? { ...this.state.resultMeta, ...filesMeta } : this.state.resultMeta;
 
     if (!tool) {
       // No tool found - this is an early failure, just skip finalization
@@ -2198,7 +2238,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
    */
   private countCallOnce(failure: Error | undefined): void {
     const { tool, output } = this.state;
-    if (this.callCounted || !tool || !this.isClientCall() || failure instanceof InputRequiredSignal) return;
+    if (this.callCounted || !tool || !this.isClientCall() || isInterimSignal(failure)) return;
     this.callCounted = true;
     const metrics = this.scope.metadata.metrics;
     const failed = failure !== undefined || output?.isError === true;

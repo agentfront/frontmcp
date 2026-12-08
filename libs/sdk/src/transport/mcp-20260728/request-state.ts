@@ -20,6 +20,7 @@ import { type InputResponses } from '@frontmcp/protocol';
 import {
   base64urlDecode,
   base64urlEncode,
+  canonicalJson,
   getEnv,
   getRuntimeContext,
   hmacSha256,
@@ -63,12 +64,18 @@ export interface RequestStateBinding {
   binding: string;
 }
 
+/** Why a `requestState` failed verification. */
+export type RequestStateDecodeFailure =
+  | 'absent'
+  | 'malformed'
+  | 'bad-signature'
+  | 'expired'
+  | 'principal-mismatch'
+  | 'request-mismatch';
+
 export type RequestStateDecodeResult =
   | { ok: true; responses: InputResponses; carried?: Record<string, string> }
-  | {
-      ok: false;
-      reason: 'absent' | 'malformed' | 'bad-signature' | 'expired' | 'principal-mismatch' | 'request-mismatch';
-    };
+  | { ok: false; reason: RequestStateDecodeFailure };
 
 /** Where the `requestState` HMAC key comes from. */
 export type RequestStateKeySource = 'VAULT_SECRET' | 'JWT_SECRET' | 'per-process';
@@ -155,14 +162,24 @@ export function resetRequestStateKey(): void {
  * Uses the method plus the identity-bearing params (tool/prompt name, resource
  * URI, arguments) — deliberately excluding `_meta`, `inputResponses` and
  * `requestState` itself, all of which legitimately differ between the initial
- * request and the retry.
+ * request and the retry. Arguments are compared as JSON values, so a retry that
+ * orders their members differently is the same request.
  */
 export function computeRequestBinding(method: string, params: Record<string, unknown> | undefined): string {
   const salient: Record<string, unknown> = {};
   for (const key of ['name', 'uri', 'arguments']) {
     if (params?.[key] !== undefined) salient[key] = params[key];
   }
-  return sha256Hex(`${method}\x00${JSON.stringify(salient)}`);
+  return sha256Hex(`${method}\x00${bindingTextOf(salient)}`);
+}
+
+/** Arguments as JSON Schema instance equality sees them: member order does not matter. */
+function bindingTextOf(salient: Record<string, unknown>): string {
+  try {
+    return canonicalJson(salient);
+  } catch {
+    return JSON.stringify(salient);
+  }
 }
 
 const encoder = new TextEncoder();

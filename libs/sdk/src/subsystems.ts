@@ -64,3 +64,4 @@ export {
   DuplicateEventSubscriptionError,
   NoCompatibleDeliveryModeError,
 } from './event-client';
+export { MemoryFileStorage } from './files/memory-file-storage';

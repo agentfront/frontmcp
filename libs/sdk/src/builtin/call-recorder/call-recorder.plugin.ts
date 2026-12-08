@@ -12,6 +12,7 @@ import {
   type ProviderType,
 } from '../../common';
 import { toMcpAnswer } from '../../errors';
+import { withFileTransfersRedacted } from '../../files/file-arguments';
 import { headerValueForLog, isCredentialName, isSessionIdName } from '../../scope/flows/request-log.redaction';
 import { CALL_RECORD_VERSION, type CallRecord, type CallRecordError, type RecordedMethod } from './call-record';
 import { CallRecordWriter } from './call-record.writer';
@@ -72,7 +73,7 @@ function textOf(answer: CallToolResult): string {
  */
 function recordedErrorOf(method: RecordedMethod, error: Error): CallRecordError {
   const answer = toMcpAnswer(error, { method, isDevelopment: false });
-  if (answer.outcome === 'signal') return { code: 'INPUT_REQUIRED' };
+  if (answer.outcome === 'signal') return { code: answer.signal.code };
   const isPublic = !('isPublic' in answer.error) || answer.error.isPublic !== false;
   if (answer.outcome === 'result') {
     return { code: answer.result._meta.code, ...(isPublic && { message: textOf(answer.result) }) };
@@ -198,10 +199,10 @@ export default class CallRecorderPlugin extends DynamicPlugin<
       at: new Date(startedAt).toISOString(),
       method,
       name: String(method === 'resources/read' ? this.redact(String(params['uri'])) : params['name']),
-      ...(isRecord(input) && { input: this.redact(input) as Record<string, unknown> }),
+      ...(isRecord(input) && { input: this.redact(withFileTransfersRedacted(input)) as Record<string, unknown> }),
       ...(run.error
         ? { error: this.redactError(recordedErrorOf(method, run.error)) }
-        : { answer: this.redact(run.state.output) }),
+        : { answer: this.redact(withFileTransfersRedacted(run.state.output)) }),
       durationMs: Date.now() - startedAt,
       ...(sessionId && { session: String(headerValueForLog('mcp-session-id', sessionId)) }),
       ...(clientInfo && { client: { name: clientInfo.name, version: clientInfo.version } }),

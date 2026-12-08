@@ -1221,5 +1221,15 @@
   "workerMetadataSchema": "object",
   "workflow": "function",
   "workflowTriggerOf": "function",
-  "z": "object"
+  "z": "object",
+  "FILES_DEFAULTS": "object",
+  "FILES_EXTENSION_ID": "string",
+  "FileRefusedError": "class",
+  "MemoryFileStorage": "class",
+  "UploadRequiredSignal": "class",
+  "fileInput": "function",
+  "fileInputJsonSchema": "function",
+  "filesOptionsSchema": "object",
+  "isInterimSignal": "function",
+  "isUploadRequired": "function"
 }

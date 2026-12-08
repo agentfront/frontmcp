@@ -11,6 +11,7 @@ import {
 } from '@frontmcp/protocol';
 import { isDebug, isDevelopment } from '@frontmcp/utils';
 
+import { withCanonicalFileSchemas } from '../../files/file-schema';
 import type ProviderRegistry from '../../provider/provider.registry';
 import {
   asObjectOutputSchema,
@@ -187,7 +188,7 @@ export abstract class ToolEntry<
   getInputJsonSchema(): Record<string, unknown> | null {
     if (this._cachedInputJsonSchema !== undefined) return this._cachedInputJsonSchema;
 
-    const result = this.computeInputJsonSchema();
+    const result = withCanonicalFileSchemas(this.computeInputJsonSchema());
     this._cachedInputJsonSchema = result;
     return result;
   }

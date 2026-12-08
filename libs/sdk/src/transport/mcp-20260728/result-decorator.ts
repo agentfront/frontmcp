@@ -160,6 +160,8 @@ export function isShapedPerCaller(
   method: string,
 ): boolean {
   if (scope.authoritiesEngine) return true;
+  // `files.toolsList: 'hide'` lists tools by what each request declares
+  if (method === 'tools/list' && filesHideTools(scope.metadata)) return true;
   if (Object.keys(scope.metadata.clients ?? {}).length > 0) return true;
   const flows = RESULT_SHAPING_FLOWS[method];
   if (!flows) return true;
@@ -180,4 +182,9 @@ export function isShapedPerCaller(
  */
 export function resolveCacheScope(isAnonymous: boolean, shapedPerCaller = true): 'public' | 'private' {
   return isAnonymous && !shapedPerCaller ? 'public' : 'private';
+}
+
+function filesHideTools(metadata: { files?: unknown }): boolean {
+  const files = metadata.files;
+  return typeof files === 'object' && files !== null && (files as { toolsList?: unknown }).toolsList === 'hide';
 }

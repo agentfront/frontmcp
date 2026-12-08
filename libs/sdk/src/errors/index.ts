@@ -81,9 +81,9 @@ export {
   type AnswerClient,
   type UrlInputExchange,
 } from './mcp-answer';
-export type { InputRequiredLike } from './mcp-answer';
+export type { InputRequiredLike, InterimSignal, UploadRequiredLike } from './mcp-answer';
 // Whether an error is a request for client input (protocol 2026-07-28), from this copy of the SDK or another
-export { isInputRequired } from './mcp-answer';
+export { isInputRequired, isInterimSignal, isUploadRequired } from './mcp-answer';
 // The _meta of an isError result, for a tool that answers an error with a result it builds itself
 export { answerDataOf } from './mcp.error';
 
@@ -167,6 +167,9 @@ export {
   MissingClientCapabilityError,
   SamplingNotAvailableError,
 } from './mrtr.error';
+
+// Export the MCP files extension's errors
+export { FileRefusedError, UploadRequiredSignal, type FileRefusalCode } from './files.errors';
 
 // Export remote MCP errors
 export {

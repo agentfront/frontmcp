@@ -2040,3 +2040,37 @@ const approval = await this.elicit('Approve?', type({ approved: 'boolean' })); /
 ```
 
 **Automatic fix:** no
+
+## BC2-150: ToolContext has a files member
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `ToolContext` had no `files` member, so a tool class could declare its own `files` field, getter or method. In 2.0 `ToolContext` has a `files` getter, the MCP files extension's view of the call: `this.files.get(input.file)` returns the checked bytes of a `fileInput()` argument, and `this.files.offer(...)` lists a file for download in the result. A tool class that declares a `files` field no longer compiles (`'files' is defined as an accessor in class 'ToolContext', but is overridden here in 'MyTool' as an instance property`), and one that declares a `files` getter or method hides the new one. Tools without a `files` member, and input properties named `files` (`input.files`), are unchanged. To prepare: rename the member (`attachments`, `fileStore`), or move the value to a provider and read it with `this.get()`.
+
+**Before:**
+
+```typescript
+// 1.x
+@Tool({ name: 'archive', inputSchema: { folder: z.string() } })
+class ArchiveTool extends ToolContext {
+  private files = this.get(FileStore);
+  async execute(input: { folder: string }) {
+    return this.files.list(input.folder);
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0
+@Tool({ name: 'archive', inputSchema: { folder: z.string() } })
+class ArchiveTool extends ToolContext {
+  private fileStore = this.get(FileStore);
+  async execute(input: { folder: string }) {
+    return this.fileStore.list(input.folder);
+  }
+}
+```
+
+**Automatic fix:** no

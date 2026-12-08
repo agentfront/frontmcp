@@ -1,7 +1,7 @@
 import { McpError as ProtocolMcpError, type McpServer } from '@frontmcp/protocol';
 
 import { type AnswerLogger } from '../../errors';
-import { isInputRequired } from '../../errors/mcp-answer';
+import { isInterimSignal } from '../../errors/mcp-answer';
 import { servesSkillResources } from '../../skill/sep-2640/sep-2640.serving';
 import callToolRequestHandler from './call-tool-request.handler';
 import completeRequestHandler from './complete-request.handler';
@@ -189,7 +189,7 @@ function answeringErrors(handler: McpHandler, logger?: AnswerLogger, sessions?: 
       try {
         return await handler.handler(request, ctx);
       } catch (error) {
-        if (error instanceof ProtocolMcpError || isInputRequired(error)) throw error;
+        if (error instanceof ProtocolMcpError || isInterimSignal(error)) throw error;
         throw protocolErrorOf(error, answerContextOf(method, ctx, { ...(logger ? { logger } : {}), sessions }));
       }
     },

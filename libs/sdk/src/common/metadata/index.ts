@@ -15,6 +15,7 @@ export * from './auth-provider.metadata';
 export * from './adapter.metadata';
 export * from './plugin.metadata';
 export * from './tool.metadata';
+export * from './files.metadata';
 export * from './idempotency.metadata';
 export * from './discover.metadata';
 export * from './tool-ui.metadata';

@@ -165,4 +165,5 @@
       'NoCompatibleDeliveryModeError',
     ],
   );
+  defineLazyExports(() => require('./files/memory-file-storage'), ['MemoryFileStorage']);
 }

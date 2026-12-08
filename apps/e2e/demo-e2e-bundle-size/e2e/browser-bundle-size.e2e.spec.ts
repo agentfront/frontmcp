@@ -184,8 +184,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +828 and +828: a prompt's argsSchema, listed as its arguments and parsed asynchronously (#1841)
   // Then +935 and +935: a resource template's paramsSchema, checked against its variables and parsed per read (#1841)
   // Then +45 and +45: elicitation forms of any schema library, their checks loaded with the first question (#1841)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_442_575 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_449_786 },
+  // Then +4,913 and +4,905: the MCP files extension (#1833): the files option, the resolveFiles stage, upload_required answers
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_447_488 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_454_691 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -283,7 +284,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +72: a prompt's argsSchema (#1841)
 // Then +36: a resource template's paramsSchema (#1841)
 // Then +83: elicitation forms of any schema library (#1841)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 833_380;
+// Then +1,098: the MCP files extension (#1833): the files option, the resolveFiles stage, upload_required answers
+const VITE_INITIAL_CHUNK_MAX_BYTES = 834_478;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

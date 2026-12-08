@@ -13,6 +13,8 @@ import {
   type SampleOptions,
   type SampleResult,
 } from '../../elicitation/helpers';
+import { NO_FILES } from '../../files/no-files';
+import type { ToolFiles } from '../../files/tool-files.types';
 import type { AIPlatformType, ClientInfo, McpLoggingLevel } from '../../notification';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type ToolInputType, type ToolMetadata, type ToolOutputType } from '../metadata';
@@ -62,6 +64,8 @@ export abstract class ToolContext<
   _onRespondInternal?: (value: Out) => void;
   /** @internal Set by CallToolFlow: the dispatcher's `onRecordsChanged`, which validates and counts each report */
   declare _onRecordsChangedInternal?: (count: number) => void;
+  /** @internal Set by CallToolFlow: the call's files, when the server has the files extension on */
+  declare _filesInternal?: ToolFiles;
 
   // ---- INPUT storages (backing fields)
   private _rawInput?: Partial<In> | any;
@@ -133,6 +137,23 @@ export abstract class ToolContext<
     const context = this.fetchContext(init);
     if (context && this.signal) return context.fetch(input, init, this.signal);
     return super.fetch(input, init);
+  }
+
+  /**
+   * The files of the MCP files extension (`@FrontMcp({ files })`): the checked bytes of the call's `fileInput()`
+   * arguments, and the files the result offers for download.
+   *
+   * @example
+   * ```typescript
+   * async execute({ file }: Input) {
+   *   const pdf = await this.files.get(file).bytes();
+   *   await this.files.offer({ name: 'summary.txt', mimeType: 'text/plain', data: summarize(pdf) });
+   *   return 'Summarized the PDF; the summary is attached.';
+   * }
+   * ```
+   */
+  get files(): ToolFiles {
+    return this._filesInternal ?? NO_FILES;
   }
 
   public get input(): In {

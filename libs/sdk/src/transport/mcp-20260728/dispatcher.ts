@@ -22,7 +22,7 @@ import { issuerSubjectKey, resolveIssuer } from '../../common/utils/issuer-subje
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../../context';
 import { InvalidRequestParamsError, toMcpAnswer, type AnswerLogger } from '../../errors';
-import { isInputRequired, MRTR_CAPABLE_METHODS, resultTextOf } from '../../errors/mcp-answer';
+import { isInputRequired, isUploadRequired, MRTR_CAPABLE_METHODS, resultTextOf } from '../../errors/mcp-answer';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 import { isToolHiddenFrom } from '../../tool/tool-call-gate';
@@ -31,7 +31,7 @@ import { createMcpHandlers, methodOfSchema } from '../mcp-handlers';
 import { type McpHandler, type McpHandlerOptions } from '../mcp-handlers/mcp-handlers.types';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { buildDiscoverResult } from './discover';
-import { buildInputRequiredResult, MrtrExchange } from './mrtr';
+import { buildInputRequiredResult, buildUploadRequiredResult, MrtrExchange } from './mrtr';
 import { type RequestNotificationSink } from './request-notifications';
 import {
   computeRequestBinding,
@@ -69,6 +69,8 @@ export interface DispatchOptions {
   isAnonymous: boolean;
   /** The caller's principal when the transport identifies it (stdio: the connection); it owns the caller's tasks. */
   transportPrincipal?: string;
+  /** The request came over stdio, which has no MCP address: file targets must be absolute URLs. */
+  viaStdio?: boolean;
   signal?: AbortSignal;
   /** Lazily composed instructions for `server/discover`, for the calling context. */
   composeInstructions?: McpHandlerOptions['composeInstructions'];
@@ -285,6 +287,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     authInfo,
     isAnonymous,
     transportPrincipal,
+    viaStdio,
     signal,
     composeInstructions,
     notificationSink,
@@ -351,7 +354,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     const instructions = await composeInstructions?.({ authInfo });
     return {
       kind: 'result',
-      result: decorate(buildDiscoverResult(scope, instructions) as Record<string, unknown>),
+      result: decorate(buildDiscoverResult(scope, instructions, { viaStdio }) as Record<string, unknown>),
     };
   }
 
@@ -400,6 +403,12 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     clientCapabilities,
     binding,
     clientDeclaredRevision,
+    ...(typeof params['requestState'] === 'string' && {
+      receivedRequestState: {
+        value: params['requestState'],
+        ...(!carried.ok && carried.reason !== 'absent' && { rejection: carried.reason }),
+      },
+    }),
   });
   frontmcpContext?.setMrtrExchange(exchange);
   if (notificationSink) frontmcpContext?.setRequestNotificationSink(notificationSink);
@@ -443,6 +452,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     protocolVersion: PROTOCOL_2026_07_28,
     // What the client can take and how to ask it for input, for an error the user must act on (see answerClientOf)
     mrtrExchange: exchange,
+    viaStdio: viaStdio === true,
     requestId: body['id'] as string | number,
     // Tasks outlive the request, so they are stored under the caller's stable
     // principal rather than a per-request identifier that would never be found
@@ -468,6 +478,11 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
 
     return { kind: 'result', result: decorate(raw) };
   } catch (error) {
+    if (isUploadRequired(error)) {
+      return method === 'tools/call'
+        ? { kind: 'result', result: decorate(buildUploadRequiredResult(error)) }
+        : { kind: 'error', status: 200, error: { code: -32603, message: `Internal error: ${method} cannot ask for uploads` } };
+    }
     if (isInputRequired(error)) {
       // The spec restricts interim results to prompts/get, resources/read and
       // tools/call. Anywhere else an `input_required` result would be a protocol
