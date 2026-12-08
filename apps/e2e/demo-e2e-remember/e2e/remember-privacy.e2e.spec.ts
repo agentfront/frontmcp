@@ -1,6 +1,7 @@
 /**
  * E2E: Remember privacy (#1635). Per-owner quota, retention, forgetAll(), an operator's erasure through
- * RememberEraser, and recalled values marked untrusted with their provenance.
+ * RememberEraser, and recalled values marked untrusted with their provenance. The app's keyPrefix holds glob
+ * characters, which every listing matches literally.
  */
 import { expect, test } from '@frontmcp/testing';
 
