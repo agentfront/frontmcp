@@ -663,8 +663,8 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
   }
 
   /**
-   * The credential source as the vault asks it for a credential to revoke upstream, by the provider's own scope, and
-   * for the named connections it keeps (`listConnections()`).
+   * The credential source as the vault asks it for a credential to revoke upstream, expired or not, by the provider's
+   * own scope, and for the named connections it keeps (`listConnections()`).
    */
   private outsideVault(): CredentialOutsideVault | undefined {
     const source = this.source;
@@ -672,10 +672,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     return {
       get: async ({ provider, connection, scope }) => {
         if (this.registry.get(provider)?.scope !== scope) return null;
-        const credential = await this.askSource(this.sourceRequest({ provider, connection }, scope), (request) =>
-          source.get(request),
-        );
-        return isLive(credential) ? credential : null;
+        return this.askSource(this.sourceRequest({ provider, connection }, scope), (request) => source.get(request));
       },
       ...(source.listConnections && {
         connections: (provider: string, scope: CredentialScope) => this.connectionsInSource(provider, scope),

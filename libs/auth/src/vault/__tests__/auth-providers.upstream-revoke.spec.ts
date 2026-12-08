@@ -264,6 +264,29 @@ describe('onRevoke', () => {
     ]);
   });
 
+  it('runs on revoke() and revokeAll() with an expired credential the source keeps, which may still refresh', async () => {
+    const received: Credential[] = [];
+    const expired: Credential = {
+      type: 'oauth',
+      accessToken: CRM_TOKEN,
+      tokenType: 'Bearer',
+      scopes: [],
+      refreshToken: 'crm-placeholder-refresh-token',
+      expiresAt: Date.now() - 60_000,
+    };
+    const source: CredentialSource = {
+      get: async ({ provider: name }) => (name === 'crm' ? expired : null),
+      delete: async () => undefined,
+    };
+    const onRevoke = jest.fn(async (credential: Credential) => void received.push(credential));
+    const env = await setUp([provider('crm', { onRevoke })], source);
+
+    await env.accessor.revoke('crm');
+    await env.accessor.revokeAll();
+
+    expect(received).toEqual([expired, expired]);
+  });
+
   it.each([
     ['revoke()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revoke('crm')],
     ['revokeAll()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revokeAll()],
