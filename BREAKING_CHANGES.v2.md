@@ -352,7 +352,7 @@ In 1.x `availableWhen` values are not checked: a value FrontMCP never reports fo
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag. 2.0 no longer accepts `future.uniqueEntryNames`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
+In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15; a tool `Tool.esm()` or `Tool.remote()` loads counts like a local one. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag. 2.0 no longer accepts `future.uniqueEntryNames`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 

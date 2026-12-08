@@ -201,11 +201,15 @@ export default class ToolRegistry extends RegistryAbstract<
   async registerExternalTools(records: readonly ToolExternalRecord[]): Promise<void> {
     const scope = this.providers.getActiveScope();
     const loads = records.map((record) => loadExternalToolRecords(scope, record));
+    const instances: ToolInstance[] = [];
     for (const record of (await Promise.all(loads)).flat()) {
       const instance = new ToolInstance(record, this.providers, this.owner);
       await instance.ready;
-      this.registerToolInstance(instance);
+      instances.push(instance);
     }
+    // A loaded tool under the name of one already here, both available, fails startup as two local ones do (BC2-015)
+    reportDuplicateEntryNames('Tool', [...this.localRows.map((row) => row.instance), ...instances]);
+    for (const instance of instances) this.registerToolInstance(instance);
   }
 
   /* -------------------- Adoption: reference child instances (no cloning) -------------------- */
