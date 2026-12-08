@@ -46,12 +46,12 @@ import { ToolCredentialsRequiredError } from '../../errors';
 export interface MissingProvider {
   /** Provider id (the credential key / registered provider name), as `<provider>:<connection>` for a named connection. */
   name: string;
-  /** Best-effort connect/authorize URL to (re)authorize, if resolvable. */
+  /** Best-effort connect/authorize URL to (re)authorize, if resolvable; it asks for no confirmation code. */
   authUrl?: string;
   /** Set when the caller has to sign in to this server before it can connect the provider. */
   signInRequired?: true;
-  /** The code the connect page asks for, shown only with the page's URL elicitation (#1694). */
-  confirmationCode?: string;
+  /** The connect page that asks for a confirmation code, and the code: only the page's URL elicitation opens it (#1694). */
+  confirmation?: { url: string; code: string };
 }
 
 /** Result of evaluating the credential gate for a tool. */
@@ -195,8 +195,8 @@ async function missingProviderOf(
   // 3. The provider's connect page, for a caller connected by neither
   const connectPage = connectPages?.(provider.name, connection);
   if (connectPage && 'url' in connectPage) {
-    const { url, confirmationCode } = connectPage;
-    return { name, authUrl: url, ...(confirmationCode !== undefined && { confirmationCode }) };
+    const { url, confirmation } = connectPage;
+    return { name, authUrl: url, ...(confirmation !== undefined && { confirmation }) };
   }
   if (connectPage) return { name, signInRequired: true };
   if (viaCredentials) return viaCredentials;
@@ -213,16 +213,14 @@ export function credentialsRequiredErrorOf(toolId: string, missing: MissingProvi
   const authUrls = Object.fromEntries(
     missing.flatMap((provider) => (provider.authUrl ? [[provider.name, provider.authUrl] as const] : [])),
   );
-  const confirmationCodes = Object.fromEntries(
-    missing.flatMap((provider) =>
-      provider.confirmationCode ? [[provider.name, provider.confirmationCode] as const] : [],
-    ),
+  const confirmations = Object.fromEntries(
+    missing.flatMap((provider) => (provider.confirmation ? [[provider.name, provider.confirmation] as const] : [])),
   );
   return new ToolCredentialsRequiredError({
     toolId,
     providers: missing.map((provider) => provider.name),
     authUrls,
-    confirmationCodes,
+    confirmations,
     signInRequired: missing.some((provider) => provider.signInRequired),
   });
 }

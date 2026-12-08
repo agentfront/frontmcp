@@ -91,14 +91,15 @@ export class AuthProvidersConnect {
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
    * signed in. Undefined when the provider has no connect page, or a named `connection` and no `connections: true`.
-   * With `confirmationCode`, a link the client is asked to open by URL elicitation comes with its confirmation code,
-   * which only that elicitation shows.
+   * `url` asks for no confirmation code: it is the link an answer that asks the client nothing gives the model. With
+   * `confirmationCode`, for a client that is asked to open pages by URL elicitation, `confirmation` is a second link
+   * that asks for its code, which only that elicitation opens and shows.
    */
   linkFor(
     providerName: string,
     ctx: FrontMcpContext | undefined,
     connection?: string,
-  ): { url: string; confirmationCode?: string } | { signInRequired: true } | undefined {
+  ): { url: string; confirmation?: { url: string; code: string } } | { signInRequired: true } | undefined {
     const config = this.options.registry.get(providerName);
     if (!config?.connect || config.scope !== 'user') return undefined;
     const named = namedConnectionOf(connection);
@@ -106,7 +107,7 @@ export class AuthProvidersConnect {
     const user = ctx?.authInfo?.user;
     if (!ctx || !user || isAnonymousSubject(user.sub)) return { signInRequired: true };
 
-    const link: AuthProvidersConnectLink = {
+    const link = (confirm: boolean): AuthProvidersConnectLink => ({
       kind: LINK_KIND,
       provider: providerName,
       ...(named !== undefined && { connection: named }),
@@ -114,13 +115,20 @@ export class AuthProvidersConnect {
       account: connectAccountOf(user),
       jti: randomUUID(),
       exp: Date.now() + CONNECT_LINK_TTL_MS,
-      ...(this.options.confirmationCode && this.options.asksByUrlElicitation?.(ctx) && { confirm: true as const }),
-    };
-    const { signingSecret } = this.options;
-    const token = base64urlEncode(new TextEncoder().encode(signData(link, { secret: signingSecret })));
+      ...(confirm && { confirm: true as const }),
+    });
+    const url = this.urlOf(link(false), ctx);
+    if (!this.options.confirmationCode || !this.options.asksByUrlElicitation?.(ctx)) return { url };
+    const confirmed = link(true);
+    const code = connectConfirmationCode(this.options.signingSecret, confirmed.jti);
+    return { url, confirmation: { url: this.urlOf(confirmed, ctx), code } };
+  }
+
+  /** The URL of a signed connect link. */
+  private urlOf(link: AuthProvidersConnectLink, ctx: FrontMcpContext): string {
+    const token = base64urlEncode(new TextEncoder().encode(signData(link, { secret: this.options.signingSecret })));
     const origin = ctx.metadata.serverUrl ?? this.options.fallbackOrigin;
-    const url = buildCredentialResumeUrl(`${origin}${this.options.scopePath}`, token);
-    return link.confirm ? { url, confirmationCode: connectConfirmationCode(signingSecret, link.jti) } : { url };
+    return buildCredentialResumeUrl(`${origin}${this.options.scopePath}`, token);
   }
 
   /** The link a token carries, when this server signed it, it is a connect link, and it has not expired. */

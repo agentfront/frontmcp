@@ -557,6 +557,25 @@ describe('a confirmation code on the connect page (#1694)', () => {
     ]);
   });
 
+  it('gives a retry that carries the answer to the URL elicitation a link that asks for no code', async () => {
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'crm_contact', arguments: {}, inputResponses: { 'connect-crm': { action: 'accept', content: {} } } },
+      {
+        headers: { host: HOST, authorization: `Bearer ${await issuer.sign({ aud: RESOURCE }, 'sara')}` },
+        capabilities: URL_MODE,
+      },
+    );
+    const authUrl = String((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl);
+    const connectPath = authUrl.slice(RESOURCE.length);
+
+    expect(message.result?.['isError']).toBe(true);
+    expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
+    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).not.toContain('confirmationCode');
+    expect(await submit(server, connectPath, 'crm_sara_s4ra')).toContain('is now connected');
+  });
+
   it("isn't asked for by the link a client without URL-mode elicitation gives the model", async () => {
     const message = await callContact(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
     const connectPath = await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));

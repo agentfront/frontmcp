@@ -47,6 +47,42 @@ async function connectLinkFor(client: McpTestClient): Promise<string> {
   return authUrl;
 }
 
+/** One raw 2026-07-28 request (no session), signed in with a bearer token. */
+async function call20260728(
+  baseUrl: string,
+  token: string,
+  params: Record<string, unknown>,
+): Promise<{ result?: Record<string, unknown>; error?: { code: number } }> {
+  const response = await fetch(baseUrl, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      authorization: `Bearer ${token}`,
+      'mcp-protocol-version': '2026-07-28',
+      'mcp-method': 'tools/call',
+      'mcp-name': String(params['name']),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': URL_ELICITATION,
+          'io.modelcontextprotocol/clientInfo': { name: 'connect-binding-e2e', version: '1.0.0' },
+        },
+      },
+    }),
+  });
+  const text = (await response.text()).trim();
+  const frames = text.startsWith('event:') || text.startsWith('data:') ? text.split(/\r?\n/) : [];
+  const last = frames.filter((line) => line.startsWith('data:')).pop();
+  return JSON.parse(last ? last.slice('data:'.length) : text);
+}
+
 function submit(
   browser: BrowserFetch,
   baseUrl: string,
@@ -221,6 +257,30 @@ describe('a connect link with authProvidersVault.confirmationCode', () => {
     } finally {
       await bob.disconnect();
     }
+  });
+
+  it('gives a 2026-07-28 retry that carries the answer to its URL elicitation a link that asks for no code', async () => {
+    const browser = newBrowser();
+    const token = await signInWithApiKey(baseUrl, {
+      clientId: CLIENT_ID,
+      redirectUri: REDIRECT_URI,
+      apiKey: 'sk-test-bob',
+      browser,
+    });
+    const first = await call20260728(baseUrl, token, { name: 'ticketing-status', arguments: {} });
+
+    const retry = await call20260728(baseUrl, token, {
+      name: 'ticketing-status',
+      arguments: {},
+      inputResponses: { 'connect-ticketing': { action: 'accept', content: {} } },
+      requestState: first.result?.['requestState'],
+    });
+    const connectUrl = String((retry.result?.['_meta'] as ConnectAnswerData | undefined)?.authUrl);
+
+    expect(retry.result?.['isError']).toBe(true);
+    expect(JSON.stringify(retry.result)).not.toMatch(/confirmation code/i);
+    expect(await (await browser(connectUrl, { redirect: 'manual' })).text()).not.toContain('confirmationCode');
+    expect(await (await submit(browser, baseUrl, connectUrl, 'tk_bob_r3tr')).text()).toContain('is now connected');
   });
 });
 

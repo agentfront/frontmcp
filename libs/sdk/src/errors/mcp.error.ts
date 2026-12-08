@@ -256,6 +256,8 @@ export interface AnswerableError {
   toJsonRpcError?(): { code: number };
   /** The pages the user must open, for an error the user must act on (see `toMcpAnswer`). */
   urlElicitations?(): UrlElicitation[];
+  /** The error whose message and data a `-32042` answer carries next to the pages, when they differ from its own. */
+  urlElicitationError?(): AnswerableError;
 }
 
 /**

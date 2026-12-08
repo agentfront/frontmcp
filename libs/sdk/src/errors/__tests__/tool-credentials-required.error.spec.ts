@@ -140,31 +140,61 @@ describe('ToolCredentialsRequiredError', () => {
   });
 
   describe('with a confirmation code (#1694)', () => {
+    const CODED_URL = 'https://server/oauth/connect?token=asks-for-the-code';
     const error = () =>
       new ToolCredentialsRequiredError({
         toolId: 'deploy',
         providers: ['github', 'jira'],
         authUrls: { github: CONNECT_URL, jira: 'https://server/oauth/connect?token=j' },
-        confirmationCodes: { github: 'K7QM-2XRA' },
+        confirmations: { github: { url: CODED_URL, code: 'K7QM-2XRA' } },
       });
 
-    it('shows the code only in the message of the URL elicitation of its page', () => {
-      expect(
-        error()
-          .urlElicitations()
-          .map((page) => page.message),
-      ).toEqual([
-        'Connect github to continue: tool "deploy" needs it. The page asks for this confirmation code: K7QM-2XRA',
-        'Connect jira to continue: tool "deploy" needs it.',
+    it('opens the page that asks for the code, and shows the code, only in the URL elicitation of its page', () => {
+      expect(error().urlElicitations()).toEqual([
+        {
+          key: 'connect-github',
+          url: CODED_URL,
+          message:
+            'Connect github to continue: tool "deploy" needs it. The page asks for this confirmation code: K7QM-2XRA',
+        },
+        {
+          key: 'connect-jira',
+          url: 'https://server/oauth/connect?token=j',
+          message: 'Connect jira to continue: tool "deploy" needs it.',
+        },
       ]);
     });
 
-    it('never puts the code in what the model reads', () => {
+    it('gives the model the page that asks for no code, and never the code', () => {
       const answered = error();
 
-      expect(answered.getPublicMessage()).not.toContain('K7QM-2XRA');
-      expect(JSON.stringify(answered.publicData())).not.toContain('K7QM-2XRA');
-      expect(JSON.stringify(errorResultOf(answered, false))).not.toContain('K7QM-2XRA');
+      expect(answered.authUrl).toBe(CONNECT_URL);
+      expect(answered.getPublicMessage()).toBe(`Connect github and jira to use deploy: ${CONNECT_URL}`);
+      expect(JSON.stringify(answered.publicData())).not.toContain('asks-for-the-code');
+      expect(JSON.stringify(errorResultOf(answered, false))).not.toMatch(/K7QM-2XRA|asks-for-the-code/);
+      expect(JSON.stringify(answered)).not.toMatch(/K7QM-2XRA|asks-for-the-code/);
+    });
+
+    it('names the page that asks for the code next to the URL elicitations that show it, under the same error id', () => {
+      const answered = error();
+      const shown = answered.urlElicitationError();
+
+      expect(shown.getPublicMessage()).toBe(`Connect github and jira to use deploy: ${CODED_URL}`);
+      expect(shown.publicData()).toEqual(expect.objectContaining({ authUrl: CODED_URL }));
+      expect(shown.errorId).toBe(answered.errorId);
+      expect(JSON.stringify(shown.publicData())).not.toContain('K7QM-2XRA');
+    });
+
+    it('gives the page that asks for no code when another provider has no page, so no client is asked', () => {
+      const answered = new ToolCredentialsRequiredError({
+        toolId: 'deploy',
+        providers: ['github', 'vault'],
+        authUrls: { github: CONNECT_URL },
+        confirmations: { github: { url: CODED_URL, code: 'K7QM-2XRA' } },
+      });
+
+      expect(answered.urlElicitations()).toEqual([]);
+      expect(answered.getPublicMessage()).toBe(`Connect github and vault to use deploy: ${CONNECT_URL}`);
     });
   });
 });
