@@ -17,7 +17,7 @@ import {
 
 const plan = { execute: ['answer'] } as const satisfies FlowPlan<string>;
 const deskInput = z.object({ ticket: z.string() });
-const deskOutput = z.object({ ticket: z.string(), owner: z.string(), visit: z.number() });
+const deskOutput = z.object({ ticket: z.string(), owner: z.string(), visit: z.number(), directory: z.string() });
 const noState = z.object({});
 
 declare global {
@@ -52,6 +52,11 @@ export class DeskVisit {
   readonly number = ++visits;
 }
 
+/** The server provides it globally and the app per request: an app flow reads the server's. */
+export class DeskDirectory {
+  constructor(readonly source: string) {}
+}
+
 /** Registered by `@FrontMcp({ flows })` and mounted on the HTTP server. */
 @Flow({
   name: 'flows-config:status-page',
@@ -79,7 +84,12 @@ export class StatusPageFlow extends FlowBase<'flows-config:status-page'> {
 export class TicketOwnerFlow extends FlowBase<'flows-config:ticket-owner'> {
   @(FlowHooksOf('flows-config:ticket-owner').Stage('answer'))
   async answer() {
-    this.respond({ ticket: this.input.ticket, owner: this.get(DeskTeam).name, visit: this.get(DeskVisit).number });
+    this.respond({
+      ticket: this.input.ticket,
+      owner: this.get(DeskTeam).name,
+      visit: this.get(DeskVisit).number,
+      directory: this.get(DeskDirectory).source,
+    });
   }
 }
 
@@ -93,7 +103,16 @@ export class TicketOwnerTool extends ToolContext {
 @App({
   id: 'desk',
   name: 'desk',
-  providers: [DeskTeam, DeskVisit],
+  providers: [
+    DeskTeam,
+    DeskVisit,
+    {
+      name: 'AppDeskDirectory',
+      provide: DeskDirectory,
+      scope: ProviderScope.CONTEXT,
+      useFactory: () => new DeskDirectory('app'),
+    },
+  ],
   tools: [TicketOwnerTool],
   flows: [TicketOwnerFlow],
 })

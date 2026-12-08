@@ -63,6 +63,30 @@ class DeskApp {}
 @App({ id: 'other-desk', name: 'Other Desk', providers: [DeskOwner], flows: [DeskOwnerFlow] })
 class OtherDeskApp {}
 
+const clerkFlowName = 'e2e:desk-clerk' as const;
+
+class DeskClerk {
+  constructor(readonly who: string) {}
+}
+
+@Flow({ name: clerkFlowName, plan, inputSchema: z.object({}), access: 'public' } as never)
+class DeskClerkFlow extends FlowBase<never> {
+  @(FlowHooksOf(clerkFlowName as never).Stage('answer' as never))
+  async answer() {
+    this.respond({ clerk: this.get(DeskClerk).who } as never);
+  }
+}
+
+@App({
+  id: 'clerk-desk',
+  name: 'Clerk Desk',
+  providers: [
+    { name: 'AppDeskClerk', provide: DeskClerk, scope: ProviderScope.CONTEXT, useFactory: () => new DeskClerk('app') },
+  ],
+  flows: [DeskClerkFlow],
+})
+class ClerkDeskApp {}
+
 describe('flows in the server and app config', () => {
   let scope: Scope;
 
@@ -123,5 +147,36 @@ describe('flows in the server and app config', () => {
         logging: { level: LogLevel.Off },
       }),
     ).rejects.toThrow('flows items must be classes annotated with @Flow()');
+  });
+
+  it("resolves a token the server provides globally to the server's instance in an app's flow", async () => {
+    const instance = await FrontMcpInstance.createForGraph({
+      info: { name: 'flows-config-clerk', version: '1.0.0' },
+      apps: [ClerkDeskApp],
+      providers: [{ name: 'ServerDeskClerk', provide: DeskClerk, useValue: new DeskClerk('server') }],
+      logging: { level: LogLevel.Off },
+    } as never);
+    const clerkScope = instance.getScopes()[0] as Scope;
+    try {
+      await expect(clerkScope.runFlowForOutput(clerkFlowName as never, {} as never)).resolves.toEqual({
+        clerk: 'server',
+      });
+    } finally {
+      await clerkScope.dispose();
+    }
+  });
+
+  it("resolves a per-request token only the app provides to the app's instance in its flow", async () => {
+    const instance = await FrontMcpInstance.createForGraph({
+      info: { name: 'flows-config-clerk-app', version: '1.0.0' },
+      apps: [ClerkDeskApp],
+      logging: { level: LogLevel.Off },
+    } as never);
+    const clerkScope = instance.getScopes()[0] as Scope;
+    try {
+      await expect(clerkScope.runFlowForOutput(clerkFlowName as never, {} as never)).resolves.toEqual({ clerk: 'app' });
+    } finally {
+      await clerkScope.dispose();
+    }
   });
 });
