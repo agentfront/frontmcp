@@ -251,6 +251,8 @@ export interface AnswerableError {
   readonly outcome?: ErrorOutcome;
   readonly remedy?: ErrorRemedy;
   readonly developmentHint?: string;
+  /** Whether its stack stays in the server log in development too: its first line holds what no client may read. */
+  readonly logOnlyStack?: boolean;
   getPublicMessage(): string;
   publicData?(): Record<string, unknown>;
   toJsonRpcError?(): { code: number };
@@ -301,7 +303,7 @@ export function answerDataOf(error: AnswerableError, isDevelopment: boolean): Er
     errorId: error.errorId,
     timestamp: new Date().toISOString(),
     ...(error.isPublic && error.remedy ? { remedy: error.remedy } : {}),
-    ...(isDevelopment && error.stack ? { stack: error.stack } : {}),
+    ...(isDevelopment && error.stack && !error.logOnlyStack ? { stack: error.stack } : {}),
   };
 }
 
@@ -1200,6 +1202,8 @@ export function isPublicError(error: any): error is PublicMcpError {
  */
 export class AuthorityDeniedMcpError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
+  /** Its stack starts with the denial (the policy and the caller's values), which only the server log shows. */
+  readonly logOnlyStack = true;
   private readonly requiredScopes: string[] | undefined;
   private readonly entryMessage: string;
 

@@ -96,7 +96,19 @@ describe('Authorities refusals outside production E2E', () => {
 
       expect(result).toBeError('AUTHORITY_DENIED');
       expect(result.raw._meta).not.toHaveProperty('deniedBy');
+      expect(result.raw._meta).not.toHaveProperty('stack');
       expect(result.text()).toBe('Access denied to Tool "authorities.admin-only"');
+      expect(JSON.stringify(result.raw)).not.toMatch(POLICY_DETAILS);
+
+      const prompt = await client.raw.request({
+        jsonrpc: '2.0',
+        id: 'get-admin-briefing-dev',
+        method: 'prompts/get',
+        params: { name: 'admin-briefing', arguments: {} },
+      });
+      expect(prompt.error?.code).toBe(-32003);
+      expect(prompt.error?.data).not.toHaveProperty('stack');
+      expect(JSON.stringify(prompt)).not.toMatch(POLICY_DETAILS);
     } finally {
       await client.disconnect();
     }
