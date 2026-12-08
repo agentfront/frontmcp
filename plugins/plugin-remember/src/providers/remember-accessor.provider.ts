@@ -8,7 +8,7 @@ import {
   type FrontMcpLogger,
   type RunningTool,
 } from '@frontmcp/sdk';
-import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
+import { NAMESPACED_NAME_SEPARATOR, randomUUID } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
 import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
@@ -82,6 +82,23 @@ export function legacyToolNameOf(tool: RunningTool | undefined): string | undefi
  * The whole seconds left until `expiresAt`, as a storage TTL: rounded up, and at least 1, since
  * stores take a positive integer (and an entry `getEntry()` just read has not expired yet).
  */
+/** The indexed writes in progress on each store, by index key. */
+const indexedWrites = new WeakMap<object, Map<string, Promise<void>>>();
+
+/** Runs `write` once the earlier writes of `indexKey` to `store` on this instance settled. */
+async function oneWriteAtATime(store: object, indexKey: string, write: () => Promise<void>): Promise<void> {
+  const writes = indexedWrites.get(store) ?? new Map<string, Promise<void>>();
+  indexedWrites.set(store, writes);
+  const run = (writes.get(indexKey) ?? Promise.resolve()).then(write);
+  const settled = run.catch(() => undefined);
+  writes.set(indexKey, settled);
+  try {
+    await run;
+  } finally {
+    if (writes.get(indexKey) === settled) writes.delete(indexKey);
+  }
+}
+
 function remainingSeconds(expiresAt: number, now: number): number {
   return Math.max(1, Math.ceil((expiresAt - now) / 1000));
 }
@@ -469,7 +486,8 @@ export class RememberAccessor {
   /**
    * Writes a value after its index entry, so a failed write never leaves a value that quota, the retention sweep and
    * erasure cannot see, and checks the quota with that entry already in the index: writers racing for the last slot
-   * may all be refused, but never all pass. A refused or failed write puts the previous index entry back.
+   * may all be refused, but never all pass. A refused or failed write puts the previous index entry back, only while
+   * the index still holds its own entry; writes of one key on this instance run one at a time.
    */
   private async writeIndexedValue(
     key: string,
@@ -479,31 +497,41 @@ export class RememberAccessor {
   ): Promise<void> {
     const owner = this.indexOwnerFor(entry.scope);
     const indexKey = owner && ownerIndexKey(this.keyPrefix, owner, entry.key);
-    const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
-    const written = JSON.stringify(entry);
-    if (indexKey) await this.store.setValue(indexKey, written, ttlSeconds);
-    try {
-      await this.assertWithinQuota(entry);
-      await this.store.setValue(entry.key, serialized, ttlSeconds);
-    } catch (error) {
-      if (indexKey) await this.restoreIndexEntry(indexKey, written, previous);
-      throw error;
-    }
+    const write = async () => {
+      const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
+      const written = JSON.stringify({ ...entry, writeId: randomUUID() });
+      if (indexKey) await this.store.setValue(indexKey, written, ttlSeconds);
+      try {
+        await this.assertWithinQuota(entry);
+        await this.store.setValue(entry.key, serialized, ttlSeconds);
+      } catch (error) {
+        if (indexKey) await this.restoreIndexEntry(indexKey, written, previous);
+        throw error;
+      }
+    };
+    await (indexKey ? oneWriteAtATime(this.store, indexKey, write) : write());
     // The 1.x copy goes only once its replacement is written
     await this.forgetLegacyToolEntry(key, entry.scope);
   }
 
-  /** Puts `previous` back under `indexKey` (or deletes it), unless a concurrent write replaced the entry written. */
+  /**
+   * Puts `previous` back under `indexKey` (or deletes it) while it still holds `written`: a store that compares and
+   * deletes in one step does so, and the previous entry is then put back only where no other write set one meanwhile.
+   */
   private async restoreIndexEntry(indexKey: string, written: string, previous: RememberIndexEntry | undefined) {
-    const current = await readIndexEntry(this.store, indexKey);
-    if (current && JSON.stringify(current) !== written) return;
     const now = Date.now();
-    if (!previous || isExpiredIndexEntry(previous, now)) {
-      await this.store.delete(indexKey);
+    const restored = previous && !isExpiredIndexEntry(previous, now) ? previous : undefined;
+    const ttlSeconds = restored?.expiresAt !== undefined ? remainingSeconds(restored.expiresAt, now) : undefined;
+    if (this.store.deleteIfEquals) {
+      if (!(await this.store.deleteIfEquals(indexKey, written)) || !restored) return;
+      if (this.store.setIfAbsent) await this.store.setIfAbsent(indexKey, JSON.stringify(restored), ttlSeconds);
+      else await this.store.setValue(indexKey, JSON.stringify(restored), ttlSeconds);
       return;
     }
-    const ttlSeconds = previous.expiresAt !== undefined ? remainingSeconds(previous.expiresAt, now) : undefined;
-    await this.store.setValue(indexKey, JSON.stringify(previous), ttlSeconds);
+    const current = await this.store.getValue<unknown>(indexKey);
+    if (current !== undefined && current !== written) return;
+    if (restored) await this.store.setValue(indexKey, JSON.stringify(restored), ttlSeconds);
+    else await this.store.delete(indexKey);
   }
 
   /**

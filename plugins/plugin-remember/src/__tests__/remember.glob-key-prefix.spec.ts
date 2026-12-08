@@ -37,6 +37,13 @@ class GlobRedisServer {
     return this.entries.has(key) ? 1 : 0;
   }
 
+  /** The store's compare-and-delete script. */
+  async eval(_script: string, _keyCount: number, key: string, expected: string): Promise<number> {
+    if (this.entries.get(key) !== expected) return 0;
+    this.entries.delete(key);
+    return 1;
+  }
+
   async scan(_cursor: string, _match: string, pattern: string): Promise<[string, string[]]> {
     const matches = createGlobMatcher(pattern);
     return ['0', [...this.entries.keys()].filter(matches)];

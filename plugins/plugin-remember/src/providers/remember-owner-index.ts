@@ -14,6 +14,8 @@ export interface RememberIndexEntry {
   scope: RememberScope;
   /** When the value expires, in epoch ms: a store may keep the entry longer (Cloudflare KV keeps 60 seconds or more). */
   expiresAt?: number;
+  /** The write that set the entry, so a write it refuses takes back only its own entry. */
+  writeId?: string;
 }
 
 /** Whether an index entry's value has passed its recorded deadline, whatever the store still keeps. */
