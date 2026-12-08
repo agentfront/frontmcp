@@ -574,8 +574,8 @@ const nangoSource: CredentialSource = {
   credential stays in the vault and in use, and the call throws `CredentialStorageError`: set it again to store it in
   the source too. Without `set()` only the vault changes.
 - `delete()` (optional) gets the caller's `revoke()` and `revokeAll()` before the vault does. Without it, a revocation
-  is refused with `CredentialChangeRefusedError`, and the vault is left unchanged, when `get()` still answers a live
-  credential for the caller: the next read would take it from the source again. When `delete()` fails for some
+  is refused with `CredentialChangeRefusedError`, before any `onRevoke` runs and with the vault unchanged, when `get()`
+  still answers a live credential for the caller: the next read would take it from the source again. When `delete()` fails for some
   providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
 - `listConnections()` (optional, for providers with `connections: true`) answers the connection ids the source keeps for

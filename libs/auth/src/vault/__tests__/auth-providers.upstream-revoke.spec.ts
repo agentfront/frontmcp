@@ -264,6 +264,36 @@ describe('onRevoke', () => {
     ]);
   });
 
+  it.each([
+    ['revoke()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revoke('crm')],
+    ['revokeAll()', (env: Awaited<ReturnType<typeof setUp>>) => env.accessor.revokeAll()],
+  ])(
+    'refuses %s of a credential only a source without delete() keeps before revoking it upstream',
+    async (_call, revoke) => {
+      const revoked: Revoked[] = [];
+      const source: CredentialSource = {
+        get: async ({ provider: name }) => (name === 'crm' ? { type: 'bearer', token: CRM_TOKEN } : null),
+      };
+      const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], source);
+
+      await expect(revoke(env)).rejects.toThrow(CredentialChangeRefusedError);
+
+      expect(revoked).toEqual([]);
+      expect((await env.accessor.get('crm'))?.credential).toEqual({ type: 'bearer', token: CRM_TOKEN });
+    },
+  );
+
+  it('revokes upstream a credential the vault keeps when a source without delete() keeps none', async () => {
+    const revoked: Revoked[] = [];
+    const env = await setUp([provider('crm', { onRevoke: recording(revoked) })], { get: async () => null });
+    await env.accessor.set('crm', { type: 'bearer', token: CRM_TOKEN });
+
+    await env.accessor.revoke('crm');
+
+    expect(revoked.map(({ token }) => token)).toEqual([CRM_TOKEN]);
+    expect(await env.accessor.has('crm')).toBe(false);
+  });
+
   it('with strictRevoke, deletes no credential it cannot decrypt, so its upstream revocation can be retried', async () => {
     const onRevoke = jest.fn();
     const env = await setUp([provider('crm', { onRevoke, strictRevoke: true }), provider('jira', { onRevoke })]);

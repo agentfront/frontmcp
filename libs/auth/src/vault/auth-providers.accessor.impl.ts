@@ -354,6 +354,8 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     const target = this.targetOf(providerName, options?.connection, 'revoke');
     const config = this.changeableProvider(providerName, 'revoke');
     await this.oneChangeAtATime(async () => {
+      const sourceRequest = this.sourceRequest(target, config.scope);
+      await this.refuseWhereSourceKeeps([sourceRequest], 'revoke');
       const revokedUpstream = await this.vault.revokeUpstream(
         this.context.sessionId,
         target.name,
@@ -362,7 +364,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         this.caller,
         this.outsideVault(),
       );
-      await this.deleteFromSource([this.sourceRequest(target, config.scope)], 'revoke');
+      await this.deleteFromSource([sourceRequest]);
       this.cache.invalidate(target.name);
       await this.vault.revokeCredential(
         this.context.sessionId,
@@ -386,10 +388,11 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     // A caller with neither a user nor a verified session keeps nothing in the vault: only the credential source is asked
     const inVault = this.userId !== undefined || !this.context.sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX);
     return this.oneChangeAtATime(async () => {
+      await this.refuseWhereSourceKeeps(requests, 'revoke');
       const revokedUpstream = inVault
         ? await this.vault.revokeAllUpstream(this.context.sessionId, this.userId, this.caller, this.outsideVault())
         : undefined;
-      const failures = await this.deleteFromSource(requests, 'revoke');
+      const failures = await this.deleteFromSource(requests);
       // No change mark is written for such a caller, so this request's own loads still running are dropped here
       if (!inVault) this.revocations++;
       if (failures.length > 0) {
@@ -821,30 +824,12 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
   }
 
   /**
-   * Delete the caller's credentials from the credential source, and answer the ones it could not delete. A source that
-   * cannot delete refuses the revocation, before anything changes, when it keeps a live one of them: the next `get()`
-   * would read it from the source again.
+   * Refuse a revocation a source without `delete()` can't follow, before anything changes (no upstream revocation
+   * either): it keeps a live credential of a request, which the next `get()` would read from it again.
    */
-  private async deleteFromSource(
-    requests: CredentialSourceRequest[],
-    operation: string,
-  ): Promise<SourceDeleteFailure[]> {
+  private async refuseWhereSourceKeeps(requests: CredentialSourceRequest[], operation: string): Promise<void> {
     const source = this.source;
-    if (!source) return [];
-    if (source.delete) {
-      const sourceDelete = source.delete.bind(source);
-      if (requests.length === 1) {
-        await this.askSource(requests[0], sourceDelete);
-        return [];
-      }
-      const failures: SourceDeleteFailure[] = [];
-      for (const request of requests) {
-        await this.askSource(request, sourceDelete).catch((error: unknown) =>
-          failures.push({ provider: request.provider, error }),
-        );
-      }
-      return failures;
-    }
+    if (!source || source.delete) return;
     for (const request of requests) {
       for (const asked of await this.eachConnectionOf(request)) {
         if (isLive(await this.askSource(asked, (each) => source.get(each)))) {
@@ -856,7 +841,23 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         }
       }
     }
-    return [];
+  }
+
+  /** Delete the caller's credentials from a credential source that can, and answer the ones it could not delete. */
+  private async deleteFromSource(requests: CredentialSourceRequest[]): Promise<SourceDeleteFailure[]> {
+    const sourceDelete = this.source?.delete?.bind(this.source);
+    if (!sourceDelete) return [];
+    if (requests.length === 1) {
+      await this.askSource(requests[0], sourceDelete);
+      return [];
+    }
+    const failures: SourceDeleteFailure[] = [];
+    for (const request of requests) {
+      await this.askSource(request, sourceDelete).catch((error: unknown) =>
+        failures.push({ provider: request.provider, error }),
+      );
+    }
+    return failures;
   }
 
   /**

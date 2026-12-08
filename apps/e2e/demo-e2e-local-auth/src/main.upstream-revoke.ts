@@ -1,6 +1,7 @@
 // A local-mode server whose providers revoke upstream with onRevoke, on a SQLite vault and a credential source that
 // keeps one credential (e2e/local-auth-upstream-revoke.e2e.spec.ts). REVOCATION_URL is the spec's fake RFC 7009 endpoint.
-import type { Credential, CredentialRevokeContext, CredentialSource } from '@frontmcp/auth';
+// READ_ONLY_SOURCE=1 gives the credential source no delete().
+import type { Credential, CredentialRevokeContext, CredentialSource, CredentialSourceRequest } from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 import { MAIL_WORK_SOURCE_TOKEN, NOTES_SOURCE_TOKEN, UpstreamRevokeApp } from './apps/upstream-revoke';
@@ -37,13 +38,15 @@ const source: CredentialSource = {
     const token = keptBySource.get(nameOf(name, connection));
     return token ? { type: 'bearer', token } : null;
   },
-  delete: async ({ provider: name, connection, allConnections }) => {
-    for (const kept of [...keptBySource.keys()]) {
-      if (kept === nameOf(name, connection) || (allConnections && kept.startsWith(`${name}:`))) {
-        keptBySource.delete(kept);
+  ...(process.env['READ_ONLY_SOURCE'] !== '1' && {
+    delete: async ({ provider: name, connection, allConnections }: CredentialSourceRequest) => {
+      for (const kept of [...keptBySource.keys()]) {
+        if (kept === nameOf(name, connection) || (allConnections && kept.startsWith(`${name}:`))) {
+          keptBySource.delete(kept);
+        }
       }
-    }
-  },
+    },
+  }),
   listConnections: async ({ provider: name }) =>
     [...keptBySource.keys()].filter((kept) => kept.startsWith(`${name}:`)).map((kept) => kept.slice(name.length + 1)),
 };

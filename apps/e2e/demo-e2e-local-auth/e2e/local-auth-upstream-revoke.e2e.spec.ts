@@ -183,3 +183,52 @@ describe('onRevoke and the vault index on a real server', () => {
     ]);
   });
 });
+
+describe('onRevoke with a credential source that has no delete()', () => {
+  let endpoint: Awaited<ReturnType<typeof startRevocationEndpoint>>;
+  let server: TestServer;
+  let client: McpTestClient;
+  let dir: string;
+
+  beforeAll(async () => {
+    endpoint = await startRevocationEndpoint(new Set());
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upstream-revoke-read-only-e2e-'));
+    server = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-local-auth',
+      startupTimeout: 60000,
+      debug: process.env['DEBUG'] === '1',
+      env: {
+        REVOCATION_URL: endpoint.url,
+        VAULT_SQLITE_PATH: path.join(dir, 'vault.sqlite'),
+        VAULT_SECRET: 'upstream-revoke-e2e-vault-secret',
+        READ_ONLY_SOURCE: '1',
+      },
+    });
+    const baseUrl = server.info.baseUrl;
+    const token = await signInWithApiKey(baseUrl, {
+      clientId: 'local-upstream-revoke-client',
+      redirectUri: 'http://127.0.0.1:9884/callback',
+      apiKey: 'sk-test-alice',
+    });
+    client = await McpTestClient.create({ baseUrl, transport: 'streamable-http', auth: { token } }).buildAndConnect();
+  }, 120000);
+
+  afterAll(async () => {
+    await client?.disconnect();
+    await server?.stop();
+    await endpoint?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['revoke()', 'revoke-one', { provider: 'notes' }],
+    ['revokeAll()', 'revoke-all', {}],
+  ])('refuses %s of a credential only the source keeps without revoking it upstream', async (_call, tool, args) => {
+    const result = await client.tools.call(tool, args);
+
+    expect(result).toBeError();
+    expect((result.raw._meta as { code?: string }).code).toBe('CREDENTIAL_CHANGE_REFUSED');
+    expect(endpoint.received).toEqual([]);
+  });
+});
