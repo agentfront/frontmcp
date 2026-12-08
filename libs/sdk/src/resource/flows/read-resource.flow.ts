@@ -61,6 +61,7 @@ const stateSchema = z.object({
   // z.any() used because AuthInfo is a complex external type from @frontmcp/protocol
   authInfo: z.any().optional() as z.ZodType<AuthInfo>,
   params: z.record(z.string(), z.string()).default({}), // URI template parameters
+  parsedParams: z.record(z.string(), z.unknown()).optional(), // the parameters as the template's paramsSchema gives them
   // z.any() used because ResourceEntry is a complex abstract class type
   resource: z.any() as z.ZodType<ResourceEntry>,
   // z.any() used because ResourceContext is a complex abstract class type
@@ -457,7 +458,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
         `req-${Date.now()}-${Buffer.from(randomBytes(16)).toString('hex')}`;
       const resourceViews = await resource.providers.buildViews(sessionKey, new Map(this.deps), this.scope.providers);
       const contextProviders = new FlowContextProviders(resource.providers, resourceViews.context);
-      const context = resource.create(input.uri, params, { ...ctx, contextProviders });
+      const parsedParams = await resource.parseParams(params);
+      this.state.set('parsedParams', parsedParams);
+      const context = resource.create(input.uri, parsedParams, { ...ctx, contextProviders });
       // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.
       await context.loadAuthContext();
       this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(resource.record.provide), context));
@@ -482,7 +485,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     }
 
     const resourceContext = this.state.resourceContext;
-    const { input, params, resource } = this.state.required;
+    const { input, resource } = this.state.required;
+    // The parameters as the template's paramsSchema gave them, typed as the context's own
+    const params = (this.state.parsedParams ?? this.state.required.params) as Record<string, string>;
 
     if (!resourceContext) {
       this.logger.warn('execute: resourceContext not found, skipping execution');

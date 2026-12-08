@@ -247,6 +247,7 @@ The `@ResourceTemplate` decorator accepts:
 - `uriTemplate` (required) -- URI pattern with RFC 6570 placeholders: `{paramName}` matches one path segment; `{+paramName}` (reserved expansion) can span several, e.g. `files://{+path}` matches `files://docs/a/b.txt` with `path = "docs/a/b.txt"`. Other RFC 6570 operators are not supported
 - `description` (optional) -- human-readable description
 - `mimeType` (optional) -- MIME type of the resource content
+- `paramsSchema` (optional) -- the template's parameters as a schema: see [Parameters as a schema](#parameters-as-a-schema)
 - `icons` (optional) -- array of Icon objects for UI representation (per MCP spec)
 - `annotations` (optional) -- MCP annotations (`audience`, `priority`, `lastModified`), listed with the template in `resources/templates/list` (a `clients` profile with `annotations: 'no-numbers'` drops `priority`, as for resources)
 - `_meta` (optional) -- free-form metadata listed with the template in `resources/templates/list`; use reverse-DNS prefixed keys
@@ -325,6 +326,27 @@ class RepoFileResource extends ResourceContext<{ owner: string; repo: string; pa
   }
 }
 ```
+
+### Parameters as a schema
+
+`paramsSchema` validates the values taken from the URI: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object whose keys are the template's variables. `execute()` gets the value the schema gives.
+
+```typescript
+@ResourceTemplate({
+  name: 'order',
+  uriTemplate: 'orders://{id}',
+  paramsSchema: { id: z.coerce.number().int().positive() },
+})
+class OrderResource extends ResourceContext<{ id: number }> {
+  async execute(uri: string, params: { id: number }) {
+    return { id: params.id };
+  }
+}
+```
+
+- The URI carries strings: a field that wants a number coerces it (`z.coerce.number()`). When the schema gives values that are not strings, pass their type to `ResourceContext<...>`.
+- Invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`.
+- A schema whose JSON Schema names a property the template has no variable for, or is not an object, stops startup (`ENTRY_SCHEMA_INVALID`). `@ResourceTemplate` checks `execute()`'s `params` against the schema, and `resourceTemplate({ paramsSchema })` types its handler's `params`.
 
 ## Function-Style Builders
 

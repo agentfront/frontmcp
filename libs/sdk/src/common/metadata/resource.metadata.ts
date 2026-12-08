@@ -2,6 +2,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { IconSchema, type Icon } from '@frontmcp/protocol';
 import { entryAvailabilitySchema, isValidMcpUri, isValidMcpUriTemplate, type EntryAvailability } from '@frontmcp/utils';
 
+import type { EntrySchema } from '../../schema/entry-schema.types';
 import { type RawZodShape } from '../types';
 import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
 import {
@@ -192,6 +193,14 @@ interface ResourceTemplateMetadata extends ExtendFrontMcpResourceTemplateMetadat
   uriTemplate: string;
 
   /**
+   * The template's parameters as a schema (#1841): a Zod raw shape or schema, any Standard Schema (Valibot, ArkType,
+   * ...), a TypeBox schema or a plain JSON Schema object, describing an object whose keys are the template's
+   * variables. `resources/read` validates the values taken from the URI with it, so `execute()` gets the value it gives;
+   * the URI carries strings, so a field that wants a number coerces it.
+   */
+  paramsSchema?: EntrySchema;
+
+  /**
    * A description of what this template is for.
    *
    * This can be used by clients to improve the LLM's understanding of available resources. It can be thought of like a "hint" to the model.
@@ -249,6 +258,9 @@ export const frontMcpResourceTemplateMetadataSchema = z
   .object({
     name: z.string().min(1),
     title: z.string().optional(),
+    paramsSchema: z
+      .custom<EntrySchema>((value) => (typeof value === 'object' && value !== null) || typeof value === 'function')
+      .optional(),
     uriTemplate: z.string().min(1).refine(isValidMcpUriTemplate, {
       message: 'URI template must have a valid scheme (e.g., file://, https://, custom://)',
     }),
