@@ -26,14 +26,21 @@ function localeFilesOf(indexSource) {
   return files;
 }
 
+// Each locale a static require() of zod's `./v4/locales/*` export, so a bundler (rspack, webpack, esbuild) resolves it
 function localesSource(files) {
+  const cases = Object.entries(files)
+    .filter(([name]) => name !== 'en')
+    .map(
+      ([name, file]) => `case ${JSON.stringify(name)}:return require(${JSON.stringify(`zod/v4/locales/${file}.cjs`)});`,
+    )
+    .join('');
   return `"use strict";
 const defaultOf=(m)=>m&&m.__esModule?m.default:m;
 const en=require("./en.cjs");
-const files=${JSON.stringify(files)};
+function load(name){switch(name){${cases}}}
 Object.defineProperty(exports,"__esModule",{value:true});
-for(const name of Object.keys(files)){
-  Object.defineProperty(exports,name,{enumerable:true,get:name==="en"?()=>defaultOf(en):()=>defaultOf(require("zod/v4/locales/"+files[name]+".cjs"))});
+for(const name of ${JSON.stringify(Object.keys(files))}){
+  Object.defineProperty(exports,name,{enumerable:true,get:name==="en"?()=>defaultOf(en):()=>defaultOf(load(name))});
 }`;
 }
 
