@@ -717,8 +717,9 @@ export class Scope extends ScopeEntry {
             // as resolved decides: `tasks.storage: { type: 'auto' }` with no Redis found, or a Redis that fell back,
             // is memory. Refuse at startup rather than break every task at runtime.
             throw new Error(
-              '[tasks] runner: "cli" requires a persistent backend (`tasks.sqlite`, ' +
-                '`tasks.redis`, or a top-level `sqlite` without `tasks.store: false`) — the detached worker ' +
+              '[tasks] runner: "cli" requires a persistent backend (`tasks.sqlite`, `tasks.redis`, a ' +
+                '`tasks.storage` Redis, Upstash or SQLite store, or a top-level `sqlite` without ' +
+                '`tasks.store: false`) — the detached worker ' +
                 'cannot share an in-memory store with this host.',
             );
           }

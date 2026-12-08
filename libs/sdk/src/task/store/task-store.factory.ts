@@ -83,12 +83,20 @@ export interface TaskStoreResult {
 function detectStorageType(
   storage: RootStorage,
   configuredType?: StorageConfig['type'],
-): 'memory' | 'redis' | 'upstash' | CloudflareTaskStorage | 'auto' {
+): 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareTaskStorage | 'auto' {
   // A store that fell back to memory, or `auto` that found nothing, is memory whatever the config named
   const adapterBackend = (storage as unknown as { root?: { backendName?: string } }).root?.backendName;
-  if (adapterBackend === 'memory' || adapterBackend === 'redis' || adapterBackend === 'upstash') return adapterBackend;
+  if (
+    adapterBackend === 'memory' ||
+    adapterBackend === 'redis' ||
+    adapterBackend === 'upstash' ||
+    adapterBackend === 'sqlite'
+  ) {
+    return adapterBackend;
+  }
   if (configuredType === 'redis') return 'redis';
   if (configuredType === 'upstash') return 'upstash';
+  if (configuredType === 'sqlite') return 'sqlite';
   if (configuredType === 'memory') return 'memory';
   if (CLOUDFLARE_TASK_STORAGE.includes(configuredType as CloudflareTaskStorage)) {
     return configuredType as CloudflareTaskStorage;

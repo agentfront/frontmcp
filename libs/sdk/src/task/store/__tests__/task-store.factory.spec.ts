@@ -155,6 +155,24 @@ describe('task-store.factory', () => {
     });
   });
 
+  describe('a tasks.storage SQLite store', () => {
+    it('reports sqlite, so the CLI runner takes it as a persistent backend', async () => {
+      (createStorage as jest.Mock).mockClear().mockResolvedValueOnce(storageReportingAs('sqlite', 'test:sq:'));
+
+      const { type } = await createTaskStore({ storage: { type: 'sqlite', sqlite: { path: '/tmp/tasks.sqlite' } } });
+
+      expect(type).toBe('sqlite');
+    });
+
+    it('reports memory when the SQLite store fell back to memory', async () => {
+      (createStorage as jest.Mock).mockClear().mockResolvedValueOnce(createMemoryStorage({ prefix: 'test:sqfb:' }));
+
+      const { type } = await createTaskStore({ storage: { type: 'sqlite', sqlite: { path: '/tmp/tasks.sqlite' } } });
+
+      expect(type).toBe('memory');
+    });
+  });
+
   describe('Cloudflare stores (#1632)', () => {
     const durableObjectNamespace = () => {
       const rows = new Map<string, unknown>();

@@ -83,6 +83,16 @@ describe('the task runner a scope installs', () => {
       }
     });
 
+    it("spawns workers with tasks.runner: 'cli' on a tasks.storage SQLite store", async () => {
+      const scope = await startWith({
+        runner: 'cli',
+        storage: { type: 'sqlite', sqlite: { path: path.join(dir, 'tasks-storage.db') } },
+      });
+
+      expect(scope.tasks?.runner?.kind).toBe('cli');
+      expect((scope as unknown as { taskBackendType?: string }).taskBackendType).toBe('sqlite');
+    });
+
     it("refuses tasks.runner: 'cli' when tasks.storage: { type: 'auto' } resolves to memory", async () => {
       await expect(startWith({ runner: 'cli', storage: { type: 'auto' } })).rejects.toThrow(
         'requires a persistent backend',
