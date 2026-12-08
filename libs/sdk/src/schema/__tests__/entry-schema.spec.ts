@@ -1,3 +1,4 @@
+import { Type } from '@sinclair/typebox';
 import { toStandardJsonSchema } from '@valibot/to-json-schema';
 import { type } from 'arktype';
 import * as v from 'valibot';
@@ -9,6 +10,7 @@ import {
   bridgedSchemaSource,
   declaredShapeOf,
   isStandardSchema,
+  isTypeBoxSchema,
   isZodRawShape,
   isZodSchema,
   resolveEntrySchema,
@@ -25,8 +27,14 @@ const weatherSchemas = {
   zod: z.object({ city: z.string().min(2), days: z.number().optional() }),
   valibot: toStandardJsonSchema(v.object({ city: v.pipe(v.string(), v.minLength(2)), days: v.optional(v.number()) })),
   arktype: type({ city: 'string>=2', 'days?': 'number' }),
+  typebox: Type.Object({ city: Type.String({ minLength: 2 }), days: Type.Optional(Type.Number()) }),
   'json-schema': weatherJsonSchema,
 };
+
+/** A schema as TypeBox 1.x builds it (ESM only, so made by hand here): JSON Schema with a non-enumerable `~kind`. */
+function typeBoxOneSchema(): Record<string, unknown> {
+  return Object.defineProperty({ ...weatherJsonSchema }, '~kind', { value: 'Object', enumerable: false });
+}
 
 function withoutDialect(schema: Record<string, unknown> | undefined): Record<string, unknown> {
   const { $schema: _dialect, ...rest } = schema ?? {};
@@ -86,6 +94,18 @@ describe('resolveEntrySchema', () => {
     expect(resolveEntrySchema(v.object({ city: v.string() })).jsonSchema('input')).toBeUndefined();
   });
 
+  it('checks a TypeBox schema as JSON Schema and lists it without its markers (#1841)', () => {
+    for (const schema of [weatherSchemas.typebox, typeBoxOneSchema()]) {
+      const resolved = resolveEntrySchema(schema);
+      const listed = resolved.jsonSchema('input') ?? {};
+      expect(resolved.vendor).toBe('typebox');
+      expect(Object.getOwnPropertySymbols(listed)).toEqual([]);
+      expect(JSON.stringify(listed)).not.toContain('~kind');
+      expect(resolved.zod.parse({ city: 'Paris', days: 2 })).toEqual({ city: 'Paris', days: 2 });
+      expect(resolved.zod.safeParse({ city: 'P' }).error?.issues[0].path).toEqual(['city']);
+    }
+  });
+
   it('refuses a value that is not a schema', () => {
     expect(() => resolveEntrySchema('string')).toThrow(EntrySchemaError);
     expect(() => resolveEntrySchema(null)).toThrow(EntrySchemaError);
@@ -98,6 +118,10 @@ describe('schema detection', () => {
     expect(isZodSchema(weatherSchemas.arktype)).toBe(false);
     expect(isStandardSchema(weatherSchemas.arktype)).toBe(true);
     expect(isStandardSchema(weatherJsonSchema)).toBe(false);
+    expect(isTypeBoxSchema(weatherSchemas.typebox)).toBe(true);
+    expect(isTypeBoxSchema(typeBoxOneSchema())).toBe(true);
+    expect(isTypeBoxSchema({ ...weatherJsonSchema, '~kind': 'Object' })).toBe(false);
+    expect(isTypeBoxSchema(weatherJsonSchema)).toBe(false);
     expect(isZodRawShape({ city: z.string() })).toBe(true);
     expect(isZodRawShape({})).toBe(true);
     expect(isZodRawShape(weatherJsonSchema)).toBe(false);

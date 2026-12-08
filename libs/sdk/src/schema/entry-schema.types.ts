@@ -12,16 +12,27 @@ declare const jsonSchemaValueType: unique symbol;
 export type TypedJsonSchema<Value> = JsonSchemaObject & { readonly [jsonSchemaValueType]: Value };
 
 /**
- * A schema FrontMCP takes for an entry's input or output: a Zod raw shape (`{ city: z.string() }`), any
- * Standard Schema v1 (Zod, Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object.
+ * A TypeBox schema, which is JSON Schema: TypeBox 0.34 (`@sinclair/typebox`) carries its value type in `static`, and
+ * TypeBox 1.x (`typebox`) marks it with `~kind` (type it with `jsonSchema<Static<typeof Schema>>(Schema)`).
  */
-export type EntrySchema = z.ZodRawShape | StandardSchemaV1 | JsonSchemaObject;
+export type TypeBoxSchema = { readonly static: unknown; readonly params: unknown[] } | { readonly '~kind': string };
 
-/** The value an {@link EntrySchema} gives the entry once it accepts it. A plain JSON Schema gives a record. */
+/**
+ * A schema FrontMCP takes for an entry's input or output: a Zod raw shape (`{ city: z.string() }`), any
+ * Standard Schema v1 (Zod, Valibot, ArkType, Effect Schema, ...), a TypeBox schema or a plain JSON Schema object.
+ */
+export type EntrySchema = z.ZodRawShape | StandardSchemaV1 | JsonSchemaObject | TypeBoxSchema;
+
+/**
+ * The value an {@link EntrySchema} gives the entry once it accepts it: a TypeBox 0.34 schema gives its `static` type,
+ * and a plain JSON Schema a record.
+ */
 export type InferEntrySchema<Schema> = Schema extends StandardSchemaV1
   ? StandardSchemaV1.InferOutput<Schema>
-  : Schema extends z.ZodRawShape
-    ? z.output<z.ZodObject<Schema>>
-    : Schema extends { readonly [jsonSchemaValueType]: infer Value }
-      ? Value
-      : Record<string, unknown>;
+  : Schema extends { readonly static: infer Value; readonly params: unknown[] }
+    ? Value
+    : Schema extends z.ZodRawShape
+      ? z.output<z.ZodObject<Schema>>
+      : Schema extends { readonly [jsonSchemaValueType]: infer Value }
+        ? Value
+        : Record<string, unknown>;
