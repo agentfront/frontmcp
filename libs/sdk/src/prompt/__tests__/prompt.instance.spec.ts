@@ -134,7 +134,7 @@ describe('PromptInstance', () => {
       const instance = new PromptInstance(record, createMockProviderRegistry(), createMockOwner());
       await instance.ready;
 
-      const result = instance.parseArguments({ topic: 'test topic' });
+      const result = await instance.parseArguments({ topic: 'test topic' });
       expect(result['topic']).toBe('test topic');
     });
 
@@ -155,7 +155,7 @@ describe('PromptInstance', () => {
       const instance = new PromptInstance(record, createMockProviderRegistry(), createMockOwner());
       await instance.ready;
 
-      expect(() => instance.parseArguments({})).toThrow('Missing required argument: required_field');
+      await expect(instance.parseArguments({})).rejects.toThrow('Missing required argument: required_field');
     });
 
     it('should not throw for missing optional argument', async () => {
@@ -173,7 +173,7 @@ describe('PromptInstance', () => {
       const instance = new PromptInstance(record, createMockProviderRegistry(), createMockOwner());
       await instance.ready;
 
-      expect(() => instance.parseArguments({})).not.toThrow();
+      await expect(instance.parseArguments({})).resolves.toEqual({});
     });
 
     it('should handle undefined args', async () => {
@@ -191,7 +191,7 @@ describe('PromptInstance', () => {
       const instance = new PromptInstance(record, createMockProviderRegistry(), createMockOwner());
       await instance.ready;
 
-      const result = instance.parseArguments(undefined);
+      const result = await instance.parseArguments(undefined);
       expect(result).toEqual({});
     });
 
@@ -210,7 +210,7 @@ describe('PromptInstance', () => {
       const instance = new PromptInstance(record, createMockProviderRegistry(), createMockOwner());
       await instance.ready;
 
-      const result = instance.parseArguments({ defined: 'yes', extra: 'also yes' });
+      const result = await instance.parseArguments({ defined: 'yes', extra: 'also yes' });
       expect(result['defined']).toBe('yes');
       expect(result['extra']).toBe('also yes');
     });

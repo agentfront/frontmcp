@@ -51,14 +51,15 @@ export abstract class PromptEntry extends BaseEntry<PromptRecord, PromptInterfac
    * @param args Arguments passed to the prompt
    * @param ctx Request context with auth info
    */
-  abstract create(args: Record<string, string>, ctx: PromptGetExtra): PromptContext;
+  abstract create(args: Record<string, unknown>, ctx: PromptGetExtra): PromptContext;
 
   /**
-   * Parse and validate arguments against the prompt's argument definitions.
+   * Parse and validate arguments against the prompt's `argsSchema`, or its argument definitions. Async, since a
+   * Standard Schema may validate asynchronously (#1841).
    * @param args Arguments from the MCP request
    * @returns Validated arguments
    */
-  abstract parseArguments(args?: Record<string, string>): Record<string, string>;
+  abstract parseArguments(args?: Record<string, string>): Promise<Record<string, unknown>>;
 
   /**
    * Convert the raw prompt return value into an MCP GetPromptResult.
