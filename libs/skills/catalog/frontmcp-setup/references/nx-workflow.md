@@ -75,6 +75,8 @@ nx g @frontmcp/nx:app my-app
 
 Creates an `@App`-decorated class in `apps/my-app/` with a sample `hello` tool and its starter spec (`src/tools/hello.tool.spec.ts`, so `nx test my-app` has a test to run), and project configuration with `build`, `dev`, `serve`, `test`, `typecheck` and `inspector` targets. The `--project` flag is not needed for app generation since the app is the project.
 
+Add `--discover` for file-based registration: the app lists no tools, resources or prompts and registers every file in `src/tools`, `src/resources` and `src/prompts` through `src/discovered.generated.ts`. The generator writes that file and a `frontmcp.config.ts` with `discover: true` beside `project.json`; `nx dev`, `nx build` and `nx test` regenerate the file, so classes added with `nx g @frontmcp/nx:tool`, `resource` or `prompt` need no edit to the app. Commit the generated file and run `frontmcp discover --check` in the app folder in CI. `frontmcp create my-ws --nx --discover` scaffolds the sample app this way.
+
 ### Generate a Shared Library
 
 ```bash

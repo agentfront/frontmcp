@@ -27,6 +27,11 @@
       "description": "Comma-separated tags for the project",
       "x-priority": "internal"
     },
+    "discover": {
+      "type": "boolean",
+      "description": "File-based registration: every file in src/tools, src/resources and src/prompts is registered, with no list in the app",
+      "default": false
+    },
     "skipFormat": {
       "type": "boolean",
       "description": "Skip formatting files",

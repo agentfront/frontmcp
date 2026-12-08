@@ -553,5 +553,61 @@ fi
 
 cd "$TEST_DIR"
 
+# Test 17: Nx workspace whose sample app registers its files by discovery (#1845)
+echo ""
+echo "Test 17: Create an Nx workspace with --discover and build its app"
+cd "$TEST_DIR"
+if npx --registry "$VERDACCIO_URL" frontmcp create test-nx-discover --nx --discover --pm npm; then
+  echo "  ✅ frontmcp create --nx --discover succeeded"
+else
+  echo "  ❌ frontmcp create --nx --discover failed"
+  exit 1
+fi
+
+NX_APP="$TEST_DIR/test-nx-discover/apps/demo"
+if grep -q 'discover: discovered' "$NX_APP/src/demo.app.ts" \
+  && grep -q 'discover: true' "$NX_APP/frontmcp.config.ts" \
+  && [ -f "$NX_APP/src/discovered.generated.ts" ]; then
+  echo "  ✅ Sample app registers the discovered files"
+else
+  echo "  ❌ Sample app is not scaffolded for discovery"
+  exit 1
+fi
+
+cat > "$NX_APP/src/tools/greet.tool.ts" << 'TOOL'
+import { Tool, ToolContext, z } from '@frontmcp/sdk';
+
+@Tool({ name: 'greet', description: 'Greet someone', inputSchema: { name: z.string() } })
+export default class GreetTool extends ToolContext {
+  async execute(input: { name: string }) {
+    return `Hi, ${input.name}`;
+  }
+}
+TOOL
+
+cd "$TEST_DIR/test-nx-discover"
+if npx nx run demo:typecheck --skip-nx-cache && npx nx build demo --skip-nx-cache; then
+  echo "  ✅ nx typecheck and build of the discover app succeeded"
+else
+  echo "  ❌ nx typecheck or build of the discover app failed"
+  exit 1
+fi
+
+if grep -q "src/tools/greet.tool.ts" "$NX_APP/src/discovered.generated.ts" && [ -f "$NX_APP/dist/node/demo.bundle.js" ]; then
+  echo "  ✅ The build registered the new tool and wrote dist/node/demo.bundle.js"
+else
+  echo "  ❌ The build did not regenerate discovered.generated.ts or write the bundle"
+  exit 1
+fi
+
+if (cd "$NX_APP" && npx --registry "$VERDACCIO_URL" frontmcp discover --check); then
+  echo "  ✅ discovered.generated.ts is up to date"
+else
+  echo "  ❌ frontmcp discover --check failed"
+  exit 1
+fi
+
+cd "$TEST_DIR"
+
 echo ""
 echo "🎉 All E2E tests passed!"

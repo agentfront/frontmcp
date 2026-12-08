@@ -1,0 +1,10 @@
+import { defineConfig } from 'frontmcp';
+
+// The @frontmcp/nx executors run the frontmcp CLI in this folder, which reads this file.
+export default defineConfig({
+  name: '<%= projectName %>',
+  entry: './src/main.ts',
+  deployments: [{ target: 'node' }],
+  // Tools, resources and prompts in src/tools, src/resources, src/prompts: see src/discovered.generated.ts
+  discover: true,
+});

@@ -12,10 +12,10 @@ export async function appGenerator(tree: Tree, schema: AppGeneratorSchema): Prom
 async function appGeneratorInternal(tree: Tree, schema: AppGeneratorSchema): Promise<GeneratorCallback | void> {
   const options = normalizeOptions(tree, schema);
 
-  generateFiles(tree, join(__dirname, 'files'), options.outputRoot, {
-    ...options,
-    tmpl: '',
-  });
+  generateFiles(tree, join(__dirname, 'files'), options.outputRoot, { ...options, tmpl: '' });
+  if (options.discover) {
+    generateFiles(tree, join(__dirname, 'discover', 'files'), options.outputRoot, { ...options, tmpl: '' });
+  }
 
   if (!options.skipFormat) {
     await formatFiles(tree);

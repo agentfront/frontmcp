@@ -57,6 +57,55 @@ describe('app generator', () => {
     expect(mainContent).toContain('apps: [MyAppApp]');
   });
 
+  describe('discover (#1845)', () => {
+    it('lists the tools in the app and writes no discover files by default', async () => {
+      await appGenerator(tree, { name: 'demo', skipFormat: true });
+
+      expect(tree.read('apps/demo/src/demo.app.ts', 'utf-8')).toContain('tools: [HelloTool]');
+      expect(tree.exists('apps/demo/frontmcp.config.ts')).toBe(false);
+      expect(tree.exists('apps/demo/src/discovered.generated.ts')).toBe(false);
+    });
+
+    it('registers the discovered files instead of a tools list', async () => {
+      await appGenerator(tree, { name: 'my-app', skipFormat: true, discover: true });
+
+      const app = tree.read('apps/my-app/src/my-app.app.ts', 'utf-8');
+      expect(app).toContain("import { discovered } from './discovered.generated';");
+      expect(app).toContain('discover: discovered,');
+      expect(app).toContain('export class MyAppApp {}');
+      expect(app).not.toContain('HelloTool');
+      expect(tree.exists('apps/my-app/src/tools/hello.tool.ts')).toBe(true);
+    });
+
+    it('writes the generated file for the sample tool, so typecheck passes before the first build', async () => {
+      await appGenerator(tree, { name: 'demo', skipFormat: true, discover: true });
+
+      const generated = tree.read('apps/demo/src/discovered.generated.ts', 'utf-8');
+      expect(generated).toContain("import tool0 from './tools/hello.tool';");
+      expect(generated).toContain("{ file: 'src/tools/hello.tool.ts', entry: tool0 },");
+      expect(generated).not.toContain('hello.tool.spec');
+    });
+
+    it('writes a frontmcp.config.ts with discover on, beside project.json where the executors run the CLI', async () => {
+      await appGenerator(tree, { name: 'my-app', skipFormat: true, discover: true });
+
+      const config = tree.read('apps/my-app/frontmcp.config.ts', 'utf-8');
+      expect(config).toContain("import { defineConfig } from 'frontmcp';");
+      expect(config).toContain("name: 'my-app',");
+      expect(config).toContain("entry: './src/main.ts',");
+      expect(config).toContain("deployments: [{ target: 'node' }],");
+      expect(config).toContain('discover: true,');
+      expect(tree.exists('apps/my-app/project.json')).toBe(true);
+    });
+
+    it('writes the discover files into a custom directory and a nested workspace', async () => {
+      await appGenerator(tree, { name: 'demo', directory: 'my-ws/apps/demo', workspaceRoot: 'my-ws', discover: true });
+
+      expect(tree.exists('my-ws/apps/demo/frontmcp.config.ts')).toBe(true);
+      expect(tree.exists('my-ws/apps/demo/src/discovered.generated.ts')).toBe(true);
+    });
+  });
+
   it('should parse tags correctly', async () => {
     await appGenerator(tree, { name: 'demo', tags: 'scope:apps, type:demo', skipFormat: true });
 

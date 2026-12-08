@@ -1359,6 +1359,7 @@ async function scaffoldNxWorkspace(projectName: string, flags?: CreateFlags): Pr
       skipInstall: true,
       skipGit: false,
       createSampleApp: true,
+      discover: flags?.discover ?? false,
     });
 
     flushChanges(tree.root, tree.listChanges());
@@ -1430,10 +1431,6 @@ async function collectOptions(projectArg?: string, flags?: CreateFlags): Promise
       process.exit(0);
     }
     if (projectType === 'nx') {
-      if (flags?.discover) {
-        console.error(c('red', `Error: ${NX_DISCOVER_PROBLEM}`));
-        process.exit(1);
-      }
       await scaffoldNxWorkspace(projectName, flags);
       return {
         projectName,
@@ -2072,13 +2069,9 @@ const FLAG_CHOICES = {
 } as const;
 
 /** Returns one message per flag whose value is not an accepted choice. */
-const NX_DISCOVER_PROBLEM =
-  '--discover cannot be combined with an Nx workspace: file-based registration is scaffolded for standalone projects only.';
-
 export function validateCreateFlags(flags?: CreateFlags): string[] {
   const problems: string[] = [];
   if (!flags) return problems;
-  if (flags.nx && flags.discover) problems.push(NX_DISCOVER_PROBLEM);
   for (const key of Object.keys(FLAG_CHOICES) as (keyof typeof FLAG_CHOICES)[]) {
     const value: string | undefined = flags[key];
     const choices: readonly string[] = FLAG_CHOICES[key];

@@ -13,6 +13,7 @@ declare module '@frontmcp/nx' {
       skipInstall?: boolean;
       skipGit?: boolean;
       createSampleApp?: boolean;
+      discover?: boolean;
     },
   ): Promise<(() => void | Promise<void>) | undefined>;
 }
