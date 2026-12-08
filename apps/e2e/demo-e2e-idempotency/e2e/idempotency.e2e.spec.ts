@@ -80,6 +80,21 @@ test.describe('Idempotency keys E2E', () => {
     expect(after - before).toBe(1);
   });
 
+  test('keeps the error of a call a hook failed after the charge, so a repeat does not charge again', async ({
+    mcp,
+  }) => {
+    const before = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+    const failed = await mcp.tools.call('hook_failed_charge', { amount: 5 }, { idempotencyKey: 'hook-failed-1' });
+    const repeat = await mcp.tools.call('hook_failed_charge', { amount: 5 }, { idempotencyKey: 'hook-failed-1' });
+    const after = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+
+    expect(failed).toBeError();
+    const code = (failed.raw._meta as { code?: string }).code;
+    expect(code).toBeDefined();
+    expect(repeat).toBeError(code);
+    expect(after - before).toBe(1);
+  });
+
   test('replays a result whose output holds a Date, as the first call sent it', async ({ mcp }) => {
     const first = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
     const repeat = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
