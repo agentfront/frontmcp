@@ -1,4 +1,4 @@
-import { escapeGlob } from '@frontmcp/utils';
+import { createGlobMatcher, escapeGlob } from '@frontmcp/utils';
 
 /**
  * Key prefixing for the stores that take a `keyPrefix` (Redis, Upstash).
@@ -8,6 +8,20 @@ import { escapeGlob } from '@frontmcp/utils';
  * added it again, so entries lived under `remember:remember:v2:user:…` (#767). A key that already
  * carries the prefix is now stored as is, and the doubled key is where such an entry may still be.
  */
+
+/** The longest glob the stores take (`assertValidPattern`): longer ones are refused, as a guard on pattern matching. */
+export const MAX_GLOB_LENGTH = 500;
+
+/** The longest start of `literal`, escaped, that leaves room for `reserve` more glob characters. */
+export function escapedGlobHead(literal: string, reserve = 1): string {
+  let head = '';
+  for (const char of literal) {
+    const next = head + escapeGlob(char);
+    if (next.length + reserve > MAX_GLOB_LENGTH) break;
+    head = next;
+  }
+  return head;
+}
 
 /** The backend key for a store key. */
 export function prefixedStoreKey(keyPrefix: string, key: string): string {
@@ -32,6 +46,24 @@ export function prefixedStorePattern(keyPrefix: string, pattern: string): string
 /** Where releases up to 1.9.1 stored the keys a glob that carries the prefix matches: under the prefix twice. */
 export function doubledPrefixPattern(keyPrefix: string, pattern: string): string | undefined {
   return patternCarriesPrefix(keyPrefix, pattern) ? escapeGlob(keyPrefix) + pattern : undefined;
+}
+
+/**
+ * The scan for {@link doubledPrefixPattern} and a filter for what it finds: a doubled glob too long for the stores is
+ * scanned by the literal start of the doubled prefix and matched in full here.
+ */
+export function doubledPrefixScan(
+  keyPrefix: string,
+  pattern: string,
+): { match: string; matches: (backendKey: string) => boolean } | undefined {
+  const match = doubledPrefixPattern(keyPrefix, pattern);
+  if (match === undefined) return undefined;
+  if (match.length <= MAX_GLOB_LENGTH) return { match, matches: () => true };
+  const matchesPattern = createGlobMatcher(pattern);
+  return {
+    match: `${escapedGlobHead(keyPrefix + keyPrefix)}*`,
+    matches: (backendKey) => backendKey.startsWith(keyPrefix) && matchesPattern(backendKey.slice(keyPrefix.length)),
+  };
 }
 
 /** A backend key found by `keys(pattern)`, as the caller names it. */

@@ -8,7 +8,12 @@ import type { FrontMcpContext } from '@frontmcp/sdk';
 import { createGlobMatcher } from '@frontmcp/utils';
 
 import { RememberAccessor } from '../providers/remember-accessor.provider';
-import { callerKeyOf, doubledPrefixPattern, prefixedStorePattern } from '../providers/remember-key-prefix';
+import {
+  callerKeyOf,
+  doubledPrefixPattern,
+  doubledPrefixScan,
+  prefixedStorePattern,
+} from '../providers/remember-key-prefix';
 import RememberMemoryProvider from '../providers/remember-memory.provider';
 import RememberRedisProvider from '../providers/remember-redis.provider';
 import type { RememberStoreInterface } from '../providers/remember-store.interface';
@@ -37,10 +42,11 @@ class GlobRedisServer {
     return this.entries.has(key) ? 1 : 0;
   }
 
-  /** The store's compare-and-delete script. */
-  async eval(_script: string, _keyCount: number, key: string, expected: string): Promise<number> {
+  /** The store's compare-and-delete and compare-and-replace scripts. */
+  async eval(script: string, _keyCount: number, key: string, expected: string, value?: string): Promise<number> {
     if (this.entries.get(key) !== expected) return 0;
-    this.entries.delete(key);
+    if (script.includes("'SET'") && value !== undefined) this.entries.set(key, value);
+    else this.entries.delete(key);
     return 1;
   }
 
@@ -122,5 +128,52 @@ describe('store glob prefixing', () => {
     expect(doubledPrefixPattern('p*:', 'v2:*')).toBeUndefined();
     expect(callerKeyOf('p*:', 'p\\*:v2:*', 'p*:v2:a')).toBe('p*:v2:a');
     expect(callerKeyOf('p*:', 'v2:*', 'p*:v2:a')).toBe('v2:a');
+  });
+
+  it('scans the doubled prefix by its literal start when the doubled glob would pass the 500-character limit', () => {
+    const keyPrefix = ']'.repeat(130);
+    const pattern = `${'\\]'.repeat(130)}v2:global:*`;
+    const scan = doubledPrefixScan(keyPrefix, pattern);
+
+    expect(scan?.match.length).toBeLessThanOrEqual(500);
+    expect(scan?.matches(`${keyPrefix}${keyPrefix}v2:global:a`)).toBe(true);
+    expect(scan?.matches(`${keyPrefix}${keyPrefix}v2:user:a`)).toBe(false);
+    expect(doubledPrefixScan('p*:', 'p\\*:v2:*')).toEqual({ match: 'p\\*:p\\*:v2:*', matches: expect.any(Function) });
+  });
+});
+
+describe('a keyPrefix whose escaped globs run long', () => {
+  const unlimited = (keyPrefix: string) => ({ ...config(keyPrefix), quota: undefined }) as RememberPluginOptions;
+
+  it('lists global keys on Redis, the 1.x doubled-prefix ones included, when the doubled glob is too long', async () => {
+    const keyPrefix = ']'.repeat(130);
+    const server = new GlobRedisServer();
+    const store = new RememberRedisProvider({
+      type: 'redis-client',
+      client: server as unknown as RedisClient,
+      keyPrefix,
+    });
+    const accessor = new RememberAccessor(store, caller, unlimited(keyPrefix));
+    await accessor.set('legacy', 1, { scope: 'global' });
+    const legacyEntry = server.entries.get(`${keyPrefix}v2:global:legacy`) ?? '';
+    server.entries.delete(`${keyPrefix}v2:global:legacy`);
+    server.entries.set(`${keyPrefix}${keyPrefix}v2:global:legacy`, legacyEntry);
+    server.entries.set(`${keyPrefix}${keyPrefix}v2:user:other`, legacyEntry);
+    await accessor.set('current', 2, { scope: 'global' });
+
+    await expect(accessor.list({ scope: 'global' }).then((keys) => keys.sort())).resolves.toEqual([
+      'current',
+      'legacy',
+    ]);
+  });
+
+  it('lists global keys on the memory store when the escaped scope prefix fills the whole glob', async () => {
+    const keyPrefix = ']'.repeat(250);
+    const store = new RememberMemoryProvider();
+    await store.setValue(`${']'.repeat(249)}v2:global:other`, 'not under the prefix');
+    const accessor = new RememberAccessor(store, caller, unlimited(keyPrefix));
+    await accessor.set('one', 1, { scope: 'global' });
+
+    await expect(accessor.list({ scope: 'global' })).resolves.toEqual(['one']);
   });
 });

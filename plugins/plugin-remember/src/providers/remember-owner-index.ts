@@ -1,6 +1,7 @@
 import { createGlobMatcher, escapeGlob } from '@frontmcp/utils';
 
 import type { RememberScope } from '../remember.types';
+import { escapedGlobHead, MAX_GLOB_LENGTH } from './remember-key-prefix';
 import type { RememberStoreInterface } from './remember-store.interface';
 
 /** Layout segment of the scopes that moved in the GHSA-h6f4-jg8x-38gj and GHSA-225p-f8jh-f3rh fixes. */
@@ -38,9 +39,6 @@ export function allOwnerIndexPattern(keyPrefix: string): string {
   return `${escapeGlob(`${keyPrefix}${STORAGE_LAYOUT_VERSION}:owner:`)}*`;
 }
 
-/** The longest glob the stores take: longer ones are refused, as a guard on pattern matching. */
-const MAX_GLOB_LENGTH = 500;
-
 /**
  * The keys under `prefix` (which starts with the store's `keyPrefix`), matched literally, whose remainder matches the
  * glob `pattern`; the stores that add `keyPrefix` themselves recognise it escaped. A prefix too long for one glob (a
@@ -56,7 +54,7 @@ export async function keysUnder(
   if (literal.length + pattern.length <= MAX_GLOB_LENGTH) {
     return (await store.keys(literal + pattern)).filter((key) => key.startsWith(prefix));
   }
-  const head = escapeGlob(prefix.slice(0, Math.max(keyPrefix.length, Math.floor((MAX_GLOB_LENGTH - 1) / 2))));
+  const head = escapedGlobHead(prefix);
   const matchesRemainder = pattern === '*' ? () => true : createGlobMatcher(pattern);
   return (await store.keys(`${head}*`)).filter(
     (key) => key.startsWith(prefix) && matchesRemainder(key.slice(prefix.length)),
