@@ -446,12 +446,21 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-140](BREAKING_CHANGES.v2.md#bc2-140-a-prompts-arguments-take-a-schema-and-parsearguments-is-async): A prompt's arguments take a schema, and parseArguments() is async
 - [BC2-141](BREAKING_CHANGES.v2.md#bc2-141-resource-templates-take-paramsschema-and-resourceentry-has-parseparams): Resource templates take paramsSchema, and ResourceEntry has parseParams()
 - [BC2-142](BREAKING_CHANGES.v2.md#bc2-142-thiselicit-takes-any-schema-and-a-form-is-a-flat-object): this.elicit() takes any schema, and a form is a flat object
+- [BC2-150](BREAKING_CHANGES.v2.md#bc2-150-toolcontext-has-a-files-member): ToolContext has a files member
 
 Tools, jobs and agents declared with Zod need no change. Code that calls `parseInput()` on a tool, job or agent awaits it.
 Prompts declared with `arguments` need no change; code that calls a prompt's `parseArguments()` awaits it. A class that
 extends `ResourceEntry` itself implements `parseParams()`. A form passed to
 `this.elicit()` with a nested object field is split into flat fields. Code that reads
 `tool.inputSchema` as a Zod raw shape checks what it is first, or reads `tool.getInputJsonSchema()`.
+
+**The `files` member of `ToolContext` (BC2-150).**
+
+- Check: search your tool classes for a member named `files` (`private files =`, `get files()`, `files(`).
+- Change: rename it, for example to `fileStore`. `this.files` is now the MCP files extension's view of the call: the
+  checked bytes of `fileInput()` arguments and the files a result offers (see `create-tool` → `references/files.md`;
+  the extension is off until you set `files` in `@FrontMcp`).
+- Verify: the project compiles.
 
 **App plugin hooks (BC2-042).**
 

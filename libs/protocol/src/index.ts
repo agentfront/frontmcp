@@ -24,6 +24,9 @@ export type {
 // MCP Events extension, SEP-3415 (not yet shipped by the MCP SDK)
 export * from './types-events';
 
+// MCP File Uploads and Downloads extension (experimental draft)
+export * from './types-files';
+
 // Auth types
 export * from './auth-types';
 

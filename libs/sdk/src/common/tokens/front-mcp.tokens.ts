@@ -64,6 +64,7 @@ export const FrontMcpTokens: RawMetadataShape<FrontMcpMetadata> = {
   // jobs and workflows configuration
   jobs: tokenFactory.meta('jobs'),
   idempotency: tokenFactory.meta('idempotency'),
+  files: tokenFactory.meta('files'),
   // default package loader for ESM apps
   loader: tokenFactory.meta('loader'),
   // rate limiting, concurrency control, and timeout

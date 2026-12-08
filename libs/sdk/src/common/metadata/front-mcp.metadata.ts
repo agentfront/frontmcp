@@ -81,6 +81,7 @@ import { packageLoaderSchema, type PackageLoader } from './app.metadata';
 import { channelsConfigSchema, type ChannelsConfigInput } from './channel.metadata';
 import { type EnabledResolver } from './enabled.metadata';
 import { eventsConfigSchema, type EventsConfigOptions } from './event.metadata';
+import { filesOptionsSchema, type FilesOptions } from './files.metadata';
 import { idempotencyOptionsSchema, type IdempotencyOptions } from './idempotency.metadata';
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { MAX_JOB_TIMER_MS, timerLimitMessage } from './job.metadata';
@@ -486,6 +487,17 @@ export interface FrontMcpBaseMetadata {
    * ```
    */
   idempotency?: IdempotencyOptions;
+
+  /**
+   * The MCP files extension (`io.modelcontextprotocol/files`, experimental): tools take files with `fileInput()`,
+   * inline or uploaded out of band, and offer files for download with `this.files.offer()`. Off by default.
+   *
+   * @example
+   * ```typescript
+   * files: { maxInlineBytes: 512 * 1024, maxFileBytes: 50 * 1024 * 1024 }
+   * ```
+   */
+  files?: boolean | FilesOptions;
 
   /**
    * Jobs and workflows configuration.
@@ -921,6 +933,7 @@ const frontMcpBaseShape = {
   input: inputPolicySchema.optional(),
   clients: clientProfilesOptionsSchema.optional(),
   idempotency: idempotencyOptionsSchema.optional(),
+  files: filesOptionsSchema.optional(),
   jobs: z
     .object({
       enabled: z.boolean(),
@@ -1243,6 +1256,7 @@ const frontMcpLiteSchema = z.object({
   sqlite: frontMcpBaseShape.sqlite,
   jobs: frontMcpBaseShape.jobs,
   idempotency: frontMcpBaseShape.idempotency,
+  files: frontMcpBaseShape.files,
   tasks: frontMcpBaseShape.tasks,
   events: frontMcpBaseShape.events,
   throttle: checkedAsServer('throttle'),

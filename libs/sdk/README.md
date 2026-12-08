@@ -123,6 +123,7 @@ A tool is a class: `@Tool` describes it to the model, `inputSchema` validates it
 | Your own code        | `@Provider` (dependency injection), hooks, `@Plugin`, `@Adapter`                                                                     | [Providers][docs-provider], [Hooks][docs-hooks], [Plugins][docs-plugins]                     |
 | Who may call         | Auth modes (public, static keys, transparent JWT, local or remote OAuth), sessions, authorities                                      | [Authentication][docs-auth]                                                                  |
 | Protocol             | Every MCP revision from `2024-11-05` to `2026-07-28` on one endpoint, chosen per request                                             | [Protocol versions][docs-protocol]                                                           |
+| Files (experimental) | `files` option, `fileInput()`, `this.files.get()` and `this.files.offer()`: the MCP files extension, inline or uploaded in two calls | [Files][docs-files]                                                                          |
 | Running it           | Streamable HTTP or stdio; in process with `create()`; as tools for OpenAI, Claude, LangChain and the Vercel AI SDK with `connect*()` | [Deployment][docs-deploy], [`create()`][docs-create], [`connect()`][docs-connect]            |
 
 The [SDK reference](https://frontmcp.dev/reference/sdk) lists every decorator, context method and option.
@@ -187,6 +188,7 @@ Apache-2.0. See [LICENSE](https://github.com/agentfront/frontmcp/blob/main/LICEN
 [docs-plugins]: https://frontmcp.dev/reference/plugins
 [docs-auth]: https://frontmcp.dev/reference/auth
 [docs-protocol]: https://frontmcp.dev/reference/server/protocol-versions
+[docs-files]: https://frontmcp.dev/reference/server/files
 [docs-deploy]: https://frontmcp.dev/reference/deployment
 [docs-create]: https://frontmcp.dev/reference/sdk/create
 [docs-connect]: https://frontmcp.dev/reference/sdk/connect

@@ -8,7 +8,13 @@
 import { FlowControl } from '../../common/interfaces/flow.interface';
 import { MrtrExchange } from '../../transport/mcp-20260728/mrtr';
 import { AuthorizationRequiredError } from '../authorization-required.error';
-import { toMcpAnswer, URL_ELICITATION_REQUIRED, type AnswerClient, type McpAnswer } from '../mcp-answer';
+import {
+  toMcpAnswer,
+  URL_ELICITATION_REQUIRED,
+  type AnswerClient,
+  type InputRequiredLike,
+  type McpAnswer,
+} from '../mcp-answer';
 import { ToolCredentialsRequiredError } from '../tool-credentials-required.error';
 
 const CONNECT_URL = 'https://server.example/oauth/connect?token=signed';
@@ -103,7 +109,7 @@ describe('toMcpAnswer: errors the user must act on', () => {
         });
 
         expect(answer.outcome).toBe('signal');
-        const { signal } = answer as Extract<McpAnswer, { outcome: 'signal' }>;
+        const signal = (answer as Extract<McpAnswer, { outcome: 'signal' }>).signal as InputRequiredLike;
         expect(signal.inputRequests).toEqual({
           [expected[kind].key]: {
             method: 'elicitation/create',
@@ -298,7 +304,7 @@ describe('toMcpAnswer: errors the user must act on', () => {
       protocolVersion: '2026-07-28',
       client: { urlElicitation: true, inputExchange: exchangeOf(URL_MODE) },
     });
-    expect(Object.keys((modern as Extract<McpAnswer, { outcome: 'signal' }>).signal.inputRequests)).toEqual([
+    expect(Object.keys(((modern as Extract<McpAnswer, { outcome: 'signal' }>).signal as InputRequiredLike).inputRequests)).toEqual([
       'connect-github',
       'connect-slack',
     ]);

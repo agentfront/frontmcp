@@ -19,7 +19,7 @@
  * @module errors/mcp-answer
  */
 
-import type { CallToolResult, InputRequests } from '@frontmcp/protocol';
+import type { CallToolResult, InputRequests, UploadTarget } from '@frontmcp/protocol';
 import {
   escapeControlCharacters,
   isFrameworkProtocolError,
@@ -150,6 +150,16 @@ export interface InputRequiredLike extends Error {
   readonly requestState: string;
 }
 
+/** A request to upload a call's files first (the files extension, protocol 2026-07-28), answered by the dispatcher. */
+export interface UploadRequiredLike extends Error {
+  readonly code: 'UPLOAD_REQUIRED';
+  readonly uploads: UploadTarget[];
+  readonly requestState: string;
+}
+
+/** An answer the 2026-07-28 dispatcher turns into an interim result: `input_required` or `upload_required`. */
+export type InterimSignal = InputRequiredLike | UploadRequiredLike;
+
 /** The text of a tool result's text blocks, one per line. */
 export function resultTextOf(result: Pick<CallToolResult, 'content'>): string {
   return result.content.flatMap((item) => (item.type === 'text' ? [item.text] : [])).join('\n');
@@ -162,6 +172,21 @@ export function isInputRequired(error: unknown): error is InputRequiredLike {
     error.code === 'INPUT_REQUIRED' &&
     typeof (error as Partial<InputRequiredLike>).inputRequests === 'object'
   );
+}
+
+/** A request to upload files first (`UploadRequiredSignal`), from this copy of the SDK or another. */
+export function isUploadRequired(error: unknown): error is UploadRequiredLike {
+  return (
+    isFrontMcpError(error) &&
+    error.code === 'UPLOAD_REQUIRED' &&
+    Array.isArray((error as Partial<UploadRequiredLike>).uploads) &&
+    typeof (error as Partial<UploadRequiredLike>).requestState === 'string'
+  );
+}
+
+/** An `input_required` or `upload_required` signal: control flow the dispatcher answers, not a failure. */
+export function isInterimSignal(error: unknown): error is InterimSignal {
+  return isInputRequired(error) || isUploadRequired(error);
 }
 
 /**
@@ -210,7 +235,7 @@ export type McpAnswer =
       /** The HTTP status where the transport answers at HTTP level: 400 for a missing client capability, else 200. */
       httpStatus: number;
     }
-  | { outcome: 'signal'; signal: InputRequiredLike };
+  | { outcome: 'signal'; signal: InterimSignal };
 
 /** An SDK error (from this copy or another): branded, with the methods an answer is built from. */
 function isAnswerable(error: unknown): error is AnswerableError {
@@ -323,7 +348,7 @@ function httpStatusOf(code: number): number {
  */
 export function toMcpAnswer(error: unknown, context: McpAnswerContext): McpAnswer {
   const failure = failureOf(error);
-  if (isInputRequired(failure)) return { outcome: 'signal', signal: failure };
+  if (isInterimSignal(failure)) return { outcome: 'signal', signal: failure };
   if (isBuiltProtocolError(failure)) return protocolAnswerOf(failure, context);
 
   const isDevelopment = context.isDevelopment ?? !isProduction();

@@ -100,6 +100,8 @@ const plan = {
     'filterByAuthorities',
     'filterByPublicAccess',
     'filterByAppVisibility',
+    // `files.toolsList: 'hide'`: a request that did not declare the files extension sees no tool that takes files
+    'filterByFileSupport',
     'resolveConflicts',
   ],
   post: ['parseTools'],
@@ -442,6 +444,20 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
     this.state.set(
       'tools',
       this.state.required.tools.filter(({ tool }) => !isAppOnlyTool(tool.metadata)),
+    );
+  }
+
+  @Stage('filterByFileSupport')
+  async filterByFileSupport() {
+    if (this.scope.files?.settings.toolsList !== 'hide') return;
+    const [{ declaresFilesExtension }, { hasFileArguments }] = await Promise.all([
+      import('../../files/files-declaration.js'),
+      import('../../files/file-schema.js'),
+    ]);
+    if (declaresFilesExtension((this.rawInput as { ctx?: unknown } | undefined)?.ctx)) return;
+    this.state.set(
+      'tools',
+      this.state.required.tools.filter(({ tool }) => !hasFileArguments(tool.getInputJsonSchema())),
     );
   }
 

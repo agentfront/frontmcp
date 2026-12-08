@@ -648,6 +648,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
           stdio && { sessionId: this.tryGetContext()?.sessionId },
       isAnonymous: this.state.required.isAnonymous,
       transportPrincipal: stdio?.principal,
+      viaStdio: stdio !== undefined,
       signal: stdio?.signal,
       clientDeclaredRevision: this.state.clientDeclaredRevision !== false,
       // The instructions `initialize` sends: the server's, the channel hint and the skill catalog, for this caller

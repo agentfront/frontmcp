@@ -7,6 +7,7 @@ import type AgentRegistry from '../../agent/agent.registry';
 import type AppRegistry from '../../app/app.registry';
 import type { AuthUiRegistry } from '../../auth/auth-ui';
 import type { AuthRegistry } from '../../auth/auth.registry';
+import type { FileTransfers } from '../../files/file-transfers';
 import type { ChannelNotificationService } from '../../channel/channel-notification.service';
 import type ChannelRegistry from '../../channel/channel.registry';
 import type { ChannelEventBus } from '../../channel/sources/app-event.source';
@@ -148,6 +149,9 @@ export abstract class ScopeEntry extends BaseEntry<ScopeRecord, unknown, ScopeMe
 
   /** Per-process task registry (AbortControllers + capability projection). */
   abstract get tasks(): TaskRegistry | undefined;
+
+  /** The MCP files extension (`@FrontMcp({ files })`); `undefined` while it is off. */
+  abstract get files(): FileTransfers | undefined;
 
   /** The channels the scope serves; `undefined` unless `channels.enabled`. */
   abstract get channels(): ChannelRegistry | undefined;
