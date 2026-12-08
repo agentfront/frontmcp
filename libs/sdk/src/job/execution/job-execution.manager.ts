@@ -267,7 +267,7 @@ export class JobExecutionManager {
     }
 
     if (opts.background) {
-      const runOpts = withBackgroundContext(opts, (this.scope ?? job.providers.getActiveScope()).id);
+      const runOpts = withBackgroundContext(opts, this.scope ?? job.providers.getActiveScope());
       // Spawn background execution, as its own request (it outlives this one; a no-op on Node)
       void runRequestExclusive(() => this.executeJobBackground(job, input, runId, runOpts))
         .catch(async (err) => {
@@ -403,7 +403,7 @@ export class JobExecutionManager {
   ): Promise<InlineJobResult | BackgroundJobResult> {
     const { runId } = record;
     if (runOptions.background) {
-      const runOpts = withBackgroundContext(runOptions, (this.scope ?? workflow.providers.getActiveScope()).id);
+      const runOpts = withBackgroundContext(runOptions, this.scope ?? workflow.providers.getActiveScope());
       runRequestExclusive(() => this.executeWorkflowBackground(workflow, jobRegistry, runId, runOpts)).catch(
         async (err) => {
           this.logger.error(`Background workflow execution failed: ${err}`);
@@ -539,8 +539,10 @@ export class JobExecutionManager {
     try {
       const runner = { ...record.runner, pid: currentPid(), hostname: getHostname() };
       if (!(await this.updateState(runId, { runner }))) return;
-      const scopeId = this.scope?.id ?? job.providers.getActiveScope().id;
-      const opts = withBackgroundContext<ExecuteJobOptions>({ sessionId: record.sessionId, authInfo: {} }, scopeId);
+      const opts = withBackgroundContext<ExecuteJobOptions>(
+        { sessionId: record.sessionId, authInfo: {} },
+        this.scope ?? job.providers.getActiveScope(),
+      );
       await this.executeJobInline(job, record.input, runId, opts).catch(() => undefined);
     } finally {
       flusher.stop();
@@ -571,10 +573,9 @@ export class JobExecutionManager {
     try {
       if (!(await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } })))
         return;
-      const scopeId = this.scope?.id ?? workflow.providers.getActiveScope().id;
       const opts = withBackgroundContext<ExecuteWorkflowOptions>(
         { sessionId: record.sessionId, authInfo: {}, workflowInput },
-        scopeId,
+        this.scope ?? workflow.providers.getActiveScope(),
       );
       const jobs = this.options.workflows?.jobs;
       if (!jobs) throw new JobRunnerBootError(runId, 'the server has no jobs for the steps');
@@ -799,10 +800,9 @@ export class JobExecutionManager {
     const job = this.options.findJob?.(record.jobName);
     if (!job?.metadata.cleanup) return;
     try {
-      const scopeId = this.scope?.id ?? job.providers.getActiveScope().id;
       const { context } = withBackgroundContext<ExecuteJobOptions>(
         { sessionId: record.sessionId, authInfo: {} },
-        scopeId,
+        this.scope ?? job.providers.getActiveScope(),
       );
       const contextProviders = context ? await jobContextProviders(job, context) : undefined;
       const instance = job.create(await job.parseInput(record.input), {
@@ -1254,9 +1254,9 @@ export class JobExecutionManager {
 /**
  * A background run outlives the request, so it runs with a context of its own: a copy of the caller's
  * context (same session, auth, trace and context tokens, no transport), or, for a caller without one
- * (a trigger, in-process code), a fresh context for its auth and session in scope `scopeId`.
+ * (a trigger, in-process code), a fresh context for its auth and session in `scope`, with the scope's `fetch` settings.
  */
-function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options, scopeId: string): Options {
+function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options, scope: ScopeEntry): Options {
   // The call ends before the run does: progress is kept on the run, not sent under the call's token
   opts = { ...opts, progressTarget: undefined };
   if (opts.context) return { ...opts, context: detachedRunContext(opts.context) };
@@ -1265,9 +1265,10 @@ function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options,
     opts.sessionId ?? (typeof sessionFromAuth === 'string' && sessionFromAuth ? sessionFromAuth : undefined);
   const context = new FrontMcpContext({
     sessionId: sessionId ?? `anon:${randomUUID()}`,
-    scopeId,
+    scopeId: scope.id,
     // The caller's auth as it handed it to the job execution manager
     authInfo: opts.authInfo as ConstructorParameters<typeof FrontMcpContext>[0]['authInfo'],
+    config: scope.metadata.fetch,
   });
   return { ...opts, context };
 }
