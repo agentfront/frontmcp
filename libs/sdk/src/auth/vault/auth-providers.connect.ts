@@ -72,6 +72,8 @@ export interface AuthProvidersConnectOptions {
   confirmationCode?: boolean;
   /** Whether the client of a request is asked to open a page by URL elicitation, rather than told by the model. */
   asksByUrlElicitation?: (ctx: FrontMcpContext) => boolean;
+  /** Whether a link opens only in a browser signed in as its user (`auth.connect.requireSignedInBrowser`). */
+  linksBoundToBrowser?: () => boolean;
 }
 
 /**
@@ -93,7 +95,8 @@ export class AuthProvidersConnect {
    * signed in. Undefined when the provider has no connect page, or a named `connection` and no `connections: true`.
    * With `confirmationCode`, for a client that is asked to open pages by URL elicitation, `url` asks for
    * `confirmationCode`, which only that elicitation shows, and `codeFreeUrl` is a second link that asks for none: the one
-   * an answer that asks the client nothing gives the model.
+   * an answer that asks the client nothing gives the model. Where links are not bound to a signed-in browser, every link
+   * asks for the code and there is no `codeFreeUrl`: only a URL elicitation can then connect the provider.
    */
   linkFor(
     providerName: string,
@@ -117,14 +120,15 @@ export class AuthProvidersConnect {
       exp: Date.now() + CONNECT_LINK_TTL_MS,
       ...(confirm && { confirm: true as const }),
     });
-    if (!this.options.confirmationCode || !this.options.asksByUrlElicitation?.(ctx)) {
+    const bound = this.options.linksBoundToBrowser?.() === true;
+    if (!this.options.confirmationCode || (bound && !this.options.asksByUrlElicitation?.(ctx))) {
       return { url: this.urlOf(link(false), ctx) };
     }
     const confirmed = link(true);
     return {
       url: this.urlOf(confirmed, ctx),
       confirmationCode: connectConfirmationCode(this.options.signingSecret, confirmed.jti),
-      codeFreeUrl: this.urlOf(link(false), ctx),
+      ...(bound && { codeFreeUrl: this.urlOf(link(false), ctx) }),
     };
   }
 

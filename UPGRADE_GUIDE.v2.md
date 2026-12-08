@@ -296,7 +296,8 @@ Connect links in `local` and `remote` mode (BC2-070):
   the tool again for a new link.
 - Optional: `authProvidersVault: { confirmationCode: true }` makes the connect page ask for a code that only the
   client's URL elicitation shows. Turn it on where links can't be bound to a browser (`transparent` mode, or
-  `requireSignedInBrowser: false`) and your users' clients declare URL-mode elicitation.
+  `requireSignedInBrowser: false`) and your users' clients declare URL-mode elicitation. There every link asks for the
+  code, so a client without URL-mode elicitation gets no connect link.
 
 Steps for BC2-010 and BC2-028:
 

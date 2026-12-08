@@ -197,7 +197,7 @@ async function missingProviderOf(
   if (connectPage && 'url' in connectPage) {
     const { url, confirmationCode, codeFreeUrl } = connectPage;
     if (confirmationCode === undefined) return { name, authUrl: url };
-    return { name, authUrl: codeFreeUrl ?? url, confirmation: { url, code: confirmationCode } };
+    return { name, ...(codeFreeUrl && { authUrl: codeFreeUrl }), confirmation: { url, code: confirmationCode } };
   }
   if (connectPage) return { name, signInRequired: true };
   if (viaCredentials) return viaCredentials;

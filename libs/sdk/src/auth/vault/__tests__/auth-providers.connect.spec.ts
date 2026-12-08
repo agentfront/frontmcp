@@ -557,7 +557,7 @@ describe('a confirmation code on the connect page (#1694)', () => {
     ]);
   });
 
-  it('gives a retry that carries the answer to the URL elicitation a link that asks for no code', async () => {
+  it('gives a retry that carries the answer to the URL elicitation no link that skips the code', async () => {
     const { message } = await rpc20260728(
       server.handler,
       'tools/call',
@@ -567,22 +567,59 @@ describe('a confirmation code on the connect page (#1694)', () => {
         capabilities: URL_MODE,
       },
     );
+
+    expect(message.result?.['isError']).toBe(true);
+    expect((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl).toBeUndefined();
+    expect(JSON.stringify(message.result)).not.toContain('/oauth/connect');
+  });
+
+  it('gives a client without URL-mode elicitation no link, since no browser binds it to its user', async () => {
+    const message = await callContact(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
+
+    expect(message.result?.['isError']).toBe(true);
+    expect((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl).toBeUndefined();
+    expect(JSON.stringify(message.result)).not.toContain('/oauth/connect');
+  });
+});
+
+describe('a confirmation code on a connect page bound to the signed-in browser (#1694)', () => {
+  const URL_MODE = { elicitation: { url: {} } };
+  let server: TestFetchServer;
+  let tokenFor: (sub: string) => Promise<string>;
+
+  beforeAll(async () => {
+    server = await serverWith(remoteMode(), crm, undefined, DeskApp, {
+      confirmationCode: true,
+      elicitation: { enabled: true },
+    });
+    tokenFor = remoteTokenFor(server);
+  });
+
+  it('gives a retry that carries the answer to the URL elicitation a link that asks for no code', async () => {
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'crm_contact', arguments: {}, inputResponses: { 'connect-crm': { action: 'accept', content: {} } } },
+      { headers: { host: HOST, authorization: `Bearer ${await tokenFor('sara')}` }, capabilities: URL_MODE },
+    );
     const authUrl = String((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl);
     const connectPath = authUrl.slice(RESOURCE.length);
+    const browser = signedInBrowser(server, 'sara');
 
     expect(message.result?.['isError']).toBe(true);
     expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
-    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).not.toContain('confirmationCode');
-    expect(await submit(server, connectPath, 'crm_sara_s4ra')).toContain('is now connected');
+    expect(await (await httpGet(server.handler, connectPath, HOST, browser)).text()).not.toContain('confirmationCode');
+    expect(await submit(server, connectPath, 'crm_sara_s4ra', browser)).toContain('is now connected');
   });
 
   it("isn't asked for by the link a client without URL-mode elicitation gives the model", async () => {
-    const message = await callContact(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
-    const connectPath = await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'quinn'));
+    const message = await callContact(server, await tokenFor('quinn'));
+    const connectPath = await connectPathFrom(server, await tokenFor('quinn'));
+    const browser = signedInBrowser(server, 'quinn');
 
     expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
-    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).not.toContain('confirmationCode');
-    expect(await submit(server, connectPath, 'crm_quinn_qu1n')).toContain('is now connected');
+    expect(await (await httpGet(server.handler, connectPath, HOST, browser)).text()).not.toContain('confirmationCode');
+    expect(await submit(server, connectPath, 'crm_quinn_qu1n', browser)).toContain('is now connected');
   });
 });
 

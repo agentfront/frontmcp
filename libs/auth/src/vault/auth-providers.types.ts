@@ -545,8 +545,9 @@ export interface AuthProvidersVaultOptions {
    * `elicitation: { enabled: true }`), and the page takes a value only with it; a wrong code uses one of the link's
    * five attempts. It proves that the person on the page is the one their MCP client asked, which matters most where
    * the link can't be bound to a signed-in browser (`transparent` mode, `auth.connect.requireSignedInBrowser: false`).
-   * The elicitation opens its own link; the link given to the model in an `isError` result asks for no code, also when
-   * a client with URL-mode elicitation is asked nothing (a 2026-07-28 retry that carries its answer, a task).
+   * The elicitation opens its own link. Where links are bound to a signed-in browser, the link given to the model in an
+   * `isError` result asks for no code, also when a client with URL-mode elicitation is asked nothing (a 2026-07-28
+   * retry that carries its answer, a task). Where they are not, every link asks for the code and the model gets none.
    * @default false
    */
   confirmationCode?: boolean;

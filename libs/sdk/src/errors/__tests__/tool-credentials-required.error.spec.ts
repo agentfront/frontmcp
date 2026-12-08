@@ -196,5 +196,25 @@ describe('ToolCredentialsRequiredError', () => {
       expect(answered.urlElicitations()).toEqual([]);
       expect(answered.getPublicMessage()).toBe(`Connect github and vault to use deploy: ${CONNECT_URL}`);
     });
+
+    it('asks for the code in the URL elicitation and gives the model no page when no page skips the code', () => {
+      const answered = new ToolCredentialsRequiredError({
+        toolId: 'deploy',
+        providers: ['github'],
+        confirmations: { github: { url: CODED_URL, code: 'K7QM-2XRA' } },
+      });
+
+      expect(answered.urlElicitations()).toEqual([
+        {
+          key: 'connect-github',
+          url: CODED_URL,
+          message:
+            'Connect github to continue: tool "deploy" needs it. The page asks for this confirmation code: K7QM-2XRA',
+        },
+      ]);
+      expect(answered.authUrl).toBeUndefined();
+      expect(answered.getPublicMessage()).toBe('Connect github to use deploy.');
+      expect(JSON.stringify(errorResultOf(answered, false))).not.toMatch(/K7QM-2XRA|asks-for-the-code/);
+    });
   });
 });

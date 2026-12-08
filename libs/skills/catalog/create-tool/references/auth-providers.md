@@ -466,9 +466,11 @@ Two guards decide who can use a link (#1694):
   and the page takes a value only with it; a wrong code uses one of the five attempts. It proves the person on the
   page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
   declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The URL elicitation opens its own link,
-  which asks for the code; the link an `isError` result gives the model asks for none. That is the answer for a client
-  without URL-mode elicitation, and for one that has it when the answer asks it nothing: a 2026-07-28 retry that
-  already carries its answer, a tool whose other provider has no connect page, or a task.
+  which asks for the code. Where links are bound to a signed-in browser, the link an `isError` result gives the model
+  asks for none. That is the answer for a client without URL-mode elicitation, and for one that has it when the answer
+  asks it nothing: a 2026-07-28 retry that already carries its answer, a tool whose other provider has no connect page,
+  or a task. Where links are not bound (`transparent` mode, `requireSignedInBrowser: false`), every link asks for the
+  code and the `isError` result gives the model no link: only a client with URL-mode elicitation can connect.
 
 ## Several accounts per provider
 

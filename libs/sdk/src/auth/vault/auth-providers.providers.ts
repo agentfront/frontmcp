@@ -90,6 +90,8 @@ export interface AuthProvidersConnectSite {
   confirmationCode: boolean;
   /** Whether the client of a request is asked to open a page by URL elicitation */
   asksByUrlElicitation: (ctx: FrontMcpContext) => boolean;
+  /** Whether a link opens only in a browser signed in as its user (`auth.connect.requireSignedInBrowser`) */
+  linksBoundToBrowser: () => boolean;
 }
 
 /**
@@ -380,6 +382,8 @@ function connectSiteOf(
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
     confirmationCode: options.confirmationCode === true,
     asksByUrlElicitation: (ctx) => clientAsksByUrlElicitation(scope.notifications, ctx),
+    linksBoundToBrowser: () =>
+      (scope.auth as { requiresSignedInBrowser?: boolean } | undefined)?.requiresSignedInBrowser === true,
   };
 }
 

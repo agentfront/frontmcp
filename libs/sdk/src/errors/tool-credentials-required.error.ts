@@ -22,9 +22,9 @@
  * In local and remote mode the connect link opens only in a browser signed in to the server as its user (#1694), so the
  * model may pass it on. It still stays out of the error's `message`, which reaches logs, workflow errors and audit
  * trails: only the public message adds it. With `authProvidersVault.confirmationCode`, a provider's URL elicitation
- * opens a second link that asks for a code, and only its message shows the code: the link the model reads asks for none,
- * so an answer that asks the client nothing (a retry that already carries its answer, another provider without a page,
- * a task) still gives a page the user can complete.
+ * opens a link that asks for a code, and only its message shows the code. Where links are bound to a signed-in browser,
+ * the link the model reads asks for none, so an answer that asks the client nothing (a retry that already carries its
+ * answer, another provider without a page, a task) still gives a page the user can complete; elsewhere it gets none.
  */
 import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
 import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
@@ -116,7 +116,10 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     if (this.signInRequired) return [];
     const pages = this.providers.map((provider) => ({
       provider,
-      url: this.authUrls[provider] ?? (this.providers.length === 1 ? this.authUrl : undefined),
+      url:
+        this.confirmations[provider]?.url ??
+        this.authUrls[provider] ??
+        (this.providers.length === 1 ? this.authUrl : undefined),
     }));
     if (pages.some((page) => !page.url || !isAbsoluteHttpUrl(page.url))) return [];
     return pages.map(({ provider, url }) => {
@@ -124,7 +127,7 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
       const message = `Connect ${provider} to continue: tool "${this.toolId}" needs it.`;
       return {
         key: `connect-${provider}`,
-        url: confirmation?.url ?? (url as string),
+        url: url as string,
         message: confirmation ? `${message} The page asks for this confirmation code: ${confirmation.code}` : message,
       };
     });
