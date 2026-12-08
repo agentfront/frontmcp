@@ -112,6 +112,65 @@ describe('ExpressHostAdapter', () => {
     });
   });
 
+  describe('CORS preflights', () => {
+    async function send(adapter: ExpressHostAdapter, method: string, path: string): Promise<number> {
+      const server = http.createServer(adapter.getHandler());
+      await new Promise<void>((resolve) => server.listen(0, resolve));
+      const port = (server.address() as { port: number }).port;
+      try {
+        return await new Promise<number>((resolve, reject) => {
+          const request = http.request({ ...noKeepAlive, host: '127.0.0.1', port, path, method }, (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          });
+          request.on('error', reject).end();
+        });
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+
+    const markOf = (req: object): unknown =>
+      Object.getOwnPropertySymbols(req)
+        .map((symbol) => (req as Record<symbol, unknown>)[symbol])
+        .find((value) => typeof value === 'object' && value !== null && 'origin' in value);
+
+    it('marks an OPTIONS request with its cors options and passes it on without the cors middleware', async () => {
+      const corsOptions = { origin: 'https://app.example' };
+      const adapter = new ExpressHostAdapter({ cors: corsOptions });
+      let mark: unknown;
+      adapter.registerRoute('OPTIONS', '/mcp', (req: object, res: any) => {
+        mark = markOf(req);
+        res.status(204).end();
+      });
+
+      expect(await send(adapter, 'OPTIONS', '/mcp')).toBe(204);
+      expect(mark).toBe(corsOptions);
+      expect(mockCorsMiddleware).not.toHaveBeenCalled();
+    });
+
+    it('runs the cors middleware for any other method', async () => {
+      const adapter = new ExpressHostAdapter({ cors: { origin: true } });
+      adapter.registerRoute('GET', '/mcp', (_req: unknown, res: any) => res.status(200).end());
+
+      expect(await send(adapter, 'GET', '/mcp')).toBe(200);
+      expect(mockCorsMiddleware).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves an OPTIONS request to a public CORS path unmarked', async () => {
+      const adapter = new ExpressHostAdapter({ cors: { origin: true }, publicCorsPaths: ['/card'] } as never);
+      let mark: unknown = 'unset';
+      adapter.registerRoute('OPTIONS', '/card', (req: object, res: any) => {
+        mark = markOf(req);
+        res.status(204).end();
+      });
+
+      expect(await send(adapter, 'OPTIONS', '/card')).toBe(204);
+      expect(mark).toBeUndefined();
+      expect(mockCorsMiddleware).not.toHaveBeenCalled();
+    });
+  });
+
   describe('response headers', () => {
     it('should expose Mcp-Session-Id in Access-Control-Expose-Headers when CORS is enabled', async () => {
       const adapter = new ExpressHostAdapter({ cors: { origin: true } });
