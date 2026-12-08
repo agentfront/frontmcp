@@ -82,8 +82,8 @@ export function mcpPathOf(entryPath: string | undefined): string {
 
 /**
  * File-based discovery for the bridge: the generated file is synced now (notices on stderr, since stdout carries
- * JSON-RPC), `sync` regenerates it before a restart, and `outFile` is left out of the watcher so the bridge's own
- * write does not restart the child a second time.
+ * JSON-RPC), `sync` regenerates it before a restart, one run at a time so an older listing never overwrites a newer
+ * one, and `outFile` is left out of the watcher so the bridge's own write does not restart the child a second time.
  */
 export async function bridgeDiscovery(
   projectRoot: string,
@@ -93,9 +93,11 @@ export async function bridgeDiscovery(
   const { syncDiscoveredForConfig } = await import('../../discover/run-discover.js');
   const { discoverSettings } = await import('../../discover/discover.js');
   await syncDiscoveredForConfig(projectRoot, config, (message) => process.stderr.write(`${message}\n`));
+  let running: Promise<void> = Promise.resolve();
   return {
     outFile: path.resolve(projectRoot, discoverSettings(config.discover).out),
-    sync: (log) => syncDiscoveredForConfig(projectRoot, config, log),
+    sync: (log) =>
+      (running = running.catch(() => undefined).then(() => syncDiscoveredForConfig(projectRoot, config, log))),
   };
 }
 

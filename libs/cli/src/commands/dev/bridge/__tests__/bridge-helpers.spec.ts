@@ -59,6 +59,45 @@ describe('bridge discovery', () => {
     expect(notices).toEqual([expect.stringContaining('2 entries')]);
   });
 
+  it('runs one sync at a time, so a slower earlier listing never overwrites a newer one', async () => {
+    jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const discovery = await bridgeDiscovery(root, { discover: true });
+    const readdir = fsp.readdir.bind(fsp) as (...args: unknown[]) => Promise<unknown>;
+    let releaseFirst: () => void = () => undefined;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let calls = 0;
+    jest.spyOn(fsp, 'readdir').mockImplementation((async (...args: unknown[]) => {
+      const listed = await readdir(...args);
+      if (++calls === 1) await firstHeld;
+      return listed;
+    }) as never);
+    await fsp.writeFile(path.join(root, 'src/tools/subtract.tool.ts'), 'export default {};\n');
+    const first = discovery.sync(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await fsp.writeFile(path.join(root, 'src/tools/multiply.tool.ts'), 'export default {};\n');
+    const second = discovery.sync(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    releaseFirst();
+
+    await Promise.all([first, second]);
+
+    expect(await generated()).toContain("from './tools/multiply.tool'");
+  });
+
+  it('keeps syncing after a failed run', async () => {
+    jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const discovery = await bridgeDiscovery(root, { discover: true });
+    jest.spyOn(fsp, 'readdir').mockRejectedValueOnce(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
+    await fsp.writeFile(path.join(root, 'src/tools/subtract.tool.ts'), 'export default {};\n');
+
+    await expect(discovery.sync(() => undefined)).rejects.toThrow('EACCES');
+    await discovery.sync(() => undefined);
+
+    expect(await generated()).toContain("from './tools/subtract.tool'");
+  });
+
   it('does nothing without discover in the config', async () => {
     const discovery = await bridgeDiscovery(root, {});
 
@@ -101,6 +140,32 @@ describe('createDevWatcher ignorePaths', () => {
 
       expect(changes).toContain('main.ts');
       expect(changes).not.toContain('generated.ts');
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it('restarts for an added .mts or .cts source file', async () => {
+    const changes: string[] = [];
+    const log = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), reloadEvent: jest.fn() } as never;
+    const watcher = createDevWatcher({
+      rootDir: root,
+      debounceMs: 20,
+      log,
+      onChange: (trigger) => changes.push(trigger),
+    });
+    watcher.start();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      for (const file of ['add.tool.mts', 'sub.tool.cts']) {
+        await fsp.writeFile(path.join(root, file), 'export {};\n');
+        const until = Date.now() + 3000;
+        while (!changes.includes(file) && Date.now() < until) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+
+      expect(changes).toEqual(expect.arrayContaining(['add.tool.mts', 'sub.tool.cts']));
     } finally {
       watcher.stop();
     }
