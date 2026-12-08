@@ -47,6 +47,54 @@ test.describe('a server on the built-in host', () => {
     expect(await web.json()).toEqual({ id: '7' });
   });
 
+  test('reads the charset of a JSON body from its own parameter, not from a quoted value', async ({ server }) => {
+    const post = (contentType: string) =>
+      fetch(`${server.info.baseUrl}/form`, {
+        method: 'POST',
+        headers: { 'content-type': contentType },
+        body: '{"a":1}',
+      });
+
+    const quoted = await post('application/json; profile="a; charset=iso-8859-1"; charset="utf-8"');
+    const latin1 = await post('application/json; profile="x"; charset="iso-8859-1"');
+
+    expect([quoted.status, await quoted.json()]).toEqual([200, { body: { a: 1 } }]);
+    expect(latin1.status).toBe(415);
+  });
+
+  test('takes a legacy SSE message sent with a quoted UTF-8 charset', async ({ server }) => {
+    const controller = new AbortController();
+    const stream = await fetch(`${server.info.baseUrl}/sse`, {
+      headers: { accept: 'text/event-stream' },
+      signal: controller.signal,
+    });
+    try {
+      const reader = stream.body!.getReader();
+      let received = '';
+      while (!/event: endpoint\ndata: (\S+)/.test(received)) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        received += new TextDecoder().decode(value);
+      }
+      const endpoint = /event: endpoint\ndata: (\S+)/.exec(received)?.[1] ?? '';
+      const post = (contentType: string) =>
+        fetch(new URL(endpoint, server.info.baseUrl), {
+          method: 'POST',
+          headers: { 'content-type': contentType },
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+        });
+
+      const quoted = await post('application/json; charset="UTF-8"');
+      const latin1 = await post('application/json; charset=latin1');
+
+      expect(endpoint).toContain('sessionId=');
+      expect(quoted.status).toBe(202);
+      expect(latin1.status).toBe(415);
+    } finally {
+      controller.abort();
+    }
+  });
+
   test('warns once of the retired future.builtInHost, naming BC2-001', async ({ server }) => {
     const notices = server.getLogs().filter((line) => line.includes('future.builtInHost is no longer an option'));
 
