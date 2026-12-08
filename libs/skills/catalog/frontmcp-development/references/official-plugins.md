@@ -403,7 +403,7 @@ CodeCallPlugin.init({
 });
 ```
 
-- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'` / `hideFromDiscovery`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system:`, `internal:` or `__`.
+- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'` / `hideFromDiscovery`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system.`, `internal.` (or their 1.x `system:`, `internal:`) or `__`.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.
 - `codecall.searchSkills` and `codecall.searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.
 - `directCalls.allowedTools` and `directCalls.filter` only narrow the base policy; listing a withheld tool does not make it callable. Unlisted tools are refused.

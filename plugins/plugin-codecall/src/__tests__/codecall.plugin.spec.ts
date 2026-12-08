@@ -8,9 +8,20 @@ import CodeCallConfig from '../providers/code-call.config';
 import { ToolSearchService } from '../services';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
+import { ExecuteTool, SearchTool } from '../tools';
 
 type ValueProvider = Extract<ProviderType, { useValue: unknown }>;
 type FactoryProvider = Extract<ProviderType, { useFactory: unknown }>;
+
+/** A CodeCall meta-tool as the plugin registers it: owned by the plugin, from one of CodeCall's tool classes. */
+function metaTool(name: string) {
+  return {
+    name,
+    fullName: name,
+    owner: { kind: 'plugin', id: 'codecall' },
+    record: { provide: name === 'codecall.execute' ? ExecuteTool : SearchTool },
+  };
+}
 
 describe('CodeCallPlugin', () => {
   describe('constructor', () => {
@@ -248,7 +259,11 @@ describe('CodeCallPlugin', () => {
     let plugin: CodeCallPlugin;
     let mockLogger: { verbose: jest.Mock; info: jest.Mock; warn: jest.Mock; error: jest.Mock; child: jest.Mock };
 
-    const createMockFlowCtx = (tools: Array<{ tool: { name?: string; fullName?: string; metadata?: any } }>) => {
+    const createMockFlowCtx = (
+      tools: Array<{
+        tool: { name?: string; fullName?: string; metadata?: any; owner?: { kind: string; id: string } };
+      }>,
+    ) => {
       let resolvedTools = tools;
       return {
         state: {
@@ -302,8 +317,8 @@ describe('CodeCallPlugin', () => {
     it('should always show codecall: meta-tools in codecall_only mode', async () => {
       plugin = createPluginWithLogger({ mode: 'codecall_only' });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
-        { tool: { name: 'codecall.describe' } },
+        { tool: metaTool('codecall.search') },
+        { tool: metaTool('codecall.describe') },
         { tool: { name: 'other:tool' } },
       ]);
 
@@ -313,6 +328,18 @@ describe('CodeCallPlugin', () => {
       expect(filtered).toHaveLength(2);
       expect(filtered.map((t: any) => t.tool.name)).toContain('codecall.search');
       expect(filtered.map((t: any) => t.tool.name)).toContain('codecall.describe');
+    });
+
+    it('hides an app tool named with the codecall. prefix in codecall_only mode', async () => {
+      plugin = createPluginWithLogger({ mode: 'codecall_only' });
+      const flowCtx = createMockFlowCtx([
+        { tool: metaTool('codecall.search') },
+        { tool: { name: 'codecall.export', fullName: 'crm.codecall.export', owner: { kind: 'app', id: 'crm' } } },
+      ]);
+
+      await plugin.adjustListTools(flowCtx);
+
+      expect(flowCtx.resolvedToolsAfter.map((t: any) => t.tool.name)).toEqual(['codecall.search']);
     });
 
     it('should show tools with visibleInListTools=true in codecall_only mode', async () => {
@@ -335,7 +362,7 @@ describe('CodeCallPlugin', () => {
       const flowCtx = createMockFlowCtx([
         { tool: { name: 'tool1' } },
         { tool: { name: 'tool2' } },
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
       ]);
 
       await plugin.adjustListTools(flowCtx);
@@ -390,7 +417,7 @@ describe('CodeCallPlugin', () => {
     it('should handle tools with fullName instead of name', async () => {
       plugin = createPluginWithLogger({ mode: 'codecall_only' });
       const flowCtx = createMockFlowCtx([
-        { tool: { fullName: 'codecall.execute' } },
+        { tool: { ...metaTool('codecall.execute'), name: undefined } },
         { tool: { fullName: 'other:tool' } },
       ]);
 
@@ -403,7 +430,7 @@ describe('CodeCallPlugin', () => {
 
     it('should log before and after tool counts', async () => {
       plugin = createPluginWithLogger({ mode: 'codecall_only' });
-      const flowCtx = createMockFlowCtx([{ tool: { name: 'codecall.search' } }, { tool: { name: 'other:tool' } }]);
+      const flowCtx = createMockFlowCtx([{ tool: metaTool('codecall.search') }, { tool: { name: 'other:tool' } }]);
 
       await plugin.adjustListTools(flowCtx);
 
@@ -469,7 +496,7 @@ describe('CodeCallPlugin', () => {
     it('without appIds: codecall_only hides ALL non-codecall tools (root-level = all apps)', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_only' });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
         { tool: { name: 'add', owner: { kind: 'app', id: 'calc' } } },
         { tool: { name: 'get_products', owner: { kind: 'app', id: 'ecommerce' } } },
       ]);
@@ -483,8 +510,8 @@ describe('CodeCallPlugin', () => {
     it('with appIds: only hides tools from managed apps, others remain visible', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_only', appIds: ['ecommerce'] });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
-        { tool: { name: 'codecall.execute' } },
+        { tool: metaTool('codecall.search') },
+        { tool: metaTool('codecall.execute') },
         { tool: { name: 'add', owner: { kind: 'app', id: 'calc' } } },
         { tool: { name: 'get_products', owner: { kind: 'app', id: 'ecommerce' } } },
         { tool: { name: 'post_checkout', owner: { kind: 'app', id: 'ecommerce' } } },
@@ -504,7 +531,7 @@ describe('CodeCallPlugin', () => {
     it('with appIds covering multiple apps: hides tools from all managed apps', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_only', appIds: ['ecommerce', 'calc'] });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
         { tool: { name: 'add', owner: { kind: 'app', id: 'calc' } } },
         { tool: { name: 'get_products', owner: { kind: 'app', id: 'ecommerce' } } },
         { tool: { name: 'list_users', owner: { kind: 'app', id: 'admin' } } },
@@ -520,7 +547,7 @@ describe('CodeCallPlugin', () => {
     it('with appIds: tools without owner are not hidden', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_only', appIds: ['ecommerce'] });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
         { tool: { name: 'orphan_tool' } },
         { tool: { name: 'get_products', owner: { kind: 'app', id: 'ecommerce' } } },
       ]);
@@ -537,7 +564,7 @@ describe('CodeCallPlugin', () => {
     it('with appIds: plugin-owned tools are not hidden by app scoping', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_only', appIds: ['ecommerce'] });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
         { tool: { name: 'remember_this', owner: { kind: 'plugin', id: 'remember' } } },
         { tool: { name: 'get_products', owner: { kind: 'app', id: 'ecommerce' } } },
       ]);
@@ -554,7 +581,7 @@ describe('CodeCallPlugin', () => {
     it('with empty appIds array: behaves like no appIds (hides all)', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_only', appIds: [] });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
         { tool: { name: 'add', owner: { kind: 'app', id: 'calc' } } },
       ]);
 
@@ -567,7 +594,7 @@ describe('CodeCallPlugin', () => {
     it('appIds does not affect codecall_opt_in mode (all tools shown)', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_opt_in', appIds: ['ecommerce'] });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
         { tool: { name: 'add', owner: { kind: 'app', id: 'calc' } } },
         { tool: { name: 'get_products', owner: { kind: 'app', id: 'ecommerce' } } },
       ]);
@@ -604,7 +631,7 @@ describe('CodeCallPlugin', () => {
     it('with appIds: managed app tools with visibleInListTools=true still shown', async () => {
       const plugin = createPluginWithLogger({ mode: 'codecall_only', appIds: ['ecommerce'] });
       const flowCtx = createMockFlowCtx([
-        { tool: { name: 'codecall.search' } },
+        { tool: metaTool('codecall.search') },
         { tool: { name: 'get_products', owner: { kind: 'app', id: 'ecommerce' } } },
         {
           tool: {
@@ -633,36 +660,30 @@ describe('CodeCallPlugin', () => {
     });
 
     describe('isCodeCallTool', () => {
-      it('should return true for codecall: prefixed tools', () => {
-        const isCodeCall = (plugin as any).isCodeCallTool({ name: 'codecall.search' });
-        expect(isCodeCall).toBe(true);
+      it("is true for a tool the plugin registered from one of CodeCall's tool classes", () => {
+        expect((plugin as any).isCodeCallTool(metaTool('codecall.search'))).toBe(true);
+        expect((plugin as any).isCodeCallTool(metaTool('codecall.execute'))).toBe(true);
       });
 
-      it('should return false for non-codecall tools', () => {
-        const isCodeCall = (plugin as any).isCodeCallTool({ name: 'other:tool' });
-        expect(isCodeCall).toBe(false);
+      it('is false for an app tool named with the codecall. prefix', () => {
+        const lookalike = {
+          name: 'codecall.export',
+          fullName: 'crm.codecall.export',
+          owner: { kind: 'app', id: 'crm' },
+        };
+        expect((plugin as any).isCodeCallTool(lookalike)).toBe(false);
+        expect((plugin as any).isCodeCallTool({ ...lookalike, record: { provide: class Export {} } })).toBe(false);
       });
 
-      it('should work with fullName property', () => {
-        const isCodeCall = (plugin as any).isCodeCallTool({ fullName: 'codecall.describe' });
-        expect(isCodeCall).toBe(true);
+      it("is false for an app tool built from one of CodeCall's tool classes", () => {
+        expect(
+          (plugin as any).isCodeCallTool({ ...metaTool('codecall.search'), owner: { kind: 'app', id: 'crm' } }),
+        ).toBe(false);
       });
 
-      // Defensive guard: external tool entries can arrive with both name +
-      // fullName absent (or non-string), and a bare `.startsWith` would
-      // throw, taking down the whole list_tools filter. Pin the guarded
-      // behaviour so a regression that removes the `typeof` check fails
-      // here loudly.
-      it('returns false (not throw) when both name and fullName are missing', () => {
-        const isCodeCall = (plugin as any).isCodeCallTool({});
-        expect(isCodeCall).toBe(false);
-      });
-
-      it('returns false when both name and fullName are non-strings', () => {
-        // A pathological caller could set these to numbers/objects via JS
-        // (TS types don't help at runtime). The guard must reject loudly.
-        const isCodeCall = (plugin as any).isCodeCallTool({ name: 42, fullName: null });
-        expect(isCodeCall).toBe(false);
+      it('is false, without throwing, for an entry with no owner or record', () => {
+        expect((plugin as any).isCodeCallTool({})).toBe(false);
+        expect((plugin as any).isCodeCallTool({ name: 42, fullName: null })).toBe(false);
       });
     });
 
@@ -687,7 +708,7 @@ describe('CodeCallPlugin', () => {
 
     describe('shouldShowInListTools', () => {
       it('should always show codecall tools regardless of mode', () => {
-        const codecallTool = { name: 'codecall.invoke' };
+        const codecallTool = metaTool('codecall.invoke');
 
         expect((plugin as any).shouldShowInListTools(codecallTool, 'codecall_only')).toBe(true);
         expect((plugin as any).shouldShowInListTools(codecallTool, 'codecall_opt_in')).toBe(true);

@@ -200,6 +200,22 @@ describe('CodeCall tool policy subject (GHSA-6w3j-82v5-6qrr)', () => {
     });
   });
 
+  it.each(['system', 'internal'])(
+    'blocks the %s app whose 2.0 full names join with ".", in search and in execution',
+    async (appId) => {
+      const entries = [
+        { ...appEntry('wipeConfig', { appId }), fullName: `${appId}.wipeConfig` },
+        appEntry('users:list'),
+      ];
+
+      expect(await indexedToolNames(entries)).toEqual(['users:list']);
+      expect(checkCodeCallToolAccess(scopeWith(entries), configReader({}), `${appId}.wipeConfig`)).toEqual({
+        allowed: false,
+        reason: `Tool "${appId}.wipeConfig" is in a namespace CodeCall never calls`,
+      });
+    },
+  );
+
   it.each(['hidden', 'internal'] as const)(
     'treats visibility "%s" like hideFromDiscovery, in search and in execution',
     async (visibility) => {

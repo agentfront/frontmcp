@@ -8,6 +8,7 @@ import { getRunningTool, ScopeEntry, ToolNotFoundError, type FlowCtxOf } from '@
 
 import CodeCallPlugin from '../codecall.plugin';
 import { asCodeCallDispatch, isInProcessDispatch } from '../security';
+import { ExecuteTool } from '../tools';
 
 jest.mock('@frontmcp/sdk', () => ({
   ...jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk'),
@@ -23,7 +24,13 @@ beforeEach(() => {
 type CallToolFlowCtx = FlowCtxOf<'tools:call-tool'>;
 
 function flowCtxFor(
-  tool: { name: string; fullName: string; owner?: { kind: string; id: string }; metadata?: Record<string, unknown> },
+  tool: {
+    name: string;
+    fullName: string;
+    owner?: { kind: string; id: string };
+    metadata?: Record<string, unknown>;
+    record?: { provide: unknown };
+  },
   ctx: unknown,
   requested?: string,
 ): CallToolFlowCtx {
@@ -84,6 +91,23 @@ describe('CodeCallPlugin.refuseDirectCallOfHiddenTool', () => {
     await expect(pluginFor().refuseDirectCallOfHiddenTool(flowCtxFor(hiddenTool, {}))).rejects.toThrow(
       'Tool "users:list" not found',
     );
+  });
+
+  it('refuses an app tool whose name only starts with codecall., as any other hidden tool', async () => {
+    const lookalike = { name: 'codecall.export', fullName: 'crm.codecall.export', owner: { kind: 'app', id: 'crm' } };
+    await expect(pluginFor().refuseDirectCallOfHiddenTool(flowCtxFor(lookalike, {}))).rejects.toBeInstanceOf(
+      ToolNotFoundError,
+    );
+  });
+
+  it("lets CodeCall's own meta-tools through", async () => {
+    const execute = {
+      name: 'codecall.execute',
+      fullName: 'codecall.execute',
+      owner: { kind: 'plugin', id: 'codecall' },
+      record: { provide: class ConfiguredExecuteTool extends ExecuteTool {} },
+    };
+    await expect(pluginFor().refuseDirectCallOfHiddenTool(flowCtxFor(execute, {}))).resolves.toBeUndefined();
   });
 
   it('lets an in-process dispatch through', async () => {

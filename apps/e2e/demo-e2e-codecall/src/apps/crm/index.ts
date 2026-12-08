@@ -7,6 +7,7 @@ import ActivitiesListTool from './tools/activities-list.tool';
 import ActivitiesLogTool from './tools/activities-log.tool';
 import ActivitiesStatsTool from './tools/activities-stats.tool';
 import AdminPurgeUsersTool from './tools/admin-purge-users.tool';
+import CodeCallLookalikeTool from './tools/codecall-lookalike.tool';
 import CrmResetTool from './tools/crm-reset.tool';
 import RunsReadTool from './tools/runs-read.tool';
 import SystemWipeConfigTool from './tools/system-wipe-config.tool';
@@ -51,6 +52,8 @@ import UsersUpdateTool from './tools/users-update.tool';
     AdminPurgeUsersTool,
     SystemWipeConfigTool,
     UsersExportTool,
+    // Named like a CodeCall meta-tool, and still hidden and refused like the others
+    CodeCallLookalikeTool,
   ],
   resources: [UsersResource],
   prompts: [AnalyzeUserActivityPrompt],
