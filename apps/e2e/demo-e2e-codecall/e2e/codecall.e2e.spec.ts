@@ -104,9 +104,9 @@ test.describe('CodeCall Plugin E2E', () => {
       // Verify search result structure
       expect(searchResult.tools).toBeDefined();
       expect(searchResult.tools.length).toBeGreaterThan(0);
-      // 11 CRM tools (including crm-reset, tickets-get and tickets-sync); the three the access policy withholds are not
+      // 12 CRM tools (including crm-reset, tickets-get, tickets-sync and users-tags); the three the access policy withholds are not
       // indexed.
-      expect(searchResult.totalAvailableTools).toBe(11);
+      expect(searchResult.totalAvailableTools).toBe(12);
 
       // Verify users-list is found with relevance score
       const usersList = searchResult.tools.find((t) => t.name === 'users-list');
@@ -192,6 +192,17 @@ test.describe('CodeCall Plugin E2E', () => {
       expect(result).toHaveTextContent('total');
       expect(result).toHaveTextContent('byType');
       expect(result).toHaveTextContent('byUser');
+    });
+
+    test('describes a Standard Schema output with its JSON Schema, a list included', async ({ mcp }) => {
+      const result = await mcp.tools.call('codecall.describe', { toolNames: ['users-tags'] });
+
+      expect(result).toBeSuccessful();
+      const described = result.json<{ tools: Array<{ name: string; outputSchema: unknown }> }>();
+      expect(described.tools[0]).toMatchObject({
+        name: 'users-tags',
+        outputSchema: { type: 'array', items: { type: 'string' } },
+      });
     });
   });
 

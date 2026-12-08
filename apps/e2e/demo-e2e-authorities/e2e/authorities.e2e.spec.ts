@@ -190,6 +190,14 @@ describe('Authorities E2E', () => {
       expect(result).toBeError();
       await client.disconnect();
     });
+
+    it('runs the tool with the tenant its rule allowed, though a second lookup would point elsewhere', async () => {
+      const client = await connectWithClaims({ sub: 'user-1', tenantId: 'tenant-42' });
+      const result = await client.tools.call('tenant-handle', { tenantId: 'handle-7' });
+      expect(result).toBeSuccessful();
+      expect(result.raw.structuredContent).toEqual({ tenant: 'tenant-42' });
+      await client.disconnect();
+    });
   });
 
   // =============================================

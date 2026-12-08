@@ -28,4 +28,19 @@ test.describe('built-in counters', () => {
     expect(body).toMatch(/^frontmcp_tool_errors_total\{code="INVALID_INPUT",tool="reports\.big-report"\} 1$/m);
     expect(body).not.toMatch(/session_?id|anon:/i);
   });
+
+  test('counts a call whose output misses its outputSchema as an INVALID_OUTPUT error', async ({ mcp, server }) => {
+    expect(await mcp.tools.call('report-total', { broken: false })).toBeSuccessful();
+    expect(await mcp.tools.call('report-total', { broken: true })).toBeError('INVALID_OUTPUT');
+
+    const body = await (await fetch(`${server.info.baseUrl}/metrics`)).text();
+
+    expect(body).toMatch(
+      /^frontmcp_tool_calls_total\{client="[a-z-]+",outcome="ok",tool="reports\.report-total"\} 1$/m,
+    );
+    expect(body).toMatch(
+      /^frontmcp_tool_calls_total\{client="[a-z-]+",outcome="error",tool="reports\.report-total"\} 1$/m,
+    );
+    expect(body).toMatch(/^frontmcp_tool_errors_total\{code="INVALID_OUTPUT",tool="reports\.report-total"\} 1$/m);
+  });
 });

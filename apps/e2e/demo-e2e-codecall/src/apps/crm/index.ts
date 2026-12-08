@@ -18,6 +18,7 @@ import UsersDeleteTool from './tools/users-delete.tool';
 import UsersExportTool from './tools/users-export.tool';
 import UsersGetTool from './tools/users-get.tool';
 import UsersListTool from './tools/users-list.tool';
+import UsersTagsTool from './tools/users-tags.tool';
 import UsersUpdateTool from './tools/users-update.tool';
 
 @App({
@@ -48,6 +49,7 @@ import UsersUpdateTool from './tools/users-update.tool';
     RunsReadTool,
     TicketsGetTool,
     TicketsSyncTool,
+    UsersTagsTool,
     // Withheld by the CodeCall access policy (GHSA-6w3j-82v5-6qrr)
     AdminPurgeUsersTool,
     SystemWipeConfigTool,

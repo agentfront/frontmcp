@@ -14,6 +14,7 @@ import PermissionsTool from './tools/permissions.tool';
 import ProfileAdminTool from './tools/profile-admin.tool';
 import ProfileMultiTool from './tools/profile-multi.tool';
 import PublicTool from './tools/public.tool';
+import TenantHandleTool from './tools/tenant-handle.tool';
 import TenantScopedTool from './tools/tenant-scoped.tool';
 
 @App({
@@ -24,6 +25,7 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
     AdminOnlyTool,
     EditorOrAdminTool,
     TenantScopedTool,
+    TenantHandleTool,
     ProfileAdminTool,
     ProfileMultiTool,
     PermissionsTool,
