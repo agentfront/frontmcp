@@ -169,8 +169,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +142 and +141: the #1773 review fixes (quoted Content-Type parameters, the landing page under throttle.global)
   // Then +3,390 and +3,392: the #1783, #1803, #1823 and #1839 review fixes (ID-JAG endpoint checks, idempotent replays)
   // Then +771 and +776: the last #1839 review fixes (name groups, refused structuredContent, global providers in app flows)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_436_581 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_443_790 },
+  // Then +611 and +611: the #1839 re-review fixes (connect links with a code where no browser binds them, idempotent UI replays)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_437_192 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_444_401 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -262,7 +263,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +820: the review fixes of the 2.0 stack (name collisions, async output checks, flow owners)
 // Then +101: the #1773 review fixes (quoted Content-Type parameters, the landing page under throttle.global)
 // Then +1,790: the #1783, #1803, #1823 and #1839 review fixes (ID-JAG endpoint checks, idempotent replays)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 833_104;
+// Then +20: the #1839 re-review fixes (connect links with a code where no browser binds them, idempotent UI replays)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 833_124;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
