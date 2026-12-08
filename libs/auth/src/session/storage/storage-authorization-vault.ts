@@ -36,7 +36,7 @@ import {
   type VaultConsentRecord,
   type VaultFederatedRecord,
 } from '../authorization-vault';
-import { isConsentedToolOfApp, knownAppIdsOf } from '../consent-tool-owner';
+import { isConsentedToolOfApp, knownAppIdsOf, type ToolOwnerOf } from '../consent-tool-owner';
 
 /**
  * Options for StorageAuthorizationVault
@@ -59,6 +59,12 @@ export interface StorageAuthorizationVaultOptions {
    * @default false
    */
   validateOnRead?: boolean;
+
+  /**
+   * The app that registered a tool, by the id a consent selects it under. With it, consent for a tool counts for its
+   * registered app only, whatever app ids its id starts with. FrontMCP passes one built from the server's tools.
+   */
+  toolOwner?: ToolOwnerOf;
 }
 
 /**
@@ -72,10 +78,12 @@ export class StorageAuthorizationVault implements AuthorizationVault {
   private readonly storage: TypedStorage<AuthorizationVaultEntry>;
   private readonly namespace: string;
   private readonly pendingAuthTtlMs: number;
+  private readonly toolOwner?: ToolOwnerOf;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: StorageAuthorizationVaultOptions = {}) {
     this.namespace = options.namespace ?? 'vault';
     this.pendingAuthTtlMs = options.pendingAuthTtlMs ?? 10 * 60 * 1000;
+    this.toolOwner = options.toolOwner;
 
     // Create a namespaced view if we have a NamespacedStorage
     const namespacedStorage = this.isNamespacedStorage(storage) ? storage.namespace(this.namespace) : storage;
@@ -357,7 +365,9 @@ export class StorageAuthorizationVault implements AuthorizationVault {
     const consentedToolIds = new Set(entry.consent.selectedToolIds);
     const appIds = knownAppIdsOf(entry);
     return allCredentials.filter((cred) => {
-      return Array.from(consentedToolIds).some((toolId) => isConsentedToolOfApp(toolId, cred.appId, appIds));
+      return Array.from(consentedToolIds).some((toolId) =>
+        isConsentedToolOfApp(toolId, cred.appId, appIds, this.toolOwner),
+      );
     });
   }
 
@@ -396,7 +406,7 @@ export class StorageAuthorizationVault implements AuthorizationVault {
 
     // Check if any tool for this app is in consent selection
     const consentedToolIds = consent.selectedToolIds;
-    return consentedToolIds.some((toolId) => isConsentedToolOfApp(toolId, appId, knownAppIdsOf(entry)));
+    return consentedToolIds.some((toolId) => isConsentedToolOfApp(toolId, appId, knownAppIdsOf(entry), this.toolOwner));
   }
 
   async invalidateCredential(vaultId: string, appId: string, providerId: string, reason: string): Promise<void> {

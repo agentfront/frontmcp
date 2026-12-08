@@ -57,6 +57,7 @@ import { CREDENTIAL_CACHE } from './credential-cache';
 import type { CredentialChanges } from './credential-changes';
 import { CREDENTIAL_CHANGES } from './credential-changes.token';
 import { noteHandedOutCredential } from './credential-exposure';
+import { registeredToolOwner } from './registered-tool-owner';
 
 /**
  * Token for lazy loader (internal use)
@@ -296,7 +297,11 @@ export async function registerAuthProvidersVault(
   noteUnappliedProviderOptions(options, logger);
   const { close, ...store } = await vaultStoreOf(options, tokenStorage, logger);
   try {
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
+    // Credential factories' vault binds a consented tool to the app that registered it
+    const baseVault = new InMemoryAuthorizationVault({
+      toolOwner: registeredToolOwner(() => providers.getActiveScope()),
+    });
+    await providers.addDynamicProviders(createAuthProvidersProviders(options, store, baseVault));
     const connectSite = connectSiteOf(providers, options, logger);
     if (connectSite) {
       await providers.addDynamicProviders([createAuthProvidersConnectProvider(store.storage, connectSite)]);

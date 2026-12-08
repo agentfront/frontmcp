@@ -609,6 +609,22 @@ describe('StorageAuthorizationVault', () => {
         expect(filtered.map((credential) => credential.appId)).toEqual(['billing.eu']);
       });
 
+      it("binds the consent to the tool's registered app when the vault is given one, in an entry that knows no app", async () => {
+        const owned = new StorageAuthorizationVault(adapter, {
+          toolOwner: (toolId) => (toolId === 'billing.eu.charge' ? 'billing.eu' : undefined),
+        });
+        const entry = await owned.create({
+          userSub: 'user123',
+          clientId: 'client456',
+          consent: consentFor(['billing.eu.charge', 'billing:refund']),
+        });
+
+        expect(await owned.shouldStoreCredential(entry.id, 'billing.eu')).toBe(true);
+        expect(await owned.shouldStoreCredential(entry.id, 'billing')).toBe(true);
+        await owned.update(entry.id, { ...entry, consent: consentFor(['billing.eu.charge']) });
+        expect(await owned.shouldStoreCredential(entry.id, 'billing')).toBe(false);
+      });
+
       it('does not store a credential for billing on consent to a tool of billing.eu, an authorized app', async () => {
         const entry = await vault.create({
           userSub: 'user123',

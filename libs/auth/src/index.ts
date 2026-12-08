@@ -360,6 +360,7 @@ export type {
   ClientKeyBinding,
   StorageTokenStoreOptions,
   StorageAuthorizationVaultOptions,
+  ToolOwnerOf,
   // Crypto types (re-exported from @frontmcp/utils)
   EncryptedBlob,
   // Transport Session types

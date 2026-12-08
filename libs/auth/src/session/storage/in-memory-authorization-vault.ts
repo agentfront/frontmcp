@@ -19,6 +19,7 @@
 
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
+import type { ToolOwnerOf } from '../consent-tool-owner';
 import { StorageAuthorizationVault } from './storage-authorization-vault';
 
 /**
@@ -36,6 +37,9 @@ export interface InMemoryAuthorizationVaultOptions {
    * @default 600000 (10 minutes)
    */
   pendingAuthTtlMs?: number;
+
+  /** The app that registered a tool, by the id a consent selects it under (see `StorageAuthorizationVaultOptions`). */
+  toolOwner?: ToolOwnerOf;
 }
 
 /**
@@ -55,6 +59,7 @@ export class InMemoryAuthorizationVault extends StorageAuthorizationVault {
     super(memoryAdapter, {
       namespace: options.namespace ?? 'vault',
       pendingAuthTtlMs: options.pendingAuthTtlMs,
+      toolOwner: options.toolOwner,
     });
     this.memoryAdapter = memoryAdapter;
 

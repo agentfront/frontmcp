@@ -35,7 +35,7 @@ import type {
   VaultConsentRecord,
   VaultFederatedRecord,
 } from './authorization-vault';
-import { isConsentedToolOfApp, knownAppIdsOf } from './consent-tool-owner';
+import { isConsentedToolOfApp, knownAppIdsOf, type ToolOwnerOf } from './consent-tool-owner';
 import { encryptedDataSchema, VaultEncryption, type EncryptedData, type VaultSensitiveData } from './vault-encryption';
 
 // ============================================
@@ -107,10 +107,15 @@ const encryptionContextStorage = new AsyncLocalStorage<EncryptionContext>();
  */
 
 export class EncryptedRedisVault implements AuthorizationVault {
+  /**
+   * @param options.toolOwner - The app that registered a tool, by the id a consent selects it under; see
+   *   `StorageAuthorizationVaultOptions.toolOwner`.
+   */
   constructor(
     private readonly redis: any,
     private readonly encryption: VaultEncryption,
     private readonly namespace = 'vault:',
+    private readonly options: { toolOwner?: ToolOwnerOf } = {},
   ) {}
 
   /**
@@ -502,7 +507,9 @@ export class EncryptedRedisVault implements AuthorizationVault {
     const consentedToolIds = new Set(entry.consent.selectedToolIds);
     const appIds = knownAppIdsOf(entry);
     return allCredentials.filter((cred) => {
-      return Array.from(consentedToolIds).some((toolId) => isConsentedToolOfApp(toolId, cred.appId, appIds));
+      return Array.from(consentedToolIds).some((toolId) =>
+        isConsentedToolOfApp(toolId, cred.appId, appIds, this.options.toolOwner),
+      );
     });
   }
 
@@ -537,7 +544,9 @@ export class EncryptedRedisVault implements AuthorizationVault {
     }
 
     const consentedToolIds = entry.consent.selectedToolIds;
-    return consentedToolIds.some((toolId) => isConsentedToolOfApp(toolId, appId, knownAppIdsOf(entry)));
+    return consentedToolIds.some((toolId) =>
+      isConsentedToolOfApp(toolId, appId, knownAppIdsOf(entry), this.options.toolOwner),
+    );
   }
 
   async invalidateCredential(vaultId: string, appId: string, providerId: string, reason: string): Promise<void> {
@@ -595,10 +604,11 @@ export function createEncryptedVault(
   config: {
     pepper?: string;
     namespace?: string;
+    toolOwner?: ToolOwnerOf;
   } = {},
 ): { vault: EncryptedRedisVault; encryption: VaultEncryption } {
   const encryption = new VaultEncryption({ pepper: config.pepper });
-  const vault = new EncryptedRedisVault(redis, encryption, config.namespace);
+  const vault = new EncryptedRedisVault(redis, encryption, config.namespace, { toolOwner: config.toolOwner });
 
   return { vault, encryption };
 }

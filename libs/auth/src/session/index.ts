@@ -311,6 +311,7 @@ export type {
   StorageAuthorizationVaultOptions,
   InMemoryAuthorizationVaultOptions,
 } from './storage';
+export type { ToolOwnerOf } from './consent-tool-owner';
 
 // Redis Session Store
 export { RedisSessionStore } from './redis-session.store';
