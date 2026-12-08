@@ -2,6 +2,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { IconSchema, type Icon } from '@frontmcp/protocol';
 import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils';
 
+import type { EntrySchema, JsonSchemaObject } from '../../schema/entry-schema.types';
 import { type RawZodShape } from '../types';
 import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
 
@@ -68,9 +69,20 @@ export interface FrontMcpPromptMetadata extends ExtendFrontMcpPromptMetadata {
   description?: string;
 
   /**
-   * A list of arguments to use for templating the prompt.
+   * A list of arguments to use for templating the prompt. Leave it out when `argsSchema` declares them.
    */
   arguments?: PromptArgument[];
+
+  /**
+   * The prompt's arguments as a schema (#1841): a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...),
+   * a TypeBox schema or a plain JSON Schema object, describing an object. `prompts/list` lists its properties as the
+   * prompt's arguments (name, description, required), and `prompts/get` validates the arguments with it, so `execute()`
+   * gets the value it gives. MCP sends every argument as a string: a field that wants another type coerces it.
+   */
+  argsSchema?: EntrySchema;
+
+  /** The JSON Schema `argsSchema` is listed from, for a Standard Schema that gives none itself. */
+  argsJsonSchema?: JsonSchemaObject;
 
   /**
    * A list of icons that can be used to represent this resource template.
@@ -97,6 +109,8 @@ export const frontMcpPromptMetadataSchema = z
     title: z.string().optional(),
     description: z.string().optional(),
     arguments: z.array(promptArgumentSchema).optional(),
+    argsSchema: z.instanceof(Object).optional(),
+    argsJsonSchema: z.record(z.string(), z.unknown()).optional(),
     icons: z.array(IconSchema).optional(),
     availableWhen: entryAvailabilitySchema.optional(),
     enabled: enabledOptionSchema.optional(),

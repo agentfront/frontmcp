@@ -21,7 +21,7 @@ export interface PromptMessageInput {
 export type PromptExecuteResult = string | PromptMessageInput[] | Record<string, unknown> | GetPromptResult;
 
 export interface PromptInterface {
-  execute(args: Record<string, string>): Promise<PromptExecuteResult>;
+  execute(args: Record<string, any>): Promise<PromptExecuteResult>;
 }
 
 /**
@@ -48,19 +48,25 @@ type HistoryEntry<T> = {
 
 export type PromptCtorArgs = {
   metadata: PromptMetadata;
-  args: Record<string, string>;
+  args: Record<string, unknown>;
   providers: ProviderRegistryInterface;
   logger: FrontMcpLogger;
   authInfo: AuthInfo;
 };
 
-export abstract class PromptContext extends ExecutionContextBase<PromptExecuteResult> {
+/**
+ * The context of a prompt. `Args` is what `execute()` gets: the arguments as sent, or the value `argsSchema` gives
+ * (`@Prompt` checks `execute()` against it, #1841).
+ */
+export abstract class PromptContext<
+  Args extends Record<string, any> = Record<string, any>,
+> extends ExecutionContextBase<PromptExecuteResult> {
   protected readonly promptId: string;
   protected readonly promptName: string;
   readonly metadata: PromptMetadata;
 
-  /** The arguments passed to the prompt */
-  readonly args: Record<string, string>;
+  /** The arguments passed to the prompt, as `argsSchema` gives them when it is set */
+  readonly args: Args;
 
   // ---- OUTPUT storages (backing fields)
   private _output?: PromptExecuteResult;
@@ -76,10 +82,10 @@ export abstract class PromptContext extends ExecutionContextBase<PromptExecuteRe
     this.promptName = metadata.name;
     this.promptId = metadata.name;
     this.metadata = metadata;
-    this.args = args;
+    this.args = args as Args;
   }
 
-  abstract execute(args: Record<string, string>): Promise<PromptExecuteResult>;
+  abstract execute(args: Args): Promise<PromptExecuteResult>;
 
   /** @deprecated Use `this.auth` or `this.context.authInfo` instead. */
   override get authInfo(): AuthInfo {

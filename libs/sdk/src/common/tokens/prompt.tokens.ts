@@ -7,6 +7,8 @@ export const FrontMcpPromptTokens = {
   name: tokenFactory.meta('name'),
   title: tokenFactory.meta('title'),
   arguments: tokenFactory.meta('arguments'),
+  argsSchema: tokenFactory.meta('argsSchema'),
+  argsJsonSchema: tokenFactory.meta('argsJsonSchema'),
   description: tokenFactory.meta('description'),
   icons: tokenFactory.meta('icons'),
   availableWhen: tokenFactory.meta('availableWhen'),

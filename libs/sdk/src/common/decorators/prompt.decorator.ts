@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { type GetPromptRequest, type GetPromptResult } from '@frontmcp/protocol';
 
 import { parsePackageSpecifier } from '../../esm-loader/package-specifier';
+import type { EntrySchema, InferEntrySchema } from '../../schema/entry-schema.types';
 import { type PromptContext } from '../interfaces';
 import { frontMcpPromptMetadataSchema, type EsmOptions, type PromptMetadata, type RemoteOptions } from '../metadata';
 // ═══════════════════════════════════════════════════════════════════
@@ -35,8 +36,15 @@ function FrontMcpPrompt(providedMetadata: PromptMetadata): ClassDecorator {
   };
 }
 
-export type FrontMcpPromptExecuteHandler = (
-  args: GetPromptRequest['params']['arguments'],
+/** The arguments `execute()` gets: the value `argsSchema` gives (#1841), else the arguments as sent. */
+export type PromptArgsOf<Metadata> = Metadata extends { argsSchema: infer Schema }
+  ? undefined extends Schema
+    ? GetPromptRequest['params']['arguments']
+    : InferEntrySchema<Schema>
+  : GetPromptRequest['params']['arguments'];
+
+export type FrontMcpPromptExecuteHandler<Args = GetPromptRequest['params']['arguments']> = (
+  args: Args,
   ...tokens: unknown[]
 ) => GetPromptResult | Promise<GetPromptResult>;
 
@@ -50,7 +58,7 @@ type FunctionalPromptResult = (() => FrontMcpPromptExecuteHandler) & {
 
 function frontMcpPrompt<T extends PromptMetadata>(
   providedMetadata: T,
-): (handler: FrontMcpPromptExecuteHandler) => FunctionalPromptResult {
+): (handler: FrontMcpPromptExecuteHandler<PromptArgsOf<T>>) => FunctionalPromptResult {
   return (execute) => {
     const metadata = frontMcpPromptMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     const toolFunction = function () {
@@ -123,7 +131,27 @@ type __R<C extends __Ctor> = C extends new (...a: any[]) => infer R
 type __MustExtendPromptCtx<C extends __Ctor> =
   __R<C> extends PromptContext ? unknown : { 'Prompt class error': 'Class must extend PromptContext' };
 
+type __ExecParams<C extends __Ctor> = __R<C> extends { execute: (...args: infer P) => unknown } ? P : never;
+type __IsAny<T> = 0 extends 1 & T ? true : false;
+
+// execute()'s parameter must be exactly what argsSchema gives, or left out
+type __MustArgs<C extends __Ctor, Args> =
+  __IsAny<Args> extends true
+    ? unknown
+    : [__ExecParams<C>] extends [readonly []]
+      ? unknown
+      : __ExecParams<C> extends readonly [infer Param, ...unknown[]]
+        ? [Param] extends [Args]
+          ? [Args] extends [Param]
+            ? unknown
+            : { 'execute() parameter error': 'Parameter type is too wide for argsSchema.'; expected_args_type: Args }
+          : { 'execute() parameter error': 'Parameter type does not match argsSchema.'; expected_args_type: Args }
+        : unknown;
+
 type PromptDecorator = {
+  <S extends EntrySchema>(
+    metadata: Omit<PromptMetadata, 'argsSchema'> & { argsSchema: S },
+  ): <C extends __Ctor>(cls: C & __MustExtendPromptCtx<C> & __MustArgs<C, InferEntrySchema<S>>) => C;
   (metadata: PromptMetadata): <C extends __Ctor>(cls: C & __MustExtendPromptCtx<C>) => C;
   esm: typeof promptEsm;
   remote: typeof promptRemote;

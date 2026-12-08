@@ -17,11 +17,18 @@ import {
   type PromptSafeTransformResult,
   type ScopeEntry,
 } from '../common';
-import { InvalidHookFlowError, InvalidRegistryKindError, MissingPromptArgumentError } from '../errors';
+import {
+  EntrySchemaError,
+  InvalidHookFlowError,
+  InvalidInputError,
+  InvalidRegistryKindError,
+  MissingPromptArgumentError,
+} from '../errors';
 import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
+import { assertObjectInputJsonSchema, requiredJsonSchema, resolveEntrySchema } from '../schema/entry-schema';
 import { promptClassHooksJoin } from './flows/get-prompt.flow';
 import { buildParsedPromptResult } from './prompt.utils';
 
@@ -31,7 +38,7 @@ export class PromptInstance extends PromptEntry {
   readonly hooks: HookRegistry;
 
   constructor(record: PromptRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
-    super(record);
+    super(record, undefined, withSchemaArguments(record.metadata));
     this.owner = owner;
     this._providers = providers;
     this.name = record.metadata.name;
@@ -75,7 +82,7 @@ export class PromptInstance extends PromptEntry {
   /**
    * Create a prompt context (class or function wrapper).
    */
-  override create(args: Record<string, string>, ctx: PromptGetExtra): PromptContext {
+  override create(args: Record<string, unknown>, ctx: PromptGetExtra): PromptContext {
     const metadata = this.metadata;
     // Use context-aware providers from flow if available
     const providers = ctx.contextProviders ?? this._providers;
@@ -106,11 +113,20 @@ export class PromptInstance extends PromptEntry {
   }
 
   /**
-   * Parse and validate arguments against the prompt's argument definitions.
+   * Parse and validate arguments: with `argsSchema`, the value the schema gives (a refusal is `INVALID_INPUT` with
+   * each issue's path); otherwise the arguments, once each required one is present.
    * @param args Arguments from the MCP request
    * @returns Validated arguments
    */
-  override parseArguments(args?: Record<string, string>): Record<string, string> {
+  override async parseArguments(args?: Record<string, string>): Promise<Record<string, unknown>> {
+    const { argsSchema } = this.metadata;
+    if (argsSchema === undefined) return this.listedArguments(args);
+    const parsed = await resolveEntrySchema(argsSchema).zod.safeParseAsync(args ?? {});
+    if (!parsed.success) throw new InvalidInputError('Invalid prompt arguments', parsed.error.issues);
+    return parsed.data as Record<string, unknown>;
+  }
+
+  private listedArguments(args?: Record<string, string>): Record<string, string> {
     const argDefs = this.metadata.arguments ?? [];
     const result: Record<string, string> = {};
 
@@ -167,7 +183,33 @@ class FunctionPromptContext extends PromptContext {
     super(args);
   }
 
-  execute(args: Record<string, string>): Promise<GetPromptResult> {
+  execute(args: Record<string, unknown>): Promise<GetPromptResult> {
     return this.record.provide(args, this) as Promise<GetPromptResult>;
   }
+}
+
+/**
+ * A prompt's metadata with `arguments` listed from its `argsSchema` (#1841): each property of the schema's JSON Schema,
+ * its description, and whether it is required. A schema that gives no object JSON Schema, or both options set, stops
+ * startup with an EntrySchemaError naming the prompt.
+ */
+function withSchemaArguments(metadata: PromptMetadata): PromptMetadata {
+  if (metadata.argsSchema === undefined) return metadata;
+  const entry = `Prompt "${metadata.name}"`;
+  if (metadata.arguments !== undefined) {
+    throw new EntrySchemaError(`${entry}: set arguments or argsSchema, not both: argsSchema lists the arguments.`);
+  }
+  const json = assertObjectInputJsonSchema(
+    entry,
+    requiredJsonSchema(entry, 'argsSchema', metadata.argsSchema, 'input', metadata.argsJsonSchema),
+    'argsSchema',
+  );
+  const properties = (json['properties'] ?? {}) as Record<string, { description?: unknown }>;
+  const required = new Set(Array.isArray(json['required']) ? json['required'] : []);
+  const listed = Object.entries(properties).map(([name, property]) => ({
+    name,
+    ...(typeof property?.description === 'string' && { description: property.description }),
+    required: required.has(name),
+  }));
+  return { ...metadata, arguments: listed };
 }
