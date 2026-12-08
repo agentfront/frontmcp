@@ -1055,13 +1055,16 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const localAuth = this.scope.auth as LocalPrimaryAuth;
     // Who the session vault keeps this sign-in's credentials for, and who the browser's sign-in cookie names
     const vaultOwner = signedInOwnerOf(localAuth, this.rawInput.request, { sub: userSub, email, name }, scopes ?? [], {
-      selectedToolIds: selectedTools,
-      selectedProviderIds: selectedProviders,
-      skippedProviderIds: skippedProviders,
-      consentEnabled,
-      federatedLoginUsed: isFederated,
-      authorizedAppIds,
-      customClaims,
+      audience: resource,
+      consentMetadata: {
+        selectedToolIds: selectedTools,
+        selectedProviderIds: selectedProviders,
+        skippedProviderIds: skippedProviders,
+        consentEnabled,
+        federatedLoginUsed: isFederated,
+        authorizedAppIds,
+        customClaims,
+      },
     });
     if (isQualifiedUser(vaultOwner)) this.state.set('userQualified', vaultOwner.qualified);
 

@@ -974,13 +974,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const customClaims = this.forwardedProviderClaims(session);
     const signedIn = { sub: userSub, email: session.userInfo.email, name: session.userInfo.name };
     const signedInOwner = signedInOwnerOf(localAuth, this.rawInput.request, signedIn, session.scopes, {
-      selectedToolIds,
-      selectedProviderIds,
-      skippedProviderIds,
-      consentEnabled: consentEnabled || undefined,
-      federatedLoginUsed: true,
-      authorizedAppIds,
-      customClaims,
+      audience: session.resource,
+      consentMetadata: {
+        selectedToolIds,
+        selectedProviderIds,
+        skippedProviderIds,
+        consentEnabled: consentEnabled || undefined,
+        federatedLoginUsed: true,
+        authorizedAppIds,
+        customClaims,
+      },
     });
 
     // Create authorization code with consent/federated data

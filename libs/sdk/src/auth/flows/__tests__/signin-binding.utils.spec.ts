@@ -1,7 +1,13 @@
-import { qualifiedUser, readBrowserSignins } from '@frontmcp/auth';
+import { credentialUserOwner, qualifiedUser, readBrowserSignins } from '@frontmcp/auth';
 
 import type { ServerRequest } from '../../../common';
-import { browserSigninCookie, requestOpensConnectPage, signinCookiePath } from '../signin-binding.utils';
+import type { LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
+import {
+  browserSigninCookie,
+  requestOpensConnectPage,
+  signedInOwnerOf,
+  signinCookiePath,
+} from '../signin-binding.utils';
 
 const SECRET = 'browser-signin-secret-32-bytes-min';
 
@@ -81,5 +87,30 @@ describe('browserSigninCookie (#1694)', () => {
     expect(requestOpensConnectPage(browser, true, tenantB, SECRET)).toBe(false);
     expect(requestOpensConnectPage(browser, true, '123', SECRET)).toBe(false);
     expect(requestOpensConnectPage(browser, false, tenantB, SECRET)).toBe(true);
+  });
+});
+
+describe('signedInOwnerOf', () => {
+  const ISSUER = 'https://auth.example.com';
+  const RESOURCE = 'https://mcp.example.com/mcp';
+  const localAuth = (tenant: unknown) =>
+    ({
+      options: { tenant },
+      issuerFor: () => ISSUER,
+      accessTokenClaims: (user: { sub: string }, scopes: string[]) => ({ sub: user.sub, scope: scopes.join(' ') }),
+    }) as unknown as Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims'>;
+
+  it('reads the tenant from the audience the token will name, as session verification does', () => {
+    const owner = signedInOwnerOf(localAuth('aud'), requestWith({ host: 'localhost' }), { sub: 'alice' }, [], {
+      audience: RESOURCE,
+    });
+
+    expect(owner).toEqual(credentialUserOwner({ sub: 'alice', issuer: ISSUER, tenantId: RESOURCE }));
+  });
+
+  it('names the bare subject without auth.tenant', () => {
+    expect(signedInOwnerOf(localAuth(undefined), requestWith({}), { sub: 'alice' }, [], { audience: RESOURCE })).toBe(
+      'alice',
+    );
   });
 });

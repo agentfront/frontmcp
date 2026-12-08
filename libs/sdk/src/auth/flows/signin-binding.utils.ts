@@ -109,19 +109,24 @@ export function requestHoldsSigninBinding(
 
 /**
  * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: with `auth.tenant`,
- * the qualified user of the token's issuer, the tenant read from its claims and the subject; else the subject alone.
+ * the qualified user of the token's issuer, the tenant read from its claims (with its `aud`, the resource the grant is
+ * for) and the subject; else the subject alone.
  */
 export function signedInOwnerOf(
   localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims'>,
   request: ServerRequest,
   user: UserInfo,
   scopes: string[],
-  consentMetadata?: ConsentMetadata,
+  token: { audience?: string; consentMetadata?: ConsentMetadata } = {},
 ): UserStoreOwner {
   const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
   if (tenantResolver === undefined) return user.sub;
   const issuer = localAuth.issuerFor(request);
-  const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: issuer };
+  const claims = {
+    ...localAuth.accessTokenClaims(user, scopes, token.consentMetadata, () => undefined),
+    iss: issuer,
+    ...(token.audience !== undefined && { aud: token.audience }),
+  };
   return credentialUserOwner({ sub: user.sub, issuer, tenantId: resolveTenant(claims, tenantResolver) });
 }
 
