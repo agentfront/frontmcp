@@ -66,11 +66,11 @@ For a call with a key, the first call claims it and runs. Then:
 | while the first call still runs           | `isError` result, `_meta.code: IDEMPOTENCY_KEY_IN_PROGRESS`; send it again later |
 | another caller                            | runs: results are kept per caller                                                |
 
-- The result is stored as the call sends it, after the hooks that run after `execute()` edited the output. A failed
-  call (thrown, `this.fail()`, an `isError` result, or a hook that fails) frees the key, so the same call can be sent
-  again. An output the `outputSchema` still refuses is stored as a refusal: the tool already ran, so a repeat gets the
-  same `INVALID_OUTPUT` error, without running the tool again, until the TTL ends. Fix the tool, then call it with a
-  new key. A timed-out call keeps the key until its lease ends (its `timeout.executeMs` plus 30
+- The result is stored as the call sends it, after the hooks that run after `execute()` edited the output. A call
+  whose tool failed (thrown, `this.fail()`, an `isError` result) frees the key, so the same call can be sent again.
+  Once `execute()` returned, the tool never runs again for the key: when the call fails after it (an output the
+  `outputSchema` still refuses, or a hook or stage that throws), the error the caller got is stored as a refusal, and
+  a repeat gets the same error code until the TTL ends. Fix the cause, then call it with a new key. A timed-out call keeps the key until its lease ends (its `timeout.executeMs` plus 30
   seconds, else 5 minutes), because it may still finish.
 - The caller is the signed-in user, else the verified session. An anonymous call without a session has the key but no
   replay, so nobody else can read its result.

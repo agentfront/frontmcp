@@ -1,4 +1,5 @@
 import { DEFAULT_IDEMPOTENCY_TTL_SECONDS, type ToolIdempotency } from '../../common/metadata/idempotency.metadata';
+import { InternalMcpError, InvalidOutputError, PublicMcpError, type AnswerableError } from '../../errors';
 import { type IdempotencyClaim, type IdempotencyLedger } from './idempotency-ledger';
 
 /** Seconds a running call holds its key, renewed while it runs, when the call has no execution timeout. */
@@ -21,9 +22,34 @@ export interface IdempotentAnswer {
   ui?: { data?: unknown };
 }
 
-/** What an idempotent call kept for its key when the tool ran but finalize refused its output: a repeat is refused so. */
+/**
+ * What an idempotent call kept for its key when the tool ran but the call failed after it (finalize refused its output,
+ * or a hook or stage after `execute()` threw): the error the caller got, which a repeat gets without running the tool.
+ */
 export interface IdempotentRefusal {
-  refused: 'INVALID_OUTPUT';
+  /** The error's code, as the caller read it. */
+  refused: string;
+  message?: string;
+  statusCode?: number;
+  isPublic?: boolean;
+}
+
+/** The refusal of an error a call answered with: its code, status and the message a client reads. */
+export function idempotentRefusalOf(error: AnswerableError): IdempotentRefusal {
+  return {
+    refused: error.code,
+    message: error.getPublicMessage(),
+    statusCode: error.statusCode,
+    isPublic: error.isPublic,
+  };
+}
+
+/** The error a repeat of a refused call is answered with: the same code, and a public error's same message. */
+export function idempotentRefusalError(refusal: IdempotentRefusal): Error {
+  const { refused: code, message, statusCode, isPublic } = refusal;
+  if (code === 'INVALID_OUTPUT') return new InvalidOutputError();
+  if (isPublic && message !== undefined) return new PublicMcpError(message, code, statusCode);
+  return new InternalMcpError('An earlier call with this idempotency key failed after the tool ran', code);
 }
 
 /** What the ledger keeps for a finished idempotent call. */

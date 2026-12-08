@@ -7,6 +7,7 @@ import { type DirectMcpServer } from '../../../direct/direct.types';
 import { type CalledToolError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 import { ToolHook } from '../../../index';
+import { IdempotencyLedger } from '../idempotency-ledger';
 
 let charges = 0;
 let failNext = false;
@@ -119,7 +120,18 @@ class HookFailedTool extends ToolContext {
   }
 }
 
-/** Edits the output of `edited` and `repaired` in place, as a hook after execute() may, and fails `hook_failed`. */
+@Tool({ name: 'stage_failed', inputSchema: {}, outputSchema: { n: z.number() }, idempotent: true })
+class StageFailedTool extends ToolContext {
+  async execute() {
+    edits += 1;
+    return { n: edits };
+  }
+}
+
+/**
+ * Edits the output of `edited` and `repaired` in place, as a hook after execute() may, fails `hook_failed` after
+ * execute(), and fails `stage_failed` in a finalize-group stage before `finalize`.
+ */
 @Plugin({ name: 'output-editor' })
 class OutputEditorPlugin {
   @ToolHook.Did('execute')
@@ -130,6 +142,11 @@ class OutputEditorPlugin {
     if (name === 'edited') output.n = 2;
     if (name === 'repaired') output.n = 3;
     if (name === 'hook_failed' && hookFails) throw new Error('hook failed');
+  }
+
+  @ToolHook.Will('releaseSemaphore')
+  failStage(ctx: FlowCtxOf<'tools:call-tool'>) {
+    if (ctx.state.tool?.metadata.name === 'stage_failed') throw new Error('stage failed');
   }
 }
 
@@ -211,6 +228,7 @@ class CheckoutTool extends ToolContext {
     EditedTool,
     RepairedTool,
     HookFailedTool,
+    StageFailedTool,
     BigTool,
     ReceiptCardTool,
     EchoKeyTool,
@@ -339,15 +357,45 @@ describe('idempotent tools', () => {
     expect(edits).toBe(1);
   });
 
-  it('frees the key of a call a hook after execute() failed, so the call can be sent again', async () => {
+  it('keeps the error of a call a hook after execute() failed, which a repeat gets without running the tool', async () => {
     edits = 0;
     hookFails = true;
     const failed = await server.callTool('checkout', { key: 'hook-1', amount: 0, target: 'hook_failed' }, alice);
     hookFails = false;
-    const retried = await server.callTool('checkout', { key: 'hook-1', amount: 0, target: 'hook_failed' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'hook-1', amount: 0, target: 'hook_failed' }, alice);
 
     expect(failed.structuredContent).toEqual({ failed: 'SERVER_ERROR' });
-    expect(retried.structuredContent).toMatchObject({ inner: { n: 2 }, meta: null });
+    expect(repeat.structuredContent).toEqual({ failed: 'SERVER_ERROR' });
+    expect(edits).toBe(1);
+  });
+
+  it('settles the key of a call a finalize-group stage failed before finalize, with the error the caller got', async () => {
+    edits = 0;
+    const settled: string[] = [];
+    const claim = IdempotencyLedger.prototype.claim;
+    const spy = jest.spyOn(IdempotencyLedger.prototype, 'claim').mockImplementation(async function (
+      this: IdempotencyLedger,
+      call,
+    ) {
+      const claimed = await claim.call(this, call);
+      if (claimed.replay) return claimed;
+      return {
+        ...claimed,
+        complete: (output: unknown) => (settled.push('complete'), claimed.complete(output)),
+        release: () => (settled.push('release'), claimed.release()),
+      };
+    });
+    try {
+      const failed = await server.callTool('checkout', { key: 'stage-1', amount: 0, target: 'stage_failed' }, alice);
+      const repeat = await server.callTool('checkout', { key: 'stage-1', amount: 0, target: 'stage_failed' }, alice);
+
+      expect(failed.structuredContent).toEqual({ failed: 'SERVER_ERROR' });
+      expect(repeat.structuredContent).toEqual({ failed: 'SERVER_ERROR' });
+      expect(settled).toEqual(['complete']);
+      expect(edits).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('checks an output JSON cannot hold, such as a bigint, once, and replays the answer it was sent as', async () => {

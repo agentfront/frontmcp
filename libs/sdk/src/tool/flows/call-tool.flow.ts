@@ -111,6 +111,8 @@ import { idempotencyOwner, resolveIdempotencyKey } from '../idempotency/idempote
 import { type IdempotencyClaim } from '../idempotency/idempotency-ledger';
 import {
   claimIdempotentCall,
+  idempotentRefusalError,
+  idempotentRefusalOf,
   isFailedResult,
   type IdempotentAnswer,
   type IdempotentRecord,
@@ -365,8 +367,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   /** The output the UI renders, parsed once per output (see {@link uiOutputOf}). */
   private declaredUiOutput?: { output: unknown; value: unknown };
-  /** The key this call claimed and holds from execute() until finalize settles it with the answer it sends. */
+  /** The key this call claimed and holds from execute() until the run ends (see {@link afterFinalizeStages}). */
   private idempotentClaim?: Extract<IdempotencyClaim, { replay: false }>;
+  /** Whether the tool's execute() returned (or responded): from then on the call is never run again for its key. */
+  private toolRan = false;
+  /** The answer finalize sent, which an idempotent call keeps for its key unless the run fails after it. */
+  private keptAnswer?: IdempotentAnswer;
   /** An idempotent call's stored answer this call replays, as `execute` set it, with the data its UI rendered. */
   private replay?: { output: unknown; ui?: IdempotentAnswer['ui'] };
   /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the tool. */
@@ -1442,7 +1448,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     });
     if (idempotency?.replay) {
       const stored = idempotency.output as IdempotentRecord;
-      if ('refused' in stored) throw new InvalidOutputError();
+      if ('refused' in stored) throw idempotentRefusalError(stored);
       // The stored answer was validated when the call ran; finalize sends it with the UI rendered from the stored data
       const { answer, ui } = stored;
       const _meta = { ...answer._meta, ...this.state.resultMeta, [IDEMPOTENCY_REPLAY_META]: { replayed: true } };
@@ -1459,6 +1465,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         await this.input.ctx.beforeExecute?.();
         if (toolContext.signal?.aborted) return;
         toolContext.output = await toolContext.execute(toolContext.input);
+        this.toolRan = true;
       }),
     );
 
@@ -1469,6 +1476,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     } catch (error) {
       // `this.respond(value)` set the output and ends execute(), which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') {
+        this.toolRan = true;
         this.redactExecuteOutput(toolContext);
         this.logger.verbose('execute:done (respond)');
         return;
@@ -1612,18 +1620,26 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Settle the key this call holds with what finalize did: keep the answer it sent, or the refusal of an output it
-   * refused (the tool ran, so a repeat gets the refusal and does not run it again); free the key of a failed result or
-   * a failed run, so the call can be sent again.
+   * Settle the key this call holds once the run ended, however it ended: keep the answer finalize sent; once the tool
+   * ran, keep the error the caller got when the run failed after it, so a repeat gets that refusal and never runs the
+   * tool again; free the key when the tool did not run, or returned a failed (`isError`) result.
    */
-  private async settleIdempotentCall(record: IdempotentRecord | undefined): Promise<void> {
+  override async afterFinalizeStages(): Promise<void> {
     const claim = this.idempotentClaim;
     if (!claim) return;
     this.idempotentClaim = undefined;
+    const { flowError, tool, rawOutput } = this.state;
+    let record: IdempotentRecord | undefined;
+    if (!this.toolRan || !tool || isFailedResult(rawOutput)) record = undefined;
+    else if (flowError) record = idempotentRefusalOf(answeringErrorOf(flowError, { method: 'tools/call' }));
+    else
+      record =
+        this.keptAnswer ??
+        idempotentRefusalOf(new InternalMcpError(`The call of ${tool.fullName} ended without an answer`));
     try {
       await (record ? claim.complete(record) : claim.release());
     } catch (error) {
-      this.logger.warn('finalize: could not store the idempotent result; a repeat runs the tool again', {
+      this.logger.warn('could not store the idempotent result; a repeat runs the tool again', {
         error: error instanceof Error ? error.message : String(error),
       });
       await claim.release().catch(() => undefined);
@@ -1909,15 +1925,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     try {
       await this.finalizeAnswer();
     } catch (error) {
-      // Settles an idempotent call's key unless the answer already did: a refusal is kept, any other failure frees it
-      await this.settleIdempotentCall(error instanceof InvalidOutputError ? { refused: 'INVALID_OUTPUT' } : undefined);
       // A failed finalize (an output off its schema) stops the stages after it, `countCall` included
       const failure = error instanceof FlowControl ? (error.type === 'fail' ? failureOf(error) : undefined) : error;
       if (failure !== undefined)
         this.countCallOnce(failure instanceof Error ? failure : new InternalMcpError(String(failure)));
       throw error;
     }
-    await this.settleIdempotentCall(undefined);
   }
 
   private async finalizeAnswer() {
@@ -1936,6 +1949,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       const { output } = this.state;
       if (rawOutput === undefined && !this.state.flowError && output !== undefined) {
         this.logger.verbose('finalize: answering with the output a hook set');
+        if (this.idempotentClaim) this.keptAnswer = { answer: output };
         this.answer(output === this.replay?.output ? this.withUI(tool, { ...output }) : output);
       }
       // No output, or a failed run (whatever output respond() recorded before the failure): skip finalization
@@ -2027,7 +2041,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     });
 
     // An idempotent call keeps the answer sent here for its key, which a repeat gets without running the tool
-    await this.settleIdempotentCall(await this.idempotentAnswerOf(rawOutput, parsed));
+    this.keptAnswer = await this.idempotentAnswerOf(rawOutput, parsed);
 
     // Respond with the properly formatted MCP result; the stages after this one may replace it
     this.answer(result);
