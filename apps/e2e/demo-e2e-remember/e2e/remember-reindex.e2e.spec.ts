@@ -1,13 +1,20 @@
 /**
- * E2E: the one-time reindex (#1846). A server keeps Remember values on a SQLite file the way a server before 2.0 left
- * them, with no owner index; the upgraded server, with a quota, retention and `reindex`, indexes them in its
- * `remember-reindex` duty, so the quota counts them, and erasure removes them with their index entries.
+ * E2E: the one-time reindex (#1846). A server keeps Remember values the way a server before 2.0 left them, with no owner
+ * index; the upgraded server, with a quota, retention and `reindex`, indexes them in its `remember-reindex` duty on
+ * Redis, so the quota counts them, and erasure removes them with their index entries. On the generic store over SQLite,
+ * which has no atomic insert, it indexes nothing. The Redis run needs Docker, and is skipped with SKIP_REDIS_TESTS=1.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
+
+import {
+  shouldSkipDistributedTests,
+  startRedisContainer,
+  type RedisContainerInfo,
+} from '../../../../libs/testing/src/containers/redis-container';
 
 const SERVER = 'npx tsx apps/e2e/demo-e2e-remember/src/main.reindex.ts';
 const SESSION = 'e2e-session-before-2-0';
@@ -16,6 +23,7 @@ const USER = 'e2e-user-before-2-0';
 describe('Remember reindex E2E', () => {
   let dir: string;
   let env: Record<string, string>;
+  let redis: RedisContainerInfo | undefined;
   let server: TestServer | undefined;
   let client: McpTestClient | undefined;
 
@@ -51,31 +59,59 @@ describe('Remember reindex E2E', () => {
 
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'remember-reindex-e2e-'));
-    env = { REMEMBER_E2E_SQLITE: join(dir, 'remember.sqlite'), REMEMBER_SECRET: 'remember-reindex-e2e-secret' };
   });
 
-  afterAll(async () => {
+  beforeEach(() => {
+    env = { REMEMBER_E2E_SQLITE: join(dir, `${Date.now()}.sqlite`), REMEMBER_SECRET: 'remember-reindex-e2e-secret' };
+  });
+
+  afterEach(async () => {
     await client?.disconnect();
     await server?.stop();
+    await redis?.stop();
+    client = server = redis = undefined;
+  });
+
+  afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('indexes values stored before 2.0, so the quota counts them and erasure removes them', async () => {
+  (shouldSkipDistributedTests() ? it.skip : it)(
+    'indexes values stored before 2.0 on Redis, so the quota counts them and erasure removes them',
+    async () => {
+      redis = await startRedisContainer();
+      env = { ...env, REMEMBER_E2E_REDIS_HOST: redis.host, REMEMBER_E2E_REDIS_PORT: String(redis.port) };
+      const seeding = await start('seed');
+      expect(await seeding.tools.call('seed-values', { sessionId: SESSION, userId: USER })).toBeSuccessful();
+      expect(await indexed(seeding, `session:${SESSION}`)).toBe(0);
+
+      const upgraded = await start('upgraded');
+
+      expect(await waitForIndexed(upgraded, `session:${SESSION}`, 2)).toBe(2);
+      expect(await waitForIndexed(upgraded, `user:${USER}`, 1)).toBe(1);
+      const third = await upgraded.tools.call('remember-as', { sessionId: SESSION, key: 'third', value: 'x' });
+      expect(third).toBeError('REMEMBER_QUOTA_EXCEEDED');
+
+      const erasedSession = await upgraded.tools.call('erase-owner', { sessionId: SESSION });
+      const erasedUser = await upgraded.tools.call('erase-owner', { userId: USER });
+      expect(erasedSession.json<{ erased: number }>().erased).toBe(2);
+      expect(erasedUser.json<{ erased: number }>().erased).toBe(1);
+      expect(await indexed(upgraded, `session:${SESSION}`)).toBe(0);
+      expect(await indexed(upgraded, `user:${USER}`)).toBe(0);
+      expect(
+        await upgraded.tools.call('remember-as', { sessionId: SESSION, key: 'third', value: 'x' }),
+      ).toBeSuccessful();
+    },
+    120000,
+  );
+
+  it('indexes nothing on the generic store, which has no atomic insert', async () => {
     const seeding = await start('seed');
     expect(await seeding.tools.call('seed-values', { sessionId: SESSION, userId: USER })).toBeSuccessful();
-    expect(await indexed(seeding, `session:${SESSION}`)).toBe(0);
 
     const upgraded = await start('upgraded');
+    await new Promise((resolve) => setTimeout(resolve, 3000));
 
-    expect(await waitForIndexed(upgraded, `session:${SESSION}`, 2)).toBe(2);
-    expect(await waitForIndexed(upgraded, `user:${USER}`, 1)).toBe(1);
-    const third = await upgraded.tools.call('remember-as', { sessionId: SESSION, key: 'third', value: 'x' });
-    expect(third).toBeError('REMEMBER_QUOTA_EXCEEDED');
-
-    const erasedSession = await upgraded.tools.call('erase-owner', { sessionId: SESSION });
-    const erasedUser = await upgraded.tools.call('erase-owner', { userId: USER });
-    expect(erasedSession.json<{ erased: number }>().erased).toBe(2);
-    expect(erasedUser.json<{ erased: number }>().erased).toBe(1);
     expect(await indexed(upgraded, `session:${SESSION}`)).toBe(0);
     expect(await indexed(upgraded, `user:${USER}`)).toBe(0);
     expect(await upgraded.tools.call('remember-as', { sessionId: SESSION, key: 'third', value: 'x' })).toBeSuccessful();
