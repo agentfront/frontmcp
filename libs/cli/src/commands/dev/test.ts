@@ -309,9 +309,10 @@ export async function runTest(opts: ParsedArgs): Promise<void> {
     configPath: typeof opts.config === 'string' ? opts.config : undefined,
   });
   const testDefaults = resolved.config?.test;
+  let stopDiscoverWatch = (): void => undefined;
   if (resolved.config?.discover) {
-    const { syncDiscoveredForConfig } = await import('../discover/run-discover.js');
-    await syncDiscoveredForConfig(resolved.configDir ?? cwd, resolved.config);
+    const { startDiscovery } = await import('../discover/run-discover.js');
+    stopDiscoverWatch = await startDiscovery(resolved.configDir ?? cwd, resolved.config, { watch: !!opts.watch });
   }
   const mergedOpts = {
     ...opts,
@@ -423,6 +424,7 @@ export async function runTest(opts: ParsedArgs): Promise<void> {
 
   // Handle cleanup
   const cleanup = async (proc?: ChildProcess) => {
+    stopDiscoverWatch();
     try {
       if (proc) {
         proc.kill('SIGINT');
@@ -461,6 +463,7 @@ export async function runTest(opts: ParsedArgs): Promise<void> {
       });
     });
   } finally {
+    stopDiscoverWatch();
     // Clean up temp config file (only when we generated one — never the user's).
     if (removeGeneratedConfig) {
       try {

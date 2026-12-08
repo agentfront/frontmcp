@@ -39,6 +39,7 @@ import {
   type UpstreamClient,
 } from '@frontmcp/utils';
 
+import type { FrontMcpConfigParsed } from '../../../config/frontmcp-config.schema';
 import type { ParsedArgs } from '../../../core/args';
 import { resolveDevLaunch } from '../dev';
 import { createDevEventsWriter, startEventsFile, turnDevEventsOff, type DevEventsWriter } from '../dev-events-file';
@@ -79,6 +80,25 @@ export function mcpPathOf(entryPath: string | undefined): string {
   return trimmed ? `/${trimmed}` : '/';
 }
 
+/**
+ * File-based discovery for the bridge: the generated file is synced now (notices on stderr, since stdout carries
+ * JSON-RPC), `sync` regenerates it before a restart, and `outFile` is left out of the watcher so the bridge's own
+ * write does not restart the child a second time.
+ */
+export async function bridgeDiscovery(
+  projectRoot: string,
+  config: Pick<FrontMcpConfigParsed, 'discover'> | undefined,
+): Promise<{ outFile?: string; sync: (log: (message: string) => void) => Promise<void> }> {
+  if (!config?.discover) return { sync: async () => undefined };
+  const { syncDiscoveredForConfig } = await import('../../discover/run-discover.js');
+  const { discoverSettings } = await import('../../discover/discover.js');
+  await syncDiscoveredForConfig(projectRoot, config, (message) => process.stderr.write(`${message}\n`));
+  return {
+    outFile: path.resolve(projectRoot, discoverSettings(config.discover).out),
+    sync: (log) => syncDiscoveredForConfig(projectRoot, config, log),
+  };
+}
+
 export async function runDevBridge(opts: ParsedArgs): Promise<void> {
   const runtime = normalizeOptions(opts);
   // stdout carries JSON-RPC frames only: port notices go to stderr.
@@ -97,6 +117,9 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
   // Fail fast (on stderr, before taking over stdio) when the entry cannot run
   // in this mode — e.g. `--serve` without tsx.
   resolveChildCommand(launch.entry, runtime.mode, () => resolveProjectTsxLoader(launch.cwd));
+
+  // A new file in a discovered folder must be in the generated imports before the child (re)starts.
+  const discovery = await bridgeDiscovery(launch.cwd, launch.resolved.config);
 
   const log = await createBridgeLogger({ filePath: logFile });
   let devEvents: DevEventsWriter | undefined;
@@ -271,9 +294,15 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
   const watcher = createDevWatcher({
     rootDir: launch.cwd,
     log,
+    ignorePaths: discovery.outFile ? [discovery.outFile] : [],
     onChange: (trigger) => {
       fsm.onWatcherEvent(trigger);
       void (async () => {
+        try {
+          await discovery.sync((message) => log.info('discover', { message }));
+        } catch (err) {
+          log.warn('discover-failed', { error: (err as Error).message });
+        }
         try {
           await supervisor.restart();
         } catch (err) {

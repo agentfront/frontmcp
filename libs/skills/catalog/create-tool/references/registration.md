@@ -53,7 +53,8 @@ export default defineConfig({
 ```
 
 `frontmcp discover` (also run by `frontmcp dev`, `build` and `test`, and on every file added or removed while
-`dev` runs) writes `src/discovered.generated.ts`: one static import per file, in path order. Pass it to the app:
+`dev`, `dev --stdio` or `test --watch` runs, including in a folder created after the start) writes
+`src/discovered.generated.ts`: one static import per file, in path order. Pass it to the app:
 
 ```typescript
 import { App } from '@frontmcp/sdk';
@@ -72,7 +73,8 @@ export class MainApp {}
   default export is not of its folder stops it with `INVALID_DISCOVERED_ENTRY`.
 - The generated file is plain imports, so every build target bundles it. Commit it, and run `frontmcp discover --check`
   in CI to fail when it is out of date.
-- `frontmcp create my-app --discover` scaffolds this layout.
+- The generated file is never discovered itself, even when `out` is inside a discovered folder.
+- `frontmcp create my-app --discover` scaffolds this layout for a standalone project; `--nx --discover` is refused.
 
 ## Escape hatch — top-level `@FrontMcp({ tools })`
 

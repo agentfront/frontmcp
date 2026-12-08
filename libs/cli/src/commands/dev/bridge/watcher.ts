@@ -23,6 +23,8 @@ export interface DevWatcherOptions {
   debounceMs?: number;
   /** Glob fragments to skip. Default: node_modules, .git, dist, .frontmcp. */
   ignore?: string[];
+  /** Absolute paths of files whose changes never trigger a reload, such as a file the bridge writes itself. */
+  ignorePaths?: string[];
   /** Extensions that trigger reload. Default: .ts, .tsx, .js, .mjs, .cjs. */
   triggerExtensions?: string[];
   log: BridgeLogger;
@@ -41,6 +43,7 @@ export function createDevWatcher(options: DevWatcherOptions): DevWatcher {
   const debounce = options.debounceMs ?? 150;
   const ignore = options.ignore ?? DEFAULT_IGNORE;
   const exts = options.triggerExtensions ?? DEFAULT_EXTS;
+  const ignoredPaths = new Set((options.ignorePaths ?? []).map((file) => path.resolve(file)));
   const log = options.log;
   let timer: NodeJS.Timeout | undefined;
   let lastTrigger: string | undefined;
@@ -48,6 +51,7 @@ export function createDevWatcher(options: DevWatcherOptions): DevWatcher {
 
   function shouldIgnore(rel: string): boolean {
     if (ignore.some((seg) => rel.split(path.sep).includes(seg))) return true;
+    if (ignoredPaths.has(path.resolve(options.rootDir, rel))) return true;
     const ext = path.extname(rel);
     return ext.length > 0 && !exts.includes(ext);
   }
