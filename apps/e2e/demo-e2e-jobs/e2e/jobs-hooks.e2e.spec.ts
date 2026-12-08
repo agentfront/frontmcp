@@ -104,4 +104,26 @@ test.describe('Job hooks E2E (#700)', () => {
       expect.objectContaining({ state: 'completed', result: { hours: 8 } }),
     );
   });
+
+  test('an answer a hook gives in place of finalize is checked by the output validator', async ({ mcp }) => {
+    const result = await mcp.tools.call('execute_job', { name: 'skip-answered', input: {} });
+
+    expect(result).toBeError('INVALID_OUTPUT');
+  });
+
+  test("a hook's answer whose check outlasts the timeout runs the cleanup of each attempt", async ({ mcp }) => {
+    await mcp.tools.call('clear-job-audit', {});
+
+    const result = await mcp.tools.call('execute_job', { name: 'replaced-stuck', input: {} });
+
+    expect(result).toBeError('JOB_TIMEOUT');
+    const audit = await mcp.tools.call('get-job-audit', {});
+    expect(audit.json<{ cleanups: string[] }>().cleanups).toEqual(['replaced-stuck:timeout', 'replaced-stuck:timeout']);
+  });
+
+  test('an output validator that ends past the timeout fails the run, though it is synchronous', async ({ mcp }) => {
+    const result = await mcp.tools.call('execute_job', { name: 'slowly-checked', input: {} });
+
+    expect(result).toBeError('JOB_TIMEOUT');
+  });
 });

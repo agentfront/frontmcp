@@ -1,7 +1,13 @@
 import { App } from '@frontmcp/sdk';
 
 import { AuditedFlowWorkflow, AuditedGreetJob, FlakyCountJob } from './jobs/audited.jobs';
-import { LateAnsweredJob, NeverCheckedJob } from './jobs/checked-output.jobs';
+import {
+  LateAnsweredJob,
+  NeverCheckedJob,
+  ReplacedStuckJob,
+  SkipAnsweredJob,
+  SlowlyCheckedJob,
+} from './jobs/checked-output.jobs';
 import JobAuditPlugin from './plugins/job-audit.plugin';
 import LateAnswerPlugin from './plugins/late-answer.plugin';
 import { ClearJobAuditTool, GetJobAuditTool } from './tools/job-audit.tools';
@@ -11,7 +17,15 @@ import { ClearJobAuditTool, GetJobAuditTool } from './tools/job-audit.tools';
   name: 'JobHooks',
   description: 'Job attempts audited through the jobs:execute-job flow',
   plugins: [JobAuditPlugin, LateAnswerPlugin],
-  jobs: [AuditedGreetJob, FlakyCountJob, NeverCheckedJob, LateAnsweredJob],
+  jobs: [
+    AuditedGreetJob,
+    FlakyCountJob,
+    NeverCheckedJob,
+    LateAnsweredJob,
+    SkipAnsweredJob,
+    ReplacedStuckJob,
+    SlowlyCheckedJob,
+  ],
   workflows: [AuditedFlowWorkflow],
   tools: [GetJobAuditTool, ClearJobAuditTool],
 })
