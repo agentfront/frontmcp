@@ -249,10 +249,14 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     return this.scope.logger.child('HandleMcp20260728Flow');
   }
 
+  /** A stdio request's caller (`auth.stdio`) becomes its context's caller, as `http:request` records an HTTP one. */
   @Stage('parseInput')
   async parseInput() {
     const { request } = this.rawInput;
     const auth = request[ServerRequestTokens.auth] as Authorization | undefined;
+    if (auth && request[ServerRequestTokens.stdio] !== undefined) {
+      this.tryGetContext()?.recordAuthorization(authInfoFromAuthorization(auth));
+    }
 
     this.state.set(stateSchema.parse({ isAnonymous: isAnonymousCaller(auth) }));
   }
