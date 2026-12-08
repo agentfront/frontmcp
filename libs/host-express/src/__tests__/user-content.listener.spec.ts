@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import { UserContentConfigurationError, type UserContentOptions } from '@frontmcp/sdk';
 import { mkdir, symlink } from '@frontmcp/utils';
 
-import { UserContentListener } from '../user-content.listener';
+import { resolvesOutside, UserContentListener } from '../user-content.listener';
 
 interface RawResponse {
   status: number;
@@ -454,5 +454,44 @@ describe('UserContentListener', () => {
       await listener?.stop(0);
       await listener?.stop(0);
     });
+  });
+});
+
+describe('resolvesOutside', () => {
+  let directory: string;
+  let root: string;
+  let realRoot: string;
+
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fmcp-uc-resolve-'));
+    root = path.join(directory, 'content');
+    fs.mkdirSync(path.join(root, 'site'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'frame.html'), '<p>frame</p>');
+    fs.writeFileSync(path.join(root, 'site', 'index.html'), '<p>site</p>');
+    fs.writeFileSync(path.join(directory, 'outside.txt'), 'outside the root');
+    realRoot = fs.realpathSync(root);
+  });
+
+  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  it.each([['/../outside.txt'], ['/site/../../outside.txt'], ['/..']])(
+    'finds %s outside root by its path, before reading the file system',
+    async (pathname) => {
+      await expect(resolvesOutside(pathname, root, realRoot)).resolves.toBe(true);
+    },
+  );
+
+  posixIt('finds a symlink under root that points outside it', async () => {
+    await symlink(path.join(directory, 'outside.txt'), path.join(root, 'download'));
+    await symlink(directory, path.join(root, 'up'));
+
+    await expect(resolvesOutside('/download', root, realRoot)).resolves.toBe(true);
+    await expect(resolvesOutside('/up/outside.txt', root, realRoot)).resolves.toBe(true);
+  });
+
+  it('keeps a file, a directory with its index.html, a missing file and root itself inside', async () => {
+    for (const pathname of ['/frame.html', '/site', '/site/', '/missing.txt', '/', '/site/../frame.html']) {
+      await expect(resolvesOutside(pathname, root, realRoot)).resolves.toBe(false);
+    }
   });
 });
