@@ -149,6 +149,8 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
   // The rest are constructed exactly once below and referenced through
   // closures that fire after all bindings exist.
   let upstream: UpstreamClient | undefined;
+  // The restarted child's upstream while the client's handshake is replayed on it: shutdown closes it.
+  let replaying: UpstreamClient | undefined;
 
   function buildUpstreamForChild(child: ChildProcess, info: ChildReadyInfo): UpstreamClient {
     if (runtime.mode === 'http' && info.socketPath) {
@@ -181,6 +183,7 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
   // deferred until `teardownReady` flips.
   let stdinClosed = false;
   let teardownReady = false;
+  let stopping = false;
 
   // ─── construct framer + FSM. Closures bind to each other by reference,
   // so referencing `fsm`/`framer` inside a callback executed at runtime
@@ -245,7 +248,9 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
       // nothing of it. Replay it first, so buffered requests land in an
       // initialized session.
       if (clientInitialize) {
+        replaying = next;
         try {
+          if (stopping) throw new Error('the dev bridge is shutting down');
           const result = await next.reinitialize(clientInitialize, clientInitialized);
           log.info('client-handshake-replayed');
           // The new code may expose different tools/resources/prompts.
@@ -255,6 +260,8 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
           // Without the client's session every drained request would fail: fail this launch.
           await next.close().catch(() => undefined);
           throw err;
+        } finally {
+          replaying = undefined;
         }
       }
       upstream = next;
@@ -316,7 +323,6 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
       void restart.finally(() => restarts.delete(restart));
     },
   });
-  let stopping = false;
   const restarts = new Set<Promise<void>>();
   watcher.start();
 
@@ -339,6 +345,7 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     } catch (err) {
       log.error('watcher-stop-error', { error: (err as Error).message });
     }
+    await replaying?.close().catch(() => undefined);
     await Promise.all(restarts);
     try {
       await upstream?.close();

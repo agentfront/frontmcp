@@ -240,6 +240,31 @@ describe('runDevBridge lifecycle (dev --stdio must not return while the child is
       await stop(run);
     });
 
+    it('stops without waiting on a handshake replay in progress: it closes the upstream being replayed', async () => {
+      let abortReplay: (error: Error) => void = () => undefined;
+      const replaying = fakeUpstream(
+        () =>
+          new Promise((_, reject) => {
+            abortReplay = reject;
+          }),
+      );
+      replaying.close.mockImplementation(async () => abortReplay(new Error('aborted')));
+      upstreams.push(fakeUpstream(jest.fn()), replaying);
+      const { run, onReady } = await bootWithInitializedClient();
+      supervisorRestart.mockImplementationOnce(() => onReady(child, {}).then(() => undefined));
+
+      watcherOptions.onChange?.('src/a.ts');
+      await new Promise((r) => setTimeout(r, 10));
+      framerOptions.onClose?.();
+
+      await expect(
+        Promise.race([run.then(() => 'stopped'), new Promise((r) => setTimeout(r, 500, 'hung'))]),
+      ).resolves.toBe('stopped');
+      expect(replaying.close).toHaveBeenCalled();
+      expect(fsmOnChildReady).toHaveBeenCalledTimes(1);
+      expect(supervisorStop).toHaveBeenCalledTimes(1);
+    });
+
     it('fails the launch, without draining into it, when the replayed handshake fails', async () => {
       const failing = fakeUpstream(async () => {
         throw new Error('replayed initialize failed: boom');
