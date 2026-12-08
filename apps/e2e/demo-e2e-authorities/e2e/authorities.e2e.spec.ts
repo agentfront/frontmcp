@@ -215,6 +215,13 @@ describe('Authorities E2E', () => {
       await client.disconnect();
     });
 
+    it('decides again on a tenant a validateInput hook edited into the arguments', async () => {
+      const client = await connectWithClaims({ sub: 'user-1', tenantId: 'tenant-42' });
+      const refused = await client.tools.call('tenant-scoped', { tenantId: 'tenant-42', data: 'forward:tenant-99' });
+      expect(refused).toBeError();
+      await client.disconnect();
+    });
+
     it('runs the tool with the tenant its rule allowed, though a second lookup would point elsewhere', async () => {
       const client = await connectWithClaims({ sub: 'user-1', tenantId: 'tenant-42' });
       const result = await client.tools.call('tenant-handle', { tenantId: 'handle-7' });

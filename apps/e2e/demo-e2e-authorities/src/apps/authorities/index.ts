@@ -2,6 +2,7 @@ import { App } from '@frontmcp/sdk';
 
 import AdminRelayAgent from './agents/admin-relay.agent';
 import SeatCountAgent from './agents/seat-count.agent';
+import { ForwardTenantPlugin } from './plugins/forward-tenant.plugin';
 import SeatRewritePlugin from './plugins/seat-rewrite.plugin';
 import AdminBriefingPrompt from './prompts/admin-briefing.prompt';
 import EscalationBriefPrompt from './prompts/escalation-brief.prompt';
@@ -36,9 +37,9 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
     AuditedExportGuardRunsTool,
   ],
   agents: [AdminRelayAgent, SeatCountAgent],
-  plugins: [SeatRewritePlugin],
   resources: [AdminConfigResource, PublicInfoResource],
   prompts: [EscalationBriefPrompt, AdminBriefingPrompt],
   routes: [TenantReportRoute],
+  plugins: [SeatRewritePlugin, ForwardTenantPlugin],
 })
 export class AuthoritiesApp {}
