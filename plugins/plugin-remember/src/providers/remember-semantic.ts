@@ -37,7 +37,10 @@ export function localEmbedder(model = DEFAULT_LOCAL_MODEL, cacheDir?: string): R
   };
   return {
     async embed(texts) {
-      service ??= load();
+      service ??= load().catch((error: unknown) => {
+        service = undefined;
+        throw error;
+      });
       const vectors = await (await service).generateEmbeddings(texts);
       return vectors.map((vector) => Array.from(vector));
     },
@@ -61,9 +64,20 @@ function fieldOf(value: unknown, part: string): unknown {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[part] : undefined;
 }
 
-/** A vector as stored: components rounded, so a value's entry does not grow by full-precision floats. */
+/**
+ * A vector as stored: scaled to unit length, which keeps its direction (all cosine similarity reads) however small its
+ * components, then rounded, so a value's entry does not grow by full-precision floats.
+ */
 export function compactVector(vector: number[]): number[] {
-  return vector.map((component) => Number(component.toFixed(VECTOR_DIGITS)));
+  const largest = vector.reduce((max, component) => Math.max(max, Math.abs(component)), 0);
+  if (!Number.isFinite(largest) || largest === 0) return vector.map(roundComponent);
+  const scaled = vector.map((component) => component / largest);
+  const norm = Math.sqrt(scaled.reduce((sum, component) => sum + component * component, 0));
+  return scaled.map((component) => roundComponent(component / norm));
+}
+
+function roundComponent(component: number): number {
+  return Number(component.toFixed(VECTOR_DIGITS));
 }
 
 /** Cosine similarity of two vectors of one length; 0 when either has no length or they differ. */

@@ -131,7 +131,7 @@ export class RememberAccessor {
     store: RememberStoreInterface,
     ctx: FrontMcpContext,
     config: RememberPluginOptions,
-    logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
+    private readonly logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
     private readonly embedder?: RememberEmbedder,
   ) {
     this.store = store;
@@ -317,14 +317,26 @@ export class RememberAccessor {
     });
   }
 
-  /** The entry with its value's embedding, when semantic recall is on and the value has text to embed. */
+  /**
+   * The entry with its value's embedding, when semantic recall is on and the value has text to embed. When the
+   * embedder fails the value is still stored, without an embedding, so `search()` skips it.
+   */
   private async withEmbedding<T>(entry: RememberEntry<T>): Promise<StoredEntry<T>> {
     const semantic = this.config.semantic;
     if (!semantic || !this.embedder) return entry;
     const text = embeddingText(entry.value, semantic.field);
     if (text === undefined) return entry;
-    const [vector] = await this.embedder.embed([text]);
-    return { ...entry, embedding: compactVector(vector) };
+    try {
+      const [vector] = await this.embedder.embed([text]);
+      return { ...entry, embedding: compactVector(vector) };
+    } catch (error) {
+      this.logger?.warn(
+        `Remember semantic: the embedder failed, so the value is stored without an embedding and search() skips it: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return entry;
+    }
   }
 
   /**
