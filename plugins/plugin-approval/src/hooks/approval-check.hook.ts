@@ -35,14 +35,21 @@ type GatedTool = NonNullable<CallToolState['tool']>;
 
 /**
  * The calls already decided. Every approval gate that covers a tool reaches the same decision, over
- * the same stores, so the first one to run decides the call and the others let it be.
+ * the same stores, each read in its own gate's context, so the first one to run decides the call and the others let it be.
  */
 const decidedCalls = new WeakSet<object>();
 
-/** An approval or denial, with the store that holds it. */
+/** An approval or denial, with the store that holds it and the context that store was read in. */
 interface StoredApproval {
   readonly store: ApprovalStore;
   readonly record: ApprovalRecord;
+  readonly context: ApprovalContext | undefined;
+}
+
+/** The store of an approval gate that covers a tool, and the gate, whose own `contextFrom` gives its context. */
+interface CoveringGate {
+  readonly store: ApprovalStore;
+  readonly gate: ApprovalCheckPlugin;
 }
 
 /**
@@ -66,8 +73,8 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
    * ungated because the plugin sits on a different app.
    *
    * A tool more than one gate covers (an `ApprovalPlugin` on the server and one on the tool's app)
-   * is decided once, over all their stores: an approval in any of them lets it run, a denial in any
-   * of them refuses it. It used to need an approval in each store (#678), so a grant through
+   * is decided once, over all their stores, each read in the context its own gate resolves: a denial
+   * in any of them refuses it, before any pre-approved context or approval lets it run. It used to need an approval in each store (#678), so a grant through
    * `this.approval`, which writes to one of them, never let it run.
    */
   @ToolHook.Will('execute', { priority: 100, appliesTo: 'uncovered-apps' })
@@ -91,7 +98,7 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
 
     if (decidedCalls.has(toolContext)) return;
 
-    await this.enforceApproval(flowCtx, tool, toolContext, approvalConfig, this.coveringStores(tool));
+    await this.enforceApproval(flowCtx, tool, toolContext, approvalConfig, this.coveringGates(tool));
     decidedCalls.add(toolContext);
   }
 
@@ -100,15 +107,23 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
     tool: GatedTool,
     toolContext: NonNullable<CallToolState['toolContext']>,
     approvalConfig: ToolApprovalRequirement,
-    stores: readonly ApprovalStore[],
+    gates: readonly CoveringGate[],
   ): Promise<void> {
     const callerContext = toolContext.tryGetContext?.();
     const { sessionId, userId } = resolveApprovalIdentity(callerContext);
     const currentContext = await this.getCurrentContext(flowCtx);
+    const gateContexts: Array<ApprovalContext | undefined> = [];
     const stored: StoredApproval[] = [];
-    for (const store of stores) {
-      const records = await this.readApprovals(store, tool.fullName, sessionId, userId, currentContext);
-      stored.push(...records.map((record) => ({ store, record })));
+    const readIn = new Map<ApprovalStore, Set<string>>();
+    for (const { store, gate } of gates) {
+      const context = gate === this ? currentContext : await gate.getCurrentContext(flowCtx);
+      gateContexts.push(context);
+      const contextKey = context ? `${context.type}\u0000${context.identifier}` : '';
+      const contextsRead = readIn.get(store) ?? new Set<string>();
+      if (contextsRead.has(contextKey)) continue;
+      readIn.set(store, contextsRead.add(contextKey));
+      const records = await this.readApprovals(store, tool.fullName, sessionId, userId, context);
+      stored.push(...records.map((record) => ({ store, record, context })));
     }
     const records = stored.map(({ record }) => record);
 
@@ -133,7 +148,8 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
     }
 
     // alwaysPrompt asks every call for an approval of its own, in a pre-approved context too.
-    if (!approvalConfig.alwaysPrompt && this.isPreApprovedContext(approvalConfig, currentContext)) {
+    const preApproved = gateContexts.some((context) => this.isPreApprovedContext(approvalConfig, context));
+    if (!approvalConfig.alwaysPrompt && preApproved) {
       return;
     }
 
@@ -147,8 +163,8 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
     if (approvalConfig.alwaysPrompt) {
       // Every call needs an approval of its own: one lets exactly this call through and is used up
       // by it, so the next call prompts again. This refused every call, approved or not (#678).
-      for (const { store, record } of usable) {
-        if (await this.consumeApproval(store, record, sessionId, userId, currentContext)) return;
+      for (const { store, record, context } of usable) {
+        if (await this.consumeApproval(store, record, sessionId, userId, context)) return;
       }
     } else if (usable.length > 0) {
       return;
@@ -197,12 +213,11 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
   }
 
   /**
-   * The stores of every approval gate that runs for the tool: this plugin's, and that of each other
-   * `ApprovalCheckPlugin` whose hook the scope runs for it (an `ApprovalPlugin` on the server and
-   * one on the tool's app, say). One store shared by two gates counts once.
+   * Every approval gate that runs for the tool, with its store: this plugin, and each other `ApprovalCheckPlugin` whose
+   * hook the scope runs for it (an `ApprovalPlugin` on the server and one on the tool's app, say).
    */
-  private coveringStores(tool: GatedTool): ApprovalStore[] {
-    const stores = new Set<ApprovalStore>([this.get(ApprovalStoreToken) as ApprovalStore]);
+  private coveringGates(tool: GatedTool): CoveringGate[] {
+    const gates: CoveringGate[] = [{ store: this.get(ApprovalStoreToken) as ApprovalStore, gate: this }];
 
     let scope: ScopeEntry | undefined;
     try {
@@ -210,15 +225,15 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
     } catch {
       scope = undefined;
     }
-    if (!scope?.hooks) return [...stores];
+    if (!scope?.hooks) return gates;
 
     for (const hook of scope.hooks.getFlowHooks('tools:call-tool')) {
       const gate = hook.metadata.target;
-      if (gate instanceof ApprovalCheckPlugin && isEntryGatedBy(scope, { tool }, gate)) {
-        stores.add(gate.get(ApprovalStoreToken) as ApprovalStore);
-      }
+      if (!(gate instanceof ApprovalCheckPlugin) || gates.some((covering) => covering.gate === gate)) continue;
+      if (isEntryGatedBy(scope, { tool }, gate))
+        gates.push({ store: gate.get(ApprovalStoreToken) as ApprovalStore, gate });
     }
-    return [...stores];
+    return gates;
   }
 
   /**
