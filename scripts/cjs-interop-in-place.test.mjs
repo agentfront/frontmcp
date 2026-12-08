@@ -71,3 +71,21 @@ test('hands back a module flagged __esModule itself, with the values esbuild rea
   assert.equal(shared.second, original.second);
   assert.equal(shared.second, 'd');
 });
+
+test("rewrites both helpers when esbuild's lineLimit breaks them across lines", () => {
+  const entry = `import * as a from 'cjs'; export const first = a; export const b = 2;`;
+  const { code } = transformSync(entry, { format: 'cjs', minifyWhitespace: true, lineLimit: 10 });
+  assert.ok(code.split('\n').length > 20);
+
+  const rewritten = shareInteropViews(exportInPlace(code));
+
+  assert.ok(rewritten);
+  assert.match(rewritten, /__esmViews/);
+  assert.doesNotMatch(rewritten, /__toCommonJS\n?\(/);
+  const cjs = { value: 1 };
+  const module = { exports: {} };
+  vm.runInNewContext(`(function (module, exports, require) {${rewritten}\n})`)(module, module.exports, () => cjs);
+  assert.equal(module.exports.first.value, 1);
+  assert.equal(module.exports.b, 2);
+  assert.equal(module.exports.__esModule, true);
+});

@@ -110,6 +110,7 @@ const lazySubsystems = {
 
 module.exports = {
   minifyWhitespace: true,
+  lineLimit: 200,
   outExtension: { '.js': '.js' },
   external: [
     '#js-yaml',

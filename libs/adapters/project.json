@@ -30,6 +30,7 @@
         "additionalEntryPoints": ["libs/adapters/src/openapi/index.ts", "libs/adapters/src/skills/index.ts"],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".js"
           },
@@ -70,6 +71,7 @@
         "additionalEntryPoints": ["libs/adapters/src/openapi/index.ts", "libs/adapters/src/skills/index.ts"],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".mjs"
           },

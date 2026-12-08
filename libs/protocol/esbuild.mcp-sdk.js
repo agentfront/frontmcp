@@ -216,6 +216,7 @@ async function buildMcpSdk(outdir) {
       platform: 'node',
       target: 'node24',
       minifyWhitespace: true,
+      lineLimit: 200,
       charset: 'ascii',
       legalComments: 'none',
       logLevel: 'warning',

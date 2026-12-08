@@ -29,6 +29,7 @@
         "assets": ["libs/guard/README.md", "libs/guard/CHANGELOG.md", "LICENSE", "libs/guard/package.json"],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".js"
           },
@@ -51,6 +52,7 @@
         "platform": "node",
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".mjs"
           },

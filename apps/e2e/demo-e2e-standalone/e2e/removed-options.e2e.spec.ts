@@ -24,9 +24,18 @@ async function refusedStartup(removedOption: string): Promise<string> {
   throw new Error('The server started');
 }
 
+/** The longest line Node printed: the source line of an uncaught error is one line of the built SDK (#1844). */
+function longestLine(output: string): number {
+  return Math.max(...output.split('\n').map((line) => line.length));
+}
+
 describe('Removed session options E2E (BC2-053)', () => {
   it('refuses to start with @FrontMcp({ session })', async () => {
-    expect(await refusedStartup('session')).toContain('session is removed (BC2-053)');
+    const output = await refusedStartup('session');
+
+    expect(output).toContain('session is removed (BC2-053)');
+    expect(output).toMatch(/\n\s+at /);
+    expect(longestLine(output)).toBeLessThan(2_000);
   }, 60_000);
 
   it('refuses to start with transport.sessionMode', async () => {

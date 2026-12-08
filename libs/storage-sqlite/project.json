@@ -29,6 +29,7 @@
         "assets": ["libs/storage-sqlite/README.md", "LICENSE", "libs/storage-sqlite/package.json"],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".js"
           },
@@ -52,6 +53,7 @@
         "skipTypeCheck": true,
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".mjs"
           },

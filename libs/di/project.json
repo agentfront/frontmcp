@@ -21,6 +21,7 @@
         "assets": ["libs/di/README.md", "libs/di/CHANGELOG.md", "LICENSE", "libs/di/package.json"],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".js"
           },
@@ -44,6 +45,7 @@
         "platform": "node",
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".mjs"
           },

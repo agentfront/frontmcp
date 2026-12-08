@@ -21,6 +21,7 @@
         "assets": ["libs/host-express/README.md", "LICENSE", "libs/host-express/package.json"],
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".js"
           },
@@ -44,6 +45,7 @@
         "platform": "node",
         "esbuildOptions": {
           "minifyWhitespace": true,
+          "lineLimit": 200,
           "outExtension": {
             ".js": ".mjs"
           },

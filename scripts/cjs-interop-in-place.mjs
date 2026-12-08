@@ -2,14 +2,23 @@
 // - an entry exports its namespace object itself instead of a copy, which costs a getter per export at load;
 // - `__toESM` hands back a module flagged `__esModule` itself, whose view would only copy its properties into getters,
 //   and builds one view per other required module, where it built one per importing module.
+// esbuild's `lineLimit` breaks lines between tokens and inside strings (a backslash, then the break), so each helper
+// is found with either allowed between any two of its characters.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const COPIED_EXPORTS = /\bmodule\.exports=__toCommonJS\(([\w$]+)\);/;
+const COPIED_EXPORTS = /\bmodule\.exports\n?=\n?__toCommonJS\n?\(\n?([\w$]+)\n?\)\n?;/;
 const TO_ESM =
   'var __toESM=(mod,isNodeMode,target)=>(target=mod!=null?__create(__getProtoOf(mod)):{},__copyProps(isNodeMode||!mod||!mod.__esModule?__defProp(target,"default",{value:mod,enumerable:true}):target,mod));';
 const SHARED_TO_ESM =
   'var __esmViews=new WeakMap;var __toESM=(mod,isNodeMode,target)=>{if(mod==null||typeof mod!=="object"&&typeof mod!=="function")return(target={},__copyProps(__defProp(target,"default",{value:mod,enumerable:true}),mod));if(!isNodeMode&&mod.__esModule)return mod;let views=__esmViews.get(mod);if(!views)__esmViews.set(mod,views=[]);return views[isNodeMode?1:0]??=(target=__create(__getProtoOf(mod)),__copyProps(isNodeMode||!mod.__esModule?__defProp(target,"default",{value:mod,enumerable:true}):target,mod))};';
+
+/** `text` as a pattern that also matches it with a line break, or a string's line continuation, between two characters. */
+function acrossLines(text) {
+  return new RegExp([...text].map((char) => char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(?:\\\\?\n)?'));
+}
+
+const TO_ESM_ACROSS_LINES = acrossLines(TO_ESM);
 
 export function exportInPlace(source) {
   const match = COPIED_EXPORTS.exec(source);
@@ -18,7 +27,7 @@ export function exportInPlace(source) {
 }
 
 export function shareInteropViews(source) {
-  return source.includes(TO_ESM) ? source.replace(TO_ESM, SHARED_TO_ESM) : undefined;
+  return TO_ESM_ACROSS_LINES.test(source) ? source.replace(TO_ESM_ACROSS_LINES, () => SHARED_TO_ESM) : undefined;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
