@@ -97,8 +97,8 @@ function pinNamespace(
     context.note(file, lineOf(parsed.sourceFile, call), UNRECOGNISED_OPTIONS);
     return undefined;
   }
-  const namespaceValue = propertyValue(ts, literal, 'namespace');
-  const nameValue = propertyValue(ts, literal, 'name');
+  const namespaceValue = propertyValue(ts, parsed, literal, 'namespace');
+  const nameValue = propertyValue(ts, parsed, literal, 'name');
   if (namespaceValue === 'unknown' || (nameValue === 'unknown' && namespaceValue !== 'set')) {
     context.note(file, lineOf(parsed.sourceFile, call), UNRECOGNISED_NAMESPACE);
     return undefined;
@@ -123,24 +123,40 @@ function pinNamespace(
 }
 
 /**
- * Whether an options literal sets `key`: `absent` when it leaves it out or sets it to `undefined` (or `void 0`), and
- * `unknown` when a conditional may give `undefined`.
+ * Whether an options literal sets `key`: `absent` when it leaves it out or sets it to the global `undefined` (or
+ * `void 0`), and `unknown` when a conditional may give `undefined` or a `void` runs code the fix would drop.
  */
-function propertyValue(ts: TypeScript, literal: ObjectLiteralExpression, key: string): 'absent' | 'set' | 'unknown' {
+function propertyValue(
+  ts: TypeScript,
+  parsed: ParsedSource,
+  literal: ObjectLiteralExpression,
+  key: string,
+): 'absent' | 'set' | 'unknown' {
   const property = literal.properties.find((candidate) => propertyNameOf(ts, candidate) === key);
   if (!property) return 'absent';
   if (!ts.isPropertyAssignment(property)) return 'set';
   const value = unwrapParentheses(ts, property.initializer);
-  if (isUndefined(ts, value)) return 'absent';
-  if (ts.isConditionalExpression(value) && (isUndefined(ts, value.whenTrue) || isUndefined(ts, value.whenFalse))) {
+  if (isUndefined(ts, parsed, value)) return 'absent';
+  if (ts.isVoidExpression(value)) return 'unknown';
+  if (
+    ts.isConditionalExpression(value) &&
+    (mayBeUndefined(ts, parsed, value.whenTrue) || mayBeUndefined(ts, parsed, value.whenFalse))
+  ) {
     return 'unknown';
   }
   return 'set';
 }
 
-function isUndefined(ts: TypeScript, node: Node): boolean {
+/** The global `undefined`, not a local binding of that name, or `void` of a literal, which runs nothing. */
+function isUndefined(ts: TypeScript, parsed: ParsedSource, node: Node): boolean {
   const value = unwrapParentheses(ts, node);
-  return (ts.isIdentifier(value) && value.text === 'undefined') || ts.isVoidExpression(value);
+  if (ts.isVoidExpression(value)) return ts.isLiteralExpression(unwrapParentheses(ts, value.expression));
+  if (!ts.isIdentifier(value) || value.text !== 'undefined') return false;
+  return !parsed.checker.getSymbolAtLocation(value)?.declarations?.length;
+}
+
+function mayBeUndefined(ts: TypeScript, parsed: ParsedSource, node: Node): boolean {
+  return isUndefined(ts, parsed, node) || ts.isVoidExpression(unwrapParentheses(ts, node));
 }
 
 function propertyNameOf(ts: TypeScript, property: ObjectLiteralElementLike): string | undefined {
