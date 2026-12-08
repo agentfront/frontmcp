@@ -56,7 +56,7 @@ import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
 import { markClientStop, markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
-import { continuationOf, requestKeyOf } from '../runs/run-continuation';
+import { continuationOf, executeRequestKeyOf } from '../runs/run-continuation';
 import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
 import {
   clientPausedRunOf,
@@ -105,6 +105,7 @@ import {
   readPausedRun,
   runAlreadyContinuedError,
   runAlreadyEndedError,
+  runCancelledError,
   runContinuationMismatchError,
   runLookupFailedError,
   runNeedsReplayedCallsError,
@@ -1366,7 +1367,7 @@ export default class ExecuteTool extends CodeCallScriptTool {
   }
 
   async execute(input: ExecuteToolInput): Promise<CodeCallExecuteResult> {
-    this.runRequest = requestKeyOf('codecall.execute', { script: input.script, allowedTools: input.allowedTools });
+    this.runRequest = executeRequestKeyOf(input);
     const carried = this.carriedContinuation();
     if (carried?.ended) throw runAlreadyEndedError(carried.runId);
     if (carried?.pauseId)
@@ -1419,6 +1420,7 @@ export default class ExecuteTool extends CodeCallScriptTool {
     if (record.status === 'resuming' || (record.status === 'paused' && pause?.id !== linked.pauseId)) {
       throw runAlreadyContinuedError(linked.runId);
     }
+    if (record.status === 'cancelled') throw runCancelledError(linked.runId);
     if (record.status !== 'paused' || !pause) throw runNotPausedError(linked.runId, record.status);
     if (!(Date.parse(pause.expiresAt) > Date.now())) return undefined;
     const run = { ...record, pause };

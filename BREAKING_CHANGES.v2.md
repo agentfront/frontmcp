@@ -1875,3 +1875,29 @@ In 1.x a `tools/call`, `resources/read` or `prompts/get` that a tool's, resource
 ```
 
 **Automatic fix:** no
+
+## BC2-120: A cancelled CodeCall run answers RUN_CANCELLED
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+In 1.x `codecall:resume` or `codecall:cancel` of a run `codecall:cancel` had ended was refused with `RUN_NOT_PAUSED` (409, "is not paused: it is cancelled"), the answer for a run that is being resumed or already went on. In 2.0 such a run is refused with `RUN_CANCELLED` (410) by `codecall.resume`, `codecall.cancel` and by a client's retry that carries the run's continuation (#1848). `codecall.cancel` also removes the link from the run's `codecall.execute` request to its pause (new in 2.0), so on protocol 2025-11-25 the same `codecall.execute` after a cancel is a new run, as it is once the pause expires. Unchanged: what `codecall.cancel` answers, that the calls the run already made keep their effects, and that a refused retry runs nothing again; `RUN_NOT_PAUSED` still answers a run that is being resumed, was continued by another request, or ended. To prepare: a client or test that reads `RUN_NOT_PAUSED` to tell that a run was cancelled reads `RUN_CANCELLED`.
+
+**Before:**
+
+```typescript
+// 1.x: codecall:resume or codecall:cancel of a run codecall:cancel ended
+{ "isError": true, "content": [{ "type": "text", "text": "Run \"6f1c...\" is not paused: it is cancelled" }],
+  "_meta": { "code": "RUN_NOT_PAUSED" } }
+```
+
+**After:**
+
+```typescript
+// 2.0: codecall.resume, codecall.cancel, or a retry that carries the run's continuation
+{ "isError": true,
+  "content": [{ "type": "text", "text": "Run \"6f1c...\" was cancelled with codecall.cancel: it is not resumed, and nothing runs again" }],
+  "_meta": { "code": "RUN_CANCELLED" } }
+// 2.0, protocol 2025-11-25: the same codecall.execute after the cancel is a new run
+```
+
+**Automatic fix:** no

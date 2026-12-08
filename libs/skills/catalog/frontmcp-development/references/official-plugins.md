@@ -226,7 +226,7 @@ runs again with the same idempotency key, then the rest of the script. Each call
 (`codecall/<runId>/<position>/elicitation-1`), so two calls of a `parallel()` never swap answers, and CodeCall's own
 question about a person's approval is kept and continued the same way. Of two retries, on any instance sharing the
 store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a run that expired or already went on is
-refused, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
+refused, a retry of a run `codecall.cancel` ended gets `RUN_CANCELLED`, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
 may run, and a store that cannot read the link refuses it as retryable (`RUN_LOOKUP_FAILED`) rather than running it
 anew; a request that cannot be linked answers with the paused `runId` to continue with `codecall.resume` instead of
 the signal. Each `codecall.execute` or `codecall.resume` call in one request carries its own continuation, and the
@@ -276,7 +276,7 @@ corrected arguments), then call `codecall.resume { runId, arguments? }` instead 
 same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
 only. The answer is a `codecall.execute` result, which may pause again. `codecall.status` reads a run, and
-`codecall.cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its owner, within
+`codecall.cancel` ends a paused one and removes the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
 (its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
 the pause are not written to the server's log again.
