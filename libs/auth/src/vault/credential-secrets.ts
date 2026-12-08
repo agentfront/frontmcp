@@ -71,6 +71,17 @@ export function credentialSecretsOf(credential: Credential): string[] {
   return [...secrets].filter((secret) => secret.length >= MIN_REDACTED_SECRET_LENGTH);
 }
 
+/**
+ * The forms a credential's secret values ({@link credentialSecretsOf}) take in a tool result: each one, and the
+ * JSON-escaped form a JSON text answer carries where it differs (a PEM key's newlines and quotes).
+ */
+export function credentialSecretForms(credential: Credential): string[] {
+  return credentialSecretsOf(credential).flatMap((secret) => {
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    return escaped === secret ? [secret] : [secret, escaped];
+  });
+}
+
 const INSPECT = Symbol.for('nodejs.util.inspect.custom');
 
 /**

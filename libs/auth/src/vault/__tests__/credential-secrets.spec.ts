@@ -2,6 +2,7 @@ import { inspect } from 'node:util';
 
 import type { Credential } from '../../session';
 import {
+  credentialSecretForms,
   credentialSecretsOf,
   MIN_REDACTED_SECRET_LENGTH,
   redactCredentialText,
@@ -21,6 +22,16 @@ const oauth: Credential = {
   tokenType: 'Bearer',
   scopes: ['repo'],
 };
+
+describe('credentialSecretForms', () => {
+  it('gives each secret value, and the JSON-escaped form a text answer carries where it differs', () => {
+    const pem = '-----BEGIN KEY-----\nplaceholder-key-body\n-----END KEY-----';
+    const forms = credentialSecretForms({ type: 'api_key', key: pem, headerName: 'X-Key' } as Credential);
+
+    expect(forms).toEqual([pem, JSON.stringify(pem).slice(1, -1)]);
+    expect(credentialSecretForms(oauth).sort()).toEqual([ACCESS, REFRESH].sort());
+  });
+});
 
 describe('credentialSecretsOf', () => {
   it("lists an OAuth credential's tokens, not its other members", () => {
