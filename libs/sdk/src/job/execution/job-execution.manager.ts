@@ -1360,9 +1360,11 @@ class RunRecorder implements JobRunRecorder {
   async recordAttempt(outcome: JobAttemptOutcome): Promise<void> {
     if (outcome.state !== 'retrying') this.finished = true;
     // A completed attempt's answer carries its lines (a hook may have answered for it)
+    const taken = this.current.length;
     const ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
     await this.write(outcome, ended);
-    this.ended = ended;
+    // Lines the ended attempt logged while the write was pending are kept with it, for the next write
+    this.ended = [...ended, ...this.current.slice(taken)];
     this.current = [];
     this.recorded.add(outcome.attempt);
   }

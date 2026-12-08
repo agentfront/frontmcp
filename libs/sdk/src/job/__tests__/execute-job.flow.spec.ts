@@ -221,6 +221,37 @@ class FailingCompletionStore extends MemoryJobStateStore {
   }
 }
 
+/** The first attempt of `echo_job`, which logs once more while the manager writes that it is retried. */
+let firstEcho: JobContext | undefined;
+
+@Job({
+  name: 'echo_job',
+  inputSchema: {},
+  outputSchema: { attempt: z.number() },
+  retry: { maxAttempts: 2, backoffMs: 1 },
+})
+class EchoJob extends JobContext {
+  async execute() {
+    this.log(`attempt ${this.attempt}`);
+    if (this.attempt === 1) {
+      firstEcho = this;
+      throw new Error('the first attempt fails');
+    }
+    return { attempt: this.attempt };
+  }
+}
+
+/** A run store that lets the first attempt of `echo_job` log while it writes the retry. */
+class LogDuringRetryStore extends MemoryJobStateStore {
+  override async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+  ): Promise<boolean> {
+    if (updates.state === 'retrying') firstEcho?.log('logged while the retry was written');
+    return super.updateUnfinishedRun(runId, updates);
+  }
+}
+
 @Job({ name: 'overridden_job', inputSchema: {}, outputSchema: { count: z.number() } })
 class OverriddenJob extends JobContext {
   async execute() {
@@ -321,6 +352,7 @@ class WhoAmIFlow {}
     UnrecordedFailingJob,
     ThrowerJob,
     SendJob,
+    EchoJob,
     AbortedJob,
     OverriddenJob,
     ReplacedJob,
@@ -654,6 +686,20 @@ describe('jobs:execute-job flow (#700)', () => {
         logs: [expect.stringContaining('sent 1')],
       }),
     );
+  });
+
+  it('keeps a line logged while the retry of an attempt was written', async () => {
+    const recorder = new JobExecutionManager(new LogDuringRetryStore(), scope.logger);
+
+    const result = await recorder.executeJob(jobNamed('echo_job'), {});
+
+    const logs = [
+      expect.stringContaining('attempt 1'),
+      expect.stringContaining('logged while the retry was written'),
+      expect.stringContaining('attempt 2'),
+    ];
+    expect(result).toEqual(expect.objectContaining({ state: 'completed', logs }));
+    await expect(recorder.getStatus(result.runId)).resolves.toEqual(expect.objectContaining({ logs }));
   });
 
   it("fails a completed job's run with the store's error, not by running the job again, when the store keeps failing", async () => {
