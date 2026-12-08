@@ -15,6 +15,14 @@ describe("resolvePartitionKey('caller')", () => {
     );
   });
 
+  it('keeps a user in a tenant apart from a user without one whose id has the tenant form', () => {
+    const tenantUser = resolvePartitionKey('caller', { sessionId: 's', userId: 'bob', tenant: 'acme' });
+    const lookalike = resolvePartitionKey('caller', { sessionId: 's', userId: '["acme","bob"]' });
+
+    expect(tenantUser).toBe('~user:["acme","bob"]');
+    expect(lookalike).toBe('user:["acme","bob"]');
+  });
+
   it('keys an anonymous caller on its IP, never on the session id it chose', () => {
     expect(resolvePartitionKey('caller', { sessionId: 'fresh-each-time', clientIp: '203.0.113.7' })).toBe(
       '203.0.113.7',

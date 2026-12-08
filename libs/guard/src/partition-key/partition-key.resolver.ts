@@ -62,7 +62,9 @@ export function resolvePartitionKey(
     case 'caller':
       // A signed-in user keeps one budget whatever address it calls from, and callers behind one NAT keep theirs
       if (ctx.userId === undefined) return ctx.clientIp ?? UNRESOLVED_IP_PARTITION;
-      return `user:${ctx.tenant === undefined ? ctx.userId : JSON.stringify([ctx.tenant, ctx.userId])}`;
+      // A user in a tenant is marked, so no user id without one, whatever its form, shares its bucket
+      if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}user:${JSON.stringify([ctx.tenant, ctx.userId])}`;
+      return `user:${ctx.userId}`;
     case 'tenant':
       return ctx.tenant === undefined ? UNRESOLVED_TENANT_PARTITION : `tenant:${ctx.tenant}`;
     default:
