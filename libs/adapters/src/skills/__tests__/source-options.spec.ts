@@ -73,12 +73,25 @@ describe('source-options schemas', () => {
         expect(issuesOf({ type: 'sqlite', sqlite: { path: '/var/lib/acme/replay.sqlite' } })).toEqual([]);
       });
 
-      it.each([['memory'], ['auto'], ['cloudflare-kv'], ['vercel-kv'], [undefined]])(
+      it.each([['memory'], ['auto'], ['cloudflare-kv'], [undefined]])(
         'refuses type %s, which replicas do not share or cannot write once atomically',
         (type) => {
           expect(issuesOf({ type })).toEqual([expect.stringMatching(/^pushReplayStorage\.type: must be "redis", /)]);
         },
       );
+
+      it('refuses Vercel KV with the BC2-052 move to Upstash and its variables', () => {
+        expect(issuesOf({ type: 'vercel-kv' })).toEqual([
+          expect.stringMatching(
+            /^pushReplayStorage\.type: type 'vercel-kv' is removed \(BC2-052\).*type: 'upstash'.*KV_REST_API_URL and KV_REST_API_TOKEN as url and token/,
+          ),
+        ]);
+        expect(issuesOf({ type: 'upstash', vercelKv: { url: 'https://kv' } })).toEqual([
+          expect.stringMatching(
+            /^pushReplayStorage\.vercelKv: vercelKv is removed \(BC2-052\).*upstash: \{ url, token \}/,
+          ),
+        ]);
+      });
 
       it('refuses a fallback to memory, and a value that is not a storage config', () => {
         expect(issuesOf({ type: 'redis', fallback: 'memory' })).toEqual([
