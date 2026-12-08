@@ -37,7 +37,8 @@ import type { NotificationService } from '../../notification/notification.servic
 
 /** How long a connect link works: ten minutes, as the `this.credentials` links of local mode. */
 const CONNECT_LINK_TTL_MS = 600_000;
-const LINK_KIND = 'authproviders-connect';
+/** Not 1.x's `authproviders-connect`: a 1.x server, which checks neither the browser nor the code, refuses these. */
+const LINK_KIND = 'authproviders-connect.v2';
 
 /**
  * What a connect link is signed over: the provider and connection, the signed-in user it was made for, and its

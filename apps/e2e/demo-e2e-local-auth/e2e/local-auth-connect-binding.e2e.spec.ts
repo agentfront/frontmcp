@@ -109,6 +109,18 @@ describe('a connect link bound to the signed-in browser (default in local mode)'
       await bob.disconnect();
     }
   });
+
+  it("is signed as a 2.0 link, a kind a 1.x server, which checks no browser, doesn't accept", async () => {
+    const bob = await signedInClient(baseUrl, newBrowser(), 'sk-test-bob');
+    try {
+      const token = new URL(await connectLinkFor(bob)).searchParams.get('token') ?? '';
+      const signed = JSON.parse(Buffer.from(token, 'base64url').toString('utf8')) as { data: { kind: string } };
+
+      expect(signed.data.kind).toBe('authproviders-connect.v2');
+    } finally {
+      await bob.disconnect();
+    }
+  });
 });
 
 describe('a connect link with connect.requireSignedInBrowser: false', () => {

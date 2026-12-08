@@ -292,6 +292,8 @@ Connect links in `local` and `remote` mode (BC2-070):
   link with plain HTTP signs in with the same cookie jar first, or sets that option.
 - How to verify: open a connect link in a private window. The page answers 403 `signed_in_browser_required` and names
   the account; the same link still works in the browser you signed in with.
+- During a rolling upgrade: a connect link made by a 1.x instance fails on a 2.0 one, and the reverse. The user runs
+  the tool again for a new link.
 - Optional: `authProvidersVault: { confirmationCode: true }` makes the connect page ask for a code that only the
   client's URL elicitation shows. Turn it on where links can't be bound to a browser (`transparent` mode, or
   `requireSignedInBrowser: false`) and your users' clients declare URL-mode elicitation.

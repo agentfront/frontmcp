@@ -179,11 +179,26 @@ describe.each<[string, Caller | undefined]>([
   });
 });
 
+describe('a connect link of the 1.x kind', () => {
+  it('is not accepted, so a link made on either side of a rolling upgrade works only where it was made', async () => {
+    const { server } = await serverWithAliceCredentials();
+    const link = await connectLinkOf(server, 'crm', alice);
+    expect(link).toMatchObject({ kind: 'authproviders-connect.v2', provider: 'crm' });
+
+    const legacy = base64urlEncode(
+      new TextEncoder().encode(
+        signData({ ...link, kind: 'authproviders-connect', confirm: true }, { secret: 's'.repeat(64) }),
+      ),
+    );
+    expect(server.connect.verify(legacy)).toBeUndefined();
+  });
+});
+
 describe('a connect link without a signed-in user', () => {
   it('is not accepted, even signed with the server secret', async () => {
     const { server } = await serverWithAliceCredentials();
     const unsigned = {
-      kind: 'authproviders-connect',
+      kind: 'authproviders-connect.v2',
       provider: 'crm',
       account: 'x',
       jti: 'j',

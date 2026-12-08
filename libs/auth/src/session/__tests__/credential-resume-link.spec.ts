@@ -113,6 +113,19 @@ describe('credential resume-link', () => {
     ).toBeNull();
   });
 
+  it("refuses a token of 1.x's kind, which a 1.x server made and checked without the browser", () => {
+    const signed = (data: object) => Buffer.from(signData(data, { secret: SECRET }), 'utf8').toString('base64url');
+    const exp = Date.now() + 60_000;
+
+    expect(CREDENTIAL_RESUME_KIND).toBe('credential-resume.v2');
+    expect(
+      verifyCredentialResumeToken(
+        signed({ kind: 'credential-resume', sub: 'user-1', key: 'acme', jti: 'j', exp }),
+        SECRET,
+      ),
+    ).toBeNull();
+  });
+
   it('names an account by email, else name, else subject', () => {
     expect([
       connectAccountOf({ sub: 'u1', email: 'nour@example.com', name: 'Nour' }),
