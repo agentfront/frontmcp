@@ -21,7 +21,6 @@
 
 import {
   escapeControlCharacters,
-  NAMESPACED_NAME_SEPARATOR,
   randomUUID,
   TypedStorage,
   type NamespacedStorage,
@@ -37,6 +36,7 @@ import {
   type VaultConsentRecord,
   type VaultFederatedRecord,
 } from '../authorization-vault';
+import { isConsentedToolOfApp, knownAppIdsOf } from '../consent-tool-owner';
 
 /**
  * Options for StorageAuthorizationVault
@@ -67,15 +67,6 @@ export interface StorageAuthorizationVaultOptions {
  * Stores complete AuthorizationVaultEntry documents as JSON blobs.
  * Supports all AuthorizationVault interface methods.
  */
-
-/**
- * Whether a consented tool id is one of `appId`'s: `app.tool`, or `app:tool` in a consent stored before 2.0, which is
- * read until 3.0 so stored consents survive the upgrade (BC2-045).
- */
-function isToolOfApp(toolId: string, appId: string): boolean {
-  // TODO(3.0): drop the 1.x `:` form
-  return toolId.startsWith(`${appId}${NAMESPACED_NAME_SEPARATOR}`) || toolId.startsWith(`${appId}:`);
-}
 
 export class StorageAuthorizationVault implements AuthorizationVault {
   private readonly storage: TypedStorage<AuthorizationVaultEntry>;
@@ -364,8 +355,9 @@ export class StorageAuthorizationVault implements AuthorizationVault {
 
     // Filter by consent - only return credentials for apps that have tools in consent selection
     const consentedToolIds = new Set(entry.consent.selectedToolIds);
+    const appIds = knownAppIdsOf(entry);
     return allCredentials.filter((cred) => {
-      return Array.from(consentedToolIds).some((toolId) => isToolOfApp(toolId, cred.appId));
+      return Array.from(consentedToolIds).some((toolId) => isConsentedToolOfApp(toolId, cred.appId, appIds));
     });
   }
 
@@ -404,7 +396,7 @@ export class StorageAuthorizationVault implements AuthorizationVault {
 
     // Check if any tool for this app is in consent selection
     const consentedToolIds = consent.selectedToolIds;
-    return consentedToolIds.some((toolId) => isToolOfApp(toolId, appId));
+    return consentedToolIds.some((toolId) => isConsentedToolOfApp(toolId, appId, knownAppIdsOf(entry)));
   }
 
   async invalidateCredential(vaultId: string, appId: string, providerId: string, reason: string): Promise<void> {
