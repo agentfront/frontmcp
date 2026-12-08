@@ -5,6 +5,7 @@ import ChargeCountTool from './tools/charge-count.tool';
 import ConnectAfterChargeTool from './tools/connect-after-charge.tool';
 import HookFailedChargeTool from './tools/hook-failed-charge.tool';
 import IssueReceiptTool from './tools/issue-receipt.tool';
+import LedgerUnitsAfterChargeTool from './tools/ledger-units-after-charge.tool';
 import MisreportedChargeTool from './tools/misreported-charge.tool';
 import ReceiptAfterChargeTool from './tools/receipt-after-charge.tool';
 import ReceiptCardTool from './tools/receipt-card.tool';
@@ -19,6 +20,7 @@ import StampedQuoteTool from './tools/stamped-quote.tool';
     ConnectAfterChargeTool,
     HookFailedChargeTool,
     IssueReceiptTool,
+    LedgerUnitsAfterChargeTool,
     MisreportedChargeTool,
     ReceiptAfterChargeTool,
     ReceiptCardTool,

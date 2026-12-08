@@ -112,4 +112,25 @@ describe('Idempotent calls that ask for input E2E', () => {
     expect(repeat.result?._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
     expect(after - before).toBe(1);
   });
+
+  it('refuses the retry of a call whose checkpoint could not be kept, without charging again', async () => {
+    const before = await chargeCount();
+    const asking = await call('ledger_units_after_charge', { arguments: { amount: 4 } }, 'ledger-units-1');
+    expect(asking.result?.resultType).toBe('input_required');
+    const [inputKey] = Object.keys(asking.result?.inputRequests ?? {});
+
+    const answered = await call(
+      'ledger_units_after_charge',
+      {
+        arguments: { amount: 4 },
+        inputResponses: { [inputKey]: { action: 'accept', content: { receipt: true } } },
+        requestState: asking.result?.requestState,
+      },
+      'ledger-units-1',
+    );
+    const after = await chargeCount();
+
+    expect(answered.result).toMatchObject({ isError: true });
+    expect(after - before).toBe(1);
+  });
 });
