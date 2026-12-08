@@ -482,7 +482,17 @@ export interface CredentialSource {
   delete?(request: CredentialSourceRequest): Promise<void>;
   /** Delete every credential of a user. */
   deleteUser?(user: CredentialPrincipal): Promise<void>;
+  /**
+   * The named connections the source keeps for the caller with a provider that has `connections: true` (`'work'`,
+   * `'personal'`; not `'default'`). With it, `revokeAll()` and `deleteUser()` also revoke upstream (`onRevoke`) the
+   * connections only the source keeps, which the vault does not list, and a source without `delete()` is checked for
+   * each of them before `revokeAll()` goes ahead. Without it, only the connections the vault lists are.
+   */
+  listConnections?(request: CredentialSourceListRequest): Promise<string[]>;
 }
+
+/** What `CredentialSource.listConnections()` is asked: the provider, the scope, and the caller. */
+export type CredentialSourceListRequest = Omit<CredentialSourceRequest, 'connection' | 'allConnections'>;
 
 /** A secret the vault encrypts credentials with; `kid` defaults to a hash of the key derived from the secret. */
 export interface AuthProvidersVaultKey {

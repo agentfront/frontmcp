@@ -574,6 +574,11 @@ const nangoSource: CredentialSource = {
   credential for the caller: the next read would take it from the source again. When `delete()` fails for some
   providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
+- `listConnections()` (optional, for providers with `connections: true`) answers the connection ids the source keeps for
+  the caller (`['work', 'personal']`). `revokeAll()` and `deleteUser()` then run `onRevoke` for each connection only
+  the source keeps (taking its credential with `get({ connection })`) before `delete()` and `deleteUser()`, and a source
+  without `delete()` is checked for each before `revokeAll()` goes ahead. Without it, only the connections the vault
+  lists are. A provider with `strictRevoke` fails the call, and nothing is deleted, when it throws.
 - One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Rotating the vault secret

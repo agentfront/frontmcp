@@ -134,6 +134,11 @@ export function createAuthProvidersProviders(
         storeName: store.name,
         ...(registry && {
           knownProviders: () => registry.getNames(),
+          connectionProviders: (scope) =>
+            registry
+              .getByScope(scope)
+              .filter(({ connections }) => connections)
+              .map(({ name }) => name),
           upstreamRevoker: createUpstreamRevoker(registry, logger, changes && ((use) => changes.emitUse(use))),
         }),
       }),

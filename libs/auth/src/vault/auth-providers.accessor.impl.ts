@@ -38,7 +38,13 @@ import {
   type RevokedUpstream,
 } from './auth-providers.vault';
 import type { CredentialCache } from './credential-cache';
-import { credentialNameOf, namedConnectionOf, parseCredentialName } from './credential-connection';
+import {
+  credentialNameOf,
+  DEFAULT_CREDENTIAL_CONNECTION,
+  isCredentialConnection,
+  namedConnectionOf,
+  parseCredentialName,
+} from './credential-connection';
 import { credentialFailureOf, logCredentialError } from './credential-failure';
 import { extractCredentialExpiry } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
@@ -653,17 +659,36 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     return vaultFailures;
   }
 
-  /** The credential source as the vault asks it for a credential to revoke upstream: by the provider's own scope. */
+  /**
+   * The credential source as the vault asks it for a credential to revoke upstream, by the provider's own scope, and
+   * for the named connections it keeps (`listConnections()`).
+   */
   private outsideVault(): CredentialOutsideVault | undefined {
     const source = this.source;
     if (!source) return undefined;
-    return async ({ provider, connection, scope }) => {
-      if (this.registry.get(provider)?.scope !== scope) return null;
-      const credential = await this.askSource(this.sourceRequest({ provider, connection }, scope), (request) =>
-        source.get(request),
-      );
-      return isLive(credential) ? credential : null;
+    return {
+      get: async ({ provider, connection, scope }) => {
+        if (this.registry.get(provider)?.scope !== scope) return null;
+        const credential = await this.askSource(this.sourceRequest({ provider, connection }, scope), (request) =>
+          source.get(request),
+        );
+        return isLive(credential) ? credential : null;
+      },
+      ...(source.listConnections && {
+        connections: (provider: string, scope: CredentialScope) => this.connectionsInSource(provider, scope),
+      }),
     };
+  }
+
+  /** The named connections the source lists for the caller with a provider; none without `listConnections()`. */
+  private async connectionsInSource(provider: string, scope: CredentialScope): Promise<string[]> {
+    const source = this.source;
+    if (!source?.listConnections || this.registry.get(provider)?.scope !== scope) return [];
+    const { connection: _none, ...request } = this.sourceRequest({ provider }, scope);
+    const listed = await this.askSource(request, (asked) => source.listConnections?.(asked) ?? Promise.resolve([]));
+    return listed.filter(
+      (connection) => connection !== DEFAULT_CREDENTIAL_CONNECTION && isCredentialConnection(connection),
+    );
   }
 
   /** Refuse a request's refresh of a `global` provider's shared credential, unless the provider opts in. */
@@ -836,13 +861,16 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
 
   /**
    * A request for each connection it stands for: one `allConnections` request is one for the default connection and
-   * one for each named connection the vault lists, since `get()` takes one connection.
+   * one for each named connection the vault or the source (`listConnections()`) lists, since `get()` takes one.
    */
   private async eachConnectionOf(request: CredentialSourceRequest): Promise<CredentialSourceRequest[]> {
     if (!request.allConnections) return [request];
     const { allConnections: _all, ...defaultConnection } = request;
-    const named = await this.vault.connectionsOf(this.context.sessionId, request.provider, request.scope, this.userId);
-    return [defaultConnection, ...named.map((connection) => ({ ...defaultConnection, connection }))];
+    const named = new Set([
+      ...(await this.vault.connectionsOf(this.context.sessionId, request.provider, request.scope, this.userId)),
+      ...(await this.connectionsInSource(request.provider, request.scope)),
+    ]);
+    return [defaultConnection, ...[...named].map((connection) => ({ ...defaultConnection, connection }))];
   }
 
   /** The caller's credential from the credential source, or null when there is no source or it has none. */

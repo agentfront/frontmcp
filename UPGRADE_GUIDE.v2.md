@@ -350,6 +350,9 @@ How `revokeAll()` and `deleteUser()` find credentials (BC2-074):
   `authproviders:user:<hash>#index` lists the user's providers while they keep credentials, and is gone after.
 - Optional: give providers whose tokens can be revoked an `onRevoke` that calls the provider's revocation endpoint
   (RFC 7009). It runs before the copies are deleted; with `strictRevoke: true` a failure keeps them and throws.
+- Optional: with `authProvidersVault.source` and providers with `connections: true`, give the source
+  `listConnections(request)`, answering the connection ids it keeps for the caller. `revokeAll()` and `deleteUser()`
+  then revoke upstream the connections only the source keeps too; without it, only those the vault lists are.
 
 Several accounts per provider, and provider names (BC2-075):
 

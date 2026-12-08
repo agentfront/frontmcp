@@ -34,8 +34,13 @@ import type {
   CredentialSource,
   CredentialUpstreamRevoker,
 } from './auth-providers.types';
-import { parseCredentialName } from './credential-connection';
-import { credentialStoreFailureOf, logCredentialError } from './credential-failure';
+import {
+  credentialNameOf,
+  DEFAULT_CREDENTIAL_CONNECTION,
+  isCredentialConnection,
+  parseCredentialName,
+} from './credential-connection';
+import { credentialFailureOf, credentialStoreFailureOf, logCredentialError } from './credential-failure';
 import { extractCredentialExpiry } from './credential-helpers';
 import { CredentialKeyRing } from './credential-key-ring';
 
@@ -77,6 +82,11 @@ export interface AuthProvidersVaultStorageOptions {
   lockTtl?: number;
   /** The names of the registered providers: `revokeAllCredentials()` and `deleteUser()` look for theirs beside the index */
   knownProviders?: () => string[];
+  /**
+   * The registered providers of a scope with `connections: true`: `revokeAllUpstream()` and `deleteUser()` ask the
+   * credential source (`listConnections()`) for the connections it keeps of each
+   */
+  connectionProviders?: (scope: CredentialScope) => string[];
   /** Also list credentials by key pattern, to find those kept before the vault indexed them (default: false) */
   legacyKeyScan?: boolean;
   /** Revokes a credential at its upstream provider, before it is deleted here (the providers' `onRevoke`) */
@@ -105,12 +115,13 @@ interface CredentialSlot {
   scope: CredentialScope;
 }
 
-/** Where a credential not kept in the vault may be: a credential source asked for it by provider and connection. */
-export type CredentialOutsideVault = (slot: {
-  provider: string;
-  connection?: string;
-  scope: CredentialScope;
-}) => Promise<Credential | null>;
+/** Where credentials not kept in the vault may be: a credential source, asked by provider, connection and scope. */
+export interface CredentialOutsideVault {
+  /** The credential kept there for the caller, or null. */
+  get(slot: { provider: string; connection?: string; scope: CredentialScope }): Promise<Credential | null>;
+  /** The named connections kept there for the caller with a provider that has `connections: true`. */
+  connections?(provider: string, scope: CredentialScope): Promise<string[]>;
+}
 
 /**
  * What an upstream revocation saw in each slot it handled, by key: the record it revoked (or could not read and
@@ -180,6 +191,7 @@ export class AuthProvidersVault {
   private readonly onChange?: CredentialChangeListener;
   private readonly source?: CredentialSource;
   private readonly knownProviders?: () => string[];
+  private readonly connectionProviders?: (scope: CredentialScope) => string[];
   private readonly legacyKeyScan: boolean;
   private readonly upstreamRevoker?: CredentialUpstreamRevoker;
   /** Whether a store error fails the call (`onStoreError: 'fail'`) instead of acquiring the credential again */
@@ -203,6 +215,7 @@ export class AuthProvidersVault {
     this.source = options.source;
     this.lockTtl = positiveOr(options.lockTtl, DEFAULT_LOCK_TTL_MS);
     this.knownProviders = options.knownProviders;
+    this.connectionProviders = options.connectionProviders;
     this.legacyKeyScan = options.legacyKeyScan === true;
     this.upstreamRevoker = options.upstreamRevoker;
     this.failsOnStoreError = options.onStoreError === 'fail';
@@ -413,7 +426,8 @@ export class AuthProvidersVault {
     outside?: CredentialOutsideVault,
   ): Promise<RevokedUpstream | undefined> {
     if (!this.upstreamRevoker) return undefined;
-    const slots = await this.slotsUnder(this.ownersOf(sessionId, userId));
+    const owners = this.ownersOf(sessionId, userId);
+    const slots = [...(await this.slotsUnder(owners)), ...(await this.slotsOutside(owners, outside))];
     return this.revokeKeptUpstream(slots, caller, 'revoke-all', outside);
   }
 
@@ -436,7 +450,8 @@ export class AuthProvidersVault {
 
   /**
    * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`. Each
-   * provider's `onRevoke` revokes the user's credential upstream first, then a `source` with `deleteUser` deletes theirs
+   * provider's `onRevoke` revokes the user's credential upstream first (with a `source` that lists connections, each
+   * named connection only the source keeps too), then a `source` with `deleteUser` deletes theirs
    *
    * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`
    * @returns The providers whose credential was deleted
@@ -446,8 +461,14 @@ export class AuthProvidersVault {
       vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(principal)),
       scope: 'user',
     };
+    const outside = this.sourceConnectionsOf(principal);
     const revokedUpstream = this.upstreamRevoker
-      ? await this.revokeKeptUpstream(await this.slotsUnder([owner]), { user: principal }, 'user-deleted')
+      ? await this.revokeKeptUpstream(
+          [...(await this.slotsUnder([owner])), ...(await this.slotsOutside([owner], outside))],
+          { user: principal },
+          'user-deleted',
+          outside,
+        )
       : undefined;
     await this.source?.deleteUser?.(principal);
     await this.markChange(owner.vaultKey);
@@ -760,7 +781,9 @@ export class AuthProvidersVault {
   ): Promise<RevokedUpstream | undefined> {
     const revoker = this.upstreamRevoker;
     if (!revoker) return undefined;
-    const revocable = slots.filter(({ provider }) => revoker.revokes(provider));
+    const revocable = [...new Map(slots.map((slot) => [slot.key, slot])).values()].filter(({ provider }) =>
+      revoker.revokes(provider),
+    );
     const kept = new Map((await this.keptIn(revocable)).map(({ slot, raw }) => [slot.key, raw]));
     const seen = new Map<string, string | null>();
     const outcomes = await Promise.allSettled(
@@ -811,11 +834,60 @@ export class AuthProvidersVault {
     if (!outside) return null;
     const { provider, connection, scope } = slot;
     try {
-      return await outside({ provider, ...(connection !== undefined && { connection }), scope });
+      return await outside.get({ provider, ...(connection !== undefined && { connection }), scope });
     } catch (error) {
       if (this.upstreamRevoker?.strict?.(provider)) throw error;
       return null;
     }
+  }
+
+  /**
+   * The slots of the named connections `outside` keeps for the owners, of each provider with `connections: true`; a
+   * failure to list them counts only for a provider with `strictRevoke`.
+   */
+  private async slotsOutside(
+    owners: CredentialOwner[],
+    outside: CredentialOutsideVault | undefined,
+  ): Promise<CredentialSlot[]> {
+    const list = outside?.connections?.bind(outside);
+    if (!list || !this.connectionProviders) return [];
+    const perProvider = owners.flatMap(({ vaultKey, scope }) =>
+      (this.connectionProviders?.(scope) ?? []).map(async (provider) => {
+        let connections: string[];
+        try {
+          connections = await list(provider, scope);
+        } catch (error) {
+          if (this.upstreamRevoker?.strict?.(provider)) throw error;
+          return [];
+        }
+        return [...new Set(connections)]
+          .filter((connection) => connection !== DEFAULT_CREDENTIAL_CONNECTION && isCredentialConnection(connection))
+          .map((connection) => slotNamed(vaultKey, credentialNameOf(provider, connection), scope));
+      }),
+    );
+    return (await Promise.all(perProvider)).flat();
+  }
+
+  /**
+   * The credential source as `deleteUser()` asks it for the user's named connections and each one's credential; never
+   * for a default connection, whose provider may not be the user's own.
+   */
+  private sourceConnectionsOf(principal: CredentialPrincipal): CredentialOutsideVault | undefined {
+    const source = this.source;
+    const listConnections = source?.listConnections?.bind(source);
+    if (!source || !listConnections) return undefined;
+    const ask = <T>(provider: string, asking: () => Promise<T>): Promise<T> =>
+      asking().catch((error: unknown) => {
+        throw credentialFailureOf(error, provider, 'source', this.logger);
+      });
+    return {
+      get: async ({ provider, connection, scope }) =>
+        connection === undefined
+          ? null
+          : ask(provider, () => source.get({ provider, connection, scope, user: principal, sessionId: '' })),
+      connections: (provider, scope) =>
+        ask(provider, () => listConnections({ provider, scope, user: principal, sessionId: '' })),
+    };
   }
 
   /**

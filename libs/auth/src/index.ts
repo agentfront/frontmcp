@@ -678,6 +678,7 @@ export {
   type ConnectRefusalReason,
   type CredentialAuditOptions,
   type CredentialSource,
+  type CredentialSourceListRequest,
   type CredentialSourceRequest,
   type CredentialRevokeReason,
   type CredentialRevokeContext,

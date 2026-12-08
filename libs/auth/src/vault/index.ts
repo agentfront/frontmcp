@@ -37,6 +37,7 @@ export type {
   ConnectRefusalReason,
   CredentialAuditOptions,
   CredentialSource,
+  CredentialSourceListRequest,
   CredentialSourceRequest,
   CredentialRevokeReason,
   CredentialRevokeContext,
