@@ -181,7 +181,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +302 and +302: the confirmation code shown by form elicitation to a client without URL elicitation (#1849)
   // Then +130 and +130: an accepted answer with no content to a form with no fields (#1849)
   // Then +258 and +259: TypeBox schemas recognised and listed without their markers (#1841)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_440_896 },
+  // Then +1 and 0: the TypeBox schemas on the joined stack, measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_440_897 },
   { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_448_108 },
 ];
 
