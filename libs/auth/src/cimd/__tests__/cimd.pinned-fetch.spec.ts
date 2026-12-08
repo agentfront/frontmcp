@@ -219,6 +219,10 @@ describe('fetchPinnedTo', () => {
     ['no dispatcher installed yet', undefined],
     ["the plain Agent Node's fetch creates (undici 6)", agentWith({})],
     ["the plain Agent Node's fetch creates (undici 7)", agentWith({ maxOrigins: null })],
+    [
+      "the plain Agent Node's fetch creates (Node 24's undici)",
+      agentWith({ maxOrigins: Infinity, connect: undefined, tls: undefined }),
+    ],
   ])('pins a direct connection: %s', (_label, dispatcher) => {
     globals[DISPATCHER] = dispatcher;
 
@@ -239,6 +243,7 @@ describe('fetchPinnedTo', () => {
 
   it.each([
     ['an Agent carrying a CA', () => agentWith({ connect: { ca: 'corporate CA' } })],
+    ['an Agent with a bounded maxOrigins', () => agentWith({ maxOrigins: 10 })],
     ['a ProxyAgent', () => new (class ProxyAgent {})()],
     [
       'NODE_USE_ENV_PROXY with HTTPS_PROXY',

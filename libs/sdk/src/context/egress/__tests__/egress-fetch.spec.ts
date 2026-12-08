@@ -188,3 +188,69 @@ it('keeps one send per options object', () => {
   expect(egressSendFor(options)).toBe(egressSendFor(options));
   expect(egressSendFor(undefined)).toBe(egressSendFor(undefined));
 });
+
+describe('fetch.egress.strict (#1843)', () => {
+  // A send decides once whether it can pin, so each test builds its own options object
+  const strict = () => ({ allowPrivate: true, strict: true });
+
+  beforeEach(() => {
+    ownDispatcher = false;
+  });
+
+  it('reaches a name over a connection pinned to the checked addresses', async () => {
+    const response = await egressSendFor(strict())(`http://internal.test:${port}/`, {});
+
+    expect(await response.text()).toBe(`ok GET internal.test:${port}`);
+  });
+
+  it('refuses a name it cannot pin behind a dispatcher of its own (a proxy), and sends nothing', async () => {
+    ownDispatcher = true;
+    const sent = jest.spyOn(globalThis, 'fetch');
+
+    await expect(egressSendFor(strict())(`http://internal.test:${port}/`, {})).rejects.toMatchObject({
+      code: 'EGRESS_DENIED',
+      message: expect.stringContaining('fetch.egress.strict refuses a connection it cannot pin'),
+    });
+    expect(sent).not.toHaveBeenCalled();
+    sent.mockRestore();
+  });
+
+  it('refuses a name it cannot pin when the request passes its own dispatcher', async () => {
+    const Agent = require('undici/lib/dispatcher/agent.js') as new () => { close(): Promise<void> };
+    const dispatcher = new Agent();
+    try {
+      await expect(
+        egressSendFor(strict())(`http://internal.test:${port}/`, { dispatcher } as RequestInit),
+      ).rejects.toMatchObject({ code: 'EGRESS_DENIED', message: expect.stringContaining('fetch.egress.strict') });
+    } finally {
+      await dispatcher.close();
+    }
+  });
+
+  it('still reaches a host an allow entry names, and an allowed IP literal, without pinning', async () => {
+    ownDispatcher = true;
+    const named = await egressSendFor({ allow: ['internal.test'], strict: true })(`http://internal.test:${port}/`, {});
+    const literal = await egressSendFor(strict())(`http://127.0.0.1:${port}/`, {});
+
+    expect(await named.text()).toBe(`ok GET internal.test:${port}`);
+    expect(await literal.text()).toBe(`ok GET 127.0.0.1:${port}`);
+  });
+
+  it('refuses a redirect hop to a name it cannot pin', async () => {
+    ownDispatcher = true;
+
+    await expect(
+      egressSendFor({ allow: ['first.test'], allowPrivate: true, strict: true })(
+        `http://first.test:${port}/to-second`,
+        {},
+      ),
+    ).rejects.toMatchObject({ code: 'EGRESS_DENIED', message: expect.stringContaining('second.test') });
+  });
+
+  it('leaves the per-hop check as it was without strict', async () => {
+    ownDispatcher = true;
+    const response = await egressSendFor({ allowPrivate: true })(`http://internal.test:${port}/`, {});
+
+    expect(await response.text()).toBe(`ok GET internal.test:${port}`);
+  });
+});

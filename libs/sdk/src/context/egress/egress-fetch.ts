@@ -224,9 +224,14 @@ function assertHostAllowed(policy: EgressPolicy, url: URL): void {
   if (verdict.kind === 'refused') throw new EgressDeniedError(url.origin, verdict.reason);
 }
 
+const UNPINNED =
+  'fetch.egress.strict refuses a connection it cannot pin to the checked addresses (a proxy dispatcher, a ' +
+  "request's own dispatcher, or a runtime without DNS); name the host in fetch.egress.allow";
+
 async function assertDestinationAllowed(policy: EgressPolicy, url: URL): Promise<void> {
   if (!isHttp(url) || policy.hostVerdict(url.hostname).kind === 'allowed') return;
   assertHostAllowed(policy, url);
+  if (policy.strict) throw new EgressDeniedError(url.origin, UNPINNED);
   const addresses = await resolvedAddresses(url.hostname);
   const refusal = addresses && policy.addressesRefusal(url.hostname, addresses);
   if (refusal) throw new EgressDeniedError(url.origin, refusal);

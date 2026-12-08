@@ -39,8 +39,11 @@ export class EgressPolicy {
   private readonly deniedHosts: string[];
   private readonly addressRules: IpFilter;
   private readonly deniesAddresses: boolean;
+  /** `fetch.egress.strict`: a host judged by its DNS answer is reached only over a connection pinned to it. */
+  readonly strict: boolean;
 
   constructor(options: FetchEgressOptionsInterface = {}) {
+    this.strict = options.strict === true;
     const allow = options.allow ?? [];
     const deny = options.deny ?? [];
     this.allowPrivate = options.allowPrivate === true;

@@ -2,7 +2,7 @@
  * A server that writes `auth: { mode: 'public' }`: it starts in production too, with the default server-wide throttle
  * unless `THROTTLE_OFF` turns it off, `STORAGE_MEMORY` sets `storage.memory`, `EGRESS_ALLOW_PRIVATE` lets
  * `this.fetch()` reach private addresses, `EGRESS_ALLOW` and `EGRESS_DENY` (comma lists) set `fetch.egress.allow` and
- * `deny`, `PROVIDER_ORIGIN` adds two auth providers, one listing that origin, and `PLUGIN_STORES` adds ApprovalPlugin
+ * `deny`, `EGRESS_STRICT` sets `fetch.egress.strict`, `PROVIDER_ORIGIN` adds two auth providers, one listing that origin, and `PLUGIN_STORES` adds ApprovalPlugin
  * and ResultHandlesPlugin on their default storage.
  */
 import { ApprovalPlugin } from '@frontmcp/plugin-approval';
@@ -18,6 +18,7 @@ const egress = {
   ...(process.env['EGRESS_ALLOW_PRIVATE'] === 'true' && { allowPrivate: true }),
   ...(egressEntries('EGRESS_ALLOW') && { allow: egressEntries('EGRESS_ALLOW') }),
   ...(egressEntries('EGRESS_DENY') && { deny: egressEntries('EGRESS_DENY') }),
+  ...(process.env['EGRESS_STRICT'] === 'true' && { strict: true }),
 };
 
 function bearerProvider(name: string, origins?: string[]) {
