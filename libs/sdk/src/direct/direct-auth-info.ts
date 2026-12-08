@@ -16,5 +16,10 @@ export type DirectAuthInfo = AuthorizationAuthInfo & { sessionId: string };
 export function directAuthInfo(scope: Scope, caller: DirectCaller | undefined, sessionId: string): DirectAuthInfo {
   const info = inProcessAuthInfo(scope.auth?.options, caller, sessionId);
   const user = info.user as AuthorizationAuthInfo['user'];
-  return { ...info, user, extra: { ...info.extra, user }, sessionId };
+  return {
+    ...info,
+    user,
+    extra: { ...info.extra, user: (info.extra.user as AuthorizationAuthInfo['user']) ?? user },
+    sessionId,
+  };
 }
