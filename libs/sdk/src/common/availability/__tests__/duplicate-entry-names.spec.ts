@@ -51,6 +51,30 @@ class CliReportTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'audit', inputSchema: {}, availableWhen: { surface: ['mcp'] } })
+class McpAuditTool extends ToolContext {
+  async execute() {
+    return { for: 'mcp' };
+  }
+}
+
+@Tool({ name: 'audit', inputSchema: {}, availableWhen: { surface: ['agent'] } })
+class FirstAgentAuditTool extends ToolContext {
+  async execute() {
+    return { for: 'agent' };
+  }
+}
+
+@Tool({ name: 'audit', inputSchema: {}, availableWhen: { surface: ['agent'] } })
+class SecondAgentAuditTool extends ToolContext {
+  async execute() {
+    return { for: 'agent' };
+  }
+}
+
+@App({ id: 'audits', name: 'Audits', tools: [McpAuditTool, FirstAgentAuditTool, SecondAgentAuditTool] })
+class AuditsApp {}
+
 @Prompt({ name: 'summary', arguments: [] })
 class FirstSummaryPrompt extends PromptContext {
   async execute() {
@@ -92,6 +116,10 @@ describe('entries of one app declared under the same name', () => {
 
     await expect(failure).rejects.toBeInstanceOf(EntryValidationError);
     await expect(failure).rejects.toThrow('Tool "echo" is declared 2 times in app "desk"');
+  });
+
+  it('fail startup for two that overlap though the first of the name overlaps neither', async () => {
+    await expect(createServer(AuditsApp)).rejects.toThrow('Tool "audit" is declared 2 times in app "audits"');
   });
 
   it('fail startup for two prompts too', async () => {

@@ -41,6 +41,16 @@ describe('describeToolNameCollisions', () => {
     ]);
   });
 
+  it('reports two overlapping tools of a full-name group whose first tool overlaps neither', () => {
+    expect(
+      describeToolNameCollisions([
+        tool('a', 'b.c.d', { availableWhen: { surface: ['mcp'] } }),
+        tool('a.b', 'c.d', { availableWhen: { surface: ['agent'] } }),
+        tool('a.b.c', 'd', { availableWhen: { surface: ['agent'] } }),
+      ]),
+    ).toEqual(['"a.b.c.d" is the full name of both tool "c.d" of "a.b" and tool "d" of "a.b.c"']);
+  });
+
   it('accepts tools available on different platforms, or offered on different surfaces', () => {
     const elsewhere = process.platform === 'win32' ? 'linux' : 'win32';
     expect(

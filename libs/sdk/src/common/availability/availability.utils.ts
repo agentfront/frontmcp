@@ -180,13 +180,16 @@ export function reportDuplicateEntryNames<
   }
 
   const problems: string[] = [];
-  for (const [first, ...others] of byOwnerAndName.values()) {
-    const shadowed = others.filter((other) =>
-      surfacesOverlap(first.metadata.availableWhen, other.metadata.availableWhen),
+  for (const named of byOwnerAndName.values()) {
+    const shadowing = named.filter((entry) =>
+      named.some(
+        (other) => other !== entry && surfacesOverlap(entry.metadata.availableWhen, other.metadata.availableWhen),
+      ),
     );
-    if (shadowed.length === 0) continue;
+    const [first] = shadowing;
+    if (!first) continue;
     const where = first.owner ? ` in ${first.owner.kind} "${first.owner.id}"` : '';
-    problems.push(`${entryType} "${first.name}" is declared ${shadowed.length + 1} times${where}`);
+    problems.push(`${entryType} "${first.name}" is declared ${shadowing.length} times${where}`);
   }
   if (problems.length > 0) throw new EntryValidationError(entryType, problems.join('; '));
 }
@@ -230,9 +233,10 @@ export function describeQualifiedNameCollisions<T extends QualifiedNameEntry>(
     }
   }
   for (const [fullName, named] of byFullName) {
-    const [first, ...others] = named;
-    const clash = others.find((other) => other.owner?.id !== first.owner?.id && together(first, other));
-    if (clash) problems.push(`"${fullName}" is the full name of both ${label(first)} and ${label(clash)}`);
+    const pair = named
+      .flatMap((entry, index) => named.slice(index + 1).map((other) => [entry, other] as const))
+      .find(([entry, other]) => other.owner?.id !== entry.owner?.id && together(entry, other));
+    if (pair) problems.push(`"${fullName}" is the full name of both ${label(pair[0])} and ${label(pair[1])}`);
   }
   return problems;
 }
