@@ -69,6 +69,44 @@ describe('removed-session-options automatic fix (BC2-053)', () => {
     expect(transform(before).output).toBe(after);
   });
 
+  it('removes quoted property names', () => {
+    const before = [
+      "import { FrontMcp } from '@frontmcp/sdk';",
+      "@FrontMcp({ apps: [], 'session': {}, transport: { 'sessionMode': 'stateful' } })",
+      'class Main {}',
+      '',
+    ].join('\n');
+    const after = [
+      "import { FrontMcp } from '@frontmcp/sdk';",
+      '@FrontMcp({ apps: [], transport: { } })',
+      'class Main {}',
+      '',
+    ].join('\n');
+
+    expect(transform(before).output).toBe(after);
+  });
+
+  it('removes the comma after a comment that follows the property', () => {
+    const before = [
+      "import { FrontMcp } from '@frontmcp/sdk';",
+      'FrontMcp({ session: {} /* legacy */, apps: [] });',
+      'FrontMcp({',
+      '  session: {} // legacy',
+      '  , apps: [],',
+      '});',
+      '',
+    ].join('\n');
+    const after = [
+      "import { FrontMcp } from '@frontmcp/sdk';",
+      'FrontMcp({ apps: [] });',
+      'FrontMcp({ apps: [],',
+      '});',
+      '',
+    ].join('\n');
+
+    expect(transform(before).output).toBe(after);
+  });
+
   it('leaves other objects named session alone', () => {
     const before =
       "import { FrontMcp } from '@frontmcp/sdk';\nconst config = { session: { sessionMode: 'stateless' } };\n";

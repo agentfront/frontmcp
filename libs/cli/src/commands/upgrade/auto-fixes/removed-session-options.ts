@@ -8,6 +8,7 @@ import {
   referencesTo,
   unwrapParentheses,
   type TextEdit,
+  type TypeScript,
 } from './typescript';
 
 /** BC2-053: `@FrontMcp({ session })` and `transport.sessionMode`, ignored since 1.0, are removed from the config. */
@@ -44,7 +45,7 @@ function removalsIn(context: AutoFixContext, text: string, call: CallExpression)
   }
   return removals
     .filter((property): property is ObjectLiteralElementLike => property !== undefined)
-    .map((property) => removalOf(text, property));
+    .map((property) => removalOf(ts, text, property));
 }
 
 function propertyNamed(
@@ -55,14 +56,21 @@ function propertyNamed(
   return literal.properties.find(
     (property) =>
       (context.ts.isPropertyAssignment(property) || context.ts.isShorthandPropertyAssignment(property)) &&
-      context.ts.isIdentifier(property.name) &&
+      (context.ts.isIdentifier(property.name) || context.ts.isStringLiteral(property.name)) &&
       property.name.text === name,
   );
 }
 
-/** The edit that deletes a property, with its leading comments and line, and the comma after it. */
-function removalOf(text: string, property: ObjectLiteralElementLike): TextEdit {
-  const start = property.getFullStart();
-  const comma = /^\s*,/.exec(text.slice(property.end));
-  return { start, end: property.end + (comma ? comma[0].length : 0), text: '' };
+/** The edit that deletes a property, with its leading comments and line, and the comma after it (comments before it too). */
+function removalOf(ts: TypeScript, text: string, property: ObjectLiteralElementLike): TextEdit {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    ts.LanguageVariant.Standard,
+    text,
+    undefined,
+    property.end,
+  );
+  const end = scanner.scan() === ts.SyntaxKind.CommaToken ? scanner.getTokenEnd() : property.end;
+  return { start: property.getFullStart(), end, text: '' };
 }
