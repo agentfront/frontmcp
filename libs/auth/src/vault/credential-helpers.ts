@@ -7,6 +7,13 @@
 import type { Credential } from '../session';
 import type { CredentialFactoryContext, CredentialScope } from './auth-providers.types';
 
+/** Whether a credential is present and not expired. */
+export function isLiveCredential(credential: Credential | null | undefined): credential is Credential {
+  if (!credential) return false;
+  const expiresAt = extractCredentialExpiry(credential);
+  return expiresAt === undefined || Date.now() < expiresAt;
+}
+
 /**
  * Extract expiry time from a credential.
  *

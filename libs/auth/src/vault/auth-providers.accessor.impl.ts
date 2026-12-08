@@ -46,7 +46,7 @@ import {
   parseCredentialName,
 } from './credential-connection';
 import { credentialFailureOf, logCredentialError } from './credential-failure';
-import { extractCredentialExpiry } from './credential-helpers';
+import { extractCredentialExpiry, isLiveCredential as isLive } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
 import { withRedactedSerialization } from './credential-secrets';
 
@@ -113,13 +113,6 @@ function copyOf<T extends Credential | undefined>(credential: T): T {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Whether a credential the source answered is one to use: present and not expired. */
-function isLive(credential: Credential | null | undefined): credential is Credential {
-  if (!credential) return false;
-  const expiresAt = extractCredentialExpiry(credential);
-  return expiresAt === undefined || Date.now() < expiresAt;
 }
 
 /**
@@ -823,18 +816,24 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
 
   /**
    * Refuse a revocation a source without `delete()` can't follow, before anything changes (no upstream revocation
-   * either): it keeps a live credential of a request, which the next `get()` would read from it again.
+   * either): it keeps a live credential of a request, which the next `get()` would read from it again, or any credential
+   * of a provider whose `onRevoke` would revoke it upstream (an expired one may still hold a refresh token), which
+   * `onRevoke` is not handed, as the source would keep it.
    */
   private async refuseWhereSourceKeeps(requests: CredentialSourceRequest[], operation: string): Promise<void> {
     const source = this.source;
     if (!source || source.delete) return;
     for (const request of requests) {
+      const revokesUpstream = this.vault.revokesUpstream(request.provider);
       for (const asked of await this.eachConnectionOf(request)) {
-        if (isLive(await this.askSource(asked, (each) => source.get(each)))) {
+        const kept = await this.askSource(asked, (each) => source.get(each));
+        if (isLive(kept) || (kept && revokesUpstream)) {
           throw new CredentialChangeRefusedError(
             request.provider,
             operation,
-            'authProvidersVault.source keeps it and has no delete(), so it would be read again',
+            isLive(kept)
+              ? 'authProvidersVault.source keeps it and has no delete(), so it would be read again'
+              : 'authProvidersVault.source keeps it and has no delete(), so onRevoke could not revoke it upstream',
           );
         }
       }

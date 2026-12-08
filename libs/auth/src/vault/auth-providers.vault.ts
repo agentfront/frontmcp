@@ -15,6 +15,7 @@ import {
 import type { AuthLogger } from '../common/auth-logger.interface';
 import {
   AuthInvalidInputError,
+  CredentialChangeRefusedError,
   CredentialProviderFailedError,
   CredentialStorageError,
   type CredentialStoreOperation,
@@ -41,7 +42,7 @@ import {
   parseCredentialName,
 } from './credential-connection';
 import { credentialFailureOf, credentialStoreFailureOf, logCredentialError } from './credential-failure';
-import { extractCredentialExpiry } from './credential-helpers';
+import { extractCredentialExpiry, isLiveCredential } from './credential-helpers';
 import { CredentialKeyRing } from './credential-key-ring';
 
 /** Session id prefix of a caller without a verified session, whose session credentials are never stored. */
@@ -454,12 +455,14 @@ export class AuthProvidersVault {
   /**
    * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`. Each
    * provider's `onRevoke` revokes the user's credential upstream first (with a `source` that lists connections, each
-   * named connection only the source keeps too), then a `source` with `deleteUser` deletes theirs
+   * named connection only the source keeps too), then a `source` with `deleteUser` deletes theirs. A `source` that lists
+   * connections but has no `deleteUser` refuses it while it keeps one it could neither hand to `onRevoke` nor delete.
    *
    * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`
    * @returns The providers whose credential was deleted
    */
   async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
+    await this.refuseWhereSourceKeepsUser(principal);
     const owner: CredentialOwner = {
       vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(principal)),
       scope: 'user',
@@ -872,6 +875,41 @@ export class AuthProvidersVault {
       }),
     );
     return (await Promise.all(perProvider)).flat();
+  }
+
+  /** Whether a provider's `onRevoke` revokes its credentials upstream. */
+  revokesUpstream(provider: string): boolean {
+    return this.upstreamRevoker?.revokes(provider) === true;
+  }
+
+  /**
+   * Refuse a `deleteUser()` a source without `deleteUser()` can't follow, before anything changes: it lists a named
+   * connection of the user whose credential is live, or whose provider's `onRevoke` would revoke it upstream, and could
+   * neither hand that credential to `onRevoke` nor delete it.
+   */
+  private async refuseWhereSourceKeepsUser(principal: CredentialPrincipal): Promise<void> {
+    const source = this.source;
+    const listConnections = source?.listConnections?.bind(source);
+    if (!source || source.deleteUser || !listConnections || !this.connectionProviders) return;
+    const ask = <T>(provider: string, asking: () => Promise<T>): Promise<T> =>
+      asking().catch((error: unknown) => {
+        throw credentialFailureOf(error, provider, 'source', this.logger);
+      });
+    for (const provider of this.connectionProviders('user')) {
+      const request = { provider, scope: 'user' as const, user: principal, sessionId: '' };
+      const connections = await ask(provider, () => listConnections(request));
+      for (const connection of new Set(connections)) {
+        if (connection === DEFAULT_CREDENTIAL_CONNECTION || !isCredentialConnection(connection)) continue;
+        const kept = await ask(provider, () => source.get({ ...request, connection }));
+        if (isLiveCredential(kept) || (kept && this.revokesUpstream(provider))) {
+          throw new CredentialChangeRefusedError(
+            provider,
+            'deleteUser',
+            `authProvidersVault.source keeps its connection "${connection}" and has no deleteUser(), so it would stay live`,
+          );
+        }
+      }
+    }
   }
 
   /**
