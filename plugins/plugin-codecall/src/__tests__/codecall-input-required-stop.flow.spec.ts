@@ -181,6 +181,16 @@ describe('CodeCall: a codecall.execute run a request for client input stops, on 
     );
     expect(ran).toEqual(['orders.refund']);
   });
+
+  it('asks the client when the script caught the request and the stop kept a call with effects from its tool', async () => {
+    const asked = await execute(
+      "await callTool('deploy.confirm', {}, { throwOnError: false });\n" +
+        "return await callTool('orders.refund', { id: 'o1', cents: 5 });",
+    );
+
+    expect(asked.result?.resultType).toBe('input_required');
+    expect(ran).toEqual([]);
+  });
 });
 
 describe('CodeCall: a resumed run a request for client input stops', () => {

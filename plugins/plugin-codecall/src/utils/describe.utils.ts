@@ -570,8 +570,8 @@ export function generateGetExample(toolName: string, inputSchema?: JsonSchema): 
   if (idParam) {
     return {
       description: `Get ${entity} by ${idParam}`,
-      code: `const ${entity} = await callTool('${toolName}', ${formatInlineArgs(idArgs(inputSchema, idParam))});
-return ${entity};`,
+      code: `const result = await callTool('${toolName}', ${formatInlineArgs(idArgs(inputSchema, idParam))});
+return result;`,
     };
   }
 
@@ -581,8 +581,8 @@ return ${entity};`,
 
   return {
     description: `Get ${entity} details`,
-    code: `const ${entity} = await callTool('${toolName}', ${paramsStr});
-return ${entity};`,
+    code: `const result = await callTool('${toolName}', ${paramsStr});
+return result;`,
   };
 }
 

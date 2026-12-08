@@ -125,6 +125,11 @@ function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): C
   return entries;
 }
 
+/** Whether a tool call reached its tool: a call a client signal's stop kept from its tool (a moot one) never did. */
+function ranItsTool(journal: RunJournal | undefined, entry: CodeCallJournalEntry): boolean {
+  return entry.kind === undefined && reachedTool(entry) && journal?.isMoot(entry.position) !== true;
+}
+
 /**
  * The tools without `readOnlyHint` whose calls reached the tool in the run so far, in the order they first ran; given
  * the call that is starting, its own entry is left out.
@@ -135,7 +140,7 @@ export function effectsSoFarOf(
 ): (starting?: JournaledCall) => string[] {
   return (starting) => {
     const ranTools = entriesBefore(caller.journal, starting)
-      .filter((entry) => entry.kind === undefined && reachedTool(entry))
+      .filter((entry) => ranItsTool(caller.journal, entry))
       .map((entry) => entry.tool);
     return [...new Set(ranTools)].filter((name) => !isReadOnly(name));
   };
@@ -144,7 +149,7 @@ export function effectsSoFarOf(
 /** The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run so far. */
 export function effectsBesidesOf(caller: RunReviewCaller, positions?: ReadonlySet<number>): string[] {
   const ranTools = entriesBefore(caller.journal)
-    .filter((entry) => entry.kind === undefined && !positions?.has(entry.position) && reachedTool(entry))
+    .filter((entry) => !positions?.has(entry.position) && ranItsTool(caller.journal, entry))
     .map((entry) => entry.tool);
   return [...new Set(ranTools)].filter((name) => !isReadOnlyTool(caller, name));
 }
