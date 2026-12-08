@@ -165,15 +165,34 @@ function* safeParseStep(schema: z.ZodType, value: unknown): OutputSteps<OutputPa
   return yield { schema, value };
 }
 
+/** Run the parses `steps` asks for; a validator that throws throws inside `steps`, where a step may catch it. */
 function runOutputSteps<Result>(steps: OutputSteps<Result>): Result {
   let step = steps.next();
-  while (!step.done) step = steps.next(step.value.schema.safeParse(step.value.value));
+  while (!step.done) {
+    let parsed: OutputParseResult;
+    try {
+      parsed = step.value.schema.safeParse(step.value.value);
+    } catch (error) {
+      step = steps.throw(error);
+      continue;
+    }
+    step = steps.next(parsed);
+  }
   return step.value;
 }
 
 async function runOutputStepsAsync<Result>(steps: OutputSteps<Result>): Promise<Result> {
   let step = steps.next();
-  while (!step.done) step = steps.next(await step.value.schema.safeParseAsync(step.value.value));
+  while (!step.done) {
+    let parsed: OutputParseResult;
+    try {
+      parsed = await step.value.schema.safeParseAsync(step.value.value);
+    } catch (error) {
+      step = steps.throw(error);
+      continue;
+    }
+    step = steps.next(parsed);
+  }
   return step.value;
 }
 

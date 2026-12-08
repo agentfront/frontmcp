@@ -348,6 +348,36 @@ describe('ToolInstance.parseOutput of a CallToolResult the tool returns', () => 
     expect(onInvalidStructuredContent).toHaveBeenCalledTimes(1);
   });
 
+  describe('a validator that throws', () => {
+    const throwingPrice = () =>
+      toolWithOutput({
+        price: z.number().refine(() => {
+          throw new Error('rate service down');
+        }),
+      }).tool;
+
+    it("sends the result as returned, and says so, under 'warn'", async () => {
+      const onInvalidStructuredContent = jest.fn();
+      const options = { validateStructuredContent: 'warn' as const, onInvalidStructuredContent };
+
+      expect(throwingPrice().parseOutput(quoteResult, options)).toBe(quoteResult);
+      await expect(throwingPrice().safeParseOutputAsync(quoteResult, options)).resolves.toEqual({
+        success: true,
+        data: quoteResult,
+      });
+      expect(onInvalidStructuredContent).toHaveBeenCalledTimes(2);
+    });
+
+    it("fails with InvalidOutputError under 'enforce'", async () => {
+      expect(() => throwingPrice().parseOutput(quoteResult, { validateStructuredContent: 'enforce' })).toThrow(
+        InvalidOutputError,
+      );
+      const parsed = await throwingPrice().safeParseOutputAsync(quoteResult, { validateStructuredContent: 'enforce' });
+      expect(parsed.success).toBe(false);
+      expect((parsed as { error: unknown }).error).toBeInstanceOf(InvalidOutputError);
+    });
+  });
+
   it("uses the server's 'warn' for a caller that passes no policy, as tools/call does", () => {
     const { tool } = toolWithOutput({ price: z.string() }, { validateStructuredContent: 'warn' });
 
