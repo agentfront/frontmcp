@@ -32,6 +32,13 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
+  "imports": {
+    "#node-vm-enclave": {
+      "workerd": "./src/services/runtime/node-vm-enclave.ts",
+      "browser": "./src/services/runtime/browser-node-vm-enclave.ts",
+      "default": "./src/services/runtime/node-vm-enclave.ts"
+    }
+  },
   "type": "commonjs",
   "main": "./dist/index.js",
   "module": "./dist/esm/index.mjs",

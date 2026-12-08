@@ -38,7 +38,7 @@ function isExternal(external, specifier) {
 const variantFilesOf = (variants) =>
   typeof variants === 'string' ? [variants] : Object.values(variants).flatMap((value) => variantFilesOf(value));
 
-for (const pkgDir of ['libs/utils', 'libs/protocol']) {
+for (const pkgDir of ['libs/utils', 'libs/protocol', 'plugins/plugin-codecall']) {
   const pkg = read(`${pkgDir}/package.json`);
   const project = read(`${pkgDir}/project.json`);
 

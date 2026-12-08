@@ -128,6 +128,7 @@
       "#node-http-host": ["libs/sdk/src/server/adapters/polyfills/node-http-host.ts"],
       "#shared-server": ["libs/sdk/src/shared/index.ts"],
       "#enclave-core": ["libs/sdk/src/job/enclave/enclave-core.ts"],
+      "#node-vm-enclave": ["plugins/plugin-codecall/src/services/runtime/node-vm-enclave.ts"],
       "#import-computed": ["libs/sdk/src/esm-loader/import-computed.ts"],
       "#js-yaml": ["libs/sdk/src/third-party/js-yaml.ts"],
       "#semver": ["libs/sdk/src/third-party/semver.ts"],

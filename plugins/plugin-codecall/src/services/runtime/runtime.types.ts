@@ -19,7 +19,8 @@ import type {
  *
  * - `interpreter`: Enclave's validated AgentScript runner from the worker-safe
  *   `@enclave-vm/core/worker` entry point. The portable target for Node and Cloudflare Workers.
- * - `node-vm`: Enclave's `node:vm` double VM from the full `@enclave-vm/core` barrel. Node only.
+ * - `node-vm`: Enclave's `node:vm` double VM from the full `@enclave-vm/core` barrel on Node; in a browser
+ *   build, Enclave's interpreter from `@enclave-vm/core/browser` (see `#node-vm-enclave`).
  */
 export type CodeCallRuntimeName = 'interpreter' | 'node-vm';
 

@@ -43,9 +43,14 @@
             "@frontmcp/plugin-cache",
             "@frontmcp/plugin-result-handles",
             "zod",
-            "reflect-metadata"
+            "reflect-metadata",
+            "#node-vm-enclave"
           ]
-        }
+        },
+        "additionalEntryPoints": [
+          "plugins/plugin-codecall/src/services/runtime/node-vm-enclave.ts",
+          "plugins/plugin-codecall/src/services/runtime/browser-node-vm-enclave.ts"
+        ]
       }
     },
     "build-esm": {
@@ -78,9 +83,14 @@
             "@frontmcp/plugin-cache",
             "@frontmcp/plugin-result-handles",
             "zod",
-            "reflect-metadata"
+            "reflect-metadata",
+            "#node-vm-enclave"
           ]
-        }
+        },
+        "additionalEntryPoints": [
+          "plugins/plugin-codecall/src/services/runtime/node-vm-enclave.ts",
+          "plugins/plugin-codecall/src/services/runtime/browser-node-vm-enclave.ts"
+        ]
       }
     },
     "build": {

@@ -82,7 +82,8 @@ export const codeCallVmPresetSchema = z.enum(['locked_down', 'secure', 'balanced
 
 /**
  * Where scripts run. `'interpreter'` is Enclave's AgentScript interpreter, which needs no Node module and so can run on
- * Node and in Cloudflare Workers. `'node-vm'` is Enclave's sandbox on Node's `vm` module: Node only.
+ * Node and in Cloudflare Workers. `'node-vm'` is Enclave's sandbox on Node's `vm` module on Node, and Enclave's
+ * interpreter from `@enclave-vm/core/browser` in a browser build; not in Cloudflare Workers.
  */
 export const codeCallVmRuntimeSchema = z.enum(['node-vm', 'interpreter']);
 
@@ -137,8 +138,8 @@ export const codeCallVmOptionsSchema = z
     preset: codeCallVmPresetSchema,
 
     /**
-     * Where scripts run: `'node-vm'` (Node only) or `'interpreter'` (Node and Cloudflare Workers). Neither is a
-     * process boundary: both run scripts in the server's own process.
+     * Where scripts run: `'node-vm'` (Node, and a browser build) or `'interpreter'` (Node and Cloudflare Workers).
+     * Neither is a process boundary: both run scripts in the server's own process.
      * @default 'node-vm'
      */
     runtime: codeCallVmRuntimeSchema.optional(),
