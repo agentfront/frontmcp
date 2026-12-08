@@ -182,8 +182,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +130 and +130: an accepted answer with no content to a form with no fields (#1849)
   // Then +258 and +259: TypeBox schemas recognised and listed without their markers (#1841)
   // Then +1 and 0: the TypeBox schemas on the joined stack, measured together
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_440_897 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_448_108 },
+  // Then +828 and +828: a prompt's argsSchema, listed as its arguments and parsed asynchronously (#1841)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_441_725 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_448_936 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -279,7 +280,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +29: the #1851 review fixes (an idempotent key settled from the answer finalize sends)
 // Then +36: CORS preflights answered by the http:request flow (#1842)
 // Then +123: an accepted answer with no content to a form with no fields (#1849)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 833_312;
+// Then +72: a prompt's argsSchema (#1841)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 833_384;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

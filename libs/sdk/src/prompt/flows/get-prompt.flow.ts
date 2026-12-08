@@ -59,7 +59,7 @@ const stateSchema = z.object({
   // z.any() used because PromptEntry is a complex abstract class type
   prompt: z.any() as z.ZodType<PromptEntry>,
   // Cached parsed arguments to avoid parsing twice (once in createPromptContext, once in execute)
-  parsedArgs: z.record(z.string(), z.string()).optional(),
+  parsedArgs: z.record(z.string(), z.unknown()).optional(),
   // z.any() used because PromptContext is a complex abstract class type
   promptContext: z.any() as z.ZodType<PromptContext>,
   // z.any() used because prompt output type varies by prompt implementation
@@ -384,7 +384,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
 
     try {
       // Parse and validate arguments, cache for reuse in execute stage
-      const parsedArgs = prompt.parseArguments(input.arguments);
+      const parsedArgs = await prompt.parseArguments(input.arguments);
       this.state.set('parsedArgs', parsedArgs);
 
       // The prompt's own provider hierarchy wins over the scope-level instances in the flow deps.

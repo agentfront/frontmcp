@@ -1949,3 +1949,37 @@ class TenantCors {
 ```
 
 **Automatic fix:** no
+
+## BC2-140: A prompt's arguments take a schema, and parseArguments() is async
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a prompt declares its arguments as a list (`arguments: [{ name, description, required }]`), `PromptEntry.parseArguments()` checks the required names and returns the arguments synchronously as `Record<string, string>`, and `PromptContext.execute()` and `this.args` are typed `Record<string, string>` (#1841). In 2.0 `@Prompt` also takes `argsSchema`: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object (`argsJsonSchema` lists a Standard Schema that gives no JSON Schema). `prompts/list` lists its properties as the prompt's arguments (name, the property's `description`, required), `prompts/get` validates the arguments with it, and `execute()` gets the value it gives, so a coercing field such as `z.coerce.number()` gives a number; invalid arguments answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`. A prompt that sets both `arguments` and `argsSchema`, or whose schema gives no object JSON Schema, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`) naming the prompt. `@Prompt` checks `execute()`'s parameter against the schema, and `prompt({ argsSchema })` types its handler's arguments. Because a Standard Schema may validate asynchronously, `parseArguments()` returns a Promise of `Record<string, unknown>`, `PromptEntry.create()` takes `Record<string, unknown>`, and `PromptContext` takes the arguments' type as a parameter (`PromptContext<Args>`, default `Record<string, any>`). What stays the same: a prompt declared with `arguments` lists, checks and passes its arguments as in 1.x. To change: `await prompt.parseArguments(...)` in code that calls it, and pass `Record<string, unknown>` to `create()`. 1.x gives no notice.
+
+**Before:**
+
+```typescript
+// 1.x: arguments are a list, and parseArguments() answers at once
+@Prompt({ name: 'brief', arguments: [{ name: 'city', required: true }] })
+class BriefPrompt extends PromptContext {
+  async execute(args: Record<string, string>) {
+    return `Brief for ${args['city']}`;
+  }
+}
+const args: Record<string, string> = prompt.parseArguments({ city: 'Paris' });
+```
+
+**After:**
+
+```typescript
+// 2.0: argsSchema lists and validates the arguments, and parseArguments() is async
+@Prompt({ name: 'brief', argsSchema: { city: z.string().describe('City name'), days: z.coerce.number().optional() } })
+class BriefPrompt extends PromptContext {
+  async execute(args: { city: string; days?: number }) {
+    return `Brief for ${args.city}`;
+  }
+}
+const args = await prompt.parseArguments({ city: 'Paris', days: '3' }); // { city: 'Paris', days: 3 }
+```
+
+**Automatic fix:** no

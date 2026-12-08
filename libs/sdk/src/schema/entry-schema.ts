@@ -80,7 +80,7 @@ export function bridgedSchemaSource(schema: unknown): ResolvedEntrySchema | unde
  */
 export function requiredJsonSchema(
   entry: string,
-  field: 'inputSchema' | 'outputSchema',
+  field: 'inputSchema' | 'outputSchema' | 'argsSchema',
   schema: unknown,
   io: SchemaIo,
   declared?: JsonSchemaObject,
@@ -95,7 +95,7 @@ export function requiredJsonSchema(
     throw new EntrySchemaError(`${entry}: its ${field} cannot be converted to JSON Schema (${reason}).`);
   }
   if (converted) return converted;
-  const jsonField = field === 'inputSchema' ? 'inputJsonSchema' : 'outputJsonSchema';
+  const jsonField = field.replace(/Schema$/, 'JsonSchema');
   throw new EntrySchemaError(
     `${entry}: its ${field} (a ${resolved.vendor} schema) gives no JSON Schema, which MCP clients need. ` +
       `Use a schema that implements Standard JSON Schema (for Valibot, wrap it in toStandardJsonSchema() from ` +
@@ -104,10 +104,10 @@ export function requiredJsonSchema(
 }
 
 /** A JSON Schema an entry's input must have: an object at the root, as MCP lists arguments. */
-export function assertObjectInputJsonSchema(entry: string, json: JsonSchema): JsonSchema {
+export function assertObjectInputJsonSchema(entry: string, json: JsonSchema, field = 'inputSchema'): JsonSchema {
   if (json['type'] === 'object') return json;
   throw new EntrySchemaError(
-    `${entry}: its inputSchema must describe an object, as MCP lists arguments, ` +
+    `${entry}: its ${field} must describe an object, as MCP lists arguments, ` +
       `but its JSON Schema has type ${JSON.stringify(json['type'] ?? 'unset')}.`,
   );
 }

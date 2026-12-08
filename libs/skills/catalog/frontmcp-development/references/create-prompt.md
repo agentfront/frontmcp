@@ -72,6 +72,7 @@ The `@Prompt` decorator accepts:
 - `title` (optional) -- human-readable display title for UIs (if omitted, `name` is used)
 - `description` (optional) -- human-readable description
 - `arguments` (optional) -- array of `PromptArgument` objects
+- `argsSchema` (optional) -- the arguments as a schema instead of `arguments`: see [Arguments as a schema](#arguments-as-a-schema)
 - `icons` (optional) -- array of Icon objects for UI representation (per MCP spec)
 - `enabled` (optional) -- `true`/`false`, or an `EnabledSource` such as `fileSignal('./features.json', 'triage')` that turns the prompt on and off while sessions are live. Off: left out of `prompts/list`, its completers complete nothing, and `prompts/get` answers `FEATURE_OFF` (403, `data.status` and the source's `data.remedy`); a change sends `notifications/prompts/list_changed`. The server's `@FrontMcp({ enabled })` can map prompts to their switch by name instead; both must be on. See [`enabled`](../../create-tool/references/availability.md#enabled--turned-on-and-off-while-sessions-are-live).
 
@@ -88,6 +89,29 @@ interface PromptArgument {
 ```
 
 Required arguments are validated before `execute()` runs. Missing required arguments throw `MissingPromptArgumentError`, which the client receives as a JSON-RPC `-32602` error (so does an unknown prompt name).
+
+### Arguments as a schema
+
+`argsSchema` declares the arguments with a schema instead of a list: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object. `prompts/list` lists each property as an argument (its name, its `description`, and whether it is required), `prompts/get` validates the arguments with the schema, and `execute()` gets the value the schema gives.
+
+```typescript
+import { Prompt, PromptContext, z } from '@frontmcp/sdk';
+
+@Prompt({
+  name: 'forecast-brief',
+  argsSchema: { city: z.string().min(2).describe('City name'), days: z.coerce.number().int().optional() },
+})
+class ForecastBriefPrompt extends PromptContext {
+  async execute(args: { city: string; days?: number }) {
+    return `Write a ${args.days ?? 1}-day forecast brief for ${args.city}.`;
+  }
+}
+```
+
+- MCP sends every argument as a string: a field that wants a number or a boolean coerces it (`z.coerce.number()`).
+- Invalid arguments answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`.
+- `@Prompt` checks `execute()`'s parameter against the schema, and `prompt({ argsSchema })` types its handler's arguments. A plain JSON Schema is typed with `jsonSchema<T>()`.
+- Set `arguments` or `argsSchema`, not both. For a Standard Schema that gives no JSON Schema (Valibot without `toStandardJsonSchema()`), set `argsJsonSchema`; without it the server does not start (`ENTRY_SCHEMA_INVALID`, naming the prompt).
 
 ### GetPromptResult Structure
 

@@ -443,8 +443,10 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries
 - [BC2-057](BREAKING_CHANGES.v2.md#bc2-057-entry-schemas-take-any-standard-schema-or-json-schema-and-parseinput-is-async): Entry schemas take any Standard Schema or JSON Schema, and parseInput() is async
+- [BC2-140](BREAKING_CHANGES.v2.md#bc2-140-a-prompts-arguments-take-a-schema-and-parsearguments-is-async): A prompt's arguments take a schema, and parseArguments() is async
 
-Tools, jobs and agents declared with Zod need no change. Code that calls `parseInput()` on a tool, job or agent awaits it. Code that reads
+Tools, jobs and agents declared with Zod need no change. Code that calls `parseInput()` on a tool, job or agent awaits it.
+Prompts declared with `arguments` need no change; code that calls a prompt's `parseArguments()` awaits it. Code that reads
 `tool.inputSchema` as a Zod raw shape checks what it is first, or reads `tool.getInputJsonSchema()`.
 
 **App plugin hooks (BC2-042).**
@@ -773,10 +775,6 @@ The `inputSchema` and `outputSchema` of a tool, job or agent, and a workflow's `
 schema as before, any Standard Schema (Valibot, ArkType, Effect Schema, ...), a TypeBox schema or a plain JSON Schema
 object. Zod stays the default and needs no new package.
 
-- TypeBox schemas are JSON Schema (#1841): they validate through the JSON Schema validator and list without TypeBox's
-  markers. A TypeBox 0.34 schema types the handler from `Static`; type a TypeBox 1.x schema with
-  `jsonSchema<Static<typeof Forecast>>(Forecast)`.
-
 - Validation runs through the library's own `~standard.validate`, sync or async. Invalid arguments answer the same
   `INVALID_INPUT` result for every library, each issue with its `path` and `message`.
 - `tools/list` lists the library's Standard JSON Schema. Valibot gives one through `toStandardJsonSchema()` from
@@ -786,6 +784,12 @@ object. Zod stays the default and needs no new package.
   `jsonSchema<T>()` to type it.
 - An output schema that is not Zod validates synchronously, and its undeclared keys follow the library, not
   `output.undeclaredKeys`.
+- TypeBox schemas are JSON Schema (#1841): they validate through the JSON Schema validator and list without TypeBox's
+  markers. A TypeBox 0.34 schema types the handler from `Static`; type a TypeBox 1.x schema with
+  `jsonSchema<Static<typeof Forecast>>(Forecast)`.
+- A prompt's `argsSchema` takes the same schemas (#1841, BC2-140): `prompts/list` lists its properties as the
+  arguments, `prompts/get` validates them, and `execute()` gets the value the schema gives. MCP sends every argument as a
+  string, so a field that wants a number coerces it (`z.coerce.number()`).
 
 ## After you upgrade
 
