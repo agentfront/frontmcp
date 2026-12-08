@@ -338,7 +338,9 @@ at that call, the calls that completed before it and beside it with their result
   `isError` result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it
   `paused`. The calls that completed answer from the record and never run again; the stopped call runs again, from its
   start, with the same idempotency key, then the rest of the script. A tool that calls `codecall.execute` or
-  `codecall.resume` more than once in one request gets each call's own continuation back. When the request cannot be
+  `codecall.resume` more than once in one request gets each call's own continuation back; a call whose run already
+  answered in that request after a call with effects is refused on the retry (`RUN_ALREADY_ENDED`) rather than run
+  again. When the request cannot be
   linked to the pause (the store failed) and the request carries no continuation, the run answers with its `runId`
   and `paused` instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the
   script again.

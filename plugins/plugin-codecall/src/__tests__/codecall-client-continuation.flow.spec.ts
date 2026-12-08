@@ -151,8 +151,26 @@ class TwiceTool extends ToolContext {
   }
 }
 
+/** Runs two scripts through codecall.execute in one request: a refund that ends, then a question. */
+@Tool({
+  name: 'ops.refund-then-ask',
+  description: 'Refunds an order, then asks to deploy',
+  inputSchema: { order: z.string() },
+  codecall: { enabledInCodeCall: false, visibleInListTools: true },
+})
+class RefundThenAskTool extends ToolContext {
+  async execute({ order }: { order: string }) {
+    const refund = await this.callTool('codecall.execute', {
+      script: `return await callTool('orders.refund', { id: '${order}', cents: 5 });`,
+    });
+    const ask = await this.callTool('codecall.execute', { script: "return await callTool('deploy.confirm', {});" });
+    return { refund: refund.structuredContent, ask: ask.structuredContent };
+  }
+}
+
 const TOOLS = [
   TwiceTool,
+  RefundThenAskTool,
   ExportOrdersTool,
   GetOrderTool,
   RefundOrderTool,
@@ -513,6 +531,23 @@ describe('CodeCall: a run a client signal stops, continued by the retry (2026-07
       write: { status: 'ok', result: { confirmed: true } },
     });
     expect(ran).toEqual(['orders.get', 'orders.refund', 'orders.get', 'deploy.confirm']);
+  });
+
+  it('refuses, on the retry, a codecall.execute whose run already ended after a write, rather than write again', async () => {
+    const asked = await call(handler, ada, 'ops.refund-then-ask', { order: 'order-ended' });
+    expect(asked.result?.resultType).toBe('input_required');
+    expect(ran).toEqual(['orders.refund']);
+
+    const answered = await call(
+      handler,
+      ada,
+      'ops.refund-then-ask',
+      { order: 'order-ended' },
+      retryOf(asked, () => ACCEPT),
+    );
+
+    expect(JSON.stringify(answered)).toContain('already answered in an earlier round of this request');
+    expect(ran).toEqual(['orders.refund']);
   });
 });
 

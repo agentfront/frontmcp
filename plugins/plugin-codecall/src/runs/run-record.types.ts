@@ -112,6 +112,14 @@ export interface CodeCallRunContinuation {
   pauseId?: string;
 }
 
+/**
+ * A continuation as a client's retry carries it: `ended` marks a run that answered in an earlier round of the request
+ * after a call with effects, which the retry refuses rather than run those calls again.
+ */
+export interface CarriedRunContinuation extends CodeCallRunContinuation {
+  ended?: true;
+}
+
 /** What one `codecall.execute` did, kept for its owner until `runs.ttlSeconds` runs out. */
 export interface CodeCallRunRecord {
   runId: string;

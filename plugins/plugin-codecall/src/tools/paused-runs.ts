@@ -51,6 +51,24 @@ export function runAlreadyContinuedError(runId: string): PublicMcpError {
   );
 }
 
+/**
+ * A retry of a request in which this call's run already answered, after a call with effects, while another part of the
+ * request asked the client for something: the run's script is not run again, so no call runs twice.
+ */
+export function runAlreadyEndedError(runId: string): PublicMcpError {
+  return new PublicMcpError(
+    `Run "${runId}" already answered in an earlier round of this request, after calls with effects: this retry does ` +
+      'not run its script again, so no call runs twice',
+    'RUN_ALREADY_ENDED',
+    409,
+    undefined,
+    {
+      say: "Read the run's outcome with codecall.status, and run the request's other scripts in a request of their own",
+      tool: 'codecall.status',
+    },
+  );
+}
+
 /** A retry whose continuation names a run of another script, or another `allowedTools`: it is never run. */
 export function runContinuationMismatchError(runId: string): PublicMcpError {
   return new PublicMcpError(

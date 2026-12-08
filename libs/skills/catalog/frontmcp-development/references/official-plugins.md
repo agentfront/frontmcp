@@ -225,7 +225,8 @@ store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a r
 refused, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
 may run, and a store that cannot read the link refuses it as retryable (`RUN_LOOKUP_FAILED`) rather than running it
 anew; a request that cannot be linked answers with the paused `runId` to continue with `codecall.resume` instead of
-the signal. Each `codecall.execute` or `codecall.resume` call in one request carries its own continuation. A call that
+the signal. Each `codecall.execute` or `codecall.resume` call in one request carries its own continuation, and the
+retry refuses one whose run already answered after a call with effects (`RUN_ALREADY_ENDED`). A call that
 stopped for the client counts once against a budget. A run that cannot pause lets the signal out only from
 `codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the one whose request goes out
 reached its tool, so the retry runs the script again and repeats only reads; otherwise it

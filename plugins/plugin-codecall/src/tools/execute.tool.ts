@@ -69,6 +69,7 @@ import {
 import type { CodeCallPausedRunRecord, CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
 import {
   CodeCallRunStoreToken,
+  type CarriedRunContinuation,
   type CodeCallRunContinuation,
   type CodeCallRunPause,
   type CodeCallRunRecord,
@@ -103,6 +104,7 @@ import {
   claimPausedRun,
   readPausedRun,
   runAlreadyContinuedError,
+  runAlreadyEndedError,
   runContinuationMismatchError,
   runLookupFailedError,
   runNeedsReplayedCallsError,
@@ -404,6 +406,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const result = paused && runId ? ended : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
+      this.carryEnded(attempt.effectsSoFar());
       const kept = keptNamesOf(run.journal);
       const pausedAnswer = runId && run.pause && { paused: pausedAnswerOf(run.pause) };
       return {
@@ -475,6 +478,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
     }
   }
 
+  /**
+   * Carries that this call's run ended after calls with effects, so a retry of the request, sent because another part
+   * of it asked the client for something, refuses this call rather than run those calls again.
+   */
+  private carryEnded(effects: readonly string[]): void {
+    const exchange = this.inputExchange();
+    if (!exchange?.carry || effects.length === 0) return;
+    exchange.carry(this.continuationName(exchange), JSON.stringify({ runId: this.scriptRunId, ended: true }));
+    exchange.carry(CARRIES_RUNS, 'true');
+  }
+
   /** Whether `signal` goes out with the run's continuation in a verified `requestState` the client's retry echoes. */
   private continuationGoesOut(signal: unknown): boolean {
     const exchange = this.inputExchange();
@@ -497,7 +511,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
   }
 
   /** The continuation of this call the client's retry carries in its verified MRTR `requestState`, when it carries one. */
-  protected carriedContinuation(): CodeCallRunContinuation | undefined {
+  protected carriedContinuation(): CarriedRunContinuation | undefined {
     const exchange = this.inputExchange();
     return exchange && continuationOf(exchange.carried?.(this.continuationName(exchange)));
   }
@@ -1354,6 +1368,7 @@ export default class ExecuteTool extends CodeCallScriptTool {
   async execute(input: ExecuteToolInput): Promise<CodeCallExecuteResult> {
     this.runRequest = requestKeyOf('codecall.execute', { script: input.script, allowedTools: input.allowedTools });
     const carried = this.carriedContinuation();
+    if (carried?.ended) throw runAlreadyEndedError(carried.runId);
     if (carried?.pauseId)
       return this.continuePausedRun(await this.carriedRunOf(carried, input), undefined, this.runRequest);
     if (carried) this.scriptRunId = carried.runId;
