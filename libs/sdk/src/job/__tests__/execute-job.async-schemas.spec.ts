@@ -161,6 +161,33 @@ class SlowOutputJob extends JobContext {
   }
 }
 
+/** An output schema that passes a value as it is, and never settles for one marked `stuck`. */
+const stuckWhenMarked = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'stuck-when-marked',
+    validate: (value: unknown) =>
+      (value as { stuck?: boolean }).stuck ? new Promise<never>(() => undefined) : { value },
+  },
+};
+
+let lateStuckRuns = 0;
+
+@Job({
+  name: 'late_stuck_job',
+  inputSchema: {},
+  outputSchema: stuckWhenMarked,
+  outputJsonSchema: { type: 'object' },
+  timeout: 30,
+  retry: { maxAttempts: 2, backoffMs: 1 },
+})
+class LateStuckJob extends JobContext {
+  async execute() {
+    lateStuckRuns++;
+    return {};
+  }
+}
+
 let cachedAnswer: unknown;
 let lateAnswer: unknown;
 
@@ -189,6 +216,7 @@ class AnswerCachePlugin {
     if (name === 'answered_skipped_finalize_job') return;
     await next();
     if (name === 'late_answered_job') flowCtx.respond({ result: lateAnswer, logs: [] });
+    if (name === 'late_stuck_job') flowCtx.respond({ result: { stuck: true }, logs: [] });
   }
 }
 
@@ -207,6 +235,7 @@ class AnswerCachePlugin {
     AnsweredSkippedFinalizeJob,
     ReplacedStuckJob,
     SlowOutputJob,
+    LateStuckJob,
   ],
 })
 class HoursApp {}
@@ -418,6 +447,19 @@ describe('jobs with asynchronous schemas', () => {
       await expect(manager.executeJob(jobNamed('replaced_stuck_job'), {})).rejects.toBeInstanceOf(JobTimeoutError);
 
       expect(cleanups).toEqual(['timeout', 'timeout']);
+    });
+  });
+
+  describe("a hook's answer given after finalize whose check runs past the attempt's timeout", () => {
+    it('is not recorded as completed while the manager runs the job again', async () => {
+      lateStuckRuns = 0;
+
+      await expect(manager.executeJob(jobNamed('late_stuck_job'), {})).rejects.toBeInstanceOf(JobTimeoutError);
+
+      expect(lateStuckRuns).toBe(2);
+      await expect(manager.listRuns({ jobId: 'late_stuck_job', state: 'completed' })).resolves.toEqual([]);
+      const [run] = await manager.listRuns({ jobId: 'late_stuck_job' });
+      expect(run).toEqual(expect.objectContaining({ state: 'timed_out', attempt: 2 }));
     });
   });
 

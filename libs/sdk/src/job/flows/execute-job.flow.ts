@@ -358,7 +358,8 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
    * record of its own; its workflow run records the step.
    *
    * A run store that fails the write does not fail the attempt, which would run a completed job
-   * again: the attempt ends as it did, and the manager records it once more.
+   * again: the attempt ends as it did, and the manager records it once more. When a later hook may still
+   * replace the answer (`ctx.lateAnswer`), the attempt is recorded as completed only once its answer is checked.
    */
   @Stage('updateRunState')
   async updateRunState() {
@@ -369,6 +370,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     const { flowError, answer } = this.state;
     let outcome: JobAttemptOutcome;
     if (!flowError && answer) {
+      if (this.input.ctx.lateAnswer) return;
       outcome = { state: 'completed', attempt, result: answer.result, logs: answer.logs };
     } else {
       const error = flowError ?? new InternalMcpError('The job attempt ended before it produced a result');

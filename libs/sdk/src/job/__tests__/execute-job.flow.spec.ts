@@ -190,6 +190,7 @@ let sendRuns = 0;
 class SendJob extends JobContext {
   async execute() {
     sendRuns++;
+    this.log(`sent ${sendRuns}`);
     return { sent: sendRuns };
   }
 }
@@ -641,10 +642,17 @@ describe('jobs:execute-job flow (#700)', () => {
 
     const result = await recorder.executeJob(jobNamed('send_job'), {});
 
-    expect(result).toEqual(expect.objectContaining({ state: 'completed', result: { sent: 1 } }));
+    expect(result).toEqual(
+      expect.objectContaining({ state: 'completed', result: { sent: 1 }, logs: [expect.stringContaining('sent 1')] }),
+    );
     expect(sendRuns).toBe(1);
     await expect(recorder.getStatus(result.runId)).resolves.toEqual(
-      expect.objectContaining({ state: 'completed', attempt: 1, result: { sent: 1 } }),
+      expect.objectContaining({
+        state: 'completed',
+        attempt: 1,
+        result: { sent: 1 },
+        logs: [expect.stringContaining('sent 1')],
+      }),
     );
   });
 

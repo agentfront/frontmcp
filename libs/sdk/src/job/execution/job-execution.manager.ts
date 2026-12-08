@@ -1003,10 +1003,18 @@ export class JobExecutionManager {
         }
         continue;
       }
-      // A hook may keep the flow from recording, or the run store failed its write; the run record
-      // still gets the outcome. The job ran: a store error from here on is never retried.
+      // The flow records a completed attempt only once its answer is checked, here: a store that fails the
+      // write gets it once more. The job ran: a store error from here on is never retried.
       const { result, logs } = answer;
-      await run.ensureRecorded({ state: 'completed', attempt, result, logs });
+      const completed: JobAttemptOutcome = { state: 'completed', attempt, result, logs };
+      try {
+        await run.ensureRecorded(completed);
+      } catch (error) {
+        this.logger.warn(
+          `Could not record run ${runId} as completed, writing it once more: ${toJobError(error).message}`,
+        );
+        await run.ensureRecorded(completed);
+      }
       // Every attempt's lines, as the run record keeps them
       return { runId, result, state: 'completed', logs: [...run.logs] };
     }
@@ -1352,9 +1360,10 @@ class RunRecorder implements JobRunRecorder {
   async recordAttempt(outcome: JobAttemptOutcome): Promise<void> {
     if (outcome.state !== 'retrying') this.finished = true;
     // A completed attempt's answer carries its lines (a hook may have answered for it)
-    this.ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
+    const ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
+    await this.write(outcome, ended);
+    this.ended = ended;
     this.current = [];
-    await this.write(outcome, this.ended);
     this.recorded.add(outcome.attempt);
   }
 
