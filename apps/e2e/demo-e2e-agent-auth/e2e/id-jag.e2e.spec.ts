@@ -27,10 +27,32 @@ let server: TestServer;
 let baseUrl: string;
 let idp: HttpServer;
 let idpTokenEndpoint: string;
+let elsewhere: HttpServer;
+let elsewhereTokenEndpoint: string;
+const elsewhereBodies: string[] = [];
+
+/** Another origin a redirect could point at: it records any token request it receives. */
+function startElsewhere(): Promise<void> {
+  elsewhere = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => (body += chunk));
+    request.on('end', () => {
+      elsewhereBodies.push(body);
+      response.writeHead(400, { 'content-type': 'application/json' }).end('{"error":"invalid_request"}');
+    });
+  });
+  return new Promise((resolve) => elsewhere.listen(0, 'localhost', resolve)).then(() => {
+    elsewhereTokenEndpoint = `http://localhost:${(elsewhere.address() as AddressInfo).port}/token`;
+  });
+}
 
 /** A minimal enterprise identity provider: its token endpoint exchanges an ID token for an ID-JAG. */
 function startIdentityProvider(): Promise<void> {
   idp = createServer((request, response) => {
+    if (request.url === '/moved/token') {
+      response.writeHead(307, { location: elsewhereTokenEndpoint }).end();
+      return;
+    }
     let body = '';
     request.on('data', (chunk) => (body += chunk));
     request.on('end', async () => {
@@ -61,6 +83,7 @@ function signIdJag(claims: Record<string, unknown>): Promise<string> {
 beforeAll(async () => {
   const pair = await generateKeyPair('ES256');
   idpKey = pair.privateKey;
+  await startElsewhere();
   await startIdentityProvider();
   server = await TestServer.start({
     command: `npx tsx ${SERVER_ENTRY}`,
@@ -75,6 +98,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (server) await server.stop();
   await new Promise((resolve) => idp?.close(resolve));
+  await new Promise((resolve) => elsewhere?.close(resolve));
 });
 
 describe('ID-JAG (SEP-990)', () => {
@@ -120,6 +144,29 @@ describe('ID-JAG (SEP-990)', () => {
     } finally {
       await client.disconnect();
     }
+  });
+
+  it('does not follow a redirect that would carry the ID token to another origin', async () => {
+    const failure = requestIdJag({
+      tokenEndpoint: idpTokenEndpoint.replace('/oauth2/token', '/moved/token'),
+      clientId: 'chat-client',
+      idToken: 'dana-id-token',
+      audience: baseUrl,
+    });
+
+    await expect(failure).rejects.toThrow();
+    expect(elsewhereBodies).toEqual([]);
+  });
+
+  it('refuses an http token endpoint off this machine before sending the ID token', async () => {
+    await expect(
+      requestIdJag({
+        tokenEndpoint: 'http://idp.agent-auth.example.test/oauth2/token',
+        clientId: 'chat-client',
+        idToken: 'dana-id-token',
+        audience: baseUrl,
+      }),
+    ).rejects.toThrow(/is not an https URL/);
   });
 
   it('refuses an ID-JAG issued for another authorization server with invalid_grant', async () => {

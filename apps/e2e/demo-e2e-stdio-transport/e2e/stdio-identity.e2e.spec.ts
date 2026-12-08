@@ -83,6 +83,8 @@ describe('stdio caller identity', () => {
 
       expect(await whoami(client)).toEqual({ sub: 'user-42', isAnonymous: false, tenantId: 'acme' });
       expect(await adminReport(client)).toBe('admin report');
+      const context = await client.callTool({ name: 'context-caller', arguments: {} });
+      expect(JSON.parse(textOf(context))).toEqual({ caller: 'user-42' });
     }, 60000);
 
     it('refuses a tool whose authorities the token does not meet, as over HTTP', async () => {
@@ -115,9 +117,36 @@ describe('stdio caller identity', () => {
           },
         });
         expect(JSON.parse(textOf(result))).toMatchObject({ sub: 'user-2026', isAnonymous: false });
+        const { result: context } = await server.request({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'context-caller',
+            arguments: {},
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'stdio-e2e', version: '1.0.0' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        });
+        expect(JSON.parse(textOf(context))).toEqual({ caller: 'user-2026' });
       } finally {
         await server.stop();
       }
+    }, 60000);
+
+    it('presents the token in the header and scheme static mode reads', async () => {
+      const client = await connect({
+        STDIO_IDENTITY: 'static',
+        STATIC_TOKEN: 'stdio-static-e2e-value',
+        FRONTMCP_STDIO_TOKEN: 'stdio-static-e2e-value',
+      });
+
+      const caller = await whoami(client);
+      expect(caller.isAnonymous).toBe(false);
+      expect(caller.sub).toMatch(/^static:/);
     }, 60000);
 
     it.each([
