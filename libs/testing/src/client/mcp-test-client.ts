@@ -1239,8 +1239,9 @@ export class McpTestClient {
     if ((result._meta as Record<string, unknown> | undefined)?.['ui/html'] !== undefined) return undefined;
     if (!this.toolWidgetUris) {
       await this.listAllTools(false).catch((error: unknown) => {
-        // Tried once for this connection: a server that refuses tools/list isn't asked on every call
-        this.toolWidgetUris = new Map();
+        // Tried once for this connection: a server that refuses tools/list isn't asked on every call. A list a
+        // `tools.list()` made meanwhile stays.
+        this.toolWidgetUris ??= new Map();
         this.log('warn', `Listing the tools for hasToolUI() failed: ${errorMessage(error)}`);
       });
     }
@@ -1560,8 +1561,9 @@ export class McpTestClient {
       error: response.error,
       durationMs: response.durationMs,
       json<T>(): T {
-        // For a result that carries its page, return structuredContent (the typed output)
-        if (hasPage && structuredContent !== undefined) {
+        // For a result with a UI (its page in the result, or a widget its tools/list entry names), return
+        // structuredContent (the typed output)
+        if (hasUI && structuredContent !== undefined) {
           return structuredContent as T;
         }
         // For regular responses, parse text content as JSON
