@@ -2,10 +2,11 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
-import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
+import { App, LogLevel, Plugin, Tool, ToolContext, type FlowCtxOf, type FrontMcpConfigInput } from '../../../common';
 import { type DirectMcpServer } from '../../../direct/direct.types';
 import { type CalledToolError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
+import { ToolHook } from '../../../index';
 
 let charges = 0;
 let failNext = false;
@@ -90,6 +91,33 @@ class CheckedOnceTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'edited', inputSchema: {}, outputSchema: { n: z.number() }, idempotent: true })
+class EditedTool extends ToolContext {
+  async execute() {
+    return { n: 1 };
+  }
+}
+
+@Tool({ name: 'repaired', inputSchema: {}, outputSchema: { n: z.number() }, idempotent: true })
+class RepairedTool extends ToolContext {
+  async execute() {
+    return { n: 'three' } as unknown as { n: number };
+  }
+}
+
+/** Edits the output of `edited` and `repaired` in place, as a hook after execute() may. */
+@Plugin({ name: 'output-editor' })
+class OutputEditorPlugin {
+  @ToolHook.Did('execute')
+  edit(ctx: FlowCtxOf<'tools:call-tool'>) {
+    const name = ctx.state.tool?.metadata.name;
+    const output = ctx.state.toolContext?.output as { n: unknown } | undefined;
+    if (!output) return;
+    if (name === 'edited') output.n = 2;
+    if (name === 'repaired') output.n = 3;
+  }
+}
+
 @Tool({
   name: 'receipt_card',
   inputSchema: {},
@@ -131,7 +159,19 @@ class CheckoutTool extends ToolContext {
 @App({
   id: 'shop',
   name: 'Shop',
-  tools: [ChargeTool, StampTool, QuoteTool, StampedTool, CheckedOnceTool, ReceiptCardTool, EchoKeyTool, CheckoutTool],
+  plugins: [OutputEditorPlugin],
+  tools: [
+    ChargeTool,
+    StampTool,
+    QuoteTool,
+    StampedTool,
+    CheckedOnceTool,
+    EditedTool,
+    RepairedTool,
+    ReceiptCardTool,
+    EchoKeyTool,
+    CheckoutTool,
+  ],
 })
 class ShopApp {}
 
@@ -215,14 +255,30 @@ describe('idempotent tools', () => {
     expect(stamps).toBe(1);
   });
 
-  it('keeps no output its outputSchema refuses, so the fixed tool runs on a repeat', async () => {
+  it('keeps an output its outputSchema refuses as a refusal, which a repeat gets without running the tool', async () => {
+    quotes = 0;
     quoteBroken = true;
     const refused = await server.callTool('checkout', { key: 'quote-1', amount: 0, target: 'quote' }, alice);
     quoteBroken = false;
     const repeat = await server.callTool('checkout', { key: 'quote-1', amount: 0, target: 'quote' }, alice);
+    const otherKey = await server.callTool('checkout', { key: 'quote-2', amount: 0, target: 'quote' }, alice);
 
     expect(refused.structuredContent).toEqual({ failed: 'INVALID_OUTPUT' });
-    expect(repeat.structuredContent).toMatchObject({ inner: { price: 2 }, meta: null });
+    expect(repeat.structuredContent).toEqual({ failed: 'INVALID_OUTPUT' });
+    expect(otherKey.structuredContent).toMatchObject({ inner: { price: 2 }, meta: null });
+    expect(quotes).toBe(2);
+  });
+
+  it('sends the output a hook after execute() edited in place, checked again', async () => {
+    const edited = await server.callTool('checkout', { key: 'edit-1', amount: 0, target: 'edited' }, alice);
+
+    expect(edited.structuredContent).toMatchObject({ inner: { n: 2 } });
+  });
+
+  it('sends the output a hook after execute() repaired in place, not the refusal of the output before it', async () => {
+    const repaired = await server.callTool('checkout', { key: 'repair-1', amount: 0, target: 'repaired' }, alice);
+
+    expect(repaired.structuredContent).toMatchObject({ inner: { n: 3 } });
   });
 
   it('sends the original caller the answer its replays send, checked by the outputSchema once', async () => {

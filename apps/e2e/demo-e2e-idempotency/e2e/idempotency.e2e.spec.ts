@@ -53,6 +53,17 @@ test.describe('Idempotency keys E2E', () => {
     expect(again.raw._meta?.['frontmcp/idempotency']).toBeUndefined();
   });
 
+  test('keeps the refusal of an output the schema refuses, so a repeat does not charge again', async ({ mcp }) => {
+    const before = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+    const refused = await mcp.tools.call('misreported_charge', { amount: 8 }, { idempotencyKey: 'misreported-1' });
+    const repeat = await mcp.tools.call('misreported_charge', { amount: 8 }, { idempotencyKey: 'misreported-1' });
+    const after = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+
+    expect(refused).toBeError('INVALID_OUTPUT');
+    expect(repeat).toBeError('INVALID_OUTPUT');
+    expect(after - before).toBe(1);
+  });
+
   test('replays a result whose output holds a Date, as the first call sent it', async ({ mcp }) => {
     const first = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
     const repeat = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });

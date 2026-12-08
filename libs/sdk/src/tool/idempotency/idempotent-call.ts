@@ -21,6 +21,14 @@ export interface IdempotentAnswer {
   ui?: { data?: unknown };
 }
 
+/** What an idempotent call kept for its key when the tool ran but finalize refused its output: a repeat is refused so. */
+export interface IdempotentRefusal {
+  refused: 'INVALID_OUTPUT';
+}
+
+/** What the ledger keeps for a finished idempotent call. */
+export type IdempotentRecord = IdempotentAnswer | IdempotentRefusal;
+
 /** Whether a returned value is an MCP result that reports a failure (`isError: true`): never stored. */
 export function isFailedResult(output: unknown): boolean {
   return typeof output === 'object' && output !== null && Reflect.get(output, 'isError') === true;
