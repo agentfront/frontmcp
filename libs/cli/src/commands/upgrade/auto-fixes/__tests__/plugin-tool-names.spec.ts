@@ -51,6 +51,21 @@ describe('plugin-tool-names automatic fix (BC2-056)', () => {
     ]);
   });
 
+  it('renames a literal that spells the colon as an escape', () => {
+    const { output, report } = transform(
+      'const name = "codecall\\u003aexecute";\nconst other = \'dashboard\\x3agraph\';\n',
+    );
+
+    expect(output).toBe('const name = "codecall.execute";\nconst other = \'dashboard.graph\';\n');
+    expect(report.changedFiles).toEqual([FILE]);
+  });
+
+  it('lists searchSkills and searchKnowledge by their whole names in a longer string', () => {
+    const { report } = transform("const prompt = 'Use codecall:searchSkills, then codecall:searchKnowledge';\n");
+
+    expect(report.notes.map((note) => note.line)).toEqual([1]);
+  });
+
   it('rewrites JavaScript files too', () => {
     const file = '/project/scripts/run.mjs';
     const { output } = transform("await client.callTool({ name: 'codecall:invoke' });\n", file);

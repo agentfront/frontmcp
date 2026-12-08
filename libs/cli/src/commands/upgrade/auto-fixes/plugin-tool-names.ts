@@ -25,9 +25,8 @@ export const RENAMED_PLUGIN_TOOLS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** A 1.x tool name inside a longer string: `codecall:search`, but not the audit event `codecall:search:performed`. */
-const RENAMED_TOOL_IN_TEXT = new RegExp(
-  `(?:codecall:(?:${CODECALL_TOOLS.join('|')})|dashboard:(?:${DASHBOARD_TOOLS.join('|')}))(?![A-Za-z0-9_:-])`,
-);
+const RENAMED_TOOL_IN_TEXT =
+  /(?:codecall:(?:searchSkills|searchKnowledge|search|describe|execute|invoke|resume|status|cancel|keep|recall)|dashboard:(?:graph|list-tools|list-resources))(?![\w:-])/;
 
 const IN_LONGER_TEXT = 'names a CodeCall or dashboard tool by its 1.x name: write it with "." (codecall.execute)';
 
@@ -42,7 +41,8 @@ export const pluginToolNames: AutoFix = {
   run(context: AutoFixContext): void {
     for (const file of context.sourceFiles) {
       const text = context.read(file);
-      if (!text.includes('codecall:') && !text.includes('dashboard:')) continue;
+      // A literal can spell the `:` as an escape (`'codecall\u003aexecute'`), so only the plugin names filter files
+      if (!text.includes('codecall') && !text.includes('dashboard')) continue;
       const { sourceFile } = parseSource(context.ts, file, text);
       const edits: TextEdit[] = [];
       const visit = (node: Node): void => {

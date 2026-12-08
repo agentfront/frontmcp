@@ -1,4 +1,11 @@
-import type { CallExpression, Expression, Identifier } from 'typescript';
+import type {
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  ObjectLiteralElementLike,
+  ObjectLiteralExpression,
+} from 'typescript';
 
 import type { AutoFix, AutoFixContext } from './auto-fix';
 import {
@@ -16,8 +23,12 @@ import {
 } from './typescript';
 
 const MODULES = ['@frontmcp/sdk'];
+/** `.esm`, with any space or line break after the `.`: the AST decides which ones are `App.esm(...)` calls. */
+const ESM_ACCESS = /\.\s*esm\b/;
 const UNRECOGNISED_SPECIFIER =
   'App.esm() with a package specifier built at runtime: set `namespace` to the package name to keep 1.x tool names';
+const UNRECOGNISED_NAMESPACE =
+  'App.esm() `namespace` or `name` that may be undefined: where it is, set `namespace` to the package name to keep 1.x tool names';
 const UNRECOGNISED_OPTIONS =
   'App.esm() options built elsewhere: set `namespace` to the package name there to keep 1.x tool names';
 
@@ -32,7 +43,7 @@ export const esmAppNamespace: AutoFix = {
   run(context: AutoFixContext): void {
     for (const file of context.sourceFiles) {
       const text = context.read(file);
-      if (!text.includes('.esm(')) continue;
+      if (!ESM_ACCESS.test(text)) continue;
       const parsed = parseSource(context.ts, file, text);
       const edits: TextEdit[] = [];
       for (const binding of importedBindings(context.ts, parsed.sourceFile, MODULES, 'App')) {
@@ -86,8 +97,14 @@ function pinNamespace(
     context.note(file, lineOf(parsed.sourceFile, call), UNRECOGNISED_OPTIONS);
     return undefined;
   }
+  const namespaceValue = propertyValue(ts, literal, 'namespace');
+  const nameValue = propertyValue(ts, literal, 'name');
+  if (namespaceValue === 'unknown' || (nameValue === 'unknown' && namespaceValue !== 'set')) {
+    context.note(file, lineOf(parsed.sourceFile, call), UNRECOGNISED_NAMESPACE);
+    return undefined;
+  }
   // A `name` is the namespace and the id when no `namespace` is set, in 1.x and 2.0 alike
-  if (names.has('namespace') || names.has('name')) return undefined;
+  if (namespaceValue === 'set' || nameValue === 'set') return undefined;
   if (names.has('standalone')) {
     context.note(
       file,
@@ -95,7 +112,40 @@ function pinNamespace(
       `a standalone App.esm() is served at /${packageName} in 1.x; with the namespace added it is served at /<namespace as an id>. Set name: '${packageName}' instead of the namespace to keep the path`,
     );
   }
+  const undefinedNamespace = literal.properties.find(
+    (property) => ts.isPropertyAssignment(property) && propertyNameOf(ts, property) === 'namespace',
+  );
+  if (undefinedNamespace && ts.isPropertyAssignment(undefinedNamespace)) {
+    const value = undefinedNamespace.initializer;
+    return { start: value.getStart(parsed.sourceFile), end: value.end, text: `'${packageName}'` };
+  }
   return appendToLiteral(parsed.sourceFile, literal, [namespace]);
+}
+
+/**
+ * Whether an options literal sets `key`: `absent` when it leaves it out or sets it to `undefined` (or `void 0`), and
+ * `unknown` when a conditional may give `undefined`.
+ */
+function propertyValue(ts: TypeScript, literal: ObjectLiteralExpression, key: string): 'absent' | 'set' | 'unknown' {
+  const property = literal.properties.find((candidate) => propertyNameOf(ts, candidate) === key);
+  if (!property) return 'absent';
+  if (!ts.isPropertyAssignment(property)) return 'set';
+  const value = unwrapParentheses(ts, property.initializer);
+  if (isUndefined(ts, value)) return 'absent';
+  if (ts.isConditionalExpression(value) && (isUndefined(ts, value.whenTrue) || isUndefined(ts, value.whenFalse))) {
+    return 'unknown';
+  }
+  return 'set';
+}
+
+function isUndefined(ts: TypeScript, node: Node): boolean {
+  const value = unwrapParentheses(ts, node);
+  return (ts.isIdentifier(value) && value.text === 'undefined') || ts.isVoidExpression(value);
+}
+
+function propertyNameOf(ts: TypeScript, property: ObjectLiteralElementLike): string | undefined {
+  const name = property.name;
+  return name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : undefined;
 }
 
 /** The package name of a literal specifier, without its version: `'@acme/tools@^1'` gives `@acme/tools`. */
