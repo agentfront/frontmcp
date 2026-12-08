@@ -40,9 +40,9 @@ export function allOwnerIndexPattern(keyPrefix: string): string {
 const MAX_GLOB_LENGTH = 500;
 
 /**
- * The keys under `prefix` (which starts with the store's `keyPrefix`, kept as is so a store that adds it recognises
- * it), its rest matched literally, whose remainder matches the glob `pattern`. A prefix too long for one glob (a session
- * id can run to hundreds of characters) is listed by its first part and checked in full here.
+ * The keys under `prefix` (which starts with the store's `keyPrefix`), matched literally, whose remainder matches the
+ * glob `pattern`; the stores that add `keyPrefix` themselves recognise it escaped. A prefix too long for one glob (a
+ * session id can run to hundreds of characters) is listed by its first part and checked in full here.
  */
 export async function keysUnder(
   store: RememberStoreInterface,
@@ -50,13 +50,11 @@ export async function keysUnder(
   prefix: string,
   pattern = '*',
 ): Promise<string[]> {
-  const rest = prefix.slice(keyPrefix.length);
-  const literal = keyPrefix + escapeGlob(rest);
+  const literal = escapeGlob(prefix);
   if (literal.length + pattern.length <= MAX_GLOB_LENGTH) {
     return (await store.keys(literal + pattern)).filter((key) => key.startsWith(prefix));
   }
-  const head =
-    keyPrefix + escapeGlob(rest.slice(0, Math.max(0, Math.floor((MAX_GLOB_LENGTH - 1 - keyPrefix.length) / 2))));
+  const head = escapeGlob(prefix.slice(0, Math.max(keyPrefix.length, Math.floor((MAX_GLOB_LENGTH - 1) / 2))));
   const matchesRemainder = pattern === '*' ? () => true : createGlobMatcher(pattern);
   return (await store.keys(`${head}*`)).filter(
     (key) => key.startsWith(prefix) && matchesRemainder(key.slice(prefix.length)),
