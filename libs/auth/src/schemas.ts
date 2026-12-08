@@ -33,6 +33,7 @@ export * from './detection/auth-provider-detection';
 export * from './session/credentials-accessor';
 export * from './session/secure-store-accessor';
 export * from './session/utils/auth-token.utils';
+export * from './session/utils/in-process-caller';
 export * from './utils/www-authenticate.utils';
 export * from './authorities/authorities.context';
 export * from './id-jag/id-jag.constants';

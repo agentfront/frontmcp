@@ -216,6 +216,8 @@ export {
   getTokenSignatureFingerprint,
   deriveTypedUser,
   anonymousCallerClaims,
+  anonymousScopesOf,
+  inProcessAuthInfo,
   extractBearerToken,
   getKey,
   encryptJson,
@@ -298,6 +300,8 @@ export {
 export type {
   // Anonymous / static-key caller claims
   AnonymousCallerClaimsOptions,
+  InProcessAuthInfo,
+  InProcessCaller,
   // The principal of a token, and a server's own resolver of it
   AuthPrincipal,
   PrincipalKind,

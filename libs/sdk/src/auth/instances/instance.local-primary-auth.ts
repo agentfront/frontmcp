@@ -1,4 +1,5 @@
 import {
+  anonymousScopesOf,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -1237,8 +1238,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** The scopes an anonymous caller holds: `anonymousScopes`, default `['anonymous']`. */
   private anonymousScopes(): string[] {
-    const scopes = (this.options as { anonymousScopes?: unknown }).anonymousScopes;
-    return Array.isArray(scopes) ? scopes.filter((s): s is string => typeof s === 'string') : ['anonymous'];
+    return anonymousScopesOf(this.options);
   }
 
   /**

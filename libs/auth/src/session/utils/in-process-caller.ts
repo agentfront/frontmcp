@@ -1,0 +1,85 @@
+/**
+ * The caller of an in-process request (`create()`, `createDirect()`, `connect()`), which is trusted: it runs as the
+ * user it names, or as the anonymous caller an HTTP request without a token is served as.
+ */
+import { sha256Hex } from '@frontmcp/utils';
+
+import { scopesFromClaims } from '../../utils/token-scopes.utils';
+import { anonymousCallerClaims } from './auth-token.utils';
+import { detectPrincipal, type AuthPrincipal } from './principal';
+
+/** The caller an in-process client names: a token, user claims, scopes and extra auth fields, each optional. */
+export interface InProcessCaller {
+  token?: string;
+  user?: { sub?: string; [claim: string]: unknown };
+  scopes?: string[];
+  extra?: Record<string, unknown>;
+}
+
+/** The auth info of an in-process request: the keys an HTTP request carries. */
+export interface InProcessAuthInfo {
+  token: string;
+  clientId: string;
+  scopes: string[];
+  expiresAt: number | undefined;
+  user: { sub: string; [claim: string]: unknown };
+  extra: {
+    user: { sub: string; [claim: string]: unknown };
+    sessionId: string;
+    sessionPayload: undefined;
+    principalIssuer: undefined;
+    principal: AuthPrincipal;
+    [field: string]: unknown;
+  };
+}
+
+/**
+ * The scopes the server grants an anonymous caller: the auth options' `anonymousScopes` (public, transparent, local
+ * and remote mode), an empty list included; `['anonymous']` without one.
+ */
+export function anonymousScopesOf(options: object | undefined): string[] {
+  const scopes = (options as { anonymousScopes?: unknown } | undefined)?.anonymousScopes;
+  return Array.isArray(scopes) ? scopes.filter((scope): scope is string => typeof scope === 'string') : ['anonymous'];
+}
+
+/**
+ * The claims of the caller: the given user (issuer `direct`, subject `direct` when it names none), or the anonymous
+ * caller of the session (`anon:<id>`) with the server's anonymous scopes.
+ */
+function callerClaims(
+  options: object | undefined,
+  caller: InProcessCaller | undefined,
+  sessionId: string,
+): { sub: string; [claim: string]: unknown } {
+  if (caller?.user) return { iss: 'direct', ...caller.user, sub: caller.user.sub ?? 'direct' };
+  const anonymousId = sha256Hex(sessionId).slice(0, 32);
+  return anonymousCallerClaims({ issuer: 'direct', scopes: anonymousScopesOf(options) }, anonymousId);
+}
+
+/**
+ * The auth info an in-process request runs with, for a server with these auth `options`: the caller's token, the
+ * scopes it names (else the ones of its claims), its expiry, its user and principal, and the session it runs in.
+ */
+export function inProcessAuthInfo(
+  options: object | undefined,
+  caller: InProcessCaller | undefined,
+  sessionId: string,
+): InProcessAuthInfo {
+  const user = callerClaims(options, caller, sessionId);
+  const expiry = user['exp'];
+  return {
+    token: caller?.token ?? '',
+    clientId: user.sub,
+    scopes: caller?.scopes ?? scopesFromClaims(user as { scope?: unknown; scp?: unknown }),
+    expiresAt: typeof expiry === 'number' ? expiry : undefined,
+    user,
+    extra: {
+      user,
+      sessionId,
+      sessionPayload: undefined,
+      principalIssuer: undefined,
+      principal: detectPrincipal(user),
+      ...caller?.extra,
+    },
+  };
+}

@@ -270,6 +270,8 @@ export {
   getTokenSignatureFingerprint,
   deriveTypedUser,
   anonymousCallerClaims,
+  anonymousScopesOf,
+  inProcessAuthInfo,
   extractBearerToken,
   getKey,
   encryptJson,
@@ -287,7 +289,14 @@ export {
   reservePrincipalClaims,
   resolvePrincipal,
 } from './utils';
-export type { AnonymousCallerClaimsOptions, AuthPrincipal, PrincipalKind, PrincipalResolver } from './utils';
+export type {
+  AnonymousCallerClaimsOptions,
+  AuthPrincipal,
+  InProcessAuthInfo,
+  InProcessCaller,
+  PrincipalKind,
+  PrincipalResolver,
+} from './utils';
 
 // Storage-backed implementations (using @frontmcp/utils/storage)
 export {

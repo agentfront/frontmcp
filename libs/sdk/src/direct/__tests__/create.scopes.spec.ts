@@ -19,6 +19,10 @@ const whoami = tool({ name: 'whoami', inputSchema: {} })(async (_input, ctx) => 
   sub: (ctx as unknown as { authInfo: { user?: { sub?: string } } }).authInfo.user?.sub ?? 'none',
 }));
 
+const myScopes = tool({ name: 'my_scopes', inputSchema: {} })(async (_input, ctx) => ({
+  scopes: (ctx as unknown as { authInfo: { scopes?: string[] } }).authInfo.scopes ?? [],
+}));
+
 let auditedCalls = 0;
 
 @Plugin({ name: 'server-audit', scope: 'server' })
@@ -117,5 +121,28 @@ describe('create() scopes (#825)', () => {
 
     expect((local.scopes[0].auth as LocalPrimaryAuth).credentialVault).toBeDefined();
     expect((publicServer.scopes[0].auth as LocalPrimaryAuth).credentialVault).toBeUndefined();
+  });
+
+  it.each([
+    ['public', { mode: 'public', anonymousScopes: ['read'] }],
+    [
+      'transparent',
+      {
+        mode: 'transparent',
+        provider: 'https://idp.example.com',
+        expectedAudience: 'help-desk',
+        allowAnonymous: true,
+        anonymousScopes: ['read'],
+      },
+    ],
+  ])('gives an anonymous in-process caller the anonymousScopes of %s mode', async (_mode, auth) => {
+    const { server } = await serveWithScopes({ tools: [myScopes], auth: auth as CreateConfig['auth'] });
+    try {
+      await expect(server.callTool('my_scopes', {})).resolves.toEqual(
+        expect.objectContaining({ structuredContent: { scopes: ['read'] } }),
+      );
+    } finally {
+      await server.dispose();
+    }
   });
 });

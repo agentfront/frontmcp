@@ -23,6 +23,12 @@ export {
 } from './principal';
 export { reservePrincipalClaims } from './reserved-claims';
 export {
+  anonymousScopesOf,
+  inProcessAuthInfo,
+  type InProcessAuthInfo,
+  type InProcessCaller,
+} from './in-process-caller';
+export {
   getKey,
   encryptJson,
   decryptSessionJson,

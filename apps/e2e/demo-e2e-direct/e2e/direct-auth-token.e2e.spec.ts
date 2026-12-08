@@ -23,7 +23,14 @@ class WhoAmITool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [WhoAmITool] })
+@Tool({ name: 'my_scopes', description: 'The scopes of the caller', inputSchema: {} })
+class MyScopesTool extends ToolContext {
+  async execute() {
+    return { scopes: this.authInfo?.scopes ?? [] };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [WhoAmITool, MyScopesTool] })
 class DeskApp {}
 
 const info = { name: 'desk', version: '1.0.0' };
@@ -85,5 +92,34 @@ describe('an authToken on a server without auth', () => {
     } finally {
       await server.dispose();
     }
+  });
+});
+
+describe('the scopes of an anonymous in-process caller', () => {
+  async function scopesOf(client: DirectClient): Promise<unknown> {
+    try {
+      return callerOf(await client.callTool('my_scopes', {}));
+    } finally {
+      await client.close();
+    }
+  }
+
+  it("are a transparent server's anonymousScopes, as HTTP gives an anonymous caller", async () => {
+    const auth = {
+      mode: 'transparent' as const,
+      provider: 'https://idp.example.com',
+      expectedAudience: 'desk',
+      allowAnonymous: true,
+      anonymousScopes: ['desk:read'],
+    };
+    const client = await connect({ info, logging, apps: [DeskApp], auth });
+
+    expect(await scopesOf(client)).toEqual({ scopes: ['desk:read'] });
+  });
+
+  it("are a public server's anonymousScopes, an empty list included", async () => {
+    const client = await connect({ info, logging, apps: [DeskApp], auth: { mode: 'public', anonymousScopes: [] } });
+
+    expect(await scopesOf(client)).toEqual({ scopes: [] });
   });
 });
