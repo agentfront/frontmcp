@@ -6,7 +6,14 @@ import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 import { ConnectBindingApp } from './apps/connect-binding';
 
 const port = parseInt(process.env['PORT'] ?? '3161', 10);
-const signInKeys = new Set(['sk-test-alice', 'sk-test-bob', 'sk-test-carol', 'sk-test-dave', 'sk-test-erin']);
+const signInKeys = new Set([
+  'sk-test-alice',
+  'sk-test-bob',
+  'sk-test-carol',
+  'sk-test-dave',
+  'sk-test-erin',
+  'sk-test-frank',
+]);
 const tenantKeys: Record<string, string> = { 'sk-tenant-a': 'tenant-a', 'sk-tenant-b': 'tenant-b' };
 const withTenants = process.env['TENANT'] === 'true';
 const tenantFromAudience = process.env['TENANT'] === 'aud';
