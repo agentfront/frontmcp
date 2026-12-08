@@ -8,6 +8,7 @@ import {
   JWT_BEARER_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
 } from '../id-jag';
+import { idJagConfigSchema } from '../../options/shared.schemas';
 import { redeemIdJag, requestIdJag, TokenEndpointError } from '../id-jag.client';
 
 const IDP = 'https://acme.idp.example';
@@ -65,6 +66,50 @@ describe('IdJagVerifier', () => {
   ])('refuses with %s', async (reason, make) => {
     expect(await refusal(await make())).toBe(reason);
   });
+
+  it('names the subject after its issuer prefix, and refuses an unprefixed subject that looks like another issuer', () => {
+    const verifier = new IdJagVerifier({
+      issuers: [
+        { issuer: IDP, jwks: { keys: [jwk] } },
+        { issuer: 'https://other.idp', jwks: { keys: [jwk] }, subjectPrefix: 'other:' },
+      ],
+    });
+
+    expect(verifier.subjectOf({ iss: IDP, sub: 'U1' })).toBe('U1');
+    expect(verifier.subjectOf({ iss: 'https://other.idp', sub: 'U1' })).toBe('other:U1');
+    expect(verifier.subjectOf({ iss: IDP, sub: 'other:U1' })).toBeUndefined();
+  });
+});
+
+describe('auth.idJag options', () => {
+  const keys = { keys: [{ kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }] };
+  const parse = (issuers: Array<Record<string, unknown>>) => idJagConfigSchema.safeParse({ issuers });
+
+  it('takes remote keys only over https, or http on a loopback host', () => {
+    expect(parse([{ issuer: IDP, jwksUri: 'https://acme.idp.example/keys' }]).success).toBe(true);
+    expect(parse([{ issuer: IDP, jwksUri: 'http://127.0.0.1:4000/keys' }]).success).toBe(true);
+    expect(parse([{ issuer: IDP, jwksUri: 'http://acme.idp.example/keys' }]).success).toBe(false);
+  });
+
+  it('keeps the subjects of several issuers apart', () => {
+    const second = { issuer: 'https://other.idp', jwks: keys };
+    expect(parse([{ issuer: IDP, jwks: keys }]).success).toBe(true);
+    expect(parse([{ issuer: IDP, jwks: keys }, { ...second, subjectPrefix: 'other:' }]).success).toBe(true);
+    expect(parse([{ issuer: IDP, jwks: keys }, second]).success).toBe(false);
+    expect(parse([{ issuer: IDP, jwks: keys, subjectPrefix: '' }, second]).success).toBe(false);
+    expect(
+      parse([
+        { issuer: IDP, jwks: keys, subjectPrefix: 'a:' },
+        { ...second, subjectPrefix: 'a:' },
+      ]).success,
+    ).toBe(false);
+    expect(
+      parse([
+        { issuer: IDP, jwks: keys, subjectPrefix: 'a:' },
+        { ...second, subjectPrefix: 'a:b:' },
+      ]).success,
+    ).toBe(false);
+  });
 });
 
 describe('ID-JAG client', () => {
@@ -119,6 +164,31 @@ describe('ID-JAG client', () => {
       assertion: 'jag',
       client_id: 'agent',
     });
+  });
+
+  it('refuses an http token endpoint off this machine before sending anything', async () => {
+    const fetchMock = fakeFetch(200, { access_token: 'jag', token_type: 'N_A' });
+
+    const failure = requestIdJag({
+      tokenEndpoint: 'http://acme.idp.example/oauth2/token',
+      clientId: 'chat-client',
+      clientSecret: 'shh',
+      idToken: 'id-token',
+      audience: AS,
+      fetch: fetchMock,
+    });
+
+    await expect(failure).rejects.toThrow(/is not an https URL/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts an http token endpoint on a loopback host, and never follows a redirect', async () => {
+    const fetchMock = fakeFetch(200, { access_token: 'at', token_type: 'Bearer' });
+
+    await redeemIdJag({ tokenEndpoint: 'http://127.0.0.1:4000/token', clientId: 'agent', assertion: 'jag', fetch: fetchMock });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.redirect).toBe('error');
   });
 
   it('throws the OAuth error a token endpoint answers', async () => {

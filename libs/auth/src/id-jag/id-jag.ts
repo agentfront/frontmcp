@@ -6,8 +6,10 @@
 import type { JSONWebKeySet, JWTPayload, JWTVerifyGetKey } from 'jose';
 
 import { loadJose } from '../jwks/jose.loader';
+import { isSecureIdJagUrl } from './id-jag.config';
 import { ID_JAG_JWT_TYPE } from './id-jag.constants';
 
+export * from './id-jag.config';
 export * from './id-jag.constants';
 
 /** Asymmetric algorithms only: never `none` or `HS*`, which a verifier holding only public keys cannot check. */
@@ -100,6 +102,20 @@ export class IdJagVerifier {
   }
 
   /**
+   * The access token's subject for a verified ID-JAG: its `sub` after its issuer's `subjectPrefix`. Undefined when an
+   * issuer without a prefix names a subject that starts with another issuer's prefix, so no two users share one.
+   */
+  subjectOf(claims: Pick<IdJagClaims, 'iss' | 'sub'>): string | undefined {
+    const prefix = this.issuerConfig(claims.iss)?.subjectPrefix ?? '';
+    const subject = `${prefix}${claims.sub}`;
+    const posesAsAnother = this.options.issuers.some(
+      ({ issuer, subjectPrefix }) =>
+        issuer !== claims.iss && !!subjectPrefix && subjectPrefix !== prefix && subject.startsWith(subjectPrefix),
+    );
+    return posesAsAnother ? undefined : subject;
+  }
+
+  /**
    * Verify an ID-JAG (draft §4.4.1): `typ` `oauth-id-jag+jwt`, an asymmetric signature by a trusted issuer's key,
    * `aud` exactly this server's issuer, `exp`, `iat`, `jti`, `sub` and a `client_id` naming the authenticated
    * client, and a `resource`, if any, naming this server. It may be presented again until it expires (§4.4.3).
@@ -150,6 +166,7 @@ export class IdJagVerifier {
     const cached = this.keySets.get(issuer.issuer);
     if (cached) return cached;
     const jose = await loadJose();
+    if (!issuer.jwks && !isSecureIdJagUrl(issuer.jwksUri ?? '')) throw new IdJagError('untrusted_issuer');
     const keys = issuer.jwks
       ? jose.createLocalJWKSet(issuer.jwks)
       : jose.createRemoteJWKSet(new URL(issuer.jwksUri ?? ''));

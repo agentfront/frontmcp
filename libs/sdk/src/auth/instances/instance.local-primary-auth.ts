@@ -1965,8 +1965,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
-    const subject = `${this.idJagVerifier.issuerConfig(claims.iss)?.subjectPrefix ?? ''}${claims.sub}`;
-    if (isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
+    const subject = this.idJagVerifier.subjectOf(claims);
+    if (subject === undefined || isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
       return { error: 'invalid_grant', error_description: 'The identity assertion names a reserved subject' };
     }
     const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;

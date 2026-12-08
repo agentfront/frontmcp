@@ -3,10 +3,17 @@
  * enterprise identity provider (RFC 8693), then redeem the ID-JAG for an access token at the MCP server's
  * authorization server (RFC 7523).
  */
-import { ID_JAG_TOKEN_TYPE, ID_TOKEN_TYPE, JWT_BEARER_GRANT_TYPE, TOKEN_EXCHANGE_GRANT_TYPE } from './id-jag';
+import {
+  ID_JAG_TOKEN_TYPE,
+  ID_TOKEN_TYPE,
+  isSecureIdJagUrl,
+  JWT_BEARER_GRANT_TYPE,
+  TOKEN_EXCHANGE_GRANT_TYPE,
+} from './id-jag';
 
 /** How a client authenticates at a token endpoint: `client_secret_basic` with a secret, else its `client_id` only. */
 export interface TokenEndpointClient {
+  /** An https URL, or http on a loopback host. Redirects are not followed. */
   tokenEndpoint: string;
   clientId: string;
   clientSecret?: string;
@@ -84,6 +91,9 @@ async function postTokenRequest(
   params: Record<string, string>,
   extraHeaders: Record<string, string> = {},
 ): Promise<TokenEndpointResponse> {
+  if (!isSecureIdJagUrl(client.tokenEndpoint)) {
+    throw new Error(`${client.tokenEndpoint} is not an https URL; only a loopback host may use http`);
+  }
   const headers: Record<string, string> = {
     'content-type': 'application/x-www-form-urlencoded',
     accept: 'application/json',
@@ -96,7 +106,12 @@ async function postTokenRequest(
   } else {
     body.set('client_id', client.clientId);
   }
-  const response = await (client.fetch ?? fetch)(client.tokenEndpoint, { method: 'POST', headers, body });
+  const response = await (client.fetch ?? fetch)(client.tokenEndpoint, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'error',
+  });
   const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok || typeof answer['access_token'] !== 'string') {
     throw new TokenEndpointError(
