@@ -602,9 +602,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private createDcrRateLimiter(): Promise<GuardManager> {
     const storage = this.scope.metadata.throttle?.storage ?? { type: 'memory' as const };
     const created = createGuardManager({ config: { enabled: true, storage }, logger: this.logger });
-    this.storageClosers.push(async () => (await created).destroy());
+    const close = async () => (await created).destroy();
+    this.storageClosers.push(close);
     created.catch(() => {
       this.dcrRateLimiter = undefined;
+      const index = this.storageClosers.indexOf(close);
+      if (index !== -1) this.storageClosers.splice(index, 1);
     });
     return created;
   }

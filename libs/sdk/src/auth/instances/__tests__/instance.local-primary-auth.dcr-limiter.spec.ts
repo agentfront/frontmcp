@@ -89,6 +89,24 @@ describe('the dcr.rateLimit limiter', () => {
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps no closer of a limiter it failed to create, and retries the creation on the next registration', async () => {
+    const { auth, dispose } = await remoteAuth({});
+    const closers = (auth as unknown as { storageClosers: unknown[] }).storageClosers;
+    const before = closers.length;
+    createGuardManagerMock
+      .mockRejectedValueOnce(new Error('store down'))
+      .mockRejectedValueOnce(new Error('store down'));
+
+    await expect(auth.checkDcrRegistrationRate('203.0.113.7')).rejects.toThrow('store down');
+    await expect(auth.checkDcrRegistrationRate('203.0.113.7')).rejects.toThrow('store down');
+    expect(closers).toHaveLength(before);
+    expect((await auth.checkDcrRegistrationRate('203.0.113.7'))?.allowed).toBe(true);
+
+    expect(createGuardManagerMock).toHaveBeenCalledTimes(3);
+    expect(closers).toHaveLength(before + 1);
+    await dispose();
+  });
+
   it("uses the scope's guard when it has one, and leaves it to the scope", async () => {
     const scopeGuard = { checkRateLimit: jest.fn(async () => ({ allowed: true })), destroy: jest.fn() };
     const { auth, dispose } = await remoteAuth({ rateLimitManager: scopeGuard });
