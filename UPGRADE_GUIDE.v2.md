@@ -84,6 +84,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
+- [BC2-130](BREAKING_CHANGES.v2.md#bc2-130-cors-preflights-run-through-the-httprequest-flow): CORS preflights run through the http:request flow
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
@@ -194,7 +195,8 @@ Steps for the host:
 5. **Dependencies** ([BC2-002](BREAKING_CHANGES.v2.md#bc2-002-express-cors-raw-body-and-content-type-are-not-peers-of-frontmcpsdk)): the SDK no longer brings `express`, `cors`, `raw-body` or `content-type`. Add the ones your own code imports to your `dependencies`. `http.cors` needs no package. `http.userContent` and `expressHost()` need `@frontmcp/host-express`, `express` and `cors`. Import `ExpressHostAdapter` from `@frontmcp/host-express`; the `ExpressHostModule` type is gone from `@frontmcp/sdk` (use `typeof import('@frontmcp/host-express')`).
 6. **Remove the flag:** delete `future.builtInHost` from your config. 2.0 logs one warning while it is there.
 7. **Landing page** ([BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default)): a browser that opens the MCP URL gets a page with the server's name and tools. Set `http.landingPage: false` to keep the 1.x error answer.
-8. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
+8. **CORS preflights** ([BC2-130](BREAKING_CHANGES.v2.md#bc2-130-cors-preflights-run-through-the-httprequest-flow)): the `http:request` flow answers them, so its early stages and closing stages, and their hooks, now run for `OPTIONS`. Check hooks on those stages that assume a POST, and count preflights in `throttle.global`. A per-tenant origin list goes in a `Did('resolveCors')` hook that changes `state.corsPreflight.headers`.
+9. **Verify:** the server's startup line reads `MCP HTTP (node:http) on ...` (or `(Express)` on `expressHost()`), and your route tests pass.
 
 <!-- TODO: what to check, what to change, how to verify (other entries) -->
 

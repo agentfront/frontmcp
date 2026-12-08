@@ -46,6 +46,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { bindContextHookTargets, sourceMetadataOf, staticHooksFor } from '../hooks/hooks.utils';
 import { runOnOwnSlice, runsOnOwnSlice } from '../hooks/own-app-slices';
 import type ProviderRegistry from '../provider/provider.registry';
+import { corsPreflightOptions } from '../server/middleware/cors-preflight-mark';
 import { sdkHttpHandler } from '../server/sdk-http-handler';
 import { writeHttpResponse } from '../server/server.validation';
 import { flowErrorToHttpOutput } from '../transport/flow-error-output';
@@ -389,6 +390,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
 
   async canActivate(request: ServerRequest): Promise<boolean> {
     if (this.method && request.method !== this.method) return false;
+    if (corsPreflightOptions(request) !== undefined && !this.answersCorsPreflight()) return false;
     // A deferred flow declared with matchers loads its class only for a request they take (#948)
     if (deferredFlowLoader(this.FlowClass) && !(await this.declaredMatchersTake(request))) return false;
     try {
@@ -406,6 +408,10 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
 
     const results = await Promise.all(canActivate.map((m) => m(request, this.scope)));
     return results.every((r) => r);
+  }
+
+  private answersCorsPreflight(): boolean {
+    return !deferredFlowLoader(this.FlowClass) && (this.FlowClass as typeof FlowBase).answersCorsPreflight === true;
   }
 
   private async declaredMatchersTake(request: ServerRequest): Promise<boolean> {

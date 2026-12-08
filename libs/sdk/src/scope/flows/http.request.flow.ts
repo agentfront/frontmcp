@@ -58,6 +58,11 @@ import {
 } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
+import {
+  corsPreflightAnswer,
+  corsPreflightOptions,
+  type CorsPreflightAnswer,
+} from '../../server/middleware/cors-preflight';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
 import { mcpFlowErrorOutput, mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
@@ -83,6 +88,9 @@ const plan = {
     'relayToSessionOwner',
     // rate limiting / concurrency
     'acquireQuota',
+    // a CORS preflight the host passed on: its answer, which hooks may change, then sent
+    'resolveCors',
+    'answerPreflight',
     'acquireSemaphore',
     // `http.landingPage`: a browser opening the MCP URL gets a page, before auth
     'serveLandingPage',
@@ -134,6 +142,7 @@ export const httpRequestStateSchema = z.object({
   decision: decisionSchema,
   intent: intentSchema,
   verifyResult: sessionVerifyOutputSchema,
+  corsPreflight: z.custom<CorsPreflightAnswer>(),
 });
 
 const name = 'http:request' as const;
@@ -166,6 +175,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   static override readonly closesAfterStreamedAnswer = true;
   /** The MCP endpoint: an error out of a run is a JSON-RPC error envelope with `data.code`. */
   static override readonly answersAsJsonRpc = true;
+  /** A CORS preflight on any path is answered here, in `answerPreflight`. */
+  static override readonly answersCorsPreflight = true;
 
   logger = this.scope.logger.child('HttpRequestFlow');
   private requestStartTime = 0;
@@ -180,7 +191,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     return (
       requestPath === basePath || // Modern transports: /
       requestPath === `${basePath}/sse` || // Legacy SSE: /sse
-      requestPath === `${basePath}/message` // Legacy SSE: /message
+      requestPath === `${basePath}/message` || // Legacy SSE: /message
+      corsPreflightOptions(request) !== undefined // A CORS preflight on any path, which the host passed on
     );
   }
 
@@ -284,6 +296,20 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const globalConfig = manager?.config?.global;
     if (!manager || !globalConfig || partitionsByIdentity(globalConfig.partitionBy)) return;
     await this.enforceGlobalRateLimit(manager);
+  }
+
+  /** The answer to a CORS preflight under the host's `http.cors`, in `state.corsPreflight` for hooks to change. */
+  @Stage('resolveCors')
+  async resolveCors() {
+    const { request } = this.rawInput;
+    const options = corsPreflightOptions(request);
+    if (options) this.state.set('corsPreflight', await corsPreflightAnswer(options, request));
+  }
+
+  @Stage('answerPreflight')
+  async answerPreflight() {
+    const answer = this.state.get('corsPreflight');
+    if (answer) this.respond({ kind: 'empty', status: 204, headers: answer.headers });
   }
 
   @Stage('acquireIdentityQuota')

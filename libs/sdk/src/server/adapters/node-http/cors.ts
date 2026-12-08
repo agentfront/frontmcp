@@ -1,9 +1,8 @@
-// `http.cors` on the built-in host, answered as the `cors` package answers it on the Express host (#1582).
+// `http.cors` on the built-in host, answered as the `cors` package answers it on the Express host (#1582). A preflight
+// is passed on to the `http:request` flow, which answers it (#1842).
 import type { CorsOptions } from '../../../common';
+import { markCorsPreflight } from '../../middleware/cors-preflight-mark';
 import type { NativeResponse, RequestHandler } from './router';
-
-const PREFLIGHT_METHODS = 'GET,HEAD,PUT,PATCH,POST,DELETE';
-const DEFAULT_PREFLIGHT_MAX_AGE = 300;
 
 type StaticOrigin = Exclude<CorsOptions['origin'], (...args: never[]) => void>;
 type OriginResolver = (
@@ -28,36 +27,30 @@ function allowedOrigin(origin: StaticOrigin, requestOrigin: string | undefined):
 function applyCors(
   origin: StaticOrigin,
   options: CorsOptions,
-  req: Parameters<RequestHandler>[0],
+  requestOrigin: string | undefined,
   res: NativeResponse,
-): boolean {
-  const allowOrigin = allowedOrigin(origin, req.headers.origin);
+): void {
+  const allowOrigin = allowedOrigin(origin, requestOrigin);
   if (allowOrigin) res.setHeader('Access-Control-Allow-Origin', allowOrigin);
   if (origin !== '*') appendVary(res, 'Origin');
   if (options.credentials) res.setHeader('Access-Control-Allow-Credentials', 'true');
-  if (req.method !== 'OPTIONS') return false;
-
-  res.setHeader('Access-Control-Allow-Methods', PREFLIGHT_METHODS);
-  appendVary(res, 'Access-Control-Request-Headers');
-  const requestedHeaders = req.headers['access-control-request-headers'];
-  if (requestedHeaders) res.setHeader('Access-Control-Allow-Headers', requestedHeaders);
-  res.setHeader('Access-Control-Max-Age', String(options.maxAge ?? DEFAULT_PREFLIGHT_MAX_AGE));
-  res.statusCode = 204;
-  res.setHeader('Content-Length', '0');
-  res.end();
-  return true;
 }
 
-/** CORS headers, and the preflight answered with 204, for every path but `publicPaths`. */
+/** CORS headers for every path but `publicPaths`; a preflight is marked and passed on, for the flow to answer. */
 export function corsMiddleware(options: CorsOptions, publicPaths: ReadonlySet<string>): RequestHandler {
   return (req, res, next) => {
     if (publicPaths.has(req.path)) return next();
+    if (req.method === 'OPTIONS') {
+      markCorsPreflight(req, options);
+      return next();
+    }
     const configured = options.origin;
     const resolveOrigin: OriginResolver =
       typeof configured === 'function' ? configured : (_requestOrigin, done) => done(null, configured);
     resolveOrigin(req.headers.origin, (error, allowed) => {
       if (error || !allowed) return next(error ?? undefined);
-      if (!applyCors(allowed, options, req, res)) next();
+      applyCors(allowed, options, req.headers.origin, res);
+      next();
     });
   };
 }

@@ -1901,3 +1901,46 @@ In 1.x `codecall:resume` or `codecall:cancel` of a run `codecall:cancel` had end
 ```
 
 **Automatic fix:** no
+
+## BC2-130: CORS preflights run through the http:request flow
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x both hosts answered a CORS preflight (`OPTIONS`) before FrontMCP's flows ran: the built-in host itself, and `@frontmcp/host-express` with the `cors` package. Hooks, logs, metrics and rate limits never saw a preflight. A preflight from an origin `http.cors` does not allow got 204 with the methods and max age but no `Access-Control-Allow-Origin`, and one that an `origin` function refused went on to the routes. In 2.0 the host marks a preflight with its `http.cors` options and passes it on, and the `http:request` flow answers it, on any path. Its `resolveCors` stage puts the answer in `state.corsPreflight` (`{ headers }`), which a hook can read or change, and `answerPreflight` sends it as a 204. So the stages before them and their hooks run for a preflight: `traceRequest`, `checkIpFilter` (an IP filter refuses it), `checkContentType`, `relayToSessionOwner` and `acquireQuota` (a preflight counts against a `throttle.global` that is not keyed by identity). The closing stages run too: `audit`, and `metrics`, which counts it with status 204. The stages from `acquireSemaphore` on, `checkAuthorization` and the transports included, do not run. A refused origin, from a list or an `origin` function, gets 204 with `Vary: Origin` and no `Access-Control-*` header. Unchanged: the headers of an allowed preflight, the CORS headers of every other request, the server card's own public CORS, a `hostFactory` host of your own, and `createFetchHandler()`, which still answers preflights itself. To prepare: a hook on one of those `http:request` stages that assumes a POST checks `ctx.rawInput.request.method`; raise `throttle.global` if browsers' preflights push clients over it; give a per-tenant origin list a `Did('resolveCors')` hook.
+
+**Before:**
+
+```typescript
+// 1.x: the host answers the preflight; no http:request hook sees it
+const HttpHook = FlowHooksOf('http:request');
+
+@Plugin({ name: 'request-log' })
+class RequestLog {
+  @HttpHook.Did('finalize')
+  log(ctx: FlowCtxOf<'http:request'>) {
+    // never called for OPTIONS
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the flow answers the preflight, and a hook allows a tenant's origin
+const HttpHook = FlowHooksOf('http:request');
+
+@Plugin({ name: 'tenant-cors' })
+class TenantCors {
+  @HttpHook.Did('resolveCors')
+  allowTenant(ctx: FlowCtxOf<'http:request'>) {
+    const answer = ctx.state.corsPreflight;
+    const origin = ctx.rawInput.request.headers['origin'];
+    if (answer && typeof origin === 'string' && tenantOrigins.has(origin)) {
+      answer.headers['Access-Control-Allow-Origin'] = origin;
+      answer.headers['Access-Control-Allow-Methods'] = 'GET,POST,DELETE';
+    }
+  }
+}
+```
+
+**Automatic fix:** no

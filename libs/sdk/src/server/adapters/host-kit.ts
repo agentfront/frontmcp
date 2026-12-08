@@ -8,6 +8,7 @@ import { NodeHttpHostAdapter } from './node-http.host.adapter';
 export { applyMachineIdHeader } from '../../ha/ha-headers';
 export { UserContentConfigurationError } from '../../errors/transport.errors';
 export { createHostValidationMiddleware } from '../middleware/host-validation.middleware';
+export { markCorsPreflight } from '../middleware/cors-preflight-mark';
 export { buildCspHeaderValue, getCspHeaderName, resolveSecurityHeaders } from '../middleware/csp.middleware';
 export { deriveAllowedHosts, shouldEnforceDerivedHosts } from '../security/resolve-allowed-hosts';
 export {

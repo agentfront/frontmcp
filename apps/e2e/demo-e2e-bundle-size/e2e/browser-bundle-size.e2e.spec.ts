@@ -176,8 +176,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +92 and +92: the #1851 completion and checkpoint fixes (a kept completion, a refusal for an unstored result)
   // Then +292 and +292: global providers built one at a time, each after those it depends on (#1846)
   // Then +7 and +7: the #1846 and #1850 review fixes (the last definition of a token, an owed cleanup swapped atomically)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_439_900 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_447_111 },
+  // Then +264 and +264: CORS preflights answered by the http:request flow (#1842)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_440_164 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_447_375 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -271,7 +272,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +1,790: the #1783, #1803, #1823 and #1839 review fixes (ID-JAG endpoint checks, idempotent replays)
 // Then +20: the #1839 re-review fixes (connect links with a code where no browser binds them, idempotent UI replays)
 // Then +29: the #1851 review fixes (an idempotent key settled from the answer finalize sends)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 833_153;
+// Then +36: CORS preflights answered by the http:request flow (#1842)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 833_189;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
