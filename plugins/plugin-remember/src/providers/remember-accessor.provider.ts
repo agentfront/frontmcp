@@ -33,6 +33,7 @@ import type {
 import { RememberEraser } from './remember-eraser.provider';
 import {
   encodeKeyPart,
+  isExpiredIndexEntry,
   ownerIndex,
   ownerIndexKey,
   STORAGE_LAYOUT_VERSION,
@@ -185,7 +186,13 @@ export class RememberAccessor {
       ? await encryptAndSerialize(stored, this.getKeySource(scope))
       : JSON.stringify(stored);
 
-    const indexEntry: RememberIndexEntry = { key: storageKey, bytes: byteLength(serialized), createdAt: now, scope };
+    const indexEntry: RememberIndexEntry = {
+      key: storageKey,
+      bytes: byteLength(serialized),
+      createdAt: now,
+      scope,
+      ...(entry.expiresAt !== undefined && { expiresAt: entry.expiresAt }),
+    };
     await this.assertWithinQuota(scope, indexEntry);
     await this.forgetLegacyToolEntry(key, scope);
     await this.store.setValue(storageKey, serialized, ttlSeconds);
@@ -378,6 +385,7 @@ export class RememberAccessor {
       bytes: byteLength(serialized),
       createdAt: existing.createdAt,
       scope,
+      ...(expiresAt !== undefined && { expiresAt }),
     };
     await this.assertWithinQuota(scope, indexEntry);
     await this.forgetLegacyToolEntry(key, scope);
@@ -475,12 +483,17 @@ export class RememberAccessor {
     return expiresAt === undefined ? limit : Math.min(expiresAt, limit);
   }
 
-  /** Refuse a write that would take the caller past `quota`, counting the value it replaces once. */
+  /** Refuse a write that would take the caller past `quota`, counting the value it replaces once and no expired one. */
   private async assertWithinQuota(scope: RememberScope, entry: RememberIndexEntry): Promise<void> {
     const quota = this.config.quota;
     const owner = scope === 'global' ? undefined : this.owner;
     if (!quota || !owner) return;
-    const index = await ownerIndex(this.store, this.keyPrefix, owner);
+    const now = Date.now();
+    const index = new Map(
+      [...(await ownerIndex(this.store, this.keyPrefix, owner))].filter(
+        ([, indexed]) => !isExpiredIndexEntry(indexed, now),
+      ),
+    );
     const replaced = index.get(ownerIndexKey(this.keyPrefix, owner, entry.key));
     const entries = index.size + (replaced ? 0 : 1);
     if (quota.maxEntries !== undefined && entries > quota.maxEntries) {

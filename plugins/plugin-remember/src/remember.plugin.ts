@@ -298,9 +298,9 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
             // The servers of one `init()` share the store, connected once when the first server starts and closed by
             // its onShutdown() once the last of them stops; a server started after that connects a new one.
             inject: () => [] as const,
-            useFactory: () => {
+            useFactory: async () => {
               if (opened && !opened.isOpen) store = opened = undefined;
-              return (store ??= (async () => {
+              const shared = await (store ??= (async () => {
                 const provider = new RememberStorageProvider({
                   storage,
                   namespace: '',
@@ -310,6 +310,7 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
                 opened = provider;
                 return provider;
               })());
+              return shared.retain();
             },
           }),
         );

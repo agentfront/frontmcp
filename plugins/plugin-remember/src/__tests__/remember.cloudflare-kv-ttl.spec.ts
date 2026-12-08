@@ -71,6 +71,21 @@ describe('Remember on Cloudflare KV', () => {
     await store.close();
   });
 
+  it('leaves an entry past its deadline out of the quota, though KV keeps its rows for a minute', async () => {
+    const { namespace } = kvNamespace();
+    const store = new RememberStorageProvider({ storage: { type: 'cloudflare-kv', cloudflareKv: { namespace } } });
+    await store.initialize();
+    const remember = new RememberAccessor(store, sessionContext(), { ...config, quota: { maxEntries: 1 } });
+
+    await remember.set('a', 'first', { ttl: 1 });
+    await expect(remember.set('b', 'second')).rejects.toMatchObject({ name: 'RememberQuotaExceededError' });
+    now += 2_000;
+
+    await expect(remember.set('b', 'second')).resolves.toMatchObject({ value: 'second' });
+    await expect(remember.set('c', 'third')).rejects.toMatchObject({ name: 'RememberQuotaExceededError' });
+    await store.close();
+  });
+
   it('keeps a shorter TTL as given on other stores', async () => {
     const store = new RememberStorageProvider({ storage: { type: 'memory' } });
     await store.initialize();

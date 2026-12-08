@@ -6,12 +6,19 @@ import type { RememberStoreInterface } from './remember-store.interface';
 /** Layout segment of the scopes that moved in the GHSA-h6f4-jg8x-38gj and GHSA-225p-f8jh-f3rh fixes. */
 export const STORAGE_LAYOUT_VERSION = 'v2';
 
-/** What an owner index entry records about one stored value: its storage key, size, age and scope. */
+/** What an owner index entry records about one stored value: its storage key, size, age, scope and deadline. */
 export interface RememberIndexEntry {
   key: string;
   bytes: number;
   createdAt: number;
   scope: RememberScope;
+  /** When the value expires, in epoch ms: a store may keep the entry longer (Cloudflare KV keeps 60 seconds or more). */
+  expiresAt?: number;
+}
+
+/** Whether an index entry's value has passed its recorded deadline, whatever the store still keeps. */
+export function isExpiredIndexEntry(entry: RememberIndexEntry, now = Date.now()): boolean {
+  return typeof entry.expiresAt === 'number' && entry.expiresAt <= now;
 }
 
 /** A storage key part, encoded so the `:` separator cannot appear in it. */

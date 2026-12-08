@@ -92,6 +92,7 @@ export class RememberStorageProvider implements RememberStoreInterface {
   private initialized = false;
   private ownedStorage = false;
   private minTtlSeconds = 1;
+  private holders = 0;
 
   constructor(options: RememberStorageProviderOptions = {}) {
     this.options = {
@@ -243,8 +244,19 @@ export class RememberStorageProvider implements RememberStoreInterface {
     this.initialized = false;
   }
 
-  /** The server stopped: a storage this provider opened is disconnected. */
+  /** One more server holds this provider: its `onShutdown()` closes the storage only once every holder stopped. */
+  retain(): this {
+    this.holders++;
+    return this;
+  }
+
+  /** A server stopped: a storage this provider opened is disconnected once no other server holds it. */
   async onShutdown(): Promise<void> {
+    if (this.holders > 1) {
+      this.holders--;
+      return;
+    }
+    this.holders = 0;
     await this.close();
   }
 }

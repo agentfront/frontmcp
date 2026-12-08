@@ -82,6 +82,27 @@ describe("RememberPlugin type: 'storage'", () => {
     expect(await next.getValue('k')).toBe('v');
   });
 
+  it('keeps the shared store open while another server of the same init() still holds it', async () => {
+    const providers = RememberPlugin.dynamicProviders({ type: 'storage', storage: { type: 'memory' } });
+    const factory = (
+      providers.find((entry) => entry.name === 'remember:store:storage') as {
+        useFactory: () => Promise<RememberStoreInterface & { onShutdown(): Promise<void>; isOpen: boolean }>;
+      }
+    ).useFactory;
+    const first = await factory();
+    const second = await factory();
+    expect(second).toBe(first);
+
+    await first.onShutdown();
+
+    expect(second.isOpen).toBe(true);
+    await second.setValue('k', 'v');
+    expect(await second.getValue('k')).toBe('v');
+    await second.onShutdown();
+    expect(second.isOpen).toBe(false);
+    expect(await factory()).not.toBe(first);
+  });
+
   it('refuses type storage without the store it names', () => {
     expect(() => new RememberPlugin({ type: 'storage' } as never)).toThrow(
       "RememberPlugin type: 'storage' needs storage, the store to keep memories in",
