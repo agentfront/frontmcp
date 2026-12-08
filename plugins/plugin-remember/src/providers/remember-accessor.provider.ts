@@ -194,8 +194,8 @@ export class RememberAccessor {
       ...(entry.expiresAt !== undefined && { expiresAt: entry.expiresAt }),
     };
     await this.assertWithinQuota(scope, indexEntry);
-    await this.forgetLegacyToolEntry(key, scope);
     await this.store.setValue(storageKey, serialized, ttlSeconds);
+    await this.forgetLegacyToolEntry(key, scope);
     await this.writeIndexEntry(indexEntry, ttlSeconds);
     return entry;
   }
@@ -388,8 +388,8 @@ export class RememberAccessor {
       ...(expiresAt !== undefined && { expiresAt }),
     };
     await this.assertWithinQuota(scope, indexEntry);
-    await this.forgetLegacyToolEntry(key, scope);
     await this.store.setValue(storageKey, serialized, storageTtl);
+    await this.forgetLegacyToolEntry(key, scope);
     await this.writeIndexEntry(indexEntry, storageTtl);
     return true;
   }
@@ -544,8 +544,8 @@ export class RememberAccessor {
   }
 
   /**
-   * Deletes the 1.x entry of a tool-scoped `key` before the 2.0 one is written or forgotten: if that write or delete
-   * then fails, the fallback read still cannot bring the older value back.
+   * Deletes the 1.x entry of a tool-scoped `key`: after `set()` and `update()` wrote the 2.0 one, so a failed write keeps
+   * the older value, and before `forget()` deletes the 2.0 one, so a failed delete cannot bring the older value back.
    *
    * TODO(3.0): remove the 1.x tool-name fallback.
    */
