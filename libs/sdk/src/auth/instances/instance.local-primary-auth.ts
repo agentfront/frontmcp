@@ -3,7 +3,6 @@ import {
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
-  credentialUserOwner,
   DcrClientRegistry,
   deriveAuthorizationId,
   discoversRemoteEndpoints,
@@ -27,7 +26,6 @@ import {
   refreshTokenFamilyOfCode,
   requiresSignedInBrowser,
   reservePrincipalClaims,
-  resolveTenant,
   resolveUpstreamClient,
   SessionCredentialVault,
   StorageAuthorizationStore,
@@ -51,11 +49,9 @@ import {
   type RegisteredClient,
   type SecureStoreBackend,
   type SecureStoreConfig,
-  type TenantResolver,
   type TokenRefreshCallback,
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
-  type UserStoreOwner,
   type VerifyResult,
 } from '@frontmcp/auth';
 import { TokenNotAvailableError } from '@frontmcp/auth/schemas';
@@ -939,23 +935,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   get requiresSignedInBrowser(): boolean {
     return requiresSignedInBrowser(this.options);
-  }
-
-  /**
-   * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: with `auth.tenant`,
-   * the qualified user of the token's issuer, the tenant read from its claims and the subject; else the subject alone.
-   */
-  signedInOwnerOf(
-    request: ServerRequest,
-    user: UserInfo,
-    scopes: string[],
-    consentMetadata?: ConsentMetadata,
-  ): UserStoreOwner {
-    const tenantResolver = (this.options as { tenant?: TenantResolver }).tenant;
-    if (tenantResolver === undefined) return user.sub;
-    const issuer = this.issuerFor(request);
-    const claims = { ...this.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: issuer };
-    return credentialUserOwner({ sub: user.sub, issuer, tenantId: resolveTenant(claims, tenantResolver) });
   }
 
   /**

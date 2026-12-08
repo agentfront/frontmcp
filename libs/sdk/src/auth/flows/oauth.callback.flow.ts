@@ -74,13 +74,14 @@ import {
   getConfiguredProviders,
   renderFederatedStep,
 } from '../federated-steps';
-import { type ConsentMetadata, type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
   browserSigninCookie,
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
+  signedInOwnerOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -1053,7 +1054,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
     // Who the session vault keeps this sign-in's credentials for, and who the browser's sign-in cookie names
-    const vaultOwner = localAuth.signedInOwnerOf(this.rawInput.request, { sub: userSub, email, name }, scopes ?? [], {
+    const vaultOwner = signedInOwnerOf(localAuth, this.rawInput.request, { sub: userSub, email, name }, scopes ?? [], {
       selectedToolIds: selectedTools,
       selectedProviderIds: selectedProviders,
       skippedProviderIds: skippedProviders,

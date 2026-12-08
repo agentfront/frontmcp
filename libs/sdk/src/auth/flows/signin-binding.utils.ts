@@ -9,16 +9,20 @@ import {
   browserSigninCookieValue,
   connectPageOpensIn,
   createSigninBinding,
+  credentialUserOwner,
   readBrowserSignins,
+  resolveTenant,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
   signinBindingCookieName,
   signinBindingMatches,
   type SigninBinding,
+  type TenantResolver,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { isSecureRequest } from '@frontmcp/utils';
 
 import { getRequestBaseUrl, ServerRequestTokens, type HttpCookie, type ServerRequest } from '../../common';
+import type { ConsentMetadata, LocalPrimaryAuth, UserInfo } from '../instances/instance.local-primary-auth';
 
 /**
  * Path of the binding cookie: `/oauth`, where the OAuth endpoints live, unless
@@ -101,6 +105,24 @@ export function requestHoldsSigninBinding(
   hash: string | undefined,
 ): boolean {
   return signinBindingMatches(cookieHeaderOf(request), pendingAuthId, hash, { secure: signinOverHttps(request) });
+}
+
+/**
+ * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: with `auth.tenant`,
+ * the qualified user of the token's issuer, the tenant read from its claims and the subject; else the subject alone.
+ */
+export function signedInOwnerOf(
+  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims'>,
+  request: ServerRequest,
+  user: UserInfo,
+  scopes: string[],
+  consentMetadata?: ConsentMetadata,
+): UserStoreOwner {
+  const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
+  if (tenantResolver === undefined) return user.sub;
+  const issuer = localAuth.issuerFor(request);
+  const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: issuer };
+  return credentialUserOwner({ sub: user.sub, issuer, tenantId: resolveTenant(claims, tenantResolver) });
 }
 
 /**

@@ -73,6 +73,7 @@ import {
   browserSigninCookie,
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
+  signedInOwnerOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -972,7 +973,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     const customClaims = this.forwardedProviderClaims(session);
     const signedIn = { sub: userSub, email: session.userInfo.email, name: session.userInfo.name };
-    const signedInOwner = localAuth.signedInOwnerOf(this.rawInput.request, signedIn, session.scopes, {
+    const signedInOwner = signedInOwnerOf(localAuth, this.rawInput.request, signedIn, session.scopes, {
       selectedToolIds,
       selectedProviderIds,
       skippedProviderIds,
