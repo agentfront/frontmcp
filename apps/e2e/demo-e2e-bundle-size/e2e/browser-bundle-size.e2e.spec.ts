@@ -185,8 +185,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +935 and +935: a resource template's paramsSchema, checked against its variables and parsed per read (#1841)
   // Then +45 and +45: elicitation forms of any schema library, their checks loaded with the first question (#1841)
   // Then +4,913 and +4,905: the MCP files extension (#1833): the files option, the resolveFiles stage, upload_required answers
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_447_488 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_454_691 },
+  // Then -2 and -4: the MCP files extension on the joined stack, measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_447_486 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_454_687 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
