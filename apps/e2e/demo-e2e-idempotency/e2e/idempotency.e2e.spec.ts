@@ -95,6 +95,23 @@ test.describe('Idempotency keys E2E', () => {
     expect(after - before).toBe(1);
   });
 
+  test('replays the connect request a hook raised after the charge, with its data, and does not charge again', async ({
+    mcp,
+  }) => {
+    const before = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+    const first = await mcp.tools.call('connect_after_charge', { amount: 4 }, { idempotencyKey: 'connect-1' });
+    const repeat = await mcp.tools.call('connect_after_charge', { amount: 4 }, { idempotencyKey: 'connect-1' });
+    const after = (await mcp.tools.call('charge_count', {})).json<{ count: number }>().count;
+
+    const data = { providers: ['crm'], authUrl: 'https://crm.example.com/connect' };
+    expect(first).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect(first.raw._meta).toMatchObject(data);
+    expect(repeat).toBeError('TOOL_CREDENTIALS_REQUIRED');
+    expect(repeat.raw._meta).toMatchObject(data);
+    expect(repeat.raw.content).toEqual(first.raw.content);
+    expect(after - before).toBe(1);
+  });
+
   test('replays a result whose output holds a Date, as the first call sent it', async ({ mcp }) => {
     const first = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
     const repeat = await mcp.tools.call('issue_receipt', { amount: 9 }, { idempotencyKey: 'receipt-1' });
