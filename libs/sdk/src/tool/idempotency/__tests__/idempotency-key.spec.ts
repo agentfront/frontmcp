@@ -32,6 +32,19 @@ describe('idempotency keys', () => {
     expect(idempotencyOwner({ authInfo: { clientId: 'anon:42' } })).toBeUndefined();
     expect(idempotencyOwner(undefined)).toBeUndefined();
   });
+
+  it("keeps one subject's results apart per tenant and per issuer, and the same for one identity", () => {
+    const caller = (iss: string, tenant?: string) => ({
+      authInfo: { extra: { sub: 'alice', user: { sub: 'alice', iss }, ...(tenant ? { tenant } : {}) } },
+    });
+    const acme = idempotencyOwner(caller('https://idp.example', 'acme'));
+
+    expect(acme).toBe(idempotencyOwner(caller('https://idp.example', 'acme')));
+    expect(acme).not.toBe(idempotencyOwner(caller('https://idp.example', 'globex')));
+    expect(acme).not.toBe(idempotencyOwner(caller('https://idp.example')));
+    expect(acme).not.toBe(idempotencyOwner(caller('https://other-idp.example', 'acme')));
+    expect(idempotencyOwner(caller('https://idp.example'))).not.toBe(idempotencyOwner(caller('https://other.example')));
+  });
 });
 
 describe('idempotencyStorageConfig', () => {
