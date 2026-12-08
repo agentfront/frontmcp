@@ -26,7 +26,13 @@ import {
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
+import type { FrontMcpContext } from '../../../context/frontmcp-context';
 import { type LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
+import {
+  AuthProvidersConnect,
+  clientAsksByFormElicitation,
+  type AuthProvidersConnectOptions,
+} from '../auth-providers.connect';
 import { CREDENTIAL_CHANGES } from '../credential-changes';
 
 @Tool({ name: 'crm_contact', inputSchema: {}, authProviders: ['crm'] })
@@ -580,6 +586,86 @@ describe('a confirmation code on the connect page (#1694)', () => {
     expect((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl).toBeUndefined();
     expect(JSON.stringify(message.result)).not.toContain('/oauth/connect');
   });
+
+  describe('for a client that shows forms but not URL elicitation (#1849)', () => {
+    const FORM_MODE = { elicitation: { form: {} } };
+
+    async function callWithForms(token: string, retry: Record<string, unknown> = {}): Promise<JsonRpcMessage> {
+      const { message } = await rpc20260728(
+        server.handler,
+        'tools/call',
+        { name: 'crm_contact', arguments: {}, ...retry },
+        { headers: { host: HOST, authorization: `Bearer ${token}` }, capabilities: FORM_MODE },
+      );
+      return message;
+    }
+
+    async function shownCode(token: string): Promise<{ key: string; code: string; requestState: unknown }> {
+      const first = await callWithForms(token);
+      expect(first.result?.['resultType']).toBe('input_required');
+      expect(JSON.stringify(first.result)).not.toContain('/oauth/connect');
+      const requests = first.result?.['inputRequests'] as Record<
+        string,
+        { method: string; params: { mode: string; message: string } }
+      >;
+      const [key, request] = Object.entries(requests)[0];
+      expect(key).toMatch(/^connect-code-crm-/);
+      expect(request.method).toBe('elicitation/create');
+      expect(request.params.mode).toBe('form');
+      const code = request.params.message.match(/confirmation code: ([0-9A-Z]{4}-[0-9A-Z]{4})/)?.[1] ?? '';
+      expect(code).not.toBe('');
+      return { key, code, requestState: first.result?.['requestState'] };
+    }
+
+    it('shows the code by form, then gives the model the link that asks for that code', async () => {
+      const token = await issuer.sign({ aud: RESOURCE }, 'uma');
+      const { key, code, requestState } = await shownCode(token);
+
+      const answered = await callWithForms(token, {
+        inputResponses: { [key]: { action: 'accept', content: {} } },
+        requestState,
+      });
+      const authUrl = String((answered.result?.['_meta'] as { authUrl?: unknown }).authUrl);
+      const connectPath = authUrl.slice(RESOURCE.length);
+
+      expect(answered.result?.['isError']).toBe(true);
+      expect(authUrl.startsWith(`${RESOURCE}/oauth/connect?token=`)).toBe(true);
+      expect(JSON.stringify(answered.result)).not.toContain(code);
+      expect(await submit(server, connectPath, 'crm_uma_planted', {}, '')).toContain(
+        'The confirmation code does not match this link.',
+      );
+      expect(await submit(server, connectPath, 'crm_uma_um4a', {}, code)).toContain('is now connected');
+      expect((await callContact(server, token)).result?.['structuredContent']).toEqual({ keyEndsWith: 'um4a' });
+    });
+
+    it('gives no link when the user declines the code', async () => {
+      const token = await issuer.sign({ aud: RESOURCE }, 'vic');
+      const { key, requestState } = await shownCode(token);
+
+      const declined = await callWithForms(token, {
+        inputResponses: { [key]: { action: 'decline' } },
+        requestState,
+      });
+
+      expect(declined.result?.['isError']).toBe(true);
+      expect((declined.result?.['_meta'] as { authUrl?: unknown }).authUrl).toBeUndefined();
+      expect(JSON.stringify(declined.result)).not.toContain('/oauth/connect');
+    });
+
+    it('asks again with a new code when a retry lacks the first round state, so no answer opens another link', async () => {
+      const token = await issuer.sign({ aud: RESOURCE }, 'wes');
+      const { key, code } = await shownCode(token);
+
+      const retried = await callWithForms(token, { inputResponses: { [key]: { action: 'accept', content: {} } } });
+      const [nextKey, next] = Object.entries(
+        retried.result?.['inputRequests'] as Record<string, { params: { message: string } }>,
+      )[0];
+
+      expect(retried.result?.['resultType']).toBe('input_required');
+      expect(nextKey).not.toBe(key);
+      expect(next.params.message).not.toContain(code);
+    });
+  });
 });
 
 describe('a confirmation code on a connect page bound to the signed-in browser (#1694)', () => {
@@ -620,6 +706,23 @@ describe('a confirmation code on a connect page bound to the signed-in browser (
     expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
     expect(await (await httpGet(server.handler, connectPath, HOST, browser)).text()).not.toContain('confirmationCode');
     expect(await submit(server, connectPath, 'crm_quinn_qu1n', browser)).toContain('is now connected');
+  });
+
+  it('asks a client that shows forms nothing, and gives it the link that asks for no code (#1849)', async () => {
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'crm_contact', arguments: {} },
+      { headers: { host: HOST, authorization: `Bearer ${await tokenFor('rory')}` }, capabilities: { elicitation: {} } },
+    );
+    const authUrl = String((message.result?.['_meta'] as { authUrl?: unknown } | undefined)?.authUrl);
+    const browser = signedInBrowser(server, 'rory');
+
+    expect(message.result?.['isError']).toBe(true);
+    expect(JSON.stringify(message.result)).not.toMatch(/confirmation code/i);
+    expect(await submit(server, authUrl.slice(RESOURCE.length), 'crm_rory_r0ry', browser)).toContain(
+      'is now connected',
+    );
   });
 });
 
@@ -685,5 +788,65 @@ describe('the outcomes of a connect page, as credential uses (#1672)', () => {
 
     expect(outcomes()).toEqual([{ type: 'connect-refused', providers: ['crm'], reason: 'expired' }]);
     expect(uses[0].caller.user?.sub).toBe('tess');
+  });
+});
+
+describe('showing a confirmation code by form on a session (#1849)', () => {
+  function connectWith(warn = jest.fn()): AuthProvidersConnect {
+    return new AuthProvidersConnect({
+      storage: new MemoryStorageAdapter(),
+      logger: { warn },
+    } as unknown as AuthProvidersConnectOptions);
+  }
+
+  function sessionContext(elicit?: jest.Mock): FrontMcpContext {
+    return {
+      getMrtrExchange: () => undefined,
+      transport: elicit && { supportsElicit: true, elicit },
+    } as unknown as FrontMcpContext;
+  }
+
+  const page = { provider: 'crm', toolId: 'crm_contact', code: 'K7QM-2XRA', key: 'connect-code-crm-1' };
+
+  it('sends one form elicitation with the code and an empty form, and reports whether the user accepted', async () => {
+    const elicit = jest.fn().mockResolvedValueOnce({ status: 'accept' }).mockResolvedValueOnce({ status: 'decline' });
+    const connect = connectWith();
+
+    expect(await connect.showConfirmationCode(sessionContext(elicit), page)).toBe(true);
+    expect(await connect.showConfirmationCode(sessionContext(elicit), page)).toBe(false);
+    expect(elicit).toHaveBeenCalledWith(expect.stringContaining('confirmation code: K7QM-2XRA'), expect.anything(), {
+      mode: 'form',
+    });
+    expect(elicit.mock.calls[0][1].safeParse({}).success).toBe(true);
+  });
+
+  it('reports not shown, with a warning that names no code, when the elicitation fails or there is no transport', async () => {
+    const warn = jest.fn();
+    const connect = connectWith(warn);
+
+    expect(
+      await connect.showConfirmationCode(sessionContext(jest.fn().mockRejectedValue(new Error('timeout'))), page),
+    ).toBe(false);
+    expect(await connect.showConfirmationCode(sessionContext(), page)).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('K7QM');
+  });
+
+  it('counts a client as showing forms only with elicitation enabled and form mode declared, or no mode at all', () => {
+    const ctx = (elicitation?: Record<string, unknown>, exchange?: unknown): FrontMcpContext =>
+      ({ sessionId: 's1', getMrtrExchange: () => exchange, elicitation }) as unknown as FrontMcpContext;
+    const notifications = (enabled: boolean, elicitation?: Record<string, unknown>) => ({
+      elicitationEnabled: enabled,
+      getClientCapabilities: () => (elicitation ? { elicitation } : {}),
+    });
+
+    expect(clientAsksByFormElicitation(notifications(true, {}), ctx())).toBe(true);
+    expect(clientAsksByFormElicitation(notifications(true, { form: {} }), ctx())).toBe(true);
+    expect(clientAsksByFormElicitation(notifications(true, { url: {} }), ctx())).toBe(false);
+    expect(clientAsksByFormElicitation(notifications(true), ctx())).toBe(false);
+    expect(clientAsksByFormElicitation(notifications(false, { form: {} }), ctx())).toBe(false);
+    expect(clientAsksByFormElicitation(notifications(true), ctx(undefined, { supportsElicitation: () => true }))).toBe(
+      true,
+    );
   });
 });

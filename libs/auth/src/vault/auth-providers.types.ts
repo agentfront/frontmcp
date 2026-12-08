@@ -547,7 +547,9 @@ export interface AuthProvidersVaultOptions {
    * the link can't be bound to a signed-in browser (`transparent` mode, `auth.connect.requireSignedInBrowser: false`).
    * The elicitation opens its own link. Where links are bound to a signed-in browser, the link given to the model in an
    * `isError` result asks for no code, also when a client with URL-mode elicitation is asked nothing (a 2026-07-28
-   * retry that carries its answer, a task). Where they are not, every link asks for the code and the model gets none.
+   * retry that carries its answer, a task). Where they are not, every link asks for the code. A client that shows forms
+   * but not URL elicitation is shown the code in a form first, and the model then gets the link (#1849); any other
+   * client, a decline and a task get none.
    * @default false
    */
   confirmationCode?: boolean;
