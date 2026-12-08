@@ -46,7 +46,7 @@ export interface UpstreamClient {
    * sent it, `notifications/initialized`. Resolves with the `initialize` result.
    */
   reinitialize(initialize: JsonRpcFrame, initialized: boolean): Promise<Record<string, unknown> | undefined>;
-  /** Stop background tasks (in-flight requests, pipe listener). */
+  /** Stop background tasks (in-flight requests, pipe listener); later requests and a pending replay reject. */
   close(): Promise<void>;
 }
 
@@ -109,6 +109,7 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
   // not just whichever happened to be assigned last. A shared scalar
   // would let concurrent sends clobber each other's controller.
   const abortControllers = new Set<AbortController>();
+  let closed = false;
   // Issued by the server in the `initialize` response.
   let sessionId: string | undefined;
   // What a `server/discover` said of the server, asked once a client frame names 2026-07-28.
@@ -134,6 +135,7 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
     deliver: (frame: JsonRpcFrame) => void | Promise<void>,
     statelessHeaders?: Record<string, string>,
   ): Promise<void> {
+    if (closed) throw new Error('the upstream client is closed');
     const abortController = new AbortController();
     abortControllers.add(abortController);
     const signal = abortController.signal;
@@ -284,6 +286,7 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
       }
     },
     close: async () => {
+      closed = true;
       void notifications.follow(undefined);
       for (const ac of abortControllers) ac.abort();
       abortControllers.clear();
@@ -310,7 +313,8 @@ export interface PipeUpstreamOptions extends UpstreamClientOptions {
  */
 export function createPipeUpstream(options: PipeUpstreamOptions): UpstreamClient {
   const { log, child, onFrame, onDevEvents, reinitializeTimeoutMs = 10_000 } = options;
-  const pending = new Map<string, (frame: JsonRpcFrame) => void>();
+  const pending = new Map<string, { resolve: (frame: JsonRpcFrame) => void; reject: (error: Error) => void }>();
+  let closed = false;
 
   function handleMessage(msg: unknown): void {
     if (!msg || typeof msg !== 'object') {
@@ -324,7 +328,7 @@ export function createPipeUpstream(options: PipeUpstreamOptions): UpstreamClient
     const frame = msg as JsonRpcFrame;
     const waiter = typeof frame.id === 'string' ? pending.get(frame.id) : undefined;
     if (waiter) {
-      waiter(frame);
+      waiter.resolve(frame);
       return;
     }
     void onFrame(frame);
@@ -333,6 +337,7 @@ export function createPipeUpstream(options: PipeUpstreamOptions): UpstreamClient
   child.on('message', handleMessage);
 
   async function send(frame: JsonRpcFrame): Promise<void> {
+    if (closed) throw new Error('the pipe upstream is closed');
     if (!child.connected) {
       log.warn('pipe-upstream-disconnected', { method: frame.method });
       throw new Error(`pipe upstream disconnected for ${frame.method ?? 'request'}`);
@@ -356,7 +361,7 @@ export function createPipeUpstream(options: PipeUpstreamOptions): UpstreamClient
       const id = nextBridgeId('reinitialize');
       let timer: NodeJS.Timeout | undefined;
       const response = new Promise<JsonRpcFrame>((resolve, reject) => {
-        pending.set(id, resolve);
+        pending.set(id, { resolve, reject });
         timer = setTimeout(
           () => reject(new Error(`no response to the replayed initialize within ${reinitializeTimeoutMs}ms`)),
           reinitializeTimeoutMs,
@@ -373,7 +378,9 @@ export function createPipeUpstream(options: PipeUpstreamOptions): UpstreamClient
       }
     },
     close: async () => {
+      closed = true;
       child.off('message', handleMessage);
+      for (const waiter of pending.values()) waiter.reject(new Error('the pipe upstream is closed'));
       pending.clear();
     },
   };

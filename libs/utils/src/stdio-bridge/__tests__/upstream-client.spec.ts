@@ -248,6 +248,23 @@ describe('createHttpUpstream', () => {
     expect(log.warn).toHaveBeenCalledWith('http-upstream-end-session-failed', { error: 'connection refused' });
   });
 
+  it('rejects every request once closed, without sending it', async () => {
+    const fetchMock = jest.fn(async () => new Response(null, { status: 202 }));
+    const upstream = createHttpUpstream({
+      url: 'http://127.0.0.1:1/mcp',
+      fetch: fetchMock as unknown as typeof fetch,
+      log: silentLog(),
+      onFrame: () => undefined,
+    });
+    await upstream.close();
+
+    await expect(upstream.send({ jsonrpc: '2.0', method: 'notifications/initialized' })).rejects.toThrow(
+      'the upstream client is closed',
+    );
+    await expect(upstream.reinitialize(initialize, true)).rejects.toThrow('the upstream client is closed');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('rejects a non-OK response so the bridge answers the client', async () => {
     const server = await startServer();
     try {
@@ -360,6 +377,31 @@ describe('createPipeUpstream', () => {
     });
 
     await expect(upstream.reinitialize(initialize, false)).rejects.toThrow(/no response to the replayed initialize/);
+  });
+
+  it('rejects a replayed initialize still waiting for its answer when closed, and every send after', async () => {
+    const child = new FakeIpcChild();
+    child.send = (frame, callback) => {
+      child.sent.push(frame);
+      callback(null);
+      return true;
+    };
+    const upstream = createPipeUpstream({
+      child: child as unknown as ChildProcess,
+      log: silentLog(),
+      onFrame: jest.fn(),
+    });
+    const replay = upstream.reinitialize(initialize, true);
+    replay.catch(() => undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    await upstream.close();
+
+    await expect(replay).rejects.toThrow('the pipe upstream is closed');
+    await expect(upstream.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).rejects.toThrow(
+      'the pipe upstream is closed',
+    );
+    expect(child.sent.map((f) => f.method)).toEqual(['initialize']);
   });
 
   it('rejects sends once the IPC channel is gone', async () => {

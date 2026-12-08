@@ -255,6 +255,7 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
           log.info('client-handshake-replayed');
           // The new code may expose different tools/resources/prompts.
           for (const notification of listChangedNotifications(result)) await framer.write(notification);
+          if (stopping) throw new Error('the dev bridge is shutting down');
         } catch (err) {
           log.error('client-handshake-replay-failed', { error: err instanceof Error ? err.message : String(err) });
           // Without the client's session every drained request would fail: fail this launch.
@@ -304,9 +305,13 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     rootDir: launch.cwd,
     log,
     ignorePaths: discovery.outFile ? [discovery.outFile] : [],
+    // One restart at a time; changes seen before a queued restart begins are covered by it.
     onChange: (trigger) => {
       fsm.onWatcherEvent(trigger);
-      const restart = (async () => {
+      if (restartQueued) return;
+      restartQueued = true;
+      restarting = restarting.then(async () => {
+        restartQueued = false;
         try {
           await discovery.sync((message) => log.info('discover', { message }));
         } catch (err) {
@@ -318,12 +323,11 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
         } catch (err) {
           log.error('restart-failed', { error: (err as Error).message });
         }
-      })();
-      restarts.add(restart);
-      void restart.finally(() => restarts.delete(restart));
+      });
     },
   });
-  const restarts = new Set<Promise<void>>();
+  let restarting: Promise<void> = Promise.resolve();
+  let restartQueued = false;
   watcher.start();
 
   // ─── teardown wiring ───
@@ -335,6 +339,8 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
     if (stopping) return;
     stopping = true;
     log.info('bridge-stop', { signal });
+    // From here a write to a client that stopped reading settles at once instead of waiting for drain.
+    framer.stop();
     try {
       await fsm.stop();
     } catch (err) {
@@ -346,18 +352,18 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
       log.error('watcher-stop-error', { error: (err as Error).message });
     }
     await replaying?.close().catch(() => undefined);
-    await Promise.all(restarts);
     try {
       await upstream?.close();
     } catch (err) {
       log.error('upstream-stop-error', { error: (err as Error).message });
     }
+    // Stopping the child first ends a restart that waits on its readiness; a restart not yet spawned no longer spawns.
     try {
       await supervisor.stop();
     } catch (err) {
       log.error('supervisor-stop-error', { error: (err as Error).message });
     }
-    framer.stop();
+    await restarting;
     await devEvents?.flush();
     await log.close();
     resolveStopped();

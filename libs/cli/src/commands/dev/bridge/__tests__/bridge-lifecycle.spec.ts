@@ -11,6 +11,7 @@ const supervisorRestart = jest.fn(async () => undefined);
 let watcherOptions: { onChange?: (trigger: string) => void } = {};
 const watcherStop = jest.fn();
 const framerWrite = jest.fn(async (_frame: JsonRpcFrame) => undefined);
+const framerStop = jest.fn();
 const fsmOnChildReady = jest.fn();
 let framerOptions: { onClose?: () => void } = {};
 let supervisorOptions: { onReady?: (child: ChildProcess, info: ChildReadyInfo) => Promise<void> } = {};
@@ -49,7 +50,7 @@ jest.mock('@frontmcp/utils', () => ({
   ...jest.requireActual('@frontmcp/utils'),
   createStdioFramer: (options: { onClose?: () => void }) => {
     framerOptions = options;
-    return { start: jest.fn(), stop: jest.fn(), write: framerWrite };
+    return { start: jest.fn(), stop: framerStop, write: framerWrite };
   },
   createHttpUpstream: () => {
     const next = upstreams.shift();
@@ -152,7 +153,7 @@ describe('runDevBridge lifecycle (dev --stdio must not return while the child is
     expect(supervisorStop).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for a restart in progress before it stops the child', async () => {
+  it('stops the child before it waits on a restart in progress, so a child that never becomes ready does not hold it', async () => {
     let releaseRestart: () => void = () => undefined;
     supervisorRestart.mockImplementationOnce(
       () =>
@@ -160,19 +161,56 @@ describe('runDevBridge lifecycle (dev --stdio must not return while the child is
           releaseRestart = () => resolve(undefined);
         }),
     );
+    supervisorStop.mockImplementationOnce(async () => {
+      releaseRestart();
+      return undefined;
+    });
     const run = runDevBridge({ _: [], stdio: true } as never);
     await new Promise((r) => setTimeout(r, 10));
 
     watcherOptions.onChange?.('src/a.ts');
     await new Promise((r) => setTimeout(r, 10));
-    framerOptions.onClose?.();
-    await new Promise((r) => setTimeout(r, 10));
     expect(supervisorRestart).toHaveBeenCalledTimes(1);
-    expect(supervisorStop).not.toHaveBeenCalled();
+    framerOptions.onClose?.();
 
-    releaseRestart();
-    await run;
+    await expect(
+      Promise.race([run.then(() => 'stopped'), new Promise((r) => setTimeout(r, 500, 'hung'))]),
+    ).resolves.toBe('stopped');
     expect(supervisorStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs one restart at a time: changes seen during a restart queue a single one after it', async () => {
+    const releases: Array<() => void> = [];
+    supervisorRestart.mockImplementation(
+      () =>
+        new Promise<undefined>((resolve) => {
+          releases.push(() => resolve(undefined));
+        }),
+    );
+    try {
+      const run = runDevBridge({ _: [], stdio: true } as never);
+      await new Promise((r) => setTimeout(r, 10));
+
+      watcherOptions.onChange?.('src/a.ts');
+      await new Promise((r) => setTimeout(r, 10));
+      watcherOptions.onChange?.('src/b.ts');
+      watcherOptions.onChange?.('src/c.ts');
+      await new Promise((r) => setTimeout(r, 10));
+      expect(supervisorRestart).toHaveBeenCalledTimes(1);
+
+      releases[0]();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(supervisorRestart).toHaveBeenCalledTimes(2);
+
+      releases[1]();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(supervisorRestart).toHaveBeenCalledTimes(2);
+      framerOptions.onClose?.();
+      await run;
+    } finally {
+      supervisorRestart.mockReset();
+      supervisorRestart.mockImplementation(async () => undefined);
+    }
   });
 
   // #728 — the HTTP loopback forwarded to a port nothing listened on
@@ -263,6 +301,34 @@ describe('runDevBridge lifecycle (dev --stdio must not return while the child is
       expect(replaying.close).toHaveBeenCalled();
       expect(fsmOnChildReady).toHaveBeenCalledTimes(1);
       expect(supervisorStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops the framer first, so a list-changed write the client never drains does not hold shutdown', async () => {
+      let releaseWrite: () => void = () => undefined;
+      framerStop.mockImplementationOnce(() => releaseWrite());
+      framerWrite.mockImplementationOnce(
+        () =>
+          new Promise<undefined>((resolve) => {
+            releaseWrite = () => resolve(undefined);
+          }),
+      );
+      const restarted = fakeUpstream(async () => ({ capabilities: { tools: { listChanged: true } } }));
+      upstreams.push(fakeUpstream(jest.fn()), restarted);
+      const { run, onReady } = await bootWithInitializedClient();
+      let launch: Promise<void> = Promise.resolve();
+      supervisorRestart.mockImplementationOnce(() => (launch = onReady(child, {})).then(() => undefined));
+
+      watcherOptions.onChange?.('src/a.ts');
+      await new Promise((r) => setTimeout(r, 10));
+      expect(framerWrite).toHaveBeenCalledWith({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+      framerOptions.onClose?.();
+
+      await expect(
+        Promise.race([run.then(() => 'stopped'), new Promise((r) => setTimeout(r, 500, 'hung'))]),
+      ).resolves.toBe('stopped');
+      await expect(launch).rejects.toThrow('the dev bridge is shutting down');
+      expect(restarted.close).toHaveBeenCalled();
+      expect(fsmOnChildReady).toHaveBeenCalledTimes(1);
     });
 
     it('fails the launch, without draining into it, when the replayed handshake fails', async () => {
