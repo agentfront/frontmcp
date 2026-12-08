@@ -179,8 +179,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +264 and +264: CORS preflights answered by the http:request flow (#1842)
   // Then +42 and +42: fetch.egress.strict (#1843)
   // Then +302 and +302: the confirmation code shown by form elicitation to a client without URL elicitation (#1849)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_440_508 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_447_719 },
+  // Then +258 and +259: TypeBox schemas recognised and listed without their markers (#1841)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_440_766 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_447_978 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

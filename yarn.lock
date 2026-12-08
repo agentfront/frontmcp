@@ -2986,6 +2986,7 @@ __metadata:
     "@opentelemetry/sdk-trace-base": "npm:^2.8.0"
     "@playwright/test": "npm:^1.60.0"
     "@rspack/core": "npm:^1.3.12"
+    "@sinclair/typebox": "npm:^0.34.0"
     "@swc-node/register": "npm:~1.11.1"
     "@swc/core": "npm:~1.15.41"
     "@swc/helpers": "npm:~0.5.23"

@@ -6,6 +6,7 @@ import CountReportTool from './tools/count-report.tool';
 import EitherShapeTool from './tools/either-shape.tool';
 import ForecastArkTypeTool from './tools/forecast-arktype.tool';
 import ForecastJsonSchemaTool from './tools/forecast-json-schema.tool';
+import ForecastTypeBoxTool from './tools/forecast-typebox.tool';
 import ForecastValibotTool from './tools/forecast-valibot.tool';
 import ForecastZodTool from './tools/forecast-zod.tool';
 import ReserveCityTool from './tools/reserve-city.tool';
@@ -19,6 +20,7 @@ import PlanTripWorkflow from './workflows/plan-trip.workflow';
     ForecastZodTool,
     ForecastValibotTool,
     ForecastArkTypeTool,
+    ForecastTypeBoxTool,
     ForecastJsonSchemaTool,
     ReserveCityTool,
     RoundTempTool,
