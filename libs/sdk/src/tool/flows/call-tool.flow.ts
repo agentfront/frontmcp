@@ -1423,8 +1423,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       ledger: () => (this.scope as Scope).idempotencyLedger(),
     });
     if (idempotency?.replay) {
-      toolContext.output = idempotency.output;
-      this.state.set('resultMeta', { ...this.state.resultMeta, [IDEMPOTENCY_REPLAY_META]: { replayed: true } });
+      // The stored answer was validated when the call ran; finalize sends it as it is
+      const answer = idempotency.output as { _meta?: Record<string, unknown> };
+      const _meta = { ...answer._meta, ...this.state.resultMeta, [IDEMPOTENCY_REPLAY_META]: { replayed: true } };
+      this.state.set('output', outputSchema.parse({ ...answer, _meta }));
       this.logger.verbose('execute:done (idempotent replay)');
       return;
     }
@@ -1587,17 +1589,36 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** Keep a successful result for the call's key, or free the key of a failed one so the call can be sent again. */
+  /**
+   * Keep the answer a successful result is sent as for the call's key, or free the key of a failed result, or of an
+   * output finalize refuses, so the call can be sent again.
+   */
   private async settleIdempotentCall(claim: IdempotencyClaim | undefined, output: unknown): Promise<void> {
     if (!claim || claim.replay) return;
     try {
-      await (isFailedResult(output) ? claim.release() : claim.complete(output));
+      const answer = isFailedResult(output) ? undefined : await this.idempotentAnswerOf(output);
+      await (answer ? claim.complete(answer) : claim.release());
     } catch (error) {
       this.logger.warn('execute: could not store the idempotent result; a repeat runs the tool again', {
         error: error instanceof Error ? error.message : String(error),
       });
       await claim.release().catch(() => undefined);
     }
+  }
+
+  /** The answer finalize sends for the tool's output, which a replay sends again; undefined for an output it refuses. */
+  private async idempotentAnswerOf(output: unknown): Promise<object | undefined> {
+    const { tool } = this.state.required;
+    const policies = toolOutputPolicies(tool, this.scope);
+    const parsed = await tool.safeParseOutputAsync(output, {
+      undeclaredKeys: resolveUndeclaredKeysPolicy(...policies),
+      validateStructuredContent: resolveStructuredContentValidation(...policies),
+    });
+    if (!parsed.success) return undefined;
+    if (!resolveAllowNonFinite(...policies) && findNonFiniteNumber(parsed.data)) return undefined;
+    const ownMeta = typeof output === 'object' && output !== null ? Reflect.get(output, '_meta') : undefined;
+    if (typeof ownMeta !== 'object' || ownMeta === null) return parsed.data;
+    return { ...parsed.data, _meta: { ...parsed.data._meta, ...ownMeta } };
   }
 
   @Stage('validateOutput')

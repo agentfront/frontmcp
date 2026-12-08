@@ -9,6 +9,9 @@ import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 
 let charges = 0;
 let failNext = false;
+let stamps = 0;
+let quotes = 0;
+let quoteBroken = false;
 
 @Tool({ name: 'charge', inputSchema: { amount: z.number() }, idempotent: true })
 class ChargeTool extends ToolContext {
@@ -19,6 +22,22 @@ class ChargeTool extends ToolContext {
     }
     charges += 1;
     return { charge: charges, amount: input.amount, key: this.idempotencyKey ?? null };
+  }
+}
+
+@Tool({ name: 'stamp', inputSchema: {}, outputSchema: { at: z.date(), count: z.number() }, idempotent: true })
+class StampTool extends ToolContext {
+  async execute() {
+    stamps += 1;
+    return { at: new Date(Date.UTC(2026, 0, stamps)), count: stamps };
+  }
+}
+
+@Tool({ name: 'quote', inputSchema: {}, outputSchema: { price: z.number() }, idempotent: true })
+class QuoteTool extends ToolContext {
+  async execute() {
+    quotes += 1;
+    return { price: quoteBroken ? `${quotes}` : quotes } as { price: number };
   }
 }
 
@@ -43,7 +62,7 @@ class CheckoutTool extends ToolContext {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [ChargeTool, EchoKeyTool, CheckoutTool] })
+@App({ id: 'shop', name: 'Shop', tools: [ChargeTool, StampTool, QuoteTool, EchoKeyTool, CheckoutTool] })
 class ShopApp {}
 
 const serverConfig: FrontMcpConfigInput = {
@@ -111,6 +130,28 @@ describe('idempotent tools', () => {
     const result = await server.callTool('checkout', { key: 'k-5', amount: 0, target: 'echo_key' }, alice);
 
     expect(result.structuredContent).toMatchObject({ inner: { key: 'k-5' } });
+  });
+
+  it('replays the answer a Date output was sent as, which a repeat validates again', async () => {
+    const first = await server.callTool('checkout', { key: 'stamp-1', amount: 0, target: 'stamp' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'stamp-1', amount: 0, target: 'stamp' }, alice);
+
+    expect(first.structuredContent).toMatchObject({ inner: { count: 1 } });
+    expect(repeat.structuredContent).toEqual({
+      inner: (first.structuredContent as { inner: unknown }).inner,
+      meta: { 'frontmcp/idempotency': { replayed: true } },
+    });
+    expect(stamps).toBe(1);
+  });
+
+  it('keeps no output its outputSchema refuses, so the fixed tool runs on a repeat', async () => {
+    quoteBroken = true;
+    const refused = await server.callTool('checkout', { key: 'quote-1', amount: 0, target: 'quote' }, alice);
+    quoteBroken = false;
+    const repeat = await server.callTool('checkout', { key: 'quote-1', amount: 0, target: 'quote' }, alice);
+
+    expect(refused.structuredContent).toEqual({ failed: 'INVALID_OUTPUT' });
+    expect(repeat.structuredContent).toMatchObject({ inner: { price: 2 }, meta: null });
   });
 
   it('runs a call without a key every time', async () => {

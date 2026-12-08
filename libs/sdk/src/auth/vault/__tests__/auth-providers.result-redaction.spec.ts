@@ -72,6 +72,21 @@ class BothKeysTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'crm_key_once', inputSchema: {}, idempotent: true })
+class CrmKeyOnceTool extends ToolContext {
+  async execute() {
+    return { key: await crmKeyOf(this) };
+  }
+}
+
+@Tool({ name: 'keyed_call', inputSchema: { key: z.string() } })
+class KeyedCallTool extends ToolContext {
+  async execute(input: { key: string }) {
+    const result = await this.callTool('crm_key_once', {}, { idempotencyKey: input.key });
+    return { inner: result.structuredContent, meta: result._meta ?? null };
+  }
+}
+
 @Tool({ name: 'no_credential', inputSchema: {} })
 class NoCredentialTool extends ToolContext {
   async execute() {
@@ -95,7 +110,16 @@ class OutputKeeperPlugin {
   id: 'desk',
   name: 'Desk',
   plugins: [OutputKeeperPlugin],
-  tools: [CrmKeyTextTool, CrmKeyStructuredTool, CrmKeyErrorTool, CrmKeyFailTool, BothKeysTool, NoCredentialTool],
+  tools: [
+    CrmKeyTextTool,
+    CrmKeyStructuredTool,
+    CrmKeyErrorTool,
+    CrmKeyFailTool,
+    BothKeysTool,
+    CrmKeyOnceTool,
+    KeyedCallTool,
+    NoCredentialTool,
+  ],
 })
 class DeskApp {}
 
@@ -168,6 +192,19 @@ describe('credential values in tool results', () => {
     expect(result.structuredContent).toEqual({ key: '[REDACTED]', header: '[REDACTED]', note: 'unchanged' });
     expect(JSON.stringify(result)).not.toContain(CRM_KEY);
     expect(redactionWarnings()).toHaveLength(1);
+  });
+
+  it('stay replaced when a keyed call to an idempotent tool replays its stored result', async () => {
+    const alice = { authContext: { user: { sub: 'alice' }, extra: { sub: 'alice' } } };
+    const first = await server.callTool('keyed_call', { key: 'order-1' }, alice);
+    const replayed = await server.callTool('keyed_call', { key: 'order-1' }, alice);
+
+    expect(first.structuredContent).toMatchObject({ inner: { key: '[REDACTED]' } });
+    expect(replayed.structuredContent).toMatchObject({
+      inner: { key: '[REDACTED]' },
+      meta: { 'frontmcp/idempotency': { replayed: true } },
+    });
+    expect(JSON.stringify(replayed)).not.toContain(CRM_KEY);
   });
 
   it('are replaced before the hooks after execute() read the output, so a cache never keeps them', async () => {
