@@ -354,12 +354,19 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
   private loadFlowClass(): Promise<void> {
     const load = deferredFlowLoader(this.FlowClass);
     if (!load) return Promise.resolve();
-    this.flowClassLoad ??= load().then((flowClass) => {
-      Object.assign(this.metadata, collectFlowMetadata(flowClass));
-      this.plan = this.metadata.plan;
-      this.stages = collectFlowHookMap(flowClass);
-      this.FlowClass = flowClass;
-    });
+    this.flowClassLoad ??= load().then(
+      (flowClass) => {
+        Object.assign(this.metadata, collectFlowMetadata(flowClass));
+        this.plan = this.metadata.plan;
+        this.stages = collectFlowHookMap(flowClass);
+        this.FlowClass = flowClass;
+      },
+      (error: unknown) => {
+        // A failed load is tried again by the next request that reaches the flow
+        this.flowClassLoad = undefined;
+        throw error;
+      },
+    );
     return this.flowClassLoad;
   }
 

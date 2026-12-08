@@ -183,5 +183,22 @@ describe('deferredFlow', () => {
       expect(response.status).toHaveBeenCalledWith(500);
       expect(next).not.toHaveBeenCalled();
     });
+
+    it('loads its class again on the next request after a failed load', async () => {
+      let attempts = 0;
+      const flakyLoad = async (): Promise<FlowType> => {
+        attempts++;
+        if (attempts === 1) throw new Error('flow module failed to load');
+        return GuardedFlow;
+      };
+      await scope.registryFlows(deferredFlow({ name: failingName, middleware: { path: '/guarded' } }, flakyLoad));
+
+      const failed = await runMatchingHttpFlowWeb(scope, new Request('http://localhost/guarded'));
+      await expect(scope.findHttpFlowName(request('GET', '/guarded'))).resolves.toBe(failingName);
+
+      expect(failed?.status).toBe(500);
+      expect(classGuard).toHaveBeenCalledTimes(1);
+      expect(attempts).toBe(2);
+    });
   });
 });
