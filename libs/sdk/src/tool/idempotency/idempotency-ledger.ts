@@ -12,6 +12,8 @@ export interface IdempotentCall {
   ttlSeconds: number;
   /** Seconds a running call holds its key, renewed while it runs; a crashed process frees it when they end. */
   leaseSeconds: number;
+  /** Whether a kept result is a checkpoint the call resumes from (it claims the key again) rather than replays. */
+  resumable?: (output: unknown) => boolean;
 }
 
 /** The call's result to replay, or the key claimed for this run. */
@@ -19,6 +21,8 @@ export type IdempotencyClaim =
   | { replay: true; output: unknown }
   | {
       replay: false;
+      /** The checkpoint this run resumes from, when the key held one (see `IdempotentCall.resumable`). */
+      resumed?: unknown;
       /** Keep the result, unless another call claimed the key after this claim's lease ended (then it rejects). */
       complete(output: unknown): Promise<void>;
       release(): Promise<void>;
@@ -73,17 +77,26 @@ export class IdempotencyLedger {
       ttlSeconds: call.leaseSeconds,
     });
 
-    const record = parseRecord(await this.storage.get(recordKey));
+    const raw = await this.storage.get(recordKey);
+    const record = parseRecord(raw);
     if (!record || (record.state === 'running' && record.claim !== claim)) {
       if (record && record.argumentsHash !== argumentsHash) throw new IdempotencyKeyConflictError(call.tool);
       throw new IdempotencyKeyInProgressError(call.tool);
     }
     if (record.argumentsHash !== argumentsHash) throw new IdempotencyKeyConflictError(call.tool);
-    if (record.state === 'done') return { replay: true, output: record.output };
+    const resumes = record.state === 'done' && call.resumable?.(record.output) === true;
+    if (record.state === 'done' && !resumes) return { replay: true, output: record.output };
+    // One repeat takes a checkpoint over, in one step; a repeat alongside it finds the key running
+    if (
+      resumes &&
+      !(await this.storage.setIfEquals(recordKey, raw as string, running, { ttlSeconds: call.leaseSeconds }))
+    )
+      throw new IdempotencyKeyInProgressError(call.tool);
 
     const stopRenewing = renewLease(this.storage, recordKey, running, call.leaseSeconds);
     return {
       replay: false,
+      ...(resumes && { resumed: record.output }),
       complete: async (output) => {
         stopRenewing();
         const done = JSON.stringify({ state: 'done', argumentsHash, output } satisfies LedgerRecord);

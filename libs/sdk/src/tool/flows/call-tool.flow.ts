@@ -115,7 +115,9 @@ import {
   idempotentRefusalOf,
   isFailedResult,
   type IdempotentAnswer,
+  type IdempotentCheckpoint,
   type IdempotentRecord,
+  type IdempotentRefusal,
 } from '../idempotency/idempotent-call';
 import { listedSurfaceOf } from '../tool-call-gate';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
@@ -371,6 +373,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   private idempotentClaim?: Extract<IdempotencyClaim, { replay: false }>;
   /** Whether the tool's execute() returned (or responded): from then on the call is never run again for its key. */
   private toolRan = false;
+  /** The output execute() returned, which a call waiting for input keeps as its checkpoint. */
+  private executed?: { output: unknown };
   /** The answer finalize sent, which an idempotent call keeps for its key unless the run fails after it. */
   private keptAnswer?: IdempotentAnswer;
   /** An idempotent call's stored answer this call replays, as `execute` set it, with the data its UI rendered. */
@@ -1447,7 +1451,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       ledger: () => (this.scope as Scope).idempotencyLedger(),
     });
     if (idempotency?.replay) {
-      const stored = idempotency.output as IdempotentRecord;
+      const stored = idempotency.output as IdempotentAnswer | IdempotentRefusal;
       if ('refused' in stored) throw idempotentRefusalError(stored);
       // The stored answer was validated when the call ran; finalize sends it with the UI rendered from the stored data
       const { answer, ui } = stored;
@@ -1459,6 +1463,15 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
     this.idempotentClaim = idempotency;
+    const { executed } = (idempotency?.resumed as IdempotentCheckpoint | undefined)?.awaitingInput ?? {};
+    if (executed) {
+      // The call brings the input it waited for: the hooks after execute() go on from the output execute() returned
+      toolContext.output = executed.output;
+      this.executed = executed;
+      this.toolRan = true;
+      this.logger.verbose('execute:done (resumed with the input it asked for)');
+      return;
+    }
 
     const running = runOnSurface(callSurfaceOf(this.input.ctx), () =>
       runAsTool(runningToolOf(tool), async () => {
@@ -1472,21 +1485,25 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     try {
       await (timeoutMs ? withTimeout(() => running, timeoutMs, tool.metadata.name) : running);
       this.redactExecuteOutput(toolContext);
+      this.executed = { output: toolContext.output };
       this.logger.verbose('execute:done');
     } catch (error) {
       // `this.respond(value)` set the output and ends execute(), which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') {
         this.toolRan = true;
         this.redactExecuteOutput(toolContext);
+        this.executed = { output: toolContext.output };
         this.logger.verbose('execute:done (respond)');
         return;
       }
       const redaction = redactHandedOutCredentialsInError(this.credentialsRequest(), error);
       if (redaction?.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'threw an error carrying');
-      this.idempotentClaim = undefined;
+      // A call that asks for input keeps its key for the call that brings it (an elicitation fallback settles it below)
+      const awaitsInput = error instanceof InputRequiredSignal || error instanceof ElicitationFallbackRequired;
+      if (!(error instanceof InputRequiredSignal)) this.idempotentClaim = undefined;
       // A timed-out call may still run: its key stays held until it stops and its lease ends, so no repeat runs it
       if (error instanceof ExecutionTimeoutError) idempotency?.holdWhile(running);
-      else await idempotency?.release();
+      else if (!awaitsInput) await idempotency?.release();
       // FlowControl is a control-flow signal (this.fail / this.handled
       // from inside the tool). Re-throw without wrapping so callers (HTTP /
       // Direct / CLI) can extract the originating error from `originalError`
@@ -1525,6 +1542,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         const sessionId = authInfo?.sessionId ?? 'anonymous';
         const store = this.scope.elicitationStore;
         if (!store) {
+          await idempotency?.release();
           throw new InternalMcpError('Elicitation store not initialized');
         }
 
@@ -1533,12 +1551,15 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         // the fallback at all rather than leaving an answer open to anyone.
         const owner = resolveElicitationOwner(this.tryGetContext());
         if (!owner) {
+          await idempotency?.release();
           throw new ElicitationNotSupportedError(
             'This client does not support elicitation, and the elicitation fallback needs a verified session ' +
               'or an authenticated caller to know who may answer it',
           );
         }
 
+        // The answer re-runs the call with this key, which it resumes from: the key is not free while it waits
+        if (idempotency) await this.settleIdempotentClaim(idempotency, { awaitingInput: {} });
         await store.setPendingFallback({
           elicitId: error.elicitId,
           sessionId,
@@ -1630,14 +1651,30 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     this.idempotentClaim = undefined;
     const { flowError, tool, rawOutput } = this.state;
     let record: IdempotentRecord | undefined;
-    if (!this.toolRan || !tool || isFailedResult(rawOutput)) record = undefined;
+    // An input request is no end: the retry that brings the input resumes from the output execute() returned
+    if (flowError instanceof InputRequiredSignal)
+      record = { awaitingInput: this.executed ? { executed: this.executed } : {} };
+    else if (!this.toolRan || !tool || isFailedResult(rawOutput)) record = undefined;
     else if (flowError) record = idempotentRefusalOf(answeringErrorOf(flowError, { method: 'tools/call' }));
     else
       record =
         this.keptAnswer ??
         idempotentRefusalOf(new InternalMcpError(`The call of ${tool.fullName} ended without an answer`));
+    await this.settleIdempotentClaim(claim, record);
+  }
+
+  /**
+   * Keep `record` for the key, without the credentials handed out during this request, which a replay to a request
+   * that handed out none would not redact; free the key when there is nothing to keep.
+   */
+  private async settleIdempotentClaim(
+    claim: Extract<IdempotencyClaim, { replay: false }>,
+    record: IdempotentRecord | undefined,
+  ): Promise<void> {
     try {
-      await (record ? claim.complete(record) : claim.release());
+      await (record
+        ? claim.complete(redactHandedOutCredentials(this.credentialsRequest(), record)?.value ?? record)
+        : claim.release());
     } catch (error) {
       this.logger.warn('could not store the idempotent result; a repeat runs the tool again', {
         error: error instanceof Error ? error.message : String(error),

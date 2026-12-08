@@ -215,6 +215,35 @@ class CheckoutTool extends ToolContext {
   }
 }
 
+let askedCharges = 0;
+
+@Tool({ name: 'ask_charge', inputSchema: { amount: z.number() }, idempotent: true })
+class AskChargeTool extends ToolContext {
+  async execute(input: { amount: number }) {
+    const answer = await this.elicit('Charge the card?', z.object({ go: z.boolean() }));
+    askedCharges += 1;
+    return { go: answer.content?.go === true, amount: input.amount, charge: askedCharges };
+  }
+}
+
+/** Calls `ask_charge` with a key, as a dispatcher does, and reports the elicitation it asked, its answer or its error. */
+@Tool({ name: 'dispatch_ask', inputSchema: { key: z.string(), amount: z.number() } })
+class DispatchAskTool extends ToolContext {
+  async execute({ key, amount }: { key: string; amount: number }) {
+    const ctx = Object.defineProperty({ authInfo: this.authInfo }, 'idempotencyKey', { value: key });
+    try {
+      const asked = await this.scope.runFlow('tools:call-tool', {
+        request: { method: 'tools/call', params: { name: 'ask_charge', arguments: { amount } } },
+        ctx,
+      });
+      const meta = asked?._meta as { elicitationPending?: { elicitId: string } } | undefined;
+      return { elicitId: meta?.elicitationPending?.elicitId ?? null, answer: asked?.structuredContent ?? null };
+    } catch (error) {
+      return { failed: (error as { code?: string }).code ?? null };
+    }
+  }
+}
+
 @App({
   id: 'shop',
   name: 'Shop',
@@ -233,6 +262,8 @@ class CheckoutTool extends ToolContext {
     ReceiptCardTool,
     EchoKeyTool,
     CheckoutTool,
+    AskChargeTool,
+    DispatchAskTool,
   ],
 })
 class ShopApp {}
@@ -240,6 +271,7 @@ class ShopApp {}
 const serverConfig: FrontMcpConfigInput = {
   info: { name: 'idempotent-tool', version: '1.0.0' },
   apps: [ShopApp],
+  elicitation: { enabled: true },
   logging: { level: LogLevel.Off },
 };
 
@@ -437,6 +469,26 @@ describe('idempotent tools', () => {
     expect(replayed.inner).toEqual(original.inner);
     expect(replayed.parts).toEqual(original.parts);
     expect(charges).toBe(1);
+  });
+
+  it('keeps the key of a call waiting for an elicitation fallback, which the answer resumes and keeps', async () => {
+    askedCharges = 0;
+    const asked = await server.callTool('dispatch_ask', { key: 'ask-1', amount: 3 }, alice);
+    const { elicitId } = asked.structuredContent as { elicitId: string };
+    const other = await server.callTool('dispatch_ask', { key: 'ask-1', amount: 4 }, alice);
+
+    const answered = await server.callTool(
+      'sendElicitationResult',
+      { elicitId, action: 'accept', content: { go: true } },
+      alice,
+    );
+    const repeat = await server.callTool('dispatch_ask', { key: 'ask-1', amount: 3 }, alice);
+
+    expect(elicitId).toEqual(expect.any(String));
+    expect(other.structuredContent).toEqual({ failed: 'IDEMPOTENCY_KEY_CONFLICT' });
+    expect(answered.structuredContent).toEqual({ go: true, amount: 3, charge: 1 });
+    expect(repeat.structuredContent).toEqual({ elicitId: null, answer: { go: true, amount: 3, charge: 1 } });
+    expect(askedCharges).toBe(1);
   });
 
   it('runs a call without a key every time', async () => {

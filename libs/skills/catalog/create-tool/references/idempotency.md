@@ -70,8 +70,14 @@ For a call with a key, the first call claims it and runs. Then:
   whose tool failed (thrown, `this.fail()`, an `isError` result) frees the key, so the same call can be sent again.
   Once `execute()` returned, the tool never runs again for the key: when the call fails after it (an output the
   `outputSchema` still refuses, or a hook or stage that throws), the error the caller got is stored as a refusal, and
-  a repeat gets the same error code until the TTL ends. Fix the cause, then call it with a new key. A timed-out call keeps the key until its lease ends (its `timeout.executeMs` plus 30
-  seconds, else 5 minutes), because it may still finish.
+  a repeat gets the same answer (its code, data and any connect page it asks the user to open) until the TTL ends.
+  Fix the cause, then call it with a new key. A timed-out call keeps the key until its lease ends (its
+  `timeout.executeMs` plus 30 seconds, else 5 minutes), because it may still finish.
+- A call that asks for input (`this.elicit()` under protocol 2026-07-28, in `execute()` or a hook after it, or an
+  elicitation fallback) keeps the key, bound to its arguments, for the call that brings the input. That call goes on
+  from the output `execute()` returned: a hook after it gets the answer, and the tool does not run again.
+- Credentials `this.authProviders` handed out during the call are replaced with `[REDACTED]` in what is stored, also
+  when a hook after `execute()` added them.
 - The caller is the signed-in user, else the verified session. An anonymous call without a session has the key but no
   replay, so nobody else can read its result.
 - Arguments are compared by their canonical JSON (key order does not matter).
