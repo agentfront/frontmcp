@@ -79,11 +79,12 @@ export default class Server {}
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
   `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
   link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
-  wildcard entry names is resolved first: one resolving to such an address is refused too, and a request with a string
-  body or none connects only to the addresses checked. Since 2.0 a provider without `origins` sends its credential
+  wildcard entry names is resolved first: one resolving to such an address, or to one a `fetch.egress.deny` entry lists,
+  is refused too, and a request with a string body or none connects only to the addresses checked (any other request
+  goes through the `fetch.egress` checks). Since 2.0 a provider without `origins` sends its credential
   nowhere through `this.fetch`: the first such request is refused with `CredentialOriginNotAllowedError`
   (`CREDENTIAL_ORIGIN_NOT_ALLOWED`), naming `origins` (BC2-010). A provider read only through `get()` or `headers()`
-  needs no `origins`. `fetch.egress` applies on top: a private origin listed here also needs an egress rule.
+  needs no `origins`, and an empty `origins` list is refused the same way. `fetch.egress` applies on top: a private origin listed here also needs an egress rule.
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.
 - A provider name listed twice is refused at startup (`CredentialProviderAlreadyRegisteredError`), and so is a

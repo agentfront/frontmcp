@@ -8,7 +8,7 @@ import { isEdgeRuntime, pinnedFetch } from '@frontmcp/utils';
 
 import { fetchHasOwnDispatcher } from '../cimd/cimd.validator';
 import { AuthInternalError } from '../errors/auth-internal.error';
-import type { CredentialSend } from './fetch-credential-middleware';
+import type { CredentialDestinationRules, CredentialSend } from './fetch-credential-middleware';
 
 /**
  * Thrown when `this.fetch()` would send a provider's credential to an origin its `origins` do not list, or for a
@@ -90,12 +90,14 @@ function originOrUrl(url: string): string {
 /**
  * Check where a provider's credential goes, before it is attached. A host its `origins` allow through a wildcard entry is
  * resolved, and refused when it resolves to a loopback, private or link-local address (allowed only when an entry names
- * its exact origin). Answers the fetch that connects only to the addresses checked, when the runtime has one.
+ * its exact origin), or to one the caller's `rules` refuse. Answers the fetch that connects only to the addresses
+ * checked, when the runtime has one.
  */
 export async function checkCredentialDestination(
   providerName: string,
   url: string,
   origins: readonly string[],
+  rules: CredentialDestinationRules = {},
 ): Promise<CredentialSend | undefined> {
   assertCredentialOrigin(providerName, url, origins);
   const target = new URL(url);
@@ -112,7 +114,8 @@ export async function checkCredentialDestination(
       'its host resolves to a loopback, private or link-local address; list the exact origin to allow it',
     );
   }
-  return sendTo(addresses);
+  rules.checkAddresses?.(target.hostname.replace(/^\[|\]$/g, ''), addresses);
+  return sendTo(addresses, rules.fallback ?? fetch);
 }
 
 /** The host's addresses; undefined where the runtime cannot resolve names (a Worker, a browser). */
@@ -131,16 +134,16 @@ async function resolve(hostname: string): Promise<LookupAddress[] | 'unresolved'
 }
 
 /**
- * A fetch that connects only to `addresses`, for a request with a string body or none. Other requests, and runtimes
- * where fetch goes through a dispatcher of its own (a proxy), are sent by fetch after the check alone.
+ * A fetch that connects only to `addresses`, for a request with a string body or none. Other requests go through
+ * `fallback`; runtimes where fetch goes through a dispatcher of its own (a proxy) send after the check alone.
  */
-function sendTo(addresses: readonly LookupAddress[]): CredentialSend | undefined {
+function sendTo(addresses: readonly LookupAddress[], fallback: CredentialSend): CredentialSend | undefined {
   if (isEdgeRuntime() || fetchHasOwnDispatcher()) return undefined;
   const pinned = pinnedFetch(addresses);
   return async (input, init) => {
     const { body, ...rest } = init;
     if (input instanceof Request || (body !== undefined && body !== null && typeof body !== 'string')) {
-      return fetch(input, init);
+      return fallback(input, init);
     }
     const headers = new Headers(rest.headers);
     if (typeof body === 'string' && !headers.has('content-type'))

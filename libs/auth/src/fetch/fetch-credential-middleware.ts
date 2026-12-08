@@ -42,6 +42,14 @@ export interface CredentialApplyResult {
 /** A fetch for a request whose destination was checked. */
 export type CredentialSend = (input: RequestInfo | URL, init: RequestInit) => Promise<Response>;
 
+/** The caller's own rules for where a provider's credential goes, on top of the provider's `origins`. */
+export interface CredentialDestinationRules {
+  /** Throws when the request must not connect to `addresses`, the DNS answer for `hostname` it would connect to. */
+  checkAddresses?(hostname: string, addresses: ReadonlyArray<{ address: string; family: number }>): void;
+  /** Sends a request the fetch pinned to the checked addresses cannot carry (a `Request`, a body other than a string). */
+  fallback?: CredentialSend;
+}
+
 export interface CredentialApplier {
   /**
    * Apply the credential to the request.
@@ -143,7 +151,11 @@ export function isFrontMcpCredentials(creds: unknown): creds is FrontMcpCredenti
 
 /** What applies `credentials: { provider }` to an outgoing request. */
 export interface FetchCredentialApplier {
-  applyCredentials(url: string, init: FrontMcpFetchInit): Promise<CredentialApplyResult>;
+  applyCredentials(
+    url: string,
+    init: FrontMcpFetchInit,
+    rules?: CredentialDestinationRules,
+  ): Promise<CredentialApplyResult>;
 }
 
 /**
@@ -158,15 +170,19 @@ export function providerHeadersCredentials(
   originsOf: (providerName: string) => readonly string[] | undefined,
 ): FetchCredentialApplier {
   return {
-    async applyCredentials(url: string, init: FrontMcpFetchInit): Promise<CredentialApplyResult> {
+    async applyCredentials(
+      url: string,
+      init: FrontMcpFetchInit,
+      rules?: CredentialDestinationRules,
+    ): Promise<CredentialApplyResult> {
       const { credentials, ...cleanInit } = init;
       if (!isFrontMcpCredentials(credentials)) {
         return { init: typeof credentials === 'string' ? (init as RequestInit) : cleanInit };
       }
       const credentialOrigins = await import('./credential-origins.js');
       const origins = originsOf(credentials.provider);
-      if (!origins) throw credentialOrigins.providerWithoutOriginsError(credentials.provider, url);
-      const send = await credentialOrigins.checkCredentialDestination(credentials.provider, url, origins);
+      if (!origins?.length) throw credentialOrigins.providerWithoutOriginsError(credentials.provider, url);
+      const send = await credentialOrigins.checkCredentialDestination(credentials.provider, url, origins, rules);
       const headers = new Headers(cleanInit.headers);
       for (const [name, value] of Object.entries(await resolveHeaders(credentials.provider, credentials.connection))) {
         headers.set(name, value);

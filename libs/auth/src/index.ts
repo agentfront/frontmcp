@@ -832,6 +832,7 @@ export type {
   FetchCredentialApplier,
   TokenAccessor,
   CredentialApplier,
+  CredentialDestinationRules,
   FrontMcpCredentials,
   FrontMcpFetchInit,
 } from './fetch';

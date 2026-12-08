@@ -27,26 +27,53 @@ const BODY_HEADERS = ['content-type', 'content-length', 'content-encoding', 'con
 const ORIGIN_BOUND_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
 
 const sendsByOptions = new WeakMap<FetchEgressOptionsInterface, EgressSend>();
+const policiesByOptions = new WeakMap<FetchEgressOptionsInterface, EgressPolicy>();
 let defaultSend: EgressSend | undefined;
+let defaultPolicy: EgressPolicy | undefined;
 
 /** The send of a server's `fetch.egress`, built once per options object; the defaults without one. */
 export function egressSendFor(options: FetchEgressOptionsInterface | undefined): EgressSend {
-  if (!options) return (defaultSend ??= createEgressSend(new EgressPolicy()));
+  if (!options) return (defaultSend ??= createEgressSend(policyFor(undefined)));
   let send = sendsByOptions.get(options);
   if (!send) {
-    send = createEgressSend(new EgressPolicy(options));
+    send = createEgressSend(policyFor(options));
     sendsByOptions.set(options, send);
   }
   return send;
 }
 
+function policyFor(options: FetchEgressOptionsInterface | undefined): EgressPolicy {
+  if (!options) return (defaultPolicy ??= new EgressPolicy());
+  let policy = policiesByOptions.get(options);
+  if (!policy) {
+    policy = new EgressPolicy(options);
+    policiesByOptions.set(options, policy);
+  }
+  return policy;
+}
+
 /** `send`, for a destination another check pinned already, refused first when `fetch.egress` refuses its host. */
 export function egressCheckedSend(options: FetchEgressOptionsInterface | undefined, send: EgressSend): EgressSend {
-  const policy = new EgressPolicy(options);
+  const policy = policyFor(options);
   return (input, init) => {
     const url = URL.parse(requestUrlOf(input));
     if (url) assertHostAllowed(policy, url);
     return send(input, init);
+  };
+}
+
+/**
+ * A check, for a request to `url` that another check pinned to the DNS answer it judged, that throws EgressDeniedError
+ * when `fetch.egress` refuses one of those addresses.
+ */
+export function egressAddressCheck(
+  options: FetchEgressOptionsInterface | undefined,
+  url: string,
+): (hostname: string, addresses: ReadonlyArray<{ address: string }>) => void {
+  const policy = policyFor(options);
+  return (hostname, addresses) => {
+    const refusal = policy.addressesRefusal(hostname, addresses);
+    if (refusal) throw new EgressDeniedError(URL.parse(url)?.origin ?? hostname, refusal);
   };
 }
 

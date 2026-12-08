@@ -408,6 +408,20 @@ describe('providerHeadersCredentials without origins', () => {
     expect(resolveHeaders).not.toHaveBeenCalled();
   });
 
+  it('refuses a provider whose origins are empty the same way, naming origins', async () => {
+    const applier = providerHeadersCredentials(
+      async () => ({ Authorization: 'Bearer t' }),
+      () => [],
+    );
+
+    await expect(
+      applier.applyCredentials('https://api.example.com/v1', { credentials: { provider: 'crm' } }),
+    ).rejects.toMatchObject({
+      code: 'CREDENTIAL_ORIGIN_NOT_ALLOWED',
+      message: expect.stringContaining('the provider lists no origins; set origins'),
+    });
+  });
+
   it('still passes a request without provider credentials through', async () => {
     const applier = providerHeadersCredentials(
       async () => ({}),
@@ -480,5 +494,57 @@ describe('providerHeadersCredentials with a wildcard origin', () => {
     });
 
     expect(typeof result.send).toBe('function');
+  });
+
+  it("checks the addresses it connects to against the caller's rules, before resolving its headers", async () => {
+    const resolveHeaders = jest.fn(async () => ({ Authorization: 'Bearer t' }));
+    const checkAddresses = jest.fn((hostname: string) => {
+      throw new Error(`${hostname} is denied`);
+    });
+    const applier = providerHeadersCredentials(resolveHeaders, () => origins);
+
+    await expect(
+      applier.applyCredentials(
+        'https://eu.files.example.com/f',
+        { credentials: { provider: 'crm' } },
+        { checkAddresses },
+      ),
+    ).rejects.toThrow('eu.files.example.com is denied');
+    expect(checkAddresses).toHaveBeenCalledWith('eu.files.example.com', [{ address: '203.0.113.10', family: 4 }]);
+    expect(resolveHeaders).not.toHaveBeenCalled();
+  });
+
+  it('checks no addresses for an origin listed exactly, which the caller sends itself', async () => {
+    const checkAddresses = jest.fn();
+    const applier = providerHeadersCredentials(
+      async () => ({ Authorization: 'Bearer t' }),
+      () => origins,
+    );
+
+    await applier.applyCredentials(
+      'https://api.example.com/v1',
+      { credentials: { provider: 'crm' } },
+      { checkAddresses },
+    );
+
+    expect(checkAddresses).not.toHaveBeenCalled();
+  });
+
+  it("sends a request the checked-address fetch cannot carry with the caller's fallback", async () => {
+    const fallback = jest.fn(async () => new Response('via fallback'));
+    const applier = providerHeadersCredentials(
+      async () => ({ Authorization: 'Bearer t' }),
+      () => origins,
+    );
+    const { send, init } = await applier.applyCredentials(
+      'https://eu.files.example.com/f',
+      { method: 'POST', body: new Uint8Array([1, 2]), credentials: { provider: 'crm' } },
+      { checkAddresses: () => undefined, fallback },
+    );
+
+    const response = await send?.('https://eu.files.example.com/f', init);
+
+    expect(await response?.text()).toBe('via fallback');
+    expect(fallback).toHaveBeenCalledWith('https://eu.files.example.com/f', init);
   });
 });
