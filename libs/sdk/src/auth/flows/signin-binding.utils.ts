@@ -5,15 +5,16 @@
  */
 import {
   BROWSER_SIGNIN_MAX_AGE_SECONDS,
-  browserSignedInAs,
   browserSigninCookieName,
   browserSigninCookieValue,
+  connectPageOpensIn,
   createSigninBinding,
   readBrowserSignins,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
   signinBindingCookieName,
   signinBindingMatches,
   type SigninBinding,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { isSecureRequest } from '@frontmcp/utils';
 
@@ -103,15 +104,21 @@ export function requestHoldsSigninBinding(
 }
 
 /**
- * The cookie that names `sub`, with the earlier sign-ins of the browser, as signed in to this server there (#1694):
- * HttpOnly and SameSite=Lax, the `__Host-` cookie over https, otherwise scoped to `path`.
+ * The cookie that names `owner` (with their tenant, for a user of a tenant), with the earlier sign-ins of the browser,
+ * as signed in to this server there (#1694): HttpOnly and SameSite=Lax, the `__Host-` cookie over https, otherwise
+ * scoped to `path`.
  */
-export function browserSigninCookie(request: ServerRequest, sub: string, secret: string, path: string): HttpCookie {
+export function browserSigninCookie(
+  request: ServerRequest,
+  owner: UserStoreOwner,
+  secret: string,
+  path: string,
+): HttpCookie {
   const secure = signinOverHttps(request);
   const earlier = readBrowserSignins(cookieHeaderOf(request), secret, { secure });
   return {
     name: browserSigninCookieName({ secure }),
-    value: browserSigninCookieValue(earlier, sub, secret),
+    value: browserSigninCookieValue(earlier, owner, secret),
     path: secure ? '/' : path,
     httpOnly: true,
     sameSite: 'lax',
@@ -120,9 +127,23 @@ export function browserSigninCookie(request: ServerRequest, sub: string, secret:
   };
 }
 
-/** Whether the browser that sent `request` signed in to this server as `sub` (see {@link browserSigninCookie}). */
-export function requestSignedInAs(request: ServerRequest, sub: string, secret: string): boolean {
-  return browserSignedInAs(cookieHeaderOf(request), sub, secret, { secure: signinOverHttps(request) });
+/**
+ * Whether a connect page for `owner` opens in the browser that sent `request`: on a server that binds connect links
+ * (`bound`), only where `owner` signed in (see {@link browserSigninCookie}).
+ */
+export function requestOpensConnectPage(
+  request: ServerRequest,
+  bound: boolean,
+  owner: UserStoreOwner | undefined,
+  secret: string,
+): boolean {
+  return connectPageOpensIn({
+    bound,
+    owner,
+    secret,
+    cookieHeader: cookieHeaderOf(request),
+    secure: signinOverHttps(request),
+  });
 }
 
 function cookieHeaderOf(request: ServerRequest): string | undefined {

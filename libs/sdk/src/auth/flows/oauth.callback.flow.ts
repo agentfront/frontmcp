@@ -16,9 +16,10 @@ import {
   builtInAuthPageHeaders,
   createFederatedAuthSession,
   escapeHtml,
+  isQualifiedUser,
   openPendingLogin,
+  qualifiedUser,
   renderLocalLoginPage,
-  resolveTenant,
   sealPendingLogin,
   startNextProvider,
   type AuthenticateContext,
@@ -29,7 +30,6 @@ import {
   type PendingAuthorizationRecord,
   type PendingLoginState,
   type ProviderPkce,
-  type TenantResolver,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -68,7 +68,6 @@ import {
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
-import { userStoreOwnerOf } from '../credentials/credentials.providers';
 import {
   answerFederatedStep,
   FEDERATED_STEP_FIELD,
@@ -107,6 +106,8 @@ const stateSchema = z.object({
   // Generated
   authorizationCode: z.string().optional(),
   userSub: z.string().optional(),
+  // The subject with its issuer and tenant, for a user of a tenant (`auth.tenant`)
+  userQualified: z.string().optional(),
   // Checkpoint 3a — custom verification (authenticate()) results.
   // Submitted login fields (built-in email/name + any custom `login.fields`).
   loginFields: z.record(z.string(), z.string()).optional(),
@@ -1051,7 +1052,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
-    const vaultOwner = this.vaultOwnerOf(localAuth, { sub: userSub, email, name }, scopes ?? [], {
+    // Who the session vault keeps this sign-in's credentials for, and who the browser's sign-in cookie names
+    const vaultOwner = localAuth.signedInOwnerOf(this.rawInput.request, { sub: userSub, email, name }, scopes ?? [], {
       selectedToolIds: selectedTools,
       selectedProviderIds: selectedProviders,
       skippedProviderIds: skippedProviders,
@@ -1060,6 +1062,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       authorizedAppIds,
       customClaims,
     });
+    if (isQualifiedUser(vaultOwner)) this.state.set('userQualified', vaultOwner.qualified);
 
     const startsWithEmptyVault = (!credentials || credentials.length === 0) && !isIncremental;
     if (startsWithEmptyVault && !(await this.rotateExistingVault(localAuth, vaultOwner))) {
@@ -1128,24 +1131,6 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Who the session vault keeps this sign-in's credentials for: the owner `this.credentials` gives a caller holding the
-   * access token the sign-in mints. With `auth.tenant`, that is the qualified user of the token's issuer, the tenant
-   * read from its claims and the subject; without it, the subject alone, as before.
-   */
-  private vaultOwnerOf(
-    localAuth: LocalPrimaryAuth,
-    user: UserInfo,
-    scopes: string[],
-    consentMetadata: ConsentMetadata,
-  ): UserStoreOwner {
-    const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
-    if (tenantResolver === undefined) return user.sub;
-    const issuer = localAuth.issuerFor(this.rawInput.request);
-    const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: issuer };
-    return userStoreOwnerOf(user.sub, issuer, resolveTenant(claims, tenantResolver));
-  }
-
-  /**
    * A sign-in that stores no credential still starts empty: it rotates the vault the subject has, if any.
    * False when the rotation failed, so the old vault could still serve the new session.
    */
@@ -1205,14 +1190,15 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       }`,
     );
     // The sign-in is over: remove its binding cookie, and name its user in the browser's sign-in cookie
-    const { pendingAuthId, userSub } = this.state;
+    const { pendingAuthId, userSub, userQualified } = this.state;
     const request = this.rawInput.request;
     const cookiePath = signinCookiePath(this.resolveIssuer() ?? '', this.scope.fullPath);
     const localAuth = this.scope.auth as LocalPrimaryAuth;
     let redirect = httpRespond.redirect(url.toString());
     if (pendingAuthId) redirect = withCookie(redirect, clearedSigninBindingCookie(request, pendingAuthId, cookiePath));
     if (userSub && localAuth.requiresSignedInBrowser) {
-      redirect = withCookie(redirect, browserSigninCookie(request, userSub, localAuth.signingSecret, cookiePath));
+      const owner = userQualified === undefined ? userSub : qualifiedUser(userSub, userQualified);
+      redirect = withCookie(redirect, browserSigninCookie(request, owner, localAuth.signingSecret, cookiePath));
     }
     this.respond(redirect);
   }

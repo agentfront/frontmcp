@@ -69,9 +69,10 @@ export {
   browserSigninCookieName,
   browserSigninCookieValue,
   browserSignedInAs,
+  connectPageOpensIn,
   readBrowserSignins,
 } from './browser-signin';
-export type { BrowserSignin } from './browser-signin';
+export type { BrowserSignin, ConnectPageBrowser } from './browser-signin';
 
 // Storage-backed Authorization Store (memory / Redis / SQLite via StorageAdapter)
 export { StorageAuthorizationStore } from './storage-authorization.store';

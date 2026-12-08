@@ -7,7 +7,13 @@ import 'reflect-metadata';
 
 import { SignJWT } from 'jose';
 
-import { browserSigninCookieValue, type CredentialProviderConfig, type CredentialUseEvent } from '@frontmcp/auth';
+import {
+  browserSigninCookieValue,
+  issuerTenantSubjectKey,
+  qualifiedUser,
+  type CredentialProviderConfig,
+  type CredentialUseEvent,
+} from '@frontmcp/auth';
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
@@ -433,6 +439,47 @@ describe('the connect page of a provider in remote mode, bound to the signed-in 
 
     expect((await httpGet(unbound.handler, connectPath, HOST)).status).toBe(200);
     expect(await submit(unbound, connectPath, 'crm_noah_n0ah')).toContain('is now connected');
+  });
+});
+
+describe('the connect page of a user in a tenant, bound to the signed-in browser (#1694)', () => {
+  let server: TestFetchServer;
+  let auth: LocalPrimaryAuth;
+
+  beforeAll(async () => {
+    server = await serverWith(remoteMode({ tenant: 'org' } as Partial<AuthConfig>));
+    auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+  });
+
+  const tokenIn = (sub: string, org: string) =>
+    new SignJWT({ sub, scope: 'openid', org })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(auth.issuer)
+      .setAudience(RESOURCE)
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(new TextEncoder().encode(SECRET));
+
+  const browserSignedInTo = (sub: string, org: string) => {
+    const owner = qualifiedUser(sub, issuerTenantSubjectKey(auth.issuer, org, sub));
+    return { cookie: `frontmcp_browser=${browserSigninCookieValue([], owner, auth.signingSecret)}` };
+  };
+
+  it('is refused in a browser signed in as the same subject in another tenant, and opens for its own tenant', async () => {
+    const connectPath = await connectPathFrom(server, await tokenIn('123', 'tenant-b'));
+
+    const otherTenant = await httpGet(server.handler, connectPath, HOST, browserSignedInTo('123', 'tenant-a'));
+    const bareSubject = await httpGet(server.handler, connectPath, HOST, signedInBrowser(server, '123'));
+    const refusedSubmit = await submit(server, connectPath, 'crm_planted_p1an', browserSignedInTo('123', 'tenant-a'));
+
+    expect(otherTenant.status).toBe(403);
+    expect(bareSubject.status).toBe(403);
+    expect(refusedSubmit).toContain('signed_in_browser_required');
+    expect((await callContact(server, await tokenIn('123', 'tenant-b'))).result?.['isError']).toBe(true);
+    expect(await submit(server, connectPath, 'crm_tenant_b0b0', browserSignedInTo('123', 'tenant-b'))).toContain(
+      'is now connected',
+    );
+    expect((await callContact(server, await tokenIn('123', 'tenant-a'))).result?.['isError']).toBe(true);
   });
 });
 

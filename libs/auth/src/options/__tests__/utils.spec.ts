@@ -19,6 +19,7 @@ import {
   isRemoteMode,
   isTransparentMode,
   parseAuthOptions,
+  requiresSignedInBrowser,
 } from '../utils';
 
 describe('parseAuthOptions', () => {
@@ -231,6 +232,19 @@ describe('isRemoteMode', () => {
   it('should return false for local mode options', () => {
     const options: AuthOptions = parseAuthOptions({ mode: 'local' });
     expect(isRemoteMode(options)).toBe(false);
+  });
+});
+
+describe('requiresSignedInBrowser', () => {
+  it('binds connect links to the signed-in browser in local and remote mode, unless turned off', () => {
+    expect(requiresSignedInBrowser({ mode: 'local' })).toBe(true);
+    expect(requiresSignedInBrowser({ mode: 'remote', provider: 'https://auth.example.com' })).toBe(true);
+    expect(requiresSignedInBrowser({ mode: 'local', connect: { requireSignedInBrowser: false } })).toBe(false);
+  });
+
+  it('binds none in the modes without a browser sign-in', () => {
+    expect(requiresSignedInBrowser({ mode: 'public' })).toBe(false);
+    expect(requiresSignedInBrowser({ mode: 'transparent', provider: 'https://auth.example.com' })).toBe(false);
   });
 });
 

@@ -223,3 +223,42 @@ describe('a connect link with authProvidersVault.confirmationCode', () => {
     }
   });
 });
+
+describe('a connect link of a user in a tenant (auth.tenant)', () => {
+  let server: TestServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    server = await startServer({ TENANT: 'true' });
+    baseUrl = server.info.baseUrl;
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it('is refused in a browser signed in as the same subject in another tenant', async () => {
+    const tenantABrowser = newBrowser();
+    const tenantBBrowser = newBrowser();
+    const inTenantA = await signedInClient(baseUrl, tenantABrowser, 'sk-tenant-a');
+    const inTenantB = await signedInClient(baseUrl, tenantBBrowser, 'sk-tenant-b');
+    try {
+      const connectUrl = await connectLinkFor(inTenantB);
+
+      const pageInTenantA = await tenantABrowser(connectUrl, { redirect: 'manual' });
+      const plantedInTenantA = await submit(tenantABrowser, baseUrl, connectUrl, 'tk_planted_0000');
+      const connected = await submit(tenantBBrowser, baseUrl, connectUrl, 'tk_tenant_b0b0');
+
+      expect(pageInTenantA.status).toBe(403);
+      expect(plantedInTenantA.status).toBe(403);
+      expect(await connected.text()).toContain('is now connected');
+      expect((await inTenantB.tools.call('ticketing-status', {})).json<{ keyEndsWith: string }>()).toEqual({
+        keyEndsWith: 'b0b0',
+      });
+      expect((await inTenantA.tools.call('ticketing-status', {})).isError).toBe(true);
+    } finally {
+      await inTenantA.disconnect();
+      await inTenantB.disconnect();
+    }
+  });
+});

@@ -1,11 +1,13 @@
 import { signData } from '@frontmcp/utils';
 
+import { qualifiedUser } from '../../utils/user-store-owner';
 import {
   BROWSER_SIGNIN_MAX_AGE_SECONDS,
   BROWSER_SIGNIN_MAX_USERS,
   browserSignedInAs,
   browserSigninCookieName,
   browserSigninCookieValue,
+  connectPageOpensIn,
   readBrowserSignins,
 } from '../browser-signin';
 
@@ -62,5 +64,43 @@ describe('the browser sign-in cookie', () => {
     expect(browserSigninCookieName({ secure: true })).toBe('__Host-frontmcp_browser');
     expect(browserSignedInAs(cookieHeader(value, true), 'alice', SECRET, { secure: true })).toBe(true);
     expect(browserSignedInAs(cookieHeader(value, false), 'alice', SECRET, { secure: true })).toBe(false);
+  });
+
+  it('names a user of a tenant together with their tenant, apart from the same subject in another tenant', () => {
+    const tenantA = qualifiedUser('123', 'aXNz.YQ:123');
+    const tenantB = qualifiedUser('123', 'aXNz.Yg:123');
+    const value = browserSigninCookieValue([], tenantA, SECRET);
+
+    expect(browserSignedInAs(cookieHeader(value), tenantA, SECRET)).toBe(true);
+    expect(browserSignedInAs(cookieHeader(value), tenantB, SECRET)).toBe(false);
+    expect(browserSignedInAs(cookieHeader(value), '123', SECRET)).toBe(false);
+    expect(browserSignedInAs(cookieHeader(browserSigninCookieValue([], '123', SECRET)), tenantA, SECRET)).toBe(false);
+  });
+
+  it('keeps the same subject in two tenants as two sign-ins', () => {
+    const tenantA = qualifiedUser('123', 'aXNz.YQ:123');
+    const tenantB = qualifiedUser('123', 'aXNz.Yg:123');
+    const first = readBrowserSignins(cookieHeader(browserSigninCookieValue([], tenantA, SECRET)), SECRET);
+    const value = browserSigninCookieValue(first, tenantB, SECRET);
+
+    expect(browserSignedInAs(cookieHeader(value), tenantA, SECRET)).toBe(true);
+    expect(browserSignedInAs(cookieHeader(value), tenantB, SECRET)).toBe(true);
+  });
+});
+
+describe('connectPageOpensIn', () => {
+  const tenantA = qualifiedUser('123', 'aXNz.YQ:123');
+  const tenantB = qualifiedUser('123', 'aXNz.Yg:123');
+  const signedInA = cookieHeader(browserSigninCookieValue([], tenantA, SECRET));
+
+  it('opens anywhere when the server binds no link to a browser', () => {
+    expect(connectPageOpensIn({ bound: false, owner: tenantB, cookieHeader: undefined, secret: SECRET })).toBe(true);
+  });
+
+  it('opens a bound link only in a browser signed in as its owner', () => {
+    expect(connectPageOpensIn({ bound: true, owner: tenantA, cookieHeader: signedInA, secret: SECRET })).toBe(true);
+    expect(connectPageOpensIn({ bound: true, owner: tenantB, cookieHeader: signedInA, secret: SECRET })).toBe(false);
+    expect(connectPageOpensIn({ bound: true, owner: undefined, cookieHeader: signedInA, secret: SECRET })).toBe(false);
+    expect(connectPageOpensIn({ bound: true, owner: tenantA, cookieHeader: signedInA, secret: '' })).toBe(false);
   });
 });

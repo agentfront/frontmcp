@@ -1,7 +1,7 @@
-import { readBrowserSignins } from '@frontmcp/auth';
+import { qualifiedUser, readBrowserSignins } from '@frontmcp/auth';
 
 import type { ServerRequest } from '../../../common';
-import { browserSigninCookie, requestSignedInAs, signinCookiePath } from '../signin-binding.utils';
+import { browserSigninCookie, requestOpensConnectPage, signinCookiePath } from '../signin-binding.utils';
 
 const SECRET = 'browser-signin-secret-32-bytes-min';
 
@@ -67,7 +67,19 @@ describe('browserSigninCookie (#1694)', () => {
       'bob',
       'alice',
     ]);
-    expect(requestSignedInAs(browser, 'alice', SECRET)).toBe(true);
-    expect(requestSignedInAs(browser, 'carol', SECRET)).toBe(false);
+    expect(requestOpensConnectPage(browser, true, 'alice', SECRET)).toBe(true);
+    expect(requestOpensConnectPage(browser, true, 'carol', SECRET)).toBe(false);
+  });
+
+  it('names a user of a tenant with their tenant, so a link for the same subject in another tenant stays closed', () => {
+    const tenantA = qualifiedUser('123', 'aXNz.YQ:123');
+    const tenantB = qualifiedUser('123', 'aXNz.Yg:123');
+    const cookie = browserSigninCookie(requestWith({ host: 'localhost' }), tenantA, SECRET, '/oauth');
+    const browser = requestWith({ host: 'localhost', cookie: `frontmcp_browser=${cookie.value}` });
+
+    expect(requestOpensConnectPage(browser, true, tenantA, SECRET)).toBe(true);
+    expect(requestOpensConnectPage(browser, true, tenantB, SECRET)).toBe(false);
+    expect(requestOpensConnectPage(browser, true, '123', SECRET)).toBe(false);
+    expect(requestOpensConnectPage(browser, false, tenantB, SECRET)).toBe(true);
   });
 });

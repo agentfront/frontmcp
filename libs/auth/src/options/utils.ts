@@ -65,6 +65,14 @@ export function isOrchestratedMode(options: AuthOptions | AuthOptionsInput): opt
   return options.mode === 'local' || options.mode === 'remote';
 }
 
+/**
+ * Whether connect links open only in a browser that signed in to the server as their user (#1694): in local and remote
+ * mode, the modes whose users sign in in a browser, unless `connect.requireSignedInBrowser` is false.
+ */
+export function requiresSignedInBrowser(options: AuthOptions | AuthOptionsInput): boolean {
+  return isOrchestratedMode(options) && options.connect?.requireSignedInBrowser !== false;
+}
+
 // ============================================
 // LOCAL/REMOTE TYPE GUARDS
 // ============================================

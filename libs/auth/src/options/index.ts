@@ -184,6 +184,7 @@ export {
   isLocalMode,
   isRemoteMode,
   isOrchestratedMode,
+  requiresSignedInBrowser,
   isOrchestratedLocal,
   isOrchestratedRemote,
   allowsPublicAccess,
