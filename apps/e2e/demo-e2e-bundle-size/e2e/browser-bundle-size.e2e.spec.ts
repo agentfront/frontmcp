@@ -174,8 +174,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -472 and -470: the #1851 review fixes (an idempotent key settled from the answer finalize sends)
   // Then +1,702 and +1,702: the #1851 re-review fixes (idempotent input checkpoints, whole refusals replayed)
   // Then +92 and +92: the #1851 completion and checkpoint fixes (a kept completion, a refusal for an unstored result)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_439_601 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_446_812 },
+  // Then +292 and +292: global providers built one at a time, each after those it depends on (#1846)
+  // Then +7 and +7: the #1846 and #1850 review fixes (the last definition of a token, an owed cleanup swapped atomically)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_439_900 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_447_111 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

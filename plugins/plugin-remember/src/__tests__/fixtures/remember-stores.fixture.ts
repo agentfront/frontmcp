@@ -15,7 +15,8 @@ export class ExpiringRedisServer {
     return this.liveEntry(key)?.value ?? null;
   }
 
-  async set(key: string, value: string, ...flags: Array<string | number>): Promise<string> {
+  async set(key: string, value: string, ...flags: Array<string | number>): Promise<string | null> {
+    if (flags.includes('NX') && this.liveEntry(key)) return null;
     const expiryFlagIndex = flags.indexOf('EX');
     const expirySeconds = expiryFlagIndex >= 0 ? Number(flags[expiryFlagIndex + 1]) : undefined;
     const expiresAt = expirySeconds === undefined ? undefined : Date.now() + expirySeconds * 1000;
@@ -31,14 +32,24 @@ export class ExpiringRedisServer {
     return this.liveEntry(key) ? 1 : 0;
   }
 
-  /** Runs the store's compare-and-delete and compare-and-replace scripts, the only scripts this server knows. */
-  async eval(script: string, _keyCount: number, key: string, expected: string, ...args: string[]): Promise<number> {
+  /** Runs the store's compare-and-delete, compare-and-replace and set-if-absent scripts, the only scripts it knows. */
+  async eval(script: string, keyCount: number, ...keysAndArgs: string[]): Promise<number> {
+    const [key, other] = keysAndArgs;
+    if (script === SET_IF_NEITHER_KEY_EXISTS_SCRIPT && keyCount === 2) {
+      if (this.liveEntry(key) || this.liveEntry(other)) return 0;
+      const [, , value, ttl] = keysAndArgs;
+      await (ttl ? this.set(key, value, 'EX', Number(ttl)) : this.set(key, value));
+      return 1;
+    }
     const deletes = script.startsWith("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL'");
     const replaces = script.trimStart().startsWith("if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end");
     if (!deletes && !replaces) throw new Error(`ExpiringRedisServer cannot run: ${script}`);
-    if (this.liveEntry(key)?.value !== expected) return 0;
+    if (this.liveEntry(key)?.value !== other) return 0;
     if (deletes) this.entries.delete(key);
-    else await this.set(key, args[0], ...(args[1] ? ['EX', args[1]] : []));
+    else {
+      const [, , value, ttl] = keysAndArgs;
+      await this.set(key, value, ...(ttl ? ['EX', ttl] : []));
+    }
     return 1;
   }
 

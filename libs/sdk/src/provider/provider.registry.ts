@@ -1039,12 +1039,30 @@ export default class ProviderRegistry
     // Only instantiate GLOBAL-scoped providers (skip CONTEXT-scoped)
     // CONTEXT-scoped providers are built per-request via buildViews()
     const globalProviders = normalized.filter((rec) => this.getProviderScope(rec) === ProviderScope.GLOBAL);
-    return Promise.all(
-      globalProviders.map(async (rec) => {
-        await this.initiateOne(rec.provide, rec);
-        await this.bootstrapBuilt(rec.provide);
-      }),
-    );
+    // One at a time, each after those it depends on: one built beside an async dependency would get what that token
+    // held before (a plugin's default store) instead of the dependency added with it.
+    for (const rec of this.dependenciesFirst(globalProviders)) {
+      await this.initiateOne(rec.provide, rec);
+      await this.bootstrapBuilt(rec.provide);
+    }
+  }
+
+  /** The last record per token in `records`, ordered so each comes after the records among them it depends on. */
+  private dependenciesFirst(records: ProviderRecord[]): ProviderRecord[] {
+    const byToken = new Map(records.map((rec) => [rec.provide, rec]));
+    const ordered = new Map<Token, ProviderRecord>();
+    const visit = (rec: ProviderRecord, path: Set<Token>) => {
+      if (ordered.has(rec.provide) || path.has(rec.provide)) return;
+      path.add(rec.provide);
+      for (const dep of this.discoveryDeps(rec)) {
+        const depRec = byToken.get(dep);
+        if (depRec) visit(depRec, path);
+      }
+      path.delete(rec.provide);
+      ordered.set(rec.provide, rec);
+    };
+    for (const rec of byToken.values()) visit(rec, new Set());
+    return [...ordered.values()];
   }
 
   private getWithParents<T>(token: Token<T>): T {

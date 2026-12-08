@@ -323,16 +323,11 @@ describe('RememberUpstashProvider', () => {
       expect(mockKvClient.keys).toHaveBeenCalledWith('remember:*');
     });
 
-    it('should return empty array if both scan and keys fail', async () => {
-      const consoleSpy = jest.spyOn(console, 'warn').mockImplementation();
+    it('rejects when both scan and keys fail, rather than answering that there are no keys', async () => {
       mockKvClient.scan.mockRejectedValue(new Error('scan not supported'));
       mockKvClient.keys.mockRejectedValue(new Error('keys not supported'));
 
-      const result = await provider.keys();
-
-      expect(result).toEqual([]);
-      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('keys() operation not supported'));
-      consoleSpy.mockRestore();
+      await expect(provider.keys()).rejects.toThrow('keys not supported');
     });
 
     it('should use custom key prefix', async () => {

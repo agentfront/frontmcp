@@ -505,6 +505,8 @@ export class RememberAccessor {
       try {
         if (indexKey) await this.store.setValue(indexKey, written);
         await this.assertWithinQuota(entry);
+        const sessionIndexKey = this.sessionIndexKeyOfUserValue(entry);
+        if (sessionIndexKey) await this.store.delete(sessionIndexKey);
         await this.store.setValue(entry.key, serialized, ttlSeconds);
       } catch (error) {
         if (indexKey) await this.restoreIndexEntry(indexKey, written, previous);
@@ -515,6 +517,17 @@ export class RememberAccessor {
     await (indexKey ? oneWriteAtATime(this.store, indexKey, write) : write());
     // The 1.x copy goes only once its replacement is written
     await this.forgetLegacyToolEntry(key, entry.scope);
+  }
+
+  /**
+   * The index entry under the verified session for a session or tool value a signed-in user writes: one a reindex or an
+   * anonymous write in that session left, describing an older value. It goes before the value is written, so the
+   * retention sweep never removes the new value by the old one's age.
+   */
+  private sessionIndexKeyOfUserValue(entry: RememberIndexEntry): string | undefined {
+    const session = this.verifiedSessionId;
+    if (entry.scope === 'user' || entry.scope === 'global' || !session || !this.signedInIdentity) return undefined;
+    return ownerIndexKey(this.keyPrefix, `session:${session}`, entry.key);
   }
 
   /** Gives `indexKey` its TTL while it still holds `written`: an entry another operation replaced or erased stays so. */
