@@ -229,11 +229,13 @@ async function withReplay(
 ): Promise<{ request: Request; replay?: Request }> {
   if (request.body === null || typeof init?.body === 'string') return { request, replay: request.clone() };
   if (init?.body !== undefined && init.body !== null) return { request };
+  const signal = request.signal;
+  signal.throwIfAborted();
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readUnlessAborted(reader, signal);
     if (done) {
       const body = new Uint8Array(size);
       let offset = 0;
@@ -258,4 +260,22 @@ async function withReplay(
       return { request: new Request(request, { body: rest, duplex: 'half' } as RequestInit) };
     }
   }
+}
+
+function readUnlessAborted(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reader.cancel(signal.reason).catch(() => undefined);
+      reject(signal.reason);
+    };
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    reader
+      .read()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
