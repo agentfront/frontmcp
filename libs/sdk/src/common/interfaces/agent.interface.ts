@@ -9,7 +9,7 @@ import {
 import { type FrontMcpContext } from '../../context/frontmcp-context';
 import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
 import { type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
-import { performElicit } from '../../elicitation/helpers';
+import { performElicit, type ElicitContentOf, type ElicitFormSchema } from '../../elicitation/helpers';
 import { AgentMethodNotAvailableError, toMcpError } from '../../errors';
 import type { AIPlatformType, ClientInfo, McpLoggingLevel } from '../../notification';
 import { type CallSurface } from '../availability';
@@ -741,11 +741,11 @@ export class AgentContext<
    * }
    * ```
    */
-  protected async elicit<S extends ZodType>(
+  protected async elicit<S extends ElicitFormSchema>(
     message: string,
     requestedSchema: S,
     options?: ElicitOptions,
-  ): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> {
+  ): Promise<ElicitResult<ElicitContentOf<S>>> {
     return performElicit(
       {
         sessionId: this.authInfo.sessionId,

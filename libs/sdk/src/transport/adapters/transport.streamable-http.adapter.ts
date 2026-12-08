@@ -1,4 +1,4 @@
-import { toJSONSchema, type ZodType } from '@frontmcp/lazy-zod';
+import { type ZodType } from '@frontmcp/lazy-zod';
 import { type RequestId } from '@frontmcp/protocol';
 
 import { type ServerResponse } from '../../common';
@@ -203,7 +203,9 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       requestId,
       sessionId,
       message,
-      requestedSchema: toJSONSchema(requestedSchema as ZodType),
+      requestedSchema: (await import('../../schema/entry-schema.js')).elicitRequestedSchemaOf(
+        requestedSchema as ZodType,
+      ),
       options,
     });
 

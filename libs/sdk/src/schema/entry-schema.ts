@@ -103,6 +103,39 @@ export function requiredJsonSchema(
   );
 }
 
+/**
+ * The Zod schema an elicitation form's answer is checked with (#1841): a Zod schema as it is, a raw shape as
+ * `z.object()`, and a Standard Schema, TypeBox or JSON Schema object as the Zod schema FrontMCP builds around it.
+ */
+export function elicitFormSchemaOf(schema: unknown): ZodType {
+  return isZodSchema(schema) ? schema : resolveEntrySchema(schema).zod;
+}
+
+/**
+ * The `requestedSchema` an elicitation sends for a form schema: the declared schema's own JSON Schema when FrontMCP built
+ * `schema` around one, else Zod's. A form is a flat object, as MCP asks: a root that is not an object, a nested object
+ * field, or a schema that gives no JSON Schema throws an EntrySchemaError.
+ */
+export function elicitRequestedSchemaOf(schema: ZodType): JsonSchema {
+  const source = bridgedSchemaSource(schema);
+  const json = source ? source.jsonSchema('input') : (toJSONSchema(schema) as JsonSchema);
+  if (!json) {
+    throw new EntrySchemaError(
+      `An elicitation form (a ${source?.vendor} schema) gives no JSON Schema, which the client needs: use a schema ` +
+        `that implements Standard JSON Schema (for Valibot, wrap it in toStandardJsonSchema()).`,
+    );
+  }
+  if (json['type'] !== 'object') {
+    throw new EntrySchemaError('An elicitation form must describe an object, as MCP asks for named fields.');
+  }
+  const properties = (json['properties'] ?? {}) as Record<string, { type?: unknown }>;
+  const nested = Object.keys(properties).filter((name) => properties[name]?.type === 'object');
+  if (nested.length > 0) {
+    throw new EntrySchemaError(`An elicitation form is flat, as MCP asks: ${nested.join(', ')} is an object.`);
+  }
+  return json;
+}
+
 /** A JSON Schema an entry's input must have: an object at the root, as MCP lists arguments. */
 export function assertObjectInputJsonSchema(entry: string, json: JsonSchema, field = 'inputSchema'): JsonSchema {
   if (json['type'] === 'object') return json;

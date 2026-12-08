@@ -5,7 +5,7 @@ description: this.elicit — request interactive input mid-execution. Server ena
 
 # Elicitation
 
-`this.elicit(message, requestedSchema)` lets a tool ask for additional input mid-execution. The MCP client renders a UI (form / prompt), the user fills it in, and the response flows back to your `execute()` body. `requestedSchema` must be a Zod schema (e.g. `z.object({...})`), not a raw field map.
+`this.elicit(message, requestedSchema)` lets a tool ask for additional input mid-execution. The MCP client renders a UI (form / prompt), the user fills it in, and the response flows back to your `execute()` body. `requestedSchema` is a Zod schema (`z.object({...})`) or raw shape, or any other schema library: see [Other schema libraries](#other-schema-libraries). A form is a flat object, as MCP asks: a root that is not an object, or a field that is itself an object, fails with `ENTRY_SCHEMA_INVALID`.
 
 ## Prerequisite — enable at server level
 
@@ -78,6 +78,21 @@ const result = await this.elicit('Authorize GitHub access', z.object({}), {
   elicitationId,
 });
 ```
+
+## Other schema libraries
+
+`this.elicit()` takes the schemas `inputSchema` takes: any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object (#1841). The client is sent the library's JSON Schema as `requestedSchema`, the answer is checked with the library's own validator, and `result.content` is typed from the schema.
+
+```typescript
+import { type } from 'arktype';
+
+const answer = await this.elicit('Approve the trip?', type({ approved: 'boolean', 'note?': 'string<=20' }));
+if (answer.status === 'accept' && answer.content?.approved) {
+  // answer.content is { approved: boolean; note?: string }
+}
+```
+
+A Valibot schema needs `toStandardJsonSchema()` from `@valibot/to-json-schema`, so the client gets its JSON Schema; without it the call fails with `ENTRY_SCHEMA_INVALID`.
 
 ## Multiple fields, optional fields, defaults
 

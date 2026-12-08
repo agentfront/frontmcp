@@ -2016,3 +2016,27 @@ class OrderResource extends ResourceContext<{ id: number }> {
 ```
 
 **Automatic fix:** no
+
+## BC2-142: this.elicit() takes any schema, and a form is a flat object
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `this.elicit(message, requestedSchema)` takes a Zod schema: a session client is sent `toJSONSchema()` of it, whatever its shape, so a form whose root is not an object, or that nests an object field, reached clients that can't show it, and a raw shape worked only on 2026-07-28 and in the fallback (#1841). In 2.0 it takes a Zod schema or raw shape, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object on every path (session, 2026-07-28, fallback and persistent questions): the client is sent the library's JSON Schema as `requestedSchema`, the answer is checked with the library's own validator (a mismatch is `INVALID_INPUT` with each issue's `path`, as before), and `result.content` is typed from the schema (`ElicitFormSchema`, `ElicitContentOf`). A form is a flat object, as MCP asks: a schema whose JSON Schema is not an object, has a field that is an object, or gives no JSON Schema (Valibot without `toStandardJsonSchema()`) fails the call with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`) before anything is sent. What stays the same: a Zod object of primitive, enum and array fields is sent and checked as in 1.x. To change: flatten a form with a nested object into fields of its own, or ask twice.
+
+**Before:**
+
+```typescript
+// 1.x: a nested object field was sent to the client as it was
+const answer = await this.elicit('Where to?', z.object({ address: z.object({ city: z.string() }) }));
+```
+
+**After:**
+
+```typescript
+// 2.0: the same form fails with ENTRY_SCHEMA_INVALID: a form is flat
+const answer = await this.elicit('Where to?', z.object({ city: z.string(), street: z.string() }));
+// 2.0: any schema library
+const approval = await this.elicit('Approve?', type({ approved: 'boolean' })); // content: { approved: boolean }
+```
+
+**Automatic fix:** no

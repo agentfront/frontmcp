@@ -1,7 +1,8 @@
-import { toJSONSchema, internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
+import { internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
 import { randomUUID } from '@frontmcp/utils';
 
 import { ElicitationNotSupportedError, InvalidInputError } from '../../errors';
+import { elicitRequestedSchemaOf } from '../../schema/entry-schema';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult, type PersistOptions } from '../elicitation.types';
 import { type ElicitHelperDeps } from '../helpers/elicit.helper';
 import { questionSubjectOf } from './question-subject';
@@ -65,7 +66,7 @@ export async function askPersistentQuestion<S extends ZodType>(
     subject,
     key: options.key,
     message,
-    requestedSchema: toJSONSchema(schema) as Record<string, unknown>,
+    requestedSchema: elicitRequestedSchemaOf(schema),
     ttlMs: options.ttlMs,
     waiter: `call-${randomUUID()}`,
   };

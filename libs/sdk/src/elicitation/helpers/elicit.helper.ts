@@ -7,7 +7,7 @@
  * @module elicitation/helpers/elicit.helper
  */
 
-import { toJSONSchema, internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
+import { type ZodType } from '@frontmcp/lazy-zod';
 import { awaitOutsideRequest, randomUUID } from '@frontmcp/utils';
 
 import { type FrontMcpContext } from '../../context';
@@ -18,6 +18,7 @@ import {
   InvalidInputError,
 } from '../../errors';
 import { supportsElicitation, type ClientCapabilities } from '../../notification';
+import type { EntrySchema, InferEntrySchema } from '../../schema/entry-schema.types';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult } from '../elicitation.types';
 import { type PersistentQuestions } from '../questions/question-scope.helper';
 import { checkedElicitAnswer } from './checked-elicit-answer';
@@ -90,12 +91,22 @@ export interface ElicitHelperDeps {
  * @throws {ElicitationNotSupportedError} If transport is not available
  * @throws {ElicitationFallbackRequired} If client doesn't support elicitation (caught by flow)
  */
-export async function performElicit<S extends ZodType>(
+/**
+ * A schema an elicitation form takes (#1841): a Zod schema or raw shape, any Standard Schema (Valibot, ArkType, ...), a
+ * TypeBox schema or a plain JSON Schema object, describing a flat object.
+ */
+export type ElicitFormSchema = ZodType | EntrySchema;
+
+/** The content an accepted answer to a form of this schema gives. */
+export type ElicitContentOf<S> = S extends ZodType<infer O> ? O : InferEntrySchema<S>;
+
+export async function performElicit<S extends ElicitFormSchema>(
   deps: ElicitHelperDeps,
   message: string,
   requestedSchema: S,
   options?: ElicitOptions,
-): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> {
+): Promise<ElicitResult<ElicitContentOf<S>>> {
+  type Result = ElicitResult<ElicitContentOf<S>>;
   const { sessionId, getClientCapabilities, tryGetContext, entryName, entryInput, elicitationEnabled } = deps;
 
   // 0. Check if elicitation is enabled in server configuration
@@ -104,9 +115,13 @@ export async function performElicit<S extends ZodType>(
     throw new ElicitationDisabledError();
   }
 
+  // Loaded with the first question, so a server that never asks one does not load it
+  const { elicitFormSchemaOf, elicitRequestedSchemaOf } = await import('../../schema/entry-schema.js');
+  const zodSchema = elicitFormSchemaOf(requestedSchema);
+
   if (options?.persist) {
     const { elicitPersistent } = await import('../questions/ask-question.js');
-    return elicitPersistent(deps, message, requestedSchema, { ...options, persist: options.persist });
+    return (await elicitPersistent(deps, message, zodSchema, { ...options, persist: options.persist })) as Result;
   }
 
   // A URL-mode question names the page that answers it, and the id that correlates its completion
@@ -139,19 +154,17 @@ export async function performElicit<S extends ZodType>(
     );
   }
   if (mrtr) {
-    const zodSchema =
-      requestedSchema instanceof z.ZodType ? requestedSchema : z.object(requestedSchema as z.ZodRawShape);
     const answer = mrtr.resolveElicitation(
       {
         message,
-        requestedSchema: toJSONSchema(zodSchema) as Record<string, unknown>,
+        requestedSchema: elicitRequestedSchemaOf(zodSchema),
         ...(elicitOptions?.mode ? { mode: elicitOptions.mode } : {}),
         ...(elicitOptions?.url ? { url: elicitOptions.url } : {}),
         ...(elicitOptions?.elicitationId ? { elicitationId: elicitOptions.elicitationId } : {}),
       },
       deps.inputKey,
     );
-    return checkedElicitAnswer(answer, requestedSchema, elicitOptions);
+    return (await checkedElicitAnswer(answer, zodSchema, elicitOptions)) as Result;
   }
 
   // 2. Validate session
@@ -164,7 +177,7 @@ export async function performElicit<S extends ZodType>(
   if (preResolved) {
     // Clear the pre-resolved result to prevent reuse
     ctx?.clearPreResolvedElicitResult?.();
-    return checkedElicitAnswer(preResolved, requestedSchema, elicitOptions);
+    return (await checkedElicitAnswer(preResolved, zodSchema, elicitOptions)) as Result;
   }
 
   // 4. Check client capabilities
@@ -177,11 +190,8 @@ export async function performElicit<S extends ZodType>(
     const elicitId = elicitOptions?.elicitationId || generateElicitationId();
     const ttl = elicitOptions?.ttl ?? DEFAULT_ELICIT_TTL;
 
-    // Convert Zod schema to JSON Schema for the fallback response
-    // Wrap in z.object if it's a raw shape (plain object), otherwise use as-is
-    const zodSchema =
-      requestedSchema instanceof z.ZodType ? requestedSchema : z.object(requestedSchema as z.ZodRawShape);
-    const jsonSchema = toJSONSchema(zodSchema) as Record<string, unknown>;
+    // The form's JSON Schema for the fallback response
+    const jsonSchema = elicitRequestedSchemaOf(zodSchema);
 
     throw new ElicitationFallbackRequired(elicitId, message, jsonSchema, entryName, entryInput, ttl);
   }
@@ -194,7 +204,7 @@ export async function performElicit<S extends ZodType>(
 
   // 6. Send elicit request (timeout throws ElicitationTimeoutError); the transport checks the answer
   // The client may call the server before it answers; in a browser build that means stepping aside.
-  return awaitOutsideRequest(transport.elicit(message, requestedSchema, elicitOptions));
+  return (await awaitOutsideRequest(transport.elicit(message, zodSchema, elicitOptions))) as Result;
 }
 
 /**

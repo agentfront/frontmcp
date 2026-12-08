@@ -6,7 +6,14 @@
  * @module elicitation/helpers
  */
 
-export { performElicit, generateElicitationId, type ElicitHelperDeps, type ElicitTransport } from './elicit.helper';
+export {
+  performElicit,
+  generateElicitationId,
+  type ElicitContentOf,
+  type ElicitFormSchema,
+  type ElicitHelperDeps,
+  type ElicitTransport,
+} from './elicit.helper';
 export {
   performListRoots,
   performSample,
