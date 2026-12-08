@@ -91,15 +91,15 @@ export class AuthProvidersConnect {
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
    * signed in. Undefined when the provider has no connect page, or a named `connection` and no `connections: true`.
-   * `url` asks for no confirmation code: it is the link an answer that asks the client nothing gives the model. With
-   * `confirmationCode`, for a client that is asked to open pages by URL elicitation, `confirmation` is a second link
-   * that asks for its code, which only that elicitation opens and shows.
+   * With `confirmationCode`, for a client that is asked to open pages by URL elicitation, `url` asks for
+   * `confirmationCode`, which only that elicitation shows, and `codeFreeUrl` is a second link that asks for none: the one
+   * an answer that asks the client nothing gives the model.
    */
   linkFor(
     providerName: string,
     ctx: FrontMcpContext | undefined,
     connection?: string,
-  ): { url: string; confirmation?: { url: string; code: string } } | { signInRequired: true } | undefined {
+  ): { url: string; confirmationCode?: string; codeFreeUrl?: string } | { signInRequired: true } | undefined {
     const config = this.options.registry.get(providerName);
     if (!config?.connect || config.scope !== 'user') return undefined;
     const named = namedConnectionOf(connection);
@@ -117,11 +117,15 @@ export class AuthProvidersConnect {
       exp: Date.now() + CONNECT_LINK_TTL_MS,
       ...(confirm && { confirm: true as const }),
     });
-    const url = this.urlOf(link(false), ctx);
-    if (!this.options.confirmationCode || !this.options.asksByUrlElicitation?.(ctx)) return { url };
+    if (!this.options.confirmationCode || !this.options.asksByUrlElicitation?.(ctx)) {
+      return { url: this.urlOf(link(false), ctx) };
+    }
     const confirmed = link(true);
-    const code = connectConfirmationCode(this.options.signingSecret, confirmed.jti);
-    return { url, confirmation: { url: this.urlOf(confirmed, ctx), code } };
+    return {
+      url: this.urlOf(confirmed, ctx),
+      confirmationCode: connectConfirmationCode(this.options.signingSecret, confirmed.jti),
+      codeFreeUrl: this.urlOf(link(false), ctx),
+    };
   }
 
   /** The URL of a signed connect link. */

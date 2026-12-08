@@ -195,8 +195,9 @@ async function missingProviderOf(
   // 3. The provider's connect page, for a caller connected by neither
   const connectPage = connectPages?.(provider.name, connection);
   if (connectPage && 'url' in connectPage) {
-    const { url, confirmation } = connectPage;
-    return { name, authUrl: url, ...(confirmation !== undefined && { confirmation }) };
+    const { url, confirmationCode, codeFreeUrl } = connectPage;
+    if (confirmationCode === undefined) return { name, authUrl: url };
+    return { name, authUrl: codeFreeUrl ?? url, confirmation: { url, code: confirmationCode } };
   }
   if (connectPage) return { name, signInRequired: true };
   if (viaCredentials) return viaCredentials;
