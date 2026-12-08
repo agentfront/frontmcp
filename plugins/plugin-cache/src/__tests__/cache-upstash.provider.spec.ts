@@ -132,12 +132,12 @@ describe('CacheUpstashProvider', () => {
       expect(mockKvSet).toHaveBeenCalledWith('cache:objkey', JSON.stringify(value), { ex: 60 * 60 * 24 });
     });
 
-    it('should store string values directly', async () => {
+    it('should store string values JSON-encoded', async () => {
       const provider = new CacheUpstashProvider();
 
       await provider.setValue('strkey', 'plain string');
 
-      expect(mockKvSet).toHaveBeenCalledWith('cache:strkey', 'plain string', { ex: 60 * 60 * 24 });
+      expect(mockKvSet).toHaveBeenCalledWith('cache:strkey', '"plain string"', { ex: 60 * 60 * 24 });
     });
 
     it('should use custom TTL when provided', async () => {
@@ -145,7 +145,7 @@ describe('CacheUpstashProvider', () => {
 
       await provider.setValue('key', 'value', 1800);
 
-      expect(mockKvSet).toHaveBeenCalledWith('cache:key', 'value', { ex: 1800 });
+      expect(mockKvSet).toHaveBeenCalledWith('cache:key', '"value"', { ex: 1800 });
     });
 
     it('should store without TTL when explicit TTL is 0', async () => {
@@ -154,7 +154,7 @@ describe('CacheUpstashProvider', () => {
       await provider.setValue('key', 'value', 0);
 
       // TTL of 0 means no expiration
-      expect(mockKvSet).toHaveBeenCalledWith('cache:key', 'value');
+      expect(mockKvSet).toHaveBeenCalledWith('cache:key', '"value"');
     });
 
     it('should store without TTL when defaultTTL is 0', async () => {
@@ -162,7 +162,7 @@ describe('CacheUpstashProvider', () => {
 
       await provider.setValue('key', 'value');
 
-      expect(mockKvSet).toHaveBeenCalledWith('cache:key', 'value');
+      expect(mockKvSet).toHaveBeenCalledWith('cache:key', '"value"');
     });
 
     it('should store without TTL when TTL is negative', async () => {
@@ -171,7 +171,7 @@ describe('CacheUpstashProvider', () => {
       await provider.setValue('key', 'value');
 
       // When defaultTTL is negative, it should not set { ex: ... }
-      expect(mockKvSet).toHaveBeenCalledWith('cache:key', 'value');
+      expect(mockKvSet).toHaveBeenCalledWith('cache:key', '"value"');
     });
 
     it('should stringify arrays', async () => {

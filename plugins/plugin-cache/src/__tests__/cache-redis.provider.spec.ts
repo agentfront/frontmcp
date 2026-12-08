@@ -116,12 +116,12 @@ describe('CacheRedisProvider', () => {
   });
 
   describe('setValue', () => {
-    it('should set string value without TTL', async () => {
+    it('should set a string value JSON-encoded, without TTL', async () => {
       mockClient.set.mockResolvedValue('OK');
 
       await provider.setValue('key', 'value');
 
-      expect(mockClient.set).toHaveBeenCalledWith('key', 'value');
+      expect(mockClient.set).toHaveBeenCalledWith('key', '"value"');
     });
 
     it('should set object value (JSON stringify)', async () => {
@@ -138,7 +138,7 @@ describe('CacheRedisProvider', () => {
 
       await provider.setValue('key', 'value', 60);
 
-      expect(mockClient.set).toHaveBeenCalledWith('key', 'value', 'EX', 60);
+      expect(mockClient.set).toHaveBeenCalledWith('key', '"value"', 'EX', 60);
     });
 
     it('should not set TTL for zero seconds', async () => {
@@ -146,7 +146,7 @@ describe('CacheRedisProvider', () => {
 
       await provider.setValue('key', 'value', 0);
 
-      expect(mockClient.set).toHaveBeenCalledWith('key', 'value');
+      expect(mockClient.set).toHaveBeenCalledWith('key', '"value"');
     });
 
     it('should not set TTL for negative seconds', async () => {
@@ -154,7 +154,7 @@ describe('CacheRedisProvider', () => {
 
       await provider.setValue('key', 'value', -5);
 
-      expect(mockClient.set).toHaveBeenCalledWith('key', 'value');
+      expect(mockClient.set).toHaveBeenCalledWith('key', '"value"');
     });
   });
 

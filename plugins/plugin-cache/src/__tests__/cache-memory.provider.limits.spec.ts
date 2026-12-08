@@ -1,6 +1,6 @@
 /**
  * The memory store keeps at most `maxEntries` entries and `maxBytes` bytes, and removes the least recently
- * used entry first when a new one goes past either limit.
+ * used entry first when a new one goes past either limit. An entry counts its key and its value's JSON form.
  */
 import 'reflect-metadata';
 
@@ -72,7 +72,10 @@ describe('CacheMemoryProvider limits', () => {
 
     expect(await store.getValue('a')).toBe('second');
     expect(await store.getValue('b')).toBe('b');
-    expect(store.getStats()).toMatchObject({ entries: 2, bytes: 'a'.length + 'second'.length + 2 });
+    expect(store.getStats()).toMatchObject({
+      entries: 2,
+      bytes: 'a'.length + '"second"'.length + 'b'.length + '"b"'.length,
+    });
   });
 
   it('removes the least recently used entries when the bytes go past maxBytes', async () => {
@@ -82,23 +85,23 @@ describe('CacheMemoryProvider limits', () => {
     await store.setValue('k3', '0123456789');
 
     expect(await keptKeys(store, ['k1', 'k2', 'k3'])).toEqual(['k2', 'k3']);
-    expect(store.getStats().bytes).toBe(24);
+    expect(store.getStats().bytes).toBe(2 * ('k1'.length + '"0123456789"'.length));
   });
 
   it('counts bytes as UTF-8', async () => {
     const store = storeWith();
     await store.setValue('k', 'é€😀');
 
-    expect(store.getStats().bytes).toBe(1 + 2 + 3 + 4);
+    expect(store.getStats().bytes).toBe(1 + 2 + 3 + 4 + '""'.length);
   });
 
-  it('counts an unpaired surrogate as three bytes, and the character after it on its own', async () => {
+  it('counts an unpaired surrogate in a key as three bytes, and the character after it on its own', async () => {
     const store = storeWith({ maxBytes: 6 });
-    await store.setValue('k', '\ud800€');
+    await store.setValue('\ud800€', 1);
 
-    expect(await store.exists('k')).toBe(false);
-    await store.setValue('k', '\ud800a');
-    expect(store.getStats().bytes).toBe(1 + 3 + 1);
+    expect(await store.exists('\ud800€')).toBe(false);
+    await store.setValue('\ud800a', 1);
+    expect(store.getStats().bytes).toBe(3 + 1 + 1);
   });
 
   it('keeps nothing for a value with no JSON form, and drops the entry it would replace', async () => {
@@ -137,7 +140,7 @@ describe('CacheMemoryProvider limits', () => {
       await store.delete('gone');
       jest.advanceTimersByTime(1500);
 
-      expect(store.getStats()).toMatchObject({ entries: 1, bytes: 'kept'.length + 'value'.length });
+      expect(store.getStats()).toMatchObject({ entries: 1, bytes: 'kept'.length + '"value"'.length });
     } finally {
       jest.useRealTimers();
     }

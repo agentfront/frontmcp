@@ -44,9 +44,9 @@ export default class CacheRedisProvider implements CacheStoreInterface {
     this.client.on('error', (err) => console.error('[Redis] Error:', err));
   }
 
-  /** Set a value (auto-stringifies objects) */
+  /** Set a value, JSON-encoded so a string, object or JSON primitive reads back with its type */
   async setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
-    const strValue = typeof value === 'string' ? value : JSON.stringify(value);
+    const strValue = JSON.stringify(value);
     if (ttlSeconds && ttlSeconds > 0) {
       await this.client.set(this.keyPrefix + key, strValue, 'EX', ttlSeconds);
     } else {
