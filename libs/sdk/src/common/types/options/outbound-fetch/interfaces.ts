@@ -39,7 +39,7 @@ export interface OutboundFetchOptionsInterface {
    * Where `this.fetch()` may connect. By default it refuses loopback, private, link-local and cloud metadata
    * addresses, checked after DNS on each redirect hop, and connects to the address it checked. Where `fetch` goes
    * through a proxy dispatcher, or a request passes its own `dispatcher`, each hop is checked before it is sent and the
-   * connection resolves the name again.
+   * connection resolves the name again, unless `egress.strict` refuses such a request.
    */
   egress?: FetchEgressOptionsInterface;
 }
@@ -68,4 +68,12 @@ export interface FetchEgressOptionsInterface {
    * answer holds it. @default []
    */
   deny?: string[];
+
+  /**
+   * Refuse a request whose connection cannot be pinned to the addresses that were checked: through a proxy dispatcher
+   * (`setGlobalDispatcher`, `NODE_USE_ENV_PROXY`), with a request's own `dispatcher`, or on a runtime without DNS
+   * (edge, browser). A host an `allow` entry names, or an IP literal, is checked without DNS and still reached.
+   * @default false
+   */
+  strict?: boolean;
 }

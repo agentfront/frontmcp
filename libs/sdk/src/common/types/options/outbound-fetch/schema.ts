@@ -18,6 +18,7 @@ export const fetchEgressOptionsSchema = z.object({
   allowPrivate: z.boolean().optional().default(false),
   allow: egressEntriesSchema,
   deny: egressEntriesSchema,
+  strict: z.boolean().optional().default(false),
 } satisfies RawZodShape<FetchEgressOptionsInterface>);
 
 /**

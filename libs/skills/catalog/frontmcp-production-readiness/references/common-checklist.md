@@ -51,7 +51,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 - [ ] Path parameters and query params are validated
 - [ ] File paths are sanitized to prevent directory traversal
 - [ ] SQL queries use parameterized statements (never string interpolation)
-- [ ] `fetch.egress` lists exactly the internal services `this.fetch` must reach (`allow` hosts and CIDRs, or `allowPrivate`); everything else private, link-local or cloud metadata stays refused with `EGRESS_DENIED` (since 2.0). Behind a proxy dispatcher or on Workers the checks are weaker: see `create-tool` execution context
+- [ ] `fetch.egress` lists exactly the internal services `this.fetch` must reach (`allow` hosts and CIDRs, or `allowPrivate`); everything else private, link-local or cloud metadata stays refused with `EGRESS_DENIED` (since 2.0). Behind a proxy dispatcher or on Workers the checks are weaker: set `fetch.egress.strict: true` to refuse what cannot be pinned (see `create-tool` execution context)
 
 ### Secrets Management
 

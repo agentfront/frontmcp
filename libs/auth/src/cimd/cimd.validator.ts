@@ -301,7 +301,12 @@ export function fetchHasOwnDispatcher(): boolean {
   if (dispatcherName !== 'Agent') return true;
   const optionsKey = Object.getOwnPropertySymbols(dispatcher).find((key) => key.description === 'options');
   const options = optionsKey ? (dispatcher[optionsKey] as Record<string, unknown> | undefined) : undefined;
-  return !options || Object.values(options).some((value) => value !== undefined && value !== null);
+  return !options || Object.entries(options).some(([name, value]) => !isDefaultAgentOption(name, value));
+}
+
+/** An option the plain `Agent` Node creates for `fetch` holds: unset, or `maxOrigins: Infinity` (Node 24's undici). */
+function isDefaultAgentOption(name: string, value: unknown): boolean {
+  return value === undefined || value === null || (name === 'maxOrigins' && value === Infinity);
 }
 
 /**

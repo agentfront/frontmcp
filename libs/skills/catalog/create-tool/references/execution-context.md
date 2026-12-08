@@ -120,7 +120,7 @@ this.fetch(url, {
 })
 ```
 
-`allowPrivate: true` opens loopback, private and carrier-grade NAT addresses; link-local and metadata addresses stay refused unless an `allow` entry names them. Behind a proxy dispatcher (`setGlobalDispatcher`, `NODE_USE_ENV_PROXY`) each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes only the host rules and IP literals are checked (there is no DNS step), and in a browser only the first URL. A test that calls a local mock server through `this.fetch` needs `allowPrivate` or an `allow` entry.
+`allowPrivate: true` opens loopback, private and carrier-grade NAT addresses; link-local and metadata addresses stay refused unless an `allow` entry names them. Behind a proxy dispatcher (`setGlobalDispatcher`, `NODE_USE_ENV_PROXY`) each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes only the host rules and IP literals are checked (there is no DNS step), and in a browser only the first URL. For a hard guarantee set `strict: true`: a request whose connection cannot be pinned (a proxy dispatcher, a request's own `dispatcher`, an edge runtime or a browser) is then refused with `EGRESS_DENIED` before anything is sent, unless an `allow` entry names its host or it is an IP literal. A test that calls a local mock server through `this.fetch` needs `allowPrivate` or an `allow` entry.
 
 The configured `requestTimeout` (30s by default) applies when you pass no `signal` in the options, and so does the `Request`'s own signal; a `signal` passed in the options replaces both. `this.fetch()` is also aborted with `this.signal`, so a cancelled or timed-out call stops its requests.
 
