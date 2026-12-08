@@ -43,7 +43,15 @@ function withCheckedOptions(options: RememberPluginOptionsInput): RememberPlugin
   if ((options.type as string | undefined) === 'vercel-kv') {
     throw new RememberConfigurationError(vercelKvRemovedMessage("RememberPlugin type 'vercel-kv'", "type: 'upstash'"));
   }
-  const { storage } = options as { storage?: unknown };
+  const { storage, config, client } = options as { storage?: unknown; config?: unknown; client?: unknown };
+  if (options.type === 'redis' && !config) {
+    throw new RememberConfigurationError(
+      "RememberPlugin type: 'redis' needs config, the Redis to connect to, such as { host: 'localhost', port: 6379 }",
+    );
+  }
+  if (options.type === 'redis-client' && !client) {
+    throw new RememberConfigurationError("RememberPlugin type: 'redis-client' needs client, a Redis client you made");
+  }
   if (options.type === 'storage' && (typeof storage !== 'object' || storage === null)) {
     throw new RememberConfigurationError(
       "RememberPlugin type: 'storage' needs storage, the store to keep memories in, such as { type: 'cloudflare-kv' }",
