@@ -94,6 +94,73 @@ class LateAnsweredJob extends JobContext {
   }
 }
 
+/** An output schema whose synchronous validator takes 60 ms. */
+const slowOutput = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'slow',
+    validate: (value: unknown) => {
+      const until = Date.now() + 60;
+      while (Date.now() < until);
+      return { value };
+    },
+  },
+};
+
+const cleanups: string[] = [];
+
+@Job({ name: 'skipped_finalize_job', inputSchema: {}, outputSchema: doubledHours, outputJsonSchema: hoursJsonSchema })
+class SkippedFinalizeJob extends JobContext {
+  async execute() {
+    return { hours: 1 };
+  }
+}
+
+@Job({
+  name: 'answered_skipped_finalize_job',
+  inputSchema: {},
+  outputSchema: doubledHours,
+  outputJsonSchema: hoursJsonSchema,
+})
+class AnsweredSkippedFinalizeJob extends JobContext {
+  async execute() {
+    return { hours: 1 };
+  }
+}
+
+@Job({
+  name: 'replaced_stuck_job',
+  inputSchema: {},
+  outputSchema: stuckOutput,
+  outputJsonSchema: { type: 'object' },
+  timeout: 20,
+  retry: { maxAttempts: 2, backoffMs: 1 },
+  cleanup: (_job, reason) => {
+    cleanups.push(reason);
+  },
+})
+class ReplacedStuckJob extends JobContext {
+  async execute() {
+    return {};
+  }
+}
+
+@Job({
+  name: 'slow_output_job',
+  inputSchema: {},
+  outputSchema: slowOutput,
+  outputJsonSchema: { type: 'object' },
+  cleanup: (_job, reason) => {
+    cleanups.push(reason);
+  },
+})
+class SlowOutputJob extends JobContext {
+  async execute() {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return {};
+  }
+}
+
 let cachedAnswer: unknown;
 let lateAnswer: unknown;
 
@@ -105,14 +172,23 @@ let lateAnswer: unknown;
 class AnswerCachePlugin {
   @JobHook.Will('execute')
   answer(flowCtx: FlowCtxOf<'jobs:execute-job'>) {
-    if (['answered_job', 'stuck_answered_job'].includes(flowCtx.state.job?.name ?? ''))
+    if (['answered_job', 'stuck_answered_job', 'answered_skipped_finalize_job'].includes(flowCtx.state.job?.name ?? ''))
       flowCtx.respond({ result: cachedAnswer, logs: [] });
+  }
+
+  @JobHook.Around('execute')
+  async replaceAfterExecute(flowCtx: FlowCtxOf<'jobs:execute-job'>, next: () => Promise<void>) {
+    await next();
+    if (flowCtx.state.job?.name === 'replaced_stuck_job') flowCtx.respond({ result: {}, logs: [] });
   }
 
   @JobHook.Around('finalize')
   async replace(flowCtx: FlowCtxOf<'jobs:execute-job'>, next: () => Promise<void>) {
+    const name = flowCtx.state.job?.name;
+    if (name === 'skipped_finalize_job') return flowCtx.respond({ result: lateAnswer, logs: [] });
+    if (name === 'answered_skipped_finalize_job') return;
     await next();
-    if (flowCtx.state.job?.name === 'late_answered_job') flowCtx.respond({ result: lateAnswer, logs: [] });
+    if (name === 'late_answered_job') flowCtx.respond({ result: lateAnswer, logs: [] });
   }
 }
 
@@ -120,7 +196,18 @@ class AnswerCachePlugin {
   id: 'hours',
   name: 'Hours',
   plugins: [AnswerCachePlugin],
-  jobs: [DoubledJob, AnsweredJob, StuckJob, StuckOutputJob, StuckAnsweredJob, LateAnsweredJob],
+  jobs: [
+    DoubledJob,
+    AnsweredJob,
+    StuckJob,
+    StuckOutputJob,
+    StuckAnsweredJob,
+    LateAnsweredJob,
+    SkippedFinalizeJob,
+    AnsweredSkippedFinalizeJob,
+    ReplacedStuckJob,
+    SlowOutputJob,
+  ],
 })
 class HoursApp {}
 
@@ -147,6 +234,7 @@ describe('jobs with asynchronous schemas', () => {
 
   beforeEach(() => {
     doubledRuns = 0;
+    cleanups.length = 0;
   });
 
   function jobNamed(name: string) {
@@ -273,6 +361,90 @@ describe('jobs with asynchronous schemas', () => {
       await expect(
         runJobAttemptFlow({ job: jobNamed('late_answered_job'), input: {}, attempt: 1, authInfo: {} }),
       ).rejects.toBeInstanceOf(InvalidOutputError);
+    });
+  });
+
+  describe("a hook's answer given by an Around('finalize') hook that skips the stage", () => {
+    it('is checked by the asynchronous validator', async () => {
+      lateAnswer = { hours: 4 };
+
+      const result = await runJobAttemptFlow({
+        job: jobNamed('skipped_finalize_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+      });
+
+      expect(result.result).toEqual({ hours: 8 });
+    });
+
+    it('fails the attempt with InvalidOutputError when the validator refuses it', async () => {
+      lateAnswer = { hours: 'four' };
+
+      await expect(
+        runJobAttemptFlow({ job: jobNamed('skipped_finalize_job'), input: {}, attempt: 1, authInfo: {} }),
+      ).rejects.toBeInstanceOf(InvalidOutputError);
+    });
+
+    it('returns the checked answer of an earlier hook, not the answer as the hook gave it', async () => {
+      cachedAnswer = { hours: 5 };
+
+      const result = await runJobAttemptFlow({
+        job: jobNamed('answered_skipped_finalize_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+      });
+
+      expect(result.result).toEqual({ hours: 10 });
+    });
+  });
+
+  describe("a check of a hook's answer that runs past the attempt's timeout", () => {
+    it("runs the job's cleanup once before the attempt fails with JobTimeoutError", async () => {
+      const attempt = runJobAttemptFlow({
+        job: jobNamed('replaced_stuck_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+        timeoutMs: 20,
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(JobTimeoutError);
+      expect(cleanups).toEqual(['timeout']);
+    });
+
+    it('runs the cleanup of each attempt before the manager retries it', async () => {
+      await expect(manager.executeJob(jobNamed('replaced_stuck_job'), {})).rejects.toBeInstanceOf(JobTimeoutError);
+
+      expect(cleanups).toEqual(['timeout', 'timeout']);
+    });
+  });
+
+  describe("an output validator that ends past the attempt's timeout", () => {
+    it('fails the attempt with JobTimeoutError, though it settled synchronously', async () => {
+      const attempt = runJobAttemptFlow({
+        job: jobNamed('slow_output_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+        timeoutMs: 50,
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(JobTimeoutError);
+      expect(cleanups).toEqual(['timeout']);
+    });
+
+    it('completes when the attempt has time left', async () => {
+      const result = await runJobAttemptFlow({
+        job: jobNamed('slow_output_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+        timeoutMs: 5_000,
+      });
+
+      expect(result.result).toEqual({});
     });
   });
 

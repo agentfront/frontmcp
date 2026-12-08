@@ -100,11 +100,11 @@ export interface JobAttemptRequest {
 }
 
 /**
- * Where an attempt leaves the check of an answer a hook gave after `finalize` settled the attempt's own, so its caller
- * awaits that check, which may be asynchronous, instead of the flow's synchronous one.
+ * Where an attempt leaves how to settle the answer its flow returned: an answer a hook gave that no stage checked (one
+ * given after `finalize`, or by a hook that skipped it) is checked then, before the attempt returns it.
  */
 export interface JobLateAnswer {
-  checking?: Promise<JobAttemptResult>;
+  resultOf?: (answer: JobAttemptResult) => Promise<JobAttemptResult>;
 }
 
 /** What a successful attempt returns. */
@@ -128,8 +128,8 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
   // The slot the attempt's `admit` stage takes is freed here, however the flow ends.
   const admission: JobAdmissionSlot | undefined = request.admission?.slot();
   const lateAnswer: JobLateAnswer = {};
-  const run = () =>
-    scope.runFlowForOutput(EXECUTE_JOB_FLOW, {
+  const run = async () => {
+    const answer = await scope.runFlowForOutput(EXECUTE_JOB_FLOW, {
       job,
       input: request.input,
       attempt: request.attempt,
@@ -146,12 +146,14 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
         lateAnswer,
       },
     });
+    return lateAnswer.resultOf ? lateAnswer.resultOf(answer) : answer;
+  };
 
   try {
     const storage = contextStorageOf(scope);
-    const answer =
-      !context || !storage || storage.getStore() === context ? await run() : await storage.runWithContext(context, run);
-    return lateAnswer.checking ? await lateAnswer.checking : answer;
+    return !context || !storage || storage.getStore() === context
+      ? await run()
+      : await storage.runWithContext(context, run);
   } finally {
     admission?.release();
   }
