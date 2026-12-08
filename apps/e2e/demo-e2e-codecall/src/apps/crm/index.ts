@@ -7,6 +7,7 @@ import ActivitiesListTool from './tools/activities-list.tool';
 import ActivitiesLogTool from './tools/activities-log.tool';
 import ActivitiesStatsTool from './tools/activities-stats.tool';
 import AdminPurgeUsersTool from './tools/admin-purge-users.tool';
+import CodeCallListedLookalikeTool from './tools/codecall-listed-lookalike.tool';
 import CodeCallLookalikeTool from './tools/codecall-lookalike.tool';
 import CrmResetTool from './tools/crm-reset.tool';
 import RunsReadTool from './tools/runs-read.tool';
@@ -56,6 +57,8 @@ import UsersUpdateTool from './tools/users-update.tool';
     UsersExportTool,
     // Named like a CodeCall meta-tool, and still hidden and refused like the others
     CodeCallLookalikeTool,
+    // Named like a CodeCall meta-tool and opted into the listing: its one route, as CodeCall never calls it
+    CodeCallListedLookalikeTool,
   ],
   resources: [UsersResource],
   prompts: [AnalyzeUserActivityPrompt],

@@ -100,6 +100,16 @@ describe('CodeCallPlugin.refuseDirectCallOfHiddenTool', () => {
     );
   });
 
+  it('lets an app tool named with codecall. through when it opts into the listing, its one route', async () => {
+    const lookalike = {
+      name: 'codecall.export',
+      fullName: 'crm.codecall.export',
+      owner: { kind: 'app', id: 'crm' },
+      metadata: { codecall: { visibleInListTools: true } },
+    };
+    await expect(pluginFor().refuseDirectCallOfHiddenTool(flowCtxFor(lookalike, {}))).resolves.toBeUndefined();
+  });
+
   it("lets CodeCall's own meta-tools through", async () => {
     const execute = {
       name: 'codecall.execute',
