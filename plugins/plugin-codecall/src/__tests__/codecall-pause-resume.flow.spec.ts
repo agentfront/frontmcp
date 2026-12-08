@@ -315,6 +315,29 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     expect(called('orders.refund')).toBe(1);
   });
 
+  it('refuses corrected arguments that would not let the pause be kept whole, and keeps the run paused as it was', async () => {
+    const small = { ...options(), runs: { storage: { type: 'memory' as const }, maxRecordBytes: 8 * 1024 } };
+    const client = await open(serverConfig(small), `too-large-${runtime}`);
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
+
+    const refused = await call(client, 'codecall.resume', { runId, arguments: { id: 'o'.repeat(9000), cents: 5 } });
+
+    expect(refused).toMatchObject({
+      status: 'error',
+      error: { message: expect.stringContaining('runs.maxRecordBytes') },
+    });
+    expect(called('orders.refund')).toBe(0);
+    const record = (await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId })).record;
+    expect(record).toMatchObject({ status: 'paused', journal: [{}, {}], pause: { call: { position: 3 } } });
+    expect(record.omittedEntries).toBeUndefined();
+    expect(record.pause?.arguments).toBeUndefined();
+    expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 5 } })).toMatchObject({
+      status: 'ok',
+      result: { refund: { refunded: 5 } },
+    });
+    expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
+  });
+
   it('pauses again when the resumed call is refused again, keeping the first start and the corrected arguments', async () => {
     const client = await open(serverConfig(options()), `again-${runtime}`);
     const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });

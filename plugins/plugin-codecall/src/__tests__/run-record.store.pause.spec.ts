@@ -128,6 +128,29 @@ describe('paused runs in the run store', () => {
     await expect(claimPausedRun(store, paused, alice, 1000)).rejects.toThrow('is not paused');
   });
 
+  it('refuses corrected arguments that would not let the pause be kept whole, before claiming it', async () => {
+    const records = (await createStorage({ type: 'memory' })).namespace('codecall-runs');
+    const small = new CodeCallRunStore(new ResultHandleStore(records, 60), {
+      maxRecordBytes: 2048,
+      resume: true,
+      claims: records.namespace('claims'),
+    });
+    const runId = (await small.keep(alice, pausedRun())) as string;
+    const paused = (await small.readPaused(runId, alice)) as NonNullable<
+      Awaited<ReturnType<CodeCallRunStore['readPaused']>>
+    >;
+
+    await expect(claimPausedRun(small, paused, alice, 1000, { id: 'o'.repeat(4096) })).rejects.toMatchObject({
+      code: 'RUN_CORRECTION_TOO_LARGE',
+    });
+
+    expect(await small.readPaused(runId, alice)).toMatchObject({ status: 'paused', pause: { id: 'pause-1' } });
+    const { keepPaused } = await claimPausedRun(small, paused, alice, 1000, { id: 'o2' });
+    expect(await keepPaused()).toBe(true);
+    expect(await small.readPaused(runId, alice)).toMatchObject({ pause: { arguments: { id: 'o2' } } });
+    await small.onShutdown();
+  });
+
   it('keeps a paused run for its own TTL', async () => {
     const runId = (await store.keep(alice, pausedRun(), 1)) as string;
     const now = Date.now();
