@@ -161,7 +161,7 @@ declare global {
   },
 })
 export default class HttpRequestFlow extends FlowBase<typeof name> {
-  /** An MCP 2026-07-28 request answered with an SSE stream closes once the stream ends (`future.finalizeAfterStream`). */
+  /** An MCP 2026-07-28 request answered with an SSE stream closes once the stream ends (BC2-013). */
   static override readonly closesAfterStreamedAnswer = true;
   /** The MCP endpoint: an error out of a run is a JSON-RPC error envelope with `data.code`. */
   static override readonly answersAsJsonRpc = true;

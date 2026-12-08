@@ -134,35 +134,18 @@ export function unknownAvailabilityValues(availability: EntryAvailability | unde
   return unknown;
 }
 
-/** The entries already reported for unknown `availableWhen` values: an app's entries reach the scope's registry too. */
-const reportedUnknownValues = new WeakSet<object>();
-
 /**
- * Report the entries whose `availableWhen` has a value FrontMCP never reports, such as `runtime: ["nodejs"]`: they are
- * never available. Under `future.strictAvailableWhen` (`strict`) startup fails with `EntryValidationError`; otherwise a
- * warning names each entry once.
+ * Refuse the entries whose `availableWhen` has a value FrontMCP never reports, such as `runtime: ["nodejs"]`: they
+ * would never be available. Startup fails with `EntryValidationError`, naming each one (BC2-014).
  */
 function reportUnknownAvailabilityValues<T extends { name: string; metadata: { availableWhen?: EntryAvailability } }>(
   registryKind: string,
   entries: readonly T[],
-  logger: FrontMcpLogger,
-  strict: boolean,
 ): void {
   const problems: string[] = [];
   for (const entry of entries) {
     const unknown = unknownAvailabilityValues(entry.metadata.availableWhen);
-    if (unknown.length === 0) continue;
-    if (strict) {
-      problems.push(`"${entry.name}" (${unknown.join(', ')})`);
-      continue;
-    }
-    if (reportedUnknownValues.has(entry.metadata)) continue;
-    reportedUnknownValues.add(entry.metadata);
-    logger.warn(
-      `[${registryKind}] "${entry.name}" has availableWhen values FrontMCP never reports (${unknown.join(', ')}), ` +
-        'so it is never available there. Set future: { strictAvailableWhen: true } in @FrontMcp to refuse them at ' +
-        'startup; 2.0 refuses them by default.',
-    );
+    if (unknown.length > 0) problems.push(`"${entry.name}" (${unknown.join(', ')})`);
   }
   if (problems.length > 0) {
     throw new EntryValidationError(
@@ -178,18 +161,14 @@ function surfacesOverlap(first: EntryAvailability | undefined, second: EntryAvai
   return first.surface.some((surface) => second.surface?.includes(surface));
 }
 
-/** The entries already reported as declared twice, by the first of the two. */
-const reportedDuplicates = new WeakSet<object>();
-
 /**
- * Report two entries of one owner (an app, the server) declared under the same name that are both available here:
- * only the first is listed and called. Entries whose `availableWhen` keeps them apart (versions of a tool for
- * different runtimes, or surfaces) are not reported. Under `future.uniqueEntryNames` (`strict`) startup fails with
- * `EntryValidationError`; otherwise a warning names the entry once.
+ * Refuse two entries of one owner (an app, the server) declared under the same name that are both available here:
+ * only the first could be listed and called. Entries whose `availableWhen` keeps them apart (versions of a tool for
+ * different runtimes, or surfaces) are allowed. Startup fails with `EntryValidationError` (BC2-015).
  */
 export function reportDuplicateEntryNames<
   T extends { name: string; owner?: { kind: string; id: string }; metadata: { availableWhen?: EntryAvailability } },
->(entryType: string, entries: readonly T[], logger: FrontMcpLogger, strict: boolean): void {
+>(entryType: string, entries: readonly T[]): void {
   const ctx = getRuntimeContext();
   const byOwnerAndName = new Map<string, T[]>();
   for (const entry of entries) {
@@ -207,17 +186,7 @@ export function reportDuplicateEntryNames<
     );
     if (shadowed.length === 0) continue;
     const where = first.owner ? ` in ${first.owner.kind} "${first.owner.id}"` : '';
-    const problem = `${entryType} "${first.name}" is declared ${shadowed.length + 1} times${where}`;
-    if (strict) {
-      problems.push(problem);
-      continue;
-    }
-    if (reportedDuplicates.has(first.metadata)) continue;
-    reportedDuplicates.add(first.metadata);
-    logger.warn(
-      `${problem}: only the first is listed and called. Give each its own name, or make their availableWhen ` +
-        'exclusive. Set future: { uniqueEntryNames: true } in @FrontMcp to refuse it at startup; 2.0 refuses it by default.',
-    );
+    problems.push(`${entryType} "${first.name}" is declared ${shadowed.length + 1} times${where}`);
   }
   if (problems.length > 0) throw new EntryValidationError(entryType, problems.join('; '));
 }
@@ -230,7 +199,7 @@ export function reportDuplicateEntryNames<
  *   - info:    summary line "X/Y entries available (Z filtered by availableWhen)"
  *   - verbose: per-entry detail for filtered entries
  *   - warn:    entries with empty constraint arrays (always filtered, likely a bug)
- *   - warn:    entries with values FrontMCP never reports, once each (`options.strictValues`: throws instead)
+ *   - throws:  `EntryValidationError` for entries with values FrontMCP never reports (BC2-014)
  *
  * @param registryKind - e.g. 'ToolRegistry', 'ResourceRegistry'
  * @param entries - all entries (local + adopted) with their metadata
@@ -240,9 +209,8 @@ export function logAvailabilityFiltering<T extends { name: string; metadata: { a
   registryKind: string,
   entries: readonly T[],
   logger: FrontMcpLogger,
-  options: { strictValues?: boolean } = {},
 ): void {
-  reportUnknownAvailabilityValues(registryKind, entries, logger, options.strictValues === true);
+  reportUnknownAvailabilityValues(registryKind, entries);
   const ctx = getRuntimeContext();
   const constrained: T[] = [];
   const filtered: T[] = [];

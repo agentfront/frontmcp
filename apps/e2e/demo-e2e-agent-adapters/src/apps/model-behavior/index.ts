@@ -76,20 +76,20 @@ export class TruncatedAgent extends AgentContext {}
 export class ThinkingDefaultAgent extends AgentContext {}
 
 @Agent({
-  id: 'thinking-kept-agent',
-  name: 'thinking-kept-agent',
-  description: 'Agent on a model that thinks, with keepThinking',
+  id: 'thinking-off-agent',
+  name: 'thinking-off-agent',
+  description: 'Agent on a model that thinks, with keepThinking: false',
   inputSchema: query,
   llm: {
     adapter: new AnthropicAdapter({
       model: 'claude-mock',
-      client: createThinkingAnthropicMock('thinking-kept') as never,
-      keepThinking: true,
+      client: createThinkingAnthropicMock('thinking-off') as never,
+      keepThinking: false,
     }),
   },
   tools: [GetDataTool],
 })
-export class ThinkingKeptAgent extends AgentContext {}
+export class ThinkingOffAgent extends AgentContext {}
 
 @Agent({
   id: 'temperature-default-agent',
@@ -107,20 +107,20 @@ export class ThinkingKeptAgent extends AgentContext {}
 export class TemperatureDefaultAgent extends AgentContext {}
 
 @Agent({
-  id: 'temperature-kept-agent',
-  name: 'temperature-kept-agent',
-  description: 'Agent that sets temperature on a model that refuses it, with keepThinking',
+  id: 'temperature-off-agent',
+  name: 'temperature-off-agent',
+  description: 'Agent that sets temperature on a model that refuses it, with keepThinking: false',
   inputSchema: query,
   llm: {
     adapter: new AnthropicAdapter({
       model: 'claude-mock',
-      client: createTemperatureRefusingAnthropicMock('temperature-kept') as never,
+      client: createTemperatureRefusingAnthropicMock('temperature-off') as never,
       temperature: 0.2,
-      keepThinking: true,
+      keepThinking: false,
     }),
   },
 })
-export class TemperatureKeptAgent extends AgentContext {}
+export class TemperatureOffAgent extends AgentContext {}
 
 @Tool({
   name: 'model-calls',
@@ -142,9 +142,9 @@ export class ModelCallsTool extends ToolContext {
     UnauthorizedAgent,
     TruncatedAgent,
     ThinkingDefaultAgent,
-    ThinkingKeptAgent,
+    ThinkingOffAgent,
     TemperatureDefaultAgent,
-    TemperatureKeptAgent,
+    TemperatureOffAgent,
   ],
   tools: [ModelCallsTool],
 })

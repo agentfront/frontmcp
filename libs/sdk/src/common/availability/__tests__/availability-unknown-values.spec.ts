@@ -1,23 +1,14 @@
 /**
- * An `availableWhen` value FrontMCP never reports, such as `runtime: ["nodejs"]`, never matches. By default the entry
- * is never available, as in 1.x, and a warning names it once. Under `future.strictAvailableWhen` startup fails.
+ * An `availableWhen` value FrontMCP never reports, such as `runtime: ["nodejs"]`, would never match: startup fails
+ * with `EntryValidationError`, naming the entry and its values (BC2-014).
  */
 import 'reflect-metadata';
 
-import { App, LogLevel, LogTransport, LogTransportInterface, Tool, ToolContext, type LogRecord } from '../../../common';
+import { App, LogLevel, Tool, ToolContext } from '../../../common';
 import { type DirectMcpServer } from '../../../direct/direct.types';
 import { EntryValidationError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 import { unknownAvailabilityValues } from '../availability.utils';
-
-const warnings: string[] = [];
-
-@LogTransport({ name: 'AvailabilityValueWarnings', description: 'Keeps warnings for assertions' })
-class WarningCapture extends LogTransportInterface {
-  log(record: LogRecord): void {
-    if (record.level === LogLevel.Warn) warnings.push(record.message);
-  }
-}
 
 @Tool({ name: 'export_to_disk', inputSchema: {}, availableWhen: { runtime: ['nodejs'] } })
 class ExportToDiskTool extends ToolContext {
@@ -36,44 +27,33 @@ class ExportAnywhereTool extends ToolContext {
 @App({ id: 'desk', name: 'Desk', tools: [ExportToDiskTool, ExportAnywhereTool] })
 class DeskApp {}
 
-function createServer(future?: { strictAvailableWhen: boolean }): Promise<DirectMcpServer> {
+@App({ id: 'known', name: 'Known', tools: [ExportAnywhereTool] })
+class KnownValuesApp {}
+
+function createServer(app: typeof DeskApp): Promise<DirectMcpServer> {
   return FrontMcpInstance.createDirect({
     info: { name: 'availability-unknown-values', version: '1.0.0' },
-    apps: [DeskApp],
-    ...(future ? { future } : {}),
-    logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    apps: [app],
+    logging: { level: LogLevel.Off, enableConsole: false },
   });
 }
 
-const valueWarnings = () => warnings.filter((message) => message.includes('strictAvailableWhen'));
-
 describe('availableWhen values FrontMCP never reports', () => {
-  beforeEach(() => {
-    warnings.length = 0;
-  });
-
   it('are named per axis; env is any NODE_ENV', () => {
     expect(
       unknownAvailabilityValues({ runtime: ['nodejs', 'node'], os: ['macos'], target: ['cli'], env: ['qa'] }),
     ).toEqual(['os: "macos"', 'runtime: "nodejs"']);
   });
 
-  it('leave the entry unavailable by default, with one warning that names it', async () => {
-    const server = await createServer();
-    try {
-      const names = (await server.listTools()).tools.map((tool) => tool.name);
+  it('fail startup by default, naming the entry and its values', async () => {
+    const failure = createServer(DeskApp);
 
-      expect(names).not.toContain('export_to_disk');
-      expect(valueWarnings()).toHaveLength(1);
-      expect(valueWarnings()[0]).toContain('"export_to_disk"');
-      expect(valueWarnings()[0]).toContain('runtime: "nodejs"');
-    } finally {
-      await server.dispose();
-    }
+    await expect(failure).rejects.toBeInstanceOf(EntryValidationError);
+    await expect(failure).rejects.toThrow('"export_to_disk" (runtime: "nodejs")');
   });
 
-  it('fail startup under future.strictAvailableWhen', async () => {
-    await expect(createServer({ strictAvailableWhen: true })).rejects.toBeInstanceOf(EntryValidationError);
-    expect(valueWarnings()).toEqual([]);
+  it('leave an entry whose values are all known to start', async () => {
+    const server = await createServer(KnownValuesApp);
+    await server.dispose();
   });
 });

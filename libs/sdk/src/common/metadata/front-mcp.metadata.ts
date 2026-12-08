@@ -205,7 +205,12 @@ export interface FrontMcpBaseMetadata {
    */
   lifecycle?: LifecycleOptionsInput;
 
-  /** 2.0 behaviours to turn on now. Each 1.x warning about one names its flag here. */
+  /**
+   * 2.0 behaviours to turn on now. The 1.15 flags that 2.0 made the behaviour (`reservedClaims`,
+   * `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames`,
+   * `strictThrottleStorage`) are no longer accepted: a key FrontMCP does not know logs one warning naming its entry
+   * in `BREAKING_CHANGES.v2.md`.
+   */
   future?: FutureOptions;
 
   /**
@@ -822,71 +827,12 @@ export interface FutureOptions {
    * @default false
    */
   builtInHost?: boolean;
-  /**
-   * The 2.0 token claims (#1574). FrontMCP alone sets the claims it reads to tell a person from a machine (`gty`,
-   * `idtyp`, `client_id`, `azp`, `cid`, `appid`): a local `auth.authenticate()` verifier's `claims` lose them before
-   * the token is issued, so a person's token never reads as a machine's. FrontMCP's own `client_credentials` tokens
-   * keep their `gty` and `client:<id>` subject.
-   * @default false
-   */
-  reservedClaims?: boolean;
-  /**
-   * The 2.0 hook answers on `tools:call-tool`. A hook's `ctx.respond(value)` before the call has an output (the tool
-   * did not run, or did not return) answers with `value` as the tool's output, as `ctx.state.toolContext.respond()`
-   * does: it is checked against `outputSchema` and sent as `content` and `structuredContent`, and a `CallToolResult`
-   * with a `content` array is sent as it is. Off, the value is sent as a whole result, so a bare output value reaches
-   * the client with an empty `content`, and a warning names the tool once.
-   * @default false
-   */
-  finalizeHookAnswers?: boolean;
-  /**
-   * The 2.0 flow names. `scope.registryFlows()` refuses a flow class whose name another class already registered,
-   * a built-in flow such as `tools:list-tools` included, with `FlowNameConflictError`. Off, the new class replaces
-   * the registered flow, and a warning names the flow once. Registering the same class again is allowed either way.
-   * @default false
-   */
-  uniqueFlowNames?: boolean;
-  /**
-   * The 2.0 closing stages of a streamed request. Under MCP 2026-07-28, a request answered with an SSE stream (a tool
-   * call that reports progress or logs, `subscriptions/listen`) runs the closing stages of `http:request` (`audit`,
-   * `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks once the stream ends, so after the
-   * tool's work. Off, they run before the stream starts, so before the tool runs, and a warning names the option
-   * once when a hook joins them.
-   * @default false
-   */
-  finalizeAfterStream?: boolean;
-  /**
-   * The 2.0 `availableWhen` check. An entry whose `availableWhen` lists a value FrontMCP never reports for its axis
-   * (`runtime: ["nodejs"]`, `os: ["macos"]`; `env` is not checked) fails startup with `EntryValidationError`. Off,
-   * such an entry is never available, as in 1.x, and a warning names it once.
-   * @default false
-   */
-  strictAvailableWhen?: boolean;
-  /**
-   * The 2.0 entry names. Two tools, or two prompts, of one app (or of the server) declared under the same name and
-   * both available fail startup with `EntryValidationError`. Off, only the first is listed and called, as in 1.x,
-   * and a warning names them once. Versions of an entry whose `availableWhen` keeps them apart are allowed either way.
-   * @default false
-   */
-  uniqueEntryNames?: boolean;
-  /**
-   * The 2.0 check of `throttle.storage`. A storage config with keys the storage factory does not read
-   * (`{ provider: 'redis', host }`) stops the server at startup, instead of a warning and a storage built from the
-   * keys it reads, which with none of them is auto-detected: per-instance memory without `REDIS_URL`.
-   * @default false
-   */
-  strictThrottleStorage?: boolean;
 }
 
-const futureOptionsSchema = z.object({
+// Loose: a 1.15 flag 2.0 made the behaviour (or a typo) is kept, so the server can name its entry in one warning
+// (`warnIfUnknownFutureFlags`) instead of failing validation.
+const futureOptionsSchema = z.looseObject({
   builtInHost: z.boolean().optional(),
-  reservedClaims: z.boolean().optional(),
-  finalizeHookAnswers: z.boolean().optional(),
-  uniqueFlowNames: z.boolean().optional(),
-  finalizeAfterStream: z.boolean().optional(),
-  strictAvailableWhen: z.boolean().optional(),
-  uniqueEntryNames: z.boolean().optional(),
-  strictThrottleStorage: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({

@@ -49,7 +49,7 @@ setupOTel({
 
 ```typescript
 @FrontMcp({
-  observability: { tracing: { exportFromEnv: true } },
+  observability: { tracing: true },
 })
 ```
 
@@ -58,7 +58,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
 node server.js
 ```
 
-With `tracing.exportFromEnv: true`, a server whose process registered no TracerProvider registers one at startup that sends each span to `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) over OTLP/HTTP; it needs `@opentelemetry/exporter-trace-otlp-http` installed, and the exporter reads the other `OTEL_EXPORTER_OTLP_*` variables. Without the option, 1.x exports nothing for the variable alone and warns at startup; 2.0 makes the variable alone enough.
+A server whose process registered no TracerProvider registers one at startup that sends each span to `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) over OTLP/HTTP (BC2-048); it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace-base` installed, and the exporter reads the other `OTEL_EXPORTER_OTLP_*` variables. `tracing: { exportFromEnv: false }` exports nothing for the variable alone, as 1.x did.
 
 ### Option C: Your own OTel SDK
 

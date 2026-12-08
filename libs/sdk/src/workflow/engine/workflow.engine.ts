@@ -35,9 +35,6 @@ export interface WorkflowEngineExtra extends WorkflowStepExecutorExtra {
 /** A workflow's timeout when neither the workflow nor `jobs.defaultWorkflowTimeoutMs` sets one: 10 minutes. */
 export const DEFAULT_WORKFLOW_TIMEOUT_MS = 600_000;
 
-/** The workflows whose runs have warned that a ready step waited for its batch, once per process each. */
-const warnedBatchWaits = new Set<string>();
-
 /**
  * DAG-based workflow execution engine.
  *
@@ -49,8 +46,8 @@ const warnedBatchWaits = new Set<string>();
  *       depends on a failed step, directly or not, is skipped
  *    b. Evaluate conditions
  *    c. Compute inputs
- *    d. Execute ready steps in parallel (bounded by maxConcurrency): by default as a batch, whose steps all end
- *       before more start; with `startStepsWhenReady`, a step starts as soon as its dependencies are done
+ *    d. Execute ready steps in parallel (bounded by maxConcurrency): by default a step starts as soon as its
+ *       dependencies are done; with `startStepsWhenReady: false`, as a batch, whose steps all end before more start
  *    e. Record results
  * 4. Return WorkflowExecutionResult
  */
@@ -148,7 +145,7 @@ export class WorkflowEngine {
       signal: stop.signal,
     });
 
-    const startWhenReady = this.metadata.startStepsWhenReady === true;
+    const startWhenReady = this.metadata.startStepsWhenReady !== false;
     const limit = getAsyncContextMode() === 'serialized' ? 1 : this.maxConcurrency;
     // The steps running now, each settling once it ended and was recorded
     const running = new Map<string, Promise<void>>();
@@ -261,12 +258,11 @@ export class WorkflowEngine {
             step.id,
             runStep(step).finally(() => {
               running.delete(step.id);
-              if (!startWhenReady && running.size > 0) this.warnIfStepsWait(readySteps());
             }),
           );
         }
-        // By default the steps started together all end before more start (a batch); with `startStepsWhenReady`,
-        // each step that ends lets the steps it made ready start at once
+        // By default each step that ends lets the steps it made ready start at once (BC2-050); with
+        // `startStepsWhenReady: false` the steps started together all end before more start (a batch)
         if (startWhenReady) await Promise.race(running.values());
         else await Promise.allSettled(running.values());
       }
@@ -295,21 +291,6 @@ export class WorkflowEngine {
       clearTimeout(timer);
       this.signal?.removeEventListener('abort', followRun);
     }
-  }
-
-  /**
-   * Warn once per workflow, the first time a run of it keeps a ready step waiting for the other steps of its batch,
-   * which `startStepsWhenReady` would have started.
-   */
-  private warnIfStepsWait(ready: WorkflowStep[]): void {
-    const name = this.metadata.name;
-    if (ready.length === 0 || warnedBatchWaits.has(name)) return;
-    warnedBatchWaits.add(name);
-    this.logger.warn(
-      `Workflow "${name}": step "${ready[0].id}" is ready but waits for the other steps started with it to end. ` +
-        'Set startStepsWhenReady: true to start each step as soon as its dependencies are done; it becomes the ' +
-        'default in 2.0.',
-    );
   }
 }
 

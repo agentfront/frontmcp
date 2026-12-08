@@ -8,10 +8,10 @@ and what to change before 2.0. An entry with **Automatic fix: yes** is one `fron
 you.
 
 1.x gets no new options or notices for 2.0: 1.15.x takes no more fixes for now, so an entry without a 1.15 notice or
-option is changed in 2.0 alone. The 1.15 `future` flags (`builtInHost`, `reservedClaims`, `finalizeHookAnswers`,
-`uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`) become
-the 2.0 behaviour, and the 2.0 config no longer accepts them: an unknown key under `future` logs one warning naming
-its entry.
+option is changed in 2.0 alone. The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`,
+`finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage` become the 2.0
+behaviour, and the 2.0 config no longer accepts them: an unknown key under `future` logs one warning naming its
+entry. `builtInHost` stays a `future` flag until #1582 moves the Express host into `@frontmcp/host-express` (BC2-001).
 
 Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-091` in
 `BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
@@ -158,7 +158,7 @@ routes: [
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-FrontMCP reads `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` (with `sub`) to tell a person from a machine. In local mode the `claims` an `auth.authenticate()` verifier returns go into the token FrontMCP issues, so a verifier that copies claims from elsewhere can make a person's token read as a machine's. In 1.15 these claims still reach the token, and the first time a verifier returns one, a one-time notice names them (#1607). In 2.0 FrontMCP drops them from the verifier's `claims` before the token is issued, on sign-in and on refresh, so the principal comes only from claims FrontMCP sets, as `future: { reservedClaims: true }` does in 1.15. FrontMCP's own `client_credentials` tokens (`auth.clientCredentials`) keep `gty: 'client_credentials'` and their `client:<id>` subject. The set is exported from `@frontmcp/auth` as `PRINCIPAL_KIND_CLAIMS`. To prepare: give such a claim a name of your own (`upstream_client_id`) and read it under that name, then set the flag.
+FrontMCP reads `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` (with `sub`) to tell a person from a machine. In local mode the `claims` an `auth.authenticate()` verifier returns go into the token FrontMCP issues, so a verifier that copies claims from elsewhere can make a person's token read as a machine's. In 1.15 these claims still reach the token, and the first time a verifier returns one, a one-time notice names them (#1607). In 2.0 FrontMCP drops them from the verifier's `claims` before the token is issued, on sign-in and on refresh, so the principal comes only from claims FrontMCP sets, as `future: { reservedClaims: true }` does in 1.15. FrontMCP's own `client_credentials` tokens (`auth.clientCredentials`) keep `gty: 'client_credentials'` and their `client:<id>` subject. The set is exported from `@frontmcp/auth` as `PRINCIPAL_KIND_CLAIMS`. To prepare: give such a claim a name of your own (`upstream_client_id`) and read it under that name, then set the flag. 2.0 no longer accepts `future.reservedClaims`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile. `reservePrincipalClaims()` from `@frontmcp/auth` takes the claims alone and always drops them, and its `ReservePrincipalClaimsOptions` type is removed.
 
 **Before:**
 
@@ -260,7 +260,7 @@ In 1.15 `this.fetch(url, { credentials: { provider } })` sends a provider's cred
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a whole `CallToolResult`, so a hook that answers for the tool with its output value (as a cache that stored `toolContext.output` would) reaches the client with an empty `content` and no `structuredContent`, unchecked against the tool's `outputSchema`; `ctx.state.toolContext.respond(value)` finalizes the same value as the tool's output. In 1.15 the first such answer for a tool logs a one-time warning that names the tool and the option. In 2.0 a hook that answers before the call has an output (the tool did not run, or did not return) passes the tool's output: `finalize` checks it against `outputSchema` and builds `content` and `structuredContent` from it, as `future: { finalizeHookAnswers: true }` does in 1.15. A result with a `content` array is sent as it is either way, and answers after `finalize` (an `Around('finalize')` hook that redacts the result, `Will('fitAnswer')`) stay whole results. To prepare: answer with the tool's output, or with a complete result that has `content`, then set the flag.
+In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a whole `CallToolResult`, so a hook that answers for the tool with its output value (as a cache that stored `toolContext.output` would) reaches the client with an empty `content` and no `structuredContent`, unchecked against the tool's `outputSchema`; `ctx.state.toolContext.respond(value)` finalizes the same value as the tool's output. In 1.15 the first such answer for a tool logs a one-time warning that names the tool and the option. In 2.0 a hook that answers before the call has an output (the tool did not run, or did not return) passes the tool's output: `finalize` checks it against `outputSchema` and builds `content` and `structuredContent` from it, as `future: { finalizeHookAnswers: true }` does in 1.15. A result with a `content` array is sent as it is either way, and answers after `finalize` (an `Around('finalize')` hook that redacts the result, `Will('fitAnswer')`) stay whole results. To prepare: answer with the tool's output, or with a complete result that has `content`, then set the flag. 2.0 no longer accepts `future.finalizeHookAnswers`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -282,7 +282,7 @@ In 1.x a hook's `ctx.respond(value)` on `tools:call-tool` sends `value` as a who
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `scope.registryFlows()` with a class whose name another class already registered, a built-in flow such as `tools:list-tools` included, replaces that flow. In 1.15 the replacement logs a one-time warning that names the flow and the option. In 2.0 it is refused with `FlowNameConflictError` and the registered flow stays, as `future: { uniqueFlowNames: true }` does in 1.15. Registering the same class again stays allowed. To prepare: give your flow a name of its own, or change a built-in flow with hooks on its stages, then set the flag.
+In 1.x `scope.registryFlows()` with a class whose name another class already registered, a built-in flow such as `tools:list-tools` included, replaces that flow. In 1.15 the replacement logs a one-time warning that names the flow and the option. In 2.0 it is refused with `FlowNameConflictError` and the registered flow stays, as `future: { uniqueFlowNames: true }` does in 1.15. Registering the same class again stays allowed. To prepare: give your flow a name of its own, or change a built-in flow with hooks on its stages, then set the flag. 2.0 no longer accepts `future.uniqueFlowNames`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -304,7 +304,7 @@ await scope.registryFlows(MyToolList); // give it a name of its own, or hook the
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that reports progress or logs, `subscriptions/listen`) does its work while the host drains the stream, after `http:request` has returned. In 1.x the closing stages of `http:request` (`audit`, `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks run before the stream starts, so before the tool runs. In 1.15 the first such request with a hook on those stages logs a one-time warning that names the option. In 2.0 they run once the stream ends (drained, failed, or closed by the client), in the request's context, with their errors logged since the response is already sent, as `future: { finalizeAfterStream: true }` does in 1.15. A response that is not streamed is unchanged. To prepare: check that a hook on those stages does not rely on running before the tool, then set the flag.
+Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that reports progress or logs, `subscriptions/listen`) does its work while the host drains the stream, after `http:request` has returned. In 1.x the closing stages of `http:request` (`audit`, `metrics`, `releaseSemaphore`, `releaseQuota`, `finalize`) and their hooks run before the stream starts, so before the tool runs. In 1.15 the first such request with a hook on those stages logs a one-time warning that names the option. In 2.0 they run once the stream ends (drained, failed, or closed by the client), in the request's context, with their errors logged since the response is already sent, as `future: { finalizeAfterStream: true }` does in 1.15. A response that is not streamed is unchanged. To prepare: check that a hook on those stages does not rely on running before the tool, then set the flag. 2.0 no longer accepts `future.finalizeAfterStream`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -326,7 +326,7 @@ Under MCP 2026-07-28 a request answered with an SSE stream (a tool call that rep
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `availableWhen` values are not checked: a value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) never matches, so the entry is unavailable everywhere. In 1.15 such an entry logs a one-time startup warning that names it, its values and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { strictAvailableWhen: true }` does in 1.15. The axes checked are `os`, `platform`, `runtime`, `deployment`, `provider` and `target`; `env` takes any `NODE_ENV`. To prepare: use the values the environment reference lists, then set the flag.
+In 1.x `availableWhen` values are not checked: a value FrontMCP never reports for its axis (`runtime: ['nodejs']`, `os: ['macos']`) never matches, so the entry is unavailable everywhere. In 1.15 such an entry logs a one-time startup warning that names it, its values and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { strictAvailableWhen: true }` does in 1.15. The axes checked are `os`, `platform`, `runtime`, `deployment`, `provider` and `target`; `env` takes any `NODE_ENV`. To prepare: use the values the environment reference lists, then set the flag. 2.0 no longer accepts `future.strictAvailableWhen`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -348,7 +348,7 @@ In 1.x `availableWhen` values are not checked: a value FrontMCP never reports fo
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag.
+In 1.x two tools, or two prompts, of one app (or of the server) declared under the same name and both available raise no error: only the first is listed and called. In 1.15 such a pair logs a one-time startup warning that names the entry and the option. In 2.0 startup fails with `EntryValidationError`, as `future: { uniqueEntryNames: true }` does in 1.15. Versions of an entry whose `availableWhen` keeps them apart (a runtime each, or surfaces that do not overlap) stay allowed. To prepare: rename one of them, or make their `availableWhen` exclusive, then set the flag. 2.0 no longer accepts `future.uniqueEntryNames`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile.
 
 **Before:**
 
@@ -370,7 +370,7 @@ In 1.x two tools, or two prompts, of one app (or of the server) declared under t
 
 **Package:** `@frontmcp/guard` | **Category:** change | **Severity:** low
 
-`throttle.storage` takes a `StorageConfig` (`type`, `memory`, `redis`, `vercelKv`, `cloudflareKv`, `upstash`, `sqlite`, `prefix`, `fallback`), but its schema accepts any object, so the top-level `redis` shape (`{ provider: 'redis', host }`) is taken without a word and the storage is built from none of its keys: auto-detected, which without `REDIS_URL` is per-instance memory. In 1.15 such a config still starts the server, and the first guard built on it logs a one-time notice naming the keys. In 2.0 it stops startup with a `GuardError` (`GUARD_STORAGE_UNKNOWN_KEYS`), as `future: { strictThrottleStorage: true }` does in 1.15. To prepare: write the storage as `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`), then set the flag.
+`throttle.storage` takes a `StorageConfig` (`type`, `memory`, `redis`, `vercelKv`, `cloudflareKv`, `upstash`, `sqlite`, `prefix`, `fallback`), but its schema accepts any object, so the top-level `redis` shape (`{ provider: 'redis', host }`) is taken without a word and the storage is built from none of its keys: auto-detected, which without `REDIS_URL` is per-instance memory. In 1.15 such a config still starts the server, and the first guard built on it logs a one-time notice naming the keys. In 2.0 it stops startup with a `GuardError` (`GUARD_STORAGE_UNKNOWN_KEYS`), as `future: { strictThrottleStorage: true }` does in 1.15. To prepare: write the storage as `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`), then set the flag. 2.0 no longer accepts `future.strictThrottleStorage`: a config that still sets it starts, with one warning naming this entry, and a TypeScript config fails to compile. The guard's `createGuardManager()` always refuses such a config, and its `rejectUnknownStorageKeys` argument is removed.
 
 **Before:**
 
@@ -487,33 +487,106 @@ A JSON-RPC request other than `initialize` with no session id, on a server that 
 
 ## BC2-021: health.enabled: false keeps GET /health
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-With `health.enabled: false`, `GET /health` answers `{ status: 'ok' }` instead of 404: the 1.15.2 option `health.keepLegacyRoute: true` becomes the default.
+In 1.x `health.enabled: false` turns off `/healthz` and `/readyz` and also the legacy `GET /health`, although the option's documentation said `/health` stays; in 1.15.2 `health.keepLegacyRoute: true` keeps it, and without the option startup logs a one-time warning. In 2.0 `health.enabled: false` keeps `GET /health`, answering `{ status: 'ok' }` without running a probe, on the Node server and on the fetch handler, with no warning; `/healthz` and `/readyz` still answer 404. `keepLegacyRoute: false` turns `/health` off too, as 1.x did. A server with health on is unchanged. To prepare: if a load balancer or probe must see 404 on `/health` while health is off, set `keepLegacyRoute: false`.
+
+**Before:**
+
+```typescript
+// 1.x: GET /health → 404
+health: {
+  enabled: false;
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: GET /health → 200 { status: 'ok' }; /healthz and /readyz → 404
+health: {
+  enabled: false;
+} // keepLegacyRoute: false keeps the 1.x 404
+```
 
 **Automatic fix:** no
 
 ## BC2-022: One port precedence, with the process environment first
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-The port is chosen in one order, most important first: `--port`, the process `PORT`, a `.env` `PORT`, `@FrontMcp({ http: { port } })`, the CLI config `port`, then the default. It replaces the 1.15.2 options `transport.http.preferEnvPort` (`frontmcp dev`), ConfigPlugin `applyPort` and, for `PORT`, ConfigPlugin `envPrecedence`, whose default becomes `'process'`.
+In 1.x the port comes from three options that each settle part of the order: `@FrontMcp({ http: { port } })` wins over `PORT`; ConfigPlugin applies a `.env` `PORT` only with `applyPort: true` (1.15.2); `frontmcp dev` puts `transport.http.port` from frontmcp.config ahead of `PORT` unless `transport.http.preferEnvPort: true` (1.15.2); and a built server takes a deployment's `server.http.port` as its `PORT`. 2.0 has one order, most important first: 1. `frontmcp dev --port`; 2. `PORT` in the process environment; 3. a `PORT` in `.env` or `.env.local` (applied by ConfigPlugin, or loaded by `frontmcp dev`); 4. `@FrontMcp({ http: { port } })`; 5. the CLI config port (`transport.http.port`, or a deployment's `server.http.port`); 6. the default, 3000. This is the twelve-factor order: platforms such as Cloud Run, Railway and Heroku set `PORT`, and it now wins over a port in code. The CLI passes `--port` (and a `PORT` it found) to the server as `PORT`, and the CLI config port as `FRONTMCP_HTTP_PORT`, which the server reads below `http.port`. It replaces three options: `transport.http.preferEnvPort` is removed from the CLI config type and ignored, with a notice from `frontmcp dev` naming this entry; ConfigPlugin's `applyPort` is removed and ignored, with one warning naming this entry (a `.env` `PORT` always applies unless the environment has one); and ConfigPlugin's `envPrecedence` defaults to `'process'` without a schema too, as it already did with one, with no warning (`'file'` keeps the 1.x order for `ConfigService`; the port follows the environment either way). The `frontmcp dev --stdio` bridge still sets the port it proxies to. To prepare: if your server must listen on the port in code although the environment sets `PORT`, unset `PORT` for it, or remove the port from code and set `PORT`.
+
+| Order | Source                                                         | Reaches the server as   |
+| ----- | -------------------------------------------------------------- | ----------------------- |
+| 1     | `frontmcp dev --port`                                          | `PORT`                  |
+| 2     | `PORT` in the process environment                              | `PORT`                  |
+| 3     | `PORT` in `.env` / `.env.local` (ConfigPlugin, `frontmcp dev`) | `PORT`, when 2 is unset |
+| 4     | `@FrontMcp({ http: { port } })`                                | the option              |
+| 5     | `transport.http.port` or a deployment's `server.http.port`     | `FRONTMCP_HTTP_PORT`    |
+| 6     | the default                                                    | 3000                    |
+
+**Before:**
+
+```typescript
+// 1.x: listens on 3100; PORT=8080 from the platform is ignored
+@FrontMcp({ http: { port: 3100 } }) // and ConfigPlugin.init({ applyPort: true }), transport.http.preferEnvPort: true
+```
+
+**After:**
+
+```typescript
+// 2.0: listens on 8080 (--port > PORT > .env PORT > http.port > CLI config port > 3000)
+@FrontMcp({ http: { port: 3100 } }) // used when neither --port nor PORT (environment or .env) is set
+```
 
 **Automatic fix:** no
 
 ## BC2-023: A token from another issuer is anonymous only where anonymous callers are admitted
 
-**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-`auth.foreignTokens` goes from `'reject'` to a new default, `'auto'`: a JWT the server does not verify is served as an anonymous caller when the server admits anonymous callers, and otherwise answered 401 with `WWW-Authenticate`, so an MCP client starts its OAuth flow.
+In public mode a request whose bearer is a JWT the server does not verify (signed by another issuer, expired, or for another resource) is answered 401 in 1.x. In 1.15.2 `auth.foreignTokens: 'anonymous'` serves it as an anonymous caller instead, and without the option the first 401 logs a one-time warning. In 2.0 `foreignTokens` takes a new default, `'auto'`, and applies only to a foreign token: a JWT from an issuer the server does not know, which it cannot verify. Such a request is served as an anonymous caller, exactly as one without a token, when the server admits anonymous callers, and otherwise answered 401 with `WWW-Authenticate`, so an MCP client starts its OAuth flow instead of getting a refusal it cannot recover from. A public server admits anonymous callers unless its `publicAccess` lists no tool and no prompt. An anonymous caller never gets more than one: the JWT's subject, roles and scopes count for nothing, and what `publicAccess` keeps from anonymous callers stays refused. A JWT of the server's own that fails a check is invalid, not foreign: one whose signature checks out under the server's key (`JWT_SECRET` or `signKey`) but that is issued for another resource, expired, not yet valid, without `exp`, or names another issuer, and one that names this server as its issuer but does not verify. The MCP authorization spec has a server reject a token that was not issued for it, so such a request is answered 401 with `WWW-Authenticate: Bearer error="invalid_token"` under every setting, `'anonymous'` included; in 1.15.2 `'anonymous'` served it as an anonymous caller. `'reject'` (always 401) and `'anonymous'` (a foreign token is always anonymous) stay as explicit values, and a JWT the server verifies is honored as before. No warning is logged in 2.0. To prepare: if a client must see 401 for a token the server does not verify, set `foreignTokens: 'reject'`; if a client sends the server's own tokens issued for another resource, or expired ones, have it get a token for this server, since none of them is served any more.
+
+**Before:**
+
+```typescript
+// 1.x: Authorization: Bearer <JWT from https://other-issuer.example.com>
+HTTP 401 WWW-Authenticate: Bearer realm="...", error="invalid_token"
+```
+
+**After:**
+
+```typescript
+// 2.0 (foreignTokens: 'auto'): served as an anonymous caller, as without a token;
+// 401 with WWW-Authenticate when publicAccess admits no tool and no prompt, or with foreignTokens: 'reject'
+auth: { mode: 'public', publicAccess: { tools: ['whoami'] } }
+
+// 2.0, every foreignTokens setting: Authorization: Bearer <JWT signed with JWT_SECRET, aud https://billing.example.com>
+HTTP 401 WWW-Authenticate: Bearer resource_metadata="...", error="invalid_token", error_description="Token audience does not match this resource"
+```
 
 **Automatic fix:** no
 
 ## BC2-024: Remote mode reads its provider's endpoints from the provider's metadata
 
-**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-Remote mode takes the endpoints it is not given from the provider's RFC 8414 or OpenID metadata, and startup fails without such a document: the 1.15.2 option `providerConfig.discoveryEnabled: true` becomes the default.
+In 1.x remote mode takes each provider endpoint `providerConfig` does not set as the provider URL followed by `/authorize`, `/token`, `/userinfo` or `/.well-known/jwks.json`; in 1.15.2 `providerConfig.discoveryEnabled: true` reads them from the provider's RFC 8414 or OpenID metadata, and without the option startup logs a one-time warning. In 2.0 remote mode reads the endpoints it is not given from that metadata (the document whose `issuer` is `provider`) by default, and startup fails when no such document is found or it names an http endpoint for an https provider. A server whose `providerConfig` sets `authEndpoint`, `tokenEndpoint`, `userInfoEndpoint` and `jwksUri` (or `jwks`) fetches nothing, and an endpoint the config sets still overrides the discovered one. `discoveryEnabled: false` keeps the 1.x appended paths, with no warning; `true` always reads the metadata. Transparent mode is unchanged. `discoveryEnabled` and `forwardClaims` are now on the `ProviderConfig` type too. `providerConfig.forwardClaims` does not change: unset, no provider claim beyond `sub`, `email` and `name` reaches FrontMCP's token, so identity-provider data stays out of it unless listed, and the line that says so is logged at debug level instead of as a warning. To prepare: check that your provider publishes its metadata, or set the endpoints, or `discoveryEnabled: false`.
+
+**Before:**
+
+```typescript
+// 1.x: /authorize, /token, /userinfo and /.well-known/jwks.json under the provider URL
+auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 'desk' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the endpoints of https://login.example.com/tenant/.well-known/openid-configuration; startup fails without it
+auth: { mode: 'remote', provider: 'https://login.example.com/tenant', clientId: 'desk' } // or providerConfig: { discoveryEnabled: false }
+```
 
 **Automatic fix:** no
 
@@ -553,7 +626,7 @@ Without an allow rule, `this.fetch` refuses loopback, private, link-local and cl
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-In 1.x the same failure reached a client with a different code depending on how it was raised and where (#1704). In 2.0 one function, `toMcpAnswer(error, { method, protocolVersion, stage })`, answers every error, and the error's class decides the answer, whether it is thrown or passed to `this.fail()`. A plain `Error` (any error that is not FrontMCP's) from a tool's, resource's or prompt's own code is `TOOL_EXECUTION_ERROR`, `RESOURCE_READ_ERROR` or `PROMPT_EXECUTION_FAILED` in both cases: `this.fail(new Error())` was `SERVER_ERROR`. A plain error from a hook or framework stage stays `SERVER_ERROR`. Every FrontMCP error keeps its own code: a guard error thrown in a tool (`CONCURRENCY_LIMIT`, `EXECUTION_TIMEOUT`, `QUEUE_TIMEOUT`, `IP_BLOCKED`) was `TOOL_EXECUTION_ERROR`, and an `InternalMcpError` subclass thrown in a tool keeps its code, masked. `this.fail('message')` and `new ToolError(message, { code, data, remedy })` are new and public: the client reads the message in production too (`TOOL_ERROR`, or `RESOURCE_ERROR` / `PROMPT_ERROR` from a resource or prompt). A plain `Error`'s message stays masked in production; outside production the message is shown with a line saying so and naming `ToolError`. A FrontMCP error is recognised by `Symbol.for('frontmcp.error')` and its string `code`, so an error from another copy of the SDK answers the same, and `isClientFacingError()` is true for every FrontMCP error. The JSON-RPC code is the class's `toJsonRpcError()` code, else its `mcpErrorCode`, else its status's: a 429, 408, 409 or 503 is `-32603`, no longer `-32602` "Invalid params" (a rate limit carries `data.retryAfterMs`). Wrong declared codes are fixed: `RemoteToolNotFoundError` and `RemotePromptNotFoundError` declare `-32602`, `RemoteResourceNotFoundError` answers `-32002` on 2025-era sessions as `ResourceNotFoundError` does, and `QuestionNotFoundError`, `SignInLockedError` and `DashboardDisabledError` take their code from their status. An `isError` result's `_meta` and a JSON-RPC error's `data` carry the same fields: `code`, `errorId`, `timestamp`, `remedy` when set, the class's `publicData()` (an explicit allow-list), and `stack` outside production only; `data.status` is gone (`FEATURE_OFF`, `LAZY_APP_LOAD_FAILED`, `STALE_TOOL_LIST`), and `data.code`, `data.errorId` reach a 2026-07-28 client too. The list methods (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`), `completion/complete`, `tasks/*`, `skills/*`, `events/*`, `resources/subscribe`, `logging/setLevel` and `initialize` answer the same way: on a 2025-era session an error there was `-32603` with the error's own message and no `data`, also in production; it is now the class's code (an invalid cursor `-32602`, an authorities refusal in completion `-32003`), masked in production, with `data.code` and `data.errorId`. A request a method's schema refuses with at least one issue is `-32602` `Invalid params: <path>: <problem>`, no longer `-32603` with the raw validation issues; on 2026-07-28 it carries `data.code: INVALID_REQUEST_PARAMS`, `data.errorId` and `data.issues`, while on a 2025-era session it has no `data`, and a malformed `tools/call` there keeps the MCP SDK's own answer, `-32602` `Invalid tools/call request: <the validation issues>`, as in 1.x (BC2-030). The task runner stores exactly the answer an inline call gets, so a `MissingClientCapabilityError` inside a task is `-32021`, not `-32602`. Each answered error is logged once, with the `errorId` the client sees. The plugins follow it: `@frontmcp/plugin-approval`'s `ApprovalRequiredError` carries the approval in `_meta.approval` (`{ tool, state, options? }`, its `publicData()`; never `options` with `state: 'denied'`), and the approval errors answer `-32003` (403) or `-32602` (400) outside `tools/call`, no longer `-32600`, with `data` from `publicData()` (no `type` or `toolId`), while `@frontmcp/plugin-codecall`'s `SelfReferenceError`, `ToolAccessDeniedError` and `ToolNotFoundError` are FrontMCP errors (`SELF_REFERENCE`, `ACCESS_DENIED`, `TOOL_NOT_FOUND`), no longer plain errors masked as `TOOL_EXECUTION_ERROR`. To change: a client that reads `SERVER_ERROR` for a tool's failure reads `TOOL_EXECUTION_ERROR`; a client that reads `-32602` for a rate limit or timeout reads `-32603` and `data.code`; a server that meant a message for the model in `this.fail(new Error('...'))` or `throw new Error('...')` passes the message as a string (`this.fail('...')`) or throws a `ToolError`; a custom error class lists the fields a client may read in `publicData()` instead of `toJsonRpcError().data`, and declares `outcome: 'protocol'` only for an error the spec answers as a JSON-RPC error.
+In 1.x the same failure reached a client with a different code depending on how it was raised and where (#1704). In 2.0 one function, `toMcpAnswer(error, { method, protocolVersion, stage })`, answers every error, and the error's class decides the answer, whether it is thrown or passed to `this.fail()`. A plain `Error` (any error that is not FrontMCP's) from a tool's, resource's or prompt's own code is `TOOL_EXECUTION_ERROR`, `RESOURCE_READ_ERROR` or `PROMPT_EXECUTION_FAILED` in both cases: `this.fail(new Error())` was `SERVER_ERROR`. A plain error from a hook or framework stage stays `SERVER_ERROR`, a protocol `McpError` or `ProtocolError` a hook or a dependency throws included: only the JSON-RPC errors FrontMCP itself builds keep their message and data. Every FrontMCP error keeps its own code: a guard error thrown in a tool (`CONCURRENCY_LIMIT`, `EXECUTION_TIMEOUT`, `QUEUE_TIMEOUT`, `IP_BLOCKED`) was `TOOL_EXECUTION_ERROR`, and an `InternalMcpError` subclass thrown in a tool keeps its code, masked. `this.fail('message')` and `new ToolError(message, { code, data, remedy })` are new and public: the client reads the message in production too (`TOOL_ERROR`, or `RESOURCE_ERROR` / `PROMPT_ERROR` from a resource or prompt). A plain `Error`'s message stays masked in production; outside production the message is shown with a line saying so and naming `ToolError`. A FrontMCP error is recognised by `Symbol.for('frontmcp.error')` and its string `code`, so an error from another copy of the SDK answers the same, and `isClientFacingError()` is true for every FrontMCP error. The JSON-RPC code is the class's `toJsonRpcError()` code, else its `mcpErrorCode`, else its status's: a 429, 408, 409 or 503 is `-32603`, no longer `-32602` "Invalid params" (a rate limit carries `data.retryAfterMs`). Wrong declared codes are fixed: `RemoteToolNotFoundError` and `RemotePromptNotFoundError` declare `-32602`, `RemoteResourceNotFoundError` answers `-32002` on 2025-era sessions as `ResourceNotFoundError` does, and `QuestionNotFoundError`, `SignInLockedError` and `DashboardDisabledError` take their code from their status. An `isError` result's `_meta` and a JSON-RPC error's `data` carry the same fields: `code`, `errorId`, `timestamp`, `remedy` when set, the class's `publicData()` (an explicit allow-list), and `stack` outside production only; `data.status` is gone (`FEATURE_OFF`, `LAZY_APP_LOAD_FAILED`, `STALE_TOOL_LIST`), and `data.code`, `data.errorId` reach a 2026-07-28 client too. The list methods (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`), `completion/complete`, `tasks/*`, `skills/*`, `events/*`, `resources/subscribe`, `logging/setLevel` and `initialize` answer the same way: on a 2025-era session an error there was `-32603` with the error's own message and no `data`, also in production; it is now the class's code (an invalid cursor `-32602`), masked in production, with `data.code` and `data.errorId`. A prompt or resource the caller's `authorities` refuse completes nothing in `completion/complete`, on every revision, as a hidden one does, so the answer names no policy, values or scopes; 1.x refused it with an error naming the entry and the reason. A request a method's schema refuses with at least one issue is `-32602` `Invalid params: <path>: <problem>`, no longer `-32603` with the raw validation issues; on 2026-07-28 it carries `data.code: INVALID_REQUEST_PARAMS`, `data.errorId` and `data.issues`, while on a 2025-era session it has no `data`, and a malformed `tools/call` there keeps the MCP SDK's own answer, `-32602` `Invalid tools/call request: <the validation issues>`, as in 1.x (BC2-030). The task runner stores exactly the answer an inline call gets, so a `MissingClientCapabilityError` inside a task is `-32021`, not `-32602`. Each answered error is logged once, with the `errorId` the client sees. The plugins follow it: `@frontmcp/plugin-approval`'s `ApprovalRequiredError` carries the approval in `_meta.approval` (`{ tool, state, options? }`, its `publicData()`; never `options` with `state: 'denied'`), and the approval errors answer `-32003` (403) or `-32602` (400) outside `tools/call`, no longer `-32600`, with `data` from `publicData()` (no `type` or `toolId`), while `@frontmcp/plugin-codecall`'s `SelfReferenceError`, `ToolAccessDeniedError` and `ToolNotFoundError` are FrontMCP errors (`SELF_REFERENCE`, `ACCESS_DENIED`, `TOOL_NOT_FOUND`), no longer plain errors masked as `TOOL_EXECUTION_ERROR`. To change: a client that reads `SERVER_ERROR` for a tool's failure reads `TOOL_EXECUTION_ERROR`; a client that reads `-32602` for a rate limit or timeout reads `-32603` and `data.code`; a server that meant a message for the model in `this.fail(new Error('...'))` or `throw new Error('...')` passes the message as a string (`this.fail('...')`) or throws a `ToolError`; a custom error class lists the fields a client may read in `publicData()` instead of `toJsonRpcError().data`, and declares `outcome: 'protocol'` only for an error the spec answers as a JSON-RPC error.
 
 **Before:**
 
@@ -748,7 +821,7 @@ The MCP endpoint answers its refusals with standard JSON-RPC codes only, and `da
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a failed `this.callTool()` rejected with what the called tool failed with: after its `this.fail(error)` a `FlowControl` whose message was the error's, with the error (and its `code`) on `originalError`; otherwise the error itself. Uncaught, the caller then answered the called tool's error as its own, so an inner `INVALID_INPUT` read as if the caller's own arguments were wrong (#1704). In 2.0 it rejects with `CalledToolError` (`CALLED_TOOL_FAILED`): `cause` is the called tool's error (a plain `Error` it threw arrives as the `ToolExecutionError` that wraps it), `innerCode` its code (`NO_TICKET`, `INVALID_INPUT`, `TOOL_NOT_FOUND`, `TOOL_EXECUTION_ERROR`, ...) and `innerTool` the name called. Its message names the called tool and, when that error is public, why (`Tool "get-ticket" failed: There's no ticket T-9.`); when it is internal the message is masked in production (`Tool "get-ticket" failed. Please contact support with error ID: ...`), as it would be had a client called that tool. Uncaught, the caller's result is an `isError` result with `_meta.code: CALLED_TOOL_FAILED`, `innerCode` and `innerTool` (`-32603` with the same `data` outside `tools/call`). Each level of nested calls wraps the one below it. A signal the client or the user must handle passes through unwrapped, at any depth and through CodeCall: input required (`INPUT_REQUIRED`, answered `input_required` on 2026-07-28), credentials or authorization required (`TOOL_CREDENTIALS_REQUIRED`, `AUTHORIZATION_REQUIRED`), a missing client capability (`MISSING_REQUIRED_CLIENT_CAPABILITY`, `-32021`), task augmentation (`TASK_AUGMENTATION_REQUIRED`, `TASK_AUGMENTATION_NOT_SUPPORTED`) and the elicitation fallback (`ELICITATION_FALLBACK`); `passesThroughCallTool(error)` says which, by brand and code (`CALL_TOOL_PASS_THROUGH_CODES`). A CodeCall script that calls a tool failing with such a signal stops there, whatever it catches: no later call reaches its tool, also one already waiting in its call flow, and such a call takes nothing from a budget. `codecall:execute` (or `codecall:resume`) answers the signal; with run records on, the run is kept first, a resumed run too, as `tool_error` with the calls that ran, never `paused`: a later `codecall:resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run the script again with `codecall:execute` once the client has handled the signal (credentials or input). An `isError` result the called tool answers (a remote tool's, one a hook reshaped) still resolves `this.callTool()`, unchanged. A job's retry reads the error of the innermost tool that failed, through every level of nested calls: a public one is not retried, an internal one is. To change: a `catch` around `this.callTool()` that read `error.originalError` or `error.code` reads `error.cause` and `error.innerCode` (`error instanceof CalledToolError`); one that rethrew `FlowControl` rethrows when `passesThroughCallTool(error)`; a client or test that read the inner code from the caller's result reads `_meta.innerCode`. A tool that should answer the called tool's error as its own catches the `CalledToolError` and rethrows `error.cause`.
+In 1.x a failed `this.callTool()` rejected with what the called tool failed with: after its `this.fail(error)` a `FlowControl` whose message was the error's, with the error (and its `code`) on `originalError`; otherwise the error itself. Uncaught, the caller then answered the called tool's error as its own, so an inner `INVALID_INPUT` read as if the caller's own arguments were wrong (#1704). In 2.0 it rejects with `CalledToolError` (`CALLED_TOOL_FAILED`): `cause` is the called tool's error (a plain `Error` it threw arrives as the `ToolExecutionError` that wraps it), `innerCode` its code (`NO_TICKET`, `INVALID_INPUT`, `TOOL_NOT_FOUND`, `TOOL_EXECUTION_ERROR`, ...) and `innerTool` the name called. Its message names the called tool and, when that error is public, why (`Tool "get-ticket" failed: There's no ticket T-9.`); when it is internal the message is masked in production (`Tool "get-ticket" failed. Please contact support with error ID: ...`), as it would be had a client called that tool. Uncaught, the caller's result is an `isError` result with `_meta.code: CALLED_TOOL_FAILED`, `innerCode` and `innerTool` (`-32603` with the same `data` outside `tools/call`). Each level of nested calls wraps the one below it. A signal the client or the user must handle passes through unwrapped, at any depth and through CodeCall: input required (`INPUT_REQUIRED`, answered `input_required` on 2026-07-28), credentials or authorization required (`TOOL_CREDENTIALS_REQUIRED`, `AUTHORIZATION_REQUIRED`), a missing client capability (`MISSING_REQUIRED_CLIENT_CAPABILITY`, `-32021`), task augmentation (`TASK_AUGMENTATION_REQUIRED`, `TASK_AUGMENTATION_NOT_SUPPORTED`) and the elicitation fallback (`ELICITATION_FALLBACK`); `passesThroughCallTool(error)` says which, by brand and code (`CALL_TOOL_PASS_THROUGH_CODES`). A CodeCall script that calls a tool failing with such a signal stops there, whatever it catches: no later call reaches its tool, also one already waiting in its call flow, and such a call takes nothing from a budget. `codecall.execute` (or `codecall.resume`) answers the signal; with run records on, the run is kept first, a resumed run too, as `tool_error` with the calls that ran, never `paused`: a later `codecall.resume` of it is refused with `RUN_NOT_PAUSED`, whose message says to run the script again with `codecall.execute` once the client has handled the signal (credentials or input). An `isError` result the called tool answers (a remote tool's, one a hook reshaped) still resolves `this.callTool()`, unchanged. A job's retry reads the error of the innermost tool that failed, through every level of nested calls: a public one is not retried, an internal one is. To change: a `catch` around `this.callTool()` that read `error.originalError` or `error.code` reads `error.cause` and `error.innerCode` (`error instanceof CalledToolError`); one that rethrew `FlowControl` rethrows when `passesThroughCallTool(error)`; a client or test that read the inner code from the caller's result reads `_meta.innerCode`. A tool that should answer the called tool's error as its own catches the `CalledToolError` and rethrows `error.cause`.
 
 **Before:**
 
@@ -1076,7 +1149,7 @@ App.esm('@acme/status-tools@^1', { namespace: '@acme/status-tools' })
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-In 1.x a namespaced name joins its parts with `:`: the tools, resources and prompts of an `App.esm()` or `App.remote()` app (`status:get_status`), and the full name of a tool, prompt, resource or agent, which is its owner's id and its name (`billing:refund`). `tools/list`, `prompts/list` and `resources/list` give the full name to two entries of one name from different apps, and `tools/call`, `prompts/get` and `this.callTool()` take it. The MCP spec allows only `A-Z a-z 0-9 _ - .` in a tool name, and its own examples are dotted, so in 2.0 the separator is `.` (#1706): `status.get_status`, `billing.refund`. There is no opt-out. A tool name longer than the spec's 128 characters (a long namespace counts) stops startup with `TOOL_NAME_TOO_LONG`. A name joined with `:` is no longer found: a call to `billing:refund` is answered as an unknown tool. In 1.x a dotted `owner.name` was read as `owner:name` when nothing else matched; in 2.0 it is the full name itself, so an alias equal to another tool's full name stops startup with `ToolAliasConflictError` (an alias equal to its own tool's full name is accepted). What else follows the full name: the approval plugin's tool ids (stored approvals and `grantSessionApproval()`), the cache plugin's `toolPatterns` and invalidation targets, `publicAccess` lists, the call monitor's `entry`, and a widget's `ui://widget/<name>.html` URI. FrontMCP's LLM formats send names the providers accept (`^[a-zA-Z0-9_-]{1,64}$`): `connectOpenAI()`, `connectClaude()`, the LangChain and Vercel AI formats of the Direct client, and the agent adapters. Each other character becomes `_` (`status_get_status`), a name still too long or taken by another ends in a short hash, and the name the model calls back with is mapped to the MCP name. Unchanged: resource URIs (a resource's name gets the namespace, its URI stays the server's or the package's own), a name with no namespace and no clash, the full names of skills, jobs, workflows, channels and events, which no client sees, flow names (`tools:call-tool`), hook stages and storage keys, and tool names chosen with `:` in them (CodeCall's `codecall:*` and the dashboard's `dashboard:*` tools). To prepare: replace `:` with `.` in every namespaced name a client, test, config or rule stores (allow-lists, saved approvals, `this.callTool()`, authorities rules, `publicAccess`, cache `toolPatterns`). Approvals and denials the approval plugin stored under a 1.x id (`billing:refund`), tool-scoped values the remember plugin stored under a tool's 1.x name, and an auth vault consent that selected a tool as `app:tool`, are read as a fallback when the 2.0 name has none, until 3.0; new ones are written under the 2.0 name, and revoking or forgetting one covers the 1.x copy too. A skill's `tools` list may keep a package's own tool name (`echo` for `esm.echo`). Check that your clients accept `.` in tool names: FrontMCP checks ChatGPT, Claude (Desktop, Code and the API connector), Cursor and VS Code during the 2.0 alphas; if one rejects it, the separator becomes `__`.
+In 1.x a namespaced name joins its parts with `:`: the tools, resources and prompts of an `App.esm()` or `App.remote()` app (`status:get_status`), and the full name of a tool, prompt, resource or agent, which is its owner's id and its name (`billing:refund`). `tools/list`, `prompts/list` and `resources/list` give the full name to two entries of one name from different apps, and `tools/call`, `prompts/get` and `this.callTool()` take it. The MCP spec allows only `A-Z a-z 0-9 _ - .` in a tool name, and its own examples are dotted, so in 2.0 the separator is `.` (#1706): `status.get_status`, `billing.refund`. There is no opt-out. A tool name longer than the spec's 128 characters (a long namespace counts) stops startup with `TOOL_NAME_TOO_LONG`. A name joined with `:` is no longer found: a call to `billing:refund` is answered as an unknown tool. In 1.x a dotted `owner.name` was read as `owner:name` when nothing else matched; in 2.0 it is the full name itself, so an alias equal to another tool's full name stops startup with `ToolAliasConflictError` (an alias equal to its own tool's full name is accepted). What else follows the full name: the approval plugin's tool ids (stored approvals and `grantSessionApproval()`), the cache plugin's `toolPatterns` and invalidation targets, `publicAccess` lists, the call monitor's `entry`, and a widget's `ui://widget/<name>.html` URI. FrontMCP's LLM formats send names the providers accept (`^[a-zA-Z0-9_-]{1,64}$`): `connectOpenAI()`, `connectClaude()`, the LangChain and Vercel AI formats of the Direct client, and the agent adapters. Each other character becomes `_` (`status_get_status`), a name still too long or taken by another ends in a short hash, and the name the model calls back with is mapped to the MCP name. Unchanged: resource URIs (a resource's name gets the namespace, its URI stays the server's or the package's own), a name with no namespace and no clash, the full names of skills, jobs, workflows, channels and events, which no client sees, flow names (`tools:call-tool`), hook stages and storage keys, and the full names of skills, jobs and workflows. CodeCall's and the dashboard's own tools, `codecall:*` and `dashboard:*` in 1.x, are renamed too: see BC2-056. To prepare: replace `:` with `.` in every namespaced name a client, test, config or rule stores (allow-lists, saved approvals, `this.callTool()`, authorities rules, `publicAccess`, cache `toolPatterns`). Approvals and denials the approval plugin stored under a 1.x id (`billing:refund`), tool-scoped values the remember plugin stored under a tool's 1.x name, and an auth vault consent that selected a tool as `app:tool`, are read as a fallback when the 2.0 name has none, until 3.0; new ones are written under the 2.0 name, and revoking or forgetting one covers the 1.x copy too. A skill's `tools` list may keep a package's own tool name (`echo` for `esm.echo`). Check that your clients accept `.` in tool names: FrontMCP checks ChatGPT, Claude (Desktop, Code and the API connector), Cursor and VS Code during the 2.0 alphas; if one rejects it, the separator becomes `__`.
 
 **Before:**
 
@@ -1117,25 +1190,71 @@ The default identity key adds the caller's tenant and a hash of the granted scop
 
 ## BC2-048: OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-When `OTEL_EXPORTER_OTLP_ENDPOINT` (or the traces variable) is set and no TracerProvider is registered, startup registers one that exports to it: the 1.15.2 option `observability.tracing.exportFromEnv: true` becomes the default.
+In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace-base` installed; without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`.
+
+**Before:**
+
+```typescript
+// 1.x: OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 exports nothing, with a one-time warning
+observability: {
+  tracing: true;
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the same config sends each span to http://collector:4318/v1/traces
+observability: {
+  tracing: true;
+} // tracing: { exportFromEnv: false } keeps the 1.x behaviour
+```
 
 **Automatic fix:** no
 
 ## BC2-049: The Anthropic adapter keeps a thinking model's thinking blocks
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-The Anthropic adapter keeps `thinking` and `redacted_thinking` blocks and sends them back with the tool results, and retries without `temperature` when a model refuses it: the 1.15.2 option `keepThinking: true` becomes the default.
+In 1.x the Anthropic adapter drops the `thinking` and `redacted_thinking` blocks of a reply, so a thinking model's next request after a tool call lacks them, and a request refused because of `temperature` (which models that think do not accept) fails the call; in 1.15.2 `keepThinking: true` keeps the blocks and resends a refused request without `temperature`, and without the option the first time either matters logs a one-time warning. In 2.0 `keepThinking` is on by default: each reply's thinking blocks are kept (on `AgentCompletion.thinking`) and sent back unchanged, ahead of the tool calls, with the tool results, as the API requires, and a request refused because of `temperature` is sent again without it, which later requests then leave out. It applies to `new AnthropicAdapter({ ... })` and to `@Agent({ llm: { provider: 'anthropic' } })`. Other adapters are unchanged. `keepThinking: false` keeps the 1.x behaviour, with no warning. To prepare: nothing for most agents; set `keepThinking: false` if your code relies on a refused `temperature` failing the call.
+
+**Before:**
+
+```typescript
+// 1.x: thinking blocks dropped; a refused temperature fails the call
+llm: { provider: 'anthropic', model, apiKey, temperature: 0.2 }
+```
+
+**After:**
+
+```typescript
+// 2.0: thinking blocks sent back with the tool results; a refused temperature is dropped and the request resent
+llm: { provider: 'anthropic', model, apiKey, temperature: 0.2 } // keepThinking: false keeps 1.x
+```
 
 **Automatic fix:** no
 
 ## BC2-050: Ready workflow steps start without waiting for their batch
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-A workflow step starts as soon as its dependencies are done instead of waiting for the other steps started with it: the 1.15.2 option `startStepsWhenReady: true` becomes the default.
+In 1.x a workflow runs the steps that are ready together as a batch, so a step one of them makes ready waits until the whole batch has ended, however long its other steps take; in 1.15.2 `startStepsWhenReady: true` starts each step as soon as the steps it depends on are done, and without the option the first run that keeps a ready step waiting logs a one-time warning. In 2.0 that is the default: a step starts once its dependencies are done and a `maxConcurrency` slot is free, with no warning. The steps, their results and the run's outcome are the same; only when a step starts changes, so steps that do not depend on each other can overlap more. `startStepsWhenReady: false` keeps the 1.x batches. To prepare: give a step that must wait for another a `dependsOn` naming it, rather than relying on batch order.
+
+**Before:**
+
+```typescript
+// 1.x: follow starts after slow and fast have both ended
+@Workflow({ name: 'export', steps: [{ id: 'slow', jobName: 'slow' }, { id: 'fast', jobName: 'fast' }, { id: 'follow', jobName: 'follow', dependsOn: ['fast'] }] })
+```
+
+**After:**
+
+```typescript
+// 2.0: follow starts as soon as fast has ended; startStepsWhenReady: false keeps the 1.x batches
+@Workflow({ name: 'export', steps: [{ id: 'slow', jobName: 'slow' }, { id: 'fast', jobName: 'fast' }, { id: 'follow', jobName: 'follow', dependsOn: ['fast'] }] })
+```
 
 **Automatic fix:** no
 
@@ -1176,5 +1295,57 @@ The `vercelKv` storage and its `@vercel/kv` adapter are removed; use the `upstas
 **Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low | **Status:** planned
 
 `orchestratedLocalSchema`, `orchestratedRemoteSchema` and the `Orchestrated*Options` types, aliases of the `local`/`remote` ones, are removed; they are `@deprecated` in 1.x.
+
+**Automatic fix:** no
+
+## BC2-056: CodeCall's and the dashboard's tools are named with .
+
+**Package:** `@frontmcp/plugin-codecall`, `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** high
+
+In 1.x CodeCall's tools are `codecall:search`, `codecall:describe`, `codecall:execute`, `codecall:invoke`, `codecall:searchSkills`, `codecall:searchKnowledge`, `codecall:resume`, `codecall:status` and `codecall:cancel`, a run's journal names a script's `keep()` and `recall()` `codecall:keep` and `codecall:recall`, and the dashboard's tools are `dashboard:graph`, `dashboard:list-tools` and `dashboard:list-resources`. The MCP spec allows only `A-Z a-z 0-9 _ - .` in a tool name, so in 2.0 each `:` is a `.`, as in every other namespaced name (BC2-045): `codecall.execute`, `codecall.keep`, `dashboard.graph` (#1706). There is no opt-out, and a call to a 1.x name is answered as an unknown tool. A script still cannot call a CodeCall tool: `callTool()` refuses both `codecall.` and `codecall:` names with `SELF_REFERENCE`, and the tool policy hides both from `codecall.search`. Unchanged: what each tool does, its input and its output; `tools/list` in `codecall_only` mode still shows only CodeCall's tools; the dashboard's tools are still listed on its own MCP endpoint only; provider, flow and hook names (`codecall:config`, `tools:call-tool`) and the audit events (`codecall:execution:start`, `codecall:search:performed`). To prepare: replace the 1.x names wherever you store them: tests that call these tools, client allow-lists, approval or budget rules that name them, system prompts and skill instructions that tell the model which tool to call. `frontmcp upgrade` rewrites every TypeScript or JavaScript string that is exactly one of these names, in the same quotes, and lists strings and templates that hold one among other text (a prompt, say), for you to change by hand; it does not touch Markdown, JSON or YAML. A model learns the names from `tools/list`, so an agent that lists the tools each session needs nothing.
+
+**Before:**
+
+```typescript
+// 1.x: CodeCall's and the dashboard's tools have ':' in their names
+// tools/list: "codecall:search", "codecall:describe", "codecall:execute", "codecall:invoke", "codecall:resume", ...
+await mcp.tools.call('codecall:execute', { script });
+// a script's journal: { tool: 'codecall:keep', kind: 'keep', ... }
+// the dashboard's MCP endpoint: "dashboard:graph", "dashboard:list-tools", "dashboard:list-resources
+```
+
+**After:**
+
+```typescript
+// 2.0: the same tools, named with '.'
+// tools/list: "codecall.search", "codecall.describe", "codecall.execute", "codecall.invoke", "codecall.resume", ...
+await mcp.tools.call('codecall.execute', { script });
+// a script's journal: { tool: 'codecall.keep', kind: 'keep', ... }
+// the dashboard's MCP endpoint: "dashboard.graph", "dashboard.list-tools", "dashboard.list-resources
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
+
+## BC2-057: A tool's schemas take any Standard Schema or JSON Schema, and parseInput() is async
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a tool's `inputSchema` is a Zod raw shape only (`ToolInputType` is `z.ZodRawShape`), its `outputSchema` a Zod schema, a raw shape or an output literal, and `ToolEntry.parseInput()` returns the parsed arguments synchronously (#1627). In 2.0 both take any Standard Schema v1 (Zod, Valibot, ArkType, Effect Schema, ...) or a plain JSON Schema object as well: `ToolInputType` is `EntrySchema` (`z.ZodRawShape | StandardSchemaV1 | JsonSchemaObject`), a Standard Schema validates through its own `~standard.validate`, which may be async, and a JSON Schema object through the MCP SDK's validator, so `parseInput()` returns a Promise. `tools/list` lists the schema's Standard JSON Schema (`~standard.jsonSchema`), the JSON Schema object as given, or the new `inputJsonSchema` / `outputJsonSchema`; a schema with none, or an input whose JSON Schema is not an object, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`) naming the tool. Arguments a non-Zod schema refuses answer the same `INVALID_INPUT` `isError` result as Zod's, each issue with its `path` and `message`. What stays the same: Zod raw shapes and Zod schemas validate, list and infer as in 1.x, and `@frontmcp/testing` matchers are unchanged. `@frontmcp/plugin-cache`'s `ValidatedInputs` returns a Promise for the same reason. To change: `await tool.parseInput(...)`, and narrow `tool.inputSchema` or `metadata.inputSchema` before reading it as a Zod raw shape (code that passed it to `z.object()` no longer compiles). 1.x gives no notice.
+
+**Before:**
+
+```typescript
+// 1.x: tool.inputSchema is a z.ZodRawShape and parseInput() answers at once
+const shape: z.ZodRawShape = tool.inputSchema;
+const args = tool.parseInput({ name: 'forecast', arguments: { city: 'Paris' } });
+```
+
+**After:**
+
+```typescript
+// 2.0: inputSchema is a raw shape, a Standard Schema or a JSON Schema object, and parseInput() is async
+const listed = tool.getInputJsonSchema();
+const args = await tool.parseInput({ name: 'forecast', arguments: { city: 'Paris' } });
+```
 
 **Automatic fix:** no

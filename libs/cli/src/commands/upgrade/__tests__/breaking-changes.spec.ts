@@ -1,9 +1,18 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 import { AUTO_FIXES } from '../auto-fixes';
-import { entriesBetween, entryAnchor, entryLink, findCatalogFile, loadBreakingChanges } from '../breaking-changes';
-import { parseVersion } from '../versions';
+import {
+  breakingChangesFile,
+  CATALOG_FILES,
+  entriesBetween,
+  entryAnchor,
+  entryLink,
+  findCatalogFiles,
+  loadBreakingChanges,
+} from '../breaking-changes';
+import { parseVersion, UpgradeError } from '../versions';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 
@@ -11,14 +20,60 @@ const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 const AUTO_FIXES_IN_TWO: Record<string, string> = {
   'BC2-043': 'serving-mode-hybrid',
   'BC2-044': 'esm-app-namespace',
+  'BC2-056': 'plugin-tool-names',
 };
 
 describe('breaking-changes catalog', () => {
-  const entries = loadBreakingChanges();
+  const entries = loadBreakingChanges(path.join(REPO_ROOT, 'breaking-changes.v1.json'));
   const entriesInTwo = loadBreakingChanges(path.join(REPO_ROOT, 'breaking-changes.v2.json'));
 
-  it('is the repository root catalog', () => {
-    expect(findCatalogFile()).toBe(path.join(REPO_ROOT, 'breaking-changes.v1.json'));
+  it('is the repository root catalogs, 1.x then 2.x', () => {
+    expect(findCatalogFiles()).toEqual([
+      path.join(REPO_ROOT, 'breaking-changes.v1.json'),
+      path.join(REPO_ROOT, 'breaking-changes.v2.json'),
+    ]);
+    expect(loadBreakingChanges().map((entry) => entry.id)).toEqual(
+      [...entries, ...entriesInTwo].map((entry) => entry.id),
+    );
+    expect(entries.every((entry) => entry.id.startsWith('BC-'))).toBe(true);
+    expect(entriesInTwo.every((entry) => entry.id.startsWith('BC2-'))).toBe(true);
+  });
+
+  it('ships both catalogs with the CLI package', () => {
+    const project = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'libs/cli/project.json'), 'utf8'));
+    const buildTsc = project.targets['build-tsc'];
+    expect(buildTsc.options.assets).toEqual(expect.arrayContaining([...CATALOG_FILES]));
+    expect(buildTsc.inputs).toEqual(expect.arrayContaining(CATALOG_FILES.map((file) => `{workspaceRoot}/${file}`)));
+  });
+
+  describe('in a published package', () => {
+    let packageRoot: string;
+    let upgradeDir: string;
+
+    beforeEach(() => {
+      packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-catalogs-'));
+      upgradeDir = path.join(packageRoot, 'src', 'commands', 'upgrade');
+      fs.mkdirSync(upgradeDir, { recursive: true });
+    });
+
+    afterEach(() => {
+      fs.rmSync(packageRoot, { recursive: true, force: true });
+    });
+
+    it('finds both catalogs next to its package.json', () => {
+      for (const file of CATALOG_FILES) fs.writeFileSync(path.join(packageRoot, file), '[]');
+
+      expect(findCatalogFiles(upgradeDir)).toEqual(CATALOG_FILES.map((file) => path.join(packageRoot, file)));
+    });
+
+    it('fails with the name of a catalog the package lacks', () => {
+      fs.writeFileSync(path.join(packageRoot, 'breaking-changes.v1.json'), '[]');
+
+      expect(() => findCatalogFiles(upgradeDir)).toThrow(UpgradeError);
+      expect(() => findCatalogFiles(upgradeDir)).toThrow(
+        'breaking-changes.v2.json is missing from this frontmcp install.',
+      );
+    });
   });
 
   it('gives every entry the release it first shipped in', () => {
@@ -71,10 +126,9 @@ describe('breaking-changes catalog', () => {
     const anchors = new Set(entriesInTwo.map(entryAnchor));
     const noticeFiles = [
       'libs/sdk/src/server/adapters/host-notices.ts',
-      'libs/auth/src/session/utils/reserved-claims.ts',
+      'libs/sdk/src/scope/future-flags.check.ts',
       'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
       'libs/sdk/src/auth/vault/auth-providers.providers.ts',
-      'libs/guard/src/manager/guard.factory.ts',
       'libs/sdk/src/common/metadata/ui-serving-mode.ts',
     ];
     const linked = noticeFiles.flatMap((file) =>
@@ -114,5 +168,45 @@ describe('breaking-changes catalog', () => {
     expect(entryLink({ id: 'BC-001', title: 'Remove @frontmcp/plugins meta-package' })).toBe(
       'https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v1.md#bc-001-remove-frontmcpplugins-meta-package',
     );
+    expect(entryLink({ id: 'BC2-043', title: "servingMode 'hybrid' is removed" })).toBe(
+      'https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed',
+    );
+  });
+
+  it.each([
+    ['BREAKING_CHANGES.v1.md', entries],
+    ['BREAKING_CHANGES.v2.md', entriesInTwo],
+  ])('links every entry of %s to its own heading in that file', (markdownFile, catalog) => {
+    const markdown = fs.readFileSync(path.join(REPO_ROOT, markdownFile), 'utf8');
+    const headingAnchors = [...markdown.matchAll(/^## (BC\d*-\d+): (.+)$/gm)].map(([, id, title]) =>
+      entryAnchor({ id, title }),
+    );
+    for (const entry of catalog) {
+      expect(breakingChangesFile(entry)).toBe(markdownFile);
+      const [url, anchor] = entryLink(entry).split('#');
+      expect(url).toBe(`https://github.com/agentfront/frontmcp/blob/main/${markdownFile}`);
+      expect({ id: entry.id, linked: headingAnchors.includes(anchor) }).toEqual({ id: entry.id, linked: true });
+    }
+  });
+
+  describe('across majors', () => {
+    const catalog = loadBreakingChanges();
+    const twoIds = entriesInTwo.map((entry) => entry.id);
+
+    it('gives a 1.x project moving to 2.0 the 1.x entries it crosses, then every 2.0 entry', () => {
+      const ids = entriesBetween(catalog, '1.13.2', '2.0.0').map((entry) => entry.id);
+      const oneIds = entriesBetween(entries, '1.13.2', '1.15.0').map((entry) => entry.id);
+
+      expect(oneIds.length).toBeGreaterThan(0);
+      expect(ids).toEqual([...oneIds, ...twoIds]);
+      expect(entriesBetween(catalog, '1.15.2', '2.0.0').map((entry) => entry.id)).toEqual(twoIds);
+      expect(entriesBetween(catalog, '1.15.2', '2.0.0-rc.1').map((entry) => entry.id)).toEqual(twoIds);
+    });
+
+    it('gives a project on a 2.0.0 pre-release the 2.0 entries only, and one on 2.0.0 or later none of them', () => {
+      expect(entriesBetween(catalog, '2.0.0-rc.1', '2.0.0').map((entry) => entry.id)).toEqual(twoIds);
+      expect(entriesBetween(catalog, '2.0.0', '2.0.1')).toEqual([]);
+      expect(entriesBetween(catalog, '2.0.0', '2.1.0')).toEqual([]);
+    });
   });
 });

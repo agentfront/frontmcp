@@ -9,7 +9,7 @@
  */
 import type { BaseContext, StandardSchemaV1 } from '@modelcontextprotocol/server';
 
-import { ErrorCode, McpError, toV1RequestError } from './compat-errors';
+import { ErrorCode, frameworkMcpError, toV1RequestError } from './compat-errors';
 import type { MessageExtraInfo, RequestHandlerExtra, RequestInfo } from './compat-types';
 
 /** The zod object shape FrontMCP's request and notification schemas have. */
@@ -79,7 +79,7 @@ export function toV1Extra(ctx: BaseContext): RequestHandlerExtra {
       await ctx.mcpReq.notify(notification);
     },
     sendRequest: async (request, resultSchema, options) => {
-      if (signal.aborted) throw new McpError(ErrorCode.ConnectionClosed, 'Request was cancelled');
+      if (signal.aborted) throw frameworkMcpError(ErrorCode.ConnectionClosed, 'Request was cancelled');
       return ctx.mcpReq.send(request, resultSchema, options).catch((error: unknown) => {
         throw toV1RequestError(error);
       });
@@ -112,7 +112,7 @@ function parseRequest(schema: MethodSchema, request: { method: string; params: R
     const problems = issues.map(
       (issue) => `${(issue.path ?? []).map(String).join('.')}: ${issue.message ?? 'invalid'}`,
     );
-    throw new McpError(ErrorCode.InvalidParams, `Invalid params: ${problems.join('; ')}`);
+    throw frameworkMcpError(ErrorCode.InvalidParams, `Invalid params: ${problems.join('; ')}`);
   }
 }
 

@@ -867,3 +867,56 @@ describe('SqliteTaskStore orphan detection and the worker host', () => {
     expect(await store.createWithinLimit(makeRecord({ taskId: 'a2' }), 1)).toBe(false);
   });
 });
+
+describe('SqliteTaskStore.update(), conditional on the stored status (#1750)', () => {
+  let store: SqliteTaskStore;
+  let other: SqliteTaskStore;
+  let dbPath: string;
+  const pause = { status: 'input_required' as const };
+
+  beforeEach(async () => {
+    dbPath = tmpDbPath();
+    store = new SqliteTaskStore({ path: dbPath, ttlCleanupIntervalMs: 0 });
+    other = new SqliteTaskStore({ path: dbPath, ttlCleanupIntervalMs: 0 });
+    await store.create(makeRecord());
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await other.destroy();
+    await store.destroy();
+    cleanup(dbPath);
+  });
+
+  /** Another process cancels the task once, after this store read the row and before it writes. */
+  function cancelFromAnotherProcessBeforeTheWrite(): void {
+    const target = store as unknown as { rowToRecord: (row: unknown) => TaskRecord };
+    const rowToRecord = target.rowToRecord.bind(store);
+    let cancelled = false;
+    jest.spyOn(target, 'rowToRecord').mockImplementation((row) => {
+      const record = rowToRecord(row);
+      if (!cancelled) {
+        cancelled = true;
+        void other.update('t-1', 's-1', { status: 'cancelled' });
+      }
+      return record;
+    });
+  }
+
+  it('keeps a task cancelled when another process cancels it between the check and the write', async () => {
+    cancelFromAnotherProcessBeforeTheWrite();
+
+    await expect(store.update('t-1', 's-1', pause, { ifStatus: ['working'] })).resolves.toBeNull();
+    await expect(other.get('t-1', 's-1')).resolves.toMatchObject({ status: 'cancelled' });
+  });
+
+  it('never changes a terminal task, and changes one only from the statuses ifStatus names', async () => {
+    await expect(
+      store.update('t-1', 's-1', { status: 'working' }, { ifStatus: ['input_required'] }),
+    ).resolves.toBeNull();
+    await store.update('t-1', 's-1', { status: 'failed' });
+
+    await expect(store.update('t-1', 's-1', { status: 'completed' })).resolves.toBeNull();
+    await expect(store.get('t-1', 's-1')).resolves.toMatchObject({ status: 'failed' });
+  });
+});

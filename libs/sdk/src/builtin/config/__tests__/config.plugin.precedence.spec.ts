@@ -1,7 +1,7 @@
 /**
  * `ConfigPlugin`'s `envPrecedence`: which value wins for a variable set both in the process environment and in a
- * `.env` file. Unset, the mode decides (a `.env` file wins without a schema, with a warning; the environment wins
- * with one); set, both modes follow it.
+ * `.env` file. The environment wins by default, with a schema or without one (BC2-022); `'file'` lets the `.env`
+ * file win in both modes. No warning either way.
  */
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,20 +47,10 @@ afterEach(async () => {
 });
 
 describe('ConfigPlugin envPrecedence', () => {
-  it('without a schema, serves the .env value by default and warns that the default changes', async () => {
+  it("without a schema, serves the environment's value by default, without a warning", async () => {
     const { config, warn } = await buildService({});
 
-    expect(config.get('DESK_NAME' as never)).toBe('fromfile');
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('DESK_NAME is set both in the environment'));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("The default becomes 'process' in 2.0"));
-  });
-
-  it('without a schema, does not warn when the two values agree', async () => {
-    process.env['DESK_NAME'] = 'fromfile';
-
-    const { warn } = await buildService({});
-
+    expect(config.get('DESK_NAME' as never)).toBe('fromshell');
     expect(warn).not.toHaveBeenCalled();
   });
 

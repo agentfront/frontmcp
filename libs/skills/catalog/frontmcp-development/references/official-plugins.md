@@ -218,7 +218,10 @@ the same way, never `paused`: a later `codecall.resume` of it is refused with `R
 the script again with `codecall.execute` once the client has handled the signal (credentials or input). A fresh
 `codecall.execute` does not replay the stopped run's journal: every call runs again, so a write that completed before
 the stop is repeated. Make such writes idempotent, or have the script check whether its work is already done before it
-writes. Once a signal
+writes. A request for client input on protocol 2026-07-28 (`INPUT_REQUIRED`), which the client answers by retrying the
+request, goes out only from a `codecall.execute` run in which no call with effects (a tool without `readOnlyHint`)
+besides the stopped one reached its tool. Otherwise, and always in a resumed run, the run ends `tool_error`, whose
+message says to call the tool on its own with `codecall.invoke`, and the request does not go out. Once a signal
 stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 
@@ -1449,9 +1452,9 @@ The page is an `@HttpRoute` of `DashboardApp` (`DashboardPageRoute`, see `create
 
 ### Security
 
-**Requires 1.7.2 or later.** Before 1.7.2 (GHSA-rgxj-434m-vxh3) `auth.token` was documented and validated but never checked, the operator's options never reached the middleware at all, and the dashboard's MCP scope declared `auth: { mode: 'public' }` unconditionally — so a dashboard configured with a secret still served its page, and `dashboard:graph` still returned the entire server's inventory, to anyone. On 1.7.1 or earlier, treat any server running `DashboardApp` as publicly introspectable.
+**Requires 1.7.2 or later.** Before 1.7.2 (GHSA-rgxj-434m-vxh3) `auth.token` was documented and validated but never checked, the operator's options never reached the middleware at all, and the dashboard's MCP scope declared `auth: { mode: 'public' }` unconditionally — so a dashboard configured with a secret still served its page, and `dashboard.graph` still returned the entire server's inventory, to anyone. On 1.7.1 or earlier, treat any server running `DashboardApp` as publicly introspectable.
 
-The dashboard's MCP scope **inherits the server's authentication**. Its introspection tools (`dashboard:graph`, `dashboard:list-tools`, `dashboard:list-resources`) reach the root scope and enumerate every app, tool, resource and prompt on the server — including names, descriptions and (on request) schemas. Two consequences:
+The dashboard's MCP scope **inherits the server's authentication**. Its introspection tools (`dashboard.graph`, `dashboard.list-tools`, `dashboard.list-resources`) reach the root scope and enumerate every app, tool, resource and prompt on the server — including names, descriptions and (on request) schemas. Two consequences:
 
 - On an authenticated server (`local`, `remote`, `transparent`, `orchestrated`), the dashboard requires the same credential as everything else.
 - On a **public** server, `auth.token` is what keeps the inventory private: it gates the page, the dashboard's MCP endpoint (SSE stream and POSTs included) and the tools. Releases up to 1.8.2 gated only the page, answered MCP with the dashboard disabled, and pointed the page at `<basePath>/sse`.

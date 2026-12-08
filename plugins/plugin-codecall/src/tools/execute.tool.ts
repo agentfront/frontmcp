@@ -40,6 +40,7 @@ import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
 import {
   approvalsOf,
   createRunReview,
+  effectsBesidesOf,
   effectsSoFarOf,
   reviewContextOf,
   type RunReviewCaller,
@@ -102,6 +103,10 @@ interface ReviewedAttempt {
   callsBefore?: number;
   /** The signal a call failed with that the client must handle: the run is kept, then it goes out unchanged. */
   stoppedFor?: unknown;
+  /** The position of the call `stoppedFor` stopped, when Enclave numbered it. */
+  stoppedAt?: number;
+  /** The tools without `readOnlyHint` that calls other than the one at `position` reached in the run. */
+  effectsBesides: (position?: number) => readonly string[];
 }
 
 /** Thrown by a run a client signal stopped: `result` is what its record keeps, `signal` what the client gets. */
@@ -109,9 +114,32 @@ class RunStoppedForClient extends Error {
   constructor(
     readonly signal: unknown,
     readonly result: CodeCallExecuteResult,
+    readonly position: number | undefined,
   ) {
     super('the run stopped for its client');
   }
+}
+
+/**
+ * A stop for client input (`INPUT_REQUIRED`, protocol 2026-07-28) the client could not answer by retrying the request
+ * (#1752): a retry of `codecall.resume` finds the run no longer paused, and a retry of `codecall.execute` runs the
+ * script again, so calls with effects before the stop would run twice. The run ends `tool_error` instead, saying to
+ * call the tool on its own, and the request for input does not go out. Undefined for any other stop.
+ */
+function unretriableInputStopOf(attempt: ReviewedAttempt, resumed: boolean): CodeCallExecuteResult | undefined {
+  const { stoppedFor, result } = attempt;
+  if (stoppedFor === undefined || result.status !== 'tool_error') return undefined;
+  if ((failureOf(stoppedFor) as { code?: unknown }).code !== 'INPUT_REQUIRED') return undefined;
+  const effects = attempt.effectsBesides(attempt.stoppedAt);
+  if (!resumed && effects.length === 0) return undefined;
+  const { toolName } = result.error;
+  const why = resumed
+    ? 'a resumed run is not resumed again'
+    : `${effects.map((name) => `"${name}"`).join(', ')} already ran, and a retry would run the script again`;
+  const message =
+    `Tool "${toolName}" needs input from the client, which this run cannot wait for: ${why}. ` +
+    `Call "${toolName}" on its own with codecall.invoke, then run what is left of the script.`;
+  return { status: 'tool_error', error: { ...result.error, message } };
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -199,6 +227,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
     let runId: string | undefined;
     try {
       attempt = await this.runApproved(input, scriptHash, newJournal, resumed?.source);
+      const unretriable = unretriableInputStopOf(attempt, resumed !== undefined);
+      if (unretriable) attempt = { ...attempt, result: unretriable, stoppedFor: undefined };
       const { result: ended, journal, review, budgets } = attempt;
       const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
@@ -347,12 +377,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
     const effectsSoFar = () => approval.effectsSoFar();
+    const effectsBesides = (position?: number) => effectsBesidesOf(caller, position);
     try {
       const result = await this.runScript(input, journal, review, budgets);
-      return { result, journal, review, budgets, effectsSoFar };
+      return { result, journal, review, budgets, effectsSoFar, effectsBesides };
     } catch (error: unknown) {
       if (!(error instanceof RunStoppedForClient)) throw error;
-      return { result: error.result, journal, review, budgets, effectsSoFar, stoppedFor: error.signal };
+      const stopped = { stoppedFor: error.signal, stoppedAt: error.position };
+      return { result: error.result, journal, review, budgets, effectsSoFar, effectsBesides, ...stopped };
     }
   }
 
@@ -444,7 +476,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     // A signal the client or the user must handle (input required, credentials, a missing capability, ...) that a
     // call failed with. It stops the run, whatever the script catches; the run is kept, and this tool fails with the
     // signal unwrapped, as `this.callTool()` passes it through, so the client still sees it.
-    let stoppedFor: { signal: unknown; error: ToolCallError } | undefined;
+    let stoppedFor: { signal: unknown; error: ToolCallError; position?: number } | undefined;
     // A call the stop kept from its tool never ran: a resume asks it again rather than answering it from the record
     const markStopped = (call: ScriptToolCall | undefined): void => {
       if (call) journal.markMoot(call.callIndex + 1);
@@ -601,7 +633,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
           const failure = failureOf(error);
           const sanitizedError = toolCallErrorOf(failure, name);
-          if (passesThroughCallTool(failure)) stoppedFor ??= { signal: failure, error: sanitizedError };
+          if (passesThroughCallTool(failure)) {
+            stoppedFor ??= { signal: failure, error: sanitizedError, position: call && call.callIndex + 1 };
+          }
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
           else if (enteredTool) markReachedTool(sanitizedError);
 
@@ -820,10 +854,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
     } catch (error: unknown) {
       if (stoppedFor !== undefined) {
         const { toolName, message, code } = stoppedFor.error;
-        throw new RunStoppedForClient(stoppedFor.signal, {
-          status: 'tool_error',
-          error: { source: 'tool', toolName, message, code },
-        });
+        throw new RunStoppedForClient(
+          stoppedFor.signal,
+          { status: 'tool_error', error: { source: 'tool', toolName, message, code } },
+          stoppedFor.position,
+        );
       }
       // Type-safe error handling
       const errorName = error instanceof Error ? error.name : 'Error';

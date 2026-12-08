@@ -1,6 +1,6 @@
 /**
- * `registerOtlpTracerProviderFromEnv()`, which `observability.tracing.exportFromEnv` calls at startup: a global
- * provider that hands each span, as it ends, to the OTLP/HTTP exporter, which reads the endpoint from the
+ * `registerOtlpTracerProviderFromEnv()`, which the server calls at startup when an OTLP endpoint variable is set:
+ * a global provider that hands each span, as it ends, to the OTLP/HTTP exporter, which reads the endpoint from the
  * standard `OTEL_EXPORTER_OTLP_*` variables itself.
  */
 import { trace } from '@opentelemetry/api';

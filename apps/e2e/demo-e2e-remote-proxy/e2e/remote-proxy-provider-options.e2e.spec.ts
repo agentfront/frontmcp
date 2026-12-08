@@ -1,11 +1,12 @@
 /**
  * E2E: remote mode's provider options, through a real sign-in against a `MockOAuthServer`.
  *
- * - `providerConfig.discoveryEnabled`: the endpoints come from the provider's metadata, so a sign-in works with no
- *   endpoint set. Without it, an endpoint not set is the provider URL plus a standard path (`/authorize`), and one
- *   warning names the option.
- * - `providerConfig.forwardClaims`: the named provider claims reach FrontMCP's token; the others stay out, and a claim
- *   FrontMCP sets itself (`roles`) is never taken from the provider. Without it, none do, and one warning names it.
+ * - `providerConfig.discoveryEnabled` (BC2-024): by default the endpoints come from the provider's metadata, so a
+ *   sign-in works with no endpoint set. With `false`, an endpoint not set is the provider URL plus a standard path
+ *   (`/authorize`), as in 1.x, with no warning.
+ * - `providerConfig.forwardClaims` (not flipped in 2.0): the named provider claims reach FrontMCP's token; the others
+ *   stay out, and a claim FrontMCP sets itself (`roles`) is never taken from the provider. Without it, none do, and
+ *   no warning names it (a debug line does).
  * - `this.orchestration.getToken()` without an id reads remote mode's one provider.
  */
 import { decodeJwt } from 'jose';
@@ -23,7 +24,6 @@ const upstreamUser = {
   claims: { tenant: 'acme', groups: ['support'], roles: ['owner'] },
 };
 
-const ENDPOINTS_NOTE = 'Set providerConfig.discoveryEnabled';
 const CLAIMS_NOTE = 'List the ones to add in providerConfig.forwardClaims';
 const JWT_SECRET = 'remote-proxy-e2e-shared-secret-0123456789';
 const REDIRECT_URI = 'http://127.0.0.1:65010/callback';
@@ -120,7 +120,7 @@ test.describe('remote mode with endpoints set and no forwardClaims (defaults)', 
     env: { JWT_SECRET },
   });
 
-  test('adds no provider claim beyond sub, email and name, and warns once naming forwardClaims', async ({ server }) => {
+  test('adds no provider claim beyond sub, email and name, and does not warn', async ({ server }) => {
     const first = decodeJwt(await signIn(server.info.baseUrl));
     const second = decodeJwt(await signIn(server.info.baseUrl));
 
@@ -129,7 +129,7 @@ test.describe('remote mode with endpoints set and no forwardClaims (defaults)', 
       expect(claims['groups']).toBeUndefined();
       expect(claims['roles']).toBeUndefined();
     }
-    expect(server.getLogs().filter((line) => line.includes(CLAIMS_NOTE))).toHaveLength(1);
+    expect(server.getLogs().filter((line) => line.includes(CLAIMS_NOTE))).toHaveLength(0);
   });
 
   test("reads remote mode's provider token with getToken() and no id", async ({ server }) => {
@@ -170,16 +170,14 @@ test.describe('remote mode with forwardClaims', () => {
   });
 });
 
-test.describe('remote mode with providerConfig.discoveryEnabled and no endpoint set', () => {
+test.describe('remote mode with no endpoint set (default)', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
     project: 'demo-e2e-remote-proxy',
     env: { JWT_SECRET, UPSTREAM_ENDPOINTS: 'discover' },
   });
 
-  test("signs in through the endpoints of the provider's metadata, without the endpoints warning", async ({
-    server,
-  }) => {
+  test("signs in through the endpoints of the provider's metadata", async ({ server }) => {
     const { generatePkcePair } = await import('@frontmcp/utils');
     const { codeChallenge } = await generatePkcePair();
     const redirect = await authorize(server.info.baseUrl, codeChallenge);
@@ -187,20 +185,18 @@ test.describe('remote mode with providerConfig.discoveryEnabled and no endpoint 
 
     expect(`${target.origin}${target.pathname}`).toBe(`${upstreamServer.info.baseUrl}/oauth/authorize`);
     expect(decodeJwt(await signIn(server.info.baseUrl)).sub).toEqual(expect.any(String));
-    expect(server.getLogs().filter((line) => line.includes(ENDPOINTS_NOTE))).toHaveLength(0);
+    expect(server.getLogs().filter((line) => line.includes('discoveryEnabled'))).toHaveLength(0);
   });
 });
 
-test.describe('remote mode with no endpoint set and no discovery (default)', () => {
+test.describe('remote mode with no endpoint set and discoveryEnabled: false', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
     project: 'demo-e2e-remote-proxy',
     env: { JWT_SECRET, UPSTREAM_ENDPOINTS: 'appended' },
   });
 
-  test('sends the browser to the provider URL plus /authorize, and warns once naming discoveryEnabled', async ({
-    server,
-  }) => {
+  test('sends the browser to the provider URL plus /authorize, as 1.x did, without a warning', async ({ server }) => {
     const { generatePkcePair } = await import('@frontmcp/utils');
     const { codeChallenge } = await generatePkcePair();
     const redirect = await authorize(server.info.baseUrl, codeChallenge);
@@ -208,6 +204,6 @@ test.describe('remote mode with no endpoint set and no discovery (default)', () 
 
     expect(redirect.status).toBe(302);
     expect(`${target.origin}${target.pathname}`).toBe(`${upstreamServer.info.baseUrl}/authorize`);
-    expect(server.getLogs().filter((line) => line.includes(ENDPOINTS_NOTE))).toHaveLength(1);
+    expect(server.getLogs().filter((line) => line.includes('discoveryEnabled'))).toHaveLength(0);
   });
 });

@@ -78,4 +78,15 @@ describe('buildDevChildEnv (#446)', () => {
     expect(env['FRONTMCP_FRAME_OPTIONS']).toBe('SAMEORIGIN');
     expect(env['FRONTMCP_HSTS']).toBe('max-age=1');
   });
+
+  it('sends a port that is not ahead of the code as FRONTMCP_HTTP_PORT, and drops an overlay PORT (BC2-022)', () => {
+    const env = buildDevChildEnv({
+      effectiveEnv: { PORT: '1111' },
+      baseEnv: {},
+      port: 4317,
+      portAheadOfCode: false,
+    });
+    expect(env['FRONTMCP_HTTP_PORT']).toBe('4317');
+    expect(env['PORT']).toBeUndefined();
+  });
 });

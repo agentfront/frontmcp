@@ -109,28 +109,29 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       // A request for input passed to `this.fail()` pauses the task too, as a thrown one does.
       const failure = failureOf(err);
       if (isInputRequired(failure)) {
-        // Never overwrite a terminal state. A concurrent `tasks/cancel` may have
-        // already settled this record, and the spec requires a cancelled task to
-        // STAY cancelled even if execution continued past the signal.
-        const beforePause = await store.get(taskId, sessionId);
-        if (!beforePause || isTerminal(beforePause.status)) {
-          logger?.debug('[task-runner] input required but task already terminal; leaving as-is', {
+        // Only a running task pauses, checked in the same step as the write: a `tasks/cancel` that lands first
+        // keeps the task cancelled, as the spec requires, and it never resumes.
+        const paused = await store.update(
+          taskId,
+          sessionId,
+          {
+            status: 'input_required',
+            statusMessage: 'The task is waiting for additional input.',
+            inputRequests: failure.inputRequests,
+          },
+          { ifStatus: ['working'] },
+        );
+        if (!paused) {
+          logger?.debug('[task-runner] input required but the task is no longer running; leaving it as it is', {
             taskId,
-            status: beforePause?.status,
           });
           return;
         }
-
-        const paused = await store.update(taskId, sessionId, {
-          status: 'input_required',
-          statusMessage: 'The task is waiting for additional input.',
-          inputRequests: failure.inputRequests,
-        });
         logger?.info('[task-runner] task paused awaiting input', {
           taskId,
           keys: Object.keys(failure.inputRequests),
         });
-        if (paused) notifier.sendStatus(paused);
+        notifier.sendStatus(paused);
         return;
       }
       // The same answer an inline call gets (toMcpAnswer), stored as it is: an `isError` result, or the JSON-RPC
@@ -143,23 +144,6 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         else if (answer.outcome === 'protocol') outcomeErr = answer.jsonRpc as TaskJsonRpcError;
         else outcomeErr = toJsonRpcError(new Error('A task cannot ask for input outside protocol 2026-07-28'));
       }
-    }
-
-    // Check the currently-stored status first: if something else (e.g. a
-    // `tasks/cancel` on another node) already wrote a terminal state, leave it
-    // alone. This matches spec §Task Cancellation: "Once a task is cancelled,
-    // it MUST remain in cancelled status even if execution continues."
-    const current = await store.get(taskId, sessionId);
-    if (!current) {
-      logger?.debug('[task-runner] record gone before terminal write', { taskId });
-      return;
-    }
-    if (isTerminal(current.status)) {
-      // Publish anyway so any waiter on tasks/result gets unblocked by the
-      // already-terminal record.
-      await store.publishTerminal(current);
-      notifier.sendStatus(current);
-      return;
     }
 
     const isErrorResult = outcomeErr !== undefined || outcomeOk?.isError === true;
@@ -178,10 +162,15 @@ async function executeTask(params: RunTaskParams): Promise<void> {
           : undefined,
     });
 
-    if (updated) {
-      await store.publishTerminal(updated);
-      notifier.sendStatus(updated);
+    // The store never overwrites a terminal state: a `tasks/cancel` (on any node) that settled the task first keeps
+    // it cancelled, as spec §Task Cancellation requires, and waiters on tasks/result get that record.
+    const settled = updated ?? (await store.get(taskId, sessionId));
+    if (!settled || !isTerminal(settled.status)) {
+      logger?.debug('[task-runner] record gone before terminal write', { taskId });
+      return;
     }
+    await store.publishTerminal(settled);
+    notifier.sendStatus(settled);
   } catch (err) {
     // Any failure below the inner try/catch (store.get/update/publishTerminal,
     // subscribeCancel bootstrap, notifier) lands here. Log, then best-effort

@@ -157,6 +157,8 @@ describe('remote mode with expectedAudience', () => {
       clientId: 'desk-upstream',
       clientSecret: 'upstream-secret',
       expectedAudience: PUBLIC_RESOURCE,
+      // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+      providerConfig: { discoveryEnabled: false },
     } as AuthConfig);
   });
 

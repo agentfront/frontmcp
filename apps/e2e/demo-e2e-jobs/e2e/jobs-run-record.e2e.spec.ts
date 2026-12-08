@@ -5,8 +5,8 @@
  * - A job's `this.runId` is the run's `runId`; its progress reaches the caller under the token it sent, and
  *   `get_job_status` returns it; its logs are kept while it runs, when it fails, and from every attempt.
  * - A workflow run's step results (with a failed step's error) are on the record as steps end; its `timeout`, or the
- *   server's `jobs.defaultWorkflowTimeoutMs`, stops it; a broken step graph is reported at startup; ready steps wait
- *   for their batch by default (with one warning) and start at once with `startStepsWhenReady`.
+ *   server's `jobs.defaultWorkflowTimeoutMs`, stops it; a broken step graph is reported at startup; a ready step
+ *   starts at once by default (BC2-050) and waits for its batch with `startStepsWhenReady: false`.
  */
 import { expect, test, type McpTestClient } from '@frontmcp/testing';
 
@@ -245,39 +245,26 @@ test.describe('Job and workflow run records E2E', () => {
       expect(result).toBeError();
     });
 
-    test('by default starts a step its batch made ready once the whole batch ended, and warns once', async ({
-      mcp,
-      server,
-    }) => {
-      await runEvents(mcp, true);
-
-      await mcp.tools.call('execute_workflow', { name: 'batched' });
-      await mcp.tools.call('execute_workflow', { name: 'batched' });
-
-      expect(await runEvents(mcp, true)).toEqual([
-        'quick ended',
-        'sleepy ended',
-        'follow started',
-        'quick ended',
-        'sleepy ended',
-        'follow started',
-      ]);
-      const warnings = server.getLogs().join('\n').split('Workflow "batched": step "follow" is ready but waits');
-      expect(warnings.length - 1).toBe(1);
-      expect(warnings[1]).toContain('startStepsWhenReady');
-    });
-
-    test('with startStepsWhenReady starts the step as soon as its dependency ended, without a warning', async ({
-      mcp,
-      server,
-    }) => {
+    test('by default starts a step as soon as its dependency ended, without a warning', async ({ mcp, server }) => {
       await runEvents(mcp, true);
 
       const result = await mcp.tools.call('execute_workflow', { name: 'eager' });
 
       expect(result.json()).toMatchObject({ state: 'completed' });
       expect(await runEvents(mcp, true)).toEqual(['quick ended', 'follow started', 'sleepy ended']);
-      expect(server.getLogs().join('\n')).not.toContain('Workflow "eager"');
+      expect(server.getLogs().join('\n')).not.toContain('startStepsWhenReady');
+    });
+
+    test('with startStepsWhenReady: false starts a step its batch made ready once the whole batch ended', async ({
+      mcp,
+      server,
+    }) => {
+      await runEvents(mcp, true);
+
+      await mcp.tools.call('execute_workflow', { name: 'batched' });
+
+      expect(await runEvents(mcp, true)).toEqual(['quick ended', 'sleepy ended', 'follow started']);
+      expect(server.getLogs().join('\n')).not.toContain('startStepsWhenReady');
     });
   });
 });

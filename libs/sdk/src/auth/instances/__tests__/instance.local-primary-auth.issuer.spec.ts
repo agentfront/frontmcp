@@ -121,7 +121,8 @@ describe('LocalPrimaryAuth.issuerFor', () => {
       mode: 'remote',
       provider: 'https://idp.example.com',
       clientId: 'desk',
-      providerConfig: { id: 'idp' },
+      // The stand-in provider serves no metadata: keep the 1.x appended endpoints (BC2-024)
+      providerConfig: { id: 'idp', discoveryEnabled: false },
       local: { issuer: 'https://desk.example.com/' },
     });
 

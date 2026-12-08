@@ -31,18 +31,18 @@ llm: {
 
 ### Anthropic models that think
 
-Models that think return `thinking` blocks with a reply that calls tools, and the API needs them back, unchanged, with the tool results; they also refuse `temperature`. Set `keepThinking: true` (Anthropic only) to keep the blocks and send them back, and to resend a request refused because of `temperature` without it:
+Models that think return `thinking` blocks with a reply that calls tools, and the API needs them back, unchanged, with the tool results; they also refuse `temperature`. The Anthropic adapter keeps the blocks and sends them back, and resends a request refused because of `temperature` without it (`keepThinking`, on by default, BC2-049). `keepThinking: false` drops the blocks and lets a refused `temperature` fail the request, as 1.x did:
 
 ```typescript
 llm: {
   provider: 'anthropic',
   model: 'claude-opus-5-5',
   apiKey: { env: 'ANTHROPIC_API_KEY' },
-  keepThinking: true,
+  keepThinking: false, // the 1.x behaviour; leave it out to keep the blocks
 }
 ```
 
-It is off by default in 1.x: the blocks are dropped and a refused `temperature` fails the request, with one warning naming the option the first time either happens. It becomes the default in 2.0. `new AnthropicAdapter({ ..., keepThinking: true })` takes it too.
+`new AnthropicAdapter({ ..., keepThinking: false })` takes it too.
 
 ## Retries
 

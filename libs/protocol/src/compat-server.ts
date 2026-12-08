@@ -32,7 +32,7 @@ import {
   type MessageExtraInfo as V2MessageExtraInfo,
 } from '@modelcontextprotocol/server';
 
-import { ErrorCode, McpError, toV1RequestError } from './compat-errors';
+import { ErrorCode, frameworkMcpError, toV1RequestError } from './compat-errors';
 import {
   adaptNotificationHandler,
   adaptRequestHandler,
@@ -152,19 +152,25 @@ export class Server extends V2Server {
     return async (request, ctx) => {
       const validatedRequest = CallToolRequestSchema.safeParse(request);
       if (!validatedRequest.success) {
-        throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call request: ${messageOf(validatedRequest.error)}`);
+        throw frameworkMcpError(
+          ErrorCode.InvalidParams,
+          `Invalid tools/call request: ${messageOf(validatedRequest.error)}`,
+        );
       }
       const result = await handler(request, ctx);
       if (validatedRequest.data.params.task) {
         const taskResult = CreateTaskResultSchema.safeParse(result);
         if (!taskResult.success) {
-          throw new McpError(ErrorCode.InvalidParams, `Invalid task creation result: ${messageOf(taskResult.error)}`);
+          throw frameworkMcpError(
+            ErrorCode.InvalidParams,
+            `Invalid task creation result: ${messageOf(taskResult.error)}`,
+          );
         }
         return taskResult.data;
       }
       const toolResult = CallToolResultSchema.safeParse(result);
       if (!toolResult.success) {
-        throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call result: ${messageOf(toolResult.error)}`);
+        throw frameworkMcpError(ErrorCode.InvalidParams, `Invalid tools/call result: ${messageOf(toolResult.error)}`);
       }
       return toolResult.data;
     };

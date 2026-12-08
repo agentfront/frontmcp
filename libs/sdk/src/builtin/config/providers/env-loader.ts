@@ -146,14 +146,12 @@ export function portFromEnvFiles(
 }
 
 /**
- * Set `PORT` from the .env files, synchronously, when the process environment has none
- * (`ConfigPlugin`'s `applyPort`).
+ * Set `PORT` from the .env files, synchronously, when the process environment has none.
  *
- * FrontMCP reads `PORT` as the default for `http.port` when the `@FrontMcp` options are parsed,
- * before the ConfigPlugin provider loads the .env files at server start. `ConfigPlugin.init()` runs
- * while those options are built, so setting `PORT` there lets the server listen on it. An
- * `http.port` in the options still wins, and so does a `PORT` the environment already has, as with
- * {@link populateProcessEnv}.
+ * FrontMCP reads `PORT` for `http.port` when the `@FrontMcp` options are parsed, before the ConfigPlugin
+ * provider loads the .env files at server start. `ConfigPlugin.init()` runs while those options are built,
+ * so setting `PORT` there lets the server listen on it, ahead of an `http.port` in the options (BC2-022).
+ * A `PORT` the environment already has wins, as with {@link populateProcessEnv}.
  *
  * @param basePath - Base directory to resolve files from
  * @param envPath - Path to base .env file (relative to basePath)

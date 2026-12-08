@@ -28,8 +28,8 @@ const upstreamIssuer = process.env['UPSTREAM_ISSUER'] ?? 'https://idp.example.co
 const upstreamClientId = process.env['UPSTREAM_CLIENT_ID'] ?? 'remote-proxy-client';
 const upstreamClientSecret = process.env['UPSTREAM_CLIENT_SECRET'];
 
-// How the provider's endpoints are found: set explicitly below (default), read from the provider's metadata
-// (`discover`), or left to FrontMCP's appended paths (`appended`).
+// How the provider's endpoints are found: set explicitly below (default), none set so they come from the provider's
+// metadata (`discover`, the 2.0 default), or FrontMCP's appended paths (`appended`, `discoveryEnabled: false`).
 const endpointsMode = process.env['UPSTREAM_ENDPOINTS'] ?? 'explicit';
 // Provider claims to add to FrontMCP's token, comma-separated (`providerConfig.forwardClaims`); none by default.
 const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(Boolean);
@@ -60,7 +60,7 @@ const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(
         tokenEndpoint: `${upstreamIssuer}/oauth/token`,
         userInfoEndpoint: `${upstreamIssuer}/userinfo`,
       }),
-      ...(endpointsMode === 'discover' && { discoveryEnabled: true }),
+      ...(endpointsMode === 'appended' && { discoveryEnabled: false }),
       ...(forwardClaims && { forwardClaims }),
     },
   },

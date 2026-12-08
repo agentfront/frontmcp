@@ -151,8 +151,8 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
   static readonly tracesHooksInAnswer?: boolean;
 
   /**
-   * Under `future.finalizeAfterStream`, a run answered with an SSE stream the host drains after the run returns
-   * runs its closing (`finalize`) stages once the stream ends, rather than before the stream starts.
+   * A run answered with an SSE stream the host drains after the run returns runs its closing (`finalize`) stages
+   * once the stream ends, rather than before the stream starts (BC2-013).
    */
   static readonly closesAfterStreamedAnswer?: boolean;
 

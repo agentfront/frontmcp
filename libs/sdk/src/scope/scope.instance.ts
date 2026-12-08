@@ -111,6 +111,7 @@ import type WorkflowRegistry from '../workflow/workflow.registry';
 import { guardStorageInBrowser, refuseServerStoresInBrowser, refuseStoresInBrowser } from './browser-stores';
 import { devEventsObservabilityConfig, listsObservabilityPlugin } from './dev-events-observability';
 import { eventPublisherProviders } from './event-publisher.providers';
+import { warnIfUnknownFutureFlags } from './future-flags.check';
 import { registerServerEntries } from './server-entries.helper';
 import { reportStartup } from './startup-report.helper';
 
@@ -441,6 +442,7 @@ export class Scope extends ScopeEntry {
     }
     warnIfRequestStateKeyNotShared({ logger: this.logger, metadata: this.metadata });
     warnIfSessionModeIgnored({ logger: this.logger, transport: transportConfig, session: this.metadata.session });
+    warnIfUnknownFutureFlags({ logger: this.logger, future: this.metadata.future });
 
     // Orphan session scanner (distributed mode only — scans for dead-pod sessions).
     // A claimed session is re-advertised on the bus, so every node relays its requests here.
@@ -732,7 +734,6 @@ export class Scope extends ScopeEntry {
         ? createGuardManager({
             config: { ...throttleConfig, storage: guardStorageInBrowser(throttleConfig.storage, this.logger) },
             logger: this.logger,
-            rejectUnknownStorageKeys: this.metadata.future?.strictThrottleStorage === true,
           }).then((mgr) => {
             this._rateLimitManager = mgr;
           })
@@ -2143,7 +2144,6 @@ export class Scope extends ScopeEntry {
         storage: guardStorageInBrowser(throttleConfig?.storage, this.logger),
       },
       logger: this.logger,
-      rejectUnknownStorageKeys: this.metadata.future?.strictThrottleStorage === true,
     });
   }
 
@@ -2157,7 +2157,6 @@ export class Scope extends ScopeEntry {
     this._publicAccessGuard = await createGuardManager({
       config: { enabled: true, storage: guardStorageInBrowser(storage, this.logger) },
       logger: this.logger,
-      rejectUnknownStorageKeys: this.metadata.future?.strictThrottleStorage === true,
     });
   }
 

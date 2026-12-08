@@ -627,10 +627,7 @@ export class AgentInstance<
    * agent's context gets the request's context providers. The flow's own gates are left to the
    * tool flow (`gatedBy`), so nothing is counted twice.
    */
-  private createAgentToolExecuteHandler(): (
-    input: Record<string, unknown>,
-    ctx: import('../common').ToolContext,
-  ) => Promise<unknown> {
+  private createAgentToolExecuteHandler(): (input: unknown, ctx: import('../common').ToolContext) => Promise<unknown> {
     return async (input, toolCtx) => {
       // Cast is safe because by the time we reach execute, auth has been validated in the flow
       const authInfo = toolCtx.authInfo as import('@frontmcp/protocol').AuthInfo;
@@ -646,7 +643,7 @@ export class AgentInstance<
           method: 'tools/call',
           params: {
             name: this.id,
-            arguments: input,
+            arguments: input as Record<string, unknown>,
             ...(progressToken !== undefined ? { _meta: { progressToken } } : {}),
           },
         },

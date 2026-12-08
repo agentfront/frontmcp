@@ -251,6 +251,16 @@ export {
   type output,
 } from '@frontmcp/lazy-zod';
 
+// Schemas from any library: Zod, any Standard Schema (Valibot, ArkType, ...) or a plain JSON Schema object
+export {
+  jsonSchema,
+  type EntrySchema,
+  type InferEntrySchema,
+  type JsonSchemaObject,
+  type StandardSchemaV1,
+  type TypedJsonSchema,
+} from './schema';
+
 // Re-export MCP types commonly needed by consumers
 export type {
   // Result types (used as return type annotations in execute() methods)

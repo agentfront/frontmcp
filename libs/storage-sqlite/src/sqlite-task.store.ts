@@ -72,6 +72,11 @@ export interface TaskRecord {
   };
 }
 
+/** A condition on the stored status that `update()` checks in the same step as its write. */
+export interface TaskUpdateCondition {
+  ifStatus?: readonly TaskStatus[];
+}
+
 export type TaskTerminalCallback = (record: TaskRecord) => void;
 export type TaskCancelCallback = () => void;
 export type TaskUnsubscribe = () => Promise<void>;
@@ -84,7 +89,12 @@ export interface TaskStoreInterface {
   create(record: TaskRecord): Promise<void>;
   createWithinLimit(record: TaskRecord, maxActive: number): Promise<boolean>;
   get(taskId: string, sessionId: string): Promise<TaskRecord | null>;
-  update(taskId: string, sessionId: string, patch: Partial<TaskRecord>): Promise<TaskRecord | null>;
+  update(
+    taskId: string,
+    sessionId: string,
+    patch: Partial<TaskRecord>,
+    condition?: TaskUpdateCondition,
+  ): Promise<TaskRecord | null>;
   delete(taskId: string, sessionId: string): Promise<void>;
   list(sessionId: string, opts?: { cursor?: string; pageSize?: number }): Promise<TaskListPage>;
   subscribeTerminal(taskId: string, sessionId: string, cb: TaskTerminalCallback): Promise<TaskUnsubscribe>;
@@ -135,6 +145,8 @@ export interface SqliteTaskStoreOptions extends SqliteStorageOptions {
 }
 
 const DEFAULT_PAGE_SIZE = 50;
+const MAX_UPDATE_ATTEMPTS = 8;
+const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set(['completed', 'failed', 'cancelled']);
 
 interface TaskRow {
   task_id: string;
@@ -241,7 +253,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
       ),
       get: this.db.prepare('SELECT * FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
       update: this.db.prepare(
-        'UPDATE mcp_tasks SET status = ?, expires_at = ?, updated_at = ?, executor_pid = ?, record_json = ? WHERE task_id = ? AND session_id = ?',
+        'UPDATE mcp_tasks SET status = ?, expires_at = ?, updated_at = ?, executor_pid = ?, record_json = ? ' +
+          'WHERE task_id = ? AND session_id = ? AND record_json = ?',
       ),
       del: this.db.prepare('DELETE FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
       listBySession: this.db.prepare(
@@ -294,15 +307,40 @@ export class SqliteTaskStore implements TaskStoreInterface {
     return record;
   }
 
-  async update(taskId: string, sessionId: string, patch: Partial<TaskRecord>): Promise<TaskRecord | null> {
-    // Direct raw read to skip orphan detection (we're about to write).
-    const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
-    if (!row) return null;
-    if (row.expires_at <= Date.now()) {
-      this.prepared().del.run(taskId, sessionId);
-      return null;
+  /**
+   * Writes only over the row it read, so a concurrent change from another process (a `tasks/cancel`) is never
+   * overwritten: a terminal task never changes, and `ifStatus` names the statuses it may change from.
+   */
+  async update(
+    taskId: string,
+    sessionId: string,
+    patch: Partial<TaskRecord>,
+    condition: TaskUpdateCondition = {},
+  ): Promise<TaskRecord | null> {
+    for (let attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt++) {
+      // Direct raw read to skip orphan detection (we're about to write).
+      const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
+      if (!row) return null;
+      if (row.expires_at <= Date.now()) {
+        this.prepared().del.run(taskId, sessionId);
+        return null;
+      }
+      const updated = this.writeOver(row, patch, condition);
+      if (updated !== undefined) return updated;
     }
+    throw new Error(`SqliteTaskStore: task ${taskId} kept changing while it was being updated`);
+  }
+
+  /** The record written over `row`, `null` when it may not change, or `undefined` when another write replaced `row`. */
+  private writeOver(
+    row: TaskRow,
+    patch: Partial<TaskRecord>,
+    condition: TaskUpdateCondition,
+  ): TaskRecord | null | undefined {
+    const { task_id: taskId, session_id: sessionId } = row;
     const existing = this.rowToRecord(row);
+    if (TERMINAL_STATUSES.has(existing.status)) return null;
+    if (condition.ifStatus && !condition.ifStatus.includes(existing.status)) return null;
     const merged: TaskRecord = {
       ...existing,
       ...patch,
@@ -315,7 +353,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
       this.prepared().del.run(taskId, sessionId);
       return null;
     }
-    this.prepared().update.run(
+    const { changes } = this.prepared().update.run(
       merged.status,
       merged.expiresAt,
       new Date(merged.lastUpdatedAt).getTime(),
@@ -323,8 +361,9 @@ export class SqliteTaskStore implements TaskStoreInterface {
       this.serializeRecord(merged),
       taskId,
       sessionId,
+      row.record_json,
     );
-    return merged;
+    return changes === 1 ? merged : undefined;
   }
 
   async delete(taskId: string, sessionId: string): Promise<void> {

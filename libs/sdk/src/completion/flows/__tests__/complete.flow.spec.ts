@@ -111,19 +111,34 @@ class EscalatePrompt extends PromptContext {
 class OpsApp {}
 
 describe('completion:complete authorities', () => {
-  it('refuses a completion for a prompt whose authorities refuse the caller, as prompts/get does (#766)', async () => {
-    const server = await createTestFetchServer({
-      info: { name: 'completion-authorities', version: '1.0.0' },
-      apps: [OpsApp],
-      authorities: { claimsMapping: { roles: 'roles' }, profiles: { admin: { roles: { any: ['admin'] } } } },
-    });
+  const previousNodeEnv = process.env['NODE_ENV'];
 
-    const { message } = await rpc20260728(server.handler, 'completion/complete', {
-      ref: { type: 'ref/prompt', name: 'escalate' },
-      argument: { name: 'ticketId', value: 'T' },
-    });
-
-    expect(message.error).toMatchObject({ code: -32003 });
-    expect(JSON.stringify(message)).not.toContain('T-secret');
+  afterEach(() => {
+    process.env['NODE_ENV'] = previousNodeEnv;
   });
+
+  it.each(['production', 'development'])(
+    'completes nothing for a prompt whose authorities refuse the caller, like a hidden one, in %s (#766, #1751)',
+    async (nodeEnv) => {
+      process.env['NODE_ENV'] = nodeEnv;
+      const server = await createTestFetchServer({
+        info: { name: 'completion-authorities', version: '1.0.0' },
+        apps: [OpsApp],
+        authorities: {
+          claimsMapping: { roles: 'roles' },
+          profiles: { admin: { roles: { any: ['admin'] } } },
+          scopeMapping: { roles: { admin: ['ops:admin'] } },
+        },
+      });
+
+      const { message } = await rpc20260728(server.handler, 'completion/complete', {
+        ref: { type: 'ref/prompt', name: 'escalate' },
+        argument: { name: 'ticketId', value: 'T' },
+      });
+
+      expect(message.error).toBeUndefined();
+      expect(message.result?.['completion']).toEqual({ values: [] });
+      expect(JSON.stringify(message)).not.toMatch(/T-secret|roles|admin|denial|requiredScopes/);
+    },
+  );
 });

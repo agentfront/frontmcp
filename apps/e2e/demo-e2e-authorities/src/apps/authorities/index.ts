@@ -1,5 +1,6 @@
 import { App } from '@frontmcp/sdk';
 
+import EscalationBriefPrompt from './prompts/escalation-brief.prompt';
 import AdminConfigResource from './resources/admin-config.resource';
 import PublicInfoResource from './resources/public-info.resource';
 import TenantReportRoute from './routes/tenant-report.route';
@@ -29,6 +30,7 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
     AuditedExportGuardRunsTool,
   ],
   resources: [AdminConfigResource, PublicInfoResource],
+  prompts: [EscalationBriefPrompt],
   routes: [TenantReportRoute],
 })
 export class AuthoritiesApp {}

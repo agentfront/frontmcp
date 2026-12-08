@@ -17,6 +17,7 @@ import {
 } from '@frontmcp/protocol';
 import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils';
 
+import type { EntrySchema, JsonSchemaObject, StandardSchemaV1 } from '../../schema/entry-schema.types';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type RawZodShape } from '../types';
 import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
@@ -232,14 +233,16 @@ export const ResourceLinkOutputSchema = ResourceLinkSchema;
 export type ResourceLinkOutput = z.output<typeof ResourceLinkOutputSchema>;
 
 /**
- * Tool response type json, ZodRawShape for fast usage
+ * Tool response type json: a Zod schema or raw shape, any other Standard Schema, or a JSON Schema object
  */
 type StructuredOutputType =
   | z.ZodRawShape
   | z.ZodObject<any>
   | z.ZodArray<z.ZodType>
   | z.ZodUnion<readonly [z.ZodObject<any>, ...z.ZodObject<any>[]]>
-  | z.ZodDiscriminatedUnion<readonly [z.ZodObject<any>, ...z.ZodObject<any>[]]>;
+  | z.ZodDiscriminatedUnion<readonly [z.ZodObject<any>, ...z.ZodObject<any>[]]>
+  | StandardSchemaV1
+  | JsonSchemaObject;
 
 export type ToolSingleOutputType =
   | PrimitiveOutputType
@@ -253,7 +256,7 @@ export type ToolSingleOutputType =
  * Default default tool schema is {}
  */
 export type ToolOutputType = ToolSingleOutputType | ToolSingleOutputType[] | undefined;
-export type ToolInputType = z.ZodRawShape;
+export type ToolInputType = EntrySchema;
 
 /**
  * Tool visibility states. See `ToolMetadata.visibility` for full semantics.
@@ -309,15 +312,28 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
   description?: string;
 
   /**
-   * Zod schema describing the expected input payload for the tool.
-   * Used for validation and for generating automatic docs/UX.
+   * The tool's arguments: a Zod raw shape (`{ city: z.string() }`), any Standard Schema (Zod, Valibot, ArkType,
+   * Effect Schema, ...) or a plain JSON Schema object. `tools/call` validates the arguments with it, and
+   * `tools/list` lists its JSON Schema, which must describe an object.
    */
   inputSchema: InSchema;
 
   /**
-   * Zod schema describing the structure of the tool's successful output.
+   * The JSON Schema `tools/list` sends for `inputSchema`, for a Standard Schema that gives none itself.
+   * Arguments are still validated with `inputSchema`.
+   */
+  inputJsonSchema?: JsonSchemaObject;
+
+  /**
+   * The structure of the tool's successful output: an output literal (`'string'`, `'image'`, ...), a Zod schema or
+   * raw shape, any other Standard Schema, a JSON Schema object, or an array of these for several content blocks.
    */
   outputSchema?: OutSchema;
+
+  /**
+   * The JSON Schema `tools/list` sends for `outputSchema`, for a Standard Schema that gives none itself.
+   */
+  outputJsonSchema?: JsonSchemaObject;
 
   /**
    * Optional list of tags/labels that categorize the tool for discovery and filtering.
@@ -546,13 +562,15 @@ const specialOutputLiteralSchema = z.enum(['image', 'audio', 'resource', 'resour
 
 const outputLiteralSchema = z.union([primitiveOutputLiteralSchema, specialOutputLiteralSchema]);
 
-// Any Zod schema instance (object, array, union, etc.)
-const zodSchemaInstanceSchema = z.instanceof(z.ZodType);
+// A Zod schema or raw shape, any other Standard Schema (an ArkType one is a function), or a JSON Schema object
+function isSchemaValue(value: unknown): boolean {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+const outputSchemaObjectSchema = z.custom<object>((value) => isSchemaValue(value), {
+  message: 'outputSchema must be an output literal, a schema or a JSON Schema object',
+});
 
-// Raw shape: { field: z.string(), ... }
-const zodRawShapeSchema = z.record(z.string(), zodSchemaInstanceSchema);
-
-const toolSingleOutputSchema = z.union([outputLiteralSchema, zodSchemaInstanceSchema, zodRawShapeSchema]);
+const toolSingleOutputSchema = z.union([outputLiteralSchema, outputSchemaObjectSchema]);
 
 // ToolOutputType = ToolSingleOutputType | ToolSingleOutputType[]
 const toolOutputSchema = z.union([toolSingleOutputSchema, z.array(toolSingleOutputSchema)]);
@@ -577,7 +595,9 @@ export const frontMcpToolMetadataSchema = z
     title: z.string().optional(),
     description: z.string().optional(),
     inputSchema: z.instanceof(Object),
+    inputJsonSchema: z.record(z.string(), z.unknown()).optional(),
     outputSchema: toolOutputSchema.optional(),
+    outputJsonSchema: z.record(z.string(), z.unknown()).optional(),
     tags: z.array(z.string().min(1)).optional(),
     annotations: mcpToolAnnotationsSchema.optional(),
     icons: z.array(IconSchema).optional(),

@@ -19,9 +19,6 @@ import { FlowInstance } from './flow.instance';
 import { normalizeFlow } from './flow.utils';
 
 export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName>, FlowRecord, FlowType[]> {
-  /** The names another class took, so each replacement is reported once. */
-  private readonly reportedReplacedNames = new Set<string>();
-
   constructor(providers: ProviderRegistry, list: FlowType[]) {
     super('FlowRegistry', providers, list);
   }
@@ -80,24 +77,14 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
   }
 
   /**
-   * A class registered under the name of a flow another class runs replaces that flow, a built-in one included.
-   * Under `future.uniqueFlowNames` (the 2.0 behavior) it is refused; otherwise it still replaces it, and a
-   * warning names the flow once.
+   * A class registered under the name of a flow another class runs, a built-in one included, is refused with
+   * `FlowNameConflictError` (BC2-012). Registering the same class again is allowed.
    */
   private checkNameTaken(rec: FlowRecord): void {
     const name = rec.metadata.name;
     const registered = this.instances.get(name)?.record.provide;
     if (registered === undefined || registered === rec.provide) return;
-    const scope = this.providers.getActiveScope();
-    if (scope.metadata.future?.uniqueFlowNames === true) {
-      throw new FlowNameConflictError(name, tokenName(registered), tokenName(rec.provide));
-    }
-    if (this.reportedReplacedNames.has(name)) return;
-    this.reportedReplacedNames.add(name);
-    scope.logger.warn(
-      `Flow "${name}" registered by ${tokenName(rec.provide)} replaces the one ${tokenName(registered)} registered. ` +
-        'Set future: { uniqueFlowNames: true } in @FrontMcp to refuse a flow name that is taken; 2.0 refuses it by default.',
-    );
+    throw new FlowNameConflictError(name, tokenName(registered), tokenName(rec.provide));
   }
 
   async registryFlows(rawFlows: FlowType[]): Promise<void> {

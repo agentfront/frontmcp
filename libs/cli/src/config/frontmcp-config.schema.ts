@@ -584,17 +584,17 @@ export const cliExtensionConfigSchema = z
 //
 // Per-protocol defaults consumed by `dev` / `inspector` / `pm start` / `pm
 // socket` so server-startup flags don't have to be re-typed on every CLI
-// invocation. Per-deployment `server.http.port` still wins where set.
+// invocation. Per-deployment `server.http.port` still wins where set. A port here or there is the CLI config
+// port: below `--port`, `PORT` and `@FrontMcp({ http: { port } })` (BC2-022).
 
 export const transportHttpSchema = z
   .object({
     port: z.number().int().min(0).max(65535).optional().describe('HTTP port.'),
-    preferEnvPort: z
-      .boolean()
-      .optional()
-      .describe(
-        'frontmcp dev listens on PORT from the shell, when set, before port. Default false: port wins over PORT (2.0 makes PORT win).',
-      ),
+    preferEnvPort: z.boolean().optional().meta({
+      deprecated: true,
+      description:
+        'No effect since 2.0 (BC2-022): PORT from the environment always wins over port, and --port over both. frontmcp dev says so when it is set.',
+    }),
     path: z.string().optional().describe('MCP mount path.'),
     host: z
       .string()

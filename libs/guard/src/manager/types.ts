@@ -47,13 +47,6 @@ export interface GuardLogger {
 export interface CreateGuardManagerArgs {
   config: GuardConfig;
   logger?: GuardLogger;
-  /**
-   * Refuse a `config.storage` with keys the storage factory does not read (`{ provider: 'redis', host }`), with a
-   * `GuardError`, instead of warning once and building the storage from the keys it knows. The SDK sets it from
-   * `future.strictThrottleStorage`; 2.0 refuses such a config by default.
-   * @default false
-   */
-  rejectUnknownStorageKeys?: boolean;
 }
 
 /**

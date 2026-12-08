@@ -1,0 +1,175 @@
+import { eagerZ, toJSONSchema, ZodType, type ZodRawShape } from '@frontmcp/lazy-zod';
+
+import { EntrySchemaError } from '../errors/entry-schema.errors';
+import type { JsonSchemaObject, StandardSchemaV1 } from './entry-schema.types';
+import { compileJsonSchemaCheck, type JsonSchemaCheck } from './json-schema-check';
+
+export type SchemaIo = 'input' | 'output';
+export type JsonSchema = Record<string, unknown>;
+
+/** An entry's schema, whatever library declared it, as the Zod schema FrontMCP parses with and its JSON Schema. */
+export interface ResolvedEntrySchema {
+  /** `'zod'`, `'json-schema'`, or the vendor a Standard Schema names (`'valibot'`, `'arktype'`, ...). */
+  readonly vendor: string;
+  /** The schema itself for Zod, `z.object()` of a raw shape; any other schema validates inside it through its own validator. */
+  readonly zod: ZodType;
+  /** The keys the schema declares as a Zod object, `{}` for any other schema. */
+  readonly shape: ZodRawShape;
+  /** The JSON Schema of the values the schema takes (`'input'`) or gives (`'output'`); undefined when it has none. */
+  jsonSchema(io: SchemaIo): JsonSchema | undefined;
+}
+
+const JSON_SCHEMA_TARGETS = ['draft-2020-12', 'draft-07'] as const;
+
+const resolvedSchemas = new WeakMap<object, ResolvedEntrySchema>();
+const bridgeSources = new WeakMap<ZodType, ResolvedEntrySchema>();
+
+/** A Zod 4 schema, recognised by its `_zod` definition so a second copy of zod is recognised too. */
+export function isZodSchema(value: unknown): value is ZodType {
+  if (value instanceof ZodType) return true;
+  const internals = (value as { _zod?: { def?: unknown } } | null | undefined)?._zod;
+  return typeof internals?.def === 'object' && internals.def !== null;
+}
+
+export function isStandardSchema(value: unknown): value is StandardSchemaV1 {
+  const props = (value as { '~standard'?: { validate?: unknown } } | null | undefined)?.['~standard'];
+  return typeof props?.validate === 'function';
+}
+
+/** A plain object whose values are all Zod schemas, `{}` included: FrontMCP's `{ city: z.string() }` shorthand. */
+export function isZodRawShape(value: unknown): value is ZodRawShape {
+  return isPlainObject(value) && Object.values(value).every(isZodSchema);
+}
+
+/** The schema an entry declared, resolved once per schema object. */
+export function resolveEntrySchema(schema: unknown): ResolvedEntrySchema {
+  // An ArkType schema is a function
+  const isObjectLike = (typeof schema === 'object' && schema !== null) || typeof schema === 'function';
+  if (!isObjectLike) throw unsupportedSchema(schema);
+  let resolved = resolvedSchemas.get(schema);
+  if (!resolved) {
+    resolved = resolveUncached(schema);
+    resolvedSchemas.set(schema, resolved);
+  }
+  return resolved;
+}
+
+/** The keys a schema declares as a Zod object (a raw shape or `z.object()`), `{}` for none or any other schema. */
+export function declaredShapeOf(schema: unknown): ZodRawShape {
+  return schema === undefined || schema === null ? {} : resolveEntrySchema(schema).shape;
+}
+
+/** The declared schema a Zod schema stands for when FrontMCP built it around a Standard Schema or a JSON Schema. */
+export function bridgedSchemaSource(schema: unknown): ResolvedEntrySchema | undefined {
+  return isZodSchema(schema) ? bridgeSources.get(schema) : undefined;
+}
+
+/** The message of a startup error for a schema with no JSON Schema, naming the entry and the way out. */
+export function noJsonSchemaMessage(entry: string, field: string, resolved: ResolvedEntrySchema): string {
+  return (
+    `${entry}: its ${field} (a ${resolved.vendor} schema) gives no JSON Schema, which MCP clients need. ` +
+    `Use a schema that implements Standard JSON Schema (for Valibot, wrap it in toStandardJsonSchema() from ` +
+    `@valibot/to-json-schema), or set ${field.replace('Schema', 'JsonSchema')} to its JSON Schema.`
+  );
+}
+
+function resolveUncached(schema: object): ResolvedEntrySchema {
+  if (isZodSchema(schema)) return zodSchema(schema);
+  if (isStandardSchema(schema)) return standardSchema(schema);
+  if (isZodRawShape(schema)) return zodSchema(eagerZ.object(schema), schema);
+  if (isPlainObject(schema)) return jsonSchemaObject(schema);
+  throw unsupportedSchema(schema);
+}
+
+function zodSchema(schema: ZodType, shape?: ZodRawShape): ResolvedEntrySchema {
+  return {
+    vendor: 'zod',
+    zod: schema,
+    shape: shape ?? zodObjectShape(schema),
+    jsonSchema: (io) => toJSONSchema(schema, { io, unrepresentable: 'any' }) as JsonSchema,
+  };
+}
+
+function standardSchema(schema: StandardSchemaV1): ResolvedEntrySchema {
+  const props = schema['~standard'];
+  const converter = (props as { jsonSchema?: StandardJsonSchemaConverter }).jsonSchema;
+  return bridged(
+    props.vendor,
+    (value) => props.validate(value),
+    (io) => convertWith(converter, io),
+  );
+}
+
+function jsonSchemaObject(schema: JsonSchemaObject): ResolvedEntrySchema {
+  let check: JsonSchemaCheck | undefined;
+  const validate = (value: unknown): StandardSchemaV1.Result<unknown> => {
+    check ??= compileJsonSchemaCheck(schema);
+    const issues = check(value);
+    return issues ? { issues } : { value };
+  };
+  return bridged('json-schema', validate, () => ({ ...schema }));
+}
+
+type Validate = (value: unknown) => StandardSchemaV1.Result<unknown> | Promise<StandardSchemaV1.Result<unknown>>;
+
+function bridged(vendor: string, validate: Validate, jsonSchema: (io: SchemaIo) => JsonSchema | undefined) {
+  const zod = eagerZ.unknown().transform((value, ctx) => {
+    const result = validate(value);
+    return result instanceof Promise ? result.then((settled) => settle(settled, ctx)) : settle(result, ctx);
+  });
+  const resolved: ResolvedEntrySchema = { vendor, zod, shape: {}, jsonSchema };
+  bridgeSources.set(zod, resolved);
+  return resolved;
+}
+
+type IssueSink = { addIssue(issue: { code: 'custom'; message: string; path: (string | number)[] }): void };
+
+function settle(result: StandardSchemaV1.Result<unknown>, ctx: IssueSink): unknown {
+  if (!result.issues) return result.value;
+  for (const issue of result.issues) ctx.addIssue({ code: 'custom', message: issue.message, path: issuePath(issue) });
+  return eagerZ.NEVER;
+}
+
+/** A Standard Schema issue's path as plain keys: `{ key }` segments unwrapped, symbols as their description. */
+export function issuePath(issue: StandardSchemaV1.Issue): (string | number)[] {
+  return (issue.path ?? []).map((segment) => {
+    const key = typeof segment === 'object' && segment !== null ? segment.key : segment;
+    return typeof key === 'symbol' ? String(key.description ?? '') : key;
+  });
+}
+
+interface StandardJsonSchemaConverter {
+  input(options: { target: string }): JsonSchema;
+  output(options: { target: string }): JsonSchema;
+}
+
+function convertWith(converter: StandardJsonSchemaConverter | undefined, io: SchemaIo): JsonSchema | undefined {
+  if (!converter) return undefined;
+  let lastError: unknown;
+  for (const target of JSON_SCHEMA_TARGETS) {
+    try {
+      return converter[io]({ target });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+function zodObjectShape(schema: ZodType): ZodRawShape {
+  const def = (schema as { _zod?: { def?: { type?: string } } })._zod?.def;
+  return def?.type === 'object' ? (schema as unknown as { shape: ZodRawShape }).shape : {};
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function unsupportedSchema(schema: unknown): EntrySchemaError {
+  const kind = schema === null ? 'null' : Array.isArray(schema) ? 'an array' : typeof schema;
+  return new EntrySchemaError(
+    `A schema must be a Zod schema or raw shape, a Standard Schema or a JSON Schema object; got ${kind}.`,
+  );
+}

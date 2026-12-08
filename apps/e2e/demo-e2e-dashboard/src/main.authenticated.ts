@@ -2,7 +2,7 @@
  * Dashboard on an AUTHENTICATED server.
  *
  * The advisory's core complaint was that the dashboard's MCP scope declared
- * `auth: { mode: 'public' }` unconditionally, so `dashboard:graph` exposed the
+ * `auth: { mode: 'public' }` unconditionally, so `dashboard.graph` exposed the
  * whole server's inventory to anonymous callers *regardless of how the server
  * itself was authenticated*. This fixture is that case: the server requires a
  * verified token, so the dashboard scope must too.

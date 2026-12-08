@@ -1,6 +1,6 @@
 /** What a `tools/call` answers when its flow throws, shared by the inline handler and the task runner. */
 
-import { CallToolResultSchema, McpError, type CallToolResult } from '@frontmcp/protocol';
+import { CallToolResultSchema, frameworkMcpError, type CallToolResult } from '@frontmcp/protocol';
 
 import { FlowControl, type FrontMcpLogger } from '../../common';
 import { InternalMcpError, toMcpAnswer, type AnswerClient, type McpAnswer } from '../../errors';
@@ -59,5 +59,5 @@ export function toolCallErrorResult(error: unknown, options: ToolCallErrorOption
   const answer = toolCallAnswer(error, options);
   if (answer.outcome === 'result') return answer.result;
   if (answer.outcome === 'signal') throw answer.signal;
-  throw new McpError(answer.jsonRpc.code, answer.jsonRpc.message, answer.jsonRpc.data);
+  throw frameworkMcpError(answer.jsonRpc.code, answer.jsonRpc.message, answer.jsonRpc.data);
 }

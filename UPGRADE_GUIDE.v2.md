@@ -6,9 +6,16 @@
 
 ## Before you upgrade
 
-- Move to the latest 1.15.x and run `frontmcp upgrade`. <!-- TODO: steps -->
+- Move to the latest 1.15.x first: `npx frontmcp@1.15 upgrade --to 1.15`. It applies the 1.x automatic fixes of the
+  releases you cross and lists the 1.x entries to read; run your tests on 1.15.x before going on.
 - Read the one-time notices your server logs: each links to its entry below. <!-- TODO: how to find them -->
 - Turn on the `future` flags, then the opt-ins whose default flips, and run your tests. 1.x gets no other 2.0 options or notices: the rest changes in 2.0 alone.
+- Then preview the move to 2.0 with the 2.0 CLI, `npx frontmcp@2 upgrade --to 2.0.0 --dry-run`, and run it without
+  `--dry-run`. It applies the fixes of any 1.x release you have not crossed yet, then the 2.0 ones: it rewrites
+  `servingMode: 'hybrid'` to `'static'` (BC2-043) and gives each `App.esm()` without a `namespace` or `name` its 1.x
+  namespace (BC2-044). It lists every other 2.0 entry with its link into
+  [`BREAKING_CHANGES.v2.md`](BREAKING_CHANGES.v2.md). A project on a 2.0.0 pre-release gets the 2.0 fixes again, and
+  they leave code they already changed as it is; a project on 2.0.0 or later gets none of them.
 
 ### `future` flags (set in `@FrontMcp({ future })`)
 
@@ -23,24 +30,26 @@
 | `uniqueEntryNames`      | [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup         |
 | `strictThrottleStorage` | [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup            |
 
-2.0 no longer accepts these flags; their behaviour is the default.
+2.0 makes each of them but `builtInHost` the behaviour and no longer accepts it: a JS or JSON config that still sets one starts, with one warning naming its entry, and a TypeScript config fails to compile. Delete them once your tests pass with them on. `builtInHost` stays a `future` flag in 2.0 until #1582 moves the Express host into `@frontmcp/host-express`; BC2-001 describes it.
 
 ### Opt-ins whose default flips in 2.0
 
-| Option                                                                                                      | Entry                                                                                                                                                                                                                      |
-| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400                                                                                   |
-| `health.keepLegacyRoute: true`                                                                              | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)                                                                                          |
-| `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)                                                        |
-| `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned) |
-| `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned)                         |
-| `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                                                 |
-| `keyBy: keyByGrants` (CachePlugin)                                                                          | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                                         |
-| `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)                                                                     |
-| `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)                                          |
-| `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)                                                 |
+| Option                                                                                                      | Entry                                                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transport.sessions.missingSessionStatus: 400`                                                              | [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400                                                                         |
+| `health.keepLegacyRoute: true`                                                                              | [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health                                                                                          |
+| `transport.http.preferEnvPort` (frontmcp.config), `applyPort` and `envPrecedence: 'process'` (ConfigPlugin) | [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first                                                        |
+| `auth.foreignTokens`: `'reject'` becomes `'auto'`                                                           | [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted |
+| `providerConfig.discoveryEnabled: true`                                                                     | [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata                         |
+| `singleFlight: true` (CachePlugin)                                                                          | [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)                                                                       |
+| `keyBy: keyByGrants` (CachePlugin)                                                                          | [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)                                               |
+| `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces                                                                     |
+| `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks                                          |
+| `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch                                                 |
 
-`providerConfig.forwardClaims` does not flip: it stays opt-in, so identity-provider claims stay out of FrontMCP's tokens unless listed.
+2.0 makes each of these the default and logs none of the 1.15 warnings about them. Each option stays, so an explicit value keeps the 1.x behaviour: `missingSessionStatus: 200`, `keepLegacyRoute: false`, `foreignTokens: 'reject'`, `discoveryEnabled: false`, `exportFromEnv: false`, `keepThinking: false`, `startStepsWhenReady: false`. The port options are replaced by one order (BC2-022).
+
+`providerConfig.forwardClaims` does not flip: it stays opt-in, so identity-provider claims stay out of FrontMCP's tokens unless listed, and the line that says so is logged at debug level.
 
 ## Changes by area
 
@@ -60,7 +69,7 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client that reads error codes, `data.code` / `_meta.code`, tool names or `_meta` keys, FrontMCP's own included.
 
 - [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400
-- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
+- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
 - [BC2-029](BREAKING_CHANGES.v2.md#bc2-029-one-error-contract-the-error-class-decides-the-answer): One error contract: the error class decides the answer
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-031](BREAKING_CHANGES.v2.md#bc2-031-credentials-and-authorization-the-user-must-give-use-url-elicitation-or-an-iserror-result): Credentials and authorization the user must give use URL elicitation or an isError result
@@ -71,6 +80,7 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
 - [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
 - [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of :
+- [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
@@ -93,7 +103,7 @@ included (`@frontmcp/testing`, `connect()`, the LLM adapters).
 | `RemoteResourceNotFoundError` on a 2025-era session                                                                                                 | `-32602`                                                                                                         | `-32002`, as `ResourceNotFoundError`                                                                                                                                                           | BC2-029 |
 | `data.status` (`FEATURE_OFF`, `LAZY_APP_LOAD_FAILED`, `STALE_TOOL_LIST`)                                                                            | present                                                                                                          | removed; `data.timestamp` added                                                                                                                                                                | BC2-029 |
 | A 2026-07-28 error with its own JSON-RPC shape                                                                                                      | no `data.code` / `data.errorId`                                                                                  | `data.code`, `data.errorId`                                                                                                                                                                    | BC2-029 |
-| An error in a list method or `completion/complete` on a 2025-era session                                                                            | `-32603` with the error's own message, no `data`, also in production                                             | the class's code (`-32602` invalid cursor, `-32003` refusal), masked in production, `data.code`                                                                                                | BC2-029 |
+| An error in a list method or `completion/complete` on a 2025-era session                                                                            | `-32603` with the error's own message, no `data`, also in production                                             | the class's code (`-32602` invalid cursor), masked in production, `data.code`; a refused completion is empty                                                                                   | BC2-029 |
 | A request a method's schema refuses with at least one issue                                                                                         | `-32603` with the raw validation issues                                                                          | `-32602` `Invalid params: <path>: <problem>`, with `data.code: INVALID_REQUEST_PARAMS`, `data.errorId` and `data.issues` on 2026-07-28 (no `data` on a 2025-era session; `tools/call`: below)  | BC2-029 |
 | `MissingClientCapabilityError` inside a task                                                                                                        | stored as `-32602`                                                                                               | stored as `-32021`                                                                                                                                                                             | BC2-029 |
 | `tools/call` of an unknown tool, or one hidden from the caller (`internal`, `availableWhen`, skills-only, `authorities`)                            | `isError` result, `TOOL_NOT_FOUND` (`ENTRY_UNAVAILABLE` for `availableWhen`)                                     | JSON-RPC `-32602`, `data.code: TOOL_NOT_FOUND`, before any hook runs                                                                                                                           | BC2-030 |
@@ -134,6 +144,17 @@ To verify: run your client's tests against a 2.0 server, and in production check
 for the model is a `this.fail('message')`, a `ToolError` or a public FrontMCP error: a plain `Error` reads as
 `Internal FrontMCP error ... error ID`.
 
+- **BC2-013:** under MCP 2026-07-28, the closing stages of a streamed request (`audit`, `metrics`, `finalize`, ...) and
+  their hooks run once the stream ends. Check that an `http:request` hook on those stages does not expect to run
+  before the tool. Verify: a streamed tool call's audit record comes after the tool's own logs.
+
+- **BC2-023:** on a public server, a JWT from an issuer the server does not know is served as an anonymous caller
+  instead of 401, unless `publicAccess` admits no tool and no prompt. Keep 1.x with `auth.foreignTokens: 'reject'`.
+  A JWT of the server's own (its `JWT_SECRET` or `signKey`, or naming it as the issuer) that is for another
+  resource, expired or otherwise fails a check stays 401 with `error="invalid_token"` under every setting, now
+  `'anonymous'` too. Check: a client that sends such a token gets a token for this server instead. Verify: a JWT
+  signed with the server's key for `https://other.example.com` gets 401 with `WWW-Authenticate`.
+
 ### The HTTP host and routes
 
 The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
@@ -144,8 +165,12 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 - [BC2-005](BREAKING_CHANGES.v2.md#bc2-005-web-standard-routes-are-the-default-style-of-httproutes): Web-standard routes are the default style of http.routes
 - [BC2-006](BREAKING_CHANGES.v2.md#bc2-006-the-landing-page-is-on-by-default): The landing page is on by default
 - [BC2-020](BREAKING_CHANGES.v2.md#bc2-020-a-request-without-a-session-id-is-answered-400): A request without a session id is answered 400
-- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)
+- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health
 - [BC2-034](BREAKING_CHANGES.v2.md#bc2-034-http-refusals-on-the-mcp-endpoint-are-json-rpc-errors): HTTP refusals on the MCP endpoint are JSON-RPC errors
+
+- **BC2-020:** see "What your MCP client sees".
+- **BC2-021:** with `health.enabled: false`, `GET /health` answers `{ status: 'ok' }`. Check a probe that expects 404
+  there; set `health.keepLegacyRoute: false` to keep it.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -153,9 +178,15 @@ The built-in host, Express through `@frontmcp/host-express`, and `fetch` routes.
 
 One port precedence, and the environment before `.env` files.
 
-- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 
-<!-- TODO: what to check, what to change, how to verify -->
+- **BC2-022:** one port order, most important first: `frontmcp dev --port`, `PORT` in the environment, a `PORT` in
+  `.env`, `@FrontMcp({ http: { port } })`, the CLI config port (`transport.http.port`, a deployment's
+  `server.http.port`), then 3000. Check: where `PORT` is set for the server (the platform, a `.env`, the shell) and
+  whether `http.port` in code differs from it; in 2.0 `PORT` wins. Change: remove `transport.http.preferEnvPort` from
+  frontmcp.config and `applyPort` from `ConfigPlugin.init()`; both are ignored with a notice naming BC2-022. A
+  schema-less ConfigPlugin now serves the environment's value over `.env` (`envPrecedence: 'file'` keeps 1.x).
+  Verify: the startup line `MCP HTTP (...)` names the port you expect.
 
 ### MCP protocol and types
 
@@ -189,9 +220,20 @@ What a production server must set, and what it gets without asking.
 Public, remote and local modes.
 
 - [BC2-007](BREAKING_CHANGES.v2.md#bc2-007-frontmcp-alone-sets-the-claims-that-tell-a-person-from-a-machine): FrontMCP alone sets the claims that tell a person from a machine
-- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted (planned)
-- [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata (planned)
+- [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
+- [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly (planned)
+
+- **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
+  dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.
+  Change: give the claim a name of your own (`upstream_client_id`) and read it under that name. Verify: a person's
+  token shows `this.auth.principal.kind === 'person'`.
+
+- **BC2-023:** see "What your MCP client sees".
+- **BC2-024:** remote mode reads the endpoints `providerConfig` does not set from the provider's metadata, and fails
+  startup without it. Check: `curl <provider>/.well-known/openid-configuration` (or `oauth-authorization-server`)
+  answers with an `issuer` equal to `provider`. Change: set the endpoints, or `providerConfig.discoveryEnabled: false`
+  to keep the appended paths. Verify: the server starts and a sign-in reaches the provider's authorize page.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -214,6 +256,10 @@ Public, remote and local modes.
 - [BC2-016](BREAKING_CHANGES.v2.md#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup): A throttle.storage with keys it does not read stops startup
 - [BC2-027](BREAKING_CHANGES.v2.md#bc2-027-a-production-server-has-a-server-wide-rate-limit-by-default): A production server has a server-wide rate limit by default (planned)
 - [BC2-032](BREAKING_CHANGES.v2.md#bc2-032--32029-is-removed-and-a-session-not-found-answers--32600): -32029 is removed, and a session not found answers -32600
+
+- **BC2-016:** a `throttle.storage` with keys it does not read stops startup with `GUARD_STORAGE_UNKNOWN_KEYS`.
+  Check: your 1.15 server logs `throttle.storage has keys it does not read`. Change: write it as
+  `{ type: 'redis', redis: { config: { host } } }` (or `redis: { url }`). Verify: the server starts on 2.0.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -245,6 +291,10 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
 - [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries
+- [BC2-057](BREAKING_CHANGES.v2.md#bc2-057-a-tools-schemas-take-any-standard-schema-or-json-schema-and-parseinput-is-async): A tool's schemas take any Standard Schema or JSON Schema, and parseInput() is async
+
+Tools declared with Zod need no change. Code that calls `tool.parseInput()` awaits it. Code that reads
+`tool.inputSchema` as a Zod raw shape checks what it is first, or reads `tool.getInputJsonSchema()`.
 
 **App plugin hooks (BC2-042).**
 
@@ -255,6 +305,22 @@ What a hook's answer means, flow names, entries that clash, and calls between to
   list down to the plugin's own entries by hand. Rename one of two different plugin tools that share a name.
 - Verify: `tools/list` keeps the other apps' entries in their places, and the server starts (two plugin tools under
   one name stop it with `EntryValidationError`).
+
+**The flipped `future` flags (BC2-011 to BC2-015).**
+
+- **BC2-011:** a hook's `ctx.respond(value)` on `tools:call-tool`, before the tool has an output, is the tool's
+  output: checked against `outputSchema` and sent as `content` and `structuredContent`. Check: your 1.15 server
+  logs `A hook answered tool "..." with ctx.respond()`. Change: answer with the tool's output, or with a complete
+  result that has `content`. Verify: the client gets `structuredContent`.
+- **BC2-012:** `scope.registryFlows()` refuses a class under a flow name another class registered with
+  `FlowNameConflictError`. Change: give your flow a name of its own, or hook the stages of the built-in one.
+- **BC2-014 and BC2-015:** an `availableWhen` value FrontMCP never reports (`runtime: ['nodejs']`), or two available
+  tools or prompts of one app under one name, fail startup with `EntryValidationError`. Check: your 1.15 server's
+  startup warnings name them. Change: use the values the environment reference lists, and rename one entry or make
+  their `availableWhen` exclusive. Verify: the server starts on 2.0.
+- With all of them: run your tests on 1.15 with `future: { finalizeHookAnswers: true, uniqueFlowNames: true,
+finalizeAfterStream: true, strictAvailableWhen: true, uniqueEntryNames: true, strictThrottleStorage: true,
+reservedClaims: true }`, then delete the flags before you move to 2.0.
 
 ### In-process clients and LLM adapters
 
@@ -333,11 +399,28 @@ Widget serving modes.
 
 ### Plugins
 
-Cache and config.
+Cache, config, CodeCall and the dashboard.
 
 - [BC2-046](BREAKING_CHANGES.v2.md#bc2-046-concurrent-identical-cache-misses-run-once): Concurrent identical cache misses run once (planned)
 - [BC2-047](BREAKING_CHANGES.v2.md#bc2-047-the-cache-key-holds-the-tenant-and-granted-permissions): The cache key holds the tenant and granted permissions (planned)
-- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
+- [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
+
+- **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
+  `.env` by default; remove `applyPort`.
+
+**CodeCall's and the dashboard's tool names (BC2-056).**
+
+- Check: every place that names a CodeCall or dashboard tool with `:`: tests and clients that call `codecall:execute`,
+  `codecall:search`, `codecall:resume` and the rest, or `dashboard:graph`; allow-lists, approval and budget rules
+  (`codecall:keep`, `codecall:recall` included); system prompts, skill instructions and docs that tell a model which
+  tool to call.
+- Change: run `frontmcp upgrade`. It rewrites each TypeScript or JavaScript string that is exactly one of these names
+  (`'codecall:execute'` becomes `'codecall.execute'`) and lists the strings and templates that hold one among other
+  text, such as a prompt, for you to change. Change Markdown, JSON and YAML by hand. Provider names (`codecall:config`)
+  and audit events (`codecall:execution:start`) keep their `:`.
+- Verify: `tools/list` shows `codecall.search`, `codecall.describe`, `codecall.execute` and the other CodeCall tools,
+  each call your tests make succeeds, and the dashboard page loads its graph (it calls `dashboard.graph`).
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -345,18 +428,29 @@ Cache and config.
 
 Trace export and the health routes.
 
-- [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces (planned)
-- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health (planned)
+- [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces
+- [BC2-021](BREAKING_CHANGES.v2.md#bc2-021-healthenabled-false-keeps-get-health): health.enabled: false keeps GET /health
 
-<!-- TODO: what to check, what to change, how to verify -->
+- **BC2-048:** with tracing on, no TracerProvider registered and `OTEL_EXPORTER_OTLP_ENDPOINT` (or
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) set, the server exports its spans there over OTLP/HTTP. Check: is the
+  variable set for this process? Change: install `@opentelemetry/exporter-trace-otlp-http` and
+  `@opentelemetry/sdk-trace-base`, or set `observability.tracing.exportFromEnv: false`. Verify: startup logs
+  `observability: exporting traces over OTLP to <endpoint>`.
+- **BC2-021:** with `health.enabled: false`, `GET /health` answers 200; `health.keepLegacyRoute: false` keeps the 404.
+  Verify: `curl -i <server>/health`.
 
 ### Agents and workflows
 
 The Anthropic adapter, step scheduling and run errors.
 
-- [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks (planned)
-- [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch (planned)
+- [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks
+- [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
+
+- **BC2-049:** the Anthropic adapter keeps a thinking model's `thinking` blocks and resends a request refused because of
+  `temperature` without it. Set `keepThinking: false` to keep the 1.x behaviour.
+- **BC2-050:** a workflow step starts as soon as its dependencies are done. Check that a step that must wait for
+  another names it in `dependsOn`. Set `startStepsWhenReady: false` to keep the 1.x batches.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -364,9 +458,11 @@ The Anthropic adapter, step scheduling and run errors.
 
 `frontmcp dev` and the CLI config.
 
-- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first (planned)
+- [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 
-<!-- TODO: what to check, what to change, how to verify -->
+- **BC2-022:** `frontmcp dev` passes `--port`, or the `PORT` it found, to the server as `PORT`, and
+  `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A built node or distributed
+  server reads a deployment's `server.http.port` as `FRONTMCP_HTTP_PORT` too. Remove `transport.http.preferEnvPort`.
 
 ### Removed options and APIs
 
@@ -379,12 +475,37 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)
 - [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed (planned)
 
+- The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`,
+  `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`: delete them. A JS or JSON config that still
+  sets one logs `future.<flag> is no longer an option ...` with a link to its entry; a typo under `future` logs
+  `future.<key> is not a FrontMCP option`.
+- `reservePrincipalClaims()` from `@frontmcp/auth` takes the claims alone (`ReservePrincipalClaimsOptions` is gone), and
+  `createGuardManager()` from `@frontmcp/guard` no longer takes `rejectUnknownStorageKeys`.
+
+- `transport.http.preferEnvPort` (frontmcp.config) and ConfigPlugin's `applyPort`: removed by BC2-022, ignored with a
+  notice.
+
 <!-- TODO: what to check, what to change, how to verify -->
 
 ## New in 2.0, nothing to change
 
-<!-- TODO: additive 2.0.0 work, e.g. #1707 (flows config, run tokens, embedding search, remote DCR, ...), #1627
-(Standard Schema), #1632 (Cloudflare-native storage), #1614 (agent auth) -->
+<!-- TODO: additive 2.0.0 work, e.g. #1707 (flows config, run tokens, embedding search, remote DCR, ...),
+#1632 (Cloudflare-native storage), #1614 (agent auth) -->
+
+### Schemas from any library (#1627)
+
+A tool's `inputSchema` and `outputSchema` take a Zod raw shape or schema as before, any Standard Schema (Valibot,
+ArkType, Effect Schema, ...) or a plain JSON Schema object. Zod stays the default and needs no new package.
+
+- Validation runs through the library's own `~standard.validate`, sync or async. Invalid arguments answer the same
+  `INVALID_INPUT` result for every library, each issue with its `path` and `message`.
+- `tools/list` lists the library's Standard JSON Schema. Valibot gives one through `toStandardJsonSchema()` from
+  `@valibot/to-json-schema`. For a schema with none, set `inputJsonSchema` / `outputJsonSchema`; without it the server
+  does not start (`ENTRY_SCHEMA_INVALID`).
+- `execute()` is typed from the schema (`StandardSchemaV1.InferOutput`). A plain JSON Schema gives a record; wrap it in
+  `jsonSchema<T>()` to type it.
+- An output schema that is not Zod validates synchronously, and its undeclared keys follow the library, not
+  `output.undeclaredKeys`.
 
 ## After you upgrade
 

@@ -61,15 +61,19 @@ export class CacheAccessor {
       callingApp: callingAppOf(this.context.flow),
       validatedInputs: this.invalidation.validatedInputs,
     };
-    const generationKeys = generationKeysOfTargets(targetList, source);
+    const generationKeys = await generationKeysOfTargets(targetList, source);
     if (generationKeys.length > 0)
       await this.store.renewGenerations?.(generationKeys, this.invalidation.generationTtl());
   }
 }
 
 /** The generations the targets renew, each once. */
-export function generationKeysOfTargets(targets: readonly CacheInvalidation[], source: InvalidationSource): string[] {
-  return [...new Set(targets.flatMap((target) => generationKeysOfTarget(target, source)))];
+export async function generationKeysOfTargets(
+  targets: readonly CacheInvalidation[],
+  source: InvalidationSource,
+): Promise<string[]> {
+  const keysOfTargets = await Promise.all(targets.map((target) => generationKeysOfTarget(target, source)));
+  return [...new Set(keysOfTargets.flat())];
 }
 
 /** The app of the running tool, else of the resource, prompt or agent the request's flow runs; undefined for none. */

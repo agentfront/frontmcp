@@ -620,7 +620,6 @@ export default class SkillRegistry
       'SkillRegistry',
       this.listAllIndexed().map((r) => r.instance),
       this.scope.logger,
-      { strictValues: this.scope.metadata?.future?.strictAvailableWhen },
     );
 
     this.bump('reset');

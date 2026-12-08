@@ -552,6 +552,19 @@ describe('DescribeTool', () => {
       expect(result.tools[0].usageExamples[0].description).toContain('Search');
     });
 
+    it('describes a tool declared with a Standard Schema by the JSON Schema tools/list lists', async () => {
+      const listed = { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] };
+      const standardSchema = { '~standard': { version: 1, vendor: 'valibot', validate: () => ({ value: {} }) } };
+      const mockTools = [
+        { ...createMockTool({ name: 'weather.get' }), inputSchema: standardSchema, getInputJsonSchema: () => listed },
+      ];
+
+      const tool = createDescribeTool(mockTools as never);
+      const result = await tool.execute({ toolNames: ['weather.get'] });
+
+      expect(result.tools[0].inputSchema).toEqual(listed);
+    });
+
     it('should generate example when no input schema', async () => {
       const mockTools = [
         createMockTool({

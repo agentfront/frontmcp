@@ -36,7 +36,7 @@ export async function resolveDevPort(opts: {
   autoPort?: boolean;
   showConflict?: boolean;
   envPort?: string | undefined;
-  /** The port to use when neither `port` nor `envPort` is set (`transport.http.port` under `preferEnvPort`). */
+  /** The port to use when neither `port` nor `envPort` is set (`transport.http.port`, BC2-022). */
   fallbackPort?: number;
   exit?: (code: number) => never;
   log?: (msg: string) => void;
@@ -65,8 +65,7 @@ export async function resolveDevPort(opts: {
     `${c('gray', '        ')} • ${c('bold', `frontmcp dev --port <other-port>`)}`,
     `${c('gray', '        ')} • ${c('bold', `frontmcp dev --auto-port`)}     ${c('gray', '(pick the next free port automatically)')}`,
   ];
-  // `PORT` picks the port only when nothing ahead of it (`--port`, or `transport.http.port` without
-  // `preferEnvPort`) did.
+  // `PORT` picks the port only when `--port`, the one thing ahead of it, did not.
   if (opts.port === undefined) lines.push(`${c('gray', '        ')} • ${c('bold', `PORT=<other-port> frontmcp dev`)}`);
   if (opts.showConflict) {
     const owner = await lookupPortOwner(port);
@@ -97,17 +96,27 @@ export function buildDevChildEnv(params: {
   effectiveEnv: NodeJS.ProcessEnv;
   baseEnv: NodeJS.ProcessEnv;
   port: number;
+  /**
+   * Whether `--port` or `PORT` chose the port, which then goes to the child as `PORT`, ahead of
+   * `@FrontMcp({ http: { port } })`. Otherwise it is the CLI config port or the default, and goes as
+   * `FRONTMCP_HTTP_PORT`, behind it (BC2-022).
+   * @default true
+   */
+  portAheadOfCode?: boolean;
   configHttpPath?: string;
   securityHeadersEnv?: Record<string, string>;
 }): NodeJS.ProcessEnv {
-  const { effectiveEnv, baseEnv, port, configHttpPath, securityHeadersEnv } = params;
-  return {
+  const { effectiveEnv, baseEnv, port, configHttpPath, securityHeadersEnv, portAheadOfCode = true } = params;
+  const env: NodeJS.ProcessEnv = {
     ...securityHeadersEnv,
     ...effectiveEnv,
     ...baseEnv,
-    PORT: String(port),
+    ...(portAheadOfCode ? { PORT: String(port) } : { FRONTMCP_HTTP_PORT: String(port) }),
     ...(configHttpPath !== undefined ? { FRONTMCP_HTTP_ENTRY_PATH: configHttpPath } : {}),
   };
+  // A PORT from the config's env overlays would win over the code's port, which the config port does not
+  if (!portAheadOfCode) delete env['PORT'];
+  return env;
 }
 
 /**
@@ -184,42 +193,35 @@ export async function resolveDevLaunch(opts: ParsedArgs, options: ResolveDevLaun
   //      dev-time tool, the worst case reverts to the prior behaviour (the
   //      child surfaces a raw EADDRINUSE), and the common case (port already
   //      busy at startup) is the one we wanted to fix.
-  //   2. The resolved port is exported as `PORT` to the child. It only takes
-  //      effect when the user's `@FrontMcp({ http: { port } })` reads
-  //      `process.env.PORT` (the SDK's `httpOptionsSchema` default does).
-  //      If the user's metadata HARD-CODES `http.port`, the child binds to
-  //      that hard-coded value and ignores PORT — the probe is then advisory
-  //      only. Documented at https://frontmcp.dev/reference/cli#frontmcp-dev.
+  //   2. One port order decides the child's port (BC2-022): `--port`, then `PORT` (the shell's, or the
+  //      `.env` one loadDevEnv put in process.env), go to the child as `PORT`, which wins over a hard-coded
+  //      `@FrontMcp({ http: { port } })`. `transport.http.port` and the default go as `FRONTMCP_HTTP_PORT`,
+  //      which such a hard-coded port wins over: the probe is then advisory only. Documented at
+  //      https://frontmcp.dev/reference/cli#frontmcp-dev.
   const cliPort = typeof args.port === 'number' ? args.port : args.port ? Number(args.port) : undefined;
   const configPort = cfg?.transport?.http?.port;
   const envPort = process.env['PORT'];
   const envPortSet = envPort !== undefined && envPort !== '';
   const portChosen = cliPort !== undefined || configPort !== undefined || envPortSet;
-  // `transport.http.preferEnvPort` puts `PORT` ahead of `transport.http.port`, the 2.0 order.
-  const preferEnvPort = cfg?.transport?.http?.preferEnvPort === true;
-  if (
-    !preferEnvPort &&
-    cliPort === undefined &&
-    configPort !== undefined &&
-    envPortSet &&
-    Number(envPort) !== configPort
-  ) {
+  if ((cfg?.transport?.http as { preferEnvPort?: unknown } | undefined)?.preferEnvPort !== undefined) {
     (options.log ?? ((msg: string) => console.error(msg)))(
-      `${c('yellow', '[dev]')} PORT=${envPort} is not used: transport.http.port (${configPort}) in frontmcp.config wins. ` +
-        'Set transport.http.preferEnvPort: true to let PORT win; 2.0 makes it win by default.',
+      `${c('yellow', '[dev]')} transport.http.preferEnvPort is no longer an option and is ignored: PORT always wins ` +
+        'over transport.http.port. Remove it from frontmcp.config. See ' +
+        'https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md' +
+        '#bc2-022-one-port-precedence-with-the-process-environment-first',
     );
   }
-  const aheadOfEnv = preferEnvPort ? cliPort : (cliPort ?? configPort);
-  const fallbackPort = preferEnvPort ? configPort : undefined;
+  // The stdio bridge (`autoPortWhenUnset`) proxies to the port it picked, so the server must listen there
+  const portAheadOfCode = cliPort !== undefined || envPortSet || !!options.autoPortWhenUnset;
   const port =
     options.listens === false
-      ? (aheadOfEnv ?? (Number(envPort) || fallbackPort || DEFAULT_DEV_PORT))
+      ? (cliPort ?? (Number(envPort) || configPort || DEFAULT_DEV_PORT))
       : await resolveDevPort({
-          port: aheadOfEnv,
+          port: cliPort,
           autoPort: !!args.autoPort || (!!options.autoPortWhenUnset && !portChosen),
           showConflict: !!args.showConflict,
           envPort,
-          fallbackPort,
+          fallbackPort: configPort,
           log: options.log,
         });
 
@@ -237,6 +239,7 @@ export async function resolveDevLaunch(opts: ParsedArgs, options: ResolveDevLaun
     effectiveEnv: resolved.effectiveEnv,
     baseEnv: process.env,
     port,
+    portAheadOfCode,
     configHttpPath,
     // `server.csp` / `server.headers`, and `server.http.cors` (#680); dev picks its own port
     securityHeadersEnv: {

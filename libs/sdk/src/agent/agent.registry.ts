@@ -167,9 +167,7 @@ export default class AgentRegistry extends RegistryAbstract<AgentInstance, Agent
 
     // Log availability filtering at boot (registry-level, not HTTP/flow-level auth)
     const scope = this.providers.getActiveScope();
-    logAvailabilityFiltering('AgentRegistry', this.listAllInstances(), scope.logger, {
-      strictValues: scope.metadata?.future?.strictAvailableWhen,
-    });
+    logAvailabilityFiltering('AgentRegistry', this.listAllInstances(), scope.logger);
 
     this.bump('reset');
 

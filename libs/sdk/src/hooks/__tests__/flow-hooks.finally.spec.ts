@@ -85,7 +85,8 @@ class LedgerFinallyPlugin {
 
   @ToolHook.Will('execute', { filter: calling('post_cached') })
   answerFromCache(ctx: CallToolFlow) {
-    ctx.respond({ content: [{ type: 'text', text: 'from cache' }] });
+    // A complete result, so it is sent as it is (BC2-011): with structuredContent, as the tool has an outputSchema
+    ctx.respond({ content: [{ type: 'text', text: 'from cache' }], structuredContent: { posted: true } });
   }
 
   @ToolHook.Around('execute', { filter: calling('post_wrapped') })

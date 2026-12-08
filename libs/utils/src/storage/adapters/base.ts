@@ -161,7 +161,7 @@ export abstract class BaseStorageAdapter implements StorageAdapter {
     throw new StorageNotSupportedError(
       'setIfEquals',
       this.backendName,
-      'Use the memory, Redis or SQLite adapter for an atomic compare-and-set.',
+      'Use the memory, Redis, Upstash, Vercel KV or SQLite adapter for an atomic compare-and-set.',
     );
   }
 

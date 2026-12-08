@@ -116,8 +116,12 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -1,431 and -1,434: servingMode 'hybrid' served as 'static' (#1706)
   // Then +318 and +319: namespaced names joined through NAMESPACED_NAME_SEPARATOR, and the 128-character check (#1706)
   // Then -61 and -62: owner-prefixed names are owner.name, through one helper (#1706)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_395_782 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_402_964 },
+  // Then -2,259 and -2,255: the 1.15 future flags are the 2.0 behaviour, their 1.x paths and warnings removed
+  // Then +7 and +7: the 1.15.2 opt-ins are the 2.0 defaults
+  // Then +139 and +136: one port precedence for the server and the CLI
+  // Then +5,250 and +5,247: any Standard Schema or JSON Schema as a tool's input and output (#1627)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_919 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_406_099 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -164,7 +168,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +197: servingMode 'hybrid' served as 'static' (#1706)
 // Then +63: namespaced names joined through NAMESPACED_NAME_SEPARATOR, and the 128-character check (#1706)
 // Then +37: tool names an LLM provider accepts, mapped back to the server's names (#1706)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 809_577;
+// Then -450: the 1.15 future flags are the 2.0 behaviour, their 1.x paths and warnings removed
+// Then +7: the 1.15.2 opt-ins are the 2.0 defaults
+// Then +774: any Standard Schema or JSON Schema as a tool's input and output (#1627)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 809_908;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

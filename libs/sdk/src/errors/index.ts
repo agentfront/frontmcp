@@ -226,6 +226,8 @@ export {
   HookOrderCycleError,
 } from './registry.errors';
 
+export { EntrySchemaError } from './entry-schema.errors';
+
 // Export provider errors
 export {
   ProviderNotRegisteredError,

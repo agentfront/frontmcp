@@ -1,8 +1,7 @@
 /**
  * Under MCP 2026-07-28, a tool call that reports progress is answered with an SSE stream the host drains after
- * `http:request` returns. By default the closing stages of `http:request` and their hooks run before that stream
- * starts, so before the tool runs, as in 1.x, and a warning names the option once. Under
- * `future.finalizeAfterStream` they run once the stream ends.
+ * `http:request` returns. The closing stages of `http:request` and their hooks run once that stream ends, so after
+ * the tool (BC2-013).
  */
 import 'reflect-metadata';
 
@@ -56,12 +55,11 @@ class RequestAudit {
 @App({ id: 'desk', name: 'Desk', tools: [ExportTicketsTool] })
 class DeskApp {}
 
-function createServer(future?: { finalizeAfterStream: boolean }): Promise<TestFetchServer> {
+function createServer(): Promise<TestFetchServer> {
   return createTestFetchServer({
     info: { name: 'finalize-after-stream', version: '1.0.0' },
     apps: [DeskApp],
     plugins: [RequestAudit],
-    ...(future ? { future } : {}),
     logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
   });
 }
@@ -78,61 +76,37 @@ async function exportTickets(server: TestFetchServer) {
   return response;
 }
 
-const streamWarnings = () => warnings.filter((message) => message.includes('finalizeAfterStream'));
-
 describe('the closing stages of http:request for a 2026-07-28 call answered with a stream', () => {
+  let server: TestFetchServer;
+
+  beforeAll(async () => {
+    server = await createServer();
+  });
+
+  afterAll(async () => {
+    await disposeServers([server]);
+  });
+
   beforeEach(() => {
     events.length = 0;
     warnings.length = 0;
   });
 
-  describe('by default', () => {
-    let server: TestFetchServer;
+  it('run once the stream ends, after the tool, by default', async () => {
+    await exportTickets(server);
 
-    beforeAll(async () => {
-      server = await createServer();
-    });
-
-    afterAll(async () => {
-      await disposeServers([server]);
-    });
-
-    it('run before the tool, and a warning names the option once', async () => {
-      await exportTickets(server);
-      await exportTickets(server);
-
-      expect(events.slice(0, 3)).toEqual(['http:finalize', 'tool:start', 'tool:end']);
-      expect(streamWarnings()).toHaveLength(1);
-    });
+    expect(events).toEqual(['tool:start', 'tool:end', 'http:finalize']);
+    expect(warnings.filter((message) => message.includes('closing stages'))).toEqual([]);
   });
 
-  describe('under future.finalizeAfterStream', () => {
-    let server: TestFetchServer;
-
-    beforeAll(async () => {
-      server = await createServer({ finalizeAfterStream: true });
+  it('leave an answer that is not streamed as it is', async () => {
+    const { message, headers } = await rpc20260728(server.handler, 'tools/call', {
+      name: 'export_tickets',
+      arguments: {},
     });
 
-    afterAll(async () => {
-      await disposeServers([server]);
-    });
-
-    it('run once the stream ends, after the tool', async () => {
-      await exportTickets(server);
-
-      expect(events).toEqual(['tool:start', 'tool:end', 'http:finalize']);
-      expect(streamWarnings()).toEqual([]);
-    });
-
-    it('leave an answer that is not streamed as it is', async () => {
-      const { message, headers } = await rpc20260728(server.handler, 'tools/call', {
-        name: 'export_tickets',
-        arguments: {},
-      });
-
-      expect(headers.get('content-type')).toContain('application/json');
-      expect(message.result?.['structuredContent']).toEqual({ exported: true });
-      expect(events).toEqual(['tool:start', 'tool:end', 'http:finalize']);
-    });
+    expect(headers.get('content-type')).toContain('application/json');
+    expect(message.result?.['structuredContent']).toEqual({ exported: true });
+    expect(events).toEqual(['tool:start', 'tool:end', 'http:finalize']);
   });
 });

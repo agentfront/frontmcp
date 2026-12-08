@@ -482,7 +482,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const { tool, toolContext } = flowCtx.state;
     if (!tool || !toolContext) return;
     assertInvalidationFor(toolContext.metadata.cache, this.options);
-    this.planInvalidation(flowCtx);
+    await this.planInvalidation(flowCtx);
 
     // Check bypass header
     if (this.shouldBypassCache(flowCtx)) {
@@ -587,7 +587,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
    * The generations a tool that declares `invalidates` renews after it succeeds, worked out from its validated input
    * before it runs, so a target it cannot name fails the call before the tool changes anything.
    */
-  private planInvalidation(flowCtx: FlowCtxOf<'tools:call-tool'>): void {
+  private async planInvalidation(flowCtx: FlowCtxOf<'tools:call-tool'>): Promise<void> {
     const { tool, toolContext } = flowCtx.state;
     const cache = toolContext?.metadata.cache;
     if (!tool || !toolContext || typeof cache !== 'object' || cache.invalidates === undefined) return;
@@ -597,7 +597,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       validatedInputs: validatedInputsOf(this.get(ScopeEntry)),
     };
     const targets = resolveFromInput(cache.invalidates, toolContext.input);
-    this.plannedInvalidations.set(toolContext, generationKeysOfTargets(targets, source));
+    this.plannedInvalidations.set(toolContext, await generationKeysOfTargets(targets, source));
   }
 
   /**
@@ -858,7 +858,7 @@ function sameGenerations(read: (string | null)[], current: (string | null)[] | u
  *   or when no tool it names takes the input
  */
 function validatedInputsOf(scope: ScopeEntry): ValidatedInputs {
-  return (toolName, app, input) => {
+  return async (toolName, app, input) => {
     const tools = scope.tools
       .getTools(true)
       .filter((tool) => tool.name === toolName && (app === undefined || appOfTool(tool.fullName, tool.name) === app));
@@ -868,13 +868,16 @@ function validatedInputsOf(scope: ScopeEntry): ValidatedInputs {
           'validate it: name the tool without an input, or invalidate from a server that has it.',
       );
     }
-    const calls = tools.flatMap((tool) => {
-      try {
-        return [{ toolFullName: tool.fullName, input: tool.parseInput({ name: tool.name, arguments: input }) }];
-      } catch {
-        return [];
-      }
-    });
+    const parsed = await Promise.all(
+      tools.map(async (tool) => {
+        try {
+          return [{ toolFullName: tool.fullName, input: await tool.parseInput({ name: tool.name, arguments: input }) }];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    const calls = parsed.flat();
     if (calls.length === 0) {
       throw new CachePluginConfigurationError(
         `CachePlugin invalidation input is not an input tool "${toolName}" takes.`,

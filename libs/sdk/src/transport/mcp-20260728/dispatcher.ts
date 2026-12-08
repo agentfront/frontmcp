@@ -10,9 +10,9 @@
 import { isAnonymousSubject } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
+  frameworkMcpError,
   MCP_20260728_ERROR_CODES,
   MCP_20260728_REMOVED_METHODS,
-  McpError,
   PROTOCOL_2026_07_28,
   type Implementation,
 } from '@frontmcp/protocol';
@@ -451,7 +451,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     sendRequest: async () => {
       // 2026-07-28 removed the server→client request direction outright. A
       // handler reaching for it is a bug, not a transport limitation.
-      throw new McpError(-32603, 'Server-initiated requests were removed in protocol 2026-07-28; use MRTR');
+      throw frameworkMcpError(-32603, 'Server-initiated requests were removed in protocol 2026-07-28; use MRTR');
     },
   };
 

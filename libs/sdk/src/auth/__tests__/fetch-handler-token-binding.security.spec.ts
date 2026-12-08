@@ -187,8 +187,10 @@ describe('tokens issued through the fetch handler are bound to the address they 
     expect(await callWhoAmI(server, DESK, token)).toBe(200);
   });
 
+  // With `foreignTokens: 'reject'`: by default (`'auto'`, BC2-023) a public server serves a token it does not verify
+  // as a new anonymous caller instead of answering 401
   it('serves an anonymous token at the address it was issued at, and refuses it at another', async () => {
-    const server = await serverWith({ mode: 'public' });
+    const server = await serverWith({ mode: 'public', foreignTokens: 'reject' });
     const token = await anonymousToken(server, DESK);
 
     expect(await callWhoAmI(server, DESK, token)).toBe(200);
@@ -196,7 +198,7 @@ describe('tokens issued through the fetch handler are bound to the address they 
   });
 
   it('refuses a token bound to the placeholder address another deployment put on its tokens', async () => {
-    const server = await serverWith({ mode: 'public' });
+    const server = await serverWith({ mode: 'public', foreignTokens: 'reject' });
     const now = Math.floor(Date.now() / 1000);
     // What a fetch-handler deployment sharing JWT_SECRET issued before this fix.
     const placeholder = await new SignJWT({ sub: 'anon:other', anonymous: true, scope: 'anonymous' })

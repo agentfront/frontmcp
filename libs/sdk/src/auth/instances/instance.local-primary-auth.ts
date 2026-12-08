@@ -25,6 +25,7 @@ import {
   StorageFederatedAuthSessionStore,
   StorageOrchestratedTokenStore,
   tokenStorageKeyHashSecret,
+  tokenVerifyFailureOf,
   verifyClientAssertion,
   verifyPkce,
   type AuthorizationStore,
@@ -265,8 +266,6 @@ function normalizeIssuer(value: string): string {
   return trimTrailing(value, '/');
 }
 
-let remoteEndpointsNoted = false;
-
 /** The endpoints remote mode reads from its provider's metadata (`providerConfig.discoveryEnabled`). */
 interface RemoteProviderEndpoints {
   authorizationEndpoint: string;
@@ -411,8 +410,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   readonly secret: Uint8Array;
   /** Whether {@link secret} is the configured `JWT_SECRET`, not the random per-process fallback. */
   private readonly secretConfigured: boolean;
-  /** `future.reservedClaims`: verifier claims lose those FrontMCP reads to tell a person from a machine. */
-  private readonly reservedClaims: boolean;
   readonly logger: FrontMcpLogger;
   private jwks = new JwksService();
   /** The keys this server signs and verifies its own tokens with: `signKey`, else HS256 with {@link secret}. */
@@ -592,7 +589,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     super(options);
     this.logger = this.providers.getActiveScope().logger.child('LocalPrimaryAuth');
     this.port = this.providers.getActiveScope().metadata.http?.port ?? defaultHttpPort();
-    this.reservedClaims = this.providers.getActiveScope().metadata.future?.reservedClaims === true;
     // Boot-time host fallback for the issuer. Previously hard-coded to
     // 'localhost', which produced wrong issuer/discovery URLs behind a proxy
     // or tunnel (#467). An explicit `local.issuer` (preferred) or the
@@ -1205,7 +1201,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         requiredClaims: ['exp'],
       });
       if (expectedAudience !== undefined && !audienceMatchesResource(payload.aud, expectedAudience)) {
-        return { ok: false, error: 'Token audience does not match this resource' };
+        return { ok: false, error: 'Token audience does not match this resource', failure: 'wrong_audience' };
       }
       return {
         ok: true,
@@ -1216,7 +1212,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'verification_failed';
-      return { ok: false, error: message };
+      // Which check refused it: a claim failure (`expired`, `wrong_issuer`, ...) means the signature checked out
+      // under these keys, which public mode's `foreignTokens` tells apart from a token it cannot verify (BC2-023).
+      return { ok: false, error: message, failure: tokenVerifyFailureOf(err) };
     }
   }
 
@@ -1269,10 +1267,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       // Reserved claims (sub/iss/exp/scope/…) are dropped so a verifier can never
       // forge identity/lifetime/scope claims; everything else is merged in.
       if (consentMetadata.customClaims) {
-        const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims, {
-          reserved: this.reservedClaims,
-          warn,
-        });
+        const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims);
         for (const [key, value] of Object.entries(verifierClaims)) {
           if (RESERVED_JWT_CLAIMS.has(key)) {
             warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);
@@ -2160,9 +2155,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return;
     }
 
-    const discovered = cfg?.discoveryEnabled
+    const discovered = this.discoversEndpoints(cfg)
       ? await discoverRemoteProviderEndpoints(options.provider)
-      : this.noteAppendedEndpoints(options.provider, cfg);
+      : undefined;
 
     this.registerProvider({
       id,
@@ -2185,19 +2180,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Without `providerConfig.discoveryEnabled`, an endpoint the config does not set is the provider URL followed by a
-   * standard path. Say so once, when at least one is, since a provider whose endpoints live elsewhere fails sign-in.
+   * Whether remote mode reads its provider's endpoints from the provider's metadata (BC2-024): with
+   * `providerConfig.discoveryEnabled: true`, and by default when the config leaves an endpoint unset. With `false`,
+   * an endpoint the config does not set is the provider URL followed by a standard path, as 1.x did by default.
    */
-  private noteAppendedEndpoints(provider: string, cfg: RemoteAuthOptions['providerConfig']): undefined {
-    if (remoteEndpointsNoted) return undefined;
-    if (cfg?.authEndpoint && cfg.tokenEndpoint && cfg.userInfoEndpoint && (cfg.jwksUri || cfg.jwks)) return undefined;
-    remoteEndpointsNoted = true;
-    this.logger.warn(
-      `Remote mode: the endpoints of ${provider} that providerConfig does not set are its URL followed by ` +
-        '/authorize, /token, /userinfo and /.well-known/jwks.json. Set providerConfig.discoveryEnabled to read ' +
-        "them from the provider's metadata instead; 2.0 makes that the default.",
-    );
-    return undefined;
+  private discoversEndpoints(cfg: RemoteAuthOptions['providerConfig']): boolean {
+    if (cfg?.discoveryEnabled !== undefined) return cfg.discoveryEnabled;
+    return !(cfg?.authEndpoint && cfg.tokenEndpoint && cfg.userInfoEndpoint && (cfg.jwksUri || cfg.jwks));
   }
 
   /**

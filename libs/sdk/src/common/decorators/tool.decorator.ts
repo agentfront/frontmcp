@@ -5,6 +5,13 @@ import type z from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
 
 import { parsePackageSpecifier } from '../../esm-loader/package-specifier';
+import type {
+  EntrySchema,
+  InferEntrySchema,
+  JsonSchemaObject,
+  StandardSchemaV1,
+  TypedJsonSchema,
+} from '../../schema/entry-schema.types';
 import { type ToolContext } from '../interfaces';
 import {
   frontMcpToolMetadataSchema,
@@ -121,11 +128,10 @@ Object.assign(FrontMcpTool, {
  * - Added support for outputSchema: any of the allowed forms
  * - Added rich error messages for input/output type mismatches
  */
-// ---------- zod helpers ----------
-type __Shape = z.ZodRawShape;
-type __AsZodObj<T> = T extends z.ZodRawShape ? z.ZodObject<T> : never;
+// ---------- schema helpers ----------
+type __Shape = EntrySchema;
 
-export type ToolInputOf<Opt> = Opt extends { inputSchema: infer I } ? z.output<__AsZodObj<I>> : never;
+export type ToolInputOf<Opt> = Opt extends { inputSchema: infer I } ? InferEntrySchema<I> : never;
 
 // ---------- output inference helpers for NEW schemas ----------
 
@@ -162,8 +168,10 @@ type __InferFromSingleSchema<S> =
                     // This will correctly infer z.ZodString to string, etc.
                     S extends z.ZodType | z.ZodRawShape
                     ? __InferZod<S>
-                    : // Fallback for unknown/unrecognized schema
-                      any;
+                    : S extends StandardSchemaV1 | TypedJsonSchema<unknown>
+                      ? InferEntrySchema<S>
+                      : // A plain JSON Schema or an unrecognized schema: anything
+                        any;
 
 /**
  * Infers a tuple/array of output types from an array of schemas
@@ -202,7 +210,9 @@ type __StructuredOutputType =
   | z.ZodObject<any>
   | z.ZodArray<z.ZodType>
   | z.ZodUnion<readonly [z.ZodObject<any>, ...z.ZodObject<any>[]]>
-  | z.ZodDiscriminatedUnion<readonly [z.ZodObject<any>, ...z.ZodObject<any>[]]>;
+  | z.ZodDiscriminatedUnion<readonly [z.ZodObject<any>, ...z.ZodObject<any>[]]>
+  | StandardSchemaV1
+  | JsonSchemaObject;
 
 type __ToolSingleOutputType =
   | __PrimitiveOutputType
@@ -219,7 +229,7 @@ type __OutputSchema = __ToolSingleOutputType | __ToolSingleOutputType[];
  * Base tool metadata options without UI field.
  */
 type __ToolMetadataBase<I extends __Shape, O extends __OutputSchema> = ToolMetadata<
-  I, // inputSchema: ZodRawShape only
+  I, // inputSchema: a Zod raw shape, a Standard Schema or a JSON Schema object
   O // outputSchema: any of the allowed forms
 >;
 

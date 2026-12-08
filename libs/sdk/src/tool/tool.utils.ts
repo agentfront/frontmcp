@@ -24,6 +24,13 @@ import {
 } from '../common';
 import { InvalidEntityError, InvalidOutputError } from '../errors';
 import { isPackageSpecifier, parsePackageSpecifier } from '../esm-loader/package-specifier';
+import {
+  bridgedSchemaSource,
+  isZodRawShape as isEntryZodRawShape,
+  isStandardSchema,
+  isZodSchema,
+  resolveEntrySchema,
+} from '../schema/entry-schema';
 import { toStructuredContent } from '../utils/content.utils';
 import { resolveStructuredContentValidation } from './tool-output-policy';
 
@@ -144,10 +151,11 @@ export function isCallToolResult(value: unknown): value is ParsedToolResult {
 }
 
 export function buildParsedToolResult(
-  descriptor: any,
+  declaredDescriptor: any,
   raw: unknown,
   options: OutputParseOptions = {},
 ): ParsedToolResult {
+  const descriptor = withZodSchemas(declaredDescriptor);
   if (isReturnedCallToolResult(descriptor, raw)) {
     return withDeclaredStructuredContent(descriptor, raw, options);
   }
@@ -242,7 +250,15 @@ export function buildParsedToolResult(
 export function isReturnedCallToolResult(descriptor: unknown, raw: unknown): raw is ParsedToolResult {
   if (!isCallToolResult(raw)) return false;
   if (raw.content.length > 0 || raw.structuredContent !== undefined || raw.isError) return true;
-  return !structuredOutputSchemaOf(descriptor)?.safeParse(raw).success;
+  return !structuredOutputSchemaOf(withZodSchemas(descriptor))?.safeParse(raw).success;
+}
+
+/** An output descriptor with each Standard Schema or JSON Schema object in it as the Zod schema that validates through it. */
+function withZodSchemas(descriptor: unknown): unknown {
+  if (Array.isArray(descriptor)) return descriptor.map(withZodSchemas);
+  if (isZodSchema(descriptor) || isEntryZodRawShape(descriptor)) return descriptor;
+  const isSchema = isStandardSchema(descriptor) || (typeof descriptor === 'object' && descriptor !== null);
+  return isSchema ? resolveEntrySchema(descriptor).zod : descriptor;
 }
 
 /** The SDK's own answers that ask the model to collect an elicitation's input; they carry no `structuredContent`. */
@@ -342,6 +358,8 @@ const SHAPE_KEEPING_WRAPPERS: ReadonlySet<string> = new Set([
  * union or an intersection of nothing else, a pipe from one, or one of them behind `z.lazy()` or a shape-keeping wrapper.
  */
 function answersObject(schema: unknown, lazies: ReadonlySet<object> = new Set()): boolean {
+  const bridgeSource = bridgedSchemaSource(schema);
+  if (bridgeSource) return describesObject(bridgeSource);
   const def = (schema as { _zod?: { def?: Record<string, unknown> } } | null | undefined)?._zod?.def;
   if (!def) return false;
   const type = String(def['type']);
@@ -353,6 +371,15 @@ function answersObject(schema: unknown, lazies: ReadonlySet<object> = new Set())
   if (type === 'union') return (def['options'] as unknown[]).every((option) => answersObject(option, lazies));
   if (type === 'intersection') return answersObject(def['left'], lazies) && answersObject(def['right'], lazies);
   return SHAPE_KEEPING_WRAPPERS.has(type) && answersObject(def['innerType'], lazies);
+}
+
+/** Whether a Standard Schema or JSON Schema output describes a JSON object. */
+function describesObject(source: NonNullable<ReturnType<typeof bridgedSchemaSource>>): boolean {
+  try {
+    return source.jsonSchema('output')?.['type'] === 'object';
+  } catch {
+    return false;
+  }
 }
 
 /** The schema an output descriptor gives `structuredContent` as a whole; none for a scalar, a list or a literal. */

@@ -1,13 +1,14 @@
 /**
- * LocalPrimaryAuth — remote mode's provider endpoints. By default each endpoint providerConfig does not set is the
- * provider URL followed by a standard path, and the first such server logs a warning naming
- * `providerConfig.discoveryEnabled`. With it, the endpoints come from the provider's RFC 8414 or OpenID metadata.
+ * LocalPrimaryAuth — remote mode's provider endpoints. By default the endpoints providerConfig does not set come
+ * from the provider's RFC 8414 or OpenID metadata, and startup fails without it (BC2-024); with every endpoint set
+ * nothing is fetched. `providerConfig.discoveryEnabled: false` appends the standard paths to the provider URL, as
+ * 1.x did, with no warning.
  */
 import 'reflect-metadata';
 
 import { LocalPrimaryAuth } from '../instance.local-primary-auth';
 
-const NOTE = 'Set providerConfig.discoveryEnabled';
+const NOTE = 'discoveryEnabled';
 
 function createProviders(warn: jest.Mock) {
   const logger: Record<string, unknown> = { info: jest.fn(), warn, error: jest.fn(), debug: jest.fn() };
@@ -60,32 +61,59 @@ describe('LocalPrimaryAuth — remote-mode provider endpoints', () => {
     jest.restoreAllMocks();
   });
 
-  // First: the warning is logged once per process
-  it('appends the standard paths by default, fetches nothing, and warns once naming the option', async () => {
-    const fetchSpy = jest.spyOn(global, 'fetch');
-
-    const first = await remoteAuth();
-    const second = await remoteAuth();
-
-    expect(first.config?.authorizationEndpoint).toBe('https://idp.example.com/tenant/authorize');
-    expect(first.config?.tokenEndpoint).toBe('https://idp.example.com/tenant/token');
-    expect(first.config?.userInfoEndpoint).toBe('https://idp.example.com/tenant/userinfo');
-    expect(first.config?.jwksUri).toBe('https://idp.example.com/tenant/.well-known/jwks.json');
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(first.notes).toHaveLength(1);
-    expect(second.notes).toHaveLength(0);
-  });
-
-  it("reads the endpoints from the provider's metadata with discoveryEnabled", async () => {
+  it("reads the endpoints from the provider's metadata by default", async () => {
     serveMetadata(METADATA);
 
-    const { config, notes } = await remoteAuth({ discoveryEnabled: true });
+    const { config, notes } = await remoteAuth();
 
     expect(config?.authorizationEndpoint).toBe(METADATA.authorization_endpoint);
     expect(config?.tokenEndpoint).toBe(METADATA.token_endpoint);
     expect(config?.userInfoEndpoint).toBe(METADATA.userinfo_endpoint);
     expect(config?.jwksUri).toBe(METADATA.jwks_uri);
     expect(notes).toHaveLength(0);
+  });
+
+  it('fails startup by default when no metadata is found', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue(new Response('not found', { status: 404 }));
+
+    await expect(remoteAuth()).rejects.toThrow(/no authorization server metadata/);
+  });
+
+  it('fetches nothing by default when providerConfig sets every endpoint', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    const endpoints = {
+      authEndpoint: 'https://idp.example.com/tenant/authorize',
+      tokenEndpoint: 'https://idp.example.com/tenant/token',
+      userInfoEndpoint: 'https://idp.example.com/tenant/userinfo',
+      jwksUri: 'https://idp.example.com/tenant/keys',
+    };
+
+    const { config } = await remoteAuth(endpoints);
+
+    expect(config?.authorizationEndpoint).toBe(endpoints.authEndpoint);
+    expect(config?.jwksUri).toBe(endpoints.jwksUri);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('appends the standard paths with discoveryEnabled: false, fetches nothing, and does not warn', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch');
+
+    const { config, notes } = await remoteAuth({ discoveryEnabled: false });
+
+    expect(config?.authorizationEndpoint).toBe('https://idp.example.com/tenant/authorize');
+    expect(config?.tokenEndpoint).toBe('https://idp.example.com/tenant/token');
+    expect(config?.userInfoEndpoint).toBe('https://idp.example.com/tenant/userinfo');
+    expect(config?.jwksUri).toBe('https://idp.example.com/tenant/.well-known/jwks.json');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(notes).toHaveLength(0);
+  });
+
+  it("reads the endpoints from the provider's metadata with discoveryEnabled: true", async () => {
+    serveMetadata(METADATA);
+
+    const { config } = await remoteAuth({ discoveryEnabled: true });
+
+    expect(config?.authorizationEndpoint).toBe(METADATA.authorization_endpoint);
   });
 
   it('keeps an endpoint providerConfig sets over the discovered one', async () => {

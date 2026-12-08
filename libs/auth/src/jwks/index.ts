@@ -8,7 +8,7 @@
 export type { JwksServiceOptions, ProviderVerifyRef, TokenVerifyFailure, VerifyResult } from './jwks.types';
 
 // Service
-export { JwksService } from './jwks.service';
+export { JwksService, tokenVerifyFailureOf } from './jwks.service';
 export { LocalTokenKeys } from './local-token-keys';
 export type { LocalSigningKeyConfig } from './local-token-keys';
 

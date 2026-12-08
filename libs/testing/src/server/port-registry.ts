@@ -98,6 +98,9 @@ export const E2E_PORT_RANGES = {
   'demo-e2e-host-express': { start: 50570, size: 10 },
   'demo-e2e-builtin-host': { start: 50580, size: 10 },
 
+  // Schema library E2E tests (50620-50629)
+  'demo-e2e-standard-schema': { start: 50620, size: 10 },
+
   // Mock servers and utilities (50900-50999)
   'mock-oauth': { start: 50900, size: 10 },
   'mock-api': { start: 50910, size: 10 },

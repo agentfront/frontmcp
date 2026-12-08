@@ -11,7 +11,16 @@ import {
 } from '@frontmcp/protocol';
 import { isDebug, isDevelopment } from '@frontmcp/utils';
 
+import { EntrySchemaError } from '../../errors/entry-schema.errors';
 import type ProviderRegistry from '../../provider/provider.registry';
+import {
+  isZodRawShape,
+  noJsonSchemaMessage,
+  resolveEntrySchema,
+  type JsonSchema,
+  type ResolvedEntrySchema,
+  type SchemaIo,
+} from '../../schema/entry-schema';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type ToolContext } from '../interfaces';
 import { type ProviderRegistryInterface } from '../interfaces/internal';
@@ -122,6 +131,21 @@ function isObjectSchema(schema: unknown, definitions: unknown, followedRefs: Rea
   );
 }
 
+/** An output JSON Schema as tools/list lists it, or why it is left out. */
+function listedOutputJsonSchema(json: Record<string, unknown>): OutputJsonSchemaResolution {
+  const objectSchema = asObjectOutputSchema(json);
+  return objectSchema
+    ? { schema: objectSchema }
+    : { schema: null, unlistedReason: 'it is not an object schema or a union of object schemas' };
+}
+
+function isZodLike(schema: unknown): boolean {
+  return (
+    typeof (schema as { safeParse?: unknown } | null)?.safeParse === 'function' &&
+    typeof (schema as { parse?: unknown } | null)?.parse === 'function'
+  );
+}
+
 export abstract class ToolEntry<
   InSchema extends ToolInputType = ToolInputType,
   OutSchema extends ToolOutputType = ToolOutputType,
@@ -209,6 +233,17 @@ export abstract class ToolEntry<
       // rawInputSchema exists but isn't a valid object - fall through to conversion
     }
 
+    if (this.metadata.inputJsonSchema || (this.inputSchema && !isZodRawShape(this.inputSchema))) {
+      const inputJsonSchema = this.declaredJsonSchema('inputSchema', 'input');
+      if (inputJsonSchema['type'] !== 'object') {
+        throw new EntrySchemaError(
+          `Tool "${this.metadata.name}": its inputSchema must describe an object, as MCP lists a tool's arguments, ` +
+            `but its JSON Schema has type ${JSON.stringify(inputJsonSchema['type'] ?? 'unset')}.`,
+        );
+      }
+      return inputJsonSchema;
+    }
+
     // Convert Zod schema shape to JSON Schema
     if (this.inputSchema && Object.keys(this.inputSchema).length > 0) {
       try {
@@ -223,6 +258,29 @@ export abstract class ToolEntry<
     }
 
     return null;
+  }
+
+  /**
+   * The JSON Schema of a declared schema that is not a Zod raw shape: `inputJsonSchema` / `outputJsonSchema` when
+   * set, otherwise the schema's own. A schema that gives none fails with an EntrySchemaError naming the tool.
+   */
+  private declaredJsonSchema(field: 'inputSchema' | 'outputSchema', io: SchemaIo): JsonSchema {
+    const declared = field === 'inputSchema' ? this.metadata.inputJsonSchema : this.metadata.outputJsonSchema;
+    if (declared) return { ...declared };
+    const resolved: ResolvedEntrySchema = resolveEntrySchema(
+      field === 'inputSchema' ? this.inputSchema : this.outputSchema,
+    );
+    let converted: JsonSchema | undefined;
+    try {
+      converted = resolved.jsonSchema(io);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new EntrySchemaError(
+        `Tool "${this.metadata.name}": its ${field} cannot be converted to JSON Schema (${reason}).`,
+      );
+    }
+    if (!converted) throw new EntrySchemaError(noJsonSchemaMessage(`Tool "${this.metadata.name}"`, field, resolved));
+    return converted;
   }
 
   /** The output JSON Schema and, when a declared schema is left out of tools/list, why (undefined = not yet computed) */
@@ -282,6 +340,10 @@ export abstract class ToolEntry<
       return { schema: null };
     }
 
+    if (this.metadata.outputJsonSchema || (!isZodLike(schema) && !isZodRawShape(schema))) {
+      return listedOutputJsonSchema(this.declaredJsonSchema('outputSchema', 'output'));
+    }
+
     // Duck-type a Zod schema (z.object(), z.discriminatedUnion(), …) vs a raw shape
     // ({ field: z.string() }); identity-based instanceof is avoided so a duplicated zod
     // module copy cannot break detection.
@@ -321,7 +383,7 @@ export abstract class ToolEntry<
   /**
    * Convert the raw tool request input into an MCP CallToolRequest-shaped object.
    */
-  abstract parseInput(input: CallToolRequest['params']): CallToolRequest['params']['arguments'];
+  abstract parseInput(input: CallToolRequest['params']): Promise<CallToolRequest['params']['arguments']>;
 
   /**
    * Convert the raw tool return value (Out) into an MCP CallToolResult-shaped object.

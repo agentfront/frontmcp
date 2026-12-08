@@ -123,7 +123,7 @@ export default class DescribeTool extends ToolContext {
    * Priority:
    * 1. Convert from tool.inputSchema (Zod) to get descriptions
    * 2. Fall back to rawInputSchema if conversion fails
-   * 3. Return null if no schema available
+   * 3. Otherwise the tool's listed JSON Schema (a Standard Schema or JSON Schema inputSchema), or null
    */
   private getInputSchema(tool: ToolEntry<any, any>): JsonSchema | null {
     // First, try to convert from the Zod inputSchema to ensure descriptions are included
@@ -145,7 +145,12 @@ export default class DescribeTool extends ToolContext {
       return tool.rawInputSchema as JsonSchema;
     }
 
-    return null;
+    // A Standard Schema (an ArkType one is a function) or a JSON Schema object: the JSON Schema tools/list lists
+    const declared: unknown = tool.inputSchema;
+    const isOtherSchema =
+      typeof declared === 'function' ||
+      (typeof declared === 'object' && declared !== null && Object.keys(declared).length > 0);
+    return isOtherSchema ? (tool.getInputJsonSchema() as JsonSchema | null) : null;
   }
 
   /**

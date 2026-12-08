@@ -4,6 +4,7 @@
  * A 1.13 project is given an exact `--to` version, so the run needs no registry.
  */
 
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -66,5 +67,158 @@ describe('frontmcp upgrade --dry-run (issue #1577)', () => {
     } finally {
       fs.rmSync(emptyDir, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * `frontmcp upgrade` across majors through the built CLI, with the 1.x and 2.0 catalogs it ships.
+ *
+ * A CLI only moves a project up to its own version, and this one is built as 1.15.x until 2.0 is released, so these
+ * tests run a copy of the build whose package.json says 2.0.0. The copy sits under the repository's `tmp/`, so it
+ * loads its dependencies and TypeScript from the repository's node_modules as the build itself does.
+ */
+const REPO_ROOT = path.resolve(__dirname, '../../../..');
+const BUILT_CLI = path.join(REPO_ROOT, 'libs', 'cli', 'dist');
+
+const WIDGET = "export const ui = { template: '<p>status</p>', servingMode: 'hybrid' };\n";
+const APPS =
+  "import { App, FrontMcp } from '@frontmcp/sdk';\n" +
+  "@FrontMcp({ info: { name: 'demo', version: '1.0.0' }, apps: [App.esm('@acme/status-tools@^1')] })\n" +
+  'export default class Server {}\n';
+
+interface CliRun {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+function copyCliAs(version: string): string {
+  const copy = fs.mkdtempSync(path.join(REPO_ROOT, 'tmp', `frontmcp-cli-${version}-`));
+  fs.cpSync(BUILT_CLI, copy, { recursive: true });
+  const manifestFile = path.join(copy, 'package.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as { version: string };
+  fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, version }, null, 2));
+  return copy;
+}
+
+function runCli(cli: string, args: string[], cwd: string, env: Record<string, string> = {}): CliRun {
+  try {
+    const stdout = execFileSync('node', [path.join(cli, 'src', 'core', 'cli.js'), ...args], {
+      cwd,
+      timeout: 60000,
+      encoding: 'utf-8',
+      env: { ...process.env, NODE_ENV: 'test', NO_COLOR: '1', ...env },
+    });
+    return { stdout, stderr: '', exitCode: 0 };
+  } catch (error: unknown) {
+    const failed = error as { stdout?: string; stderr?: string; status?: number };
+    return { stdout: failed.stdout ?? '', stderr: failed.stderr ?? '', exitCode: failed.status ?? 1 };
+  }
+}
+
+function createProject(frontmcpVersion: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-upgrade-v2-'));
+  const manifest = {
+    name: 'upgrade-v2-sample',
+    dependencies: { '@frontmcp/sdk': `^${frontmcpVersion}` },
+    devDependencies: { frontmcp: frontmcpVersion },
+  };
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), '{}');
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.mkdirSync(path.join(dir, 'test'));
+  fs.writeFileSync(path.join(dir, 'src', 'widget.ts'), WIDGET);
+  fs.writeFileSync(path.join(dir, 'src', 'main.ts'), APPS);
+  fs.writeFileSync(path.join(dir, 'test', 'auth.spec.ts'), AUTH_TEST);
+  return dir;
+}
+
+function read(dir: string, file: string): string {
+  return fs.readFileSync(path.join(dir, file), 'utf8');
+}
+
+describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
+  const itWithShellStub = process.platform === 'win32' ? it.skip : it;
+  let cli: string;
+  const projects: string[] = [];
+
+  beforeAll(() => {
+    expect(fs.readdirSync(BUILT_CLI)).toEqual(
+      expect.arrayContaining(['breaking-changes.v1.json', 'breaking-changes.v2.json']),
+    );
+    fs.mkdirSync(path.join(REPO_ROOT, 'tmp'), { recursive: true });
+    cli = copyCliAs('2.0.0');
+  });
+
+  afterAll(() => {
+    fs.rmSync(cli, { recursive: true, force: true });
+    for (const dir of projects) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  itWithShellStub("moves a 1.x project to 2.0: the 1.x fixes, then 'hybrid' and App.esm() rewritten", () => {
+    const projectDir = createProject('1.13.2');
+    projects.push(projectDir);
+    const binDir = path.join(projectDir, '.stub-bin');
+    const installLog = path.join(projectDir, '.install-ran');
+    fs.mkdirSync(binDir);
+    fs.writeFileSync(path.join(binDir, 'npm'), `#!/bin/sh\necho "npm $*" > "${installLog}"\n`, { mode: 0o755 });
+
+    const { stdout, stderr, exitCode } = runCli(cli, ['upgrade', '--to', '2.0.0'], projectDir, {
+      PATH: `${binDir}${path.delimiter}${process.env['PATH'] ?? ''}`,
+    });
+
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('FrontMCP 1.13.2 -> 2.0.0 (npm)');
+    expect(stdout).toContain('Applied 3 automatic fixes:');
+    const fixLines = stdout.split('\n').filter((line) => /^ {2}BC\d*-\d+ [a-z0-9-]+: \d+ files?$/.test(line));
+    expect(fixLines).toEqual([
+      '  BC-059 mock-oauth-server-lenient: 1 file',
+      '  BC2-043 serving-mode-hybrid: 1 file',
+      '  BC2-044 esm-app-namespace: 1 file',
+    ]);
+    expect(stdout).toContain('BREAKING_CHANGES.v1.md#bc-058-');
+    expect(stdout).toContain('BREAKING_CHANGES.v2.md#bc2-001-');
+    expect(stdout).not.toContain('BREAKING_CHANGES.v1.md#bc2-');
+
+    expect(read(projectDir, 'src/widget.ts')).toBe(WIDGET.replace("'hybrid'", "'static'"));
+    expect(read(projectDir, 'src/main.ts')).toContain(
+      "App.esm('@acme/status-tools@^1', { namespace: '@acme/status-tools' })",
+    );
+    expect(read(projectDir, 'test/auth.spec.ts')).toContain("{ pkce: 'lenient', resourceIndicators: false }");
+    expect(JSON.parse(read(projectDir, 'package.json'))).toMatchObject({
+      dependencies: { '@frontmcp/sdk': '^2.0.0' },
+      devDependencies: { frontmcp: '2.0.0' },
+    });
+    expect(read(projectDir, '.install-ran').trim()).toBe('npm install');
+  });
+
+  it('runs no 1.x fix for a project on a 2.0.0 pre-release, only the 2.0 fixes', () => {
+    const projectDir = createProject('2.0.0-rc.1');
+    projects.push(projectDir);
+
+    const { stdout, stderr, exitCode } = runCli(cli, ['upgrade', '--dry-run', '--to', '2.0.0'], projectDir);
+
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('FrontMCP 2.0.0-rc.1 -> 2.0.0 (npm)');
+    expect(stdout).toContain('Would apply 2 automatic fixes:');
+    expect(stdout).toContain('BC2-043 serving-mode-hybrid: 1 file');
+    expect(stdout).toContain('BC2-044 esm-app-namespace: 1 file');
+    expect(stdout).not.toContain('mock-oauth-server-lenient');
+    expect(stdout).not.toContain('BREAKING_CHANGES.v1.md');
+    expect(stdout).not.toMatch(/^ {2}BC-\d+/m);
+    expect(read(projectDir, 'src/widget.ts')).toBe(WIDGET);
+    expect(read(projectDir, 'test/auth.spec.ts')).toBe(AUTH_TEST);
+  });
+
+  it('runs no fix at all for a project on 2.0.0 that is already at the target', () => {
+    const projectDir = createProject('2.0.0');
+    projects.push(projectDir);
+
+    const { stdout, exitCode } = runCli(cli, ['upgrade', '--dry-run', '--to', '2.0.0'], projectDir);
+
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe('Every FrontMCP package is already at 2.0.0; nothing to upgrade.');
   });
 });

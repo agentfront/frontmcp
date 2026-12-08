@@ -30,6 +30,7 @@ import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
+import { resolveEntrySchema } from '../schema/entry-schema';
 import { toolClassHooksJoin } from './flows/call-tool.flow';
 import { resolveStructuredContentValidation, toolOutputPolicies } from './tool-output-policy';
 import { buildParsedToolResult } from './tool.utils';
@@ -56,7 +57,6 @@ export class ToolInstance<
   readonly scope: ScopeEntry;
   /** The hook registry for this tool's scope (captured at construction) */
   readonly hooks: HookRegistry;
-  private _inputObjectSchema?: { shape: z.ZodRawShape; schema: z.ZodObject<z.ZodRawShape> };
 
   constructor(record: ToolRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
     super(record);
@@ -68,7 +68,7 @@ export class ToolInstance<
     this.scope = this._providers.getActiveScope();
     this.hooks = this.scope.hooks;
 
-    // inputSchema is always a ZodRawShape
+    // A Zod raw shape, a Standard Schema or a JSON Schema object
     this.inputSchema = (record.metadata.inputSchema ?? {}) as InSchema;
 
     // @internal: rawInputSchema is set by OpenAPI adapter via passthrough, not user-facing
@@ -115,7 +115,10 @@ export class ToolInstance<
     if (validHooks.length > 0) {
       await this.hooks.registerHooks(true, ...validHooks);
     }
-    return Promise.resolve();
+
+    // A schema with no JSON Schema to list, or arguments that are not an object, stop startup here
+    this.getInputJsonSchema();
+    this.getOutputJsonSchema();
   }
 
   getMetadata() {
@@ -188,7 +191,7 @@ export class ToolInstance<
     }
   }
 
-  override parseInput(input: CallToolRequest['params']): CallToolRequest['params']['arguments'] {
+  override async parseInput(input: CallToolRequest['params']): Promise<CallToolRequest['params']['arguments']> {
     // Tools backed by raw JSON Schema cannot be validated with the local Zod raw shape.
     // Preserve their object arguments instead of stripping everything to `{}`.
     // This covers remote tools plus local adapters (including ESM) that provide
@@ -201,17 +204,10 @@ export class ToolInstance<
       return looseArgumentsSchema.parse(input.arguments ?? {});
     }
 
-    // For local tools, use strict validation
-    return this.inputObjectSchema().parse(input.arguments);
-  }
-
-  /** `z.object(inputSchema)`, built once per shape: building one per call recompiles its parser every call. */
-  private inputObjectSchema(): z.ZodObject<z.ZodRawShape> {
-    const shape = this.inputSchema as z.ZodRawShape;
-    if (this._inputObjectSchema?.shape !== shape) {
-      this._inputObjectSchema = { shape, schema: z.object(shape) };
-    }
-    return this._inputObjectSchema.schema;
+    // Zod parses as declared; any other schema validates through its own `~standard.validate`, which may be async
+    const resolved = resolveEntrySchema(this.inputSchema);
+    const args = resolved.vendor === 'zod' ? input.arguments : (input.arguments ?? {});
+    return (await resolved.zod.parseAsync(args)) as CallToolRequest['params']['arguments'];
   }
 
   /**

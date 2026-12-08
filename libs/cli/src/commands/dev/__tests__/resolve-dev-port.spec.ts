@@ -87,7 +87,7 @@ describe('resolveDevPort (issue #398)', () => {
     };
     try {
       expect(await hints({ envPort: String(probe.port) })).toMatch(/PORT=<other-port> frontmcp dev/);
-      // --port (or transport.http.port without preferEnvPort) wins over PORT, so PORT would not help.
+      // --port wins over PORT, so PORT would not help.
       expect(await hints({ port: probe.port })).not.toMatch(/PORT=<other-port>/);
     } finally {
       await probe.release();

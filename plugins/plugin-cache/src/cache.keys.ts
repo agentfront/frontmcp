@@ -68,7 +68,7 @@ export type ValidatedInputs = (
   toolName: string,
   app: string | undefined,
   input: Record<string, unknown>,
-) => Array<{ toolFullName: string; input: unknown }>;
+) => Promise<Array<{ toolFullName: string; input: unknown }>>;
 
 /** Who invalidates: the caller's identity, and the app whose tool, resource, prompt or agent is running. */
 export interface InvalidationSource {
@@ -97,7 +97,7 @@ export function generationKeysOfCall({ toolName, toolFullName, input, identity, 
  * of the app it names, else of the calling app, else (with `allApps`, or when no app is calling) of every app; its
  * `input` is validated by each tool it names, so it reaches the entries the tool's validated input keyed.
  */
-export function generationKeysOfTarget(target: CacheInvalidation, source: InvalidationSource): string[] {
+export async function generationKeysOfTarget(target: CacheInvalidation, source: InvalidationSource): Promise<string[]> {
   if (typeof target === 'string') return generationKeysOfTarget({ tool: target }, source);
   if ('tag' in target) return [tagGenerationKey(target.tag)];
   if ('caller' in target) {
@@ -108,7 +108,7 @@ export function generationKeysOfTarget(target: CacheInvalidation, source: Invali
   const scope = app === undefined ? ANY_APP : '';
   if (target.input === undefined) return [toolGenerationKey(tool, scope)];
   // Each call in its own app, so a target reaches no other input that one app's validation gives the same form
-  const calls = source.validatedInputs?.(target.tool, app, target.input);
+  const calls = await source.validatedInputs?.(target.tool, app, target.input);
   if (!calls) return [callGenerationKey(tool, target.input, scope)];
   return calls.map((call) => callGenerationKey(call.toolFullName, call.input));
 }
