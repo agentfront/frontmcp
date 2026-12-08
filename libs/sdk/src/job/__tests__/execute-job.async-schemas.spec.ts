@@ -188,8 +188,17 @@ class LateStuckJob extends JobContext {
   }
 }
 
+@Job({ name: 'late_cancelled_job', inputSchema: {}, outputSchema: doubledHours, outputJsonSchema: hoursJsonSchema })
+class LateCancelledJob extends JobContext {
+  async execute() {
+    return { hours: 1 };
+  }
+}
+
 let cachedAnswer: unknown;
 let lateAnswer: unknown;
+/** What the `finalize` hook of `late_cancelled_job` waits for after `finalize` answered. */
+let afterFinalize: (() => Promise<void>) | undefined;
 
 /**
  * Answers for `answered_job` and `stuck_answered_job` with `cachedAnswer`, as a cache would, and replaces the answer of
@@ -217,6 +226,7 @@ class AnswerCachePlugin {
     await next();
     if (name === 'late_answered_job') flowCtx.respond({ result: lateAnswer, logs: [] });
     if (name === 'late_stuck_job') flowCtx.respond({ result: { stuck: true }, logs: [] });
+    if (name === 'late_cancelled_job') await afterFinalize?.();
   }
 }
 
@@ -236,6 +246,7 @@ class AnswerCachePlugin {
     ReplacedStuckJob,
     SlowOutputJob,
     LateStuckJob,
+    LateCancelledJob,
   ],
 })
 class HoursApp {}
@@ -460,6 +471,22 @@ describe('jobs with asynchronous schemas', () => {
       await expect(manager.listRuns({ jobId: 'late_stuck_job', state: 'completed' })).resolves.toEqual([]);
       const [run] = await manager.listRuns({ jobId: 'late_stuck_job' });
       expect(run).toEqual(expect.objectContaining({ state: 'timed_out', attempt: 2 }));
+    });
+  });
+
+  describe('a cancel while a hook waits after finalize answered', () => {
+    it('ends the execution as cancelled, as the run record does', async () => {
+      afterFinalize = async () => {
+        const [run] = await manager.listRuns({ jobId: 'late_cancelled_job', state: 'running' });
+        await manager.cancel(run.runId);
+      };
+
+      await expect(manager.executeJob(jobNamed('late_cancelled_job'), {})).rejects.toBeInstanceOf(JobCancelledError);
+
+      afterFinalize = undefined;
+      await expect(manager.listRuns({ jobId: 'late_cancelled_job', state: 'completed' })).resolves.toEqual([]);
+      const [run] = await manager.listRuns({ jobId: 'late_cancelled_job' });
+      expect(run).toEqual(expect.objectContaining({ state: 'cancelled' }));
     });
   });
 

@@ -1015,6 +1015,8 @@ export class JobExecutionManager {
         );
         await run.ensureRecorded(completed);
       }
+      // A cancel that came while a hook still held the answer ended the run, as its record says
+      if (run.endedAs === 'cancelled') throw new JobCancelledError(runId);
       // Every attempt's lines, as the run record keeps them
       return { runId, result, state: 'completed', logs: [...run.logs] };
     }
@@ -1036,14 +1038,15 @@ export class JobExecutionManager {
     runId: string,
     outcome: JobAttemptOutcome,
     logs: readonly string[],
-  ): Promise<void> {
+  ): Promise<JobExecutionState | undefined> {
     await this.progressFlushers.get(runId)?.flush();
     // The outcome carries every line logged so far
     this.logFlushers.get(runId)?.drop();
     const state = await this.withRunLock(runId, () => this.writeOutcome(runId, outcome, logs));
-    if (!state) return;
+    if (!state) return undefined;
     const attempt = state === 'retrying' ? { attempt: outcome.attempt } : {};
     await this.notify({ type: 'job:status', runId, state, jobName: job.name, ...attempt });
+    return state;
   }
 
   /**
@@ -1332,11 +1335,16 @@ class RunRecorder implements JobRunRecorder {
   private ended: string[] = [];
   /** The lines the running attempt logged so far. */
   private current: string[] = [];
+  /** The state the run record took when the run's last attempt was written: `cancelled` when a cancel won. */
+  endedAs?: JobExecutionState;
 
   constructor(
     readonly runId: string,
     readonly maxAttempts: number,
-    private readonly write: (outcome: JobAttemptOutcome, logs: readonly string[]) => Promise<void>,
+    private readonly write: (
+      outcome: JobAttemptOutcome,
+      logs: readonly string[],
+    ) => Promise<JobExecutionState | undefined>,
     private readonly writeProgress: (progress: JobRunProgress) => Promise<void>,
     private readonly writeLogs: (logs: string[]) => void,
   ) {}
@@ -1362,7 +1370,8 @@ class RunRecorder implements JobRunRecorder {
     // A completed attempt's answer carries its lines (a hook may have answered for it)
     const taken = this.current.length;
     const ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
-    await this.write(outcome, ended);
+    const state = await this.write(outcome, ended);
+    if (outcome.state !== 'retrying') this.endedAs = state;
     // Lines the ended attempt logged while the write was pending are kept with it, for the next write
     this.ended = [...ended, ...this.current.slice(taken)];
     this.current = [];
