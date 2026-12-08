@@ -43,8 +43,8 @@
   },
   "private": true,
   "dependencies": {
-    "@enclave-vm/browser": "^2.21.1",
-    "@enclave-vm/core": "^2.21.1",
+    "@enclave-vm/browser": "^2.21.3",
+    "@enclave-vm/core": "^2.21.3",
     "@huggingface/transformers": "^3.2.2",
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/core": "2.4.0",
