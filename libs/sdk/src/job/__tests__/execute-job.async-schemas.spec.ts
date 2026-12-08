@@ -1,7 +1,7 @@
 /**
  * A job's `inputSchema` and `outputSchema` may validate asynchronously (a Standard Schema's `validate` may return a
- * Promise). The attempt awaits the output check, a hook's answer included, and a cancel, a shutdown or the attempt's
- * timeout ends the wait for an input validator that never settles.
+ * Promise). The attempt awaits the output check, a hook's answer included, also one given after `finalize`, and a
+ * cancel, a shutdown or the attempt's timeout ends the wait for a validator that never settles.
  */
 import 'reflect-metadata';
 
@@ -28,6 +28,11 @@ const doubledHours = v.objectAsync({
 
 /** An input schema whose validator never settles. */
 const stuckInput = {
+  '~standard': { version: 1 as const, vendor: 'stuck', validate: () => new Promise<never>(() => undefined) },
+};
+
+/** An output schema whose validator never settles. */
+const stuckOutput = {
   '~standard': { version: 1 as const, vendor: 'stuck', validate: () => new Promise<never>(() => undefined) },
 };
 
@@ -68,18 +73,55 @@ class StuckJob extends JobContext {
   }
 }
 
-let cachedAnswer: unknown;
+@Job({ name: 'stuck_output_job', inputSchema: {}, outputSchema: stuckOutput, outputJsonSchema: { type: 'object' } })
+class StuckOutputJob extends JobContext {
+  async execute() {
+    return {};
+  }
+}
 
-/** Answers for `answered_job` with `cachedAnswer`, as a cache would. */
+@Job({ name: 'stuck_answered_job', inputSchema: {}, outputSchema: stuckOutput, outputJsonSchema: { type: 'object' } })
+class StuckAnsweredJob extends JobContext {
+  async execute() {
+    return {};
+  }
+}
+
+@Job({ name: 'late_answered_job', inputSchema: {}, outputSchema: doubledHours, outputJsonSchema: hoursJsonSchema })
+class LateAnsweredJob extends JobContext {
+  async execute() {
+    return { hours: 1 };
+  }
+}
+
+let cachedAnswer: unknown;
+let lateAnswer: unknown;
+
+/**
+ * Answers for `answered_job` and `stuck_answered_job` with `cachedAnswer`, as a cache would, and replaces the answer of
+ * `late_answered_job` with `lateAnswer` once `finalize` settled it.
+ */
 @Plugin({ name: 'answer-cache' })
 class AnswerCachePlugin {
   @JobHook.Will('execute')
   answer(flowCtx: FlowCtxOf<'jobs:execute-job'>) {
-    if (flowCtx.state.job?.name === 'answered_job') flowCtx.respond({ result: cachedAnswer, logs: [] });
+    if (['answered_job', 'stuck_answered_job'].includes(flowCtx.state.job?.name ?? ''))
+      flowCtx.respond({ result: cachedAnswer, logs: [] });
+  }
+
+  @JobHook.Around('finalize')
+  async replace(flowCtx: FlowCtxOf<'jobs:execute-job'>, next: () => Promise<void>) {
+    await next();
+    if (flowCtx.state.job?.name === 'late_answered_job') flowCtx.respond({ result: lateAnswer, logs: [] });
   }
 }
 
-@App({ id: 'hours', name: 'Hours', plugins: [AnswerCachePlugin], jobs: [DoubledJob, AnsweredJob, StuckJob] })
+@App({
+  id: 'hours',
+  name: 'Hours',
+  plugins: [AnswerCachePlugin],
+  jobs: [DoubledJob, AnsweredJob, StuckJob, StuckOutputJob, StuckAnsweredJob, LateAnsweredJob],
+})
 class HoursApp {}
 
 describe('jobs with asynchronous schemas', () => {
@@ -153,6 +195,84 @@ describe('jobs with asynchronous schemas', () => {
       expect(doubledRuns).toBe(0);
       const [run] = await manager.listRuns({ jobId: 'answered_job', state: 'failed' });
       expect(run).toEqual(expect.objectContaining({ state: 'failed', attempt: 1 }));
+    });
+  });
+
+  describe('an output validator that never settles', () => {
+    it("fails the attempt with JobTimeoutError past the attempt's timeout, though execute() returned", async () => {
+      const attempt = runJobAttemptFlow({
+        job: jobNamed('stuck_output_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+        timeoutMs: 20,
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(JobTimeoutError);
+    });
+
+    it('stops waiting when the attempt is cancelled', async () => {
+      const cancel = new AbortController();
+      const attempt = runJobAttemptFlow({
+        job: jobNamed('stuck_output_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+        signal: cancel.signal,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      cancel.abort(new JobCancelledError('run-2'));
+
+      await expect(attempt).rejects.toBeInstanceOf(JobCancelledError);
+    });
+
+    it("stops checking a hook's answer when the attempt is cancelled, with the cancel's reason", async () => {
+      cachedAnswer = {};
+      const cancel = new AbortController();
+      const attempt = runJobAttemptFlow({
+        job: jobNamed('stuck_answered_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+        signal: cancel.signal,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      cancel.abort(new JobCancelledError('run-3'));
+
+      await expect(attempt).rejects.toBeInstanceOf(JobCancelledError);
+    });
+
+    it("stops checking a hook's answer past the attempt's timeout", async () => {
+      cachedAnswer = {};
+      const attempt = runJobAttemptFlow({
+        job: jobNamed('stuck_answered_job'),
+        input: {},
+        attempt: 1,
+        authInfo: {},
+        timeoutMs: 20,
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(JobTimeoutError);
+    });
+  });
+
+  describe("a hook's answer given after finalize", () => {
+    it('is checked by the asynchronous validator', async () => {
+      lateAnswer = { hours: 3 };
+
+      const result = await manager.executeJob(jobNamed('late_answered_job'), {});
+
+      expect(result).toEqual(expect.objectContaining({ state: 'completed', result: { hours: 6 } }));
+    });
+
+    it('fails the attempt with InvalidOutputError when the validator refuses it', async () => {
+      lateAnswer = { hours: 'three' };
+
+      await expect(
+        runJobAttemptFlow({ job: jobNamed('late_answered_job'), input: {}, attempt: 1, authInfo: {} }),
+      ).rejects.toBeInstanceOf(InvalidOutputError);
     });
   });
 

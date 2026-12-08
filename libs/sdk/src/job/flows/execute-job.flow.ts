@@ -31,7 +31,9 @@ import {
   untilAborted,
   willRetryJobAttempt,
   type JobAttemptOutcome,
+  type JobAttemptResult,
   type JobAttemptWorkflowStep,
+  type JobLateAnswer,
   type JobRunRecorder,
 } from '../job-attempt';
 import { jobContextProviders } from '../job-context-providers';
@@ -75,6 +77,8 @@ const inputSchema = z.object({
     progressTarget: z
       .object({ token: z.union([z.string(), z.number()]), requestId: z.union([z.string(), z.number()]).optional() })
       .optional(),
+    /** Where an answer a hook gives after `finalize` is checked, for the caller to await. */
+    lateAnswer: z.custom<JobLateAnswer>().optional(),
   }),
 });
 
@@ -176,8 +180,10 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
   /** Why the answer a hook gave was refused: the attempt fails with it instead of answering. */
   private refusedAnswer?: Error;
-  /** Set once `finalize` settled the answer: a later `respond()` is checked at once. */
+  /** Set once `finalize` settled the answer: a later `respond()` is checked for the caller to await. */
   private answerSettled = false;
+  /** When the attempt's `ctx.timeoutMs` runs out: from the start of `execute()`, or of the first check of an answer. */
+  private deadline?: number;
 
   @Stage('parseInput')
   async parseInput() {
@@ -283,6 +289,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     const { job, jobContext, parsedInput, attemptAbort } = this.state.required;
     this.throwIfAborted();
     const timeoutMs = this.input.ctx.timeoutMs;
+    if (timeoutMs) this.deadline = Date.now() + timeoutMs;
     const timer = timeoutMs
       ? setTimeout(() => attemptAbort.abort(new JobTimeoutError(job.name, timeoutMs)), timeoutMs)
       : undefined;
@@ -315,15 +322,16 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
   /**
    * The result must match the job's `outputSchema`, whose validator may be asynchronous; a mismatch fails the attempt,
-   * which is not retried. A cancel or shutdown stops the wait.
+   * which is not retried. A cancel or shutdown stops the wait, and past `ctx.timeoutMs` the attempt fails with
+   * `JobTimeoutError`.
    */
   @Stage('validateOutput')
   async validateOutput() {
     this.throwIfAborted();
-    const { job, jobContext, attemptAbort } = this.state.required;
+    const { job, jobContext } = this.state.required;
     let result: unknown;
     try {
-      result = await untilAborted(job.parseOutputAsync(this.state.output), attemptAbort.signal);
+      result = await this.withinAttempt(job.parseOutputAsync(this.state.output));
     } catch (error) {
       this.throwIfAborted();
       throw error;
@@ -386,11 +394,18 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   /**
    * Answer for the job. A hook's answer is checked against the job's `outputSchema`, as `execute()`'s result
    * is: undeclared fields are dropped, and a mismatch fails the attempt with `InvalidOutputError`. The check, which
-   * may be asynchronous, runs before the attempt records or returns the answer.
+   * may be asynchronous, runs before the attempt records or returns the answer; an answer given after `finalize` is
+   * checked before the attempt returns it. A cancel, a shutdown or the attempt's timeout stops the check.
    */
   override respond(output: FlowOutputOf<typeof name>) {
     if (output === this.state.answer) throw FlowControl.respond(output);
     const answer = outputSchema.parse(output);
+    const lateAnswer = this.input.ctx.lateAnswer;
+    if (this.answerSettled && lateAnswer) {
+      lateAnswer.checking = this.checkedAnswer(answer);
+      lateAnswer.checking.catch(() => undefined);
+      throw FlowControl.respond(answer);
+    }
     if (this.answerSettled) {
       const checked = { result: this.input.job.parseOutput(answer.result as JobOutput), logs: answer.logs };
       this.state.set('answer', checked);
@@ -406,12 +421,41 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     if (!answer) return;
     this.state.set({ answerToCheck: undefined });
     try {
-      const result = await this.input.job.parseOutputAsync(answer.result as JobOutput);
-      this.state.set('answer', { result, logs: answer.logs });
+      this.state.set('answer', await this.checkedAnswer(answer));
     } catch (error) {
       this.refusedAnswer = toJobError(error);
       if (!this.state.flowError) this.state.set('flowError', this.refusedAnswer);
     }
+  }
+
+  /** A hook's answer as the job's `outputSchema` parses it. */
+  private async checkedAnswer(answer: FlowOutputOf<typeof name>): Promise<JobAttemptResult> {
+    try {
+      return {
+        result: await this.withinAttempt(this.input.job.parseOutputAsync(answer.result as JobOutput)),
+        logs: answer.logs,
+      };
+    } catch (error) {
+      throw toJobError(error);
+    }
+  }
+
+  /**
+   * `work`, stopped with the reason when the attempt is cancelled or the server shuts down, and with `JobTimeoutError`,
+   * which aborts the attempt, once `ctx.timeoutMs` ran out.
+   */
+  private withinAttempt<T>(work: Promise<T>): Promise<T> {
+    const { job, ctx } = this.input;
+    const timeoutMs = ctx.timeoutMs;
+    if (timeoutMs) this.deadline ??= Date.now() + timeoutMs;
+    const attemptAbort = this.state.attemptAbort;
+    const left = this.deadline === undefined ? undefined : Math.max(this.deadline - Date.now(), 1);
+    const timedOut = () => {
+      const error = new JobTimeoutError(job.name, timeoutMs ?? 0);
+      attemptAbort?.abort(error);
+      return error;
+    };
+    return settledWithin(work, attemptAbort?.signal ?? ctx.signal, left, timedOut);
   }
 
   private throwIfAborted(): void {

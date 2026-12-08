@@ -88,4 +88,20 @@ test.describe('Job hooks E2E (#700)', () => {
     }
     expect(entries).toEqual([{ job: 'audited-greet', attempt: 1, outcome: 'ok', runId }]);
   });
+
+  test("an output validator that never settles fails the run at the job's timeout", async ({ mcp }) => {
+    const result = await mcp.tools.call('execute_job', { name: 'never-checked', input: {} });
+
+    expect(result).toBeError('JOB_TIMEOUT');
+    expect(result).toHaveTextContent('Job "never-checked" timed out after 300 ms');
+  });
+
+  test('an answer a hook gives after finalize is checked by the asynchronous output validator', async ({ mcp }) => {
+    const result = await mcp.tools.call('execute_job', { name: 'late-answered', input: {} });
+
+    expect(result).toBeSuccessful();
+    expect(result.json<{ state: string; result: unknown }>()).toEqual(
+      expect.objectContaining({ state: 'completed', result: { hours: 8 } }),
+    );
+  });
 });
