@@ -16,7 +16,7 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { readFile, writeFile } from '@frontmcp/utils';
+import { fileExists, readFile, rm, writeFile } from '@frontmcp/utils';
 
 import {
   createScratchProject,
@@ -182,6 +182,39 @@ describe('frontmcp dev --stdio (#679)', () => {
       const call = await client.request('tools/call', { name: 'hello', arguments: { name: 'pipe' } });
       expect(call.error).toBeUndefined();
       expect(toolText(call)).toContain('Hello, pipe!');
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    '--serve: exits at once when the client goes away while a restarted child never becomes ready',
+    async () => {
+      projectDir = await createScratchProject('dev-stdio-stalled', helloServerFiles());
+      client = new StdioBridgeClient(projectDir, ['--serve']);
+      expect((await client.initialize()).error).toBeUndefined();
+
+      // Outside the project, so writing it does not restart the child again.
+      const marker = path.join(os.tmpdir(), `frontmcp-dev-stalled-${process.pid}-${Date.now()}`);
+      await writeFile(
+        path.join(projectDir, 'src', 'hello.tool.ts'),
+        `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(marker)}, String(process.pid));
+const stalledUntil = Date.now() + 60_000;
+while (Date.now() < stalledUntil) {}
+${helloToolSource('Hi')}`,
+      );
+      try {
+        await waitFor(() => fileExists(marker), 60_000, 'the restarted child to start');
+        const stalledPid = Number(await readFile(marker));
+
+        const closedAt = Date.now();
+        expect(await client.close(25_000)).toBe(0);
+        // The readiness deadline of a restarted child is 30 seconds.
+        expect(Date.now() - closedAt).toBeLessThan(15_000);
+        expect(() => process.kill(stalledPid, 0)).toThrow();
+      } finally {
+        await rm(marker, { force: true });
+      }
     },
     TEST_TIMEOUT,
   );
