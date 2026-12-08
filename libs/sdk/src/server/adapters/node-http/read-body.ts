@@ -13,6 +13,10 @@ export function clientError(status: number, message: string, fields: Record<stri
   return Object.assign(new Error(message), { expose: true, status, statusCode: status, ...fields });
 }
 
+/** raw-body's refusal of a stream that emits strings, after `setEncoding()`: its bytes are no longer counted. */
+const encodingSetError = (): BodyError =>
+  clientError(500, 'stream encoding should not be set', { expose: false, type: 'stream.encoding.set' });
+
 // zlib loads with the first compressed body, not with the host (#948)
 const zlib = (): typeof Zlib => require('node:zlib') as typeof Zlib;
 
@@ -30,6 +34,7 @@ const DECODERS = new Map<string, () => Zlib.Gunzip | Zlib.Inflate | Zlib.BrotliD
 export function bodyStream(req: http.IncomingMessage): BodyStream {
   const encoding = (req.headers['content-encoding'] || 'identity').toLowerCase();
   if (encoding === 'identity') return req;
+  if (req.readableEncoding) throw encodingSetError();
   const createDecoder = DECODERS.get(encoding);
   if (!createDecoder) {
     throw clientError(415, `unsupported content encoding "${encoding}"`, { encoding, type: 'encoding.unsupported' });
@@ -48,6 +53,10 @@ export function bodyStream(req: http.IncomingMessage): BodyStream {
 
 /** Read the whole body of `stream`, refusing more than `limit` bytes (413) and a length other than declared (400). */
 export function readBody(stream: BodyStream, limit: number | null, length: string | undefined, done: BodyCallback) {
+  if (stream.readableEncoding) {
+    done(encodingSetError(), Buffer.alloc(0));
+    return;
+  }
   const expected = length === undefined ? null : Number.parseInt(length, 10);
   if (limit !== null && expected !== null && expected > limit) {
     done(
