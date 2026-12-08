@@ -1047,7 +1047,7 @@ export default class ProviderRegistry
     }
   }
 
-  /** `records` ordered so each comes after the records among them it depends on. */
+  /** The last record per token in `records`, ordered so each comes after the records among them it depends on. */
   private dependenciesFirst(records: ProviderRecord[]): ProviderRecord[] {
     const byToken = new Map(records.map((rec) => [rec.provide, rec]));
     const ordered = new Map<Token, ProviderRecord>();
@@ -1061,7 +1061,7 @@ export default class ProviderRegistry
       path.delete(rec.provide);
       ordered.set(rec.provide, rec);
     };
-    for (const rec of records) visit(rec, new Set());
+    for (const rec of byToken.values()) visit(rec, new Set());
     return [...ordered.values()];
   }
 

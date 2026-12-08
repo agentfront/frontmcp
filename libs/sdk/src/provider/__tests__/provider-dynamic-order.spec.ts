@@ -33,4 +33,22 @@ describe('ProviderRegistry.addDynamicProviders', () => {
     expect(registry.get<{ store: { name: string } }>(SWEEP).store.name).toBe('configured');
     expect(registry.get<{ name: string }>(STORE).name).toBe('configured');
   });
+
+  it('keeps the last of two records for one token, and builds its dependents with it', async () => {
+    const registry = new ProviderRegistry([]);
+    await registry.ready;
+
+    await registry.addDynamicProviders([
+      { provide: STORE, useValue: { name: 'default' } },
+      {
+        provide: SWEEP,
+        inject: () => [STORE] as const,
+        useFactory: (store: { name: string }) => ({ store }),
+      },
+      { provide: STORE, useValue: { name: 'configured' } },
+    ]);
+
+    expect(registry.get<{ name: string }>(STORE).name).toBe('configured');
+    expect(registry.get<{ store: { name: string } }>(SWEEP).store.name).toBe('configured');
+  });
 });
