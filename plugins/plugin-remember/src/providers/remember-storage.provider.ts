@@ -1,5 +1,11 @@
 import { Provider, ProviderScope } from '@frontmcp/sdk';
-import { createStorage, type NamespacedStorage, type RootStorage, type StorageConfig } from '@frontmcp/utils';
+import {
+  createStorage,
+  StorageNotSupportedError,
+  type NamespacedStorage,
+  type RootStorage,
+  type StorageConfig,
+} from '@frontmcp/utils';
 
 import type { RememberStoreInterface } from './remember-store.interface';
 
@@ -92,6 +98,7 @@ export class RememberStorageProvider implements RememberStoreInterface {
   private initialized = false;
   private ownedStorage = false;
   private minTtlSeconds = 1;
+  private hasCompareAndDelete = true;
 
   constructor(options: RememberStorageProviderOptions = {}) {
     this.options = {
@@ -212,6 +219,30 @@ export class RememberStorageProvider implements RememberStoreInterface {
   }
 
   /**
+   * The storage's own compare-and-delete (memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects), or
+   * undefined once the storage refused it as unsupported (Cloudflare KV, filesystem, browser stores): callers then take
+   * their read-then-delete path, where a write landing between the read and the delete can be lost.
+   */
+  get deleteIfEquals(): RememberStoreInterface['deleteIfEquals'] {
+    return this.hasCompareAndDelete ? (key, expected) => this.deleteIfStillEquals(key, expected) : undefined;
+  }
+
+  /** Deletes `key` while it holds `expected`; the one call that finds the storage has no compare-and-delete reads, then deletes. */
+  private async deleteIfStillEquals(key: string, expected: unknown): Promise<boolean> {
+    this.ensureInitialized();
+    const stored = JSON.stringify(expected);
+    try {
+      return await this.storage.deleteIfEquals(key, stored);
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      this.hasCompareAndDelete = false;
+    }
+    if ((await this.storage.get(key)) !== stored) return false;
+    await this.storage.delete(key);
+    return true;
+  }
+
+  /**
    * Check if a key exists.
    * @param key - Storage key to check
    * @returns true if key exists
@@ -317,6 +348,10 @@ export class RememberStorageLease implements RememberStoreInterface {
 
   delete(key: string): Promise<void> {
     return this.provider.delete(key);
+  }
+
+  get deleteIfEquals(): RememberStoreInterface['deleteIfEquals'] {
+    return this.provider.deleteIfEquals;
   }
 
   exists(key: string): Promise<boolean> {

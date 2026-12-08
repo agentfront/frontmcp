@@ -1,9 +1,11 @@
 import type { Redis as RedisClient } from 'ioredis';
 
+import { DELETE_IF_READ_EQUALS_SCRIPT, SET_IF_NEITHER_KEY_EXISTS_SCRIPT } from '../../providers/remember-key-prefix';
 import RememberMemoryProvider from '../../providers/remember-memory.provider';
 import RememberRedisProvider from '../../providers/remember-redis.provider';
 import { RememberStorageProvider } from '../../providers/remember-storage.provider';
 import type { RememberStoreInterface } from '../../providers/remember-store.interface';
+import RememberUpstashProvider from '../../providers/remember-upstash.provider';
 
 /** A Redis server in memory that honours `EX`, for the Redis-backed store. */
 export class ExpiringRedisServer {
@@ -56,7 +58,70 @@ export class ExpiringRedisServer {
   }
 }
 
-export type StoreKind = 'memory' | 'redis' | 'storage';
+/**
+ * The Upstash REST API in memory, as `@upstash/redis` calls it: `eval(script, keys, args)` runs the two scripts the
+ * Upstash store sends, each as one step, as Upstash runs a script.
+ */
+export class InMemoryUpstash {
+  readonly entries = new Map<string, string>();
+  readonly scripts: Array<{ script: string; keys: string[]; args: string[] }> = [];
+
+  async get(key: string): Promise<string | null> {
+    return this.entries.get(key) ?? null;
+  }
+
+  async set(key: string, value: string, options?: { ex?: number; nx?: boolean }): Promise<string | null> {
+    if (options?.nx && this.entries.has(key)) return null;
+    this.entries.set(key, value);
+    return 'OK';
+  }
+
+  async del(...keys: string[]): Promise<number> {
+    return keys.filter((key) => this.entries.delete(key)).length;
+  }
+
+  async exists(key: string): Promise<number> {
+    return this.entries.has(key) ? 1 : 0;
+  }
+
+  async keys(pattern: string): Promise<string[]> {
+    const prefix = pattern.replace(/\*$/, '');
+    return [...this.entries.keys()].filter((key) => key.startsWith(prefix));
+  }
+
+  async scan(_cursor: string | number, { match = '*' }: { match?: string } = {}): Promise<[string, string[]]> {
+    return ['0', await this.keys(match)];
+  }
+
+  async eval(script: string, keys: string[], args: string[]): Promise<number> {
+    this.scripts.push({ script, keys, args });
+    const [key, doubled] = keys;
+    if (script === DELETE_IF_READ_EQUALS_SCRIPT) {
+      const current = this.entries.get(key);
+      if (current !== undefined) {
+        if (current !== args[0]) return 0;
+        await this.del(...keys);
+        return 1;
+      }
+      return doubled !== undefined && this.entries.get(doubled) === args[0] ? this.del(doubled) : 0;
+    }
+    if (script === SET_IF_NEITHER_KEY_EXISTS_SCRIPT) {
+      if (this.entries.has(key) || this.entries.has(doubled)) return 0;
+      this.entries.set(key, args[0]);
+      return 1;
+    }
+    throw new Error(`InMemoryUpstash cannot run: ${script}`);
+  }
+}
+
+/** An Upstash store over `server`, in place of the client it would build from its url and token. */
+export function upstashStoreOn(server: InMemoryUpstash, keyPrefix?: string): RememberUpstashProvider {
+  const store = new RememberUpstashProvider({ url: 'https://upstash.test', token: 'test-token', keyPrefix });
+  Object.assign(store, { client: Promise.resolve(server) });
+  return store;
+}
+
+export type StoreKind = 'memory' | 'redis' | 'upstash' | 'storage';
 
 export async function createStore(kind: StoreKind, defaultTTL?: number): Promise<RememberStoreInterface> {
   switch (kind) {
@@ -68,6 +133,8 @@ export async function createStore(kind: StoreKind, defaultTTL?: number): Promise
         client: new ExpiringRedisServer() as unknown as RedisClient,
         defaultTTL: defaultTTL,
       });
+    case 'upstash':
+      return upstashStoreOn(new InMemoryUpstash());
     case 'storage': {
       const storageStore = new RememberStorageProvider({
         storage: { type: 'memory' },
