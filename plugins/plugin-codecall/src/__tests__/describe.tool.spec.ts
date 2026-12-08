@@ -357,6 +357,30 @@ describe('DescribeTool', () => {
       expect(result.tools[0].outputSchema).toBeNull();
     });
 
+    it.each([
+      ['an object', { '~standard': { version: 1, vendor: 'valibot', validate: () => ({ value: {} }) } }],
+      [
+        'a function',
+        Object.assign(() => undefined, {
+          '~standard': { version: 1, vendor: 'arktype', validate: () => ({ value: 1 }) },
+        }),
+      ],
+    ])(
+      'describes a Standard Schema output that is %s with the JSON Schema the tool lists for it',
+      async (_kind, schema) => {
+        const declared = { type: 'array', items: { type: 'string' } };
+        const getDeclaredOutputJsonSchema = jest.fn(() => declared);
+        const tool = createDescribeTool([
+          { ...createMockTool({ name: 'test.tool', outputSchema: schema }), getDeclaredOutputJsonSchema } as never,
+        ]);
+
+        const result = await tool.execute({ toolNames: ['test.tool'] });
+
+        expect(result.tools[0].outputSchema).toEqual(declared);
+        expect(getDeclaredOutputJsonSchema).toHaveBeenCalled();
+      },
+    );
+
     it('should return null for array schema', async () => {
       const mockTools = [
         createMockTool({
