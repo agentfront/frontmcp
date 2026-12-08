@@ -175,6 +175,11 @@ export abstract class AgentEntry<
    */
   abstract safeParseOutput(raw: Out | Partial<Out> | unknown): SafeTransformResult<ParsedAgentResult>;
 
+  /** {@link safeParseOutput}, awaiting an `outputSchema` whose validator is asynchronous (a Standard Schema's may be). */
+  async safeParseOutputAsync(raw: Out | Partial<Out> | unknown): Promise<SafeTransformResult<ParsedAgentResult>> {
+    return this.safeParseOutput(raw);
+  }
+
   /**
    * Get the tool definition for this agent.
    *

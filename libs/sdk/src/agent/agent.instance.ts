@@ -63,7 +63,12 @@ import { isZodRawShape, resolveEntrySchema } from '../schema/entry-schema';
 import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
-import { buildAgentToolDefinition, buildParsedToolResult, normalizeTool } from '../tool/tool.utils';
+import {
+  buildAgentToolDefinition,
+  buildParsedToolResult,
+  buildParsedToolResultAsync,
+  normalizeTool,
+} from '../tool/tool.utils';
 import { createAdapter, withProviderToolNames, type ConfigResolver, type CreateAdapterOptions } from './adapters';
 import {
   AGENT_BUILTIN_TOOL_DEFINITIONS,
@@ -1151,6 +1156,17 @@ export class AgentInstance<
       return { success: true, data: this.parseOutput(raw) };
     } catch (error: unknown) {
       return { success: false, error: error as Error };
+    }
+  }
+
+  override async safeParseOutputAsync(
+    raw: Out | Partial<Out> | unknown,
+  ): Promise<SafeTransformResult<ParsedAgentResult>> {
+    try {
+      const options = { validateStructuredContent: this.structuredContentValidation() };
+      return { success: true, data: await buildParsedToolResultAsync(this.outputSchema, raw, options) };
+    } catch (error: unknown) {
+      return { success: false, error: error instanceof Error ? error : new Error(String(error)) };
     }
   }
 

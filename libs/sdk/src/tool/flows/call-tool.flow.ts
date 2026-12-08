@@ -29,6 +29,7 @@ import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/autho
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
+import { argumentsOf, settledParse, type SettledParse } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   acquireConcurrencySlots,
@@ -2268,23 +2269,4 @@ async function declaredOutput(
   if (await isReturnedCallToolResultAsync(tool.outputSchema, output, { outputJsonSchema })) return parsed.data;
   const structured = parsed.data.structuredContent;
   return typeof structured === 'object' && structured !== null && !Array.isArray(structured) ? structured : output;
-}
-
-type SettledParse = { value: unknown } | { error: unknown };
-
-async function settledParse(parse: () => Promise<unknown>): Promise<SettledParse> {
-  try {
-    return { value: await parse() };
-  } catch (error) {
-    return { error };
-  }
-}
-
-/** The arguments authorities decide on: the parsed ones, or the sent ones when they did not parse to an object. */
-function argumentsOf(input: unknown, parsed: SettledParse): Record<string, unknown> {
-  if ('value' in parsed && typeof parsed.value === 'object' && parsed.value !== null) {
-    return parsed.value as Record<string, unknown>;
-  }
-  const sent = (input as Record<string, unknown> | undefined)?.['arguments'] ?? input ?? {};
-  return sent as Record<string, unknown>;
 }
