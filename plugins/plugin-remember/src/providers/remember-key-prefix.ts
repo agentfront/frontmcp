@@ -80,3 +80,18 @@ if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
 if ARGV[2] ~= '' then redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2]) else redis.call('SET', KEYS[1], ARGV[1]) end
 return 1
 `;
+
+/**
+ * Deletes the value a read of KEYS[1] (then of the doubled KEYS[2], when given) returned, only while it is still
+ * ARGV[1]: a matching KEYS[1] goes with what KEYS[2] holds, as `delete()` drops both; returns 1 when it deleted.
+ */
+export const DELETE_IF_READ_EQUALS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if current then
+  if current ~= ARGV[1] then return 0 end
+  if KEYS[2] then redis.call('DEL', KEYS[1], KEYS[2]) else redis.call('DEL', KEYS[1]) end
+  return 1
+end
+if KEYS[2] and redis.call('GET', KEYS[2]) == ARGV[1] then return redis.call('DEL', KEYS[2]) end
+return 0
+`;

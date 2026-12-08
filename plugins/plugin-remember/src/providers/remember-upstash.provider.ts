@@ -3,6 +3,7 @@ import { assertValidPattern, createUpstashClient, type UpstashConnection } from 
 
 import {
   callerKeyOf,
+  DELETE_IF_READ_EQUALS_SCRIPT,
   doubledPrefixKey,
   doubledPrefixScan,
   prefixedStoreKey,
@@ -156,6 +157,17 @@ export default class RememberUpstashProvider implements RememberStoreInterface {
     const kv = await this.kv();
     await kv.del(this.prefixKey(key));
     await this.deleteDoubledPrefixKey(key);
+  }
+
+  /**
+   * Delete a key only while it holds `expected`, the value `getValue` returned: one Lua script, run by Upstash through
+   * its REST API (`EVAL`), compares and deletes, so a write another instance lands meanwhile is kept.
+   */
+  async deleteIfEquals(key: string, expected: unknown): Promise<boolean> {
+    const doubledKey = doubledPrefixKey(this.keyPrefix, key);
+    const keys = doubledKey ? [this.prefixKey(key), doubledKey] : [this.prefixKey(key)];
+    const kv = await this.kv();
+    return Number(await kv.eval(DELETE_IF_READ_EQUALS_SCRIPT, keys, [JSON.stringify(expected)])) === 1;
   }
 
   /**

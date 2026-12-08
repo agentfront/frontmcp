@@ -43,7 +43,9 @@ export interface RememberStoreInterface {
    * Delete a key only while it still holds `expected`, the value `getValue` returned for it.
    *
    * Optional, like `setIfAbsent`: a store whose backend cannot compare and delete in one step omits it, and callers
-   * fall back to `delete`, so a write landing between their read and the delete can be lost.
+   * fall back to `delete`, so a write landing between their read and the delete can be lost. The memory, Redis and
+   * Upstash stores have it; the generic store has it while its storage does (not Cloudflare KV, filesystem or browser
+   * stores). The retention sweep and the rollback of a refused write use it.
    *
    * @returns true when this call deleted the key
    */

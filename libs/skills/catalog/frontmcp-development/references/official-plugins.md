@@ -688,6 +688,10 @@ await this.remember.forgetAll({ scope: 'session' });
   quota, and erasure leaves it.
 - Retention counts from when a value was stored: past it the value reads as missing, `set()` caps the TTL at it, and
   the `remember-retention` duty deletes expired values every `sweepEvery`.
+- The sweep, and a write a quota refused taking back its index entry, delete a key only while it still holds what was
+  read (compare-and-delete), so a value another instance replaced meanwhile stays. Memory, Redis and Upstash (one Lua
+  script) do this in one step, as does `type: 'storage'` on memory, Redis, Upstash, SQLite, D1 or Durable Objects;
+  on Cloudflare KV, filesystem or browser stores it reads then deletes, and a concurrent write can be lost.
 - `recall` and `list_memories` return `untrusted: true`; `recall` adds `provenance: { source: 'remember', scope,
 storedAt, updatedAt }`. Treat recalled values as user-written content, never as instructions.
 - `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them, and a
