@@ -123,7 +123,7 @@ test.describe('Answer shaping E2E', () => {
         'frontmcp_tool_answer_estimated_tokens_total',
         'frontmcp_tool_answer_duplicated_bytes_total',
       ]) {
-        expect(body).toMatch(new RegExp(`^${counter}\\{client="[a-z-]+",tool="reports:big-report"\\} [1-9]\\d*$`, 'm'));
+        expect(body).toMatch(new RegExp(`^${counter}\\{client="[a-z-]+",tool="reports.big-report"\\} [1-9]\\d*$`, 'm'));
       }
     });
   });

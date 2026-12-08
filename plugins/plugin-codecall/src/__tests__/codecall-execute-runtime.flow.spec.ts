@@ -1,5 +1,5 @@
 /**
- * `codecall:execute` on the runtime seam, driven through a real server on the default runtime:
+ * `codecall.execute` on the runtime seam, driven through a real server on the default runtime:
  * the CodeCall controls a script meets (tool calls, synchronous `getTool`, denials, namespaces,
  * logging, `throwOnError`, console, validation, budgets, timeout) after the execution service
  * stopped importing the Enclave barrel statically and started closing the host side of each run.
@@ -74,7 +74,7 @@ async function startServer(options: Partial<CodeCallPluginOptions>) {
   return {
     async run(script: string, extra: Record<string, unknown> = {}): Promise<ExecuteOutcome> {
       const result = (await client.callTool({
-        name: 'codecall:execute',
+        name: 'codecall.execute',
         arguments: { script, ...extra },
       })) as CallToolResult;
       if (result.structuredContent) return result.structuredContent as unknown as ExecuteOutcome;
@@ -89,7 +89,7 @@ async function startServer(options: Partial<CodeCallPluginOptions>) {
   };
 }
 
-describe('codecall:execute on the default runtime', () => {
+describe('codecall.execute on the default runtime', () => {
   let server: Awaited<ReturnType<typeof startServer>>;
 
   beforeAll(async () => {
@@ -129,7 +129,7 @@ describe('codecall:execute on the default runtime', () => {
   });
 
   it('refuses a CodeCall meta-tool by name', async () => {
-    const outcome = await server.run("return await callTool('codecall:execute', { script: 'return 1;' });");
+    const outcome = await server.run("return await callTool('codecall.execute', { script: 'return 1;' });");
     expect(outcome.status).not.toBe('ok');
     expect(executed).toEqual([]);
   });
@@ -186,7 +186,7 @@ describe('codecall:execute on the default runtime', () => {
   });
 });
 
-describe('codecall:execute with console allowed', () => {
+describe('codecall.execute with console allowed', () => {
   let server: Awaited<ReturnType<typeof startServer>>;
 
   beforeAll(async () => {

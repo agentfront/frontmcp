@@ -1,4 +1,6 @@
 // tools/flows/list-tools.flow.ts
+import { namespacedName } from '@frontmcp/utils';
+
 import {
   Flow,
   FlowBase,
@@ -27,10 +29,12 @@ import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { DEFAULT_TOOL_PAGINATION, type ToolPaginationOptions } from '../../common/types/options/pagination';
 import { encodeOffsetCursor, parseOffsetCursor } from '../../common/utils/offset-cursor.utils';
 import { InternalMcpError, InvalidInputError, InvalidMethodError } from '../../errors';
+import { listHookSlicesOf } from '../../hooks/own-app-slices';
 import { type Scope } from '../../scope/scope.instance';
 import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
+import { hookOwnerIdOf } from '../../utils/lineage.utils';
 import { toolOutputPolicies } from '../tool-output-policy';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { buildStaticWidgetUri, hasUIConfig } from '../ui/ui-shared';
@@ -124,6 +128,12 @@ const { Stage } = FlowHooksOf('tools:list-tools');
   access: 'authorized',
 })
 export default class ToolsListFlow extends FlowBase<typeof name> {
+  /** Each app's list hooks run on that app's tools only (BC2-042). */
+  static override readonly listHookSlices = listHookSlicesOf(['tools', 'resolvedTools'], (item, scope) => {
+    const entry = (item as { tool?: ToolEntry }).tool;
+    return entry ? hookOwnerIdOf(scope.tools.lineageOf(entry as never) ?? [], entry.owner) : undefined;
+  });
+
   logger = this.scopeLogger.child('ToolsListFlow');
 
   /** The names hooks asked `removeTool` to leave out, applied to the tools whenever `findTools` finds them. */
@@ -445,7 +455,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
 
       const resolved = found.map(({ appName, tool }) => {
         const baseName = tool.metadata.id ?? tool.metadata.name;
-        const finalName = conflicts.has(baseName) ? `${appName}:${baseName}` : baseName;
+        const finalName = conflicts.has(baseName) ? namespacedName(appName, baseName) : baseName;
         return { appName, tool, finalName };
       });
 

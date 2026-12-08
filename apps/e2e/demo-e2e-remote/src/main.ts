@@ -37,7 +37,7 @@ const mockMintlifyPort = parseInt(process.env['MOCK_MINTLIFY_PORT'] ?? '3097', 1
     CachePlugin.init({
       type: 'memory',
       defaultTTL: 60,
-      toolPatterns: ['mintlify:*', 'mintlify:SearchMintlify', 'SearchMintlify'],
+      toolPatterns: ['mintlify.*', 'mintlify.SearchMintlify', 'SearchMintlify'],
     }),
   ],
   logging: { level: LogLevel.Warn },

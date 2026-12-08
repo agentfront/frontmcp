@@ -1,5 +1,7 @@
 // file: libs/sdk/src/resource/flows/resource-templates-list.flow.ts
 
+import { namespacedName } from '@frontmcp/utils';
+
 import {
   Flow,
   FlowBase,
@@ -22,8 +24,10 @@ import {
 import { annotationsForClient, callerClientProfile, type ClientNameSources } from '../../answer';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
+import { listHookSlicesOf } from '../../hooks/own-app-slices';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
+import { appOwnerIdOf } from '../../utils/lineage.utils';
 
 const inputSchema = z.object({
   request: ListResourceTemplatesRequestSchema,
@@ -80,6 +84,12 @@ const { Stage } = FlowHooksOf('resources:list-resource-templates');
   access: 'public',
 })
 export default class ResourceTemplatesListFlow extends FlowBase<typeof name> {
+  /** Each app's list hooks run on that app's templates only (BC2-042). */
+  static override readonly listHookSlices = listHookSlicesOf(['templates', 'resolvedTemplates'], (item, scope) => {
+    const entry = (item as { template?: ResourceEntry }).template;
+    return entry ? appOwnerIdOf(scope.resources.lineageOf(entry as never) ?? [], entry.owner) : undefined;
+  });
+
   logger = this.scopeLogger.child('ResourceTemplatesListFlow');
 
   private sample<T>(arr: T[], n = 5): T[] {
@@ -275,7 +285,7 @@ export default class ResourceTemplatesListFlow extends FlowBase<typeof name> {
 
       const resolved = found.map(({ ownerName, template }) => {
         const baseName = template.metadata.name;
-        const finalName = conflicts.has(baseName) ? `${ownerName}:${baseName}` : baseName;
+        const finalName = conflicts.has(baseName) ? namespacedName(ownerName, baseName) : baseName;
         return { ownerName, template, finalName };
       });
 

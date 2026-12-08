@@ -1,9 +1,9 @@
 # @frontmcp/plugin-codecall
 
 A FrontMCP plugin for servers with more tools than a model can usefully read. Instead of every tool and its schema,
-`tools/list` shows CodeCall's meta-tools. The model searches your tools with `codecall:search`, reads the schemas of
-the ones it picked with `codecall:describe`, and calls them: one at a time with `codecall:invoke`, or several in one
-request with `codecall:execute`, which runs a short program written in AgentScript, a restricted subset of
+`tools/list` shows CodeCall's meta-tools. The model searches your tools with `codecall.search`, reads the schemas of
+the ones it picked with `codecall.describe`, and calls them: one at a time with `codecall.invoke`, or several in one
+request with `codecall.execute`, which runs a short program written in AgentScript, a restricted subset of
 JavaScript, in a sandbox on the server. A script can loop over results, filter and join them, so only the answer goes
 back to the model.
 
@@ -60,7 +60,7 @@ class HelpDeskApp {}
 export default class Server {}
 ```
 
-`tools/list` now shows only the `codecall:*` tools. Registered on one app, CodeCall still hides every app's tools
+`tools/list` now shows only the `codecall.*` tools. Registered on one app, CodeCall still hides every app's tools
 (unless you set `appIds`), and its tools search and call every app's tools.
 
 Every option is optional: `CodeCallPlugin.init()` and `plugins: [CodeCallPlugin]` use the defaults. `init()` checks
@@ -70,22 +70,22 @@ the options when your module is imported, and throws a `ZodError` naming a wrong
 
 | Tool                       | What it does                                                  |
 | -------------------------- | ------------------------------------------------------------- |
-| `codecall:search`          | Finds tools for short queries (`queries`: 1 to 10 phrases).   |
-| `codecall:describe`        | Returns tools' input and output schemas, with usage examples. |
-| `codecall:invoke`          | Calls one tool and returns its result.                        |
-| `codecall:execute`         | Runs an AgentScript program that calls tools.                 |
-| `codecall:searchSkills`    | Finds skills that call tools.                                 |
-| `codecall:searchKnowledge` | Finds skills that are only instructions.                      |
-| `codecall:resume`          | Resumes a paused run from the call it stopped before.         |
-| `codecall:status`          | Reads a run's status: how it ended, or that it is paused.     |
-| `codecall:cancel`          | Cancels a paused run.                                         |
+| `codecall.search`          | Finds tools for short queries (`queries`: 1 to 10 phrases).   |
+| `codecall.describe`        | Returns tools' input and output schemas, with usage examples. |
+| `codecall.invoke`          | Calls one tool and returns its result.                        |
+| `codecall.execute`         | Runs an AgentScript program that calls tools.                 |
+| `codecall.searchSkills`    | Finds skills that call tools.                                 |
+| `codecall.searchKnowledge` | Finds skills that are only instructions.                      |
+| `codecall.resume`          | Resumes a paused run from the call it stopped before.         |
+| `codecall.status`          | Reads a run's status: how it ended, or that it is paused.     |
+| `codecall.cancel`          | Cancels a paused run.                                         |
 
 Together they take about 18.7 KB of `tools/list` (the JSON of its `tools` array), whatever the number of tools
 CodeCall searches. Their output schemas list each result's fields and keep nested objects (errors, findings,
-approvals, `paused`) loose, so the list stays small; `codecall:resume` lists its answer as an object with a `status`,
-since it answers as `codecall:execute` does.
+approvals, `paused`) loose, so the list stays small; `codecall.resume` lists its answer as an object with a `status`,
+since it answers as `codecall.execute` does.
 
-They're listed in every mode, and neither `codecall:invoke` nor a script can call them. The last three come with
+They're listed in every mode, and neither `codecall.invoke` nor a script can call them. The last three come with
 `runs.resume` (see [Pause and resume](#pause-and-resume)).
 
 ## Modes
@@ -118,15 +118,15 @@ The plugin adds a `codecall` field to `@Tool`:
 | `mode`           | `'codecall_only'`      | Which tools `tools/list` shows, and which CodeCall may use. See [Modes](#modes).                                                                                |
 | `appIds`         | every app              | In `codecall_only`, hide only these apps' tools from `tools/list`. It doesn't limit what CodeCall searches or calls.                                            |
 | `includeTools`   |                        | `(tool) => boolean`. A tool it returns `false` for isn't searched, described, invoked or callable from scripts.                                                 |
-| `directCalls`    | unset                  | `{ enabled, allowedTools?, filter? }`, limits what `codecall:invoke` may call.                                                                                  |
+| `directCalls`    | unset                  | `{ enabled, allowedTools?, filter? }`, limits what `codecall.invoke` may call.                                                                                  |
 | `vm`             | `{ preset: 'secure' }` | The sandbox's limits: `preset` (`'locked_down'`, `'secure'`, `'balanced'`, `'experimental'`), `runtime`, `timeoutMs`, `maxToolCalls`, `allowLoops`, and others. |
-| `embedding`      | TF-IDF                 | How `codecall:search` ranks tools: `strategy` (`'tfidf'` or `'ml'`), `modelName`, `cacheDir`, `useHNSW`, `synonymExpansion`.                                    |
+| `embedding`      | TF-IDF                 | How `codecall.search` ranks tools: `strategy` (`'tfidf'` or `'ml'`), `modelName`, `cacheDir`, `useHNSW`, `synonymExpansion`.                                    |
 | `sidecar`        | `{ enabled: false }`   | Allows scripts longer than 64 KB.                                                                                                                               |
-| `topK`           | `8`                    | Results per query when a `codecall:search` call doesn't give its own `topK`.                                                                                    |
-| `maxDefinitions` | `8`                    | Most tools one `codecall:describe` call may name.                                                                                                               |
-| `runs`           | `{ enabled: true }`    | A record of each `codecall:execute` run, with a journal of its tool calls. See [Run records](#run-records).                                                     |
+| `topK`           | `8`                    | Results per query when a `codecall.search` call doesn't give its own `topK`.                                                                                    |
+| `maxDefinitions` | `8`                    | Most tools one `codecall.describe` call may name.                                                                                                               |
+| `runs`           | `{ enabled: true }`    | A record of each `codecall.execute` run, with a journal of its tool calls. See [Run records](#run-records).                                                     |
 | `keep`           | `{ enabled: true }`    | `keep(name, value)` and `recall(name)` in scripts, for values one script hands a later one. See [Keep and recall](#keep-and-recall).                            |
-| `trace`          | `{ level: 'failure' }` | The tool calls `codecall:execute` lists in its result, and the spans it sends. See [Trace](#trace).                                                             |
+| `trace`          | `{ level: 'failure' }` | The tool calls `codecall.execute` lists in its result, and the spans it sends. See [Trace](#trace).                                                             |
 | `review`         | off                    | Review each script and each call with the server's rules before it runs. See [Review](#review).                                                                 |
 | `budgets`        | off                    | Limit what each caller does across runs, such as records changed an hour. See [Budgets](#budgets).                                                              |
 
@@ -159,7 +159,7 @@ CodeCallPlugin.init({
 
 ## Run records
 
-Each `codecall:execute` that has an owner (a session, or a signed-in caller) leaves a run record, and its result carries
+Each `codecall.execute` that has an owner (a session, or a signed-in caller) leaves a run record, and its result carries
 `runId`. The record holds the owner, the script's SHA-256, the status, the start and end times, `reviewDecision` (the
 [review](#review)'s or a [budget](#budgets)'s status, `'allow'` when they let the script run, `null` with `review` and
 `budgets` off), the return value's size, and a journal with one entry per tool call: its position (in the order calls
@@ -170,7 +170,7 @@ duration and the result's size. With `runs.resume` (on by default) a run also ho
 script got, and the values the script read from `Date` and `Math.random()`, in order: what it takes to run the script
 again and answer its calls from the record (see [Replay](#replay)). It holds them in memory while it runs, and keeps
 none of them in its record, which has the journal's metadata only, unless the run [pauses](#pause-and-resume). A `keep`
-or `recall` is journaled too, under its reserved tool name (`codecall:keep`, `codecall:recall`) with `kind` (`'keep'` or
+or `recall` is journaled too, under its reserved tool name (`codecall.keep`, `codecall.recall`) with `kind` (`'keep'` or
 `'recall'`) and the `name` it kept or read; it is not a tool call, and its arguments and result never appear in a trace.
 
 Records are kept like result handles: encrypted under keys derived from the run id, the owner and a server secret,
@@ -206,7 +206,7 @@ script that makes another call at a recorded position, or ends before it made ev
 detector, a limit or a timeout) ends with the sandbox's own error instead, and one that caught the sandbox's refusal of
 a call and returned ends with that refusal (`CallRefusedError`). `Date` and `Math.random()` return the
 recorded values in order, then live ones, and the script's output the first run already wrote (console lines and
-`mcpLog`) is not written to the server's log again, by `codecall:resume` as by an approval in the same request.
+`mcpLog`) is not written to the server's log again, by `codecall.resume` as by an approval in the same request.
 
 To make a run replayable, a run kept with `runs.resume` gets its tool results in the order its calls were made, not
 as each tool finishes (Enclave's `toolResultOrder: 'call'`): a slow call holds back the results of the calls after it,
@@ -230,14 +230,14 @@ uncaught, before its tool ran: its input, or a [budget](#budgets) as the tool st
 }
 ```
 
-`codecall:resume` with that `runId` runs the same script again: the calls that ran (those before the paused one, and
+`codecall.resume` with that `runId` runs the same script again: the calls that ran (those before the paused one, and
 those beside it in a `parallel()`, see [Inside `parallel()`](#inside-parallel)) get their recorded results without
 running again, `Date` and `Math.random()` read their recorded values, and the paused call runs live, then the rest of
 the script. Its optional `arguments` replace the paused call's arguments, and only that call's; the
 recorded results and the script's variables never change. A run that pauses at that same call again keeps them, so a
-later resume without `arguments` runs the call with them. The answer is a `codecall:execute` result, which may pause
-again at a later call. `codecall:status` reads a run's status (`paused` and until when, `resuming` while a resume
-runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
+later resume without `arguments` runs the call with them. The answer is a `codecall.execute` result, which may pause
+again at a later call. `codecall.status` reads a run's status (`paused` and until when, `resuming` while a resume
+runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run.
 
 - **Only before the call ran.** Whether a call reached its tool comes from FrontMCP's call flow (its input
   validation stage, the review hooks, and the call flow entering the tool's `execute()`), never from a tool's error
@@ -268,7 +268,7 @@ runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told
   it is not found. A resume checks again that the caller may call each tool whose result it replays, and every live
   call goes through the policy, the review and the call flow as usual. Corrected `arguments` go to the server's
-  reviewers first (`reviewer`, `provider`), as the one-call script `codecall:invoke` would send them; anything but
+  reviewers first (`reviewer`, `provider`), as the one-call script `codecall.invoke` would send them; anything but
   `allow` is the answer, and the run stays paused.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
@@ -325,7 +325,7 @@ again.
 
 ## Keep and recall
 
-Each `codecall:execute` starts fresh. A script keeps a value for the caller's later scripts with `keep`, and a later
+Each `codecall.execute` starts fresh. A script keeps a value for the caller's later scripts with `keep`, and a later
 script reads it back with `recall`:
 
 ```js
@@ -363,7 +363,7 @@ return overdue.filter((invoice) => invoice.amount > 1000);
   reference, and `recall` returns its token: the script can pass it to a tool, which receives the whole string, but the
   string never enters the sandbox and never counts against its memory limit. Recalled under a name that isn't a
   literal, the string is returned, and the sidecar keeps it out of the sandbox as any large tool result.
-- **Calls.** `keep` and `recall` are `callTool()` calls of the reserved names `codecall:keep` and `codecall:recall`,
+- **Calls.** `keep` and `recall` are `callTool()` calls of the reserved names `codecall.keep` and `codecall.recall`,
   which CodeCall answers itself: they count toward the script's own call limits (`vm.maxToolCalls`, calls to one tool
   within 2 seconds), reach no tool and no budget, and an MCP client can't call them. A script that declares its own
   `keep` or `recall` keeps it.
@@ -389,8 +389,8 @@ and the value it would have replaced stays kept and counted.
 Each call a script makes has an idempotency key, which the tool reads as `this.idempotencyKey`: a SHA-256 of the
 run's id and the call's position in the run. Only the same call of the same run gets the same key again: when that
 run's script runs again (resuming it, or after an approval) or the tool is run again for an elicitation's answer.
-Every other call, and every new `codecall:execute` of the same script, has another key. A client's own `tools/call`
-and `codecall:invoke` have none, and nothing a client sends can set one.
+Every other call, and every new `codecall.execute` of the same script, has another key. A client's own `tools/call`
+and `codecall.invoke` have none, and nothing a client sends can set one.
 
 A tool that writes to another system passes the key on, the way payment APIs take an `Idempotency-Key`, so that the
 same call sent again has its effect once:
@@ -409,7 +409,7 @@ record when the run ends, which needs an owner (a session or a signed-in caller)
 
 ## Trace
 
-`codecall:execute` returns a short `trace` from the run's journal, one line per tool call, so the agent sees which
+`codecall.execute` returns a short `trace` from the run's journal, one line per tool call, so the agent sees which
 calls ran before a script failed:
 
 ```json
@@ -478,13 +478,13 @@ the review's.
 | `review.storage`               | `{ type: 'auto' }`     | Where the calls the Approval plugin's grants let through are counted, through `createStorage()`. Share it across instances. |
 | `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts in the storage.                                                                              |
 
-With `review` on, `codecall:execute` has four more statuses, and its description lists them (with only
+With `review` on, `codecall.execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
 
 | `status`         | Payload                                                             | What the agent does                                                                                                                                                                                                   |
 | ---------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `needs_changes`  | `findings`: `rule`, `message`, `location`, `suggestion`, `toolName` | Fixes the script and sends it again.                                                                                                                                                                                  |
-| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                        | Waits for a person to approve, then resumes the run with `codecall:resume` when it has `paused`, or sends the same script again.                                                                                      |
+| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                        | Waits for a person to approve, then resumes the run with `codecall.resume` when it has `paused`, or sends the same script again.                                                                                      |
 | `denied`         | `reason`, `findings?`                                               | Doesn't retry.                                                                                                                                                                                                        |
 | `review_failed`  | `error.message`                                                     | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. |
 
@@ -493,7 +493,7 @@ type, a computed tool name) throws in the script, which may catch it; uncaught, 
 call that needs approval stops the run, after the calls before it ran.
 
 A call that needs approval while the script runs [pauses](#pause-and-resume) the run before it: the answer is
-`needs_approval` with `runId` and `paused`, and once a person approves, `codecall:resume` runs that call, and the rest
+`needs_approval` with `runId` and `paused`, and once a person approves, `codecall.resume` runs that call, and the rest
 of the script, without running the calls before it again; the call is reviewed again then, with its approval, and the
 calls before it are not. A call that needs approval before the script runs asks as usual: nothing ran, and the same
 script is sent again.
@@ -548,14 +548,14 @@ Up to 1.13, a grant of `approval.id` let every identical call run until it was `
 a grant on `anyArgumentsId` counted its `maxCalls` per run, a grant of a whole script covered every run of it, and a
 question showed the arguments in the order the script wrote them, cut to 500 characters.
 
-`codecall:invoke` is reviewed as the one-call script it stands for, with the same rules, reviewers and approvals; a
+`codecall.invoke` is reviewed as the one-call script it stands for, with the same rules, reviewers and approvals; a
 refusal is an error result whose structured content is the same payload. Tools a client calls directly (listed in
 `codecall_opt_in` or `metadata_driven`, or with `visibleInListTools: true`) are not reviewed yet.
 
 ## Budgets
 
 Limits inside one script, such as `vm.maxToolCalls`, don't stop an agent that sends 40 scripts. A budget limits what
-each caller does across all of its scripts and `codecall:invoke` calls, in a fixed window. Here, once a caller has
+each caller does across all of its scripts and `codecall.invoke` calls, in a fixed window. Here, once a caller has
 changed 200 records in the hour, each further call needs a person's approval until the hour ends. It is a threshold,
 not a hard maximum: the call that crosses it runs, so one call that changes 250 records goes through, and calls that
 start together can each go past it before any of them reports:
@@ -606,7 +606,7 @@ async execute({ ids }: { ids: string[] }) {
   starts, after the review and any wait for a person, the call is counted at once with an atomic increment of each
   `toolCalls` budget, and the approvals it needs for the budgets it is then over are spent; when it lacks one, it is
   taken back off the count and fails there, with `RATE_LIMITED` and the budget's reason in a script, and with the
-  budget's answer from `codecall:invoke`. Budgets count per caller, not per run, so they carry across runs that
+  budget's answer from `codecall.invoke`. Budgets count per caller, not per run, so they carry across runs that
   resume; the calls a resumed run answers from its record are neither checked nor counted again.
 - **Approving a call over a budget.** A budget's `needs_approval` carries an `approval` whose `id` covers this script,
   this call's tool and arguments, its place in the run, and that budget; it has no `anyArgumentsId`. A person grants it
@@ -621,7 +621,7 @@ async execute({ ids }: { ids: string[] }) {
   and a client that can't elicit), as review answers a destructive call.
 - **A stopped run pauses.** With `runs.resume`, a run a budget stopped, before the call or as its tool started, is kept
   [paused](#pause-and-resume) at that call where it can be: once a person approves it, the window resets or the store
-  answers, `codecall:resume` runs it from that call, and the calls before it are answered from the record. The
+  answers, `codecall.resume` runs it from that call, and the calls before it are answered from the record. The
   findings say so. Where the run can't pause, an approved script runs again from the start, so once a tool without
   `readOnlyHint` ran in the script, a call over a budget gets `needs_changes` (`approval-after-effects`), as review
   answers, rather than an approval that would run that tool again. After read-only calls, the calls before the
@@ -662,7 +662,7 @@ Three settings are easy to confuse, and they are separate:
 
 - **The deployment boundary** is the process or container that runs the server. On Node, running CodeCall in a
   dedicated, constrained child process or container is what contains native stderr output and a process-wide memory
-  failure. A Cloudflare Worker can forward `codecall:execute` to such a service, but then the script doesn't run in the
+  failure. A Cloudflare Worker can forward `codecall.execute` to such a service, but then the script doesn't run in the
   Worker. Changing `vm.preset` or `vm.runtime` doesn't give you this boundary.
 
 For a Cloudflare Worker build, select the interpreter in the plugin options:
@@ -703,7 +703,7 @@ can be removed.
 - [`@frontmcp/sdk`](https://www.npmjs.com/package/@frontmcp/sdk): the framework this plugin extends
 - [`@frontmcp/plugin-cache`](https://www.npmjs.com/package/@frontmcp/plugin-cache): a required peer dependency
 - [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi): serves a
-  REST API as skills, which `codecall:searchSkills` finds
+  REST API as skills, which `codecall.searchSkills` finds
 - [`@frontmcp/plugins`](https://www.npmjs.com/package/@frontmcp/plugins): a meta-package that re-exports this plugin
   with three others
 

@@ -26,7 +26,7 @@ describe('describeWidgetServingProblems', () => {
     expect(describeWidgetServingProblems('weather', { directPath: '/a/b/' }, 'direct-url')).toEqual([]);
   });
 
-  it.each(['inline', 'static', 'auto', 'hybrid'] as const)(
+  it.each(['inline', 'static', 'auto'] as const)(
     "refuses a directPath on a widget served '%s', which nothing would serve",
     (mode) => {
       expect(describeWidgetServingProblems('weather', { directPath: '/widgets/weather' }, mode)).toEqual([
@@ -132,7 +132,7 @@ describe("describeWidgetServingProblems for 'bundlingMode'", () => {
     [undefined, 'static'],
     ['auto', 'static'],
     ['static', 'static'],
-    ['hybrid', 'static'],
+    ['hybrid', 'static'], // removed in 2.0 (BC2-043), served as 'static'
     ['direct-url', 'static'],
   ])('accepts servingMode %p with bundlingMode %p', (servingMode, bundlingMode) => {
     expect(describeWidgetServingProblems('weather', { servingMode, bundlingMode }, 'auto')).toEqual([]);
@@ -144,7 +144,7 @@ describe("describeWidgetServingProblems for 'bundlingMode'", () => {
       expect(describeBundling(servingMode, 'dynamic')).toEqual([
         `Tool "weather": \`ui.bundlingMode: 'dynamic'\` renders the page for each call, but \`ui.servingMode: '${servingMode}'\` ` +
           "builds it once. Remove one, or make them agree: 'dynamic' goes with 'inline', and 'static' with " +
-          "'static', 'hybrid', 'direct-url' or 'custom-url'.",
+          "'static', 'direct-url' or 'custom-url'.",
       ]);
     },
   );
@@ -153,7 +153,7 @@ describe("describeWidgetServingProblems for 'bundlingMode'", () => {
     expect(describeBundling('inline', 'static')).toEqual([
       "Tool \"weather\": `ui.bundlingMode: 'static'` builds the page once, at startup, but `ui.servingMode: 'inline'` " +
         "renders it for each call. Remove one, or make them agree: 'dynamic' goes with 'inline', and 'static' with " +
-        "'static', 'hybrid', 'direct-url' or 'custom-url'.",
+        "'static', 'direct-url' or 'custom-url'.",
     ]);
   });
 

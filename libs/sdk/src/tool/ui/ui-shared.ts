@@ -6,6 +6,7 @@
 
 import type { RenderToolTemplateOptions } from '@frontmcp/uipack/adapters';
 import type { ImportResolver } from '@frontmcp/uipack/resolver';
+import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { InternalMcpError } from '../../errors/mcp.error';
 import { ToolUiConfigurationError } from '../../errors/tool-ui.errors';
@@ -181,12 +182,12 @@ export class ToolUIRegistry {
   }
 
   /**
-   * Whether `name` (or its app-qualified form `app:name`) is a tool with a UI.
+   * Whether `name` (or its app-qualified form `app.name`) is a tool with a UI.
    */
   hasTool(name: string): boolean {
     const known = (n: string) => this.uiTools.has(n) || this.widgets.has(n) || this.resourceMeta.has(n);
     if (known(name)) return true;
-    const sep = name.indexOf(':');
+    const sep = name.indexOf(NAMESPACED_NAME_SEPARATOR);
     return sep > 0 && known(name.slice(sep + 1));
   }
 
@@ -295,37 +296,6 @@ export class ToolUIRegistry {
   async compileLeanWidgetAsync(options: Record<string, unknown>): Promise<void> {
     // Lean mode uses same logic as static for now
     await this.compileStaticWidgetAsync(options);
-  }
-
-  async compileHybridWidgetAsync(options: Record<string, unknown>): Promise<void> {
-    // Hybrid compiles the shell but not data.
-    // Template functions may fail at startup (no real data available),
-    // so set a fallback manifest to ensure buildHybridComponentPayload works.
-    await this.load();
-    try {
-      await this.compileStaticWidgetAsync(options);
-    } catch {
-      const toolName = options['toolName'] as string;
-      const template = options['template'];
-      if (toolName && template) {
-        const uiType = this.detectUIType(template, options['uiConfig'] as Record<string, unknown> | undefined);
-        this.manifests.set(toolName, { uiType, hash: '', size: 0 });
-      }
-    }
-  }
-
-  buildHybridComponentPayload(options: Record<string, unknown>): Record<string, unknown> | undefined {
-    const toolName = options['toolName'] as string;
-    if (!toolName) return undefined;
-
-    const manifest = this.manifests.get(toolName);
-    if (!manifest) return undefined;
-
-    return {
-      type: manifest['uiType'],
-      hash: manifest['hash'],
-      toolName,
-    };
   }
 
   /**

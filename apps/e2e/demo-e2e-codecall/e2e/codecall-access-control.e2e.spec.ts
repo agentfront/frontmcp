@@ -28,7 +28,7 @@ interface SearchResult {
   tools: Array<{ name: string }>;
 }
 
-const WITHHELD_TOOLS = ['admin:purge-users', 'CRM:admin:purge-users', 'system:wipe-config', 'users-export'];
+const WITHHELD_TOOLS = ['admin:purge-users', 'CRM.admin:purge-users', 'system:wipe-config', 'users-export'];
 
 test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
   test.use({
@@ -38,13 +38,13 @@ test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
   });
 
   test.describe('reported attacks are refused', () => {
-    test('codecall:execute cannot call a tool the includeTools filter excludes', async ({ mcp }) => {
+    test('codecall.execute cannot call a tool the includeTools filter excludes', async ({ mcp }) => {
       await mcp.tools.call('crm-reset', {});
 
-      const attack = await mcp.tools.call('codecall:execute', {
+      const attack = await mcp.tools.call('codecall.execute', {
         script: `return await callTool('admin:purge-users', {});`,
       });
-      const after = await mcp.tools.call('codecall:execute', {
+      const after = await mcp.tools.call('codecall.execute', {
         script: `return await callTool('users-list', {});`,
       });
 
@@ -52,13 +52,13 @@ test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
       expect(after.json<CodeCallExecuteResult<UsersListResult>>().result?.count).toBe(3);
     });
 
-    test('codecall:execute cannot call a tool in the system: namespace', async ({ mcp }) => {
+    test('codecall.execute cannot call a tool in the system: namespace', async ({ mcp }) => {
       await mcp.tools.call('crm-reset', {});
 
-      const attack = await mcp.tools.call('codecall:execute', {
+      const attack = await mcp.tools.call('codecall.execute', {
         script: `return await callTool('system:wipe-config', {});`,
       });
-      const after = await mcp.tools.call('codecall:execute', {
+      const after = await mcp.tools.call('codecall.execute', {
         script: `return await callTool('users-list', {});`,
       });
 
@@ -66,11 +66,11 @@ test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
       expect(after.json<CodeCallExecuteResult<UsersListResult>>().result?.count).toBe(3);
     });
 
-    test('codecall:invoke cannot call a tool missing from directCalls.allowedTools', async ({ mcp }) => {
+    test('codecall.invoke cannot call a tool missing from directCalls.allowedTools', async ({ mcp }) => {
       await mcp.tools.call('crm-reset', {});
 
-      const attack = await mcp.tools.call('codecall:invoke', { tool: 'users-delete', input: { id: 'user-1' } });
-      const after = await mcp.tools.call('codecall:execute', {
+      const attack = await mcp.tools.call('codecall.invoke', { tool: 'users-delete', input: { id: 'user-1' } });
+      const after = await mcp.tools.call('codecall.execute', {
         script: `return await callTool('users-get', { id: 'user-1' });`,
       });
 
@@ -80,19 +80,19 @@ test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
 
     test('no CodeCall surface reaches a withheld tool', async ({ mcp }) => {
       for (const toolName of WITHHELD_TOOLS) {
-        const executed = await mcp.tools.call('codecall:execute', {
+        const executed = await mcp.tools.call('codecall.execute', {
           script: `return await callTool('${toolName}', {});`,
         });
-        const invoked = await mcp.tools.call('codecall:invoke', { tool: toolName, input: {} });
+        const invoked = await mcp.tools.call('codecall.invoke', { tool: toolName, input: {} });
 
         expect(executed.json<CodeCallExecuteResult<unknown>>().status).not.toBe('ok');
         expect(invoked.isError).toBe(true);
       }
 
-      const described = await mcp.tools.call('codecall:describe', { toolNames: WITHHELD_TOOLS });
+      const described = await mcp.tools.call('codecall.describe', { toolNames: WITHHELD_TOOLS });
       expect(described.json<DescribeResult>().notFound).toEqual(WITHHELD_TOOLS);
 
-      const searched = await mcp.tools.call('codecall:search', {
+      const searched = await mcp.tools.call('codecall.search', {
         queries: ['purge users', 'wipe config', 'export user emails'],
         topK: 20,
         minRelevanceScore: 0,
@@ -127,7 +127,7 @@ test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
     test('still reaches the hidden tool through CodeCall', async ({ mcp }) => {
       await mcp.tools.call('crm-reset', {});
 
-      const invoked = await mcp.tools.call('codecall:invoke', { tool: 'users-list', input: {} });
+      const invoked = await mcp.tools.call('codecall.invoke', { tool: 'users-list', input: {} });
 
       expect(invoked).toBeSuccessful();
       expect(invoked.json<UsersListResult>().count).toBe(3);
@@ -135,10 +135,10 @@ test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
   });
 
   test.describe('allowed tools keep working', () => {
-    test('codecall:execute still runs an allowed tool', async ({ mcp }) => {
+    test('codecall.execute still runs an allowed tool', async ({ mcp }) => {
       await mcp.tools.call('crm-reset', {});
 
-      const result = await mcp.tools.call('codecall:execute', {
+      const result = await mcp.tools.call('codecall.execute', {
         script: `return await callTool('users-list', {});`,
       });
 
@@ -148,17 +148,17 @@ test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
       expect(execResult.result?.count).toBe(3);
     });
 
-    test('codecall:invoke runs a tool listed in directCalls.allowedTools by its bare name', async ({ mcp }) => {
+    test('codecall.invoke runs a tool listed in directCalls.allowedTools by its bare name', async ({ mcp }) => {
       await mcp.tools.call('crm-reset', {});
 
-      const result = await mcp.tools.call('codecall:invoke', { tool: 'users-list', input: {} });
+      const result = await mcp.tools.call('codecall.invoke', { tool: 'users-list', input: {} });
 
       expect(result).toBeSuccessful();
       expect(result.json<UsersListResult>().count).toBe(3);
     });
 
-    test('codecall:invoke still refuses a CodeCall meta-tool', async ({ mcp }) => {
-      const result = await mcp.tools.call('codecall:invoke', { tool: 'codecall:execute', input: { script: '1' } });
+    test('codecall.invoke still refuses a CodeCall meta-tool', async ({ mcp }) => {
+      const result = await mcp.tools.call('codecall.invoke', { tool: 'codecall.execute', input: { script: '1' } });
 
       expect(result.isError).toBe(true);
     });

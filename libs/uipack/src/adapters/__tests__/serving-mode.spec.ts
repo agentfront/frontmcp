@@ -28,3 +28,26 @@ describe('resolveServingMode', () => {
     expect(claudeCode.effectiveMode).toBe(claude.effectiveMode);
   });
 });
+
+describe("resolveServingMode: 'hybrid' (removed in 2.0, BC2-043)", () => {
+  it.each(['openai', 'ext-apps', 'cursor', 'claude', 'claude-code', 'codex', 'generic-mcp', 'unknown'])(
+    "serves a config that still says 'hybrid' as 'static' to %s",
+    (platformType) => {
+      const hybrid = resolveServingMode({ configuredMode: 'hybrid', platformType });
+      const asStatic = resolveServingMode({ configuredMode: 'static', platformType });
+      expect(hybrid).toMatchObject({
+        mode: 'hybrid',
+        supportsUI: true,
+        effectiveMode: 'static',
+        useStructuredContent: asStatic.useStructuredContent,
+      });
+    },
+  );
+
+  it('still serves Gemini no UI', () => {
+    expect(resolveServingMode({ configuredMode: 'hybrid', platformType: 'gemini' })).toMatchObject({
+      supportsUI: false,
+      effectiveMode: null,
+    });
+  });
+});

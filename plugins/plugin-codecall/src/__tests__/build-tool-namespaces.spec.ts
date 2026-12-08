@@ -62,14 +62,14 @@ describe('buildToolNamespaces', () => {
   describe('skip reasons', () => {
     it('skips tools whose name does not contain a dot', () => {
       const { namespaces, skipped } = buildToolNamespaces([
-        { name: 'codecall:execute' },
+        { name: 'billing:refund' },
         { name: 'plain' },
         { name: 'with_underscore' },
       ]);
 
       expect(namespaces).toEqual({});
       expect(skipped).toEqual([
-        { name: 'codecall:execute', reason: 'no-namespace-prefix' },
+        { name: 'billing:refund', reason: 'no-namespace-prefix' },
         { name: 'plain', reason: 'no-namespace-prefix' },
         { name: 'with_underscore', reason: 'no-namespace-prefix' },
       ]);

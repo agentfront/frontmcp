@@ -118,7 +118,7 @@ export abstract class SkillEntry extends BaseEntry<SkillRecord, SkillContext, Sk
 
   /**
    * Check if this skill is always loaded — bindings derived from this skill
-   * are merged into every codecall:execute call regardless of the skills the
+   * are merged into every codecall.execute call regardless of the skills the
    * agent passed. See SkillMetadata.alwaysLoad for guidance on when to set this.
    */
   isAlwaysLoaded(): boolean {

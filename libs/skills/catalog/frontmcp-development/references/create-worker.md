@@ -375,7 +375,7 @@ To run a worker that is always on:
 | Per-process work              | `scope: 'process'`                                                 | A leased scope for an in-memory cache refresher           | Only the holder's process would have the work done                                       |
 | Stable names                  | `@Worker({ name: 'inbox-watcher', ... })` in a minified build      | Rely on the class name after minification                 | The lease key and the health check come from the name                                    |
 | Scheduled work                | `@Duty({ every })` or `@Duty({ cron })`                            | A worker that sleeps between runs                         | A duty records its last run and catches up after a takeover                              |
-| `splitByApp` servers          | The worker in one `@App`'s `providers`                             | The worker in the top-level `providers`                   | Every app's scope builds a top-level provider: one lease, several copies                 |
+| `splitByApp` servers          | The worker in the top-level `providers`, or one `@App`'s           | The worker with `perEndpoint: true`                       | A top-level provider is one per server; `perEndpoint` builds a copy per endpoint         |
 
 ## Verification Checklist
 

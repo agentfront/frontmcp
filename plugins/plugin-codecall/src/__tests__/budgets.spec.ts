@@ -294,8 +294,8 @@ describe('budget counts', () => {
     const ada = meterFor(store, 'subject:ada');
     await useCalls(ada, 0, 2);
 
-    expect(await decisionOf(ada, { toolName: 'codecall:recall', args: {} })).toEqual({ decision: 'allow' });
-    expect(await decisionOf(ada, { toolName: 'codecall:keep', args: {} })).toEqual({ decision: 'allow' });
+    expect(await decisionOf(ada, { toolName: 'codecall.recall', args: {} })).toEqual({ decision: 'allow' });
+    expect(await decisionOf(ada, { toolName: 'codecall.keep', args: {} })).toEqual({ decision: 'allow' });
   });
 
   it('treats a stored count that is not a number as reached', async () => {
@@ -724,7 +724,7 @@ describe('a call stopped as it starts, with the run journal', () => {
     expect(alone.refusal?.decision).toMatchObject({ decision: 'needs_approval' });
     expect(beside.refusal?.decision).toMatchObject({
       decision: 'needs_approval',
-      findings: [expect.objectContaining({ suggestion: expect.stringContaining('codecall:resume') })],
+      findings: [expect.objectContaining({ suggestion: expect.stringContaining('codecall.resume') })],
     });
   });
 

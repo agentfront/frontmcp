@@ -27,7 +27,7 @@ export interface RunReviewCaller {
   surface?: string;
   /** The script's own `allowedTools`, which only narrows. */
   allowedTools?: ReadonlySet<string>;
-  /** `codecall:invoke`: the `directCalls` options apply too. */
+  /** `codecall.invoke`: the `directCalls` options apply too. */
   directCall?: boolean;
   /** The Approval plugin's `this.approval`, when the plugin is installed. */
   approvalService?: ApprovalServiceView;

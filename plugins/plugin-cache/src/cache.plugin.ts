@@ -492,7 +492,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const { cache } = toolContext.metadata;
 
     // Check if tool should be cached (via metadata or tools list)
-    // Check both fullName (includes app owner) and name (just namespace:tool) for pattern matching
+    // Check both fullName (includes app owner) and name (just namespace.tool) for pattern matching
     if (!this.cachesTool(tool, cache) || typeof toolContext.input === 'undefined') {
       return;
     }
@@ -550,7 +550,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const { cache } = toolContext.metadata;
 
     // Check if tool should be cached (via metadata or tools list)
-    // Check both fullName (includes app owner) and name (just namespace:tool) for pattern matching
+    // Check both fullName (includes app owner) and name (just namespace.tool) for pattern matching
     const shouldCache = this.shouldCacheTool(tool.fullName, cache) || this.shouldCacheTool(tool.name, cache);
     if (!shouldCache || typeof toolContext.input === 'undefined' || toolContext.output === undefined) {
       return;

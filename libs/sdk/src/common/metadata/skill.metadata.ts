@@ -289,7 +289,7 @@ export interface SkillMetadata extends ExtendFrontMcpSkillMetadata {
   /**
    * If true, this skill is treated as always loaded — its bindings (operations
    * and namespaces derived from referenced openapi operations) are merged into
-   * every `codecall:execute` invocation regardless of the skills list the
+   * every `codecall.execute` invocation regardless of the skills list the
    * agent passes. Use sparingly for "standard library" capabilities (logging
    * helpers, auth helpers, organization-wide utilities) that every agentscript
    * is expected to reach for.

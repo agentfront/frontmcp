@@ -368,7 +368,7 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
 
   /**
    * Optional usage examples for the tool.
-   * These are used by codecall:describe to provide accurate usage examples.
+   * These are used by codecall.describe to provide accurate usage examples.
    * If provided, these take precedence over auto-generated examples.
    */
   examples?: ToolExample[];

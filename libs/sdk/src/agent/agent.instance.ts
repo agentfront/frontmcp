@@ -4,6 +4,7 @@ import { AuthorityDeniedError, type AuthoritiesMetadata } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
 import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
 import { type CallToolRequest, type CallToolResult, type TextContent, type Tool } from '@frontmcp/protocol';
+import { namespacedName } from '@frontmcp/utils';
 
 import { ConfigService } from '../builtin/config';
 import {
@@ -62,7 +63,7 @@ import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import { buildAgentToolDefinition, buildParsedToolResult, normalizeTool } from '../tool/tool.utils';
-import { createAdapter, type ConfigResolver, type CreateAdapterOptions } from './adapters';
+import { createAdapter, withProviderToolNames, type ConfigResolver, type CreateAdapterOptions } from './adapters';
 import {
   AGENT_BUILTIN_TOOL_DEFINITIONS,
   offeredAgentBuiltinTools,
@@ -199,7 +200,7 @@ export class AgentInstance<
     this.providerRegistry = providers;
     this.name = record.metadata.id ?? record.metadata.name;
     this.id = record.metadata.id ?? record.metadata.name;
-    this.fullName = this.owner.id + ':' + this.name;
+    this.fullName = namespacedName(this.owner.id, this.name);
     this.scope = this.providerRegistry.getActiveScope();
     this.hooks = this.scope.hooks;
 
@@ -426,7 +427,8 @@ export class AgentInstance<
     }
 
     try {
-      this.llmAdapter = createAdapter(llmConfig, adapterOptions);
+      // The model sees tool names its provider accepts (`esm.echo` is sent as `esm_echo`) and calls come back mapped
+      this.llmAdapter = withProviderToolNames(createAdapter(llmConfig, adapterOptions));
     } catch (error) {
       this.scope.logger.error(`Failed to create LLM adapter for agent ${this.name}`, error);
       throw error;

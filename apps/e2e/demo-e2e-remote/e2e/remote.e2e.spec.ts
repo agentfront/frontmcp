@@ -131,43 +131,46 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
         }),
       );
 
-      // Local tools should be namespaced with 'local:'
-      expect(tools).toContainTool('local:echo');
-      expect(tools).toContainTool('local:ping');
-      expect(tools).toContainTool('local:add');
-      expect(tools).toContainTool('local:slow-operation');
+      // Local tools should be namespaced with 'local.'
+      expect(tools).toContainTool('local.echo');
+      expect(tools).toContainTool('local.ping');
+      expect(tools).toContainTool('local.add');
+      expect(tools).toContainTool('local.slow-operation');
     });
 
     test('should discover tools from Mintlify MCP server', async ({ mcp }) => {
       const tools = await mcp.tools.list();
 
       // Mintlify tools should be namespaced with 'mintlify:'
-      expect(tools).toContainTool('mintlify:SearchMintlify');
+      expect(tools).toContainTool('mintlify.SearchMintlify');
     });
 
     test('should discover resources from local MCP server', async ({ mcp }) => {
       const resources = await mcp.resources.list();
 
       expect(resources).toContainResource('test://status');
+      // The URI stays the remote server's; the name gets the namespace, joined with a dot
+      const status = resources.find((resource) => resource.uri === 'test://status');
+      expect(status?.name).toMatch(/^local\./);
     });
 
     test('should discover prompts from local MCP server', async ({ mcp }) => {
       const prompts = await mcp.prompts.list();
 
-      expect(prompts).toContainPrompt('local:greeting');
+      expect(prompts).toContainPrompt('local.greeting');
     });
   });
 
   test.describe('Local Tool Execution', () => {
     test('should call local echo tool', async ({ mcp }) => {
-      const result = await mcp.tools.call('local:echo', { message: 'Hello Remote!' });
+      const result = await mcp.tools.call('local.echo', { message: 'Hello Remote!' });
 
       expect(result).toBeSuccessful();
       expect(result).toHaveTextContent('Hello Remote!');
     });
 
     test('should call local ping tool', async ({ mcp }) => {
-      const result = await mcp.tools.call('local:ping', {});
+      const result = await mcp.tools.call('local.ping', {});
 
       expect(result).toBeSuccessful();
       expect(result).toHaveTextContent('pong');
@@ -175,14 +178,14 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
     });
 
     test('should call local add tool with input validation', async ({ mcp }) => {
-      const result = await mcp.tools.call('local:add', { a: 5, b: 3 });
+      const result = await mcp.tools.call('local.add', { a: 5, b: 3 });
 
       expect(result).toBeSuccessful();
       expect(result).toHaveTextContent('8');
     });
 
     test('should call add tool with different numbers', async ({ mcp }) => {
-      const result = await mcp.tools.call('local:add', { a: 100, b: -50 });
+      const result = await mcp.tools.call('local.add', { a: 100, b: -50 });
 
       expect(result).toBeSuccessful();
       expect(result).toHaveTextContent('50');
@@ -190,7 +193,7 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
 
     test('should handle slow operation tool', async ({ mcp }) => {
       const startTime = Date.now();
-      const result = await mcp.tools.call('local:slow-operation', { delayMs: 500 });
+      const result = await mcp.tools.call('local.slow-operation', { delayMs: 500 });
       const elapsed = Date.now() - startTime;
 
       expect(result).toBeSuccessful();
@@ -201,7 +204,7 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
 
   test.describe('Mintlify Tool Execution', () => {
     test('should call Mintlify search tool', async ({ mcp }) => {
-      const result = await mcp.tools.call('mintlify:SearchMintlify', {
+      const result = await mcp.tools.call('mintlify.SearchMintlify', {
         query: 'getting started',
       });
 
@@ -209,7 +212,7 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
     });
 
     test('should search for specific topic', async ({ mcp }) => {
-      const result = await mcp.tools.call('mintlify:SearchMintlify', {
+      const result = await mcp.tools.call('mintlify.SearchMintlify', {
         query: 'api documentation',
       });
 
@@ -230,14 +233,14 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
 
   test.describe('Prompt Access', () => {
     test('should get local greeting prompt', async ({ mcp }) => {
-      const result = await mcp.prompts.get('local:greeting', { name: 'World' });
+      const result = await mcp.prompts.get('local.greeting', { name: 'World' });
 
       expect(result).toBeSuccessful();
       expect(result.messages).toHaveLength(1);
     });
 
     test('should get greeting prompt with formal style', async ({ mcp }) => {
-      const result = await mcp.prompts.get('local:greeting', {
+      const result = await mcp.prompts.get('local.greeting', {
         name: 'Developer',
         style: 'formal',
       });
@@ -253,7 +256,7 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
     });
 
     test('should get greeting prompt with casual style', async ({ mcp }) => {
-      const result = await mcp.prompts.get('local:greeting', {
+      const result = await mcp.prompts.get('local.greeting', {
         name: 'Tester',
         style: 'casual',
       });
@@ -266,13 +269,13 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
   test.describe('Gateway Caching', () => {
     test('should cache local ping responses', async ({ mcp }) => {
       // First call - should hit remote
-      const result1 = await mcp.tools.call('local:ping', {});
+      const result1 = await mcp.tools.call('local.ping', {});
       expect(result1).toBeSuccessful();
       expect(result1).toHaveTextContent('pong');
       expect(result1).toHaveTextContent('timestamp');
 
       // Second call - might return cached result
-      const result2 = await mcp.tools.call('local:ping', {});
+      const result2 = await mcp.tools.call('local.ping', {});
       expect(result2).toBeSuccessful();
       expect(result2).toHaveTextContent('pong');
       expect(result2).toHaveTextContent('timestamp');
@@ -285,21 +288,21 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
   test.describe('Error Handling', () => {
     test('should handle non-existent tool gracefully', async ({ mcp }) => {
       // MCP returns error objects with isError: true instead of throwing
-      const result = await mcp.tools.call('local:non-existent-tool', {});
+      const result = await mcp.tools.call('local.non-existent-tool', {});
       expect(result.isError).toBe(true);
     });
 
     test('should handle missing required parameters', async ({ mcp }) => {
       // Echo tool requires 'message' parameter
       // MCP returns error objects with isError: true instead of throwing
-      const result = await mcp.tools.call('local:echo', {});
+      const result = await mcp.tools.call('local.echo', {});
       expect(result.isError).toBe(true);
     });
 
     test('should handle invalid parameter types', async ({ mcp }) => {
       // Add tool expects numbers, not strings
       // MCP returns error objects with isError: true instead of throwing
-      const result = await mcp.tools.call('local:add', {
+      const result = await mcp.tools.call('local.add', {
         a: 'not-a-number' as unknown as number,
         b: 5,
       });
@@ -310,10 +313,10 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
   test.describe('Concurrent Operations', () => {
     test('should handle concurrent tool calls', async ({ mcp }) => {
       const promises = [
-        mcp.tools.call('local:echo', { message: 'msg1' }),
-        mcp.tools.call('local:echo', { message: 'msg2' }),
-        mcp.tools.call('local:ping', {}),
-        mcp.tools.call('local:add', { a: 1, b: 2 }),
+        mcp.tools.call('local.echo', { message: 'msg1' }),
+        mcp.tools.call('local.echo', { message: 'msg2' }),
+        mcp.tools.call('local.ping', {}),
+        mcp.tools.call('local.add', { a: 1, b: 2 }),
       ];
 
       const results = await Promise.all(promises);
@@ -325,9 +328,9 @@ test.describe('Remote MCP Server Orchestration E2E', () => {
 
     test('should handle mixed local and remote calls', async ({ mcp }) => {
       const promises = [
-        mcp.tools.call('local:ping', {}),
-        mcp.tools.call('mintlify:SearchMintlify', { query: 'test' }),
-        mcp.tools.call('local:echo', { message: 'concurrent' }),
+        mcp.tools.call('local.ping', {}),
+        mcp.tools.call('mintlify.SearchMintlify', { query: 'test' }),
+        mcp.tools.call('local.echo', { message: 'concurrent' }),
       ];
 
       const results = await Promise.all(promises);

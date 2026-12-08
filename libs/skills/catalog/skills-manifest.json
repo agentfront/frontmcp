@@ -387,14 +387,14 @@
         },
         {
           "name": "27-tool-with-examples-metadata",
-          "description": "Tool with the `examples: [...]` field on `@Tool({...})` — concrete input (and optional expected output) examples consumed by the CodeCall `codecall:describe` tool to give agents accurate usage examples.",
+          "description": "Tool with the `examples: [...]` field on `@Tool({...})` — concrete input (and optional expected output) examples consumed by the CodeCall `codecall.describe` tool to give agents accurate usage examples.",
           "level": "basic",
           "tags": ["examples-metadata", "codecall", "describe"],
           "features": [
-            "Adding `examples: [{ description, input, output? }]` to `@Tool({...})` so `codecall:describe` surfaces canned invocations",
+            "Adding `examples: [{ description, input, output? }]` to `@Tool({...})` so `codecall.describe` surfaces canned invocations",
             "Writing realistic example inputs so the generated describe output is concrete, not abstract",
             "Including `output?` for examples where showing the expected result helps an agent understand the tool",
-            "Why `examples` are advisory metadata — not emitted in `tools/list`, only consumed by `codecall:describe`"
+            "Why `examples` are advisory metadata — not emitted in `tools/list`, only consumed by `codecall.describe`"
           ]
         },
         {
@@ -1824,7 +1824,7 @@
               "level": "intermediate",
               "tags": ["development", "adapter", "namespaced"],
               "features": [
-                "Namespacing tools with `name: 'adapter-name:operation-name'` to prevent collisions",
+                "Namespacing tools with `name: 'adapter-name.operation-name'` to prevent collisions",
                 "Throwing descriptive errors in `fetch()` so misconfigurations surface at startup",
                 "Registering multiple instances of the same adapter class with different configurations",
                 "Validating the external response shape before generating tool definitions"
@@ -2541,7 +2541,7 @@
                 "Registering multiple adapters in a single `@App` with unique names for tool namespacing",
                 "Using `additionalHeaders` for header-based authentication (GitHub token)",
                 "Providing an inline `spec` object instead of a remote `url` for APIs without hosted specs",
-                "Each adapter's tools are namespaced: `github:*`, `jira:*`, `internal:*`",
+                "Each adapter's tools are namespaced: `github.*`, `jira.*`, `internal.*`",
                 "Only one of `url` or `spec` should be provided per adapter; `spec` takes precedence"
               ]
             },

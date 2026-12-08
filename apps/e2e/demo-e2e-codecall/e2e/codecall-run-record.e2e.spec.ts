@@ -29,7 +29,7 @@ test.describe('CodeCall run records E2E', () => {
   });
 
   test('keeps one record with a journal entry per tool call, read by its owner only', async ({ mcp, server }) => {
-    const executed = await mcp.tools.call('codecall:execute', {
+    const executed = await mcp.tools.call('codecall.execute', {
       script: `
         const users = await callTool('users-list', {});
         const first = await callTool('users-get', { id: 'user-1' });
@@ -61,7 +61,7 @@ test.describe('CodeCall run records E2E', () => {
   });
 
   test('lists the calls a failed script made before it failed, by default, without values', async ({ mcp }) => {
-    const executed = await mcp.tools.call('codecall:execute', {
+    const executed = await mcp.tools.call('codecall.execute', {
       script: `
         const users = await callTool('users-list', {});
         return await callTool('users-get', { id: 42 });
@@ -78,7 +78,7 @@ test.describe('CodeCall run records E2E', () => {
   });
 
   test('returns no trace for a script that returned, by default', async ({ mcp }) => {
-    const executed = await mcp.tools.call('codecall:execute', { script: "return await callTool('users-list', {});" });
+    const executed = await mcp.tools.call('codecall.execute', { script: "return await callTool('users-list', {});" });
 
     expect(executed.json<{ status: string }>().status).toBe('ok');
     expect(executed.json<Record<string, unknown>>()).not.toHaveProperty('trace');

@@ -158,8 +158,8 @@ test.describe('OpenAI Resource Flow E2E', () => {
       });
 
       expect(result).toBeSuccessful();
-      // Static mode: no HTML in response (widget fetched via resource)
-      expect(result.hasToolUI()).toBe(false);
+      // Static mode: no HTML in response (widget fetched via resource, which hasToolUI reads from tools/list)
+      expect(result.hasToolUI()).toBe(true);
       expect(result).toNotHaveMetaKey('ui/html');
 
       await client.disconnect();
@@ -285,8 +285,8 @@ test.describe('OpenAI Resource Flow E2E', () => {
     });
   });
 
-  test.describe('Hybrid Mode Tool Response', () => {
-    test('should have HTML in _meta for hybrid mode tools', async ({ server }) => {
+  test.describe("Removed 'hybrid' Mode Tool Response (BC2-043: served as 'static')", () => {
+    test('should answer as static: no page and no ui/component, the widget from its resource', async ({ server }) => {
       const client = await server.createClient({
         transport: 'streamable-http',
         clientInfo: { name: 'ChatGPT', version: '1.0.0' },
@@ -300,6 +300,11 @@ test.describe('OpenAI Resource Flow E2E', () => {
 
       expect(result).toBeSuccessful();
       expect(result.hasToolUI()).toBe(true);
+      expect(result).toNotHaveMetaKey('ui/html');
+      expect(result).toNotHaveMetaKey('ui/component');
+      expect(result).toNotHaveMetaKey('ui/type');
+      expect(result).toNotHaveMetaKey('ui/mimeType');
+      expect(result.raw.structuredContent).toBeDefined();
 
       await client.disconnect();
     });

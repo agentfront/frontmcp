@@ -4,10 +4,10 @@ import * as acorn from 'acorn';
 import type { CodeCallJournalEntry } from '../runs/run-record.types';
 
 /** The reserved name a script's `keep(name, value)` reaches the tool handler under; CodeCall answers it itself. */
-export const KEEP_CALL_NAME = 'codecall:keep';
+export const KEEP_CALL_NAME = 'codecall.keep';
 
 /** The reserved name a script's `recall(name)` reaches the tool handler under; CodeCall answers it itself. */
-export const RECALL_CALL_NAME = 'codecall:recall';
+export const RECALL_CALL_NAME = 'codecall.recall';
 
 /** The longest name a script can keep a value under. */
 export const MAX_KEPT_NAME_CHARS = 128;

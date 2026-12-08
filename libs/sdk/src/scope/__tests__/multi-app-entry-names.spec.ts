@@ -1,6 +1,6 @@
 /**
  * Entries of several apps on one server (#766):
- * - `prompts/get` accepts a prompt's app-qualified name (`desk:summarize`), which
+ * - `prompts/get` accepts a prompt's app-qualified name (`desk.summarize`), which
  *   `prompts/list` hands out when two apps' prompts share a name;
  * - when two apps register the same resource URI, the first app serves it, the
  *   other is neither listed nor read, and startup warns.
@@ -78,8 +78,8 @@ describe('entries of several apps', () => {
     const { prompts } = await server.listPrompts();
     const names = prompts.map((prompt) => prompt.name).sort();
 
-    expect(names).toEqual(['billing:summarize', 'desk:summarize']);
-    const billing = await server.getPrompt('billing:summarize');
+    expect(names).toEqual(['billing.summarize', 'desk.summarize']);
+    const billing = await server.getPrompt('billing.summarize');
     expect(JSON.stringify(billing.messages)).toContain('billing');
   });
 

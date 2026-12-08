@@ -23,7 +23,7 @@ interface ToolMatch {
 }
 
 @Tool({
-  name: 'codecall:search',
+  name: 'codecall.search',
   cache: {
     ttl: 60, // 1 minute
     slideWindow: false,

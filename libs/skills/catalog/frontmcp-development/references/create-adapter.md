@@ -149,7 +149,7 @@ Creates a `DynamicAdapter` subclass in `src/adapters/my-adapter.adapter.ts`.
 | Adapter registration    | `MyAdapter.init({ name: 'my-api', ... })` in `adapters` array | `new MyAdapter({ ... })` directly                      | `init()` returns the proper provider entry for DI wiring                        |
 | Options branding        | `declare __options_brand: MyAdapterOptions;` in adapter class | Omitting the brand declaration                         | Brand ensures TypeScript infers the correct options type for `init()`           |
 | Fetch return type       | Return `{ tools: [...], resources: [...], prompts: [...] }`   | Returning raw API response without conversion          | `fetch()` must return `FrontMcpAdapterResponse` with MCP-compatible definitions |
-| Tool naming             | Namespace tools: `name: 'my-api:operation-name'`              | Flat names without namespace: `name: 'operation-name'` | Namespacing prevents collisions when multiple adapters are registered           |
+| Tool naming             | Namespace tools: `name: 'my-api.operation-name'`              | Flat names without namespace: `name: 'operation-name'` | Namespacing prevents collisions; MCP tool names allow only `A-Z a-z 0-9 _ - .`  |
 | Error handling in fetch | Throw descriptive errors with endpoint info                   | Silently returning empty arrays on failure             | Adapter errors should surface at startup so misconfigurations are caught early  |
 
 ## Verification Checklist
@@ -164,7 +164,7 @@ Creates a `DynamicAdapter` subclass in `src/adapters/my-adapter.adapter.ts`.
 ### Runtime
 
 - [ ] Generated tools appear in `tools/list` MCP response
-- [ ] Tool names are namespaced with the adapter name (e.g., `my-api:operationId`)
+- [ ] Tool names are namespaced with the adapter name (e.g., `my-api.operationId`)
 - [ ] Generated tools accept valid input and return expected output
 - [ ] Adapter fetch errors produce clear startup error messages
 

@@ -2,6 +2,7 @@
 // Shared utilities for list flows (tools/list, resources/list, etc.)
 
 import { internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
+import { namespacedName } from '@frontmcp/utils';
 
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 
@@ -80,7 +81,7 @@ export function resolveNameConflicts<T>(
   // Resolve by prefixing conflicting names with owner
   return entries.map(({ ownerName, entry }) => {
     const baseName = getBaseName(entry);
-    const finalName = conflicts.has(baseName) ? `${ownerName}:${baseName}` : baseName;
+    const finalName = conflicts.has(baseName) ? namespacedName(ownerName, baseName) : baseName;
     return { ownerName, entry, finalName };
   });
 }

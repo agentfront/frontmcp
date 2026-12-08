@@ -4,7 +4,7 @@
  *
  * CodeCall ran its inner calls with a context that carried no surface, so an MCP client could
  * run, describe and find a tool offered only to agents (`surface: ['agent']`) by going through
- * `codecall:invoke`, `codecall:execute`, `codecall:describe` or `codecall:search`.
+ * `codecall.invoke`, `codecall.execute`, `codecall.describe` or `codecall.search`.
  */
 import 'reflect-metadata';
 
@@ -112,9 +112,9 @@ describe('CodeCall applies the MCP caller’s surface to the tools it reaches', 
     return (await client.callTool({ name, arguments: args })) as CallToolResult;
   }
 
-  it('refuses codecall:invoke on an agent-only tool, like an unknown one', async () => {
-    const restricted = await call('codecall:invoke', { tool: 'secrets:rotate', input: {} });
-    const unknown = await call('codecall:invoke', { tool: 'secrets:nothing', input: {} });
+  it('refuses codecall.invoke on an agent-only tool, like an unknown one', async () => {
+    const restricted = await call('codecall.invoke', { tool: 'secrets:rotate', input: {} });
+    const unknown = await call('codecall.invoke', { tool: 'secrets:nothing', input: {} });
 
     expect({
       isError: restricted.isError,
@@ -127,21 +127,21 @@ describe('CodeCall applies the MCP caller’s surface to the tools it reaches', 
     expect(executedTools).toEqual([]);
   });
 
-  it('refuses callTool on an agent-only tool from codecall:execute, and describes it to no script', async () => {
+  it('refuses callTool on an agent-only tool from codecall.execute, and describes it to no script', async () => {
     const run = structured<{ status: string; result?: unknown }>(
-      await call('codecall:execute', { script: `return await callTool('secrets:rotate', {});` }),
+      await call('codecall.execute', { script: `return await callTool('secrets:rotate', {});` }),
     );
     const introspect = structured<{ status: string; result?: unknown }>(
-      await call('codecall:execute', { script: `return getTool('secrets:rotate') === undefined;` }),
+      await call('codecall.execute', { script: `return getTool('secrets:rotate') === undefined;` }),
     );
 
     expect({ run: run.status === 'ok', hidden: introspect.result }).toEqual({ run: false, hidden: true });
     expect(executedTools).toEqual([]);
   });
 
-  it('reports an agent-only tool as not found from codecall:describe', async () => {
+  it('reports an agent-only tool as not found from codecall.describe', async () => {
     const outcome = structured<{ tools: Array<{ name: string }>; notFound?: string[] }>(
-      await call('codecall:describe', { toolNames: ['secrets:rotate', 'users:list'] }),
+      await call('codecall.describe', { toolNames: ['secrets:rotate', 'users:list'] }),
     );
 
     expect({ described: outcome.tools.map((tool) => tool.name), notFound: outcome.notFound }).toEqual({
@@ -150,29 +150,29 @@ describe('CodeCall applies the MCP caller’s surface to the tools it reaches', 
     });
   });
 
-  it('finds no agent-only tool from codecall:search', async () => {
+  it('finds no agent-only tool from codecall.search', async () => {
     const outcome = structured<{ tools: Array<{ name: string }> }>(
-      await call('codecall:search', { queries: ['rotate signing secrets', 'list users'], minRelevanceScore: 0 }),
+      await call('codecall.search', { queries: ['rotate signing secrets', 'list users'], minRelevanceScore: 0 }),
     );
 
     expect(outcome.tools.map((tool) => tool.name)).toEqual(['users:list']);
   });
 
-  it('finds no agent-only skill from codecall:searchSkills', async () => {
+  it('finds no agent-only skill from codecall.searchSkills', async () => {
     const outcome = structured<{ skills: Array<{ name: string }> }>(
-      await call('codecall:searchSkills', { queries: ['audit account', 'rotate secrets'], minRelevanceScore: 0 }),
+      await call('codecall.searchSkills', { queries: ['audit account', 'rotate secrets'], minRelevanceScore: 0 }),
     );
 
     expect(outcome.skills.map((skill) => skill.name)).toEqual(['user-audit']);
   });
 
   it('still runs a tool the MCP caller may reach', async () => {
-    const invoked = await call('codecall:invoke', { tool: 'users:list', input: {} });
+    const invoked = await call('codecall.invoke', { tool: 'users:list', input: {} });
     const run = structured<{ status: string }>(
-      await call('codecall:execute', { script: `return await callTool('users:list', {});` }),
+      await call('codecall.execute', { script: `return await callTool('users:list', {});` }),
     );
     const found = structured<{ tools: Array<{ name: string }> }>(
-      await call('codecall:search', { queries: ['list users'], minRelevanceScore: 0 }),
+      await call('codecall.search', { queries: ['list users'], minRelevanceScore: 0 }),
     );
 
     expect({

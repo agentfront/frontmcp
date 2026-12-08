@@ -114,7 +114,7 @@ describe('CodeCall and the signals a call passes through', () => {
     await closeServer();
   });
 
-  const execute = (script: string) => client.callTool({ name: 'codecall:execute', arguments: { script } });
+  const execute = (script: string) => client.callTool({ name: 'codecall.execute', arguments: { script } });
 
   it('answers the credentials signal of a called tool, though the script catches it', async () => {
     notesWritten = 0;
@@ -158,14 +158,14 @@ describe('CodeCall and the signals a call passes through', () => {
           accept: 'application/json',
           'mcp-protocol-version': PROTOCOL_2026_07_28,
           'mcp-method': 'tools/call',
-          'mcp-name': 'codecall:execute',
+          'mcp-name': 'codecall.execute',
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 1,
           method: 'tools/call',
           params: {
-            name: 'codecall:execute',
+            name: 'codecall.execute',
             arguments: { script: `return await callTool('deploy.confirm', {});` },
             _meta: {
               [MCP_20260728_META.protocolVersion]: PROTOCOL_2026_07_28,
@@ -202,7 +202,7 @@ describe('CodeCall run storage and a signal that stops the run', () => {
     );
     try {
       const code = await answeredCodeOf(
-        client.callTool('codecall:execute', {
+        client.callTool('codecall.execute', {
           script: `await callTool('notes.write', {}); await callTool('github.deploy', {}); return 'done';`,
         }),
       );
@@ -221,11 +221,11 @@ describe('CodeCall run storage and a signal that stops the run', () => {
       const runId = await keep.mock.results[0].value;
       expect(runId).toEqual(expect.any(String));
 
-      const resumed = (await client.callTool('codecall:resume', { runId })) as CallToolResult;
+      const resumed = (await client.callTool('codecall.resume', { runId })) as CallToolResult;
 
       expect(resumed).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
       expect(JSON.stringify(resumed.content)).toMatch(
-        /needed the client .* run the script again with codecall:execute/,
+        /needed the client .* run the script again with codecall.execute/,
       );
     } finally {
       await client.close();

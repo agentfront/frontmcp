@@ -220,12 +220,12 @@ describe('AuditLoggerService', () => {
   describe('logSecuritySelfReference', () => {
     it('should emit SECURITY_SELF_REFERENCE event', () => {
       logger.subscribe((event) => receivedEvents.push(event));
-      logger.logSecuritySelfReference('exec_123', 'codecall:execute');
+      logger.logSecuritySelfReference('exec_123', 'codecall.execute');
 
       expect(receivedEvents).toHaveLength(1);
       expect(receivedEvents[0].type).toBe(AUDIT_EVENT_TYPES.SECURITY_SELF_REFERENCE);
       const data = receivedEvents[0].data as any;
-      expect(data.blocked).toBe('codecall:execute');
+      expect(data.blocked).toBe('codecall.execute');
       expect(data.reason).toContain('Self-reference');
     });
   });

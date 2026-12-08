@@ -144,7 +144,7 @@ describe('ResourceInstance', () => {
       const instance = new ResourceInstance(record, createMockProviderRegistry(), createMockOwner());
       await instance.ready;
 
-      expect(instance.fullName).toBe('test-app:named');
+      expect(instance.fullName).toBe('test-app.named');
     });
   });
 

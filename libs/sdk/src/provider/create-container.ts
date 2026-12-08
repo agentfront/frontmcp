@@ -22,6 +22,7 @@ import LoggerRegistry from '../logger/logger.registry';
 import { CONTAINER_HANDLE, type ContainerHandle } from './container-handle';
 import { type SharedLifecycle } from './provider.lifecycle';
 import ProviderRegistry from './provider.registry';
+import { refusePerEndpoint } from './server-providers';
 
 export interface CreateContainerOptions {
   /** Server-level providers, as in `@FrontMcp({ providers })`. */
@@ -114,7 +115,9 @@ export async function createContainer(options: CreateContainerOptions): Promise<
     registries.push(serverProviders);
     await serverProviders.ready;
     for (const app of apps.filter(isClass)) {
-      const appProviders = new ProviderRegistry(collectAppMetadata(app).providers ?? [], serverProviders);
+      const appMetadata = collectAppMetadata(app);
+      refusePerEndpoint(appMetadata.providers ?? [], `@App "${appMetadata.name}"`);
+      const appProviders = new ProviderRegistry(appMetadata.providers ?? [], serverProviders);
       registries.push(appProviders);
       appRegistries.set(app, appProviders);
       await appProviders.ready;

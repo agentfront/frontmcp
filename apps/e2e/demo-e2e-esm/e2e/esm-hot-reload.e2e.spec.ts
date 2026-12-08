@@ -154,13 +154,13 @@ test.describe('ESM Hot-Reload E2E', () => {
       initialTools = await mcp.tools.list();
       initialNames = initialTools.map((t: { name: string }) => t.name);
       log('[TEST] Poll initial tools:', initialNames);
-      if (initialNames.includes('esm:echo') && initialNames.includes('esm:add')) break;
+      if (initialNames.includes('esm.echo') && initialNames.includes('esm.add')) break;
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
 
-    expect(initialTools).toContainTool('esm:echo');
-    expect(initialTools).toContainTool('esm:add');
-    expect(initialNames).not.toContain('esm:multiply');
+    expect(initialTools).toContainTool('esm.echo');
+    expect(initialTools).toContainTool('esm.add');
+    expect(initialNames).not.toContain('esm.multiply');
 
     // Step 2: Publish v1.1.0 with 3 tools (adds multiply)
     const publishUrl = `http://127.0.0.1:${esmServer!.info.port}/_admin/publish`;
@@ -176,14 +176,14 @@ test.describe('ESM Hot-Reload E2E', () => {
     expect(publishRes.ok).toBe(true);
     log('[TEST] Published v1.1.0');
 
-    // Step 3: Poll tools/list until esm:multiply appears (max ~30s)
+    // Step 3: Poll tools/list until esm.multiply appears (max ~30s)
     let multiplyFound = false;
     for (let i = 0; i < 15; i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       const tools = await mcp.tools.list();
       const names = tools.map((t: { name: string }) => t.name);
       log(`[TEST] Poll ${i + 1}: tools =`, names);
-      if (names.includes('esm:multiply')) {
+      if (names.includes('esm.multiply')) {
         multiplyFound = true;
         break;
       }
@@ -192,13 +192,13 @@ test.describe('ESM Hot-Reload E2E', () => {
     expect(multiplyFound).toBe(true);
 
     // Step 4: Call the new tool
-    const result = await mcp.tools.call('esm:multiply', { a: 3, b: 4 });
+    const result = await mcp.tools.call('esm.multiply', { a: 3, b: 4 });
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('12');
   });
 
   test('replaces every kind of entry of a package with the new version', async ({ mcp }) => {
-    const greeting = async () => (await mcp.tools.call('full:greet', { name: 'Ada' })).text() ?? '';
+    const greeting = async () => (await mcp.tools.call('full.greet', { name: 'Ada' })).text() ?? '';
     for (let i = 0; i < 15 && !(await greeting()).includes('from 1.0.0'); i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }

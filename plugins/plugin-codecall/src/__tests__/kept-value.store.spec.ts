@@ -12,7 +12,7 @@ const alice: ResultOwner = { session: 'session-1', caller: 'alice' };
 const TOKEN = '__REF_0b8e2f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b__';
 
 function reference(data: string, id = TOKEN): KeptValue {
-  return { reference: { id, data, source: 'tool-result', origin: 'codecall:keep' } };
+  return { reference: { id, data, source: 'tool-result', origin: 'codecall.keep' } };
 }
 
 let dir: string;
@@ -79,7 +79,7 @@ describe.each<[string, () => StorageConfig]>([
     await store.keep(owner, 'small', { value: 'text' });
 
     expect(await store.referencesOf(owner, ['doc', 'small', 'missing'])).toEqual([
-      { id: TOKEN, data: 'x'.repeat(2048), source: 'tool-result', origin: 'codecall:keep' },
+      { id: TOKEN, data: 'x'.repeat(2048), source: 'tool-result', origin: 'codecall.keep' },
     ]);
   });
 });

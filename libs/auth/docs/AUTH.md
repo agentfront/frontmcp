@@ -513,9 +513,9 @@ graph TB
   end
 
   subgraph "Tool Level"
-    T1["slack:send_message<br/>requires: slack:write"]
-    T2["crm:get_contacts<br/>requires: crm:read"]
-    T3["github:create_issue<br/>requires: repo:write"]
+    T1["slack.send_message<br/>requires: slack:write"]
+    T2["crm.get_contacts<br/>requires: crm:read"]
+    T3["github.create_issue<br/>requires: repo:write"]
   end
 
   Global --> App1
@@ -594,21 +594,21 @@ sequenceDiagram
   participant Slack as Slack (unauthorized)
   participant CRM as CRM (authorized)
   Note over User, FrontMCP: Initial: User only authorized CRM
-  Agent ->> FrontMCP: Call tool: crm:get_contacts
+  Agent ->> FrontMCP: Call tool: crm.get_contacts
   FrontMCP ->> FrontMCP: Check vault: CRM ✓
   FrontMCP ->> CRM: Execute with CRM token
   CRM -->> FrontMCP: Contacts data
   FrontMCP -->> Agent: Success
-  Agent ->> FrontMCP: Call tool: slack:send_message
+  Agent ->> FrontMCP: Call tool: slack.send_message
   FrontMCP ->> FrontMCP: Check vault: Slack ✗
-  FrontMCP -->> Agent: isError result AUTHORIZATION_REQUIRED<br/>"Authorize slack to use slack:send_message: <authUrl>"<br/>(a URL-mode elicitation for a client that declared it)
+  FrontMCP -->> Agent: isError result AUTHORIZATION_REQUIRED<br/>"Authorize slack to use slack.send_message: <authUrl>"<br/>(a URL-mode elicitation for a client that declared it)
   Agent -->> User: "I need Slack access.<br/>Please click: [Authorize Slack]"
   User ->> FrontMCP: Click auth link
   FrontMCP ->> Slack: OAuth flow
   Slack -->> FrontMCP: Token
   FrontMCP ->> FrontMCP: Update token vault<br/>Add Slack token
   Note over FrontMCP: Same session token,<br/>expanded access
-  Agent ->> FrontMCP: Retry: slack:send_message
+  Agent ->> FrontMCP: Retry: slack.send_message
   FrontMCP ->> FrontMCP: Check vault: Slack ✓
   FrontMCP ->> Slack: Execute with Slack token
   Slack -->> FrontMCP: Message sent
@@ -746,12 +746,12 @@ When a tool requires unauthorized access:
 {
   "isError": true,
   "content": [
-    { "type": "text", "text": "Authorize slack to use slack:send_message: https://my-server/oauth/authorize?ticket=…" }
+    { "type": "text", "text": "Authorize slack to use slack.send_message: https://my-server/oauth/authorize?ticket=…" }
   ],
   "_meta": {
     "code": "AUTHORIZATION_REQUIRED",
     "app": "slack",
-    "tool": "slack:send_message",
+    "tool": "slack.send_message",
     "authUrl": "https://my-server/oauth/authorize?ticket=…",
     "requiredScopes": ["chat:write"],
     "errorId": "err_…",

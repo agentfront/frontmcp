@@ -7,37 +7,45 @@ import { assertNotSelfReference, getBlockedPatterns, isBlockedSelfReference } fr
 
 describe('isBlockedSelfReference', () => {
   describe('prefix-based blocking', () => {
-    it('should block codecall:search', () => {
-      expect(isBlockedSelfReference('codecall:search')).toBe(true);
+    it('should block codecall.search', () => {
+      expect(isBlockedSelfReference('codecall.search')).toBe(true);
     });
 
-    it('should block codecall:describe', () => {
-      expect(isBlockedSelfReference('codecall:describe')).toBe(true);
+    it('should block codecall.describe', () => {
+      expect(isBlockedSelfReference('codecall.describe')).toBe(true);
     });
 
-    it('should block codecall:execute', () => {
-      expect(isBlockedSelfReference('codecall:execute')).toBe(true);
+    it('should block codecall.execute', () => {
+      expect(isBlockedSelfReference('codecall.execute')).toBe(true);
     });
 
-    it('should block codecall:invoke', () => {
-      expect(isBlockedSelfReference('codecall:invoke')).toBe(true);
+    it('should block codecall.invoke', () => {
+      expect(isBlockedSelfReference('codecall.invoke')).toBe(true);
     });
 
-    it('should block any codecall: prefixed tool', () => {
+    it('should block any codecall. prefixed tool', () => {
+      expect(isBlockedSelfReference('codecall.custom-tool')).toBe(true);
+      expect(isBlockedSelfReference('codecall.keep')).toBe(true);
+      expect(isBlockedSelfReference('codecall.resume')).toBe(true);
+    });
+
+    it('should still block a 1.x codecall: prefixed name', () => {
       expect(isBlockedSelfReference('codecall:custom-tool')).toBe(true);
       expect(isBlockedSelfReference('codecall:new-feature')).toBe(true);
       expect(isBlockedSelfReference('codecall:anything')).toBe(true);
     });
 
     it('should be case-insensitive', () => {
+      expect(isBlockedSelfReference('CODECALL.search')).toBe(true);
+      expect(isBlockedSelfReference('CodeCall.Execute')).toBe(true);
       expect(isBlockedSelfReference('CODECALL:search')).toBe(true);
       expect(isBlockedSelfReference('CodeCall:Execute')).toBe(true);
       expect(isBlockedSelfReference('CODECALL:INVOKE')).toBe(true);
     });
 
     it('should trim whitespace', () => {
-      expect(isBlockedSelfReference('  codecall:search  ')).toBe(true);
-      expect(isBlockedSelfReference('\tcodecall:execute\n')).toBe(true);
+      expect(isBlockedSelfReference('  codecall.search  ')).toBe(true);
+      expect(isBlockedSelfReference('\tcodecall.execute\n')).toBe(true);
     });
   });
 
@@ -66,29 +74,29 @@ describe('isBlockedSelfReference', () => {
 
 describe('assertNotSelfReference', () => {
   describe('blocked tools', () => {
-    it('should throw SelfReferenceError for codecall:execute', () => {
-      expect(() => assertNotSelfReference('codecall:execute')).toThrow(SelfReferenceError);
+    it('should throw SelfReferenceError for codecall.execute', () => {
+      expect(() => assertNotSelfReference('codecall.execute')).toThrow(SelfReferenceError);
     });
 
-    it('should throw SelfReferenceError for codecall:search', () => {
-      expect(() => assertNotSelfReference('codecall:search')).toThrow(SelfReferenceError);
+    it('should throw SelfReferenceError for codecall.search', () => {
+      expect(() => assertNotSelfReference('codecall.search')).toThrow(SelfReferenceError);
     });
 
-    it('should throw SelfReferenceError for codecall:describe', () => {
-      expect(() => assertNotSelfReference('codecall:describe')).toThrow(SelfReferenceError);
+    it('should throw SelfReferenceError for codecall.describe', () => {
+      expect(() => assertNotSelfReference('codecall.describe')).toThrow(SelfReferenceError);
     });
 
-    it('should throw SelfReferenceError for codecall:invoke', () => {
-      expect(() => assertNotSelfReference('codecall:invoke')).toThrow(SelfReferenceError);
+    it('should throw SelfReferenceError for codecall.invoke', () => {
+      expect(() => assertNotSelfReference('codecall.invoke')).toThrow(SelfReferenceError);
     });
 
     it('should include tool name in error', () => {
       try {
-        assertNotSelfReference('codecall:execute');
+        assertNotSelfReference('codecall.execute');
         fail('Expected SelfReferenceError to be thrown');
       } catch (error) {
         expect(error).toBeInstanceOf(SelfReferenceError);
-        expect((error as SelfReferenceError).toolName).toBe('codecall:execute');
+        expect((error as SelfReferenceError).toolName).toBe('codecall.execute');
       }
     });
   });
@@ -109,15 +117,16 @@ describe('assertNotSelfReference', () => {
 describe('getBlockedPatterns', () => {
   it('should return the codecall prefix', () => {
     const patterns = getBlockedPatterns();
-    expect(patterns.prefix).toBe('codecall:');
+    expect(patterns.prefix).toBe('codecall.');
+    expect(patterns.prefixes).toEqual(['codecall.', 'codecall:']);
   });
 
   it('should return explicit blocked tools', () => {
     const patterns = getBlockedPatterns();
-    expect(patterns.explicit).toContain('codecall:search');
-    expect(patterns.explicit).toContain('codecall:describe');
-    expect(patterns.explicit).toContain('codecall:execute');
-    expect(patterns.explicit).toContain('codecall:invoke');
+    expect(patterns.explicit).toContain('codecall.search');
+    expect(patterns.explicit).toContain('codecall.describe');
+    expect(patterns.explicit).toContain('codecall.execute');
+    expect(patterns.explicit).toContain('codecall.invoke');
   });
 
   it('should return exactly 4 explicit blocked tools', () => {

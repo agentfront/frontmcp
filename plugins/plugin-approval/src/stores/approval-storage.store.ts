@@ -9,6 +9,7 @@ import {
   createMemoryStorage,
   createNamespacedStorage,
   createStorage,
+  NAMESPACED_NAME_SEPARATOR,
   StorageNotSupportedError,
   type NamespacedStorage,
   type RootStorage,
@@ -85,6 +86,13 @@ interface OwnedKey {
   owner: KeyOwner;
 }
 
+/** A record of a caller, the key it was read from, and its stored value. */
+interface StoredCallerRecord {
+  key: string;
+  value: string;
+  record: ApprovalRecord;
+}
+
 /** An id as a key stores it: `%` and `:` percent-encoded, so no id can end its part of the key early. */
 function encodeKeyPart(part: string): string {
   return part.replace(/%/g, '%25').replace(/:/g, '%3A');
@@ -93,6 +101,19 @@ function encodeKeyPart(part: string): string {
 /** An id as keys stored it up to 1.12.0, unencoded. */
 function legacyKeyPart(part: string): string {
   return part;
+}
+
+/**
+ * The 1.x id of a tool, whose owner and name were joined with `:`: `billing:refund` for `billing.refund` (the first
+ * `.` becomes `:`). `undefined` for an id with no `.`. Approvals stored under it are read when the 2.0 id has none,
+ * so they survive the upgrade; new records are written under the 2.0 id only.
+ *
+ * TODO(3.0): remove the 1.x tool-id fallback.
+ */
+export function legacyToolIdOf(toolId: string): string | undefined {
+  const at = toolId.indexOf(NAMESPACED_NAME_SEPARATOR);
+  if (at < 0) return undefined;
+  return `${toolId.slice(0, at)}:${toolId.slice(at + NAMESPACED_NAME_SEPARATOR.length)}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -320,9 +341,43 @@ export class ApprovalStorageStore implements ApprovalStore {
   }
 
   /**
+   * The caller's records of a tool in `storage`, each read from a key of its own owner and naming the tool. An owner
+   * with no record under `toolId` has its record under the tool's 1.x id read instead (`billing:refund` for
+   * `billing.refund`), so approvals and denials stored before 2.0 keep applying until 3.0.
+   */
+  private async readCallerRecords(
+    storage: NamespacedStorage,
+    toolId: string,
+    sessionId: string,
+    userId?: string,
+    context?: ApprovalContext,
+  ): Promise<StoredCallerRecord[]> {
+    const found: StoredCallerRecord[] = [];
+    const ownersFound = new Set<string>();
+    const ownerKey = (owner: KeyOwner) => this.buildKey('', owner);
+    const read = async (id: string, skipOwnersFound: boolean) => {
+      for (const { key, owner } of this.callerKeys(id, sessionId, userId, context)) {
+        if (skipOwnersFound && ownersFound.has(ownerKey(owner))) continue;
+        const value = await storage.get(key);
+        const record = this.parseRecord(value);
+        if (value === null || !record || record.toolId !== id || !this.isOwnedBy(record, owner)) continue;
+        found.push({ key, value, record });
+        if (!skipOwnersFound) ownersFound.add(ownerKey(owner));
+      }
+    };
+
+    await read(toolId, false);
+    // TODO(3.0): remove the 1.x tool-id fallback.
+    const legacyToolId = legacyToolIdOf(toolId);
+    if (legacyToolId) await read(legacyToolId, true);
+    return found;
+  }
+
+  /**
    * Every unexpired record that applies to this caller: session, user, time-limited and, when
    * `context` is given, context-specific approvals and denials. A record that names another
-   * session, user or context than the key it was read from is ignored.
+   * session, user or context than the key it was read from is ignored. A record stored under the tool's 1.x id
+   * (`billing:refund` for `billing.refund`) is returned, with that id, when its owner has none under `toolId`.
    */
   async getApprovals(
     toolId: string,
@@ -332,20 +387,10 @@ export class ApprovalStorageStore implements ApprovalStore {
   ): Promise<ApprovalRecord[]> {
     this.ensureInitialized();
 
-    const records: ApprovalRecord[] = [];
-    for (const { key, owner } of this.callerKeys(toolId, sessionId, userId, context)) {
-      const record = this.parseRecord(await this.storage.get(key));
-      if (
-        record &&
-        record.toolId === toolId &&
-        this.isOwnedBy(record, owner) &&
-        !this.isExpired(record) &&
-        !this.isOverDelegated(record)
-      ) {
-        records.push(record);
-      }
-    }
-    return records;
+    const stored = await this.readCallerRecords(this.storage, toolId, sessionId, userId, context);
+    return stored
+      .map(({ record }) => record)
+      .filter((record) => !this.isExpired(record) && !this.isOverDelegated(record));
   }
 
   /**
@@ -464,13 +509,25 @@ export class ApprovalStorageStore implements ApprovalStore {
       return false;
     }
 
-    const keys = await this.storage.keys(`${escapePattern(toolId)}:*`);
+    // Approvals stored under the tool's 1.x id are revoked too, or the fallback that reads them would keep them in force.
+    // TODO(3.0): remove the 1.x tool-id fallback.
+    const toolIds = [toolId, legacyToolIdOf(toolId)].filter((id): id is string => id !== undefined);
+    const keys: string[] = [];
+    const keyToolIds: string[] = [];
+    for (const id of toolIds) {
+      for (const key of await this.storage.keys(`${escapePattern(id)}:*`)) {
+        keys.push(key);
+        keyToolIds.push(id);
+      }
+    }
     const values = await this.storage.mget(keys);
     const revocable = new Map<string, { record: ApprovalRecord; value: string }>();
     for (let i = 0; i < keys.length; i++) {
       const value = values[i];
       const record = this.parseRecord(value);
-      if (value === null || !record || record.toolId !== toolId || record.state === ApprovalState.DENIED) continue;
+      if (value === null || !record || record.toolId !== keyToolIds[i] || record.state === ApprovalState.DENIED) {
+        continue;
+      }
       if (context) {
         const sameSession = sessionId !== undefined && record.sessionId === sessionId;
         if (
@@ -520,6 +577,7 @@ export class ApprovalStorageStore implements ApprovalStore {
   ): Promise<boolean> {
     this.ensureInitialized();
 
+    // A record getApprovals() read under the tool's 1.x id names that id, so its keys are the ones searched here.
     for (const { key, owner } of this.callerKeys(record.toolId, sessionId, userId, context)) {
       const storedValue = await this.storage.get(key);
       const stored = this.parseRecord(storedValue);
@@ -562,12 +620,8 @@ export class ApprovalStorageStore implements ApprovalStore {
   ): Promise<ApprovalRecord[]> {
     this.ensureInitialized();
 
-    const records: ApprovalRecord[] = [];
-    for (const { key, owner } of this.callerKeys(toolId, sessionId, userId, context)) {
-      const record = this.parseRecord(await this.revocations.get(key));
-      if (record && record.toolId === toolId && this.isOwnedBy(record, owner)) records.push(record);
-    }
-    return records.sort((a, b) => (a.revokedAt ?? 0) - (b.revokedAt ?? 0));
+    const stored = await this.readCallerRecords(this.revocations, toolId, sessionId, userId, context);
+    return stored.map(({ record }) => record).sort((a, b) => (a.revokedAt ?? 0) - (b.revokedAt ?? 0));
   }
 
   async isApproved(toolId: string, sessionId: string, userId?: string, context?: ApprovalContext): Promise<boolean> {

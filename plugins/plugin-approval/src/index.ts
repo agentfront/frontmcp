@@ -20,7 +20,7 @@
  * class MyTool extends ToolContext {
  *   async execute() {
  *     const approved = await this.approval.isApproved('my-app:other_tool');
- *     await this.approval.grantSessionApproval('my-app:helper_tool');
+ *     await this.approval.grantSessionApproval('my-app.helper_tool');
  *   }
  * }
  * ```

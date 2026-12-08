@@ -22,9 +22,7 @@ import { renderHttpOutputToWebResponse } from '../../transport/web-response.rend
 
 /** Release the scopes (and their timers) of servers built for a spec. */
 export async function disposeServers(servers: ReadonlyArray<{ instance: FrontMcpInstance }>): Promise<void> {
-  await Promise.all(
-    servers.flatMap((server) => server.instance.getScopes().map((scope) => (scope as Scope).dispose())),
-  );
+  await Promise.all(servers.map((server) => server.instance.disposeScopes()));
 }
 
 /** RFC 7636 Appendix B verifier/challenge pair. */

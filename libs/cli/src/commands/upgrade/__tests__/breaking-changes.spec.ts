@@ -7,6 +7,12 @@ import { parseVersion } from '../versions';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 
+/** The 2.0 entries an automatic fix covers, and the fix's id. */
+const AUTO_FIXES_IN_TWO: Record<string, string> = {
+  'BC2-043': 'serving-mode-hybrid',
+  'BC2-044': 'esm-app-namespace',
+};
+
 describe('breaking-changes catalog', () => {
   const entries = loadBreakingChanges();
   const entriesInTwo = loadBreakingChanges(path.join(REPO_ROOT, 'breaking-changes.v2.json'));
@@ -25,7 +31,7 @@ describe('breaking-changes catalog', () => {
   });
 
   it('names only automatic fixes the CLI has, each for one entry', () => {
-    const named = entries.flatMap((entry) => (entry.autoFix ? [entry.autoFix] : []));
+    const named = [...entries, ...entriesInTwo].flatMap((entry) => (entry.autoFix ? [entry.autoFix] : []));
     expect([...named].sort()).toEqual(AUTO_FIXES.map((autoFix) => autoFix.id).sort());
   });
 
@@ -44,9 +50,9 @@ describe('breaking-changes catalog', () => {
     });
   });
 
-  it('plans every 2.0 entry for 2.0.0, with no automatic fix yet', () => {
+  it('plans every 2.0 entry for 2.0.0, with an automatic fix only where one is listed', () => {
     expect(entriesInTwo.map((entry) => `${entry.id} ${entry.since} ${entry.autoFix ?? 'by hand'}`)).toEqual(
-      entriesInTwo.map((entry) => `${entry.id} 2.0.0 by hand`),
+      entriesInTwo.map((entry) => `${entry.id} 2.0.0 ${AUTO_FIXES_IN_TWO[entry.id] ?? 'by hand'}`),
     );
   });
 
@@ -69,6 +75,7 @@ describe('breaking-changes catalog', () => {
       'libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts',
       'libs/sdk/src/auth/vault/auth-providers.providers.ts',
       'libs/guard/src/manager/guard.factory.ts',
+      'libs/sdk/src/common/metadata/ui-serving-mode.ts',
     ];
     const linked = noticeFiles.flatMap((file) =>
       [...fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').matchAll(/#(bc2-[\w-]+)/g)].map((match) => match[1]),

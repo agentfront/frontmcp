@@ -111,6 +111,12 @@ export class FlowControl extends Error {
 
 brandClass(FlowControl, '@frontmcp/sdk:FlowControl');
 
+/** A state key of a list flow that holds its entries, and how to find the app that owns one of its items. */
+export interface ListHookSlice {
+  readonly key: string;
+  readonly ownerOf: (item: unknown, scope: ScopeEntry) => string | undefined;
+}
+
 // 1) The actual abstract class (value)
 export abstract class FlowBase<N extends FlowName = FlowName> {
   /**
@@ -121,6 +127,14 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
     rawInput: unknown,
     scope: ScopeEntry,
   ) => string | undefined | Promise<string | undefined>;
+
+  /**
+   * For a list flow: the state keys that hold its entries, and the hook owner id of each item (the id of the app that
+   * owns it, or undefined for an entry no app owns). A hook of a plugin installed on an app runs on its own app's
+   * items only (and, with `appliesTo: 'uncovered-apps'`, those of apps no instance of it covers); its changes are
+   * put back in the items' places, so the list keeps its order. `'all-apps'` and server-level hooks see every item.
+   */
+  static listHookSlices?: readonly ListHookSlice[];
 
   /**
    * The class of the entry a run targets (the `@Tool`, `@Resource`, `@Prompt`, `@Agent` or `@Job` class),

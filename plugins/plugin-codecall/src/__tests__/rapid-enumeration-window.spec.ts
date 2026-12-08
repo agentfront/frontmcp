@@ -54,7 +54,7 @@ describe('calls to one tool in a short time', () => {
     expect(result.error?.message).toMatch(/\[RAPID_ENUMERATION\]/);
   });
 
-  it('is named in the codecall:execute description', () => {
+  it('is named in the codecall.execute description', () => {
     const defaults = new CodeCallConfig().getAll().resolvedVm;
     const configured = new CodeCallConfig({ vm: { preset: 'secure', rapidEnumerationThreshold: 45 } }).getAll()
       .resolvedVm;

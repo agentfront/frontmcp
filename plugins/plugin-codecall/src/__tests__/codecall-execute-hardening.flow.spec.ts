@@ -1,5 +1,5 @@
 /**
- * `codecall:execute` hardening, driven through a real server.
+ * `codecall.execute` hardening, driven through a real server.
  *
  * - Namespace functions (`mail.send()` for a tool named `mail.send`) must go through the same
  *   sandbox tool-call path as `callTool()`: the per-script call cap (`vm.maxSteps`), the rate
@@ -101,7 +101,7 @@ async function callCodeCall(server: CodeCallServer, name: string, args: Record<s
 }
 
 async function runScript(server: CodeCallServer, script: string): Promise<ExecuteOutcome> {
-  return readStructured<ExecuteOutcome>(await callCodeCall(server, 'codecall:execute', { script }));
+  return readStructured<ExecuteOutcome>(await callCodeCall(server, 'codecall.execute', { script }));
 }
 
 function useCodeCallServer(codecallOptions: CodeCallPluginOptionsInput): () => CodeCallServer {
@@ -230,12 +230,12 @@ describe('CodeCall includeTools and directCalls.filter see tool annotations', ()
     expect(executedTools).toEqual(['ops.status']);
   });
 
-  it('applies a directCalls.filter on annotations to codecall:invoke', async () => {
-    const refused = await callCodeCall(server(), 'codecall:invoke', { tool: 'mail.send', input: {} });
+  it('applies a directCalls.filter on annotations to codecall.invoke', async () => {
+    const refused = await callCodeCall(server(), 'codecall.invoke', { tool: 'mail.send', input: {} });
     expect(refused.isError).toBe(true);
     expect(executedTools).toEqual([]);
 
-    const allowed = await callCodeCall(server(), 'codecall:invoke', { tool: 'mail.list', input: {} });
+    const allowed = await callCodeCall(server(), 'codecall.invoke', { tool: 'mail.list', input: {} });
     expect(allowed.isError).toBeFalsy();
     expect(executedTools).toEqual(['mail.list']);
   });

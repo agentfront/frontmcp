@@ -1,5 +1,5 @@
 /**
- * `codecall:execute` returns script and tool error messages to the client, so they must not name
+ * `codecall.execute` returns script and tool error messages to the client, so they must not name
  * server files: no stack frames, and no absolute paths in any of the forms Node and tools produce.
  */
 import { toClientErrorMessage } from '../utils/client-error-message';

@@ -5,7 +5,7 @@
  * to achieve higher throughput (400-2000+ req/s)
  *
  * The CRM tools are hidden in codecall_only mode and a client cannot call them directly, so each
- * operation goes through `codecall:invoke` (no VM), which the app's `directCalls.allowedTools` permits.
+ * operation goes through `codecall.invoke` (no VM), which the app's `directCalls.allowedTools` permits.
  */
 import { expect, perfTest } from '@frontmcp/testing';
 
@@ -19,7 +19,7 @@ perfTest.describe('CodeCall Parallel Stress Testing', () => {
   perfTest('parallel stress: 5000 total users-list operations', async ({ perf, server }) => {
     const result = await perf.checkLeakParallel(
       (client) => async () => {
-        await client.tools.call('codecall:invoke', { tool: 'users-list', input: {} });
+        await client.tools.call('codecall.invoke', { tool: 'users-list', input: {} });
       },
       {
         iterations: 1000,
@@ -46,7 +46,7 @@ perfTest.describe('CodeCall Parallel Stress Testing', () => {
       (client, workerId) => {
         let counter = workerId * 1000;
         return async () => {
-          await client.tools.call('codecall:invoke', {
+          await client.tools.call('codecall.invoke', {
             tool: 'users-create',
             input: {
               name: `User ${counter}`,
@@ -87,9 +87,9 @@ perfTest.describe('CodeCall Parallel Stress Testing', () => {
         return async () => {
           const op = callIndex++ % 4;
           if (op === 0) {
-            await client.tools.call('codecall:invoke', { tool: 'users-list', input: {} });
+            await client.tools.call('codecall.invoke', { tool: 'users-list', input: {} });
           } else if (op === 1) {
-            await client.tools.call('codecall:invoke', {
+            await client.tools.call('codecall.invoke', {
               tool: 'users-create',
               input: {
                 name: `User ${callIndex}`,
@@ -99,9 +99,9 @@ perfTest.describe('CodeCall Parallel Stress Testing', () => {
               },
             });
           } else if (op === 2) {
-            await client.tools.call('codecall:invoke', { tool: 'activities-list', input: {} });
+            await client.tools.call('codecall.invoke', { tool: 'activities-list', input: {} });
           } else {
-            await client.tools.call('codecall:invoke', { tool: 'activities-stats', input: {} });
+            await client.tools.call('codecall.invoke', { tool: 'activities-stats', input: {} });
           }
         };
       },

@@ -1,7 +1,7 @@
 /**
  * Pause and resume inside `parallel()`, through a real server, on both runtimes: a call that needs approval, or whose
  * input is refused, stops the run once the other calls of the `parallel()` finished; they are recorded with their
- * results, and `codecall:resume` answers them from the record and runs only the paused call. No tool runs twice, with
+ * results, and `codecall.resume` answers them from the record and runs only the paused call. No tool runs twice, with
  * several calls that need approval, with an approval a person refused, and when a call does not finish in time.
  */
 import 'reflect-metadata';
@@ -225,7 +225,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
     it('lets the other calls finish, then runs only the third once a person approves it, with every result in place', async () => {
       const client = await open(reviewed(), `third-${runtime}`);
 
-      const paused = await call(client, 'codecall:execute', { script: fiveCalls(['o3']) });
+      const paused = await call(client, 'codecall.execute', { script: fiveCalls(['o3']) });
 
       expect(paused).toMatchObject({
         status: 'needs_approval',
@@ -244,7 +244,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       ]);
 
       await call(client, 'approvals.grant', { id: paused.approval?.id as string });
-      const resumed = await call(client, 'codecall:resume', { runId });
+      const resumed = await call(client, 'codecall.resume', { runId });
 
       expect(resumed).toMatchObject({
         status: 'ok',
@@ -255,13 +255,13 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       expect(calls.filter((entry) => entry.tool === 'orders.void')).toEqual([
         { tool: 'orders.void', id: 'o3', key: callIdempotencyKey(runId, 2) },
       ]);
-      expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'ok', calls: 5 });
+      expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'ok', calls: 5 });
     });
 
     it('pauses at the first of several calls that need approval, then at the next, and runs each call once', async () => {
       const client = await open(reviewed(), `several-${runtime}`);
 
-      const first = await call(client, 'codecall:execute', { script: fiveCalls(['o2', 'o4']) });
+      const first = await call(client, 'codecall.execute', { script: fiveCalls(['o2', 'o4']) });
 
       expect(first).toMatchObject({ status: 'needs_approval', paused: { call: { position: 2, tool: 'orders.void' } } });
       expect(['o1', 'o3', 'o5'].map((id) => ran('orders.note', id))).toEqual([1, 1, 1]);
@@ -269,14 +269,14 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       const runId = first.runId as string;
 
       await call(client, 'approvals.grant', { id: first.approval?.id as string });
-      const second = await call(client, 'codecall:resume', { runId });
+      const second = await call(client, 'codecall.resume', { runId });
 
       expect(second).toMatchObject({ status: 'needs_approval', runId, paused: { call: { position: 4 } } });
       expect([ran('orders.void', 'o2'), ran('orders.void', 'o4')]).toEqual([1, 0]);
       expect(second.approval?.id).not.toBe(first.approval?.id);
 
       await call(client, 'approvals.grant', { id: second.approval?.id as string });
-      const done = await call(client, 'codecall:resume', { runId });
+      const done = await call(client, 'codecall.resume', { runId });
 
       expect(done).toMatchObject({
         status: 'ok',
@@ -288,11 +288,11 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
 
     it('answers denied when a person refused the approval, without running the call or its siblings again', async () => {
       const client = await open(reviewed(), `denied-${runtime}`);
-      const paused = await call(client, 'codecall:execute', { script: fiveCalls(['o3']) });
+      const paused = await call(client, 'codecall.execute', { script: fiveCalls(['o3']) });
       expect(paused.paused).toMatchObject({ call: { position: 3 } });
 
       await call(client, 'approvals.deny', { id: paused.approval?.id as string });
-      const refused = await call(client, 'codecall:resume', { runId: paused.runId });
+      const refused = await call(client, 'codecall.resume', { runId: paused.runId });
 
       expect(refused).toMatchObject({
         status: 'denied',
@@ -307,7 +307,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       const onElicitation = jest.fn(async () => ({ action: 'decline' as const }));
       const client = await open(serverConfig({ vm, review: {} }, true), `declined-${runtime}`, { onElicitation });
 
-      const outcome = await call(client, 'codecall:execute', { script: fiveCalls(['o3']) });
+      const outcome = await call(client, 'codecall.execute', { script: fiveCalls(['o3']) });
 
       expect(outcome).toMatchObject({
         status: 'denied',
@@ -322,7 +322,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
       const client = await open(serverConfig({ vm, review: {} }, true), `approved-${runtime}`, { onElicitation });
 
-      const outcome = await call(client, 'codecall:execute', { script: fiveCalls(['o3']) });
+      const outcome = await call(client, 'codecall.execute', { script: fiveCalls(['o3']) });
 
       expect(outcome).toMatchObject({ status: 'ok', result: expect.arrayContaining([{ voided: 'o3' }]) });
       expect(onElicitation).toHaveBeenCalledTimes(1);
@@ -336,7 +336,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
         'const cents = { o1: 100, o2: 200, o3: -300, o4: 400, o5: 500 };\n' +
         "return await parallel(['o1', 'o2', 'o3', 'o4', 'o5'], (id) => callTool('orders.refund', { id, cents: cents[id] }));";
 
-      const paused = await call(client, 'codecall:execute', { script });
+      const paused = await call(client, 'codecall.execute', { script });
 
       // A failed parallel() ends the script with its first failure on node-vm, and with its list of failures on the interpreter.
       expect(paused).toMatchObject({
@@ -345,7 +345,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       });
       expect(['o1', 'o2', 'o3', 'o4', 'o5'].map((id) => ran('orders.refund', id))).toEqual([1, 1, 0, 1, 1]);
 
-      const resumed = await call(client, 'codecall:resume', {
+      const resumed = await call(client, 'codecall.resume', {
         runId: paused.runId,
         arguments: { id: 'o3', cents: 300 },
       });
@@ -372,10 +372,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
         "  return await callTool('orders.note', { id: id === 'o4' ? wrong[id] : id });\n" +
         '});';
 
-      const paused = await call(client, 'codecall:execute', { script });
+      const paused = await call(client, 'codecall.execute', { script });
 
       expect(paused).toMatchObject({ status: 'needs_changes', paused: { call: { position: 4, tool: 'orders.note' } } });
-      const resumed = await call(client, 'codecall:resume', { runId: paused.runId, arguments: { id: 'o4' } });
+      const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o4' } });
 
       expect(resumed).toMatchObject({
         status: 'ok',
@@ -393,7 +393,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
         "  id === voided ? callTool('orders.void', { id }) : id === 'o2' ? callTool('orders.export', { id }) : callTool('orders.note', { id }),\n" +
         ');';
 
-      const outcome = await call(client, 'codecall:execute', { script });
+      const outcome = await call(client, 'codecall.execute', { script });
 
       expect(outcome).toMatchObject({
         status: 'timeout',
@@ -412,7 +412,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
         "  id === voided ? callTool('orders.void', { id }) : id === 'o2' ? callTool('orders.export', { id }) : callTool('orders.note', { id }),\n" +
         ');';
 
-      const outcome = await call(client, 'codecall:execute', { script });
+      const outcome = await call(client, 'codecall.execute', { script });
 
       // orders.export has effects and may still complete: approving would run it again, so the call needs its own script.
       expect(outcome).toMatchObject({ status: 'needs_changes', findings: [{ rule: 'approval-after-effects' }] });
@@ -426,12 +426,12 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
         reviewed({ runs: { storage: { type: 'memory' }, pause: { waitSeconds: 60 } } }),
         `wait-${runtime}`,
       );
-      const paused = await call(client, 'codecall:execute', { script: fiveCalls(['o3']) });
+      const paused = await call(client, 'codecall.execute', { script: fiveCalls(['o3']) });
       await call(client, 'approvals.grant', { id: paused.approval?.id as string });
 
       const now = Date.now();
       jest.spyOn(Date, 'now').mockReturnValue(now + 61_000);
-      const late = await call(client, 'codecall:resume', { runId: paused.runId });
+      const late = await call(client, 'codecall.resume', { runId: paused.runId });
 
       expect(late).toMatchObject({ error: { message: expect.stringContaining('was not found') } });
       expect(ran('orders.void')).toBe(0);

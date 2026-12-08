@@ -105,33 +105,33 @@ describe('DescribeTool', () => {
   describe('Tool Lookup', () => {
     it('reports a tool its authorities withhold from the caller as not found, as tools/list leaves it out', async () => {
       const tool = createDescribeTool([
-        createMockTool({ name: 'admin:purge', metadata: { authorities: { allow: false } } }),
-        createMockTool({ name: 'users:list', metadata: { authorities: { allow: true } } }),
+        createMockTool({ name: 'admin.purge', metadata: { authorities: { allow: false } } }),
+        createMockTool({ name: 'users.list', metadata: { authorities: { allow: true } } }),
       ]);
       tool.scope.authoritiesEngine = {
         evaluate: async (authorities: { allow: boolean }) => ({ granted: authorities.allow }),
       };
       tool.scope.authoritiesContextBuilder = { build: (authInfo: unknown) => authInfo };
 
-      const result = await tool.execute({ toolNames: ['admin:purge', 'users:list'] });
+      const result = await tool.execute({ toolNames: ['admin.purge', 'users.list'] });
 
-      expect(result.tools.map((described: { name: string }) => described.name)).toEqual(['users:list']);
-      expect(result.notFound).toEqual(['admin:purge']);
+      expect(result.tools.map((described: { name: string }) => described.name)).toEqual(['users.list']);
+      expect(result.notFound).toEqual(['admin.purge']);
     });
 
     it('should find tool by exact name', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:list',
+          name: 'users.list',
           description: 'List all users',
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:list'] });
+      const result = await tool.execute({ toolNames: ['users.list'] });
 
       expect(result.tools).toHaveLength(1);
-      expect(result.tools[0].name).toBe('users:list');
+      expect(result.tools[0].name).toBe('users.list');
       expect(result.notFound).toBeUndefined();
     });
 
@@ -139,13 +139,13 @@ describe('DescribeTool', () => {
       const mockTools = [
         createMockTool({
           name: 'list',
-          fullName: 'users:list',
+          fullName: 'users.list',
           description: 'List users',
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:list'] });
+      const result = await tool.execute({ toolNames: ['users.list'] });
 
       expect(result.tools).toHaveLength(1);
       expect(result.tools[0].name).toBe('list');
@@ -153,35 +153,35 @@ describe('DescribeTool', () => {
 
     it('should add to notFound when tool is missing', async () => {
       const tool = createDescribeTool([]);
-      const result = await tool.execute({ toolNames: ['nonexistent:tool'] });
+      const result = await tool.execute({ toolNames: ['nonexistent.tool'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['nonexistent:tool']);
+      expect(result.notFound).toEqual(['nonexistent.tool']);
     });
 
     it('should handle multiple tools with some found and some not', async () => {
-      const mockTools = [createMockTool({ name: 'users:list', description: 'List users' })];
+      const mockTools = [createMockTool({ name: 'users.list', description: 'List users' })];
 
       const tool = createDescribeTool(mockTools);
       const result = await tool.execute({
-        toolNames: ['users:list', 'nonexistent:tool'],
+        toolNames: ['users.list', 'nonexistent.tool'],
       });
 
       expect(result.tools).toHaveLength(1);
-      expect(result.tools[0].name).toBe('users:list');
-      expect(result.notFound).toEqual(['nonexistent:tool']);
+      expect(result.tools[0].name).toBe('users.list');
+      expect(result.notFound).toEqual(['nonexistent.tool']);
     });
 
     it('should find multiple tools successfully', async () => {
       const mockTools = [
-        createMockTool({ name: 'users:list', description: 'List users' }),
-        createMockTool({ name: 'users:get', description: 'Get user by ID' }),
-        createMockTool({ name: 'billing:invoice', description: 'Get invoice' }),
+        createMockTool({ name: 'users.list', description: 'List users' }),
+        createMockTool({ name: 'users.get', description: 'Get user by ID' }),
+        createMockTool({ name: 'billing.invoice', description: 'Get invoice' }),
       ];
 
       const tool = createDescribeTool(mockTools);
       const result = await tool.execute({
-        toolNames: ['users:list', 'users:get', 'billing:invoice'],
+        toolNames: ['users.list', 'users.get', 'billing.invoice'],
       });
 
       expect(result.tools).toHaveLength(3);
@@ -190,38 +190,38 @@ describe('DescribeTool', () => {
   });
 
   describe('Security: Self-Reference Blocking', () => {
-    it('should block codecall:execute', async () => {
-      const mockTools = [createMockTool({ name: 'codecall:execute', description: 'Execute code' })];
+    it('should block codecall.execute', async () => {
+      const mockTools = [createMockTool({ name: 'codecall.execute', description: 'Execute code' })];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['codecall:execute'] });
+      const result = await tool.execute({ toolNames: ['codecall.execute'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:execute']);
+      expect(result.notFound).toEqual(['codecall.execute']);
     });
 
-    it('should block codecall:describe', async () => {
+    it('should block codecall.describe', async () => {
       const tool = createDescribeTool([]);
-      const result = await tool.execute({ toolNames: ['codecall:describe'] });
+      const result = await tool.execute({ toolNames: ['codecall.describe'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:describe']);
+      expect(result.notFound).toEqual(['codecall.describe']);
     });
 
-    it('should block codecall:search', async () => {
+    it('should block codecall.search', async () => {
       const tool = createDescribeTool([]);
-      const result = await tool.execute({ toolNames: ['codecall:search'] });
+      const result = await tool.execute({ toolNames: ['codecall.search'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:search']);
+      expect(result.notFound).toEqual(['codecall.search']);
     });
 
-    it('should block codecall:invoke', async () => {
+    it('should block codecall.invoke', async () => {
       const tool = createDescribeTool([]);
-      const result = await tool.execute({ toolNames: ['codecall:invoke'] });
+      const result = await tool.execute({ toolNames: ['codecall.invoke'] });
 
       expect(result.tools).toHaveLength(0);
-      expect(result.notFound).toEqual(['codecall:invoke']);
+      expect(result.notFound).toEqual(['codecall.invoke']);
     });
 
     it('should block CODECALL: (case-insensitive)', async () => {
@@ -233,10 +233,10 @@ describe('DescribeTool', () => {
     });
 
     it('should allow non-codecall tools', async () => {
-      const mockTools = [createMockTool({ name: 'users:list', description: 'List users' })];
+      const mockTools = [createMockTool({ name: 'users.list', description: 'List users' })];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:list'] });
+      const result = await tool.execute({ toolNames: ['users.list'] });
 
       expect(result.tools).toHaveLength(1);
       expect(result.notFound).toBeUndefined();
@@ -247,14 +247,14 @@ describe('DescribeTool', () => {
     it('should return null for null/undefined schema', async () => {
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           rawInputSchema: { type: 'object' },
           outputSchema: undefined,
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].outputSchema).toBeNull();
     });
@@ -267,13 +267,13 @@ describe('DescribeTool', () => {
 
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           outputSchema: zodSchema,
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].outputSchema).toBeDefined();
       expect(result.tools[0].outputSchema?.type).toBe('object');
@@ -293,13 +293,13 @@ describe('DescribeTool', () => {
 
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           outputSchema: jsonSchema,
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].outputSchema).toEqual(jsonSchema);
     });
@@ -312,13 +312,13 @@ describe('DescribeTool', () => {
 
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           outputSchema: jsonSchema,
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].outputSchema).toEqual(jsonSchema);
     });
@@ -332,13 +332,13 @@ describe('DescribeTool', () => {
 
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           outputSchema: jsonSchema,
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].outputSchema).toEqual(jsonSchema);
     });
@@ -346,13 +346,13 @@ describe('DescribeTool', () => {
     it('should return null for string literal schema', async () => {
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           outputSchema: 'text',
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].outputSchema).toBeNull();
     });
@@ -360,13 +360,13 @@ describe('DescribeTool', () => {
     it('should return null for array schema', async () => {
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           outputSchema: ['text', 'json'],
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].outputSchema).toBeNull();
     });
@@ -376,7 +376,7 @@ describe('DescribeTool', () => {
     it('should extract appId from metadata.codecall.appId', async () => {
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           metadata: {
             codecall: { appId: 'my-app' },
           },
@@ -384,7 +384,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].appId).toBe('my-app');
     });
@@ -392,7 +392,7 @@ describe('DescribeTool', () => {
     it('should extract appId from metadata.source', async () => {
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           metadata: {
             source: 'source-app',
           },
@@ -400,7 +400,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].appId).toBe('source-app');
     });
@@ -408,13 +408,13 @@ describe('DescribeTool', () => {
     it('should extract appId from owner.id', async () => {
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           owner: { id: 'owner-app' },
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       expect(result.tools[0].appId).toBe('owner-app');
     });
@@ -422,12 +422,12 @@ describe('DescribeTool', () => {
     it('should extract namespace from tool name as appId', async () => {
       const mockTools = [
         createMockTool({
-          name: 'billing:getInvoice',
+          name: 'billing.getInvoice',
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['billing:getInvoice'] });
+      const result = await tool.execute({ toolNames: ['billing.getInvoice'] });
 
       expect(result.tools[0].appId).toBe('billing');
     });
@@ -448,7 +448,7 @@ describe('DescribeTool', () => {
     it('should prioritize metadata.codecall.appId over other sources', async () => {
       const mockTools = [
         createMockTool({
-          name: 'namespace:tool',
+          name: 'namespace.tool',
           metadata: {
             codecall: { appId: 'primary-app' },
             source: 'secondary-app',
@@ -458,7 +458,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['namespace:tool'] });
+      const result = await tool.execute({ toolNames: ['namespace.tool'] });
 
       expect(result.tools[0].appId).toBe('primary-app');
     });
@@ -466,7 +466,7 @@ describe('DescribeTool', () => {
     it('should use source when codecall.appId is missing', async () => {
       const mockTools = [
         createMockTool({
-          name: 'namespace:tool',
+          name: 'namespace.tool',
           metadata: {
             source: 'source-app',
           },
@@ -475,7 +475,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['namespace:tool'] });
+      const result = await tool.execute({ toolNames: ['namespace.tool'] });
 
       expect(result.tools[0].appId).toBe('source-app');
     });
@@ -485,7 +485,7 @@ describe('DescribeTool', () => {
     it('should generate basic example for simple tool', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:get',
+          name: 'users.get',
           rawInputSchema: {
             type: 'object',
             properties: {
@@ -497,20 +497,20 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:get'] });
+      const result = await tool.execute({ toolNames: ['users.get'] });
 
       expect(result.tools[0].usageExamples).toBeDefined();
       expect(result.tools[0].usageExamples).toBeInstanceOf(Array);
       expect(result.tools[0].usageExamples.length).toBeGreaterThanOrEqual(1);
       expect(result.tools[0].usageExamples[0].description).toBeDefined();
       expect(result.tools[0].usageExamples[0].code).toContain('callTool');
-      expect(result.tools[0].usageExamples[0].code).toContain('users:get');
+      expect(result.tools[0].usageExamples[0].code).toContain('users.get');
     });
 
     it('should generate pagination example for paginated schema', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:list',
+          name: 'users.list',
           rawInputSchema: {
             type: 'object',
             properties: {
@@ -523,16 +523,16 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:list'] });
+      const result = await tool.execute({ toolNames: ['users.list'] });
 
       expect(result.tools[0].usageExamples).toBeDefined();
-      expect(result.tools[0].usageExamples[0].code).toContain('users:list');
+      expect(result.tools[0].usageExamples[0].code).toContain('users.list');
     });
 
     it('should generate search example for search tools', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:search',
+          name: 'users.search',
           rawInputSchema: {
             type: 'object',
             properties: {
@@ -544,10 +544,10 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:search'] });
+      const result = await tool.execute({ toolNames: ['users.search'] });
 
       expect(result.tools[0].usageExamples).toBeDefined();
-      expect(result.tools[0].usageExamples[0].code).toContain('users:search');
+      expect(result.tools[0].usageExamples[0].code).toContain('users.search');
       // Intent detection should produce a search example
       expect(result.tools[0].usageExamples[0].description).toContain('Search');
     });
@@ -555,22 +555,22 @@ describe('DescribeTool', () => {
     it('should generate example when no input schema', async () => {
       const mockTools = [
         createMockTool({
-          name: 'health:check',
+          name: 'health.check',
           rawInputSchema: undefined,
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['health:check'] });
+      const result = await tool.execute({ toolNames: ['health.check'] });
 
       expect(result.tools[0].usageExamples).toBeDefined();
-      expect(result.tools[0].usageExamples[0].code).toContain('health:check');
+      expect(result.tools[0].usageExamples[0].code).toContain('health.check');
     });
 
     it('should generate create example for create tools', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:create',
+          name: 'users.create',
           rawInputSchema: {
             type: 'object',
             properties: {
@@ -584,7 +584,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:create'] });
+      const result = await tool.execute({ toolNames: ['users.create'] });
 
       expect(result.tools[0].usageExamples).toBeDefined();
       expect(result.tools[0].usageExamples[0].description).toContain('Create');
@@ -594,7 +594,7 @@ describe('DescribeTool', () => {
     it('should return at most 5 examples', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:create',
+          name: 'users.create',
           metadata: {
             examples: [
               { description: 'Example 1', input: { email: 'a@a.com' } },
@@ -610,7 +610,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:create'] });
+      const result = await tool.execute({ toolNames: ['users.create'] });
 
       expect(result.tools[0].usageExamples.length).toBe(5);
       expect(result.tools[0].usageExamples[0].description).toBe('Example 1');
@@ -622,7 +622,7 @@ describe('DescribeTool', () => {
     it('should use user-provided examples when available', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:create',
+          name: 'users.create',
           metadata: {
             examples: [
               {
@@ -636,7 +636,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:create'] });
+      const result = await tool.execute({ toolNames: ['users.create'] });
 
       expect(result.tools[0].usageExamples[0].description).toBe('Create an admin user');
       expect(result.tools[0].usageExamples[0].code).toContain('admin@example.com');
@@ -646,7 +646,7 @@ describe('DescribeTool', () => {
     it('should include only the user-provided examples when the tool has some', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:create',
+          name: 'users.create',
           metadata: {
             examples: [
               {
@@ -667,7 +667,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:create'] });
+      const result = await tool.execute({ toolNames: ['users.create'] });
 
       // The tool's own examples show how it is called; a generated one would only guess
       expect(result.tools[0].usageExamples.map((example: { description: string }) => example.description)).toEqual([
@@ -680,7 +680,7 @@ describe('DescribeTool', () => {
     it('should fall back to smart generation when examples is empty array', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:create',
+          name: 'users.create',
           metadata: {
             examples: [],
           },
@@ -688,7 +688,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:create'] });
+      const result = await tool.execute({ toolNames: ['users.create'] });
 
       // Should use smart generation (detect create intent)
       expect(result.tools[0].usageExamples[0].description).toContain('Create');
@@ -697,7 +697,7 @@ describe('DescribeTool', () => {
     it('should fall back to smart generation when examples is not provided', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:delete',
+          name: 'users.delete',
           rawInputSchema: {
             type: 'object',
             properties: {
@@ -709,7 +709,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:delete'] });
+      const result = await tool.execute({ toolNames: ['users.delete'] });
 
       // Should use smart generation (detect delete intent)
       expect(result.tools[0].usageExamples[0].description).toContain('Delete');
@@ -718,7 +718,7 @@ describe('DescribeTool', () => {
     it('should not add a smart-generated example next to user examples', async () => {
       const mockTools = [
         createMockTool({
-          name: 'users:create',
+          name: 'users.create',
           metadata: {
             examples: [
               {
@@ -735,7 +735,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['users:create'] });
+      const result = await tool.execute({ toolNames: ['users.create'] });
 
       expect(result.tools[0].usageExamples.map((example: { description: string }) => example.description)).toEqual([
         'User example 1',
@@ -747,7 +747,7 @@ describe('DescribeTool', () => {
   describe('Example arguments (#647)', () => {
     const toolsUnderTest = [
       createMockTool({
-        name: 'tickets:search',
+        name: 'tickets.search',
         rawInputSchema: {
           type: 'object',
           properties: {
@@ -757,11 +757,11 @@ describe('DescribeTool', () => {
         },
       }),
       createMockTool({
-        name: 'tickets:find',
+        name: 'tickets.find',
         rawInputSchema: { type: 'object', properties: { id: { type: 'string' } } },
       }),
       createMockTool({
-        name: 'tickets:list',
+        name: 'tickets.list',
         rawInputSchema: {
           type: 'object',
           properties: { page: { type: 'number' }, pageSize: { type: 'number' } },
@@ -769,7 +769,7 @@ describe('DescribeTool', () => {
         },
       }),
       createMockTool({
-        name: 'orders:list',
+        name: 'orders.list',
         rawInputSchema: {
           type: 'object',
           properties: { limit: { type: 'number' }, offset: { type: 'number' }, region: { type: 'string' } },
@@ -777,7 +777,7 @@ describe('DescribeTool', () => {
         },
       }),
       createMockTool({
-        name: 'tickets:create',
+        name: 'tickets.create',
         rawInputSchema: {
           type: 'object',
           properties: { title: { type: 'string' }, body: { type: 'string' } },
@@ -785,11 +785,11 @@ describe('DescribeTool', () => {
         },
       }),
       createMockTool({
-        name: 'tickets:get',
+        name: 'tickets.get',
         rawInputSchema: { type: 'object', properties: { ticketId: { type: 'string' } }, required: ['ticketId'] },
       }),
       createMockTool({
-        name: 'tickets:update',
+        name: 'tickets.update',
         rawInputSchema: {
           type: 'object',
           properties: { id: { type: 'string' }, title: { type: 'string' } },
@@ -797,15 +797,15 @@ describe('DescribeTool', () => {
         },
       }),
       createMockTool({
-        name: 'tickets:delete',
+        name: 'tickets.delete',
         rawInputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
       }),
       createMockTool({
-        name: 'tickets:escalate',
+        name: 'tickets.escalate',
         rawInputSchema: { type: 'object', properties: { reason: { type: 'string' } }, required: ['reason'] },
       }),
       createMockTool({
-        name: 'tickets:query',
+        name: 'tickets.query',
         rawInputSchema: { type: 'object', properties: { status: { type: 'string' } } },
         metadata: { examples: [{ description: 'Open tickets', input: { status: 'open' } }] },
       }),
@@ -829,7 +829,7 @@ describe('DescribeTool', () => {
 
     it('builds a search example from the enum filters the tool has, not from a made-up query', async () => {
       const tool = createDescribeTool([toolsUnderTest[0]]);
-      const result = await tool.execute({ toolNames: ['tickets:search'] });
+      const result = await tool.execute({ toolNames: ['tickets.search'] });
 
       expect(await argumentsOfExample(result.tools[0].usageExamples[0].code)).toEqual([{ status: 'open' }]);
     });
@@ -839,7 +839,7 @@ describe('DescribeTool', () => {
     it('should include all required fields in tool output', async () => {
       const mockTools = [
         createMockTool({
-          name: 'test:tool',
+          name: 'test.tool',
           description: 'Test description',
           rawInputSchema: { type: 'object' },
           outputSchema: { type: 'string' },
@@ -850,10 +850,10 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['test:tool'] });
+      const result = await tool.execute({ toolNames: ['test.tool'] });
 
       const toolInfo = result.tools[0];
-      expect(toolInfo).toHaveProperty('name', 'test:tool');
+      expect(toolInfo).toHaveProperty('name', 'test.tool');
       expect(toolInfo).toHaveProperty('appId');
       expect(toolInfo).toHaveProperty('description', 'Test description');
       expect(toolInfo).toHaveProperty('inputSchema');
@@ -866,37 +866,37 @@ describe('DescribeTool', () => {
     it('should use fallback description when not provided', async () => {
       const mockTools = [
         createMockTool({
-          name: 'my:tool',
+          name: 'my.tool',
         }),
       ];
       // Remove the description metadata
       mockTools[0].metadata = { description: '' };
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['my:tool'] });
+      const result = await tool.execute({ toolNames: ['my.tool'] });
 
-      expect(result.tools[0].description).toBe('Tool: my:tool');
+      expect(result.tools[0].description).toBe('Tool: my.tool');
     });
 
     it('should include inputSchema as null when not provided', async () => {
       const mockTools = [
         createMockTool({
-          name: 'simple:tool',
+          name: 'simple.tool',
           rawInputSchema: undefined,
         }),
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['simple:tool'] });
+      const result = await tool.execute({ toolNames: ['simple.tool'] });
 
       expect(result.tools[0].inputSchema).toBeNull();
     });
 
     it('should not include notFound when all tools found', async () => {
-      const mockTools = [createMockTool({ name: 'a:tool' }), createMockTool({ name: 'b:tool' })];
+      const mockTools = [createMockTool({ name: 'a.tool' }), createMockTool({ name: 'b.tool' })];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['a:tool', 'b:tool'] });
+      const result = await tool.execute({ toolNames: ['a.tool', 'b.tool'] });
 
       expect(result.notFound).toBeUndefined();
     });
@@ -921,30 +921,30 @@ describe('DescribeTool', () => {
       expect(result.tools).toHaveLength(1);
     });
 
-    it('should handle tool name with multiple colons', async () => {
-      const mockTools = [createMockTool({ name: 'app:module:action' })];
+    it('should handle tool name with several namespace separators', async () => {
+      const mockTools = [createMockTool({ name: 'app.module.action' })];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['app:module:action'] });
+      const result = await tool.execute({ toolNames: ['app.module.action'] });
 
       expect(result.tools).toHaveLength(1);
-      expect(result.tools[0].appId).toBe('app'); // First part before colon
+      expect(result.tools[0].appId).toBe('app'); // First part before the dot
     });
 
     it('should handle special characters in tool name', async () => {
-      const mockTools = [createMockTool({ name: 'app_v2:get-user_info' })];
+      const mockTools = [createMockTool({ name: 'app_v2.get-user_info' })];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['app_v2:get-user_info'] });
+      const result = await tool.execute({ toolNames: ['app_v2.get-user_info'] });
 
       expect(result.tools).toHaveLength(1);
-      expect(result.tools[0].name).toBe('app_v2:get-user_info');
+      expect(result.tools[0].name).toBe('app_v2.get-user_info');
     });
 
     it('should handle complex input schema', async () => {
       const mockTools = [
         createMockTool({
-          name: 'complex:tool',
+          name: 'complex.tool',
           rawInputSchema: {
             type: 'object',
             properties: {
@@ -965,7 +965,7 @@ describe('DescribeTool', () => {
       ];
 
       const tool = createDescribeTool(mockTools);
-      const result = await tool.execute({ toolNames: ['complex:tool'] });
+      const result = await tool.execute({ toolNames: ['complex.tool'] });
 
       expect(result.tools[0].inputSchema).toBeDefined();
       expect(result.tools[0].inputSchema?.properties?.nested).toBeDefined();
@@ -981,13 +981,13 @@ describe('DescribeTool', () => {
 
     it('should reject duplicate tool names', () => {
       const schema = z.object(describeToolInputSchema);
-      const result = schema.safeParse({ toolNames: ['users:list', 'billing:get', 'users:list'] });
+      const result = schema.safeParse({ toolNames: ['users.list', 'billing.get', 'users.list'] });
       expect(result.success).toBe(false);
     });
 
     it('should accept unique tool names', () => {
       const schema = z.object(describeToolInputSchema);
-      const result = schema.safeParse({ toolNames: ['users:list', 'billing:get'] });
+      const result = schema.safeParse({ toolNames: ['users.list', 'billing.get'] });
       expect(result.success).toBe(true);
     });
   });

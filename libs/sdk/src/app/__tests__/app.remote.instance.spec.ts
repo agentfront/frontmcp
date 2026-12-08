@@ -125,7 +125,7 @@ describe('App.remote()', () => {
     it("with default: 'exclude', proxies only what include names", async () => {
       const srv = await createGateway({ filter: { default: 'exclude', include: { tools: ['echo'] } } });
 
-      expect((await srv.listTools()).tools.map((t) => t.name)).toEqual(['up:echo']);
+      expect((await srv.listTools()).tools.map((t) => t.name)).toEqual(['up.echo']);
       expect((await srv.listResources()).resources).toEqual([]);
       expect((await srv.listPrompts()).prompts).toEqual([]);
     });
@@ -144,8 +144,8 @@ describe('App.remote()', () => {
       const { tools } = await srv.listTools();
       const { prompts } = await srv.listPrompts();
       expect(resources.map((r) => r.uri)).toEqual(['test://status']);
-      expect(tools.map((t) => t.name)).toEqual(['up:echo']);
-      expect(prompts.map((p) => p.name)).toEqual(['up:greeting']);
+      expect(tools.map((t) => t.name)).toEqual(['up.echo']);
+      expect(prompts.map((p) => p.name)).toEqual(['up.greeting']);
     });
 
     it('lists the entries of every remote once when the gateway has several remotes', async () => {
@@ -166,10 +166,10 @@ describe('App.remote()', () => {
 
       // The three remotes share the URI test://status and the URI template test://items/{id}: each names one
       // resource, the first remote's (#766)
-      expect(templates).toEqual(['a:item']);
-      expect(tools).toEqual(['a:echo', 'b:echo', 'c:echo']);
-      expect(prompts).toEqual(['a:greeting', 'b:greeting', 'c:greeting']);
-      expect(resources).toEqual(['a:status']);
+      expect(templates).toEqual(['a.item']);
+      expect(tools).toEqual(['a.echo', 'b.echo', 'c.echo']);
+      expect(prompts).toEqual(['a.greeting', 'b.greeting', 'c.greeting']);
+      expect(resources).toEqual(['a.status']);
     });
 
     it('does not pile up copies when the capability cache expires and the remote is re-discovered', async () => {
@@ -187,12 +187,12 @@ describe('App.remote()', () => {
       expect(discover.mock.calls.length).toBeGreaterThanOrEqual(3);
       expect(resourceTemplates.map((t) => t.uriTemplate)).toEqual(['test://items/{id}']);
       expect(resources.map((r) => r.uri)).toEqual(['test://status']);
-      expect(tools.map((t) => t.name)).toEqual(['up:echo']);
-      expect(prompts.map((p) => p.name)).toEqual(['up:greeting']);
+      expect(tools.map((t) => t.name)).toEqual(['up.echo']);
+      expect(prompts.map((p) => p.name)).toEqual(['up.greeting']);
     });
 
     it('skips a remote tool named like a local alias and loads the rest, once per discovery', async () => {
-      @Tool({ name: 'local_echo', aliases: ['up:echo'], inputSchema: {} })
+      @Tool({ name: 'local_echo', aliases: ['up.echo'], inputSchema: {} })
       class LocalEchoTool extends ToolContext {
         async execute() {
           return 'local';
@@ -211,11 +211,11 @@ describe('App.remote()', () => {
         apps: [LocalApp, App.remote('http://localhost:65530/mcp', { name: 'upstream', namespace: 'up', cacheTTL: 1 })],
       });
 
-      expect((await server.listTools()).tools.map((t) => t.name).sort()).toEqual(['local_echo', 'up:ping']);
+      expect((await server.listTools()).tools.map((t) => t.name).sort()).toEqual(['local_echo', 'up.ping']);
       await tick();
-      expect((await server.listTools()).tools.map((t) => t.name).sort()).toEqual(['local_echo', 'up:ping']);
-      expect((await server.listPrompts()).prompts.map((p) => p.name)).toEqual(['up:greeting']);
-      expect(JSON.stringify((await server.callTool('up:echo', {})).content)).toContain('local');
+      expect((await server.listTools()).tools.map((t) => t.name).sort()).toEqual(['local_echo', 'up.ping']);
+      expect((await server.listPrompts()).prompts.map((p) => p.name)).toEqual(['up.greeting']);
+      expect(JSON.stringify((await server.callTool('up.echo', {})).content)).toContain('local');
     });
 
     it('drops entries the remote no longer offers after a re-discovery', async () => {

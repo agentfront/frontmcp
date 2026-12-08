@@ -101,8 +101,8 @@ describe('ESM CLI/Bin Mode E2E', () => {
     const toolNames = tools.map((t) => t.name);
     log('[TEST] CLI tools:', toolNames);
 
-    expect(toolNames).toContain('esm:echo');
-    expect(toolNames).toContain('esm:add');
+    expect(toolNames).toContain('esm.echo');
+    expect(toolNames).toContain('esm.add');
   });
 
   // ═══════════════════════════════════════════════════════════════
@@ -110,13 +110,13 @@ describe('ESM CLI/Bin Mode E2E', () => {
   // ═══════════════════════════════════════════════════════════════
 
   it('calls ESM tool echo in CLI mode', async () => {
-    const result = await client.callTool('esm:echo', { message: 'cli-test' });
+    const result = await client.callTool('esm.echo', { message: 'cli-test' });
     const text = (result.content as Array<{ type: string; text: string }>)[0]?.text;
     expect(text).toContain('cli-test');
   });
 
   it('calls ESM tool add in CLI mode', async () => {
-    const result = await client.callTool('esm:add', { a: 10, b: 20 });
+    const result = await client.callTool('esm.add', { a: 10, b: 20 });
     const text = (result.content as Array<{ type: string; text: string }>)[0]?.text;
     expect(text).toBe('30');
   });
@@ -147,6 +147,40 @@ describe('ESM CLI/Bin Mode E2E', () => {
     }
   });
 
+  it('refuses to start two apps of one package that both rely on the default namespace', async () => {
+    const { connect, App, LogLevel } = await import('@frontmcp/sdk');
+    if (!esmServer) throw new Error('ESM package server was not started');
+
+    await expect(
+      connect(
+        {
+          info: { name: 'ESM CLI Default Namespaces', version: '0.1.0' },
+          loader: { url: `http://127.0.0.1:${esmServer.info.port}` },
+          apps: [App.esm('@test/esm-tools@^1.0.0'), App.esm('@test/esm-tools@1.0.0')],
+          logging: { level: LogLevel.Warn },
+        },
+        { mode: 'cli' },
+      ),
+    ).rejects.toThrow(/Two apps share the id "esm-tools".*`namespace`/);
+  });
+
+  it('refuses to start when a namespace makes a tool name longer than 128 characters', async () => {
+    const { connect, App, LogLevel } = await import('@frontmcp/sdk');
+    if (!esmServer) throw new Error('ESM package server was not started');
+
+    await expect(
+      connect(
+        {
+          info: { name: 'ESM CLI Long Names', version: '0.1.0' },
+          loader: { url: `http://127.0.0.1:${esmServer.info.port}` },
+          apps: [App.esm('@test/esm-tools@^1.0.0', { namespace: 'n'.repeat(125) })],
+          logging: { level: LogLevel.Off },
+        },
+        { mode: 'cli' },
+      ),
+    ).rejects.toThrow(/characters long; MCP allows at most 128/);
+  });
+
   it('second client with different namespace loads independently', async () => {
     const { connect, App, LogLevel } = await import('@frontmcp/sdk');
     if (!esmServer) throw new Error('ESM package server was not started');
@@ -171,7 +205,7 @@ describe('ESM CLI/Bin Mode E2E', () => {
     try {
       const tools = await customClient.listTools();
       const toolNames = tools.map((t) => t.name);
-      expect(toolNames).toContain('custom:echo');
+      expect(toolNames).toContain('custom.echo');
     } finally {
       await customClient.close();
     }

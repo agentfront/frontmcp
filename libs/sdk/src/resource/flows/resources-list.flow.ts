@@ -1,5 +1,7 @@
 // file: libs/sdk/src/resource/flows/resources-list.flow.ts
 
+import { namespacedName } from '@frontmcp/utils';
+
 import {
   Flow,
   FlowBase,
@@ -19,10 +21,12 @@ import { ListResourcesRequestSchema, ListResourcesResultSchema, type Resource } 
 import { annotationsForClient, callerClientProfile, type ClientNameSources } from '../../answer';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
+import { listHookSlicesOf } from '../../hooks/own-app-slices';
 import { SEP_2640_META_NAMESPACE } from '../../skill/sep-2640/sep-2640.constants';
 import { filterServableSkills } from '../../skill/skill-filter.helper';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
+import { appOwnerIdOf } from '../../utils/lineage.utils';
 
 const inputSchema = z.object({
   request: ListResourcesRequestSchema,
@@ -79,6 +83,12 @@ const { Stage } = FlowHooksOf('resources:list-resources');
   access: 'public',
 })
 export default class ResourcesListFlow extends FlowBase<typeof name> {
+  /** Each app's list hooks run on that app's resources only (BC2-042). */
+  static override readonly listHookSlices = listHookSlicesOf(['resources', 'resolvedResources'], (item, scope) => {
+    const entry = (item as { resource?: ResourceEntry }).resource;
+    return entry ? appOwnerIdOf(scope.resources.lineageOf(entry as never) ?? [], entry.owner) : undefined;
+  });
+
   logger = this.scopeLogger.child('ResourcesListFlow');
 
   private sample<T>(arr: T[], n = 5): T[] {
@@ -313,7 +323,7 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
 
       const resolved = found.map(({ ownerName, resource }) => {
         const baseName = resource.metadata.name;
-        const finalName = conflicts.has(baseName) ? `${ownerName}:${baseName}` : baseName;
+        const finalName = conflicts.has(baseName) ? namespacedName(ownerName, baseName) : baseName;
         return { ownerName, resource, finalName };
       });
 

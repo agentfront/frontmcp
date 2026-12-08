@@ -172,7 +172,7 @@ import { ApiClientProvider, ConfigProvider } from './apps/main/providers';
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MainApp],
-  providers: [ConfigProvider, ApiClientProvider], // Server-scoped: shared across all apps
+  providers: [ConfigProvider, ApiClientProvider], // One instance per server, shared by every app and endpoint
 })
 class MyServer {}
 ```

@@ -194,7 +194,7 @@ describe('publicAccess with names two apps share', () => {
     const server = await createTestFetchServer({
       info: { name: 'desk', version: '1.0.0' },
       apps: [DeskApp, BillingApp],
-      auth: { mode: 'public', publicAccess: { tools: ['billing:search'], prompts: ['billing:summarize'] } },
+      auth: { mode: 'public', publicAccess: { tools: ['billing.search'], prompts: ['billing.summarize'] } },
     });
     servers.push(server);
     const send = await session(server);
@@ -206,8 +206,8 @@ describe('publicAccess with names two apps share', () => {
     const toolCall = await send('tools/call', { name: toolNames[0], arguments: {} });
     const promptGet = await send('prompts/get', { name: promptNames[0] });
 
-    expect(toolNames).toEqual(['billing:search']);
-    expect(promptNames).toEqual(['billing:summarize']);
+    expect(toolNames).toEqual(['billing.search']);
+    expect(promptNames).toEqual(['billing.summarize']);
     expect(JSON.stringify(toolCall)).toContain('billing results');
     expect(JSON.stringify(promptGet)).toContain('billing summary');
   });

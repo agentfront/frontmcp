@@ -21,7 +21,7 @@ import { ApprovalStoreToken } from '../approval.symbols';
 import type { ApprovalAuditEvent } from '../audit/approval-audit';
 import { ApprovalScope } from '../types';
 
-const TOOL_ID = 'ops:deploy';
+const TOOL_ID = 'ops.deploy';
 const CALLER: DirectAuthContext = { sessionId: 'session-secret-1', user: { sub: 'alice' }, token: 'alice-token' };
 
 const records: LogRecord[] = [];

@@ -59,7 +59,7 @@ class ApproveDelete extends ToolContext {
     );
     if (answer.status !== 'accept' || !answer.content?.allow) return { approved: false };
 
-    await this.approval.grantSessionApproval('help-desk:delete_ticket', {
+    await this.approval.grantSessionApproval('help-desk.delete_ticket', {
       grantedBy: userGrantor(this.auth.user.sub),
     });
     return { approved: true };
@@ -138,10 +138,10 @@ signed-in user. After the user says yes, pass a grantor that says so:
 import { policyGrantor, userGrantor } from '@frontmcp/plugin-approval';
 
 // { source: 'user', identifier: 'user-123', displayName: 'Jane Doe', method: 'interactive' }
-await this.approval.grantUserApproval('ops:deploy', { grantedBy: userGrantor('user-123', 'Jane Doe') });
+await this.approval.grantUserApproval('ops.deploy', { grantedBy: userGrantor('user-123', 'Jane Doe') });
 
 // { source: 'policy', identifier: 'safe-list', method: 'implicit' }
-await this.approval.grantSessionApproval('ops:deploy', { grantedBy: policyGrantor('safe-list') });
+await this.approval.grantSessionApproval('ops.deploy', { grantedBy: policyGrantor('safe-list') });
 ```
 
 The other grantor helpers are `adminGrantor`, `systemGrantor`, `agentGrantor`, `apiGrantor`, `oauthGrantor`,
@@ -225,7 +225,7 @@ const toDeployer = extendDelegation(toPlanner, 'deploy-agent', { purpose: 'deplo
 // { delegatorId: 'planner-agent', delegateId: 'deploy-agent', purpose: 'deploy step',
 //   chain: [{ delegatorId: 'user-123', delegateId: 'planner-agent', purpose: 'release' }] }
 
-await this.approval.grantSessionApproval('ops:deploy', { grantedBy: agentGrantor('deploy-agent', toDeployer) });
+await this.approval.grantSessionApproval('ops.deploy', { grantedBy: agentGrantor('deploy-agent', toDeployer) });
 ```
 
 `maxDelegationDepth` (default `3`) bounds the chain, counting the delegation itself: `toPlanner` is 1 deep,

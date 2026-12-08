@@ -82,7 +82,7 @@ describe('ui.htmlResponsePrefix', () => {
     expect(page.text).toContain('<div id="weather">Lisbon</div>');
   });
 
-  it("sends it for a 'hybrid' tool too, which gives a Claude client no other UI", async () => {
+  it("sends it for a removed 'hybrid' tool too, which is served as 'static' (BC2-043)", async () => {
     const [, page] = await content('hybrid_weather', CLAUDE);
     expect(page.text).toContain('<div id="weather">Lisbon</div>');
   });

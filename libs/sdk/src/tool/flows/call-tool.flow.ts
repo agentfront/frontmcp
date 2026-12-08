@@ -55,12 +55,7 @@ import {
 import { callSurfaceOf, entryUnavailableError, isOfferedOnSurface } from '../../common/availability';
 import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-policy';
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
-import {
-  lookupTool,
-  ownerQualifiedName,
-  toolAliasesOf,
-  toolNameCandidates,
-} from '../../common/utils/tool-lookup.utils';
+import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
 import { runOnSurface } from '../../context/call-surface';
 import { getRunningTool, runAsTool } from '../../context/running-tool';
 import { canDeliverNotifications, handleWaitingFallback, type FallbackHandlerDeps } from '../../elicitation/helpers';
@@ -90,6 +85,7 @@ import {
 import { entryFailure } from '../../errors/mcp-answer';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
+import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { type Scope } from '../../scope';
@@ -323,7 +319,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       tool = lookupTool(scope, toolName);
     }
     if (tool && (await loadAppOfPlaceholder(scope, tool, 'tools'))) tool = lookupTool(scope, toolName);
-    if (!tool) return undefined;
+    // A name no app has reaches the server's hooks only, never those of a plugin installed on an app (BC2-042)
+    if (!tool) return UNKNOWN_ENTRY_OWNER;
     resolvedTools.remember(rawInput, toolName, tool);
     return hookOwnerIdOf(scope.tools.lineageOf(tool) ?? [], tool.owner);
   }
@@ -492,7 +489,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // When the resolution came through the alias rather than the original
     // request name, log a one-time deprecation hint so callers can migrate
     // off the legacy spelling.
-    const exactNames = [name, ownerQualifiedName(name)];
+    const exactNames = [name];
     if (tool && toolAliasesOf(tool).includes(name)) {
       this.logAliasCall(tool, name);
     } else if (tool && !exactNames.includes(tool.fullName) && !exactNames.includes(tool.name)) {
@@ -1583,9 +1580,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     try {
       const scope = this.scope;
-      const { buildToolResponseContent, isUIRenderFailure, MCP_APPS_MIME_TYPE, resolveServingMode } = await import(
-        '../ui/ui-render.js'
-      );
+      const { buildToolResponseContent, isUIRenderFailure, resolveServingMode } = await import('../ui/ui-render.js');
 
       const requestId: string = randomUUID();
 
@@ -1631,29 +1626,6 @@ export default class CallToolFlow extends FlowBase<typeof name> {
           tool: tool.metadata.name,
           platform: platformType,
           servingMode,
-        });
-      } else if (servingMode === 'hybrid') {
-        // For hybrid mode: build the component payload
-        const componentPayload = scope.toolUI.buildHybridComponentPayload({
-          toolName: tool.metadata.name,
-          template: tool.metadata.ui?.template,
-          uiConfig: tool.metadata.ui,
-        });
-
-        if (componentPayload) {
-          uiMeta = {
-            'ui/component': componentPayload,
-            'ui/type': componentPayload['type'],
-            'ui/mimeType': MCP_APPS_MIME_TYPE,
-          };
-        }
-
-        this.logger.verbose('applyUI: UI using hybrid mode (structured data + component)', {
-          tool: tool.metadata.name,
-          platform: platformType,
-          hasComponent: !!componentPayload,
-          componentType: componentPayload?.['type'],
-          componentHash: componentPayload?.['hash'],
         });
       } else {
         // For inline mode (default): render HTML with data embedded

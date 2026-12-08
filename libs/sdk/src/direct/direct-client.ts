@@ -20,7 +20,7 @@ import {
   type ReadResourceResult,
   type ServerCapabilities,
 } from '@frontmcp/protocol';
-import { fileExists, pathResolve, randomUUID } from '@frontmcp/utils';
+import { fileExists, pathResolve, randomUUID, type ProviderToolNames } from '@frontmcp/utils';
 
 import { loadProtocolClient } from '#protocol-client';
 
@@ -73,6 +73,7 @@ import {
   detectPlatform,
   formatResultForPlatform,
   formatToolsForPlatform,
+  providerToolNamesFor,
   type FormattedToolResult,
   type FormattedTools,
 } from './llm-platform';
@@ -98,6 +99,8 @@ export class DirectClientImpl implements DirectClient {
   private readonly sessionId: string;
   private readonly clientInfo: ClientInfo;
   private readonly platform: LLMPlatform;
+  /** The provider names of the last `listTools()`, so `callTool()` takes the name the model calls back with. */
+  private providerToolNames?: ProviderToolNames;
   private readonly serverInfo: Implementation;
   private readonly capabilities: ServerCapabilities;
   private closeServer?: () => Promise<void>;
@@ -327,7 +330,8 @@ export class DirectClientImpl implements DirectClient {
       const result: ListToolsResult = await this.mcpClient.listTools(cursor ? { cursor } : undefined);
       return { items: result.tools, nextCursor: result.nextCursor };
     });
-    return formatToolsForPlatform(tools, this.platform);
+    this.providerToolNames = providerToolNamesFor(tools, this.platform);
+    return formatToolsForPlatform(tools, this.platform, this.providerToolNames);
   }
 
   async callTool(
@@ -337,7 +341,7 @@ export class DirectClientImpl implements DirectClient {
   ): Promise<FormattedToolResult> {
     // The MCP client sends a progress token with the call when it has a progress callback
     const result = await this.mcpClient.callTool(
-      { name, arguments: args ?? {} },
+      { name: this.providerToolNames?.toMcp(name) ?? name, arguments: args ?? {} },
       undefined,
       options?.onProgress && { onprogress: options.onProgress },
     );

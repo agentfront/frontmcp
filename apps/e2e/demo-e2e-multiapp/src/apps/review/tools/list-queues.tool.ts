@@ -11,7 +11,7 @@ type Input = z.infer<z.ZodObject<typeof inputSchema>>;
 type Output = z.infer<typeof outputSchema>;
 
 @Tool({
-  name: 'list',
+  name: 'queues',
   description: 'List the review queues',
   inputSchema,
   outputSchema,

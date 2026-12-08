@@ -11,6 +11,8 @@ const esmServerUrl = `http://127.0.0.1:${parseInt(process.env['ESM_SERVER_PORT']
     App.esm('@test/esm-multi@^1.0.0', { namespace: 'multi' }),
     App.esm('@test/esm-decorated@^1.0.0', { namespace: 'dec' }),
     App.esm('@test/esm-full@^1.0.0', { namespace: 'full' }),
+    // No namespace: the tools are named after the unscoped package name, `esm-tools-decorated`
+    App.esm('@test/esm-tools-decorated@^1.0.0'),
   ],
   logging: { level: LogLevel.Warn },
   http: { port },

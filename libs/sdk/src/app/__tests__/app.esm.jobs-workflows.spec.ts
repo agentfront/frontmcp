@@ -300,7 +300,7 @@ describe('App.esm() jobs and workflows across versions', () => {
     await poll();
 
     expect(scopeOf(srv).jobs).toBeUndefined();
-    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['acme:echo']);
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['acme.echo']);
   });
 
   it('lets a job run that started on the old version finish on it', async () => {

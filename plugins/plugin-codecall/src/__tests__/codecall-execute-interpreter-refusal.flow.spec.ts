@@ -1,5 +1,5 @@
 /**
- * `codecall:execute` with `vm.runtime: 'interpreter'` against an Enclave worker entry that does not
+ * `codecall.execute` with `vm.runtime: 'interpreter'` against an Enclave worker entry that does not
  * export the validated AgentScript runner, driven through a real server.
  *
  * CodeCall refuses the run before any of the script executes, says why, and does not fall back to
@@ -25,7 +25,7 @@ class ListUsersTool extends ToolContext {
   }
 }
 
-describe("codecall:execute with vm.runtime 'interpreter' and no validated runner", () => {
+describe("codecall.execute with vm.runtime 'interpreter' and no validated runner", () => {
   let client: Client;
   let closeServer: () => Promise<void>;
 
@@ -57,7 +57,7 @@ describe("codecall:execute with vm.runtime 'interpreter' and no validated runner
   });
 
   async function run(script: string): Promise<{ status: string; error?: Record<string, unknown> }> {
-    const result = (await client.callTool({ name: 'codecall:execute', arguments: { script } })) as CallToolResult;
+    const result = (await client.callTool({ name: 'codecall.execute', arguments: { script } })) as CallToolResult;
     if (result.structuredContent) return result.structuredContent as never;
     const [first] = result.content;
     if (first?.type !== 'text') throw new Error('the tool returned no text content');

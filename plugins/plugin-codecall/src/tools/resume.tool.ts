@@ -29,7 +29,7 @@ import {
  * the run and may still call every tool whose result it replays; the run's own checks and review apply to the rest.
  */
 @Tool({
-  name: 'codecall:resume',
+  name: 'codecall.resume',
   cache: { ttl: 0, slideWindow: false },
   codecall: { enabledInCodeCall: false, visibleInListTools: true },
   description: resumeToolDescription,
@@ -66,7 +66,7 @@ export default class ResumeTool extends CodeCallScriptTool {
   }
 
   /**
-   * The server's reviewers' answer to the corrected call, as the one-call script `codecall:invoke` would send: they judge
+   * The server's reviewers' answer to the corrected call, as the one-call script `codecall.invoke` would send: they judge
    * scripts, and the stored script does not hold these arguments. Undefined when they allow it, or none are configured.
    */
   private async reviewCorrection(

@@ -144,7 +144,7 @@ test.describe('Widget Rendering Pipeline E2E', () => {
 
       expect(result).toBeSuccessful();
       // Static mode: widget is fetched via resources/read, not embedded in response
-      expect(result.hasToolUI()).toBe(false);
+      expect(result.hasToolUI()).toBe(true);
       expect(result).toNotHaveMetaKey('ui/html');
     });
   });

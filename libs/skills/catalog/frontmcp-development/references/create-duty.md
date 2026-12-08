@@ -163,7 +163,8 @@ Two different classes whose duties share a name in one server (both `name: 'swee
 second one to start fails with
 `DutyNameConflictError` (`DUTY_NAME_CONFLICT`): `Duty "sweep" of server "demo" is declared by two classes in this
 process (A and B): give one of them its own name with @Duty({ name })`. The same class built twice (a top-level
-provider of a `splitByApp` server is built once per app) is not a conflict: its copies share one lease.
+provider marked `perEndpoint: true`, built once per endpoint) is not a conflict: its copies share one lease. A
+top-level provider without it is built once per server, so it is one copy with one lease (2.0).
 
 When auto-update replaces a version of an `App.esm()` package, the old version's duties stop (the run in flight
 aborted and awaited, the lease released) before the new version's start, so the new class takes the name without a
@@ -400,7 +401,7 @@ Each run is a work span named by the duty, so with `observability.stalls` on, a 
 | Long runs            | Check `signal.aborted` between steps                       | Ignore `signal`                                       | A run that lost its lease keeps going until it looks                                            |
 | Stable names         | `@Duty({ name: 'prune-cache', ... })` in a minified build  | Rely on the class name after minification             | The lease key comes from the name                                                               |
 | Scripts              | `createContainer({ runBackground: true, info: { name } })` | Expect `createContainer()` to start duties on its own | A container never runs duties unless asked, so a script that only needs the providers runs none |
-| `splitByApp` servers | The duty in one `@App`'s `providers`                       | The duty in the top-level `providers`                 | Every app's scope builds a top-level provider: one lease, several copies                        |
+| `splitByApp` servers | The duty in the top-level `providers`, or one `@App`'s     | The duty with `perEndpoint: true`                     | A top-level provider is one per server; `perEndpoint` builds a copy per endpoint for one lease  |
 
 ## Verification Checklist
 

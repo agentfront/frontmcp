@@ -92,9 +92,9 @@ describe('App.esm() skills and agents', () => {
       'skill://triage/SKILL.md',
     ]);
     const skills = scopeOf(srv).skills;
-    expect(skills.findByName('review')?.getToolNames()).toEqual(['acme:echo']);
+    expect(skills.findByName('review')?.getToolNames()).toEqual(['acme.echo']);
     expect(skills.findByName('summarize')?.getToolRefs()).toEqual([
-      { name: 'acme:echo', purpose: 'Send the summary', required: false },
+      { name: 'acme.echo', purpose: 'Send the summary', required: false },
       { name: 'other_tool', required: false },
     ]);
     const read = await srv.readResource('skill://review/SKILL.md');
@@ -228,7 +228,7 @@ describe('App.esm() skills and agents across versions', () => {
 
     expect(textOf(await srv.callTool('invoke_helper', {}))).toBe('new');
     expect(await skillUris(srv)).toContain('skill://review/SKILL.md');
-    expect(scopeOf(srv).skills.findByName('review')?.getToolNames()).toEqual(['acme:echo']);
+    expect(scopeOf(srv).skills.findByName('review')?.getToolNames()).toEqual(['acme.echo']);
   });
 
   it('keeps the loaded version when the new one exports a skill that is not one', async () => {

@@ -21,7 +21,7 @@ interface JsonRpcMessage {
   error?: { code: number; message: string };
 }
 
-/** What `codecall:execute` answers. */
+/** What `codecall.execute` answers. */
 export interface ExecuteOutcome {
   status: string;
   result?: unknown;
@@ -115,7 +115,7 @@ export class CodecallWorker {
   }
 
   execute(script: string): Promise<ExecuteOutcome> {
-    return this.callTool<ExecuteOutcome>('codecall:execute', { script });
+    return this.callTool<ExecuteOutcome>('codecall.execute', { script });
   }
 
   async stop(): Promise<void> {

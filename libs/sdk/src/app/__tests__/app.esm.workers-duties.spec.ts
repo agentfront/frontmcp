@@ -183,7 +183,7 @@ describe('App.esm() workers and duties across versions', () => {
       () => liveRuns('leased').includes('leased 1.1.0') && dutyRuns.slice(dutyRunsAtReplace).includes('1.1.0'),
     );
 
-    expect(textOf(await srv.callTool('acme:version', {}))).toBe('1.1.0');
+    expect(textOf(await srv.callTool('acme.version', {}))).toBe('1.1.0');
     expect(runsOf('leased')).toEqual([
       { who: 'leased 1.0.0', aborted: true, alongside: [] },
       { who: 'leased 1.1.0', aborted: false, alongside: [] },
@@ -236,7 +236,7 @@ describe('App.esm() workers and duties across versions', () => {
     await poll();
     await until(() => liveRuns('process').length === 1 && liveRuns('leased').length === 1);
 
-    expect(textOf(await srv.callTool('acme:version', {}))).toBe('1.0.0');
+    expect(textOf(await srv.callTool('acme.version', {}))).toBe('1.0.0');
     expect(runsOf('process')).toEqual([
       { who: 'process 1.0.0', aborted: true, alongside: [] },
       { who: 'process 1.0.0', aborted: false, alongside: [] },
@@ -280,7 +280,7 @@ describe('App.esm() workers and duties across versions', () => {
           dutyRuns.slice(dutyRunsAtRollback).includes('1.0.0'),
       );
 
-      expect(textOf(await srv.callTool('acme:version', {}))).toBe('1.0.0');
+      expect(textOf(await srv.callTool('acme.version', {}))).toBe('1.0.0');
       expect(runsOf('process')).toEqual([
         { who: 'process 1.0.0', aborted: true, alongside: [] },
         { who: 'process 1.1.0', aborted: true, alongside: [] },

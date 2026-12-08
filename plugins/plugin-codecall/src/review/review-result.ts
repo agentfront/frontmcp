@@ -7,7 +7,7 @@ import type {
 } from '../tools/execute.schema';
 import { approvalAfterEffectsFindings, type CodeCallReviewOutcome, type PendingApproval } from './run-review';
 
-/** A `codecall:execute` result the review gave. */
+/** A `codecall.execute` result the review gave. */
 export type CodeCallReviewResult =
   | CodeCallNeedsChangesResult
   | CodeCallNeedsApprovalResult

@@ -1,5 +1,5 @@
 /**
- * What `codecall:execute` tells a model about a script it refused or a value over a limit, the same on both
+ * What `codecall.execute` tells a model about a script it refused or a value over a limit, the same on both
  * runtimes (#1329, #1330). Up to 1.12.2 a script with `new Set()` was refused as `"__safe_Set"`, the interpreter
  * runtime named no issue at all, and a tool result over `vm.maxSanitizeProperties` ended the script with
  * "Tool handler return value exceeds maximum properties (2000)." naming neither the tool nor the count.
@@ -56,7 +56,7 @@ async function startServer(runtime: 'node-vm' | 'interpreter') {
 
   return {
     async run(script: string): Promise<ExecuteOutcome> {
-      const result = (await client.callTool({ name: 'codecall:execute', arguments: { script } })) as CallToolResult;
+      const result = (await client.callTool({ name: 'codecall.execute', arguments: { script } })) as CallToolResult;
       if (result.structuredContent) return result.structuredContent as unknown as ExecuteOutcome;
       const [first] = result.content;
       if (first?.type !== 'text') throw new Error('the tool returned no text content');
@@ -69,7 +69,7 @@ async function startServer(runtime: 'node-vm' | 'interpreter') {
   };
 }
 
-describe.each(['node-vm', 'interpreter'] as const)('codecall:execute feedback on the %s runtime', (runtime) => {
+describe.each(['node-vm', 'interpreter'] as const)('codecall.execute feedback on the %s runtime', (runtime) => {
   let server: Awaited<ReturnType<typeof startServer>>;
 
   beforeAll(async () => {

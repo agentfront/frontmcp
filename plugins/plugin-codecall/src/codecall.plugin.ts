@@ -284,7 +284,7 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
   }
 
   /**
-   * The CodeCall meta-tools. `codecall:search` and `codecall:execute` describe the `topK` and the
+   * The CodeCall meta-tools. `codecall.search` and `codecall.execute` describe the `topK` and the
    * script limits these options give, since the model plans its calls from those descriptions.
    */
   static override dynamicTools(options: CodeCallPluginOptionsInput): ToolType[] {
@@ -324,16 +324,17 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
    *
    * Modes:
    * - codecall_only: Hide all tools from list_tools except CodeCall meta-tools.
-   *                  All other tools must be discovered via codecall:search.
+   *                  All other tools must be discovered via codecall.search.
    * - codecall_opt_in: Show tools in list_tools unless they set visibleInListTools: false. Tools opt-in to CodeCall via metadata.
    * - metadata_driven: Use per-tool metadata.codecall to control visibility in list_tools.
    *
-   * CodeCall meta-tools (codecall:search, codecall:describe, codecall:execute, codecall:invoke)
+   * CodeCall meta-tools (codecall.search, codecall.describe, codecall.execute, codecall.invoke)
    * are ALWAYS visible regardless of mode.
    *
-   * List hooks run for every app's tools; each instance judges only the tools its direct-call gate judges.
+   * It runs on the whole list (`appliesTo: 'all-apps'`) and judges only the tools its direct-call gate judges, so a
+   * tool is listed and called on the answer of one instance.
    */
-  @ListToolsHook.Did('resolveConflicts', { priority: 1000 })
+  @ListToolsHook.Did('resolveConflicts', { priority: 1000, appliesTo: 'all-apps' })
   async adjustListTools(flowCtx: FlowCtxOf<'tools:list-tools'>) {
     const logger = this.getLogger();
     const { resolvedTools } = flowCtx.state;
@@ -364,8 +365,8 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
    * control on its own: a client that knew the name called it directly, past that policy. The
    * refusal is the one an unknown tool gets, so it does not reveal that the tool exists.
    *
-   * Calls dispatched in process still reach it: CodeCall's own (`codecall:execute`,
-   * `codecall:invoke`) and a tool, agent or job composing with it through `this.callTool()`. The
+   * Calls dispatched in process still reach it: CodeCall's own (`codecall.execute`,
+   * `codecall.invoke`) and a tool, agent or job composing with it through `this.callTool()`. The
    * server's own system tools (owned by the scope, e.g. `sendElicitationResult`), which clients are
    * told to call by name, are never refused. Runs as soon as the tool is found, where the SDK refuses
    * an `internal` tool, so nothing after it (input validation, authorization, a task, the approval
@@ -477,7 +478,7 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
     // falsy value would throw inside the list_tools filter (taking down
     // the whole listing instead of returning false for this single tool).
     const name = tool.name || tool.fullName;
-    return typeof name === 'string' && name.startsWith('codecall:');
+    return typeof name === 'string' && name.startsWith('codecall.');
   }
 
   /**

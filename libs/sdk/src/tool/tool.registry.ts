@@ -1,6 +1,6 @@
 import { getMetadata, tokenName, type Token } from '@frontmcp/di';
 import { type ServerCapabilities } from '@frontmcp/protocol';
-import { ensureMaxLen, getRuntimeContext, isEntryAvailable, sepFor } from '@frontmcp/utils';
+import { ensureMaxLen, getRuntimeContext, isEntryAvailable, namespacedName, sepFor } from '@frontmcp/utils';
 
 import {
   type AppEntry,
@@ -31,6 +31,7 @@ import { EntryLineageIndex, ownerKeyOf, qualifiedNameOf } from '../utils/lineage
 import { normalizeOwnerPath, normalizeProviderId, normalizeSegment } from '../utils/naming.utils';
 import CallToolFlow from './flows/call-tool.flow';
 import ToolsListFlow from './flows/tools-list.flow';
+import { assertPluginToolSources } from './plugin-tool-names.check';
 import { loadExternalToolRecords } from './tool-external.loader';
 import { ToolEmitter, type ToolChangeEvent } from './tool.events';
 import { ToolInstance } from './tool.instance';
@@ -181,6 +182,9 @@ export default class ToolRegistry extends RegistryAbstract<
       scope.logger,
       scope.metadata.future?.uniqueEntryNames === true,
     );
+
+    // The scope's registry sees every app's plugin tools: one name, one source (BC2-042)
+    if (this.owner?.kind === 'scope') assertPluginToolSources(this.listAllInstances());
 
     this.bump('reset');
 
@@ -838,7 +842,7 @@ function assertNoAliasConflicts(tools: readonly ToolAliasCandidate[]): void {
 /** The names the tool built from `record` under `owner` will answer to, read without building it (and its hooks). */
 function aliasCandidateOf(record: ToolRecord, owner: EntryOwnerRef): ToolAliasCandidate {
   const name = record.metadata.id || record.metadata.name;
-  return { name, fullName: `${owner.id}:${name}`, metadata: record.metadata };
+  return { name, fullName: namespacedName(owner.id, name), metadata: record.metadata };
 }
 
 /* -------------------- lineage utility -------------------- */

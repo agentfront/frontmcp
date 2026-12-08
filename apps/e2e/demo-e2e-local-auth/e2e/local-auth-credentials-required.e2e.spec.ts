@@ -253,10 +253,10 @@ describe('LOCAL-mode credentials-required answer', () => {
       const result = await client.tools.call('gated-globex', {});
 
       expect(result.isError).toBe(true);
-      expect(result.text()).toBe('Sign in to this server, then connect globex to use Credentials:gated-globex.');
+      expect(result.text()).toBe('Sign in to this server, then connect globex to use Credentials.gated-globex.');
       const meta = (result.raw as { _meta?: CredentialsRequiredData })._meta;
       expect(meta).toEqual(
-        expect.objectContaining({ tool: 'Credentials:gated-globex', providers: ['globex'], signInRequired: true }),
+        expect.objectContaining({ tool: 'Credentials.gated-globex', providers: ['globex'], signInRequired: true }),
       );
       expect(meta?.authUrl).toBeUndefined();
     } finally {

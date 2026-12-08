@@ -111,8 +111,13 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +2,683 and +2,681: the second review round (#1704): direct calls pass the tools/call gate, URL elicitation
   // only where the server enables it and the method can ask, telemetry without connect links
   // Then +302 and +302: the third review round (#1704): the lists each session was given, a direct call's own request
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_390_830 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_398_018 },
+  // Then +2,980 and +2,979: server providers built once per server, perEndpoint and their startup errors (#1706)
+  // Then +3,146 and +3,144: an app's list hooks run on its own app's slice (#1706)
+  // Then -1,431 and -1,434: servingMode 'hybrid' served as 'static' (#1706)
+  // Then +318 and +319: namespaced names joined through NAMESPACED_NAME_SEPARATOR, and the 128-character check (#1706)
+  // Then -61 and -62: owner-prefixed names are owner.name, through one helper (#1706)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_395_782 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_402_964 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -154,7 +159,12 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +14: the review fixes (#1704): a call from an older list that showed the tool, handled() stays terminal
 // Then +411: the second review round (#1704): direct calls pass the tools/call gate, URL elicitation checks
 // Then +107: the third review round (#1704): the lists each session was given, a direct call's own request
-const VITE_INITIAL_CHUNK_MAX_BYTES = 808_458;
+// Then +800: server providers built once per server, perEndpoint and their startup errors (#1706)
+// Then +22: an app's list hooks run on its own app's slice (#1706)
+// Then +197: servingMode 'hybrid' served as 'static' (#1706)
+// Then +63: namespaced names joined through NAMESPACED_NAME_SEPARATOR, and the 128-character check (#1706)
+// Then +37: tool names an LLM provider accepts, mapped back to the server's names (#1706)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 809_577;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

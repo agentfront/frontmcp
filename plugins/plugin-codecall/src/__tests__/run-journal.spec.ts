@@ -80,7 +80,7 @@ describe('RunJournal', () => {
 
   it('records a self-reference in the access phase, and an error without a code in the execute phase', () => {
     const journal = new RunJournal();
-    journal.begin('codecall:execute', {}).fail(new SelfReferenceError('codecall:execute'));
+    journal.begin('codecall.execute', {}).fail(new SelfReferenceError('codecall.execute'));
     journal.begin('users.get', {}).fail(new Error('boom'));
     journal.begin('users.get', {}).fail(null);
 
@@ -206,13 +206,13 @@ describe('RunJournal', () => {
 
   it('marks keep and recall with their kind and name, keeps the recalled value for resume, and never their values for a trace', () => {
     const journal = new RunJournal({ keepResults: true, keepValues: true });
-    journal.begin('codecall:keep', { name: 'overdue', value: ['inv-1'] }).succeed(undefined);
-    journal.begin('codecall:recall', { name: 'overdue' }).succeed(['inv-1']);
+    journal.begin('codecall.keep', { name: 'overdue', value: ['inv-1'] }).succeed(undefined);
+    journal.begin('codecall.recall', { name: 'overdue' }).succeed(['inv-1']);
     journal.begin('users.get', { id: 1 }).succeed({ id: 1 });
 
     const [keep, recall, tool] = journal.close();
-    expect(keep).toMatchObject({ tool: 'codecall:keep', kind: 'keep', name: 'overdue', outcome: 'success' });
-    expect(recall).toMatchObject({ tool: 'codecall:recall', kind: 'recall', name: 'overdue', result: ['inv-1'] });
+    expect(keep).toMatchObject({ tool: 'codecall.keep', kind: 'keep', name: 'overdue', outcome: 'success' });
+    expect(recall).toMatchObject({ tool: 'codecall.recall', kind: 'recall', name: 'overdue', result: ['inv-1'] });
     expect(tool).not.toHaveProperty('kind');
     expect(journal.valuesOf(keep)).toBeUndefined();
     expect(journal.valuesOf(recall)).toBeUndefined();

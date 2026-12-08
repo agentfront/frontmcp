@@ -13,15 +13,15 @@ import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, z, type DirectMcpSe
 import CodeCallPlugin from '../codecall.plugin';
 
 const CODECALL_TOOLS = [
-  'codecall:cancel',
-  'codecall:describe',
-  'codecall:execute',
-  'codecall:invoke',
-  'codecall:resume',
-  'codecall:search',
-  'codecall:searchKnowledge',
-  'codecall:searchSkills',
-  'codecall:status',
+  'codecall.cancel',
+  'codecall.describe',
+  'codecall.execute',
+  'codecall.invoke',
+  'codecall.resume',
+  'codecall.search',
+  'codecall.searchKnowledge',
+  'codecall.searchSkills',
+  'codecall.status',
 ];
 
 @Tool({
@@ -77,11 +77,11 @@ describe('plugins: [CodeCallPlugin] without init() (#803)', () => {
   it("reaches the app's own tool through CodeCall with the default options", async () => {
     const server = await open(HelpDeskClassForm);
 
-    const invoked = await server.callTool('codecall:invoke', { tool: 'search_tickets', input: {} });
+    const invoked = await server.callTool('codecall.invoke', { tool: 'search_tickets', input: {} });
     expect(invoked.isError).toBeFalsy();
     expect(JSON.stringify(invoked)).toContain('"tickets":[]');
 
-    const described = await server.callTool('codecall:describe', { toolNames: ['search_tickets'] });
+    const described = await server.callTool('codecall.describe', { toolNames: ['search_tickets'] });
     expect(described.isError).toBeFalsy();
     expect(described.structuredContent).toEqual(
       expect.objectContaining({ tools: [expect.objectContaining({ name: 'search_tickets' })] }),
@@ -93,7 +93,7 @@ describe('plugins: [CodeCallPlugin] without init() (#803)', () => {
     const initForm = await open(HelpDeskInitForm);
 
     const search = async (server: DirectMcpServer) =>
-      (await server.callTool('codecall:search', { queries: ['search support tickets'] })).structuredContent;
+      (await server.callTool('codecall.search', { queries: ['search support tickets'] })).structuredContent;
 
     expect(await search(classForm)).toEqual(await search(initForm));
     expect(await search(classForm)).toEqual(expect.objectContaining({ totalAvailableTools: 1 }));

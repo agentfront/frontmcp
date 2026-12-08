@@ -69,9 +69,9 @@ Wire-level changes. `frontmcp upgrade` can't rewrite clients: check every client
 - [BC2-035](BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes): Job and workflow errors have their own classes
 - [BC2-036](BREAKING_CHANGES.v2.md#bc2-036-openapi-adapter-errors-carry-_metacode): OpenAPI adapter errors carry `_meta.code`
 - [BC2-037](BREAKING_CHANGES.v2.md#bc2-037-taskconcurrencylimiterrors-code-is-task_concurrency_limit): TaskConcurrencyLimitError's code is TASK_CONCURRENCY_LIMIT
-- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
-- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
-- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
+- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of :
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
 - [BC2-004](BREAKING_CHANGES.v2.md#bc2-004-form-bodies-and-express-4-query-strings-are-flat-fields-and-json-must-be-utf-8): Form bodies and Express 4 query strings are flat fields, and JSON must be UTF-8
 - [BC2-013](BREAKING_CHANGES.v2.md#bc2-013-a-streamed-2026-07-28-request-closes-once-its-stream-ends): A streamed 2026-07-28 request closes once its stream ends
@@ -244,9 +244,17 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
 - [BC2-030](BREAKING_CHANGES.v2.md#bc2-030-an-unknown-tool-is-answered-with--32602): An unknown tool is answered with -32602
 - [BC2-033](BREAKING_CHANGES.v2.md#bc2-033-thiscalltool-rejects-with-calledtoolerror): this.callTool() rejects with CalledToolError
-- [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries (planned)
+- [BC2-042](BREAKING_CHANGES.v2.md#bc2-042-an-apps-plugin-hooks-see-only-that-apps-entries): An app's plugin hooks see only that app's entries
 
-<!-- TODO: what to check, what to change, how to verify -->
+**App plugin hooks (BC2-042).**
+
+- Check: find the list hooks (`ListToolsHook`, `ListResourcesHook`, `ListResourceTemplatesHook`, `ListPromptsHook`,
+  `skills:filter`) of plugins installed on an `@App`. Ask whether each needs other apps' entries: a dedupe, a reorder, a
+  catalog built from the whole list, a filter meant for every app.
+- Change: give those hooks `appliesTo: 'all-apps'`, or install the plugin on the server. Drop code that filtered the
+  list down to the plugin's own entries by hand. Rename one of two different plugin tools that share a name.
+- Verify: `tools/list` keeps the other apps' entries in their places, and the server starts (two plugin tools under
+  one name stop it with `EntryValidationError`).
 
 ### In-process clients and LLM adapters
 
@@ -262,12 +270,46 @@ What a hook's answer means, flow names, entries that clash, and calls between to
 
 Provider scope, ESM app namespaces, the namespace separator, duplicate names.
 
-- [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server): Server providers are one instance per server (planned)
-- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name (planned)
-- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of : (planned)
+- [BC2-041](BREAKING_CHANGES.v2.md#bc2-041-server-providers-are-one-instance-per-server): Server providers are one instance per server
+- [BC2-044](BREAKING_CHANGES.v2.md#bc2-044-an-esm-apps-default-namespace-is-its-unscoped-package-name): An ESM app's default namespace is its unscoped package name
+- [BC2-045](BREAKING_CHANGES.v2.md#bc2-045-namespaced-names-use--instead-of-): Namespaced names use . instead of :
 - [BC2-015](BREAKING_CHANGES.v2.md#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup): Two available entries of one app under one name fail startup
 
-<!-- TODO: what to check, what to change, how to verify -->
+**Server providers (BC2-041).** Only a server with more than one endpoint (a `standalone` app, or `splitByApp`) sees a
+difference in what is built, but every server is checked at startup.
+
+- Check: list the providers in `@FrontMcp({ providers })`. For each, ask whether it keeps state that must differ per
+  endpoint (a cache keyed only by path, a client per app). Look for constructor parameters or `inject` lists naming
+  `ScopeEntry`, `FrontMcpContextStorage`, `OffloadService` or `EventPublisher`.
+- Change: mark those `perEndpoint: true` (`@Provider({ name, perEndpoint: true })`, or `perEndpoint: true` on the
+  provider object), or move them to the app's own `providers`. Remove `perEndpoint` from any `@App({ providers })`.
+- Verify: the server starts (a shared provider that injects an endpoint token stops it with
+  `ServerProviderScopeTokenError`, naming the provider and the token), and each `onBootstrap()`, `onReady()` and
+  `onShutdown()` of a shared provider logs once.
+
+**ESM app namespaces (BC2-044).**
+
+- Check: every `App.esm()` without a `namespace` or `name`. Its tools, resources and prompts move from the
+  `@acme/status-tools` prefix to `status-tools`, and its app id from `acme-status-tools` to `status-tools`.
+- Change: `frontmcp upgrade` adds `namespace: '<full package name>'` to each of those calls, which keeps the 1.x
+  prefix and id. Look at the calls it lists: a specifier or options built at runtime, and standalone apps, whose path
+  follows the id. Or choose a short `namespace` yourself and update the clients that stored the old names
+  (approvals, allow-lists, `this.callTool()`, authorities and `availableWhen` rules).
+- Verify: the server starts (two apps with one default id stop it with `DuplicateAppIdError`, naming `namespace`),
+  and `tools/list` shows the names your clients expect.
+
+**The namespace separator (BC2-045).**
+
+- Check: every stored name with `:` between a namespace or an app id and a name: `this.callTool('billing:refund')`,
+  client allow-lists and saved approvals, authorities rules, `publicAccess`, cache `toolPatterns` and invalidation
+  targets, tests that assert `tools/list`. `frontmcp upgrade` changes none of them: `:` appears in too many other
+  strings (scopes, flow names, URIs) to rewrite safely.
+- Change: write them with `.` (`billing.refund`, `status.get_status`). Shorten a namespace that makes a tool name
+  longer than 128 characters. Stored approvals and tool-scoped remembered values need nothing: the approval and
+  remember plugins read the ones stored under a 1.x name (`billing:refund`) when the 2.0 name has none, until 3.0.
+- Verify: the server starts (`TOOL_NAME_TOO_LONG` names a tool that is too long), `tools/list` shows dotted names,
+  and each client you support lists and calls them. An OpenAI or Claude model sees them with `_` through FrontMCP's
+  LLM formats and agent adapters, which map the calls back.
 
 ### Skills
 
@@ -281,9 +323,13 @@ The MCP Skills extension (SEP-2640) only.
 
 Widget serving modes.
 
-- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 
-<!-- TODO: what to check, what to change, how to verify -->
+**What to check.** Search your code and configs for `servingMode: 'hybrid'` (or `"hybrid"`): on a tool's `ui`, and in `@FrontMcp({ ui })` or `@App({ ui })`. Then search your tests and clients for `ui/component`, and for `hasToolUI()` assertions that expect `false`.
+
+**What to change.** Set `servingMode: 'static'`: `frontmcp upgrade` rewrites `'hybrid'` to `'static'` in TypeScript and JavaScript files. It is what `'hybrid'` already did for the clients it served, and 2.0 serves it to every UI-capable client, Claude included, instead of none. Drop any code that reads `_meta['ui/component']`: 2.0 no longer sends it, nor `ui/type` and `ui/mimeType` with it. In tests, `hasToolUI()` is now `true` for a widget served from its `ui://` resource; where a test meant "no page in the result", assert `expect(result).toNotHaveMetaKey('ui/html')`.
+
+**How to verify.** TypeScript compiles with no `'hybrid'` left. The server starts without the warning that names BC2-043. A `tools/call` of the tool, from any UI-capable client, has no `ui/component` key, and `tools/list` gives the tool `_meta.ui.resourceUri`, which `resources/read` serves.
 
 ### Plugins
 
@@ -327,7 +373,7 @@ The Anthropic adapter, step scheduling and run errors.
 What no longer exists, and its replacement. The 1.15 `future` flags are gone too: an unknown key under `future` logs one warning naming its entry.
 
 - [BC2-008](BREAKING_CHANGES.v2.md#bc2-008-skills-serve-only-the-mcp-skills-extension-sep-2640): Skills serve only the MCP Skills extension (SEP-2640)
-- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed (planned)
+- [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed (planned)
 - [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed (planned)
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed (planned)

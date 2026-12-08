@@ -29,7 +29,7 @@ class GreetUsersTool extends ToolContext {
 @App({ id: 'crm', name: 'CRM', tools: [CountUsersTool, GreetUsersTool], plugins: [CodeCallPlugin.init()] })
 class CrmApp {}
 
-describe('codecall:invoke through a client that listed the tools (#718)', () => {
+describe('codecall.invoke through a client that listed the tools (#718)', () => {
   let client: Client;
   let closeServer: () => Promise<void>;
 
@@ -55,21 +55,21 @@ describe('codecall:invoke through a client that listed the tools (#718)', () => 
 
   it('advertises no output schema, since it returns the invoked tool result as is', async () => {
     const { tools } = await client.listTools();
-    const invokeTool = tools.find((tool) => tool.name === 'codecall:invoke');
+    const invokeTool = tools.find((tool) => tool.name === 'codecall.invoke');
 
     expect(invokeTool).toBeDefined();
     expect(invokeTool?.outputSchema).toBeUndefined();
   });
 
   it('returns the structured content of an invoked tool that declares an output schema', async () => {
-    const result = await client.callTool({ name: 'codecall:invoke', arguments: { tool: 'users:count', input: {} } });
+    const result = await client.callTool({ name: 'codecall.invoke', arguments: { tool: 'users:count', input: {} } });
 
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toEqual({ count: 3 });
   });
 
   it('returns the result of an invoked tool that has no structured content', async () => {
-    const result = await client.callTool({ name: 'codecall:invoke', arguments: { tool: 'users:greet', input: {} } });
+    const result = await client.callTool({ name: 'codecall.invoke', arguments: { tool: 'users:greet', input: {} } });
 
     expect(result.isError).toBeFalsy();
     expect(result.content).toEqual([{ type: 'text', text: 'hello' }]);

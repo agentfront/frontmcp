@@ -205,13 +205,13 @@ export interface SkillRegistryInterface {
 
   /**
    * Get the "executable" subset — skills that declare at least one tool OR
-   * at least one referenced openapi operation. Drives `codecall:searchSkills`.
+   * at least one referenced openapi operation. Drives `codecall.searchSkills`.
    */
   getExecutableSkills(options?: GetSkillsOptions): SkillEntry[];
 
   /**
    * Get the "knowledge-only" subset — skills with no tools and no referenced
-   * openapi operations. Drives `codecall:searchKnowledge`.
+   * openapi operations. Drives `codecall.searchKnowledge`.
    */
   getKnowledgeOnlySkills(options?: GetSkillsOptions): SkillEntry[];
 
@@ -800,7 +800,7 @@ export default class SkillRegistry
   /**
    * Get the "executable" subset — skills that declare at least one tool OR
    * at least one referenced openapi operation. These are the skills
-   * `codecall:searchSkills` ranks. Honours hidden-filtering + availability
+   * `codecall.searchSkills` ranks. Honours hidden-filtering + availability
    * gating like {@link getSkills}.
    */
   getExecutableSkills(opts?: GetSkillsOptions): SkillEntry[] {
@@ -810,7 +810,7 @@ export default class SkillRegistry
   /**
    * Get the "knowledge-only" subset — skills with no tools and no
    * referenced openapi operations. These are the skills
-   * `codecall:searchKnowledge` ranks. Honours hidden-filtering + availability
+   * `codecall.searchKnowledge` ranks. Honours hidden-filtering + availability
    * gating like {@link getSkills}.
    */
   getKnowledgeOnlySkills(opts?: GetSkillsOptions): SkillEntry[] {

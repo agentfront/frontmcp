@@ -182,7 +182,14 @@ export interface FrontMcpBaseMetadata {
   session?: SessionOptionsInterface;
 
   /**
-   * Additional providers that are available to all apps.
+   * Providers every app of the server can inject. Each is one instance for the whole server: it is built once, before
+   * any endpoint, and every endpoint (the root, each `standalone` app, each app of `splitByApp`) uses it. Its
+   * `onBootstrap()` runs once before the endpoints are built, `onReady()` once after all of them, and `onShutdown()`
+   * once after every endpoint has stopped; a `@Duty` or `@Worker` takes one lease for the server.
+   *
+   * A provider marked `perEndpoint: true` is built once per endpoint instead, and may inject the endpoint's own tokens
+   * (`ScopeEntry`, `FrontMcpContextStorage`, `EventPublisher`, ...); a shared provider that injects one fails startup.
+   * A provider with `scope: ProviderScope.CONTEXT` is still built for each request.
    */
   providers?: ProviderType[];
 

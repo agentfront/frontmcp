@@ -73,14 +73,11 @@ describe('this.callTool() tool names', () => {
     await server.dispose();
   });
 
-  it.each([['get_ticket'], ['desk:get_ticket'], ['desk.get_ticket'], ['desk.get-ticket']])(
-    'finds a tool called %s',
-    async (name) => {
-      const result = await server.callTool('call_by_name', { name });
+  it.each([['get_ticket'], ['desk.get_ticket'], ['desk.get-ticket']])('finds a tool called %s', async (name) => {
+    const result = await server.callTool('call_by_name', { name });
 
-      expect(result.structuredContent).toEqual({ result: { id: 'T-1', title: 'Printer on fire' } });
-    },
-  );
+    expect(result.structuredContent).toEqual({ result: { id: 'T-1', title: 'Printer on fire' } });
+  });
 
   it('still finds a tool whose own name has a dot', async () => {
     const result = await server.callTool('call_by_name', { name: 'mail.send' });
@@ -90,7 +87,7 @@ describe('this.callTool() tool names', () => {
 });
 
 describe('tools/call tool names', () => {
-  it.each([['get_ticket'], ['desk:get_ticket'], ['desk.get_ticket'], ['desk.get-ticket']])(
+  it.each([['get_ticket'], ['desk.get_ticket'], ['desk.get-ticket']])(
     'finds a tool called %s, as this.callTool() does',
     async (name) => {
       const client = await connect(serverConfig);
@@ -100,6 +97,15 @@ describe('tools/call tool names', () => {
       expect(result.structuredContent).toEqual({ id: 'T-1', title: 'Printer on fire' });
     },
   );
+
+  it('no longer finds a tool by the 1.x full name desk:get_ticket', async () => {
+    const client = await connect(serverConfig);
+    // An unknown tool is -32602 (#1704)
+    const refusal = await client.callTool('desk:get_ticket', { id: 'T-1' }).catch((error: unknown) => error);
+    await client.close();
+
+    expect(refusal).toMatchObject({ code: -32602 });
+  });
 
   it('still answers an internal tool called owner.name like an unknown tool', async () => {
     const client = await connect(serverConfig);
@@ -127,10 +133,10 @@ class ReviewListTool extends ToolContext {
   }
 }
 
-@Tool({ name: 'list', inputSchema: {} })
+@Tool({ name: 'queues', inputSchema: {} })
 class ListQueuesTool extends ToolContext {
   async execute() {
-    return { tool: 'list' };
+    return { tool: 'queues' };
   }
 }
 
@@ -175,12 +181,10 @@ describe('tool aliases', () => {
     expect(result.structuredContent).toEqual({ tool: 'review_list' });
   });
 
-  it('reads review.list as the alias before reading it as the owner name review:list', async () => {
-    const byAlias = (await client.callTool('review.list', {})) as { structuredContent?: unknown };
-    const byFullName = (await client.callTool('review:list', {})) as { structuredContent?: unknown };
+  it('calls another tool of the app by its full name review.queues', async () => {
+    const byFullName = (await client.callTool('review.queues', {})) as { structuredContent?: unknown };
 
-    expect(byAlias.structuredContent).toEqual({ tool: 'review_list' });
-    expect(byFullName.structuredContent).toEqual({ tool: 'list' });
+    expect(byFullName.structuredContent).toEqual({ tool: 'queues' });
   });
 
   it('resolves an alias in this.callTool()', async () => {
@@ -197,7 +201,7 @@ describe('tool aliases', () => {
     await server.dispose();
 
     const names = tools.map((tool) => tool.name);
-    expect(names).toEqual(expect.arrayContaining(['review_list', 'list']));
+    expect(names).toEqual(expect.arrayContaining(['review_list', 'queues']));
     expect(names).not.toContain('review.list');
     expect(names).not.toContain('reviews');
   });
@@ -263,6 +267,40 @@ describe('tool alias conflicts', () => {
     );
   });
 
+  it("fails startup when an alias is another tool's full name owner.name", async () => {
+    @Tool({ name: 'list', inputSchema: {} })
+    class ListTool extends ToolContext {
+      async execute() {
+        return {};
+      }
+    }
+
+    @App({ id: 'orders', name: 'Orders', tools: [ListOrdersTool, ListTool] })
+    class OrdersWithListApp {}
+
+    await expect(connect(serverWith(OrdersWithListApp))).rejects.toThrow(
+      /alias "orders\.list" of tool "list_orders" is the name of tool "list"/,
+    );
+  });
+
+  it("accepts an alias that is the tool's own full name, which reaches it anyway", async () => {
+    @Tool({ name: 'charge', aliases: ['billing.charge'], inputSchema: {} })
+    class ChargeTool extends ToolContext {
+      async execute() {
+        return { charged: true };
+      }
+    }
+
+    @App({ id: 'billing', name: 'Billing', tools: [ChargeTool] })
+    class BillingApp {}
+
+    const client = await connect(serverWith(BillingApp));
+    const result = (await client.callTool('billing.charge', {})) as { structuredContent?: unknown };
+    await client.close();
+
+    expect(result.structuredContent).toEqual({ charged: true });
+  });
+
   it('fails startup when two tools in different apps declare one alias', async () => {
     @Tool({ name: 'search_orders', aliases: ['orders.list'], inputSchema: {} })
     class SearchOrdersTool extends ToolContext {
@@ -275,7 +313,7 @@ describe('tool alias conflicts', () => {
     class SearchApp {}
 
     await expect(connect(serverWith(OrdersApp, SearchApp))).rejects.toThrow(
-      /alias "orders\.list" is declared by both "orders:list_orders" and "search:search_orders"/,
+      /alias "orders\.list" is declared by both "orders\.list_orders" and "search\.search_orders"/,
     );
   });
 

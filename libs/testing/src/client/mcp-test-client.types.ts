@@ -280,7 +280,17 @@ export interface ToolResultWrapper {
   hasImageContent(): boolean;
   /** Check if response has resource content */
   hasResourceContent(): boolean;
-  /** Check if response has Tool UI metadata (ui/html in _meta) */
+  /**
+   * Whether the call comes with a widget: the result carries the page (`_meta['ui/html']`), or the
+   * tool's `tools/list` entry names a widget resource (`_meta.ui.resourceUri`) that the host loads
+   * and hands this result. An error result has none.
+   *
+   * Since 2.0 it reads the tool's `tools/list` entry, listing the tools once per connection when the
+   * test has not, instead of the removed `_meta['ui/component']` (BC2-043). So a widget served from
+   * its resource (`'static'`, `'direct-url'`, `'custom-url'`, and `'auto'` for ChatGPT) counts, for
+   * every client the tool is listed to. Whether a host renders it is up to the host: check
+   * `_meta['ui/html']` or `structuredContent` for what a call carried.
+   */
   hasToolUI(): boolean;
 }
 

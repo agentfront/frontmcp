@@ -1,5 +1,5 @@
 /**
- * `codecall:execute` result kinds and tool errors, driven through a real server.
+ * `codecall.execute` result kinds and tool errors, driven through a real server.
  *
  * In 1.8.3 a script that didn't parse and a script ended by a failing tool both came back as
  * `runtime_error`: `syntax_error` and `tool_error` were never produced. A namespace method called
@@ -53,7 +53,7 @@ interface ExecuteOutcome {
   error?: Record<string, unknown>;
 }
 
-describe('codecall:execute result kinds', () => {
+describe('codecall.execute result kinds', () => {
   let client: Client;
   let closeServer: () => Promise<void>;
 
@@ -100,7 +100,7 @@ describe('codecall:execute result kinds', () => {
 
   async function run(script: string, extra: Record<string, unknown> = {}): Promise<ExecuteOutcome> {
     const result = (await client.callTool({
-      name: 'codecall:execute',
+      name: 'codecall.execute',
       arguments: { script, ...extra },
     })) as CallToolResult;
     if (result.structuredContent) return result.structuredContent as unknown as ExecuteOutcome;

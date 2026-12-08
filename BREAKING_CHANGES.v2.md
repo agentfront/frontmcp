@@ -955,41 +955,147 @@ The OpenAI, LangChain and Vercel adapters return every tool result in one docume
 
 ## BC2-041: Server providers are one instance per server
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-A `@FrontMcp({ providers })` provider is built once per server, before the scopes, instead of once per endpoint; `perEndpoint: true` keeps one per endpoint, and a server provider that injects a scope-level token fails startup. Per-request providers are unchanged (#1706).
+In 1.x a `@FrontMcp({ providers })` provider is built once per endpoint: a server with a `standalone` app, or with `splitByApp`, has one scope per endpoint (the root, `/<app>`), and each builds its own instance and runs its `onBootstrap()`, `onReady()` and `onShutdown()`, so a database pool opens once per endpoint and a `@Duty` or `@Worker` is built once per endpoint, each copy waiting for one lease. In 2.0 the server builds it once, before any endpoint, and every endpoint uses that instance (#1706): `onBootstrap()` runs once before the endpoints are built, `onReady()` once after all of them, and `onShutdown()` once after every endpoint has stopped; a `@Duty` or `@Worker` takes one lease for the server, and an `App.esm()` hot reload or the rebuild of one endpoint never shuts it down. This is the path `@FrontMcp({ container })` already took, which stays for borrowing a host's instances. A provider marked `perEndpoint: true` (in `@Provider({ perEndpoint: true })` or on a provider object) is built once per endpoint, as in 1.x; it is valid only in `@FrontMcp({ providers })`, and `@App({ providers })` refuses it with `PerEndpointProviderError`. A shared provider that injects a token each endpoint builds for itself (`ScopeEntry`, `FrontMcpContextStorage`, `OffloadService`, `EventPublisher`, or a `perEndpoint` provider) fails startup with `ServerProviderScopeTokenError`, which names the provider, the token and both fixes. Unchanged: a server with one endpoint builds the provider once either way (but there too, a shared provider that injects an endpoint token fails startup); a provider with `scope: ProviderScope.CONTEXT` is still built for each request, in each endpoint; an app's own providers stay the app's; a server provider that names a framework token (`FrontMcpLogger`, ...) still loses to the endpoint's own. State a provider kept per endpoint on purpose (a cache keyed only by path, an auth client per app) is now shared: startup catches injected endpoint tokens, not intent. To prepare: check each server provider of a server with a `standalone` app or `splitByApp`; mark the ones that must stay per endpoint `perEndpoint: true`, or move them to the app's `providers`.
+
+**Before:**
+
+```typescript
+@Provider({ name: 'db' }) class Db { constructor() { openPool(); } }
+@FrontMcp({ info, apps: [MainApp, AdminApp /* standalone */], providers: [Db] })
+// 1.x: two pools, one for / and one for /admin; onBootstrap, onReady and onShutdown run twice
+```
+
+**After:**
+
+```typescript
+@Provider({ name: 'db' })
+class Db {
+  constructor() {
+    openPool();
+  }
+}
+@FrontMcp({ info, apps: [MainApp, AdminApp /* standalone */], providers: [Db] })
+// 2.0: one pool for both endpoints; each hook runs once
+@Provider({ name: 'endpoint-cache', perEndpoint: true })
+class EndpointCache {
+  constructor(scope: ScopeEntry) {}
+} // one per endpoint
+```
 
 **Automatic fix:** no
 
 ## BC2-042: An app's plugin hooks see only that app's entries
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-An app's plugin hooks run on that app's entries only, list flows included; `'all-apps'` hooks and server plugins run on the joined list, and a call to a name no app has never reaches app hooks (#1706).
+In 1.x the list hooks of a plugin installed on an app (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list` and `skills:filter`) run over every app's entries, so a plugin on `billing` that hides `internal_*` tools also hides another app's `internal_health`; feature flags worked around it with `judgedItems()`. A `tools/call` for a name no app has runs every app plugin's call hooks. In 2.0 an app's hooks see only that app's entries, list flows included (#1706): each app's list hook gets that app's slice of the list (with `appliesTo: 'uncovered-apps'`, also the entries of apps no instance of it covers; entries no app owns, such as SEP-2640 `skill://` resources, stay in every slice, as every hook judges them when they are served), and what it leaves there goes back in the slice's places, so the other apps' entries, the list's order and its pages stay as they were; an item it adds goes after its app's last entry. `appliesTo: 'all-apps'` hooks and the hooks of server-level plugins see the whole list. An `@Around` list hook wraps the whole stage, so it still sees every entry. A `tools/call` for a name no app has runs no app's hooks (under BC2-030 it is answered before any hook). CodeCall and Skilled OpenAPI mark their whole-list hooks `'all-apps'`, and feature flags read only their slice. The same plugin installed on two apps that contributes a tool (`ResultHandlesPlugin`'s `result_query`) lists it once, owned by the first app, and both apps' calls reach it; two different plugins that contribute a tool under one name stop startup with `EntryValidationError` naming both. Unchanged: a hook in a flow about one entry (`tools/call`, `resources/read`, `prompts/get`, `completion/complete`) already ran for its own app only. To prepare: give `appliesTo: 'all-apps'` to an app plugin's list hook that must see other apps' entries (dedupe, reorder, a catalog built from the whole list), or install the plugin on the server; rename one of two plugin tools that share a name.
+
+**Before:**
+
+```typescript
+@Plugin({ name: 'hide-internal' })
+class HideInternal {
+  @ListToolsHook.Did('findTools') hide(ctx) {
+    ctx.state.set(
+      'tools',
+      ctx.state.tools.filter(({ tool }) => !tool.name.startsWith('internal_')),
+    );
+  }
+}
+@App({ name: 'billing', plugins: [HideInternal] })
+class Billing {}
+// 1.x: ops' internal_health is hidden too, although the plugin is installed on billing only
+```
+
+**After:**
+
+```typescript
+// 2.0: the hook gets billing's tools only; ops' internal_health stays listed
+@ListToolsHook.Did('findTools') hide(ctx) { /* ctx.state.tools: billing's tools */ }
+// to see every app's tools, say so
+@ListToolsHook.Did('findTools', { appliesTo: 'all-apps' }) hideEverywhere(ctx) { /* the whole list */ }
+```
 
 **Automatic fix:** no
 
 ## BC2-043: servingMode 'hybrid' is removed
 
-**Package:** `@frontmcp/ui` | **Category:** removal | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
 
-`'hybrid'` leaves the type; a JS or JSON config that still says it is served as `'static'` with a one-time warning, and `_meta['ui/component']`, `ui/type` and `ui/mimeType` are no longer sent (#1706). `frontmcp upgrade` rewrites it to `'static'`.
+In 1.x, `servingMode: 'hybrid'` served the widget compiled at startup from its `ui://` resource, as `'static'` does, but only to clients detected as ChatGPT, Cursor or an MCP Apps host (one that declares the `io.modelcontextprotocol/ui` extension); every other client, Claude included, got no widget. Each of their results also carried `_meta['ui/component']` (`{ type, hash, toolName }`, no component code), `ui/type` and `ui/mimeType`, which no host reads. In 2.0 `'hybrid'` is gone from `WidgetServingMode`, so TypeScript that sets it no longer compiles. A JavaScript or JSON config, or a value cast past the type, still starts: it is served as `'static'` to every UI-capable client (Gemini still gets no UI), and startup logs one warning for each tool that sets it and one for each `@FrontMcp` or `@App` default. Results no longer carry `ui/component`, `ui/type` or `ui/mimeType` for it; an `'inline'` page (`ui/html` with its `ui/type` and `ui/mimeType`) is unchanged. In `@frontmcp/testing`, `hasToolUI()` no longer looks for `ui/component`: it is true when the result carries `_meta['ui/html']` or the tool's `tools/list` entry names `_meta.ui.resourceUri`, and it lists the tools once per connection when the test has not. A test that expected `false` for a widget served from its resource (`'static'`, `'direct-url'`, `'custom-url'`, or `'auto'` for ChatGPT) now gets `true`; assert `toNotHaveMetaKey('ui/html')` for "no page in the result". To prepare, set `servingMode: 'static'`.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+@Tool({ name: 'queue', ui: { template: Queue, servingMode: 'hybrid' } })
+// ChatGPT, Cursor, MCP Apps: structuredContent, plus
+// _meta: { 'ui/component': { type: 'react', hash, toolName: 'queue' }, 'ui/type': 'react', 'ui/mimeType': 'text/html;profile=mcp-app' }
+// Claude and every other client: no widget
+```
+
+**After:**
+
+```typescript
+@Tool({ name: 'queue', ui: { template: Queue, servingMode: 'static' } })
+// Every UI-capable client, Claude included: the widget from ui://widget/queue.html,
+// and the result carries the data only (no ui/component, ui/type or ui/mimeType)
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-044: An ESM app's default namespace is its unscoped package name
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-An ESM app's default namespace is its unscoped package name, limited to the spec's characters (`@acme/status-tools` → `status-tools`); two apps with the same default stop startup with `DuplicateAppIdError` (#1706).
+In 1.x an `App.esm()` app that sets neither `namespace` nor `name` takes its namespace and its app id from the full package name: `App.esm('@acme/status-tools')` lists `@acme/status-tools:get_status`, its id is `acme-status-tools`, and as a standalone app it is served at `/@acme/status-tools`. `@` and `/` are outside the characters the MCP spec allows in a tool name (`A-Z a-z 0-9 _ - .`). In 2.0 the default namespace is the package name without its scope, with any run of other characters turned into `-`: `status-tools`, so the tool is `status-tools.get_status` (BC2-045 makes `.` the separator), and the app id and standalone path are `status-tools` too (#1706). Two apps whose defaults give one id stop startup with `DuplicateAppIdError`, whose message names `namespace`: two un-namespaced apps of one package (1.x refused them too, as `"acme-deploy-tools"`; 2.0 names `"deploy-tools"`), and now also two packages of different scopes with one name, like `@acme/tools` and `@globex/tools`. Unchanged: a `namespace` you set is used as it is, and the id is still taken from it; an app that sets only `name` still uses it as its namespace and id; the app's `name` in logs is still the full package name; skills, agents, jobs and workflows keep their own names; `App.remote()` is unchanged. To prepare: give every `App.esm()` a `namespace`. `namespace: '@acme/status-tools'` keeps the 1.x prefix and app id; `frontmcp upgrade` adds it to every `App.esm()` call that sets neither `namespace` nor `name`, and lists the calls whose specifier or options are built at runtime. A standalone app with that namespace is served at `/acme-status-tools`; `name: '@acme/status-tools'` instead keeps `/@acme/status-tools` too, and `frontmcp upgrade` lists standalone calls for you to choose. A client that stored a tool name from such an app (saved approvals, allow-lists, `this.callTool()`, authorities or `availableWhen` rules naming the tool) needs the new name unless you pin the old namespace.
 
-**Automatic fix:** no
+**Before:**
+
+```typescript
+// 1.x: the namespace and the app id come from the full package name
+@FrontMcp({ info, apps: [App.esm('@acme/status-tools@^1')] })
+// tools/list: "@acme/status-tools:get_status"; app id "acme-status-tools"; standalone path /@acme/status-tools
+```
+
+**After:**
+
+```typescript
+// 2.0: the unscoped package name, limited to the tool-name characters
+@FrontMcp({ info, apps: [App.esm('@acme/status-tools@^1')] })
+// tools/list: "status-tools.get_status"; app id "status-tools"; standalone path /status-tools
+
+// What frontmcp upgrade adds: keeps the 1.x prefix ("@acme/status-tools.get_status") and app id
+App.esm('@acme/status-tools@^1', { namespace: '@acme/status-tools' })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
 
 ## BC2-045: Namespaced names use . instead of :
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high | **Status:** planned
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** high
 
-Every namespaced name a client sees (ESM, remote apps, owner-prefixed names) uses `.` instead of `:`, which the MCP tool-name rule does not allow (`status-tools.get_status`), capped at 128 characters. Every namespaced tool is renamed, with no opt-out (#1706).
+In 1.x a namespaced name joins its parts with `:`: the tools, resources and prompts of an `App.esm()` or `App.remote()` app (`status:get_status`), and the full name of a tool, prompt, resource or agent, which is its owner's id and its name (`billing:refund`). `tools/list`, `prompts/list` and `resources/list` give the full name to two entries of one name from different apps, and `tools/call`, `prompts/get` and `this.callTool()` take it. The MCP spec allows only `A-Z a-z 0-9 _ - .` in a tool name, and its own examples are dotted, so in 2.0 the separator is `.` (#1706): `status.get_status`, `billing.refund`. There is no opt-out. A tool name longer than the spec's 128 characters (a long namespace counts) stops startup with `TOOL_NAME_TOO_LONG`. A name joined with `:` is no longer found: a call to `billing:refund` is answered as an unknown tool. In 1.x a dotted `owner.name` was read as `owner:name` when nothing else matched; in 2.0 it is the full name itself, so an alias equal to another tool's full name stops startup with `ToolAliasConflictError` (an alias equal to its own tool's full name is accepted). What else follows the full name: the approval plugin's tool ids (stored approvals and `grantSessionApproval()`), the cache plugin's `toolPatterns` and invalidation targets, `publicAccess` lists, the call monitor's `entry`, and a widget's `ui://widget/<name>.html` URI. FrontMCP's LLM formats send names the providers accept (`^[a-zA-Z0-9_-]{1,64}$`): `connectOpenAI()`, `connectClaude()`, the LangChain and Vercel AI formats of the Direct client, and the agent adapters. Each other character becomes `_` (`status_get_status`), a name still too long or taken by another ends in a short hash, and the name the model calls back with is mapped to the MCP name. Unchanged: resource URIs (a resource's name gets the namespace, its URI stays the server's or the package's own), a name with no namespace and no clash, the full names of skills, jobs, workflows, channels and events, which no client sees, flow names (`tools:call-tool`), hook stages and storage keys, and tool names chosen with `:` in them (CodeCall's `codecall:*` and the dashboard's `dashboard:*` tools). To prepare: replace `:` with `.` in every namespaced name a client, test, config or rule stores (allow-lists, saved approvals, `this.callTool()`, authorities rules, `publicAccess`, cache `toolPatterns`). Approvals and denials the approval plugin stored under a 1.x id (`billing:refund`), tool-scoped values the remember plugin stored under a tool's 1.x name, and an auth vault consent that selected a tool as `app:tool`, are read as a fallback when the 2.0 name has none, until 3.0; new ones are written under the 2.0 name, and revoking or forgetting one covers the 1.x copy too. A skill's `tools` list may keep a package's own tool name (`echo` for `esm.echo`). Check that your clients accept `.` in tool names: FrontMCP checks ChatGPT, Claude (Desktop, Code and the API connector), Cursor and VS Code during the 2.0 alphas; if one rejects it, the separator becomes `__`.
+
+**Before:**
+
+```typescript
+// 1.x: ':' joins a namespace or an owner and a name
+App.esm('@acme/status-tools@^1', { namespace: 'status' }); // tools/list: "status:get_status"
+// two apps with a tool `refund`: tools/list "billing:refund", "payments:refund"
+await this.callTool('billing:refund', input);
+```
+
+**After:**
+
+```typescript
+// 2.0: '.' joins them; a tool name over 128 characters stops startup (TOOL_NAME_TOO_LONG)
+App.esm('@acme/status-tools@^1', { namespace: 'status' }); // tools/list: "status.get_status"
+// two apps with a tool `refund`: tools/list "billing.refund", "payments.refund"
+await this.callTool('billing.refund', input);
+// connectOpenAI(): the model sees "status_get_status"; callTool('status_get_status') reaches status.get_status
+```
 
 **Automatic fix:** no
 

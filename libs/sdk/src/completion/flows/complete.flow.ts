@@ -3,6 +3,7 @@
 import { AuthorityDeniedError, resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CompleteRequestSchema, CompleteResultSchema, type AuthInfo } from '@frontmcp/protocol';
+import { namespacedName } from '@frontmcp/utils';
 
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
@@ -125,7 +126,7 @@ function isWidgetToolNameCompletion(ref: CompletionRef, argumentName: string): b
 /** Whether `tools/list` listed the tool, under its own name or the app-prefixed name a name conflict gives it. */
 function isListedTool(tool: ToolEntry, listedNames: ReadonlySet<string>): boolean {
   const baseName = tool.metadata.id ?? tool.metadata.name;
-  return listedNames.has(baseName) || listedNames.has(`${tool.owner.id}:${baseName}`);
+  return listedNames.has(baseName) || listedNames.has(namespacedName(tool.owner.id, baseName));
 }
 
 @Flow({

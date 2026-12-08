@@ -1,12 +1,16 @@
 /**
- * Hybrid Status Tool - demonstrates servingMode: 'hybrid'
+ * Hybrid Status Tool - a config that still says servingMode: 'hybrid'
  *
- * Hybrid mode delivers a pre-rendered shell with dynamic data slots.
- * Supported by: OpenAI, ext-apps, Cursor
- * NOT supported by: Claude, Continue, Cody, generic-mcp (will skip UI)
+ * 'hybrid' was removed in 2.0 (BC2-043): it is no longer in the type, so this tool casts past it,
+ * as a JavaScript or JSON config would. The server serves it as 'static' (the widget compiled at
+ * startup, loaded from ui://widget/hybrid-status.html) to every UI-capable client, Claude included,
+ * logs one startup warning for it, and never sends _meta['ui/component'].
  */
 import { z } from '@frontmcp/lazy-zod';
-import { Tool, ToolContext } from '@frontmcp/sdk';
+import { Tool, ToolContext, type WidgetServingMode } from '@frontmcp/sdk';
+
+/** The removed 1.x mode, as a config written for 1.x still says it. */
+const REMOVED_HYBRID_MODE = 'hybrid' as unknown as WidgetServingMode;
 
 const inputSchema = {
   serviceName: z.string().describe('Name of the service'),
@@ -31,15 +35,23 @@ type Output = z.infer<typeof outputSchema>;
 
 @Tool({
   name: 'hybrid-status',
-  description: 'Generate a hybrid status widget with pre-rendered shell and dynamic data.',
+  description: "Generate a service status widget. Its config still says the removed servingMode 'hybrid'.",
   inputSchema,
   outputSchema,
   ui: {
-    servingMode: 'hybrid',
+    servingMode: REMOVED_HYBRID_MODE,
     displayMode: 'inline',
-    widgetDescription: 'Displays a service status card with hybrid rendering.',
+    widgetDescription: 'Displays a service status card.',
     template: (ctx) => {
-      const { serviceName, status, statusColor, uptime, lastCheck, isHealthy } = ctx.output as unknown as Output;
+      // Compiled once at startup, as for 'static', with no call data yet: the host sends each result
+      const {
+        serviceName = '',
+        status = '',
+        statusColor = 'gray',
+        uptime = 0,
+        lastCheck = '',
+        isHealthy = true,
+      } = (ctx.output ?? {}) as Partial<Output>;
       const escapeHtml = ctx.helpers.escapeHtml;
 
       const statusBgColors: Record<string, string> = {

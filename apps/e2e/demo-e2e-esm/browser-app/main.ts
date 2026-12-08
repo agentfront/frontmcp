@@ -64,17 +64,17 @@ async function main(): Promise<void> {
 
     // Call tools
     const echoResult = await client.callTool({
-      name: 'esm:echo',
+      name: 'esm.echo',
       arguments: { message: 'browser-hello' },
     });
 
     const addResult = await client.callTool({
-      name: 'esm:add',
+      name: 'esm.add',
       arguments: { a: 5, b: 7 },
     });
 
     const greetResult = await client.callTool({
-      name: 'multi:greet',
+      name: 'multi.greet',
       arguments: { name: 'Browser' },
     });
 

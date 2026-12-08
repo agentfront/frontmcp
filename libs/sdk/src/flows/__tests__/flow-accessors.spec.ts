@@ -151,14 +151,14 @@ describe('flow accessors in hooks', () => {
   });
 
   it('toolName is the name the call asks for until findTool resolves the tool, then the name the tool declares', async () => {
-    await server.callTool('notes:say_hello', { mood: 'cheerful' });
+    await server.callTool('notes.say_hello', { mood: 'cheerful' });
 
     expect(at('will:parseInput')).toEqual({
       at: 'will:parseInput',
-      toolName: 'notes:say_hello',
+      toolName: 'notes.say_hello',
       toolInput: { mood: 'cheerful' },
     });
-    expect(at('will:findTool')).toEqual({ at: 'will:findTool', toolName: 'notes:say_hello' });
+    expect(at('will:findTool')).toEqual({ at: 'will:findTool', toolName: 'notes.say_hello' });
     expect(at('did:findTool')).toEqual({ at: 'did:findTool', toolName: 'say_hello' });
   });
 

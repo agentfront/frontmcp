@@ -43,9 +43,17 @@ describe('describeIgnoredUiOptions (#645)', () => {
     ).toEqual([]);
   });
 
-  it('says hybrid sends only a component reference', () => {
+  it("says a removed 'hybrid' (BC2-043) is served as 'static', once for the tool", () => {
     const messages = describeIgnoredUiOptions('t', { servingMode: 'hybrid' });
-    expect(messages).toEqual([expect.stringContaining("sends only a reference in `_meta['ui/component']`")]);
+    expect(messages).toEqual([
+      expect.stringMatching(
+        /^Tool "t": `ui.servingMode: 'hybrid'` was removed in FrontMCP 2.0 and is served as 'static'/,
+      ),
+    ]);
+    expect(messages[0]).toContain(
+      'BC2-043: https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed',
+    );
+    expect(messages[0]).not.toContain('{ type, hash, toolName }');
   });
 
   it('names each ui.csp origin the widget page cannot list (#681)', () => {
