@@ -698,9 +698,12 @@ Three settings are easy to confuse, and they are separate:
   and it never changes Enclave's security level, which is `STANDARD` for every script. No option turns off Enclave's
   validation or transformation of a script.
 - **`vm.runtime`** chooses the Enclave runtime that runs scripts:
-  - `'node-vm'` (the default) is Enclave's sandbox on Node's `vm` module. It runs on Node only. An explicit
-    `vm.runtime: 'node-vm'` in a `frontmcp build --target cloudflare` bundle is refused when the plugin starts, because
-    `nodejs_compat` only stubs `node:vm`.
+  - `'node-vm'` (the default) is Enclave's sandbox on Node's `vm` module. In a browser build (a bundler with the
+    `browser` condition, such as Vite, webpack or esbuild for a page or a browser Web Worker), it loads
+    `@enclave-vm/core/browser` instead and runs scripts in Enclave's interpreter: see
+    [CodeCall in the browser](#codecall-in-the-browser). An explicit `vm.runtime: 'node-vm'` in a
+    `frontmcp build --target cloudflare` bundle is refused when the plugin starts, because `nodejs_compat` only stubs
+    `node:vm`.
   - `'interpreter'` is Enclave's validated AgentScript interpreter. It runs on Node and in Cloudflare Workers with
     `nodejs_compat`. Select it explicitly in a Worker build. It needs `@enclave-vm/core` 2.20.0 or later, which the
     plugin depends on; if an older Enclave is what resolves, execution fails closed instead of running the script.
@@ -735,6 +738,41 @@ maximum. You can lower a budget, but you can't raise it past Enclave's own defau
 Time, steps, tool calls, memory and, on Cloudflare, the platform's own CPU and memory limits are all finite on purpose.
 They're part of how CodeCall runs scripts safely. A sandbox can't be promised unbreakable, and none of these limits
 can be removed.
+
+### CodeCall in the browser
+
+A page's `create()` server can use CodeCall with its default runtime, with no option to change:
+
+```ts
+import { CodeCallPlugin } from '@frontmcp/plugin-codecall';
+import { create } from '@frontmcp/sdk';
+
+const server = await create({
+  info: { name: 'page', version: '1.0.0' },
+  tools: [GetUserTool],
+  plugins: [CodeCallPlugin.init({ mode: 'codecall_only' })],
+});
+await server.callTool('codecall.execute', { script: "return await callTool('users.get', { id: 7 });" });
+```
+
+- The plugin's `#node-vm-enclave` subpath import has a `browser` variant. A bundler that applies the `browser`
+  condition picks it, and it imports `@enclave-vm/core/browser` (Enclave 2.21.3 or later) with a literal specifier, so
+  the page bundle carries Enclave's browser entry and neither the Node barrel nor `node:vm`.
+- Scripts run in an `Enclave` with `InterpreterAdapter` as its `sandboxAdapter`. Validation, the transform, `getTool`,
+  `mcpLog` and `mcpNotify`, tool namespaces, the sidecar, the console, review and replay work as on Node.
+- A `sandboxAdapter` replaces the double VM's parent realm, so CodeCall applies the rapid-enumeration check itself:
+  `vm.rapidEnumerationThreshold` and `vm.rapidEnumerationOverrides`, over the last 5 seconds, with the same
+  `[RAPID_ENUMERATION]` refusal. The double VM's other checks (its operation rate limit and its other sequence
+  detectors) need `node:vm` and don't apply in a page.
+- The interpreter budgets (`vm.maxInterpreterSteps` and the others above) still need `vm.runtime: 'interpreter'`; with
+  `'node-vm'` in a page, the interpreter uses Enclave's own defaults.
+- Stores on Redis or SQLite are refused at startup in a page, as for every plugin; keep `runs`, `keep`, `budgets` and
+  `review` on memory.
+- On Node and in Cloudflare Workers nothing changes: a Worker bundle (`workerd` condition) gets the Node variant, which
+  refuses `node-vm`.
+
+Up to 1.15, `node-vm` in a page failed every script with `RUNTIME_UNAVAILABLE` (`could not load @enclave-vm/core`),
+because the runtime loaded the Node barrel through a specifier no bundler can follow.
 
 ## Docs
 

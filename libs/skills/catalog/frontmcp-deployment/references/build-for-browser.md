@@ -325,6 +325,24 @@ const server = await create({
 
 Up to 1.11.0 the plugin failed to start in a page (`setImmediate is not defined`), refused every request to a named host, read answers with `Buffer`, and `run_workflow` needed `@enclave-vm/core`; the SDK's browser build imported `@enclave-vm/core`, so webpack failed on its `vm` and `worker_threads` when it was installed. Up to 1.11.2 a Web Worker could apply the first bundle before the server had its skills registry (`scope.skills not available`), and the server never got its skills; the first bundle now waits for the server to be ready, and a later request applies a bundle that failed to apply again.
 
+## CodeCall in a Page
+
+`@frontmcp/plugin-codecall` runs scripts in a page's `create()` server with its default runtime, `vm.runtime: 'node-vm'`, and no option to change:
+
+```typescript
+const server = await create({
+  info: { name: 'page', version: '1.0.0' },
+  tools: [GetUserTool],
+  plugins: [CodeCallPlugin.init({ mode: 'codecall_only' })],
+});
+```
+
+- A bundler with the `browser` condition (Vite, webpack, esbuild for a page or a browser Web Worker) picks the `browser` variant of the plugin's `#node-vm-enclave` import. It imports `@enclave-vm/core/browser` (Enclave 2.21.3 or later) with a literal specifier, so the bundle carries Enclave's browser entry and neither the Node barrel nor `node:vm`.
+- Scripts run in Enclave's interpreter (`InterpreterAdapter` as the `sandboxAdapter`): validation, tool calls, `getTool`, namespaces, the sidecar, the console and review work as on Node. CodeCall applies `vm.rapidEnumerationThreshold` itself; the double VM's operation rate limit and other sequence detectors need `node:vm` and don't apply in a page.
+- Keep the plugin's `runs`, `keep`, `budgets` and `review` stores on memory: Redis and SQLite are refused at startup in a page.
+
+Up to 1.15 every script in a page failed with `RUNTIME_UNAVAILABLE` (`could not load @enclave-vm/core`).
+
 ## What a Browser Bundle Leaves Out
 
 FrontMCP's optional integrations are optional peer dependencies. In a browser bundle that doesn't install them, the code that would load them is still there, and it fails only when the feature is used:
