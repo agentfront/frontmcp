@@ -355,7 +355,10 @@ How `revokeAll()` and `deleteUser()` find credentials (BC2-074):
   (RFC 7009). It runs before the copies are deleted; with `strictRevoke: true` a failure keeps them and throws.
 - Optional: with `authProvidersVault.source` and providers with `connections: true`, give the source
   `listConnections(request)`, answering the connection ids it keeps for the caller. `revokeAll()` and `deleteUser()`
-  then revoke upstream the connections only the source keeps too; without it, only those the vault lists are.
+  then revoke upstream the connections only the source keeps too; without it, only those the vault lists are. A
+  source that cannot delete what it keeps (no `delete()` for `revoke()` and `revokeAll()`, no `deleteUser()` for
+  `deleteUser()`) makes the call throw `CredentialChangeRefusedError` while it keeps a live credential, or one
+  `onRevoke` would revoke.
 
 Several accounts per provider, and provider names (BC2-075):
 
