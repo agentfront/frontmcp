@@ -612,7 +612,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     if (ownerProviders) {
       const appViews = await ownerProviders.buildViews(sessionKey, new Map(mergedDeps), this.globalProviders);
       for (const [token, instance] of appViews.context) {
-        if (!mergedDeps.has(token) && !this.globalProviders.providesGlobal(token)) mergedDeps.set(token, instance as Type);
+        if (!mergedDeps.has(token) && !this.globalProviders.providesGlobal(token))
+          mergedDeps.set(token, instance as Type);
       }
     }
 

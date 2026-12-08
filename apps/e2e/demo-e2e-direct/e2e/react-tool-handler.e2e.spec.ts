@@ -2,8 +2,8 @@
  * E2E: the React AI adapter's `createToolCallHandler()` keeps the failure of a tool that fails on a real
  * `create()` server: every LLM format rejects with `ToolCallError`, raw returns the `isError` result.
  */
-import { create, Tool, ToolCallError, ToolContext, z, type DirectMcpServer } from '@frontmcp/sdk';
 import { createToolCallHandler } from '@frontmcp/react/ai';
+import { create, Tool, ToolCallError, ToolContext, z, type DirectMcpServer } from '@frontmcp/sdk';
 
 @Tool({ name: 'refuse_order', inputSchema: { id: z.string() } })
 class RefuseOrderTool extends ToolContext {

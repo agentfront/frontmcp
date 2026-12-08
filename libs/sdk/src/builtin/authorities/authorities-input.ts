@@ -37,7 +37,10 @@ export function authorizedParseOf(input: unknown, parsed: SettledParse): Authori
  * Whether `input` still holds what `authorized` was parsed from: the same input, with arguments equal by value, so a
  * hook that replaced the input, assigned its `arguments` or edited them in place gets a new parse and decision.
  */
-export function isStillAuthorized(authorized: AuthorizedParse | undefined, input: unknown): authorized is AuthorizedParse {
+export function isStillAuthorized(
+  authorized: AuthorizedParse | undefined,
+  input: unknown,
+): authorized is AuthorizedParse {
   return (
     authorized !== undefined &&
     authorized.input === input &&

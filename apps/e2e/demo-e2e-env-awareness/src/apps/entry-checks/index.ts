@@ -57,7 +57,12 @@ export class AgentAuditTool extends ToolContext {
   }
 }
 
-@Tool({ name: 'audit', description: 'Audits for agents, again', inputSchema: {}, availableWhen: { surface: ['agent'] } })
+@Tool({
+  name: 'audit',
+  description: 'Audits for agents, again',
+  inputSchema: {},
+  availableWhen: { surface: ['agent'] },
+})
 export class SecondAgentAuditTool extends ToolContext {
   async execute() {
     return { for: 'agent' };

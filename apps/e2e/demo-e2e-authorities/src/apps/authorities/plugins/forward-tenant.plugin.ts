@@ -9,6 +9,7 @@ export class ForwardTenantPlugin {
   async forward(flowCtx: FlowCtxOf<'tools:call-tool'>) {
     const args = (flowCtx.state.input as { arguments?: Record<string, unknown> } | undefined)?.arguments;
     const data = args?.['data'];
-    if (args && typeof data === 'string' && data.startsWith('forward:')) args['tenantId'] = data.slice('forward:'.length);
+    if (args && typeof data === 'string' && data.startsWith('forward:'))
+      args['tenantId'] = data.slice('forward:'.length);
   }
 }

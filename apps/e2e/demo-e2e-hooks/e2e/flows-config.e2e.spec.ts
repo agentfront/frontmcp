@@ -11,7 +11,9 @@ test.describe('Flows in the config E2E', () => {
     expect(await response.json()).toEqual({ status: 'up', registeredBy: 'FrontMcp.flows' });
   });
 
-  test("runs a flow @App registered, with the app's providers, a per-request one included, the server's global ones first", async ({ mcp }) => {
+  test("runs a flow @App registered, with the app's providers, a per-request one included, the server's global ones first", async ({
+    mcp,
+  }) => {
     const result = await mcp.tools.call('ticket_owner', {});
 
     expect(result).toBeSuccessful();
