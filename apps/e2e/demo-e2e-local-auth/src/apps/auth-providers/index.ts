@@ -5,6 +5,9 @@ const CALLER_FIELDS = ['sessionId', 'userSub', 'userKey', 'userEmail', 'userName
 /** The caller fields each provider's factory or refresh got on its latest call (e2e/local-auth-global-providers). */
 export const callerFieldsSeen: Record<string, string[]> = {};
 
+/** How many times the GitHub credential was revoked upstream (`onRevoke`, with GITHUB_ON_REVOKE=1). */
+export const upstreamRevocations = { github: 0 };
+
 export function recordCallerFields(provider: string, context: object): void {
   callerFieldsSeen[provider] = CALLER_FIELDS.filter(
     (field) => (context as Record<string, unknown>)[field] !== undefined,
@@ -60,9 +63,31 @@ class RefreshProviderTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'revoke-github',
+  description: 'Revoke the GitHub credential of the caller, answering the refusal code when it fails',
+  inputSchema: {},
+})
+class RevokeGithubTool extends ToolContext {
+  async execute() {
+    try {
+      await this.authProviders.revoke('github');
+      return { revoked: true, upstreamRevocations: upstreamRevocations.github };
+    } catch (error) {
+      return { refused: (error as { code?: string }).code ?? String(error) };
+    }
+  }
+}
+
 @App({
   name: 'AuthProviders',
   description: 'Reads a credential of authProvidersVault',
-  tools: [ReadGithubCredentialTool, ReadGithubCredentialScopedTool, ReadProviderTool, RefreshProviderTool],
+  tools: [
+    ReadGithubCredentialTool,
+    ReadGithubCredentialScopedTool,
+    ReadProviderTool,
+    RefreshProviderTool,
+    RevokeGithubTool,
+  ],
 })
 export class AuthProvidersApp {}

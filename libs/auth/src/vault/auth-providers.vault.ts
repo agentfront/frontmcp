@@ -813,9 +813,12 @@ export class AuthProvidersVault {
     return seen;
   }
 
-  /** The credential of a kept record to revoke upstream; with `strictRevoke`, one no key decrypts throws. */
+  /**
+   * The credential of a kept record to revoke upstream; with `strictRevoke`, one no key decrypts throws. The record is
+   * not encrypted again here: the delete that follows removes exactly the record seen.
+   */
   private async revocable(slot: CredentialSlot, raw: string): Promise<Credential | undefined> {
-    const record = await this.openRecord(slot.key, raw);
+    const record = await this.openRecord(slot.key, raw, { reencrypt: false });
     if (record) return record.credential;
     if (!this.upstreamRevoker?.strict?.(slot.provider)) return undefined;
     const failure = new CredentialProviderFailedError(slot.provider, 'revoke', { name: 'CredentialUnreadable' });
@@ -1064,14 +1067,14 @@ export class AuthProvidersVault {
   }
 
   /** A credential written under an earlier key is encrypted again under the current one, unless it changed meanwhile. */
-  private async openRecord(key: string, raw: string): Promise<AppCredential | null> {
+  private async openRecord(key: string, raw: string, { reencrypt = true } = {}): Promise<AppCredential | null> {
     const opened = this.keyRing.open<StoredCredential>(raw);
     if (!opened) {
       this.noteUndecryptable();
       return null;
     }
     if (opened.value?.storageKey !== key) return null;
-    if (!opened.current) await this.reencrypt(key, raw, opened.value);
+    if (!opened.current && reencrypt) await this.reencrypt(key, raw, opened.value);
     return opened.value.appCredential;
   }
 

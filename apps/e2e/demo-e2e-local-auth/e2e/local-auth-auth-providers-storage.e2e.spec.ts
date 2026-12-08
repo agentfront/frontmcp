@@ -82,6 +82,48 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
     }
   }
 
+  it('revokes, in one call, a credential written before VAULT_SECRET changed to a new secret', async () => {
+    const sqlitePath = join(directory, 'rotated-secret.sqlite');
+    const first = await startServer('first', sqlitePath, {});
+    const port = first.info.port;
+    let accessToken: string;
+    try {
+      accessToken = await signInWithApiKey(first.info.baseUrl, {
+        clientId: 'auth-providers-client',
+        redirectUri: 'http://127.0.0.1:9879/callback',
+        apiKey: 'sk-test-auth-providers',
+      });
+      expect(await githubTokenOf(first.info.baseUrl, accessToken)).toBe('github-first-1');
+    } finally {
+      await first.stop();
+    }
+
+    const rotated = await startServer(
+      'rotated',
+      sqlitePath,
+      { VAULT_SECRET: `${VAULT_SECRET}-next`, VAULT_SECRET_PREVIOUS: VAULT_SECRET, GITHUB_ON_REVOKE: '1' },
+      port,
+    );
+    try {
+      const client = await McpTestClient.create({
+        baseUrl: rotated.info.baseUrl,
+        transport: 'streamable-http',
+        auth: { token: accessToken },
+      }).buildAndConnect();
+      try {
+        expect((await client.tools.call('revoke-github', {})).json()).toEqual({
+          revoked: true,
+          upstreamRevocations: 1,
+        });
+        expect((await client.tools.call('read-github-credential', {})).json()).toEqual({ token: 'github-rotated-1' });
+      } finally {
+        await client.disconnect();
+      }
+    } finally {
+      await rotated.stop();
+    }
+  }, 180000);
+
   it('serves a credential acquired before a restart after it, and writes it encrypted', async () => {
     const sqlitePath = join(directory, 'shared.sqlite');
 
