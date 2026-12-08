@@ -1101,14 +1101,19 @@ export class JobExecutionManager {
 
   /**
    * Write the state a run moves to unless it already ended, answering the state written; when another process
-   * ended it first, a cancel is still this run's end to tell, and any other end is not.
+   * ended it first, a cancel is still this run's end to tell, and any other end is not; neither is a completion,
+   * unless it is this attempt's with this result (an earlier write the store kept before it failed).
    */
   private async writeEnd(
     runId: string,
     update: Partial<JobRunRecord | WorkflowRunRecord> & { state: JobExecutionState },
   ): Promise<JobExecutionState | undefined> {
     if (await this.write(runId, update)) return update.state;
-    return (await this.stateStore.getRun(runId))?.state === 'cancelled' ? 'cancelled' : undefined;
+    const stored = await this.stateStore.getRun(runId);
+    if (stored?.state === 'cancelled') return 'cancelled';
+    return update.state === 'completed' && stored?.state === 'completed' && sameCompletion(stored, update)
+      ? 'completed'
+      : undefined;
   }
 
   // ---- Private: background execution ----
@@ -1437,6 +1442,16 @@ function storedRunError(error: Error): { message: string; name: string } {
 /** What a cancel writes to the run record. */
 function cancelledUpdate(reason: JobCancelledError): Partial<JobRunRecord> & { state: 'cancelled' } {
   return { state: 'cancelled', error: { message: reason.message, name: reason.name }, completedAt: Date.now() };
+}
+
+/** Whether a stored completion is the one `update` writes: the same attempt, with the same result. */
+function sameCompletion(stored: JobRunRecord, update: Partial<JobRunRecord>): boolean {
+  if (stored.attempt !== update.attempt) return false;
+  try {
+    return JSON.stringify(stored.result) === JSON.stringify(update.result);
+  } catch {
+    return false;
+  }
 }
 
 /** The state a run ends in when its last attempt failed with `error`. */
