@@ -1,6 +1,18 @@
 import * as path from 'path';
 
-import type { CallExpression, Node, ObjectLiteralExpression, PropertyAssignment, SourceFile } from 'typescript';
+import type {
+  AsExpression,
+  CallExpression,
+  Node,
+  NonNullExpression,
+  ObjectLiteralExpression,
+  ParenthesizedExpression,
+  PropertyAssignment,
+  SatisfiesExpression,
+  ShorthandPropertyAssignment,
+  SourceFile,
+  TypeAssertion,
+} from 'typescript';
 
 import { DEPENDENCY_FIELDS, readManifest, stringifyManifest } from '../project';
 import type { AutoFix, AutoFixContext } from './auto-fix';
@@ -10,7 +22,9 @@ import {
   lineOf,
   literalPropertyNames,
   parseSource,
+  referencesTo,
   unwrapParentheses,
+  type ParsedSource,
   type TextEdit,
   type TypeScript,
 } from './typescript';
@@ -25,6 +39,17 @@ const CONNECTION = [
 ] as const;
 const UNRECOGNISED =
   "Vercel KV config built elsewhere: use 'upstash' with url and token from KV_REST_API_URL and KV_REST_API_TOKEN";
+const UNRESOLVED_LAYOUT =
+  "Vercel KV config whose consumer is not in this file: a plugin's options take url and token beside type, a storage " +
+  'config takes them in an upstash block; set them from KV_REST_API_URL and KV_REST_API_TOKEN';
+/** A file that already names the Upstash store, as this fix writes it: a rerun after an interrupted write finds it. */
+const UPSTASH_CONFIG = /['"]upstash['"]/;
+/** The calls whose argument is a storage config, with its connection in an `upstash` block. */
+const STORAGE_FACTORIES = new Set(['createStorage']);
+/** How deep a config may be passed on through variables and spreads before the fix gives up on finding its consumer. */
+const MAX_HOPS = 3;
+
+type Layout = 'flat' | 'nested' | 'unresolved';
 
 /**
  * BC2-052: Vercel KV storage is removed. `provider: 'vercel-kv'` and `type: 'vercel-kv'` become `'upstash'`, a
@@ -34,46 +59,55 @@ const UNRECOGNISED =
 export const vercelKvToUpstash: AutoFix = {
   id: 'vercel-kv-to-upstash',
   run(context: AutoFixContext): void {
-    const changedFiles: string[] = [];
+    const owners: string[] = [];
     for (const file of context.sourceFiles) {
       const text = context.read(file);
-      if (!text.includes('vercel-kv') && !text.includes('@vercel/kv') && !text.includes('vercelKv')) continue;
-      const { sourceFile } = parseSource(context.ts, file, text);
-      const edits = editsOf(context, file, sourceFile);
-      if (edits.length === 0) continue;
-      context.write(file, applyEdits(text, edits));
-      changedFiles.push(file);
+      if (text.includes('vercel-kv') || text.includes('@vercel/kv') || text.includes('vercelKv')) {
+        const edits = editsOf(context, file, parseSource(context.ts, file, text));
+        if (edits.length > 0) {
+          context.write(file, applyEdits(text, edits));
+          owners.push(file);
+          continue;
+        }
+      }
+      if (UPSTASH_CONFIG.test(text)) owners.push(file);
     }
-    addUpstashDependency(context, changedFiles);
+    addUpstashDependency(context, owners);
   },
 };
 
-function editsOf(context: AutoFixContext, file: string, sourceFile: SourceFile): TextEdit[] {
+function editsOf(context: AutoFixContext, file: string, parsed: ParsedSource): TextEdit[] {
   const ts = context.ts;
   const edits: TextEdit[] = [];
   const visit = (node: Node): void => {
-    if (ts.isObjectLiteralExpression(node)) edits.push(...objectEdits(context, file, sourceFile, node));
+    if (ts.isObjectLiteralExpression(node)) edits.push(...objectEdits(context, file, parsed, node));
     ts.forEachChild(node, visit);
   };
-  visit(sourceFile);
+  visit(parsed.sourceFile);
   return edits;
 }
 
 function objectEdits(
   context: AutoFixContext,
   file: string,
-  sourceFile: SourceFile,
+  parsed: ParsedSource,
   literal: ObjectLiteralExpression,
 ): TextEdit[] {
   const ts = context.ts;
+  const { sourceFile } = parsed;
   const provider = vercelKvValue(ts, propertyOf(ts, literal, 'provider'));
   const type = vercelKvValue(ts, propertyOf(ts, literal, 'type'));
-  const block = propertyOf(ts, literal, 'vercelKv');
+  const block = blockOf(ts, literal);
   if (!provider && !type && !block) return [];
 
   const edits: TextEdit[] = [];
   for (const value of [provider, type]) {
     if (value) edits.push({ start: value.getStart(sourceFile) + 1, end: value.end - 1, text: 'upstash' });
+  }
+  if (block && ts.isShorthandPropertyAssignment(block)) {
+    edits.push({ start: block.name.getStart(sourceFile), end: block.name.end, text: `upstash: ${block.name.text}` });
+    context.note(file, lineOf(sourceFile, block), UNRECOGNISED);
+    return edits;
   }
   if (block) {
     edits.push({ start: block.name.getStart(sourceFile), end: block.name.end, text: 'upstash' });
@@ -83,10 +117,11 @@ function objectEdits(
     return edits;
   }
   const names = literalPropertyNames(ts, literal);
-  const flat = provider !== undefined || names?.has('url') || names?.has('token') || isPluginInit(ts, literal);
-  if (flat) return [...edits, ...connectionEdits(context, file, sourceFile, literal)];
-  if (names === undefined) {
-    context.note(file, lineOf(sourceFile, literal), UNRECOGNISED);
+  const layout =
+    provider !== undefined || names?.has('url') || names?.has('token') ? 'flat' : layoutOf(ts, parsed, literal);
+  if (layout === 'flat') return [...edits, ...connectionEdits(context, file, sourceFile, literal)];
+  if (layout === 'unresolved' || names === undefined) {
+    context.note(file, lineOf(sourceFile, literal), layout === 'unresolved' ? UNRESOLVED_LAYOUT : UNRECOGNISED);
     return edits;
   }
   const upstash = `upstash: { ${CONNECTION.map(([, source]) => source).join(', ')} }`;
@@ -109,6 +144,20 @@ function connectionEdits(
   return missing.length > 0 ? [appendToLiteral(sourceFile, literal, missing)] : [];
 }
 
+/** The `vercelKv` block of a literal, written `vercelKv: {...}` or as the shorthand `vercelKv`. */
+function blockOf(
+  ts: TypeScript,
+  literal: ObjectLiteralExpression,
+): PropertyAssignment | ShorthandPropertyAssignment | undefined {
+  return (
+    propertyOf(ts, literal, 'vercelKv') ??
+    literal.properties.find(
+      (property): property is ShorthandPropertyAssignment =>
+        ts.isShorthandPropertyAssignment(property) && property.name.text === 'vercelKv',
+    )
+  );
+}
+
 function propertyOf(ts: TypeScript, literal: ObjectLiteralExpression, name: string): PropertyAssignment | undefined {
   return literal.properties.find(
     (property): property is PropertyAssignment =>
@@ -120,21 +169,66 @@ function propertyOf(ts: TypeScript, literal: ObjectLiteralExpression, name: stri
 
 function vercelKvValue(ts: TypeScript, property: PropertyAssignment | undefined): Node | undefined {
   if (!property) return undefined;
-  const value = unwrapParentheses(ts, property.initializer);
+  let value = property.initializer;
+  while (isWrapper(ts, value)) value = value.expression;
   return ts.isStringLiteralLike(value) && VERCEL_KV_VALUES.has(value.text) ? value : undefined;
 }
 
-/** `RememberPlugin.init({ type: 'vercel-kv' })`: a plugin's options take url and token beside `type`. */
-function isPluginInit(ts: TypeScript, literal: ObjectLiteralExpression): boolean {
-  const call = literal.parent as CallExpression | undefined;
-  if (!call || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
-  return call.expression.name.text === 'init';
+/**
+ * Where a config's url and token go, from what takes it: `flat` beside `type` in a plugin's options
+ * (`RememberPlugin.init(...)`), `nested` in the `upstash` block of a storage config (a property of a larger config, or
+ * `createStorage(...)`), and `unresolved` when this file does not show what takes it. A config held in a variable or
+ * spread into another literal follows where that goes.
+ */
+function layoutOf(ts: TypeScript, parsed: ParsedSource, expression: Node, hops = 0): Layout {
+  let node = expression;
+  while (isWrapper(ts, node.parent)) node = node.parent;
+  const parent = node.parent;
+  if (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === node)) {
+    return callLayout(ts, parent);
+  }
+  if (ts.isNewExpression(parent) && parent.arguments?.some((argument) => argument === node)) {
+    return ts.isIdentifier(parent.expression) && parent.expression.text.endsWith('Plugin') ? 'flat' : 'unresolved';
+  }
+  if (ts.isPropertyAssignment(parent) && parent.initializer === node) return 'nested';
+  if (hops >= MAX_HOPS) return 'unresolved';
+  if (ts.isSpreadAssignment(parent)) return layoutOf(ts, parsed, parent.parent, hops + 1);
+  if (ts.isVariableDeclaration(parent) && parent.initializer === node && ts.isIdentifier(parent.name)) {
+    const layouts = new Set(
+      referencesTo(ts, parsed, parent.name).map((reference) => layoutOf(ts, parsed, reference, hops + 1)),
+    );
+    return layouts.size === 1 ? [...layouts][0] : 'unresolved';
+  }
+  return 'unresolved';
 }
 
-/** The nearest package of each changed file, when it depends on `@vercel/kv`, gets `@upstash/redis` beside it. */
-function addUpstashDependency(context: AutoFixContext, changedFiles: string[]): void {
+type Wrapper = ParenthesizedExpression | AsExpression | SatisfiesExpression | TypeAssertion | NonNullExpression;
+
+function isWrapper(ts: TypeScript, node: Node): node is Wrapper {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node)
+  );
+}
+
+/** `RememberPlugin.init(...)` takes a plugin's flat options; `createStorage(...)` a storage config. */
+function callLayout(ts: TypeScript, call: CallExpression): Layout {
+  const callee = call.expression;
+  if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'init') return 'flat';
+  const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
+  return STORAGE_FACTORIES.has(name) ? 'nested' : 'unresolved';
+}
+
+/**
+ * The nearest package of each file this fix changed or that already names the Upstash store, when it depends on
+ * `@vercel/kv`, gets `@upstash/redis` beside it: a rerun after an upgrade stopped between writes still adds it.
+ */
+function addUpstashDependency(context: AutoFixContext, files: string[]): void {
   const manifestDirs = context.manifests.map((manifest) => path.dirname(manifest));
-  const owners = new Set(changedFiles.map((file) => nearestDirectory(file, manifestDirs)));
+  const owners = new Set(files.map((file) => nearestDirectory(file, manifestDirs)));
   for (const manifest of context.manifests) {
     if (!owners.has(path.dirname(manifest))) continue;
     const text = context.read(manifest);
