@@ -40,6 +40,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
+import { countBuiltin } from '../../common/utils/builtin-counters';
 import {
   InternalMcpError,
   InvalidMcpRequestError,
@@ -57,10 +58,9 @@ import {
 } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
-import { countBuiltin } from '../../common/utils/builtin-counters';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
-import { mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
+import { mcpFlowErrorOutput, mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
 import { type PersistentSessionOwnerStore } from '../../transport/persistent-session-owner';
 import { type Scope } from '../scope.instance';
 import { headersForLog } from './request-log.redaction';
@@ -1105,14 +1105,23 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** Count the request on `/metrics` by transport and HTTP status, and a 401 or 403 as an auth rejection. */
+  /**
+   * Count the request on `/metrics` by transport and HTTP status, and a 401 or 403 as an auth rejection. A request
+   * that failed with no response yet counts the status its refusal is answered with.
+   */
   @Stage('metrics')
   async metrics() {
     const metrics = this.scope.metadata.metrics;
     if (metrics?.enabled !== true) return;
     const responded = this.state.get('statusCode' as never) as unknown;
-    const written = (this.rawInput.response as { statusCode?: unknown } | undefined)?.statusCode;
-    const status = typeof responded === 'number' ? responded : typeof written === 'number' ? written : 200;
+    const response = this.rawInput.response as { statusCode?: unknown; headersSent?: unknown } | undefined;
+    const written = typeof response?.statusCode === 'number' ? response.statusCode : undefined;
+    const refusal =
+      this.error && response?.headersSent !== true
+        ? (mcpFlowErrorOutput(this.error, { body: this.rawInput.request.body }) as { status?: unknown } | undefined)
+        : undefined;
+    const refused = typeof refusal?.status === 'number' ? refusal.status : undefined;
+    const status = typeof responded === 'number' ? responded : (refused ?? written ?? 200);
     countBuiltin(metrics, 'httpRequests', {
       transport: this.state.get('intent') ?? 'unknown',
       status: String(status),

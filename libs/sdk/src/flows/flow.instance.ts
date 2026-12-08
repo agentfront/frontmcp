@@ -122,6 +122,13 @@ function describeValue(value: unknown): string {
 }
 
 /** The error a fail() carried, or an Error naming why the flow was aborted. */
+/** The HTTP status of a response a stage answered with: its `status`, or a Web `Response`'s for a `web-response`. */
+function responseStatusOf(output: unknown): number | undefined {
+  const answer = output as { status?: unknown; kind?: unknown; response?: { status?: unknown } } | undefined;
+  const status = answer?.kind === 'web-response' ? answer.response?.status : answer?.status;
+  return typeof status === 'number' ? status : undefined;
+}
+
 function failureOf(control: FlowControl): unknown {
   const originalError = (control as { originalError?: unknown }).originalError;
   if (originalError !== undefined) return originalError;
@@ -749,9 +756,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       if (e instanceof FlowControl) {
         if (e.type === 'respond') {
           responded = e.output as FlowOutputOf<Name>;
-          const status = (e.output as { status?: unknown } | undefined)?.status;
           // Finalize stages and their hooks read the HTTP status of the latest response from `state.statusCode`
-          context.state.set('statusCode' as never, (typeof status === 'number' ? status : undefined) as never);
+          context.state.set('statusCode' as never, responseStatusOf(e.output) as never);
         }
         return { outcome: e.type, control: e };
       }

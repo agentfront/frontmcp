@@ -7,6 +7,7 @@ import { isDeploymentSessionId } from '../auth/session/utils/session-id.utils';
 import type { ServerRequest, ServerResponse, TransportPersistenceConfigInput } from '../common';
 import type { RedisOptions } from '../common/types/options/redis';
 import { sessionIdPresentedBy } from '../common/utils/auth-info.utils';
+import { countBuiltin } from '../common/utils/builtin-counters';
 import {
   InvalidTransportSessionError,
   SessionClaimConflictError,
@@ -14,7 +15,6 @@ import {
   SessionLimitReachedError,
 } from '../errors/transport.errors';
 import type { ClaimedSessionInfo } from '../ha';
-import { countBuiltin } from '../common/utils/builtin-counters';
 import type { ClientCapabilities } from '../notification/notification.service';
 import type { Scope } from '../scope';
 import { loadSseTransport } from './adapters/transport.sse.adapter';
@@ -1680,7 +1680,10 @@ export class TransportService {
     const tokenBucket = this.ensureTokenBucket(typeBucket, key.tokenHash);
     if (!tokenBucket.has(key.sessionId)) {
       this.localSessionIds.set(key.sessionId, (this.localSessionIds.get(key.sessionId) ?? 0) + 1);
-      countBuiltin(this.scope.metadata?.metrics, 'sessionsOpened', { transport: key.type });
+      // A stateless transport handle serves many requests and opens no MCP session
+      if (key.sessionId !== STATELESS_SESSION_ID) {
+        countBuiltin(this.scope.metadata?.metrics, 'sessionsOpened', { transport: key.type });
+      }
     }
     tokenBucket.set(key.sessionId, t);
     if (key.type === 'streamable-http') this.trackSession(key);
