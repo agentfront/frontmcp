@@ -4,6 +4,7 @@ import { App } from '@frontmcp/sdk';
 import CacheReportPrompt from './prompts/cache-report.prompt';
 import CacheStatsResource from './resources/cache-stats.resource';
 import AccountSummaryTool from './tools/account-summary.tool';
+import CodeLookupTool from './tools/code-lookup.tool';
 import ExpensiveOperationTool from './tools/expensive-operation.tool';
 import FlakyOperationTool from './tools/flaky-operation.tool';
 import GetCacheStatsTool from './tools/get-cache-stats.tool';
@@ -28,6 +29,7 @@ import SlowReportTool from './tools/slow-report.tool';
     ResetStatsTool,
     SlowReportTool,
     AccountSummaryTool,
+    CodeLookupTool,
   ],
   resources: [CacheStatsResource],
   prompts: [CacheReportPrompt],
