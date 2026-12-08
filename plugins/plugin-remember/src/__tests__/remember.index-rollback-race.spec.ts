@@ -174,6 +174,51 @@ describe('Remember index rollback', () => {
     await store.close();
   });
 
+  it('puts back the entry a refused short-TTL write replaced, even when that TTL ran out before the refusal', async () => {
+    const store = new RememberMemoryProvider();
+    const accessor = new RememberAccessor(store, alice, config);
+    await accessor.set('draft', 'first');
+    const [before] = (await ownerIndex(store, 'remember:', 'user:alice')).values();
+    const instantExpiry = Object.create(store) as RememberMemoryProvider;
+    instantExpiry.setValue = async (key: string, value: unknown, ttlSeconds?: number) => {
+      await store.setValue(key, value, ttlSeconds);
+      if (isIndexKey(key) && ttlSeconds !== undefined) await store.delete(key);
+    };
+
+    await expect(
+      new RememberAccessor(instantExpiry, alice, config).set('draft', 'x'.repeat(1000), { ttl: 1 }),
+    ).rejects.toBeInstanceOf(RememberQuotaExceededError);
+
+    expect([...(await ownerIndex(store, 'remember:', 'user:alice')).values()]).toEqual([before]);
+    await expect(accessor.get('draft')).resolves.toBe('first');
+    await store.close();
+  });
+
+  it('gives the index entry the TTL of its value once the value is written', async () => {
+    for (const compares of [true, false]) {
+      const store = new RememberMemoryProvider();
+      const recording = Object.create(store) as RememberMemoryProvider;
+      if (!compares) Object.assign(recording, { replaceIfEquals: undefined });
+      const indexTtls: Array<number | undefined> = [];
+      recording.setValue = async (key: string, value: unknown, ttlSeconds?: number) => {
+        if (isIndexKey(key)) indexTtls.push(ttlSeconds);
+        await store.setValue(key, value, ttlSeconds);
+      };
+      if (compares) {
+        recording.replaceIfEquals = async (key: string, expected: unknown, value: unknown, ttlSeconds?: number) => {
+          if (isIndexKey(key)) indexTtls.push(ttlSeconds);
+          return store.replaceIfEquals(key, expected, value, ttlSeconds);
+        };
+      }
+
+      await new RememberAccessor(recording, alice, config).set('draft', 'small', { ttl: 30 });
+
+      expect(indexTtls).toEqual([undefined, 30]);
+      expect((await ownerIndex(store, 'remember:', 'user:alice')).size).toBe(1);
+      await store.close();
+    }
+  });
+
   it('takes back its index entry when the store fails after writing it', async () => {
     const store = new RememberMemoryProvider();
     const limits = { ...config, quota: { maxEntries: 1 } } as RememberPluginOptions;

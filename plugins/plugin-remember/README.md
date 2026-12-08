@@ -175,8 +175,9 @@ conversation-sized state a `ttl`.
   delete (or put the previous entry back) in one step, a write of the same key that another instance finished meanwhile
   keeps its entry, and a replaced entry is never missing while it is put back. A store with only `deleteIfEquals` and
   `setIfAbsent` deletes its own entry and puts the previous one back only into a free slot. Other stores read and then
-  write. A write whose index entry never landed puts nothing back. On one instance, the writes of one key run one at a
-  time on every store.
+  write. A write whose index entry never landed puts nothing back. A write's index entry gets its TTL only once the
+  value is written, so a short `ttl` cannot expire it before a refused write puts the previous entry back. On one
+  instance, the writes of one key run one at a time on every store.
 - **Retention.** With `retention: { session: 3600 }`, a value is read as missing an hour after it was stored, `set()`
   never gives it a longer TTL, and a `@Duty` (`remember-retention`, one process per machine) deletes the expired ones
   every `sweepEvery`.

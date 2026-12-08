@@ -488,7 +488,8 @@ export class RememberAccessor {
    * erasure cannot see, and checks the quota with that entry already in the index: writers racing for the last slot
    * may all be refused, but never all pass. A refused or failed write, the index write itself included, puts the
    * previous index entry back, only while the index still holds its own entry (an index write that never landed puts
-   * nothing back); writes of one key on this instance run one at a time.
+   * nothing back); writes of one key on this instance run one at a time. The index entry gets its TTL only once the
+   * value is written, so it cannot expire before a rollback has put the previous one back.
    */
   private async writeIndexedValue(
     key: string,
@@ -502,17 +503,29 @@ export class RememberAccessor {
       const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
       const written = JSON.stringify({ ...entry, writeId: randomUUID() });
       try {
-        if (indexKey) await this.store.setValue(indexKey, written, ttlSeconds);
+        if (indexKey) await this.store.setValue(indexKey, written);
         await this.assertWithinQuota(entry);
         await this.store.setValue(entry.key, serialized, ttlSeconds);
       } catch (error) {
         if (indexKey) await this.restoreIndexEntry(indexKey, written, previous);
         throw error;
       }
+      if (indexKey && ttlSeconds !== undefined) await this.expireIndexEntry(indexKey, written, ttlSeconds);
     };
     await (indexKey ? oneWriteAtATime(this.store, indexKey, write) : write());
     // The 1.x copy goes only once its replacement is written
     await this.forgetLegacyToolEntry(key, entry.scope);
+  }
+
+  /** Gives `indexKey` its TTL while it still holds `written`: an entry another operation replaced or erased stays so. */
+  private async expireIndexEntry(indexKey: string, written: string, ttlSeconds: number): Promise<void> {
+    if (this.store.replaceIfEquals) {
+      await this.store.replaceIfEquals(indexKey, written, written, ttlSeconds);
+      return;
+    }
+    if ((await this.store.getValue<unknown>(indexKey)) === written) {
+      await this.store.setValue(indexKey, written, ttlSeconds);
+    }
   }
 
   /**
