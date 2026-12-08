@@ -3,6 +3,7 @@
 import {
   failureOf,
   getCallSurface,
+  getInputScope,
   InputRequiredSignal,
   isInputRequired,
   passesThroughCallTool,
@@ -129,8 +130,17 @@ interface CarryingExchange {
   requestState?(): string;
 }
 
-/** The name the continuation of a run a client signal stopped is carried under in the MRTR `requestState`. */
+/**
+ * The prefix of the names the continuation of a run a client signal stopped is carried under in the MRTR
+ * `requestState`: one name per call of a CodeCall tool in the request (see {@link CodeCallScriptTool.continuationName}).
+ */
 export const RUN_CONTINUATION = 'codecall.run';
+
+/** Carried with every continuation: the retry carries the runs of its request, so a call without one paused none. */
+const CARRIES_RUNS = 'codecall.runs';
+
+/** How many calls of each CodeCall request, in each input scope, a request's MRTR exchange has seen so far. */
+const callsSeen = new WeakMap<object, Map<string, number>>();
 
 /** One run of the script, with its journal and, when they are on, its review and its budgets. */
 interface ReviewedAttempt {
@@ -479,15 +489,42 @@ export abstract class CodeCallScriptTool extends ToolContext {
   private signalOut(signal: unknown, continuation: CodeCallRunContinuation): unknown {
     const exchange = this.inputExchange();
     if (!exchange?.carry) return signal;
-    exchange.carry(RUN_CONTINUATION, JSON.stringify(continuation));
+    exchange.carry(this.continuationName(exchange), JSON.stringify(continuation));
+    exchange.carry(CARRIES_RUNS, 'true');
     const failure = failureOf(signal);
     if (!isInputRequired(failure) || !exchange.requestState) return signal;
     return new InputRequiredSignal(failure.inputRequests, exchange.requestState());
   }
 
-  /** The continuation the client's retry carries in its verified MRTR `requestState`, when it carries one. */
+  /** The continuation of this call the client's retry carries in its verified MRTR `requestState`, when it carries one. */
   protected carriedContinuation(): CodeCallRunContinuation | undefined {
-    return continuationOf(this.inputExchange()?.carried?.(RUN_CONTINUATION));
+    const exchange = this.inputExchange();
+    return exchange && continuationOf(exchange.carried?.(this.continuationName(exchange)));
+  }
+
+  /** Whether the client's retry carries the continuations of its request's runs, so a call without one paused none. */
+  protected carriesRuns(): boolean {
+    return this.inputExchange()?.carried?.(CARRIES_RUNS) !== undefined;
+  }
+
+  /** The request this call serves, as {@link requestKeyOf} names it: where its continuation is carried. */
+  protected abstract requestKey(): string;
+
+  private carriedName?: string;
+
+  /**
+   * The name this call's continuation is carried under: its input scope, its request, and how many of the same
+   * requests came before it in the request's exchange, so each of several calls in one request reads only its own.
+   */
+  private continuationName(exchange: CarryingExchange): string {
+    if (this.carriedName !== undefined) return this.carriedName;
+    const call = canonicalJson([getInputScope() ?? null, this.requestKey()]);
+    const seen = callsSeen.get(exchange) ?? new Map<string, number>();
+    callsSeen.set(exchange, seen);
+    const place = (seen.get(call) ?? 0) + 1;
+    seen.set(call, place);
+    this.carriedName = `${RUN_CONTINUATION}/${sha256Hex(`${call}#${place}`)}`;
+    return this.carriedName;
   }
 
   /** Whether this request is a client's retry of one that answered `input_required` (protocol 2026-07-28). */
@@ -1310,13 +1347,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
   outputSchema: executeToolOutputSchema,
 })
 export default class ExecuteTool extends CodeCallScriptTool {
+  protected requestKey(): string {
+    return this.runRequest as string;
+  }
+
   async execute(input: ExecuteToolInput): Promise<CodeCallExecuteResult> {
     this.runRequest = requestKeyOf('codecall.execute', { script: input.script, allowedTools: input.allowedTools });
     const carried = this.carriedContinuation();
     if (carried?.pauseId)
       return this.continuePausedRun(await this.carriedRunOf(carried, input), undefined, this.runRequest);
     if (carried) this.scriptRunId = carried.runId;
-    const linked = carried ? undefined : await this.linkedRunOf(input);
+    const linked = carried || this.carriesRuns() ? undefined : await this.linkedRunOf(input);
     if (linked) return this.continuePausedRun(linked, undefined, this.runRequest);
     return this.runAndKeep(input);
   }

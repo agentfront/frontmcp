@@ -336,7 +336,8 @@ at that call, the calls that completed before it and beside it with their result
   owner continues the run while it waits, for example after the user connected the account the `-32042` page or the
   `isError` result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it
   `paused`. The calls that completed answer from the record and never run again; the stopped call runs again, from its
-  start, with the same idempotency key, then the rest of the script. When the request cannot be
+  start, with the same idempotency key, then the rest of the script. A tool that calls `codecall.execute` or
+  `codecall.resume` more than once in one request gets each call's own continuation back. When the request cannot be
   linked to the pause (the store failed) and the request carries no continuation, the run answers with its `runId`
   and `paused` instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the
   script again.
