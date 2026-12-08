@@ -22,11 +22,20 @@ const LOCAL_NAMES = ['internal.test', 'first.test', 'second.test'];
 
 let upstream: Server;
 let port: number;
+let firstChunkReceived: () => void = () => undefined;
 
 beforeAll(async () => {
   upstream = createServer((request, response) => {
     if (request.url === '/to-second') response.writeHead(302, { location: `http://second.test:${port}/ok` }).end();
-    else response.end(`ok ${request.method} ${request.headers.host}`);
+    else if (request.url === '/post-to-get') response.writeHead(302, { location: '/temporary' }).end();
+    else if (request.url === '/temporary') response.writeHead(307, { location: '/ok' }).end();
+    else if (request.url === '/upload') {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => {
+        if (chunks.push(chunk) === 1) firstChunkReceived();
+      });
+      request.on('end', () => response.end(`got ${Buffer.concat(chunks).toString()}`));
+    } else response.end(`ok ${request.method} ${request.headers.host}`);
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   port = (upstream.address() as AddressInfo).port;
@@ -102,6 +111,68 @@ describe.each([
       code: 'EGRESS_DENIED',
       message: expect.stringContaining('internal.test resolves to 127.0.0.1, listed in fetch.egress.deny'),
     });
+  });
+
+  it('drops the body when a redirect turns the request into a GET, also across a later 307', async () => {
+    const response = await egressSendFor({ allowPrivate: true })(`http://internal.test:${port}/post-to-get`, {
+      method: 'POST',
+      body: 'x',
+    });
+
+    expect(await response.text()).toBe(`ok GET internal.test:${port}`);
+  });
+
+  it('replays an in-memory body on a 307', async () => {
+    const response = await egressSendFor({ allowPrivate: true })(`http://internal.test:${port}/temporary`, {
+      method: 'PUT',
+      body: 'x',
+    });
+
+    expect(await response.text()).toBe(`ok PUT internal.test:${port}`);
+  });
+
+  it('streams an upload: the upstream gets its first bytes before the producer finishes', async () => {
+    const received = new Promise<void>((resolve) => (firstChunkReceived = resolve));
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(encoder.encode('first,'));
+        await received;
+        controller.enqueue(encoder.encode('second'));
+        controller.close();
+      },
+    });
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('the upload was held back until its producer finished')), 3000),
+    );
+
+    const response = await Promise.race([
+      egressSendFor({ allowPrivate: true })(`http://internal.test:${port}/upload`, {
+        method: 'POST',
+        body,
+        duplex: 'half',
+      } as RequestInit),
+      timeout,
+    ]);
+
+    expect(await response.text()).toBe('got first,second');
+  });
+
+  it('fails, as fetch does, to follow a 307 with a body sent as a stream', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('x'));
+        controller.close();
+      },
+    });
+
+    await expect(
+      egressSendFor({ allowPrivate: true })(`http://internal.test:${port}/temporary`, {
+        method: 'POST',
+        body,
+        duplex: 'half',
+      } as RequestInit),
+    ).rejects.toMatchObject({ name: 'TypeError' });
   });
 
   it('refuses what a deny entry lists, over allowPrivate', async () => {

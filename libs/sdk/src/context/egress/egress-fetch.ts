@@ -157,6 +157,7 @@ async function withEgressRefusal(response: Promise<Response>): Promise<Response>
 /**
  * Where no agent can pin connections, each hop is checked before it is sent: its host, and on Node the addresses a
  * lookup returns (the connection resolves again). A browser follows redirects itself, so only the first hop is checked.
+ * A body is sent as it streams; a copy kept for a redirect that sends it again is read only when one does.
  */
 async function fetchCheckingEachHop(
   policy: EgressPolicy,
@@ -170,31 +171,51 @@ async function fetchCheckingEachHop(
     return fetch(input, init);
   }
   let request = new Request(input, { ...init, redirect: 'manual' });
-  const body = request.body ? await request.clone().arrayBuffer() : undefined;
+  let replay: Request | ArrayBuffer | undefined = request.body && !isStream(init.body) ? request.clone() : undefined;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertDestinationAllowed(policy, new URL(request.url));
     const response = await fetch(request, dispatcherInit);
     const location = response.headers.get('location');
-    if (!REDIRECT_STATUSES.has(response.status) || location === null) return response;
+    if (!REDIRECT_STATUSES.has(response.status) || location === null) {
+      if (replay instanceof Request) await replay.body?.cancel();
+      return response;
+    }
     await response.body?.cancel();
-    request = redirectedRequest(request, response.status, new URL(location, request.url), body);
+    ({ request, replay } = await redirectedRequest(request, response.status, new URL(location, request.url), replay));
   }
   throw new TypeError(`fetch failed: more than ${MAX_REDIRECTS} redirects`);
 }
 
-function redirectedRequest(request: Request, status: number, location: URL, body: ArrayBuffer | undefined): Request {
+/** The next hop's request, as fetch builds it: a body sent as a stream cannot be sent again, except to a 303. */
+async function redirectedRequest(
+  request: Request,
+  status: number,
+  location: URL,
+  replay: Request | ArrayBuffer | undefined,
+): Promise<{ request: Request; replay: ArrayBuffer | undefined }> {
+  if (request.body && status !== 303 && !replay) {
+    throw new TypeError('fetch failed: a request body sent as a stream cannot be sent again to follow a redirect');
+  }
   const becomesGet =
     status === 303 ? request.method !== 'HEAD' : (status === 301 || status === 302) && request.method === 'POST';
+  const keepsBody = request.body !== null && !becomesGet;
+  if (!keepsBody && replay instanceof Request) await replay.body?.cancel();
+  const body = keepsBody ? (replay instanceof Request ? await replay.arrayBuffer() : replay) : undefined;
   const headers = new Headers(request.headers);
   if (becomesGet) for (const name of BODY_HEADERS) headers.delete(name);
   if (location.origin !== new URL(request.url).origin) for (const name of ORIGIN_BOUND_HEADERS) headers.delete(name);
-  return new Request(location, {
+  const next = new Request(location, {
     method: becomesGet ? 'GET' : request.method,
     headers,
-    body: becomesGet ? undefined : body,
+    body,
     redirect: 'manual',
     signal: request.signal,
   });
+  return { request: next, replay: body };
+}
+
+function isStream(body: BodyInit | null | undefined): boolean {
+  return body instanceof ReadableStream || (typeof body === 'object' && body !== null && Symbol.asyncIterator in body);
 }
 
 function assertHostAllowed(policy: EgressPolicy, url: URL): void {
