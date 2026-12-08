@@ -493,6 +493,10 @@ class WorkReposTool extends ToolContext {
   `this.fetch({ credentials: { provider, connection } })` take the connection. Without one (or with `'default'`) they
   use the default connection, which keeps the credential and the key a provider had before: nothing changes for
   credentials already kept.
+- `FetchCredentialMiddleware` from `@frontmcp/auth` (the standalone middleware that sends a token from a
+  `TokenAccessor`) sends the default connection only: `credentials: { provider, connection: 'work' }` throws
+  `AuthInvalidInputError` (`AUTH_INVALID_INPUT`) before it reads a token. Send a named connection with `this.fetch` in
+  a tool, or outside one with `providerHeadersCredentials()`, which resolves the headers of the connection it is given.
 - A connection id is 1 to 64 letters, digits, `_` or `-`, starting with a letter or a digit (`CREDENTIAL_CONNECTION_PATTERN`
   from `@frontmcp/sdk`, for a tool input that names one). Another value throws `AuthInvalidInputError`; a named
   connection on a provider without `connections: true` throws `CredentialChangeRefusedError`.
