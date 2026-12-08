@@ -336,7 +336,8 @@ export interface CodeCallOptions {
     preset?: CodeCallVmPreset;
 
     /**
-     * Where scripts run: 'node-vm' (Enclave on Node's vm module; Node only) or 'interpreter' (Enclave's
+     * Where scripts run: 'node-vm' (Enclave on Node's vm module; Enclave's interpreter from @enclave-vm/core/browser
+     * in a browser build) or 'interpreter' (Enclave's
      * AgentScript interpreter for Node and Cloudflare Workers with nodejs_compat). Neither is a process boundary.
      * An explicit 'node-vm' is refused in a Cloudflare Workers build. The interpreter needs @enclave-vm/core 2.20.0
      * or later and refuses execution if an older Enclave resolves.

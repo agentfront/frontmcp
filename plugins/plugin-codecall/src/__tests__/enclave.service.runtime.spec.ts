@@ -507,8 +507,8 @@ describe('EnclaveService node-vm preload', () => {
         code: 'RUNTIME_UNAVAILABLE',
         runtime: 'node-vm',
         message:
-          "CodeCall vm.runtime 'node-vm' could not load @enclave-vm/core: it needs Node.js with node:vm. " +
-          "Set vm.runtime: 'interpreter' outside Node.js.",
+          "CodeCall vm.runtime 'node-vm' could not load @enclave-vm/core: it runs on Node.js with node:vm and in a " +
+          "browser build. Set vm.runtime: 'interpreter' anywhere else.",
       },
       logs: [],
       timedOut: false,

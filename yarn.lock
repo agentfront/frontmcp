@@ -1908,49 +1908,37 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@enclave-vm/ast@npm:2.21.1, @enclave-vm/ast@npm:^2.21.1":
-  version: 2.21.1
-  resolution: "@enclave-vm/ast@npm:2.21.1"
+"@enclave-vm/ast@npm:2.21.3, @enclave-vm/ast@npm:^2.21.3":
+  version: 2.21.3
+  resolution: "@enclave-vm/ast@npm:2.21.3"
   dependencies:
     "@types/estree": "npm:1.0.8"
     acorn: "npm:8.15.0"
     acorn-walk: "npm:8.3.4"
     astring: "npm:1.9.0"
-  checksum: 10c0/80eac91125ddce32db01917bfdd9489dbbee2e43b1432cc02cbe029ed686d55fe5b6a7bc1095f4bf85833ece87ee429094db766bc7fb832a91f9094cfaef5589
+  checksum: 10c0/c560f064250183019514f3b2730baeeaaf7965ac62deeefc6bd426b8e3d06a55e095cce757f7068076b3d1b68d78153c4511e4e53f1a8753c5e667fdd44f39ec
   languageName: node
   linkType: hard
 
-"@enclave-vm/ast@npm:^2.21.2":
-  version: 2.21.2
-  resolution: "@enclave-vm/ast@npm:2.21.2"
+"@enclave-vm/browser@npm:^2.21.3":
+  version: 2.21.3
+  resolution: "@enclave-vm/browser@npm:2.21.3"
   dependencies:
-    "@types/estree": "npm:1.0.8"
-    acorn: "npm:8.15.0"
-    acorn-walk: "npm:8.3.4"
-    astring: "npm:1.9.0"
-  checksum: 10c0/4efd111160f0c70d97ab3d2406defbb9ec8b3571a3c5a9123a04e8a4c723a4c345fced8b0910508fe8c0b3890cfbe18d211eced423609cf071b903a27fcd307e
-  languageName: node
-  linkType: hard
-
-"@enclave-vm/browser@npm:^2.21.1":
-  version: 2.21.1
-  resolution: "@enclave-vm/browser@npm:2.21.1"
-  dependencies:
-    "@enclave-vm/ast": "npm:2.21.1"
+    "@enclave-vm/ast": "npm:2.21.3"
     acorn: "npm:8.15.0"
     astring: "npm:1.9.0"
     zod: "npm:^4.6.6"
-  checksum: 10c0/93b0e5a3f46e660e9ebf3362900a5d2f9f8dd8f749673afe3967206934e555f584d5b0fb5d3cf7d7a5316a67282c116934ff151c2aef878e820f8aa0c8bc90f3
+  checksum: 10c0/3c90626dc36ee3522da95aaf0027de0329bdf860b3247ee0c705741ca70389dc0a06657a197613e013cb7a6bd0fa2193527cfe762f5146743267f3c803728c7a
   languageName: node
   linkType: hard
 
-"@enclave-vm/core@npm:^2.21.1":
-  version: 2.21.1
-  resolution: "@enclave-vm/core@npm:2.21.1"
+"@enclave-vm/core@npm:^2.21.3":
+  version: 2.21.3
+  resolution: "@enclave-vm/core@npm:2.21.3"
   dependencies:
     "@babel/standalone": "npm:^7.29.0"
-    "@enclave-vm/ast": "npm:2.21.1"
-    "@enclave-vm/types": "npm:2.21.1"
+    "@enclave-vm/ast": "npm:2.21.3"
+    "@enclave-vm/types": "npm:2.21.3"
     "@types/estree": "npm:1.0.8"
     acorn: "npm:8.15.0"
     acorn-walk: "npm:8.3.4"
@@ -1961,16 +1949,16 @@ __metadata:
   peerDependenciesMeta:
     vectoriadb:
       optional: true
-  checksum: 10c0/3e7483f665de795a7c6e5e10a75762f9052244c9c1cc1452c85bdef75a703b88dc9088330e856ed0483fec49269c0c8baf281e2cfe974530728ac18af543490b
+  checksum: 10c0/e56a5a46251f1ecc6b034150128fe66f7bba325d33b4bd7754bb784b54d3e55cddb096cb37f12e4032b27023cf20a3ea934d11090e5f4ea3de7912485510e2c7
   languageName: node
   linkType: hard
 
-"@enclave-vm/types@npm:2.21.1":
-  version: 2.21.1
-  resolution: "@enclave-vm/types@npm:2.21.1"
+"@enclave-vm/types@npm:2.21.3":
+  version: 2.21.3
+  resolution: "@enclave-vm/types@npm:2.21.3"
   dependencies:
     zod: "npm:^4.6.6"
-  checksum: 10c0/dc9e0f1a85c1997c099e310a75d7fce0651d46c7fabb07564058876f19cdb7b0a610aba414b84f6080543ea31b850b76332e0eac1ee5532f34681e6823c9e931
+  checksum: 10c0/32c920793dafff69a1f4df746609f3e5e598ce6bb427f03e8e03a6bf866ef7eb430190712a3252cae01f6e58ad2bd9b92d8a95cf9feef8b95fee67d791510666
   languageName: node
   linkType: hard
 
@@ -2720,8 +2708,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-codecall@workspace:plugins/plugin-codecall"
   dependencies:
-    "@enclave-vm/ast": "npm:^2.21.1"
-    "@enclave-vm/core": "npm:^2.21.1"
+    "@enclave-vm/ast": "npm:^2.21.3"
+    "@enclave-vm/core": "npm:^2.21.3"
     "@frontmcp/plugin-result-handles": "npm:1.15.2"
     "@frontmcp/protocol": "npm:1.15.2"
     "@frontmcp/sdk": "npm:1.15.2"
@@ -2966,8 +2954,8 @@ __metadata:
     "@anthropic-ai/sdk": "npm:^0.104.1"
     "@emotion/react": "npm:^11.14.0"
     "@emotion/styled": "npm:^11.14.1"
-    "@enclave-vm/browser": "npm:^2.21.1"
-    "@enclave-vm/core": "npm:^2.21.1"
+    "@enclave-vm/browser": "npm:^2.21.3"
+    "@enclave-vm/core": "npm:^2.21.3"
     "@eslint/js": "npm:^10.0.1"
     "@huggingface/transformers": "npm:^3.2.2"
     "@ianvs/prettier-plugin-sort-imports": "npm:^4.7.1"
@@ -3227,7 +3215,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/utils@workspace:libs/utils"
   dependencies:
-    "@enclave-vm/ast": "npm:^2.21.2"
+    "@enclave-vm/ast": "npm:^2.21.3"
     "@noble/ciphers": "npm:^2.1.1"
     "@noble/hashes": "npm:^2.0.1"
     "@types/node": "npm:^24.0.0"

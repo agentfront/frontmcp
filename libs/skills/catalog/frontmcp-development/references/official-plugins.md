@@ -171,8 +171,12 @@ larger number was accepted).
 #### Runtime, security level and process boundary
 
 A preset is CodeCall's policy, not where scripts run. `vm.runtime` picks the Enclave runtime: `'node-vm'` (the
-default) is Enclave's sandbox on Node's `vm` module, Node only, and an explicit `'node-vm'` in a
+default) is Enclave's sandbox on Node's `vm` module on Node, and an explicit `'node-vm'` in a
 `frontmcp build --target cloudflare` bundle is refused when the plugin starts (`nodejs_compat` only stubs `node:vm`).
+In a browser build (a bundler with the `browser` condition) `'node-vm'` loads `@enclave-vm/core/browser` and runs
+scripts in Enclave's interpreter (`InterpreterAdapter` as the `sandboxAdapter`), so a page's `create()` server runs
+CodeCall with no option to change. CodeCall applies the rapid-enumeration check there itself; the double VM's operation
+rate limit and other sequence detectors need `node:vm` and don't apply in a page.
 `'interpreter'`, Enclave's validated AgentScript interpreter, runs on Node and in Cloudflare Workers with
 `nodejs_compat`, with `@enclave-vm/core` 2.20.0 or later (a dependency of the plugin); if an older Enclave resolves,
 execution fails closed. Select it explicitly in a Worker build. Its budgets,

@@ -1,11 +1,16 @@
 // file: plugins/plugin-codecall/src/services/runtime/node-vm.runtime.ts
 //
-// The `node-vm` runtime: Enclave's `node:vm` double VM, from the full `@enclave-vm/core` barrel.
+// The `node-vm` runtime: Enclave's `Enclave`, from the entry point the build picks through
+// `#node-vm-enclave`.
 //
-// NODE ONLY. The barrel depends on `node:vm` and `node:worker_threads`, which Cloudflare Workers
-// provide only as non-functional `nodejs_compat` stubs. It is therefore loaded lazily, through a
-// specifier bundlers cannot follow, so no Worker bundle ever contains it; in a Worker this runtime
-// refuses to run instead of reaching a stub.
+// ON NODE it loads the full `@enclave-vm/core` barrel and runs scripts in its `node:vm` double VM.
+// Cloudflare Workers provide `node:vm` only as a non-functional `nodejs_compat` stub, so in a Worker
+// this runtime refuses to run instead of reaching it.
+//
+// IN A BROWSER BUILD it loads `@enclave-vm/core/browser` and runs scripts in Enclave's interpreter
+// (`InterpreterAdapter` as the `sandboxAdapter`): the same validation, transform, host functions,
+// tool namespaces, sidecar, console and review, with the rapid-enumeration check applied by
+// CodeCall in place of the double VM's parent realm.
 //
 // CONTAINMENT: this runtime runs scripts inside the host process. A script that exhausts the
 // engine's native stack or the process heap can make Node itself write diagnostics to the
@@ -15,10 +20,14 @@
 // threads do not contain either outcome. The `interpreter` runtime does not depend on that boundary
 // for this class of failure.
 
-import type { CreateEnclaveOptions, Enclave, EnclaveRunOptions } from '@enclave-vm/core';
+import type { CreateEnclaveOptions, Enclave, EnclaveRunOptions, SandboxAdapter } from '@enclave-vm/core';
 
 import { getRuntimeContext } from '@frontmcp/utils';
 
+import { nodeVmEnclave } from '#node-vm-enclave';
+
+import type { NodeVmEnclaveEntry, NodeVmModule } from './node-vm-enclave.types';
+import { withRapidEnumerationCheck } from './rapid-enumeration.adapter';
 import { CodeCallRuntimeError } from './runtime.errors';
 import {
   CODECALL_ENCLAVE_SECURITY_LEVEL,
@@ -27,37 +36,6 @@ import {
   type CodeCallScriptRunSpec,
   type CodeCallScriptRuntime,
 } from './runtime.types';
-
-/** The full Enclave barrel: never a static import (see the file header). */
-const NODE_VM_PACKAGE = '@enclave-vm/core';
-
-/** The part of the barrel this runtime uses. */
-export interface NodeVmModule {
-  Enclave: new (options: CreateEnclaveOptions) => Pick<Enclave, 'run' | 'dispose'>;
-  /** Exported since 2.21, whose `review` option runs its hooks and whose `run()` takes `preloadReferences`. */
-  REVIEW_ERROR_CODES?: unknown;
-  /** What `run()` takes and reports since Enclave 2.21.1: `replayed-calls`, `replayed-calls-resume`, `refused-call`. */
-  ENCLAVE_RUN_FEATURES?: readonly string[];
-}
-
-/**
- * Load a module whose specifier is passed in at run time. Bundlers (esbuild, wrangler, rspack) only
- * follow a literal specifier, so this keeps the module out of every bundle built from CodeCall.
- *
- * CommonJS `require` first: it is what Node's CommonJS build and Jest's module registry load, and a
- * native `import()` fails inside Jest without its VM-modules flag. An ES module build has no
- * `require` (a bundler's stand-in throws), so it falls back to `import()`.
- */
-async function importAtRuntime(specifier: string): Promise<unknown> {
-  if (typeof require === 'function') {
-    try {
-      return require(specifier) as unknown;
-    } catch {
-      // No CommonJS loader for it here: try the ES module loader.
-    }
-  }
-  return import(specifier);
-}
 
 /** Whether this code runs in Cloudflare Workers, by the runtime's own documented identity. */
 export function isCloudflareWorkersRuntime(): boolean {
@@ -69,10 +47,10 @@ const UNAVAILABLE_IN_WORKERS =
   "CodeCall vm.runtime 'node-vm' needs Node.js (node:vm); it is not available in Cloudflare Workers. " +
   "Set vm.runtime: 'interpreter' to run scripts in a Worker.";
 
-/** How the runtime loads the barrel; replaced in tests. */
-export type NodeVmModuleLoader = () => Promise<NodeVmModule>;
+export type { NodeVmEnclaveEntry, NodeVmModule } from './node-vm-enclave.types';
 
-const loadNodeVmModule: NodeVmModuleLoader = async () => (await importAtRuntime(NODE_VM_PACKAGE)) as NodeVmModule;
+/** How the runtime loads its Enclave entry point; replaced in tests. */
+export type NodeVmModuleLoader = () => Promise<NodeVmModule>;
 
 /** The Enclave options for a run spec: the CodeCall configuration this runtime has always used. */
 export function toEnclaveOptions(spec: CodeCallScriptRunSpec): CreateEnclaveOptions {
@@ -137,13 +115,33 @@ export function runFeaturesOf(module: Pick<NodeVmModule, 'ENCLAVE_RUN_FEATURES'>
   return Array.isArray(features) ? features : [];
 }
 
-/** The `node-vm` runtime. */
-export function createNodeVmRuntime(loader: NodeVmModuleLoader = loadNodeVmModule): CodeCallScriptRuntime {
+/** The sandbox an Enclave from a browser entry runs scripts in: its interpreter, with CodeCall's rapid-enumeration check. */
+function interpreterSandboxOf(module: NodeVmModule, specifier: string, spec: CodeCallScriptRunSpec): SandboxAdapter {
+  if (typeof module.InterpreterAdapter !== 'function') {
+    throw new CodeCallRuntimeError(
+      'RUNTIME_UNAVAILABLE',
+      'node-vm',
+      `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it exports no InterpreterAdapter here.`,
+    );
+  }
+  return withRapidEnumerationCheck(new module.InterpreterAdapter(), spec.rapidEnumeration);
+}
+
+/**
+ * The `node-vm` runtime, on the Enclave entry point of this build (`entry`): Node's double VM, or
+ * Enclave's interpreter in a browser build.
+ */
+export function createNodeVmRuntime(
+  loader?: NodeVmModuleLoader,
+  entry: NodeVmEnclaveEntry = nodeVmEnclave,
+): CodeCallScriptRuntime {
+  const loadModule = loader ?? (() => entry.load());
+  const { specifier } = entry;
   let loading: Promise<NodeVmModule> | undefined;
   const load = (): Promise<NodeVmModule> => {
     // A load that failed is tried again by the next caller, as every run did before the preload.
     loading ??= Promise.resolve()
-      .then(loader)
+      .then(loadModule)
       .catch((error: unknown) => {
         loading = undefined;
         throw error;
@@ -153,7 +151,7 @@ export function createNodeVmRuntime(loader: NodeVmModuleLoader = loadNodeVmModul
   return {
     name: 'node-vm',
     preload(): void {
-      if (isCloudflareWorkersRuntime()) return;
+      if (isCloudflareWorkersRuntime() || entry.sandbox !== 'node-vm') return;
       const { runtime, deployment } = getRuntimeContext();
       if (runtime !== 'node' || deployment === 'serverless') return;
       setImmediate(() => void load().catch(() => undefined)).unref();
@@ -174,32 +172,42 @@ export function createNodeVmRuntime(loader: NodeVmModuleLoader = loadNodeVmModul
         throw new CodeCallRuntimeError(
           'RUNTIME_UNAVAILABLE',
           'node-vm',
-          `CodeCall vm.runtime 'node-vm' could not load ${NODE_VM_PACKAGE}: it needs Node.js with node:vm. ` +
-            "Set vm.runtime: 'interpreter' outside Node.js.",
+          entry.sandbox === 'node-vm'
+            ? `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it runs on Node.js with node:vm and in a ` +
+              "browser build. Set vm.runtime: 'interpreter' anywhere else."
+            : `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it needs @enclave-vm/core 2.21.3 or later.`,
         );
       }
       if (typeof module?.Enclave !== 'function') {
         throw new CodeCallRuntimeError(
           'RUNTIME_UNAVAILABLE',
           'node-vm',
-          `CodeCall vm.runtime 'node-vm' could not load ${NODE_VM_PACKAGE}: it exports no Enclave here.`,
+          `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it exports no Enclave here.`,
         );
       }
       if (spec.review && module.REVIEW_ERROR_CODES === undefined) {
         throw new CodeCallRuntimeError(
           'RUNTIME_FEATURE_UNSUPPORTED',
           'node-vm',
-          `CodeCall review needs ${NODE_VM_PACKAGE} 2.21 or later, which runs review hooks; the script was not run.`,
+          `CodeCall review needs ${specifier} 2.21 or later, which runs review hooks; the script was not run.`,
         );
       }
       if (spec.preloadReferences && module.REVIEW_ERROR_CODES === undefined) {
         throw new CodeCallRuntimeError(
           'RUNTIME_FEATURE_UNSUPPORTED',
           'node-vm',
-          `CodeCall needs ${NODE_VM_PACKAGE} 2.21 or later to start a run with kept sidecar references; the script was not run.`,
+          `CodeCall needs ${specifier} 2.21 or later to start a run with kept sidecar references; the script was not run.`,
         );
       }
-      const enclave = createEnclave(module, toEnclaveOptions(spec));
+      const sandboxAdapter =
+        entry.sandbox === 'interpreter' ? interpreterSandboxOf(module, specifier, spec) : undefined;
+      let enclave: Pick<Enclave, 'run' | 'dispose'>;
+      try {
+        enclave = createEnclave(module, { ...toEnclaveOptions(spec), ...(sandboxAdapter && { sandboxAdapter }) });
+      } catch (error: unknown) {
+        sandboxAdapter?.dispose();
+        throw error;
+      }
       const replays = spec.clock !== undefined;
       const features = runFeaturesOf(module);
       const replaysCallTimes = replays && features.includes('replayed-calls');
@@ -211,7 +219,10 @@ export function createNodeVmRuntime(loader: NodeVmModuleLoader = loadNodeVmModul
       };
       return {
         run: (code) => enclave.run<unknown>(code, undefined, runOptions),
-        dispose: () => enclave.dispose(),
+        dispose: () => {
+          enclave.dispose();
+          sandboxAdapter?.dispose();
+        },
         replays,
         replaysCallTimes,
         reportsRefusals: features.includes('refused-call'),

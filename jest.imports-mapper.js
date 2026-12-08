@@ -32,6 +32,9 @@ module.exports = {
   '^#uipack-render$': path.resolve(root, 'libs/sdk/src/third-party/uipack-render.ts'),
   '^#protocol-client$': path.resolve(root, 'libs/sdk/src/third-party/protocol-client.ts'),
 
+  // @frontmcp/plugin-codecall conditionals
+  '^#node-vm-enclave$': path.resolve(root, 'plugins/plugin-codecall/src/services/runtime/node-vm-enclave.ts'),
+
   // One ioredis for every package under test: @frontmcp/utils opens every Redis client (#1503), so a
   // spec's jest.mock('ioredis') must reach the copy utils loads, not a package's own nested copy.
   '^ioredis$': require.resolve('ioredis', { paths: [root] }),
