@@ -1,6 +1,6 @@
 // file: libs/sdk/src/skill/skill.instance.ts
 
-import { dirname, fileExists, getCwd, pathJoin, pathResolve, readJSON } from '@frontmcp/utils';
+import { basename, dirname, fileExists, getCwd, pathJoin, pathResolve, readJSON } from '@frontmcp/utils';
 
 import {
   normalizeToolRef,
@@ -201,11 +201,13 @@ export class SkillInstance extends SkillEntry {
   }
 
   /**
-   * The directory whose files `skill://` serves as a whole: a skill directory's own. A skill declared in code has
-   * none, since its base directory is only where its relative paths resolve; it serves the resource directories it declares.
+   * The directory whose files `skill://` serves as a whole: a skill directory's own (its record names its `SKILL.md`).
+   * A skill declared in code or in another file has none, since its base directory is only where its relative paths
+   * resolve; it serves the resource directories it declares.
    */
   getPublishedDir(): string | undefined {
-    return this.record.kind === SkillKind.FILE ? dirname(this.record.filePath) || undefined : undefined;
+    if (this.record.kind !== SkillKind.FILE || basename(this.record.filePath) !== 'SKILL.md') return undefined;
+    return dirname(this.record.filePath) || undefined;
   }
 
   override async load(): Promise<SkillContent> {

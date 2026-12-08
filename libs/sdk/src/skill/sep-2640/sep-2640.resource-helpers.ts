@@ -201,7 +201,10 @@ export async function renderServedSkillMd(
 }
 
 async function readPublishedSkillMd(skill: SkillEntry, publishedDir: string): Promise<string> {
-  const skillMd = await readFileInside(joinPath(publishedDir, 'SKILL.md'), publishedDir);
+  const skillMd = await readFileInside(joinPath(publishedDir, 'SKILL.md'), publishedDir).catch((err: unknown) => {
+    if (isFileMissingError(err)) return undefined;
+    throw err;
+  });
   if (skillMd === undefined) {
     throw new SkillResourceNotFoundError(buildSkillUri(skill.getSkillPathSegments(), 'SKILL.md'));
   }
