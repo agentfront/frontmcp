@@ -109,7 +109,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
-    "eslint-plugin-regexp": "^2.10.0",
+    "eslint-plugin-regexp": "^3.3.3",
     "eslint-plugin-unused-imports": "^4.4.1",
     "fake-indexeddb": "^6.2.9",
     "h3": "^1.15.11",
