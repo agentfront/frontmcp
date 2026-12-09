@@ -22,6 +22,8 @@ When reporting a vulnerability, please include:
 - **Status Updates**: We will provide updates on the investigation within 7 days
 - **Resolution**: We will work to address confirmed vulnerabilities promptly and coordinate disclosure timing with you
 
+The process behind this policy is in [docs/security/vulnerability-handling.md](docs/security/vulnerability-handling.md), and how our development practices map to NIST SSDF is in [docs/security/ssdf.md](docs/security/ssdf.md).
+
 ## Supported Versions
 
 Every `@frontmcp/*` package and the `frontmcp` CLI are released together, at the same version.
