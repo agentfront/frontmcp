@@ -43,9 +43,11 @@ jobs:
 
     steps:
       - name: Validate PR number
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
         run: |
-          if ! [[ "${{ inputs.pr_number }}" =~ ^[0-9]+$ ]]; then
-            echo "::error::Invalid PR number: ${{ inputs.pr_number }}"
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number: it must be digits only"
             exit 1
           fi
 
@@ -268,8 +270,9 @@ jobs:
 
       - name: Validate ngrok domain input
         if: ${{ inputs.ngrok_domain != '' }}
+        env:
+          DOMAIN: ${{ inputs.ngrok_domain }}
         run: |
-          DOMAIN="${{ inputs.ngrok_domain }}"
           # Validate domain format: only allow alphanumeric, dots, and hyphens
           if ! [[ "$DOMAIN" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$ ]]; then
             echo "::error::Invalid ngrok domain format. Only alphanumeric characters, dots, and hyphens are allowed."
@@ -286,6 +289,8 @@ jobs:
         id: ngrok
         env:
           NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+          NGROK_DOMAIN_INPUT: ${{ inputs.ngrok_domain }}
+          PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           # Configure auth token if available (optional but recommended for stable URLs)
           if [ -n "${NGROK_AUTH_TOKEN:-}" ]; then
@@ -300,9 +305,9 @@ jobs:
           declare -a NGROK_ARGS=("http" "4873" "--log=stdout")
 
           # Get domain - use provided value or default to frontmcp-pr-{PR_NUM}.ngrok.io
-          NGROK_DOMAIN="${{ inputs.ngrok_domain }}"
+          NGROK_DOMAIN="$NGROK_DOMAIN_INPUT"
           if [ -z "${NGROK_DOMAIN}" ]; then
-            NGROK_DOMAIN="frontmcp-pr-${{ inputs.pr_number }}.ngrok.io"
+            NGROK_DOMAIN="frontmcp-pr-${PR_NUMBER}.ngrok.io"
             echo "Using default domain: ${NGROK_DOMAIN}"
           fi
 
