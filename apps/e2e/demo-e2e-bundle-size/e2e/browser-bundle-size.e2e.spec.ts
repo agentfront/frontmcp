@@ -100,8 +100,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +8,697 and +8,701: fast-uri 3.1.0 -> 3.1.9 and ajv 8.20.0 under the MCP SDK, refreshed for their advisories
   // Then -1,067 and -1,064: one copy each of @noble/ciphers and @noble/hashes (2.2.0)
   // Then +933 and +933: session end listeners, so Remember clears an ended session's memory, and auth.reopenEndedSessions
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_396_000 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_403_191 },
+  // Then +992 and +989: the dev machine-id file checked (lstat, owner, mode) and created with O_EXCL
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_396_992 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_404_180 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -132,7 +133,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +8,362: fast-uri 3.1.9 and ajv 8.20.0 under the MCP SDK
 // Then -966: one copy each of @noble/ciphers and @noble/hashes
 // Then +932: session end listeners and auth.reopenEndedSessions
-const VITE_INITIAL_CHUNK_MAX_BYTES = 812_346;
+// Then +973: the dev machine-id file checked and created with O_EXCL
+const VITE_INITIAL_CHUNK_MAX_BYTES = 813_319;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
