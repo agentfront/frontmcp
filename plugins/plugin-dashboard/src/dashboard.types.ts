@@ -17,11 +17,11 @@ export const cdnConfigSchema = z.object({
   /** React Router CDN URL */
   reactRouter: z.string().default('https://esm.sh/react-router-dom@7'),
   /** XYFlow (React Flow) CDN URL */
-  xyflow: z.string().default('https://esm.sh/@xyflow/react@12?external=react,react-dom'),
+  xyflow: z.string().default('https://esm.sh/@xyflow/react@13?external=react,react-dom'),
   /** Dagre layout library CDN URL */
   dagre: z.string().default('https://esm.sh/dagre@0.8.5'),
   /** XYFlow CSS URL */
-  xyflowCss: z.string().default('https://esm.sh/@xyflow/react@12/dist/style.css'),
+  xyflowCss: z.string().default('https://esm.sh/@xyflow/react@13/dist/style.css'),
 });
 
 /** CDN config type */

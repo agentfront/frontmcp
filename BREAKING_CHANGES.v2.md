@@ -2258,3 +2258,47 @@ In 1.x `@frontmcp/nx` depends on `@nx/devkit` 22.7.12 and takes `nx >=22.0.0` as
 ```
 
 **Automatic fix:** yes (`frontmcp upgrade`)
+
+## BC2-158: Jest compiles entities, which @frontmcp/uipack loads
+
+**Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/uipack`, which `@frontmcp/sdk` loads, depends on `entities` 6, which ships CommonJS and ES modules. In 2.0 it depends on `entities` 9, which ships ES modules only (since 8). Node 24 loads it with `require()`, so a server runs as before, and the widget sanitizer decodes attribute values the same way. Jest's CommonJS runtime does not: a spec that loads `@frontmcp/sdk` or `@frontmcp/uipack` in process fails with `SyntaxError: Cannot use import statement outside a module` in `node_modules/entities/dist/index.js` unless Jest compiles `entities`. `frontmcp test`, `preset: '@frontmcp/testing'`, `@frontmcp/testing/jest-preset-unit` and the Jest configs the `@frontmcp/nx` generators write compile it, as they compile `jose` and `@noble/*`. To prepare: in a Jest config of your own, add `entities` next to `jose` in the packages `transformIgnorePatterns` lets through, with a `transform` that matches `.js`. Match only at the last `node_modules/` of a path, as below: npm can nest entities 9 under `node_modules/@frontmcp/uipack/node_modules/` when the project has another version at its root.
+
+**Before:**
+
+```typescript
+// 1.x: a Jest config of your own
+transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose)[/\\\\])'];
+```
+
+**After:**
+
+```typescript
+// 2.0: entities is ESM-only too
+transformIgnorePatterns: ['node_modules[/\\\\](?!.*node_modules[/\\\\])(?!(jose|entities)[/\\\\])'];
+```
+
+**Automatic fix:** no
+
+## BC2-159: The flow renderer needs @xyflow/react 13
+
+**Package:** `@frontmcp/ui`, `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/ui` takes `@xyflow/react` `^12.0.0` as an optional peer, and its flow renderer (`@frontmcp/ui/renderer/flow`) loads `@xyflow/react@12` and its stylesheet from esm.sh when the package is not installed. In 2.0 the peer is `^13.0.0` and the fallback loads 13: next to an installed `@xyflow/react` 12, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. The renderer looks the same: it sets `forceColorMode: 'light'`, 12's default, where 13 follows the system color scheme. The dashboard plugin's default `cdn.xyflow` and `cdn.xyflowCss` move to 13 too, and its graph keeps 12's look with `forceColorMode: 'light'` and a fit padding of `'8%'`, as 13 reads a bare number as pixels. To prepare: move an installed `@xyflow/react` to 13 (`npm i @xyflow/react@^13`), and move a `cdn.xyflow` or `cdn.xyflowCss` override that pins 12 to 13. Code of your own that uses React Flow follows its 13 migration guide: `onNodesChange` receives a changeset, `useStore` is split into one store per part, `colorMode` is replaced by `forceColorMode`, and a bare `fitViewOptions.padding` is pixels.
+
+**Before:**
+
+```json
+// 1.x: package.json
+{ "dependencies": { "@frontmcp/ui": "^1.15.0", "@xyflow/react": "^12.11.0" } }
+```
+
+**After:**
+
+```json
+// 2.0: React Flow 13
+{ "dependencies": { "@frontmcp/ui": "^2.0.0", "@xyflow/react": "^13.0.3" } }
+```
+
+**Automatic fix:** no

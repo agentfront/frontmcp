@@ -54,7 +54,8 @@ export function buildJestArgs(configPath: string, opts: ParsedArgs, positionalPa
  * every scaffolded project needs it transformed.
  */
 // `@noble/*` are ESM-only dependencies of CodeCall (via its crypto), so any spec that loads a CodeCall app needs them transformed.
-const DEFAULT_ESM_PACKAGES = ['jose', '@noble/hashes', '@noble/ciphers'];
+// `entities` is ESM-only from v8 and decodes attributes in the `@frontmcp/uipack` sanitizer the SDK loads.
+const DEFAULT_ESM_PACKAGES = ['jose', 'entities', '@noble/hashes', '@noble/ciphers'];
 
 /** Matches either path separator so the patterns hold on Windows too. */
 const PATH_SEPARATOR = '[/\\\\]';
@@ -77,15 +78,18 @@ function escapePackageName(name: string): string {
  * `jose/` — so the lookahead passed, the file was ignored, and the run died
  * with `SyntaxError: Unexpected token 'export'`.
  *
- * Skipping the `.pnpm` store segment lets the regex re-anchor on the inner
- * `node_modules/`, where the allow-list applies exactly as it does under
- * npm/yarn. Returned as plain strings because the generated config is
- * serialized to JSON before Jest reads it.
+ * npm can also nest a package under another one
+ * (`node_modules/@frontmcp/uipack/node_modules/entities/...`), where the first
+ * `node_modules/` is followed by `@frontmcp/`. So the regex only matches at the
+ * last `node_modules/` of a path, where the allow-list applies to the package
+ * the file belongs to, in a root, nested or pnpm install alike. Returned as
+ * plain strings because the generated config is serialized to JSON before Jest
+ * reads it.
  */
 export function buildTransformIgnorePatterns(esmPackages: string[] = []): string[] {
   const packages = [...new Set([...DEFAULT_ESM_PACKAGES, ...esmPackages])];
   const allowList = packages.map(escapePackageName).join('|');
-  return [`node_modules${PATH_SEPARATOR}(?!\\.pnpm${PATH_SEPARATOR})(?!(${allowList})${PATH_SEPARATOR})`];
+  return [`node_modules${PATH_SEPARATOR}(?!.*node_modules${PATH_SEPARATOR})(?!(${allowList})${PATH_SEPARATOR})`];
 }
 
 /**

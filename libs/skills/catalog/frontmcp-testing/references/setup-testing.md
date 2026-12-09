@@ -542,11 +542,11 @@ export default {
     // reach Jest untransformed.
     '^.+\\.[tj]sx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
   },
-  // ESM-only deps (jose, reached via @frontmcp/sdk) must be transpiled, not
-  // ignored. Skipping the `.pnpm` segment re-anchors the regex on the inner
-  // `node_modules/`, so this holds under npm, yarn AND pnpm's symlinked store;
-  // the trailing character classes cover Windows separators.
-  transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose)[/\\\\])'],
+  // ESM-only deps (jose and entities, reached via @frontmcp/sdk) must be transpiled, not
+  // ignored. The regex only matches at the last `node_modules/` of a path, so
+  // this holds for a root install, one nested under another package (npm) AND
+  // pnpm's symlinked store; the character classes cover Windows separators.
+  transformIgnorePatterns: ['node_modules[/\\\\](?!.*node_modules[/\\\\])(?!(jose|entities)[/\\\\])'],
   coverageThreshold: {
     global: {
       statements: 95,
@@ -562,7 +562,9 @@ Add further ESM-only packages to the alternation (`(jose|nanoid)`). A plain
 `node_modules/(?!(jose)/)` silently breaks under pnpm: the real path is
 `node_modules/.pnpm/jose@6.2.3/node_modules/jose/...`, the unanchored regex
 matches at the first `node_modules/`, and the run fails with
-`SyntaxError: Unexpected token 'export'`.
+`SyntaxError: Unexpected token 'export'`. The same happens when npm nests a
+version under another package (`node_modules/@frontmcp/uipack/node_modules/entities/...`),
+which is why the pattern only matches at the last `node_modules/`.
 
 In standalone projects driven by `frontmcp test`, prefer `test.esmPackages` in
 `frontmcp.config.ts` — the injected config already carries the pattern above,
