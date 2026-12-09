@@ -54,7 +54,7 @@ class MyApp {}
 
 - `sessionTtl` -- lifetime in seconds (a positive whole number, default 3600) of the anonymous tokens `/oauth/token` issues (`expires_in` and `exp`), and of the anonymous session id a client resumes its session with (`mcp-session-id`, or the legacy SSE `?sessionId=`): a request under an older id is answered as an unknown session (`404`), and the client initializes a new one. Raise it for clients that keep one session for longer. Up to 1.12.2 session ids did not expire.
 - `anonymousScopes` -- scopes granted to all unauthenticated clients (`this.auth.scopes`).
-- `publicAccess` -- `{ tools, prompts, rateLimit }`: the tools and prompts an anonymous caller may list and call (`'all'` by default; others answer `PUBLIC_ACCESS_DENIED`), and its calls per IP per minute (default 60).
+- `publicAccess` -- `{ tools, prompts, resources, rateLimit }`: the tools and prompts an anonymous caller may list and call (`'all'` by default), the resources it may list, read and subscribe to (by URI, URI template or name; left out, `'all'` when `tools` is `'all'` and none when `tools` is a list), others answering `PUBLIC_ACCESS_DENIED`, and its calls and reads per IP per minute (default 60).
 
 ## Mode 2: Transparent
 
