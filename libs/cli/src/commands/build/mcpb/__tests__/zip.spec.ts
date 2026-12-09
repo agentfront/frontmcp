@@ -76,6 +76,18 @@ describe('createDeterministicZip', () => {
     expect(a.sha256).toBe(b.sha256);
   });
 
+  it('writes no ZIP64 records and an empty archive comment', async () => {
+    const { stageDir, archivePath } = seedStage('eocd');
+    await createDeterministicZip(stageDir, archivePath);
+    const buf = fs.readFileSync(archivePath);
+    // With an empty comment the End of Central Directory record is the last 22 bytes.
+    const eocd = buf.subarray(buf.length - 22);
+    expect(eocd.readUInt32LE(0)).toBe(0x06054b50);
+    expect(eocd.readUInt16LE(20)).toBe(0);
+    // No ZIP64 End of Central Directory Locator right before it.
+    expect(buf.readUInt32LE(buf.length - 22 - 20)).not.toBe(0x07064b50);
+  });
+
   it('includes files in lexicographic order in the entry list', async () => {
     const { stageDir, archivePath } = seedStage('order');
     fs.mkdirSync(path.join(stageDir, 'bin', 'darwin-arm64'), { recursive: true });

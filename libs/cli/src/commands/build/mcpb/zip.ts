@@ -5,6 +5,7 @@
  *   - walking the stage directory in sorted order
  *   - uniform mtime (`DETERMINISTIC_MTIME`) on every entry
  *   - forceZip64Format: false (yazl default — keeps the archive small & portable)
+ *   - an empty archive comment (yazl default)
  *
  * Two back-to-back builds of the same staged directory produce byte-identical
  * `.mcpb` archives with matching SHA-256 hashes.
@@ -84,7 +85,8 @@ export async function createDeterministicZip(
       compress,
     });
   }
-  zip.end({ forceZip64Format: false });
+  // Both are yazl's defaults; @types/yazl 3 types EndOptions with every field required.
+  zip.end({ forceZip64Format: false, comment: '' });
 
   fs.mkdirSync(path.dirname(archivePath), { recursive: true });
   await new Promise<void>((resolve, reject) => {
