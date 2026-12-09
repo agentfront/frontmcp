@@ -6,23 +6,9 @@
   "tags": ["scope:demo", "type:e2e", "feature:guard"],
   "targets": {
     "build": {
-      "executor": "@nx/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "development",
-      "options": {
-        "target": "node",
-        "compiler": "tsc",
-        "outputPath": "dist/apps/e2e/demo-e2e-guard",
-        "main": "apps/e2e/demo-e2e-guard/src/main.ts",
-        "tsConfig": "apps/e2e/demo-e2e-guard/tsconfig.app.json",
-        "webpackConfig": "apps/e2e/demo-e2e-guard/webpack.config.js",
-        "generatePackageJson": true
-      },
       "configurations": {
-        "development": {},
-        "production": {
-          "optimization": true
-        }
+        "production": {}
       }
     },
     "serve": {
@@ -34,26 +20,40 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-guard"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-guard/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-guard/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "passWithNoTests": true
       }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-guard-e2e"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-guard/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-guard/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }
     },
     "test:cli": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-guard/jest.cli.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-guard/jest.cli.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }

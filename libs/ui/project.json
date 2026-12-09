@@ -220,11 +220,14 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "dependsOn": [{ "projects": ["uipack"], "target": "build" }],
-      "outputs": ["{workspaceRoot}/coverage/libs/ui"],
+      "dependsOn": [
+        {
+          "projects": ["uipack"],
+          "target": "build"
+        }
+      ],
+      "outputs": ["{workspaceRoot}/coverage/libs/ui", "{workspaceRoot}/coverage/unit/ui"],
       "options": {
-        "jestConfig": "libs/ui/jest.config.ts",
         "passWithNoTests": true
       }
     }

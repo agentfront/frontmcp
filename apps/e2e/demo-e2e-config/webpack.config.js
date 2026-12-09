@@ -1,23 +1,38 @@
-const { composePlugins, withNx } = require('@nx/webpack');
+const { NxAppWebpackPlugin } = require('@nx/webpack/app-plugin');
 
-// Nx plugins for webpack.
-module.exports = composePlugins(withNx(), (config) => {
-  // Update the webpack config as needed here.
-  // e.g. `config.plugins.push(new MyPlugin())`
-  const additionalExternals = {
-    bufferutil: 'commonjs bufferutil',
-    'utf-8-validate': 'commonjs utf-8-validate',
-  };
+// These options were migrated by @nx/webpack:convert-to-inferred from
+// the project.json file and merged with the options in this file
+const configValues = {
+  build: {
+    default: {
+      target: 'node',
+      compiler: 'tsc',
+      outputPath: '../../../dist/apps/e2e/demo-e2e-config',
+      main: './src/main.ts',
+      tsConfig: './tsconfig.app.json',
+      generatePackageJson: true,
+      // Keep the externals below next to the node_modules externals the plugin adds.
+      mergeExternals: true,
+    },
+    production: { optimization: true },
+  },
+};
 
-  // Handle all possible webpack externals types (array, function, object, string, regex)
-  if (!config.externals) {
-    config.externals = additionalExternals;
-  } else if (Array.isArray(config.externals)) {
-    config.externals.push(additionalExternals);
-  } else {
-    // Function, object, string, or regex - wrap in array with our additions
-    config.externals = [config.externals, additionalExternals];
-  }
+// Determine the correct configValue to use based on the configuration
+const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
 
-  return config;
-});
+const buildOptions = {
+  ...configValues.build.default,
+  ...configValues.build[configuration],
+};
+
+module.exports = {
+  // ws loads these optional native addons only when they are installed.
+  externals: [
+    {
+      bufferutil: 'commonjs bufferutil',
+      'utf-8-validate': 'commonjs utf-8-validate',
+    },
+  ],
+  plugins: [new NxAppWebpackPlugin(buildOptions)],
+};

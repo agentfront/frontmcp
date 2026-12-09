@@ -85,10 +85,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-remember"],
       "options": {
-        "jestConfig": "plugins/plugin-remember/jest.config.ts",
         "passWithNoTests": true
       }
     },

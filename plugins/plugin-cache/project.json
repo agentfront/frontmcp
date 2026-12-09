@@ -69,10 +69,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-cache"],
       "options": {
-        "jestConfig": "plugins/plugin-cache/jest.config.ts",
         "passWithNoTests": true
       }
     },

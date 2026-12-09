@@ -15,22 +15,27 @@
       ]
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-bundle-size"],
+      "executor": "nx:run-commands",
       "dependsOn": [
         {
           "projects": ["sdk", "plugin-webmcp", "plugin-cache", "plugin-remember", "plugin-codecall"],
           "target": "build"
         }
       ],
+      "inputs": ["default", "^default", "securitySpecs"],
+      "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-bundle-size"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-bundle-size/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-bundle-size/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": false
       }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-bundle-size-e2e"],
       "dependsOn": [
         {
@@ -39,7 +44,11 @@
         }
       ],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-bundle-size/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-bundle-size/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": false
       }

@@ -8,6 +8,7 @@
     "build-cjs": {
       "executor": "@nx/esbuild:esbuild",
       "outputs": ["{options.outputPath}"],
+      "dependsOn": ["^build"],
       "options": {
         "outputPath": "libs/di/dist",
         "main": "libs/di/src/index.ts",
@@ -27,8 +28,7 @@
           },
           "external": ["@frontmcp/lazy-zod", "zod", "reflect-metadata"]
         }
-      },
-      "dependsOn": ["^build"]
+      }
     },
     "build-esm": {
       "executor": "@nx/esbuild:esbuild",
@@ -65,10 +65,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/di"],
       "options": {
-        "jestConfig": "libs/di/jest.config.ts",
         "passWithNoTests": true
       }
     },

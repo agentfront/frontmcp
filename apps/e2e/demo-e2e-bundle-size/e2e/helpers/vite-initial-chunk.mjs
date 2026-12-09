@@ -18,7 +18,7 @@ const result = await build({
     manifest: true,
     minify: true,
     modulePreload: false,
-    rollupOptions: { input: entry, preserveEntrySignatures: 'exports-only' },
+    rolldownOptions: { input: entry, preserveEntrySignatures: 'exports-only' },
   },
 });
 

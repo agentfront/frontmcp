@@ -8,6 +8,7 @@
     "build-cjs": {
       "executor": "@nx/esbuild:esbuild",
       "outputs": ["{options.outputPath}"],
+      "dependsOn": ["^build"],
       "options": {
         "outputPath": "libs/utils/dist",
         "main": "libs/utils/src/index.ts",
@@ -49,8 +50,7 @@
             "#path"
           ]
         }
-      },
-      "dependsOn": ["^build"]
+      }
     },
     "build-esm": {
       "executor": "@nx/esbuild:esbuild",
@@ -120,10 +120,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/utils"],
       "options": {
-        "jestConfig": "libs/utils/jest.config.ts",
         "passWithNoTests": true
       }
     },

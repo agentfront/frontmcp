@@ -6,23 +6,9 @@
   "tags": ["scope:demo", "type:e2e", "feature:agents"],
   "targets": {
     "build": {
-      "executor": "@nx/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "development",
-      "options": {
-        "target": "node",
-        "compiler": "tsc",
-        "outputPath": "dist/apps/e2e/demo-e2e-agents",
-        "main": "apps/e2e/demo-e2e-agents/src/main.ts",
-        "tsConfig": "apps/e2e/demo-e2e-agents/tsconfig.app.json",
-        "webpackConfig": "apps/e2e/demo-e2e-agents/webpack.config.js",
-        "generatePackageJson": true
-      },
       "configurations": {
-        "development": {},
-        "production": {
-          "optimization": true
-        }
+        "production": {}
       }
     },
     "serve": {
@@ -34,27 +20,41 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-agents"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-agents/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-agents/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "passWithNoTests": true
       }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-agents-e2e"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-agents/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-agents/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }
     },
     "test:perf": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/perf-results/demo-e2e-agents"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-agents/jest.perf.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-agents/jest.perf.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }
