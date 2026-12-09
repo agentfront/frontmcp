@@ -224,6 +224,9 @@ export async function bundleWithWebpack(
     resolve: {
       alias: Object.fromEntries(OPTIONAL_PEERS.map((peer) => [`${peer}$`, resolve(fixtureDir, 'missing-peer.mjs')])),
     },
+    // Since webpack 5.113 its built-in TypeScript support follows tsconfig paths, which point
+    // @frontmcp/* at the sources: the bundle is of the built packages.
+    experiments: { typescript: false },
     optimization: { minimize: false, concatenateModules: false },
     plugins: [new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }), ...plugins],
   });

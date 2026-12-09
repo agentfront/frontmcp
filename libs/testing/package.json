@@ -126,10 +126,10 @@
     "@frontmcp/auth": "1.15.2",
     "@frontmcp/protocol": "1.15.2",
     "@frontmcp/utils": "1.15.2",
-    "@swc/core": "~1.15.41",
+    "@swc/core": "~1.16.30",
     "@swc/jest": "~0.2.38",
-    "jose": "^6.0.11",
-    "tslib": "^2.3.0"
+    "jose": "^6.3.0",
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
