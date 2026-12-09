@@ -176,7 +176,7 @@ or
 Required in GitHub repository settings:
 
 - `CODEX_OPENAI_KEY` - OpenAI API key for Codex (environment: release)
-- `NPM_TOKEN` - npm publish token (for trusted publishing)
+- npm trusted publishing (OIDC); no npm token
 - `DOCS_SYNC_TOKEN` (organization secret) - also starts frontmcp.dev's release pass, so it needs Contents: read and write
   on `agentfront/frontmcp.dev`
 
