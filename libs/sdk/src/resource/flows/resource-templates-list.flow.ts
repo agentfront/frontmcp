@@ -28,6 +28,7 @@ import { listHookSlicesOf } from '../../hooks/own-app-slices';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { publicResourceFilter } from '../resource-public-access';
 
 const inputSchema = z.object({
   request: ListResourceTemplatesRequestSchema,
@@ -57,7 +58,7 @@ type ResponseTemplateItem = ResourceTemplate;
 
 const plan = {
   pre: ['parseInput', 'ensureRemoteCapabilities'],
-  execute: ['findTemplates', 'filterByEnabled', 'filterByAuthorities', 'resolveConflicts'],
+  execute: ['findTemplates', 'filterByEnabled', 'filterByAuthorities', 'filterByPublicAccess', 'resolveConflicts'],
   post: ['parseTemplates'],
 } as const satisfies FlowPlan<string>;
 
@@ -258,6 +259,18 @@ export default class ResourceTemplatesListFlow extends FlowBase<typeof name> {
       filtered.filter((item): item is (typeof templates)[number] => item !== null),
     );
     this.logger.verbose('filterByAuthorities:done');
+  }
+
+  /** An anonymous caller sees only the templates `publicAccess` lists, as `resources/read` reads them. */
+  @Stage('filterByPublicAccess')
+  async filterByPublicAccess() {
+    const ctx = (this.rawInput as { ctx?: { authInfo?: unknown; agentPrivateCall?: boolean } } | undefined)?.ctx;
+    const isListed = publicResourceFilter(this.scope, ctx);
+    if (!isListed) return;
+    this.state.set(
+      'templates',
+      this.state.required.templates.filter(({ template }) => isListed(template)),
+    );
   }
 
   @Stage('resolveConflicts')

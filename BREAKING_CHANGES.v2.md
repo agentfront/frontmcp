@@ -2189,3 +2189,28 @@ RememberPlugin.init({ tools: { enabled: true, global: { write: 'any' } } }); // 
 ```
 
 **Automatic fix:** no
+
+## BC2-155: publicAccess covers resources
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x `publicAccess` lists the tools and prompts an anonymous caller may use (in `public` mode, and in `transparent` mode with `allowAnonymous`), and resources are outside it: an anonymous caller lists and reads every resource and template, subscribes to any of them, completes any template, and its reads are not counted against `publicAccess.rateLimit`, so a server that sets `publicAccess: { tools: ['search'] }` still serves every resource to anyone. In 2.0 `publicAccess.resources` (`'all'` or a list) holds resources to the same rule as tools and prompts: a resource is listed by its URI or name (its app-qualified name too), a template by its URI template or name. An anonymous `resources/read`, `resources/subscribe` or `completion/complete` of a resource it does not list answers JSON-RPC -32003 with `PUBLIC_ACCESS_DENIED` (`The resource "<uri>" is not available to anonymous callers`), and `resources/list` and `resources/templates/list` leave it out. Each anonymous read counts against `publicAccess.rateLimit`, as a tool call does; a subscription does not. Left out, `resources` follows `tools`: `'all'` when `tools` is `'all'` (or `publicAccess` is not set), and none when `tools` is a list, so a server that lists its public tools serves anonymous callers no resource until it lists some. A tool's widget (`ui://`) is readable when its tool is listed in `tools`, and a skill's `skill://` files follow the skills rules. Unchanged: signed-in callers, a server without `publicAccess`, an agent's reads of its own resources, and `authorities` on a resource. A server whose `publicAccess` lists no tool, no prompt and no resource admits no anonymous caller (BC2-023). To prepare: if `publicAccess.tools` is a list and anonymous callers read resources, add `publicAccess.resources` with the URIs or templates they may read, or `resources: 'all'` to keep the 1.x behaviour; a server that relies on the rate limit for expensive templates needs no change.
+
+**Before:**
+
+```typescript
+// 1.x: only the search tool is public, yet every resource is served to anonymous callers
+auth: { mode: 'public', publicAccess: { tools: ['search'] } }
+// resources/read { uri: 'hr://payroll' } -> the payroll rows, not counted against rateLimit
+```
+
+**After:**
+
+```typescript
+// 2.0: resources follow tools, so this lists none; name the ones anonymous callers may read
+auth: { mode: 'public', publicAccess: { tools: ['search'], resources: ['docs://readme', 'catalog://{sku}'] } }
+// resources/read { uri: 'hr://payroll' } -> -32003 PUBLIC_ACCESS_DENIED
+// resources: 'all' keeps the 1.x behaviour, with reads counted against rateLimit
+```
+
+**Automatic fix:** no

@@ -25,6 +25,7 @@ import { availabilityForCall, callSurfaceOf } from '../../common/availability';
 import { runOnSurface } from '../../context/call-surface';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { ResolvedEntries } from '../../flows/resolved-entries';
+import { enforceResourcePublicAccess } from '../../resource/resource-public-access';
 import { isEntryEnabled, switchesOf } from '../../surface';
 import { hasUIConfig } from '../../tool/ui/ui-shared';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
@@ -257,18 +258,31 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     return (this.input.ctx as { authInfo?: AuthInfo } | undefined)?.authInfo;
   }
 
-  /** An anonymous caller may complete only the prompts `publicAccess` lists, within its rate limit, as `prompts/get`. */
+  /**
+   * An anonymous caller may complete only the prompts and resources `publicAccess` lists, within its rate limit, as
+   * `prompts/get` and `resources/read`.
+   */
   @Stage('checkPublicAccess')
   async checkPublicAccess() {
-    const { prompt } = this.state;
+    const { prompt, resource, ref } = this.state;
     const publicAccess = publicAccessFor(this.scope.auth?.options, this.authInfo);
-    if (!prompt || !publicAccess) return;
-    await enforcePublicAccess(
-      publicAccess,
-      { kind: 'prompt', names: [prompt.fullName || prompt.name, prompt.name] },
-      this.scope.publicAccessGuard,
-      buildPartitionContext(this.tryGetContext()),
-    );
+    if (!publicAccess) return;
+    const partition = buildPartitionContext(this.tryGetContext());
+    if (prompt) {
+      await enforcePublicAccess(
+        publicAccess,
+        { kind: 'prompt', names: [prompt.fullName || prompt.name, prompt.name] },
+        this.scope.publicAccessGuard,
+        partition,
+      );
+    } else if (resource && ref?.type === 'ref/resource') {
+      await enforceResourcePublicAccess(this.scope, {
+        uri: ref.uri,
+        resource,
+        ctx: { authInfo: this.authInfo },
+        partition,
+      });
+    }
   }
 
   /**

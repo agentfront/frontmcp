@@ -190,4 +190,5 @@ export {
   allowsPublicAccess,
   admitsAnonymousCallers,
   discoversRemoteEndpoints,
+  publicAccessResourcesOf,
 } from './utils';

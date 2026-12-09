@@ -258,6 +258,7 @@ Public, remote and local modes.
 - [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 - [BC2-153](BREAKING_CHANGES.v2.md#bc2-153-a-session-store-with-enablesigning-requires-a-signing-secret-in-every-environment): A session store with enableSigning requires a signing secret in every environment. Check each `RedisSessionStore` or `UpstashSessionStore` you build with `security.enableSigning`, tests included, and set `MCP_SESSION_SECRET` or `security.signingSecret` there.
+- [BC2-155](BREAKING_CHANGES.v2.md#bc2-155-publicaccess-covers-resources): publicAccess covers resources
 
 - **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
   dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.
@@ -269,6 +270,11 @@ Public, remote and local modes.
   startup without it. Check: `curl <provider>/.well-known/openid-configuration` (or `oauth-authorization-server`)
   answers with an `issuer` equal to `provider`. Change: set the endpoints, or `providerConfig.discoveryEnabled: false`
   to keep the appended paths. Verify: the server starts and a sign-in reaches the provider's authorize page.
+- **BC2-155:** an anonymous caller reads, subscribes to and lists only the resources `publicAccess.resources` lists,
+  and `resources` left out follows `tools` (none when `tools` is a list). Check: each `publicAccess` whose `tools` is a
+  list, on a server whose anonymous callers read resources. Change: add `resources: [...]` with the URIs, URI
+  templates or names they may read, or `resources: 'all'` for every resource. Verify: an anonymous `resources/read` of
+  a listed resource answers, and an unlisted one answers -32003 `PUBLIC_ACCESS_DENIED`.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
