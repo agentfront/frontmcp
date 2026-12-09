@@ -24,6 +24,7 @@ const AUTO_FIXES_IN_TWO: Record<string, string> = {
   'BC2-053': 'removed-session-options',
   'BC2-055': 'orchestrated-auth-aliases',
   'BC2-056': 'plugin-tool-names',
+  'BC2-157': 'reopen-ended-sessions',
 };
 
 describe('breaking-changes catalog', () => {

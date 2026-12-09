@@ -6,6 +6,7 @@ import { mockOAuthServerLenient } from './mock-oauth-server-lenient';
 import { orchestratedAuthAliases } from './orchestrated-auth-aliases';
 import { pluginToolNames } from './plugin-tool-names';
 import { removedSessionOptions } from './removed-session-options';
+import { reopenEndedSessions } from './reopen-ended-sessions';
 import { servingModeHybrid } from './serving-mode-hybrid';
 import { vercelKvToUpstash } from './vercel-kv-to-upstash';
 
@@ -20,6 +21,7 @@ export const AUTO_FIXES: readonly AutoFix[] = [
   vercelKvToUpstash,
   removedSessionOptions,
   orchestratedAuthAliases,
+  reopenEndedSessions,
 ];
 
 export function findAutoFix(id: string): AutoFix | undefined {

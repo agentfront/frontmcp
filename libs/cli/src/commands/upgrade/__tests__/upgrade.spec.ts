@@ -244,6 +244,7 @@ describe('frontmcp upgrade', () => {
       ['BC2-053 removed-session-options', []],
       ['BC2-055 orchestrated-auth-aliases', []],
       ['BC2-056 plugin-tool-names', []],
+      ['BC2-157 reopen-ended-sessions', []],
     ]);
     const after = { ...readProject(root), ...readFiles(root, TWO_FIXTURE) };
     expect(after['src/widget.ts']).toBe("export const ui = { template: '<p></p>', servingMode: 'static' };\n");
@@ -282,6 +283,7 @@ describe('frontmcp upgrade', () => {
       ['BC2-053', 0],
       ['BC2-055', 0],
       ['BC2-056', 0],
+      ['BC2-157', 0],
     ]);
     expect(result.manualEntries.every((entry) => entry.id.startsWith('BC2-'))).toBe(true);
     expect(fromPreRelease.lines.join('\n')).not.toContain('BREAKING_CHANGES.v1.md');

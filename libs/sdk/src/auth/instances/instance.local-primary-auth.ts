@@ -27,7 +27,6 @@ import {
   requiresSignedInBrowser,
   reservePrincipalClaims,
   resolveUpstreamClient,
-  secretFromEnv,
   SessionCredentialVault,
   StorageAuthorizationStore,
   StorageConsentStore,
@@ -35,6 +34,7 @@ import {
   StorageOrchestratedTokenStore,
   tokenStorageKeyHashSecret,
   tokenVerifyFailureOf,
+  vaultSecretFromEnv,
   verifyClientAssertion,
   verifyDpopProof,
   verifyPkce,
@@ -468,6 +468,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** Closes each storage this instance opened (persistent, vault, replay guard, secure store), on scope dispose. */
   private readonly storageClosers: Array<() => Promise<void>> = [];
+  /** Whether the empty `VAULT_SECRET` warning was logged. */
+  private emptyVaultSecretNoted = false;
 
   /**
    * Replay guard for incremental-authorization tickets (GHSA-2c4g-9c8x-6m8g).
@@ -1043,6 +1045,20 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return pending;
   }
 
+  /**
+   * `VAULT_SECRET`, else `JWT_SECRET`, as the credential vault and the secure store key with; a value that is set but
+   * empty or blank counts as unset (warned once), since an empty secret would leave keys anyone who reads the storage
+   * can derive.
+   */
+  private vaultSecretFromEnv(): string | undefined {
+    const { secret, blankVaultSecret } = vaultSecretFromEnv();
+    if (blankVaultSecret && !this.emptyVaultSecretNoted) {
+      this.emptyVaultSecretNoted = true;
+      this.logger.warn('VAULT_SECRET is set but empty; it is ignored, as if unset (JWT_SECRET is used when set).');
+    }
+    return secret;
+  }
+
   private async initializeCredentialVault(): Promise<void> {
     // Public mode has no authenticate() verifier and no stable sub — no vault.
     if (isPublicMode(this.options)) {
@@ -1061,9 +1077,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       storage = memory;
     }
 
-    // Pepper: VAULT_SECRET, else JWT_SECRET, each only when set and not blank (an empty VAULT_SECRET is unset);
-    // without either SessionCredentialVault warns and uses a random per-process pepper.
-    const pepper = secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET');
+    // Without VAULT_SECRET or JWT_SECRET, SessionCredentialVault warns and uses a random per-process pepper
+    const pepper = this.vaultSecretFromEnv();
 
     this.credentialVaultImpl = new SessionCredentialVault({
       storage,
@@ -1135,8 +1150,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     // Built-in encrypted backings derive their pepper from the server JWT secret
     // (matching the token signer / credential vault) unless overridden in config.
-    const pepper =
-      secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET') ?? new TextDecoder().decode(this.secret);
+    const pepper = this.vaultSecretFromEnv() ?? new TextDecoder().decode(this.secret);
 
     const resolved = await createSecureStore({
       config,

@@ -32,7 +32,7 @@ export interface CreateSessionCredentialVaultOptions {
    * construction (used to share the LocalPrimaryAuth adapter).
    */
   storage?: StorageAdapter;
-  /** Master pepper override (defaults to `VAULT_SECRET ?? JWT_SECRET`). */
+  /** Master pepper override (defaults to `VAULT_SECRET`, else `JWT_SECRET`; empty values count as unset). */
   pepper?: string;
   /** Key prefix for all stored keys. @default 'mcp:cred:' */
   keyPrefix?: string;

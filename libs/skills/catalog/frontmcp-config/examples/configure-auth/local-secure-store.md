@@ -133,6 +133,6 @@ const keychainBackend: SecureStoreBackend = {
   identity is hashed into the namespace — never stored raw.
 - **API**: `get<T>(key)`, `set<T>(key, value, { ttlMs? })`, `delete(key)`,
   `list()`. Object configs also accept `ttlMs` and `encryption.pepper`
-  (overrides `VAULT_SECRET ?? JWT_SECRET`).
+  (overrides `VAULT_SECRET`, else `JWT_SECRET`; a blank value counts as unset).
 - **Never return raw secrets to the model** — expose presence/redacted previews
   only, as `read_api_key` does above.

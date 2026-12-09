@@ -217,6 +217,29 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     expect(read(projectDir, 'test/auth.spec.ts')).toBe(AUTH_TEST);
   });
 
+  itWithShellStub('removes auth.reopenEndedSessions, the 1.15 option 2.0 no longer takes', () => {
+    const projectDir = createProject('2.0.0-rc.1');
+    projects.push(projectDir);
+    const server =
+      "import { FrontMcp } from '@frontmcp/sdk';\n" +
+      "@FrontMcp({ apps: [], auth: { mode: 'public', reopenEndedSessions: false } })\n" +
+      'export default class Server {}\n';
+    fs.writeFileSync(path.join(projectDir, 'src', 'public-server.ts'), server);
+    const binDir = path.join(projectDir, '.stub-bin');
+    fs.mkdirSync(binDir);
+    fs.writeFileSync(path.join(binDir, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const { stdout, stderr, exitCode } = runCli(cli, ['upgrade', '--to', '2.0.0'], projectDir, {
+      PATH: `${binDir}${path.delimiter}${process.env['PATH'] ?? ''}`,
+    });
+
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('BC2-157 reopen-ended-sessions: 1 file');
+    expect(read(projectDir, 'src/public-server.ts')).toContain("auth: { mode: 'public' } })");
+    expect(read(projectDir, 'src/public-server.ts')).not.toContain('reopenEndedSessions');
+  });
+
   itWithShellStub(
     'follows Remember options held in a variable, adds @upstash/redis, and keeps code a namespace runs',
     () => {

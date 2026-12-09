@@ -191,8 +191,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,145 and +1,145: providers told when a session ends (onSessionEnd), and an ended anonymous id given a new session
   // Then +1,063 and +1,064: the dev machine id file read and written only when it is the user's own
   // Then +2,423 and +2,419: resources in publicAccess, checked on read, subscribe, completion and the listings
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_453_438 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_460_639 },
+  // Then +211 and +211: auth.reopenEndedSessions refused by name (BC2-157), and one vault secret lookup
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_453_649 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_460_850 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
