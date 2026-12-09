@@ -2074,3 +2074,38 @@ class ArchiveTool extends ToolContext {
 ```
 
 **Automatic fix:** no
+
+## BC2-151: A session's Remember memory ends with the session, and an ended anonymous session stays ended
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the `session` scope values `RememberPlugin` kept stayed in its store after the session ended, until their TTL, and an `initialize` that named an ended session's id was served under that id again (#474), so whoever presented the id read what the session had stored. For a session bound to a token that is only its own holder, but an anonymous session (public mode, or transparent mode with `allowAnonymous`) is bound to no token: anyone who learned its id got its memory back. In 2.0 a session's end erases its `session` scope values: a DELETE from its client answers once they are gone, and an instance that hears of the end from another (the session-end channel, or a stored session found deleted) erases them as well. An `initialize` that names an ended anonymous session's id gets a new session id with a new anonymous subject, and any other request with the ended id is answered 404 `SESSION_NOT_FOUND`, as the MCP spec has it. A token-bound session (`transparent`, `local`, `remote`, `static`) is still initialized again under its id by its token holder, with empty session memory. Providers get the same moment: a GLOBAL provider with an `onSessionEnd(sessionId)` method (interface `OnSessionEnd` from `@frontmcp/sdk`) has it called when a session ends, within `lifecycle.shutdownHookTimeoutMs`; a hook that throws is logged. Hooks are found by method name, so a provider that already has a method called `onSessionEnd` has it called. Unchanged: `user`, `tool` and `global` memory, sessions that expire without a DELETE (their values keep their TTL), and `RememberEraser.eraseOwner()`. To prepare: keep what must outlive a session in `user` scope, rename a provider method called `onSessionEnd` that is not meant for this, and have clients that re-send `initialize` with an anonymous session id use the id the answer gives.
+
+**Before:**
+
+```typescript
+// 1.x, public mode: the session memory outlives the DELETE, and an initialize with the ended id resumes it
+await this.remember.set('draft', value); // session scope
+// DELETE /mcp (mcp-session-id: S) -> 204
+// POST initialize (mcp-session-id: S) -> 200, mcp-session-id: S
+// recall('draft') -> the value stored before the DELETE
+```
+
+**After:**
+
+```typescript
+// 2.0: the DELETE erases the session memory before it answers, and the ended anonymous id gets a new session
+await this.remember.set('draft', value); // session scope
+// DELETE /mcp (mcp-session-id: S) -> 204, once 'draft' is erased
+// POST initialize (mcp-session-id: S) -> 200, mcp-session-id: S2 (a new session)
+// POST tools/list (mcp-session-id: S) -> 404 SESSION_NOT_FOUND
+
+// A provider of your own can release what it keeps for a session
+class DraftStore implements OnSessionEnd {
+  async onSessionEnd(sessionId: string) {
+    await this.drafts.deleteAll(sessionId);
+  }
+}
+```
+
+**Automatic fix:** no

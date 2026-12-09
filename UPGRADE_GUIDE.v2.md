@@ -599,6 +599,7 @@ Cache, config, CodeCall and the dashboard.
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
 - [BC2-120](BREAKING_CHANGES.v2.md#bc2-120-a-cancelled-codecall-run-answers-run_cancelled): A cancelled CodeCall run answers RUN_CANCELLED
+- [BC2-151](BREAKING_CHANGES.v2.md#bc2-151-a-sessions-remember-memory-ends-with-the-session-and-an-ended-anonymous-session-stays-ended): A session's Remember memory ends with the session, and an ended anonymous session stays ended
 
 - **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
   `.env` by default; remove `applyPort`.
@@ -625,6 +626,16 @@ Cache, config, CodeCall and the dashboard.
   ended. On protocol 2025-11-25 the same `codecall.execute` after a cancel is a new run.
 - Verify: cancel a paused run, then call `codecall.resume` with its `runId`: the answer's `_meta.code` is
   `RUN_CANCELLED`.
+
+**Remember: session memory ends with the session (BC2-151).**
+
+- Check: tools that store in `session` scope (the default) and read it back after the client ended the session, and
+  clients that send `initialize` again with the id of an anonymous session they ended. Providers of your own with a
+  method called `onSessionEnd`.
+- Change: store what must outlive a session in `user` scope. Have the client take the session id the `initialize`
+  answer gives. Rename an `onSessionEnd` method that is not meant to run when a session ends.
+- Verify: store a value, send `DELETE` for the session (204), then `initialize` with the same id: an anonymous session
+  gets a new id, and the value is gone.
 
 **Remember: values stored before 2.0 (#1846).** 2.0 keeps an owner index beside each Remember value, and `quota`,
 the retention sweep and erasure work from it. Values a 1.x server stored have no index entry: quotas do not count them

@@ -567,8 +567,10 @@ an expired key for up to a second.
 
 ### Memory Scopes
 
-- `session` -- Default scope. With a verified session, valid only for that session and cleared
-  when it ends. Without one (stateless transport, MCP 2026-07-28), it belongs to the authenticated
+- `session` -- Default scope. With a verified session, valid only for that session and erased
+  when it ends: its client's DELETE answers once the session's values are gone, and a session
+  ended through another instance is erased there too. An `initialize` that names an ended
+  anonymous session's id gets a new session, never the ended one back. Without one (stateless transport, MCP 2026-07-28), it belongs to the authenticated
   principal and lasts across that principal's requests until its TTL, not per request.
 - `user` -- Persists for the signed-in user across sessions. Tied to user identity: the subject together
   with the issuer (`iss`) of its token, since a subject is unique only within its issuer, so the same `sub`

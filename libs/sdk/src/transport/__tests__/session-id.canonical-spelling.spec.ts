@@ -271,13 +271,15 @@ describe('session ids are accepted only as the server spelled them', () => {
       expect(await deleteSession(server.origin, sessionId)).toEqual(unknownIdDelete);
     });
 
-    it('ends a session re-initialized on its id after a DELETE again', async () => {
+    it('opens a new session for an initialize that names an ended id, and ends that one with a DELETE', async () => {
       const sessionId = await openSession(server.origin);
       expect((await deleteSession(server.origin, sessionId)).status).toBe(204);
 
-      expect(await openSession(server.origin, {}, sessionId)).toBe(sessionId);
-      expect(await answers(server.origin, sessionId)).toBe(true);
-      expect((await deleteSession(server.origin, sessionId)).status).toBe(204);
+      const reopened = await openSession(server.origin, {}, sessionId);
+      expect(reopened).not.toBe(sessionId);
+      expect(await answers(server.origin, reopened)).toBe(true);
+      expect(await answers(server.origin, sessionId)).toBe(false);
+      expect((await deleteSession(server.origin, reopened)).status).toBe(204);
     });
 
     it('never ends a session through another spelling of its id, across 30 sessions', async () => {

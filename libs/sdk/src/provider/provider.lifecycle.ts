@@ -1,13 +1,13 @@
 import { tokenName, type Token } from '@frontmcp/di';
 
-import type { FrontMcpLogger, OnBootstrap, OnReady, OnShutdown } from '../common';
+import type { FrontMcpLogger, OnBootstrap, OnReady, OnSessionEnd, OnShutdown } from '../common';
 import { ProviderBootstrapError } from '../errors';
 
 export const DEFAULT_SHUTDOWN_HOOK_TIMEOUT_MS = 3_000;
 
 export type LifecycleLogger = Pick<FrontMcpLogger, 'warn' | 'error'>;
 
-type LifecycleHooks = Partial<OnBootstrap & OnReady & OnShutdown>;
+type LifecycleHooks = Partial<OnBootstrap & OnReady & OnShutdown & OnSessionEnd>;
 
 export interface LifecycleEntry {
   token: Token;
@@ -28,7 +28,7 @@ export interface SharedLifecycle {
   bootstrapped: Promise<void>;
 }
 
-const HOOK_NAMES = ['onBootstrap', 'onReady', 'onShutdown'] as const;
+const HOOK_NAMES = ['onBootstrap', 'onReady', 'onShutdown', 'onSessionEnd'] as const;
 
 /** The instance, when it declares at least one lifecycle hook. */
 export function lifecycleHooksOf(value: unknown): LifecycleHooks | undefined {
@@ -73,6 +73,29 @@ export async function shutdownProviders(
       }
     } catch (error) {
       logger.warn(`Provider "${tokenName(token)}" failed in onShutdown(): ${messageOf(error)}`);
+    }
+  }
+}
+
+/**
+ * Run each entry's `onSessionEnd(sessionId)`, one at a time, each within `timeoutMs`; a hook that throws or outlasts it is
+ * logged and the next one runs.
+ */
+export async function endSessionOnProviders(
+  entries: readonly LifecycleEntry[],
+  sessionId: string,
+  timeoutMs: number,
+  logger: LifecycleLogger,
+): Promise<void> {
+  for (const { token, instance } of entries) {
+    const onSessionEnd = instance.onSessionEnd;
+    if (typeof onSessionEnd !== 'function') continue;
+    try {
+      if (await outlasts(() => onSessionEnd.call(instance, sessionId), timeoutMs)) {
+        logger.warn(`Provider "${tokenName(token)}" onSessionEnd() did not finish within ${timeoutMs} ms`);
+      }
+    } catch (error) {
+      logger.warn(`Provider "${tokenName(token)}" failed in onSessionEnd(): ${messageOf(error)}`);
     }
   }
 }

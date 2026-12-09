@@ -188,8 +188,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -2 and -4: the MCP files extension on the joined stack, measured together
   // Then +130 and +130: an accepted answer with no content to a form with no fields (#1849)
   // Then +1,191 and +1,194: @noble/hashes and @noble/ciphers 2.2 to 2.4 (+1,001 and +174 of it)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_448_807 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_456_011 },
+  // Then +1,145 and +1,145: providers told when a session ends (onSessionEnd), and an ended anonymous id given a new session
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_449_952 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_457_156 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
