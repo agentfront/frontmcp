@@ -2236,3 +2236,25 @@ In 1.x `@frontmcp/nx` depends on `@nx/devkit` 22.7.12 and takes `nx >=22.0.0` as
 ```
 
 **Automatic fix:** no
+
+## BC2-157: auth.reopenEndedSessions is removed
+
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
+
+1.15 added `auth.reopenEndedSessions` to public mode: unset or `true` let an `initialize` that names the id of a session its client ended (DELETE) open that session again under the same id, with a warning the first time, and `false` gave it a new session. In 2.0 that is always what happens (BC2-151), so the option is removed: a config that still sets it, to `true` or `false`, does not start, with `auth.reopenEndedSessions is removed (BC2-157)` naming this entry. `frontmcp upgrade` removes the property from the `auth` of each `@FrontMcp` and `@App` config written as an object literal. To prepare: remove `reopenEndedSessions`; a client that sends `initialize` again with an ended id should use the id the answer gives.
+
+**Before:**
+
+```typescript
+// 1.15: public mode, an initialize that names an ended session id
+@FrontMcp({ auth: { mode: 'public', reopenEndedSessions: false } }) // a new session; unset or true reopened it
+```
+
+**After:**
+
+```typescript
+// 2.0: always a new session, and the ended id stays refused; the option is gone
+@FrontMcp({ auth: { mode: 'public' } })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)

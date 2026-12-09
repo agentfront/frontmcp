@@ -764,6 +764,7 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 - [BC2-053](BREAKING_CHANGES.v2.md#bc2-053-the-pre-10-session-options-and-transportsessionmode-are-removed): The pre-1.0 session options and transport.sessionMode are removed
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed
 - [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed
+- [BC2-157](BREAKING_CHANGES.v2.md#bc2-157-authreopenendedsessions-is-removed): auth.reopenEndedSessions is removed. `frontmcp upgrade` deletes it from `auth`; a JS or JSON config that still sets it does not start, with `auth.reopenEndedSessions is removed (BC2-157)`.
 
 - The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`,
   `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`: delete them. A JS or JSON config that still

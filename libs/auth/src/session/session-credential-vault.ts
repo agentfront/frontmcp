@@ -16,7 +16,8 @@
  *   disconnects and reconnects the old ciphertext becomes undecryptable and the
  *   reconnected session sees an EMPTY vault (per-session rotation).
  * - At-rest encryption is AES-256-GCM via the shared {@link VaultEncryption}
- *   primitive. The master pepper comes from `VAULT_SECRET ?? JWT_SECRET`; when
+ *   primitive. The master pepper comes from `VAULT_SECRET`, else `JWT_SECRET` (an empty value counts as unset);
+ *   when
  *   neither is set a random per-process pepper is used and a warning is logged
  *   (credentials then do not survive a restart — fail-safe, never plaintext).
  * - The plaintext `secret` and `metadata` are NEVER written unencrypted. Only
@@ -31,9 +32,9 @@
 import { randomUUID, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
-import { secretFromEnv } from '../utils/secret-env';
 import { isQualifiedUser, isSameOwner, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import { VaultEncryption, type EncryptedData } from './vault-encryption';
+import { vaultSecretFromEnv } from './vault-secret';
 
 /**
  * A stored credential value: the secret plus optional non-secret metadata.
@@ -369,7 +370,7 @@ export class SessionCredentialVault {
  */
 function resolveVaultPepper(logger: AuthLogger): string {
   // An empty or blank VAULT_SECRET is unset: JWT_SECRET is used next, never an empty pepper
-  const fromEnv = secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET');
+  const fromEnv = vaultSecretFromEnv().secret;
   if (fromEnv) return fromEnv;
   logger.warn(
     'SessionCredentialVault: neither VAULT_SECRET nor JWT_SECRET is set; using a random per-process pepper. ' +

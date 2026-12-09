@@ -63,6 +63,13 @@ export const publicAuthOptionsSchema = z.object({
    * @default 'auto'
    */
   foreignTokens: z.enum(['auto', 'reject', 'anonymous']).optional(),
+  reopenEndedSessions: z
+    .never({
+      error:
+        'auth.reopenEndedSessions is removed (BC2-157): an initialize that names an ended session id always gets a new ' +
+        'session; remove the option (frontmcp upgrade does)',
+    })
+    .optional(),
   stdio: stdioIdentitySchema.optional(),
 } satisfies RawZodShape<PublicAuthOptionsInterface>);
 

@@ -102,7 +102,7 @@ function resolveKey(): { key: Uint8Array; source: RequestStateKeySource } {
 /**
  * Resolve the HMAC key.
  *
- * Mirrors the credential vault's pepper resolution (`VAULT_SECRET ?? JWT_SECRET`,
+ * Mirrors the credential vault's pepper resolution (`VAULT_SECRET`, else `JWT_SECRET`, blank counting as unset,
  * then a random per-process value) so a multi-node deployment that already
  * configures one of those secrets gets cross-node-verifiable state for free.
  * Without a configured secret the key is per-process, which still blocks

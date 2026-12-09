@@ -1,5 +1,6 @@
 /**
  * 2.0 removals: a server that sets `@FrontMcp({ session })` or `transport.sessionMode` refuses to start (BC2-053),
+ * as does one that sets the 1.15 option `auth.reopenEndedSessions` (BC2-157),
  * and the packages no longer export the unthrown error classes (BC2-054) or the `Orchestrated*` aliases (BC2-055).
  */
 import { expect, test, TestServer } from '@frontmcp/testing';
@@ -40,6 +41,12 @@ describe('Removed session options E2E (BC2-053)', () => {
 
   it('refuses to start with transport.sessionMode', async () => {
     expect(await refusedStartup('sessionMode')).toContain('transport.sessionMode is removed (BC2-053)');
+  }, 60_000);
+});
+
+describe('Removed auth.reopenEndedSessions E2E (BC2-157)', () => {
+  it('refuses to start with auth.reopenEndedSessions, a 1.15 option', async () => {
+    expect(await refusedStartup('reopenEndedSessions')).toContain('auth.reopenEndedSessions is removed (BC2-157)');
   }, 60_000);
 });
 
