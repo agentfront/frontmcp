@@ -92,19 +92,16 @@ describe('session-crypto', () => {
       expect(mockSignData).toHaveBeenCalledWith(session, { secret: 'env-secret' });
     });
 
-    it('should use dev fallback secret when no secret and not production', () => {
-      const session = makeFakeSession();
-      mockSignData.mockReturnValue('signed');
-      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    it.each([undefined, 'development', 'test'])(
+      'throws SessionSecretRequiredError without a secret when NODE_ENV is %s, and signs nothing',
+      (nodeEnv) => {
+        if (nodeEnv !== undefined) process.env['NODE_ENV'] = nodeEnv;
 
-      signSession(session);
-
-      expect(mockSignData).toHaveBeenCalledWith(session, {
-        secret: 'insecure-dev-secret-do-not-use-in-production',
-      });
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('MCP_SESSION_SECRET not set'));
-      warnSpy.mockRestore();
-    });
+        expect(() => signSession(makeFakeSession())).toThrow(SessionSecretRequiredError);
+        expect(() => signSession(makeFakeSession())).toThrow(/set MCP_SESSION_SECRET or security\.signingSecret/);
+        expect(mockSignData).not.toHaveBeenCalled();
+      },
+    );
 
     it('should throw SessionSecretRequiredError in production when no secret', () => {
       process.env['NODE_ENV'] = 'production';
@@ -252,16 +249,9 @@ describe('session-crypto', () => {
       expect(mockVerifyOrParseData).toHaveBeenCalledWith('data', { secret: 'env-key' });
     });
 
-    it('should use dev fallback in non-production without secret', () => {
-      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      mockVerifyOrParseData.mockReturnValue(null);
-
-      verifyOrParseSession('data');
-
-      expect(mockVerifyOrParseData).toHaveBeenCalledWith('data', {
-        secret: 'insecure-dev-secret-do-not-use-in-production',
-      });
-      warnSpy.mockRestore();
+    it('throws outside production too without a secret, and checks nothing', () => {
+      expect(() => verifyOrParseSession('data')).toThrow(SessionSecretRequiredError);
+      expect(mockVerifyOrParseData).not.toHaveBeenCalled();
     });
 
     it('should throw SessionSecretRequiredError in production without secret', () => {
@@ -284,27 +274,19 @@ describe('session-crypto', () => {
       expect(mockSignData).toHaveBeenCalledWith(expect.anything(), { secret: 'env-val' });
     });
 
-    it('should treat empty string env var as falsy, use dev fallback', () => {
-      process.env['MCP_SESSION_SECRET'] = '';
-      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      mockSignData.mockReturnValue('signed');
+    it.each(['', '   '])('treats MCP_SESSION_SECRET=%j as unset and throws', (blank) => {
+      process.env['MCP_SESSION_SECRET'] = blank;
 
-      signSession(makeFakeSession());
-
-      expect(mockSignData).toHaveBeenCalledWith(expect.anything(), {
-        secret: 'insecure-dev-secret-do-not-use-in-production',
-      });
-      warnSpy.mockRestore();
+      expect(() => signSession(makeFakeSession())).toThrow(SessionSecretRequiredError);
     });
 
-    it('console.warn is called exactly once per dev fallback resolution', () => {
-      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      mockSignData.mockReturnValue('s');
+    it('treats a blank config secret as unset and uses MCP_SESSION_SECRET', () => {
+      process.env['MCP_SESSION_SECRET'] = 'env-val';
+      mockSignData.mockReturnValue('signed');
 
-      signSession(makeFakeSession());
+      signSession(makeFakeSession(), { secret: '   ' });
 
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      warnSpy.mockRestore();
+      expect(mockSignData).toHaveBeenCalledWith(expect.anything(), { secret: 'env-val' });
     });
   });
 });

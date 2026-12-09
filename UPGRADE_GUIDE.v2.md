@@ -257,6 +257,7 @@ Public, remote and local modes.
 - [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
 - [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
+- [BC2-153](BREAKING_CHANGES.v2.md#bc2-153-a-session-store-with-enablesigning-requires-a-signing-secret-in-every-environment): A session store with enableSigning requires a signing secret in every environment. Check each `RedisSessionStore` or `UpstashSessionStore` you build with `security.enableSigning`, tests included, and set `MCP_SESSION_SECRET` or `security.signingSecret` there.
 
 - **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
   dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.

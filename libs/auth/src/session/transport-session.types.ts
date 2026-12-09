@@ -274,7 +274,8 @@ export interface SessionSecurityConfig {
   /**
    * Enable HMAC signing for stored sessions.
    * When enabled, sessions are signed to detect tampering.
-   * Requires MCP_SESSION_SECRET environment variable or signing.secret config.
+   * Requires `signingSecret` or the MCP_SESSION_SECRET environment variable: without either, the store throws
+   * `SessionSecretRequiredError` when it is built, in every environment.
    * @default false
    */
   enableSigning?: boolean;
