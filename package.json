@@ -101,7 +101,7 @@
     "@upstash/redis": "^1.41.1",
     "@valibot/to-json-schema": "^1.8.1",
     "@vitejs/plugin-react": "^6.3.1",
-    "@xyflow/react": "^12.11.0",
+    "@xyflow/react": "^13.0.3",
     "arktype": "^3.0.4",
     "autoprefixer": "^10.7.1",
     "better-sqlite3": "^12.10.0",
