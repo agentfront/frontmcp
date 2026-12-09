@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Get Node version
         id: node-version
@@ -48,6 +50,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: ./.github/actions/setup-node-yarn
@@ -67,6 +71,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -91,6 +97,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -129,6 +136,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -174,6 +182,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -210,6 +220,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -264,6 +275,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -303,6 +316,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -355,6 +370,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -419,6 +435,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # The submodule entry `security-tests` of this repository pins the commit of the tests.
       - name: Read the pinned commit of the security tests
@@ -478,6 +495,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -532,7 +550,7 @@ jobs:
 
   # The real-model eval of Skilled OpenAPI, run with the E2E tests. It calls the model API, so it runs only
   # when the change affects it and the ANTHROPIC_API_KEY secret is set (never for a fork), and it reports
-  # without failing the workflow.
+  # without failing the workflow. The key is given to the eval step alone, not to the install and build steps.
   skilled-openapi-eval:
     name: "Skilled OpenAPI eval"
     needs: [setup, build, discover-e2e]
@@ -540,13 +558,13 @@ jobs:
     timeout-minutes: 20
     env:
       NX_DAEMON: "false"
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       SKILLED_EVAL_REPORT_DIR: dist/evals/skilled-openapi
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -566,8 +584,10 @@ jobs:
 
       - name: Decide whether to run
         id: decide
+        env:
+          HAS_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then
+          if [ "$HAS_ANTHROPIC_API_KEY" != "true" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "Skipped: the ANTHROPIC_API_KEY secret is not available to this run." >> "$GITHUB_STEP_SUMMARY"
           elif npx nx show projects --affected --json | jq -e 'index("evals-skilled-openapi")' > /dev/null; then
@@ -580,6 +600,8 @@ jobs:
       - name: Run the eval
         if: steps.decide.outputs.run == 'true'
         continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: npx nx run evals-skilled-openapi:eval
 
       - name: Add the summary to the job page
@@ -612,6 +634,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # Not ./.github/actions/setup-node-yarn: on Windows its `corepack enable` runs
       # before setup-node installs the pinned Node, so the shims land in the runner's
@@ -652,6 +676,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
