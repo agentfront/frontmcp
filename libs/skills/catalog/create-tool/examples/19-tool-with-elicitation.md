@@ -95,6 +95,8 @@ export class DeleteUserTool extends ToolContext {
 
 The Zod schema you pass to `this.elicit` defines the `result.content` type when status is `'accept'`.
 
+An accepted answer always matches the schema, or the call fails with `INVALID_INPUT`. A form with no fields may be accepted with no `content`; `result.content` is then `{}`.
+
 ## Early returns must match `outputSchema`
 
 The `cancelled` branch returns `{ outcome: 'cancelled', userId, reason }` which matches the `z.discriminatedUnion` outputSchema. If `outputSchema` were `z.object({ deleted: z.boolean() })`, you'd return `{ deleted: false }` instead.
