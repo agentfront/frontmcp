@@ -61,7 +61,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/yauzl": "^3.4.0",
-    "@types/yazl": "^2.4.5",
+    "@types/yazl": "^3.3.1",
     "tsx": "^4.23.15",
     "typescript": "^5.5.3"
   }
