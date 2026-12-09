@@ -2136,3 +2136,29 @@ const { vault } = createEncryptedVault(redis, { pepper: process.env.VAULT_SECRET
 ```
 
 **Automatic fix:** no
+
+## BC2-153: A session store with enableSigning requires a signing secret in every environment
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x a `RedisSessionStore` or `UpstashSessionStore` with `security.enableSigning: true` and neither `security.signingSecret` nor `MCP_SESSION_SECRET` signed and verified the sessions it stores with a fixed key built into the package whenever `NODE_ENV` was not `production`, with a console warning, and threw only when a session was first written or read in production. A deployment that does not set `NODE_ENV=production` therefore had signing that anyone could reproduce, and `signSession()`, `verifySession()` and `verifyOrParseSession()` used the same key. In 2.0 there is no fallback key: the store's constructor throws `SessionSecretRequiredError` (`SESSION_SECRET_REQUIRED`) when signing is on and no secret is set, in every environment, so a server that builds the store fails at startup; the message names `MCP_SESSION_SECRET` and `security.signingSecret`. `signSession()` and the verify functions throw the same error without a secret. An empty or blank `signingSecret` or `MCP_SESSION_SECRET` counts as unset. Unchanged: stores without `enableSigning`, and records signed with a secret you set. Records 1.x signed with the fixed key are refused and deleted when read, so their sessions start again. To prepare: set `MCP_SESSION_SECRET` (`openssl rand -hex 32`) or `security.signingSecret` wherever `enableSigning` is on, tests included.
+
+**Before:**
+
+```typescript
+// 1.x, NODE_ENV unset or not 'production', no MCP_SESSION_SECRET:
+// signs and verifies with a fixed development key, with a console warning
+const store = new RedisSessionStore({ host: 'redis', security: { enableSigning: true } });
+```
+
+**After:**
+
+```typescript
+// 2.0: the constructor throws SessionSecretRequiredError (SESSION_SECRET_REQUIRED) in every environment
+const store = new RedisSessionStore({
+  host: 'redis',
+  security: { enableSigning: true, signingSecret: process.env.MCP_SESSION_SECRET },
+});
+```
+
+**Automatic fix:** no

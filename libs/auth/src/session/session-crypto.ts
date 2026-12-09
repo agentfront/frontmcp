@@ -10,8 +10,6 @@
  */
 
 import {
-  getEnv,
-  isProduction,
   isSignedData,
   signData,
   verifyData,
@@ -21,6 +19,7 @@ import {
 } from '@frontmcp/utils';
 
 import { SessionSecretRequiredError } from '../errors/auth-internal.errors';
+import { secretFromEnv } from '../utils/secret-env';
 import type { StoredSession } from './transport-session.types';
 
 /**
@@ -34,30 +33,32 @@ export type SignedSession = SignedData<StoredSession>;
  */
 export interface SessionSigningConfig {
   /**
-   * The secret key used for HMAC signing.
-   * Should be at least 32 bytes for security.
-   * Uses MCP_SESSION_SECRET environment variable if not provided.
+   * The secret key used for HMAC signing, at least 32 bytes.
+   * Uses the MCP_SESSION_SECRET environment variable if not provided. With neither, signing throws.
    */
   secret?: string;
 }
 
 /**
- * Get the signing secret from config or environment.
- * Throws if no secret is available in production.
+ * The secret stored sessions are signed with: `secret` when it is set and not blank, else `MCP_SESSION_SECRET`.
+ * There is no fallback in any environment: a session store with `security.enableSigning` calls this when it is built,
+ * so a server with signing on and no secret does not start.
+ *
+ * @throws SessionSecretRequiredError when neither is set
  */
-function getSigningSecret(config?: SessionSigningConfig): string {
-  const secret = config?.secret || getEnv('MCP_SESSION_SECRET');
-
-  if (!secret) {
-    if (isProduction()) {
-      throw new SessionSecretRequiredError('session signing');
-    }
-    // In development, warn but allow using a default
-    console.warn('[SessionCrypto] MCP_SESSION_SECRET not set. Using insecure default for development only.');
-    return 'insecure-dev-secret-do-not-use-in-production';
+export function resolveSessionSigningSecret(secret?: string): string {
+  const resolved = secret?.trim() ? secret : secretFromEnv('MCP_SESSION_SECRET');
+  if (!resolved) {
+    throw new SessionSecretRequiredError(
+      'session signing (security.enableSigning): set MCP_SESSION_SECRET or security.signingSecret ' +
+        '(openssl rand -hex 32)',
+    );
   }
+  return resolved;
+}
 
-  return secret;
+function getSigningSecret(config?: SessionSigningConfig): string {
+  return resolveSessionSigningSecret(config?.secret);
 }
 
 /**
