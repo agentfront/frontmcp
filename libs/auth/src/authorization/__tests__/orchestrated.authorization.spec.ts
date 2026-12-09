@@ -34,10 +34,6 @@ jest.mock('../../session/utils/session-crypto.utils', () => ({
   encryptJson: jest.fn(() => 'encrypted-session'),
 }));
 
-jest.mock('../../machine-id', () => ({
-  getMachineId: jest.fn(() => 'machine-id-xyz'),
-}));
-
 // ---- Mock Token Store ----
 
 function createMockTokenStore(overrides: Partial<TokenStore> = {}): TokenStore {
