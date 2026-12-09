@@ -65,22 +65,40 @@ record() {
   echo "$1" >> "$work_dir/cleanup-$run_prefix.log"
 }
 
-# Up to 45 attempts, each bounded to 5 seconds, within 90 seconds in all.
+# A new Worker reaches Cloudflare's edges one at a time, so one good answer is not enough: wait for 5 in a row, within 120 seconds.
 wait_for_status() {
-  local url="$1" expected="$2" body="${3:-}" status="" deadline=$((SECONDS + 90))
-  for _ in $(seq 1 45); do
-    [ "$SECONDS" -lt "$deadline" ] || break
+  local url="$1" expected="$2" body="${3:-}" status="" in_a_row=0 deadline=$((SECONDS + 120))
+  while [ "$SECONDS" -lt "$deadline" ]; do
     if [ -n "$body" ]; then
       status="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
         -H 'accept: application/json, text/event-stream' --data "$body" "$url" || true)"
     else
       status="$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' "$url" || true)"
     fi
-    [ "$status" = "$expected" ] && return 0
-    sleep 2
+    if [ "$status" = "$expected" ]; then
+      in_a_row=$((in_a_row + 1))
+      [ "$in_a_row" -ge 5 ] && return 0
+      sleep 1
+    else
+      in_a_row=0
+      sleep 2
+    fi
   done
-  echo "::error::$url answered $status, not $expected, within 90 seconds"
+  echo "::error::$url did not answer $expected 5 times in a row within 120 seconds (last answer: $status)"
   return 1
+}
+
+# The API lists a just-deployed Worker a few seconds after the deploy returns.
+deployed_compatibility_date() {
+  local name="$1" settings
+  for _ in $(seq 1 10); do
+    if settings="$(cloudflare_api "$api/workers/scripts/$name/settings" 2> /dev/null)"; then
+      jq -r '.result.compatibility_date // "unknown"' <<< "$settings"
+      return 0
+    fi
+    sleep 3
+  done
+  echo unknown
 }
 
 print_log() {
@@ -165,7 +183,7 @@ deploy_and_check() {
     check_locally "$fixture" "$dir" "$sessions_flag" || status=1
   else
     url="$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' "$work_dir/deploy-$fixture.log" | head -n 1 || true)"
-    compatibility_date="$(cloudflare_api "$api/workers/scripts/$name/settings" | jq -r '.result.compatibility_date // "unknown"')"
+    compatibility_date="$(deployed_compatibility_date "$name")"
     if [ -z "$url" ]; then
       echo "::error::wrangler deploy printed no workers.dev URL for $name. Register a workers.dev subdomain on the account."
       status=1
