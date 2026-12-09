@@ -15,7 +15,7 @@ import { getMachineId, setMachineIdOverride } from '@frontmcp/utils';
 
 import { createMockHttpRequest, createMockScopeEntry, runFlowStages } from '../../../__test-utils__';
 import { httpRequestInputSchema, type FlowMetadata } from '../../../common';
-import SessionVerifyFlow, { sessionVerifyOutputSchema } from '../session.verify.flow';
+import SessionVerifyFlow, { isAnonymousSessionPayload, sessionVerifyOutputSchema } from '../session.verify.flow';
 
 function createMetadata(): FlowMetadata<'session:verify'> {
   return {
@@ -75,6 +75,53 @@ describe('SessionVerifyFlow — anonymous session id is server-controlled', () =
     if (second.output?.kind !== 'authorized') return;
     expect(second.output.authorization.session?.id).toBe(mintedId);
     expect(second.output.authorization.session?.payload).toBeDefined();
+  });
+
+  it('gives an initialize that names an ended session id a new id', async () => {
+    const first = await runPublic({});
+    if (first.output?.kind !== 'authorized') throw new Error('not authorized');
+    const endedId = first.output.authorization.session?.id as string;
+
+    const scope = createMockScopeEntry({ auth: { mode: 'public' } as never });
+    (scope.auth as unknown as Record<string, unknown>)['options'] = { mode: 'public' };
+    (scope as unknown as Record<string, unknown>)['notifications'] = {
+      isSessionTerminated: (sessionId: string) => sessionId === endedId,
+    };
+    const input = createMockHttpRequest({
+      method: 'POST',
+      path: '/',
+      headers: { 'mcp-session-id': endedId },
+      body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+    });
+    const flow = new SessionVerifyFlow(createMetadata(), input as never, scope, jest.fn(), new Map());
+    const { output } = await runFlowStages(flow, ['parseInput', 'handlePublicMode']);
+
+    expect(output?.kind).toBe('authorized');
+    if (output?.kind !== 'authorized') return;
+    expect(output.authorization.session?.id).toBeDefined();
+    expect(output.authorization.session?.id).not.toBe(endedId);
+    expect(output.authorization.user.sub).not.toBe(first.output.authorization.user.sub);
+  });
+
+  it('still resumes an ended session id for a request that is not initialize, so the router answers 404', async () => {
+    const first = await runPublic({});
+    if (first.output?.kind !== 'authorized') throw new Error('not authorized');
+    const endedId = first.output.authorization.session?.id as string;
+
+    const scope = createMockScopeEntry({ auth: { mode: 'public' } as never });
+    (scope.auth as unknown as Record<string, unknown>)['options'] = { mode: 'public' };
+    (scope as unknown as Record<string, unknown>)['notifications'] = { isSessionTerminated: () => true };
+    const input = createMockHttpRequest({
+      method: 'POST',
+      path: '/',
+      headers: { 'mcp-session-id': endedId },
+      body: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    });
+    const flow = new SessionVerifyFlow(createMetadata(), input as never, scope, jest.fn(), new Map());
+    const { output } = await runFlowStages(flow, ['parseInput', 'handlePublicMode']);
+
+    if (output?.kind !== 'authorized') throw new Error('not authorized');
+    expect(output.authorization.session?.id).toBe(endedId);
   });
 
   it('derives distinct anon subs for two genuine sessions (no same-second collision)', async () => {
@@ -254,5 +301,18 @@ describe('SessionVerifyFlow — public session ids past sessionTtl', () => {
 
     expect(await resumedSessionId(minted, 3598)).toBe(minted.sessionId);
     expect(await resumedSessionId(minted, 3602)).not.toBe(minted.sessionId);
+  });
+});
+
+describe('isAnonymousSessionPayload', () => {
+  it('is true for the sessions of public mode and of transparent mode with allowAnonymous', () => {
+    expect(isAnonymousSessionPayload({ authMode: 'public', isPublic: true })).toBe(true);
+    expect(isAnonymousSessionPayload({ authMode: 'transparent-anon', isPublic: false })).toBe(true);
+  });
+
+  it('is false for a static-token session and for a session bound to a token', () => {
+    expect(isAnonymousSessionPayload({ authMode: 'static', isPublic: false })).toBe(false);
+    expect(isAnonymousSessionPayload({ protocol: 'streamable-http' })).toBe(false);
+    expect(isAnonymousSessionPayload(undefined)).toBe(false);
   });
 });

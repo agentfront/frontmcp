@@ -4,7 +4,7 @@
  * Tests the Streamable HTTP session management per MCP 2025-11-25 spec:
  *
  * initialize + valid signed mcp-session-id:
- *   - terminated → unmark, re-initialize under same session ID
+ *   - terminated → a public (anonymous) session id gets a new session; a token-bound one re-initializes under its id
  *   - active → idempotent re-initialize (200) under the same session ID (#474):
  *     the live transport is reset in place instead of dead-ending with the MCP
  *     SDK's -32600 "Server already initialized"
@@ -224,7 +224,7 @@ test.describe('Session Management E2E', () => {
     });
   });
 
-  // ─── Re-initialize terminated session (same session ID) ───────
+  // ─── Initialize with a terminated session ID ───────
 
   test.describe('Re-initialize terminated session', () => {
     test('should allow initialize with terminated session ID and return 200', async ({ mcp, server }) => {
@@ -238,7 +238,10 @@ test.describe('Session Management E2E', () => {
       expect(initResult.sessionId).toBeTruthy();
     });
 
-    test('should reuse the same session ID after re-initialize with valid signed session', async ({ mcp, server }) => {
+    test('should give a new session ID to an initialize that names an ended public session', async ({
+      mcp,
+      server,
+    }) => {
       await mcp.tools.call('get-session-info', {});
       const oldSessionId = mcp.sessionId;
 
@@ -246,8 +249,10 @@ test.describe('Session Management E2E', () => {
 
       const initResult = await sendInitialize(server.info.baseUrl, oldSessionId);
       expect(initResult.status).toBe(200);
-      // Session ID should be reused (same signed ID)
-      expect(initResult.sessionId).toBe(oldSessionId);
+      // An anonymous session's id is bound to no token: the ended one stays ended
+      expect(initResult.sessionId).toBeTruthy();
+      expect(initResult.sessionId).not.toBe(oldSessionId);
+      expect((await sendToolsList(server.info.baseUrl, oldSessionId)).status).toBe(404);
     });
 
     test('should allow subsequent requests after re-initialize with same session ID', async ({ mcp, server }) => {
@@ -620,16 +625,19 @@ test.describe('Session Management E2E', () => {
     test('should handle rapid DELETE + reconnect without waiting', async ({ server }) => {
       const init = await sendInitialize(server.info.baseUrl);
       expect(init.status).toBe(200);
-      const sid = init.sessionId!;
+      let sid = init.sessionId!;
       await sendNotificationInitialized(server.info.baseUrl, sid);
 
-      // Rapid cycle without waiting for SSE/logging
+      // Rapid cycle without waiting for SSE/logging; each initialize naming the ended id opens a new session
       for (let i = 0; i < 5; i++) {
         const del = await sendDelete(server.info.baseUrl, sid);
         expect(del.status).toBe(204);
 
         const reinit = await sendInitialize(server.info.baseUrl, sid);
         expect(reinit.status).toBe(200);
+        expect(reinit.sessionId).not.toBe(sid);
+        sid = reinit.sessionId!;
+        await sendNotificationInitialized(server.info.baseUrl, sid);
       }
 
       // Final session should work

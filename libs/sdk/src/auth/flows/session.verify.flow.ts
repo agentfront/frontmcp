@@ -212,6 +212,15 @@ export function publicSessionExpiresAt(
   return (payload.iat + (authOptions.sessionTtl ?? DEFAULT_PUBLIC_SESSION_TTL_SECONDS)) * 1000;
 }
 
+/**
+ * Whether a session payload is an anonymous caller's (public mode, or transparent mode with `allowAnonymous`): its id is
+ * bound to no token, so whoever holds the id holds the session.
+ */
+export function isAnonymousSessionPayload(payload: unknown): boolean {
+  const candidate = payload as { authMode?: unknown; isPublic?: unknown } | undefined;
+  return candidate?.isPublic === true || candidate?.authMode === 'public' || candidate?.authMode === 'transparent-anon';
+}
+
 /** Auth mode for session payload - distinguishes between anonymous session types */
 type AuthMode = 'public' | 'transparent-anon' | 'static';
 
@@ -311,8 +320,14 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       const decrypted = decryptPublicSession(sessionIdHeader, authSignature);
       const outlived =
         !!decrypted && sessionTtlSeconds !== undefined && decrypted.iat + sessionTtlSeconds <= Date.now() / 1000;
+      // An ended anonymous session is never opened again: an initialize that names its id gets a new one, so
+      // whoever learns an ended id does not get back what the session kept.
+      const ended =
+        isInitialize &&
+        authMode !== 'static' &&
+        this.scope.notifications?.isSessionTerminated(sessionIdHeader) === true;
       const existingPayload =
-        outlived || (decrypted && isInitialize && decrypted.nodeId !== machineId) ? undefined : decrypted;
+        outlived || ended || (decrypted && isInitialize && decrypted.nodeId !== machineId) ? undefined : decrypted;
       // `decryptPublicSession` already rejects any payload not signed with this
       // exact signature, so a session issued for one mode — or, in static mode,
       // for a DIFFERENT token — never reaches here.

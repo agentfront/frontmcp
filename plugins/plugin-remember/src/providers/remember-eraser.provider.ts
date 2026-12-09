@@ -1,4 +1,4 @@
-import { issuerTenantSubjectKey } from '@frontmcp/sdk';
+import { issuerTenantSubjectKey, type OnSessionEnd } from '@frontmcp/sdk';
 
 import { RememberIdentityError } from '../remember.errors';
 import type { RememberOwner, RememberPluginOptions, RememberScope } from '../remember.types';
@@ -63,8 +63,11 @@ export function erasureOf(owner: RememberOwner): RememberErasure {
  * Session and tool values live under a session id. A signed-in user's are found by the owner index, which 2.0
  * writes beside each value; values stored before it, or before the caller signed in, are not indexed: erase
  * them with `eraseOwner({ sessionId })`, or let their TTL expire them.
+ *
+ * When a session ends (its client sends DELETE, or it is ended through another instance), the session memory kept
+ * under its id is erased: see {@link RememberEraser.eraseSession}.
  */
-export class RememberEraser {
+export class RememberEraser implements OnSessionEnd {
   private readonly keyPrefix: string;
 
   constructor(
@@ -77,6 +80,35 @@ export class RememberEraser {
   /** Erase every value `owner` stored; resolves to how many values were deleted. */
   async eraseOwner(owner: RememberOwner): Promise<number> {
     return this.erase(erasureOf(owner));
+  }
+
+  /** Erases the session memory of a session that ended. */
+  async onSessionEnd(sessionId: string): Promise<void> {
+    await this.eraseSession(sessionId);
+  }
+
+  /**
+   * Erase the `session` scope values kept under one session id, and their owner index entries under any owner (a
+   * signed-in user's session values are indexed under the user). Resolves to how many values were deleted.
+   */
+  async eraseSession(sessionId: string): Promise<number> {
+    const sessionPrefix = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:session:${encodeKeyPart(sessionId)}:`;
+    const ownersPrefix = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:owner:`;
+    const encodedSessionPrefix = encodeKeyPart(sessionPrefix);
+    // A session id can run to hundreds of characters, past what one glob may hold: the owner index keys are listed
+    // and matched here. An index key is `<owners prefix><encoded owner>:<encoded value key>`; the encoded owner holds
+    // no `:`.
+    const [valueKeys, indexCandidates] = await Promise.all([
+      keysUnder(this.store, this.keyPrefix, sessionPrefix),
+      keysUnder(this.store, this.keyPrefix, ownersPrefix),
+    ]);
+    const indexKeys = indexCandidates.filter((indexKey) => {
+      const rest = indexKey.slice(ownersPrefix.length);
+      return rest.slice(rest.indexOf(':') + 1).startsWith(encodedSessionPrefix);
+    });
+    if (valueKeys.length === 0 && indexKeys.length === 0) return 0;
+    await Promise.all([...valueKeys, ...indexKeys].map((key) => this.store.delete(key)));
+    return valueKeys.length;
   }
 
   /** Erase the values an erasure names; resolves to how many values were deleted. */
