@@ -123,7 +123,7 @@
     "jsonc-eslint-parser": "^3.3.2",
     "katex": "^0.19.1",
     "leaflet": "^1.9.4",
-    "lint-staged": "^17.6.3",
+    "lint-staged": "^17.7.0",
     "mermaid": "^11.15.0",
     "nx": "24.1.1",
     "nyc": "^18.0.0",
