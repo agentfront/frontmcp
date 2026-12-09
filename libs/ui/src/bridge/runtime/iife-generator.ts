@@ -471,6 +471,8 @@ var ExtAppsAdapter = {
     return self.performHandshake(context);
   },
   handleMessage: function(context, event) {
+    // Only the parent frame is the host: another window must not pin its origin as the trusted one
+    if (event.source !== window.parent) return;
     if (!this.isOriginTrusted(event.origin)) return;
     var data = event.data;
     if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0') return;
