@@ -627,7 +627,7 @@ jobs:
       # Node and setup-node's `cache: yarn` probe finds the preinstalled Yarn 1.22,
       # which refuses a project pinned to Yarn 4.
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ needs.setup.outputs.node-version }}
 
