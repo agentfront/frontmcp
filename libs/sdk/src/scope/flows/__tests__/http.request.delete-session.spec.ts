@@ -34,7 +34,12 @@ function createStage(
   Object.assign(stage, {
     scope: {
       transportService,
-      notifications: { terminateSession: jest.fn(), terminationEpoch: jest.fn(), markSessionEnded: jest.fn() },
+      notifications: {
+        terminateSession: jest.fn(),
+        terminationEpoch: jest.fn(),
+        markSessionEnded: jest.fn(),
+        whenSessionEndSettled: jest.fn().mockResolvedValue(undefined),
+      },
     },
     metadata: { outputSchema: httpOutputSchema },
     logger: { verbose: jest.fn(), warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() },
@@ -65,6 +70,29 @@ function transportServiceStub(): TransportServiceStub {
 }
 
 describe('http:request handleDeleteSession', () => {
+  it('answers 204 only once the session end listeners settled', async () => {
+    const transportService = transportServiceStub();
+    const { stage } = createStage({ token: '' }, transportService);
+    const notifications = (stage as unknown as { scope: { notifications: { whenSessionEndSettled: jest.Mock } } }).scope
+      .notifications;
+    let release: () => void = () => undefined;
+    notifications.whenSessionEndSettled.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
+
+    let answered = false;
+    const running = runStage(stage, 'handleDeleteSession').then((control) => {
+      answered = true;
+      return control;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const answeredBeforeSettled = answered;
+    release();
+    const control = await running;
+
+    expect(notifications.whenSessionEndSettled).toHaveBeenCalledWith('sess-1');
+    expect(answeredBeforeSettled).toBe(false);
+    expect(control?.output).toMatchObject({ status: 204 });
+  });
+
   it('destroys the transport and the stored session of a public session (empty token)', async () => {
     const transportService = transportServiceStub();
     const { stage } = createStage({ token: '' }, transportService);
@@ -203,6 +231,7 @@ describe('http:request, a DELETE sent again while the holder has not confirmed (
           },
           markSessionEnded: (sessionId: string) => terminated.has(sessionId) && ended.add(sessionId),
           isSessionEnded: (sessionId: string) => ended.has(sessionId),
+          whenSessionEndSettled: async () => undefined,
         },
       },
       metadata: { outputSchema: httpOutputSchema },
@@ -298,6 +327,7 @@ describe('http:request, a DELETE of a session already ended', () => {
       },
       markSessionEnded: (sessionId: string) => terminated.has(sessionId) && ended.add(sessionId),
       isSessionEnded: (sessionId: string) => ended.has(sessionId),
+      whenSessionEndSettled: async () => undefined,
     };
   }
 
