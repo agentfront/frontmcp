@@ -205,13 +205,17 @@ jobs:
             git commit --allow-empty -m "chore(release): initialize $BRANCH at v$VERSION"
           fi
 
+      # GitHub writes and signs the commit, then the branch is created at it; the helper comes from this run's revision
       - name: Push release branch
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           BRANCH="${{ steps.check_branch.outputs.branch_name }}"
 
-          git push --set-upstream origin "$BRANCH"
+          git show "$GITHUB_SHA:scripts/signed-commit.mjs" > "$RUNNER_TEMP/signed-commit.mjs"
+          node "$RUNNER_TEMP/signed-commit.mjs" commit "$BRANCH" --mode create
           echo "Pushed branch $BRANCH"
 
       - name: Summary
