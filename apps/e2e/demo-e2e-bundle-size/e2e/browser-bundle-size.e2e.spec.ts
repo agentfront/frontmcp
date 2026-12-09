@@ -187,8 +187,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +4,913 and +4,905: the MCP files extension (#1833): the files option, the resolveFiles stage, upload_required answers
   // Then -2 and -4: the MCP files extension on the joined stack, measured together
   // Then +130 and +130: an accepted answer with no content to a form with no fields (#1849)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_447_616 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_454_817 },
+  // Then +1,191 and +1,194: @noble/hashes and @noble/ciphers 2.2 to 2.4 (+1,001 and +174 of it)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_448_807 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_456_011 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

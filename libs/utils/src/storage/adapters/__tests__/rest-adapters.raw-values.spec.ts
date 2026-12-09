@@ -19,7 +19,11 @@ function encodeReply(reply: RestReply): RestReply {
   return reply;
 }
 
-/** An in-memory Redis behind the Upstash REST protocol, replying in base64 as Upstash does. */
+/**
+ * An in-memory Redis behind the Upstash REST protocol. Like Upstash, it replies in base64 only when
+ * the request asks for it with `Upstash-Encoding: base64`: @upstash/redis sent it by default up to
+ * 1.36, later versions do not.
+ */
 function createFakeRedisRest() {
   const values = new Map<string, string>();
   const lists = new Map<string, string[]>();
@@ -67,9 +71,11 @@ function createFakeRedisRest() {
 
   const handleFetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const body: unknown = JSON.parse(String(init?.body));
+    const base64 = new Headers(init?.headers).get('upstash-encoding')?.toLowerCase() === 'base64';
+    const encode = (reply: RestReply): RestReply => (base64 ? encodeReply(reply) : reply);
     const replies = String(url).endsWith('/pipeline')
-      ? (body as unknown[][]).map((command) => ({ result: encodeReply(execute(command)) }))
-      : { result: encodeReply(execute(body as unknown[])) };
+      ? (body as unknown[][]).map((command) => ({ result: encode(execute(command)) }))
+      : { result: encode(execute(body as unknown[])) };
     return new Response(JSON.stringify(replies), { status: 200 });
   };
 
