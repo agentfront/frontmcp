@@ -6,23 +6,9 @@
   "tags": ["scope:demo", "type:e2e", "feature:stdio-transport"],
   "targets": {
     "build": {
-      "executor": "@nx/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "development",
-      "options": {
-        "target": "node",
-        "compiler": "tsc",
-        "outputPath": "dist/apps/e2e/demo-e2e-stdio-transport",
-        "main": "apps/e2e/demo-e2e-stdio-transport/src/stdio-entrypoint.ts",
-        "tsConfig": "apps/e2e/demo-e2e-stdio-transport/tsconfig.app.json",
-        "webpackConfig": "apps/e2e/demo-e2e-stdio-transport/webpack.config.js",
-        "generatePackageJson": true
-      },
       "configurations": {
-        "development": {},
-        "production": {
-          "optimization": true
-        }
+        "production": {}
       }
     },
     "serve": {
@@ -34,18 +20,28 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/e2e/demo-e2e-stdio-transport"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-stdio-transport/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-stdio-transport/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "passWithNoTests": true
       }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/e2e/demo-e2e-stdio-transport"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-stdio-transport/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-stdio-transport/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }

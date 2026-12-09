@@ -1,5 +1,6 @@
 import { resolve } from 'path';
 
+import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
@@ -7,7 +8,7 @@ const root = resolve(__dirname, '../../..');
 
 export default defineConfig({
   root: __dirname,
-  plugins: [react()],
+  plugins: [react(), nxReadySignal()],
   resolve: {
     conditions: ['browser', 'development', 'import'],
     alias: [
@@ -37,7 +38,7 @@ export default defineConfig({
   build: {
     outDir: resolve(root, 'dist/apps/e2e/demo-e2e-webmcp'),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       shimMissingExports: true,
       onwarn(warning, warn) {
         if (warning.code === 'CIRCULAR_DEPENDENCY') return;

@@ -6,23 +6,9 @@
   "tags": ["scope:demo", "type:e2e", "feature:answer-shaping"],
   "targets": {
     "build": {
-      "executor": "@nx/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "development",
-      "options": {
-        "target": "node",
-        "compiler": "tsc",
-        "outputPath": "dist/apps/e2e/demo-e2e-answer-shaping",
-        "main": "apps/e2e/demo-e2e-answer-shaping/src/main.ts",
-        "tsConfig": "apps/e2e/demo-e2e-answer-shaping/tsconfig.app.json",
-        "webpackConfig": "apps/e2e/demo-e2e-answer-shaping/webpack.config.js",
-        "generatePackageJson": true
-      },
       "configurations": {
-        "development": {},
-        "production": {
-          "optimization": true
-        }
+        "production": {}
       }
     },
     "serve": {
@@ -34,33 +20,42 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "projects": ["plugin-result-handles", "observability"],
+          "target": "build"
+        }
+      ],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-answer-shaping"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-answer-shaping/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-answer-shaping/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "passWithNoTests": true
-      },
-      "dependsOn": [
-        {
-          "projects": ["plugin-result-handles", "observability"],
-          "target": "build"
-        }
-      ]
+      }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-answer-shaping-e2e"],
-      "options": {
-        "jestConfig": "apps/e2e/demo-e2e-answer-shaping/jest.e2e.config.ts",
-        "runInBand": true,
-        "passWithNoTests": true
-      },
       "dependsOn": [
         {
           "projects": ["plugin-result-handles", "observability"],
           "target": "build"
         }
-      ]
+      ],
+      "options": {
+        "command": "jest --config ./apps/e2e/demo-e2e-answer-shaping/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
+        "runInBand": true,
+        "passWithNoTests": true
+      }
     }
   }
 }

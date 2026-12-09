@@ -6,43 +6,32 @@
   "tags": ["scope:demo", "type:e2e", "feature:remote"],
   "targets": {
     "build": {
-      "executor": "@nx/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "development",
-      "options": {
-        "target": "node",
-        "compiler": "tsc",
-        "outputPath": "dist/apps/e2e/demo-e2e-remote",
-        "main": "apps/e2e/demo-e2e-remote/src/main.ts",
-        "tsConfig": "apps/e2e/demo-e2e-remote/tsconfig.app.json",
-        "webpackConfig": "apps/e2e/demo-e2e-remote/webpack.config.js",
-        "generatePackageJson": true
-      },
       "configurations": {
-        "development": {},
-        "production": {
-          "optimization": true
-        }
+        "production": {}
       }
     },
     "build-local": {
-      "executor": "@nx/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": ["^build"],
+      "inputs": ["production", "^production"],
+      "outputs": ["{workspaceRoot}/dist/apps/e2e/demo-e2e-remote-local"],
       "defaultConfiguration": "development",
       "options": {
-        "target": "node",
-        "compiler": "tsc",
-        "outputPath": "dist/apps/e2e/demo-e2e-remote-local",
-        "main": "apps/e2e/demo-e2e-remote/src/local-mcp-server/main.ts",
-        "tsConfig": "apps/e2e/demo-e2e-remote/tsconfig.app.json",
-        "webpackConfig": "apps/e2e/demo-e2e-remote/webpack.local.config.js",
-        "generatePackageJson": true
+        "cwd": "apps/e2e/demo-e2e-remote",
+        "env": {
+          "NODE_ENV": "production"
+        },
+        "command": "webpack-cli build --config webpack.local.config.js"
       },
       "configurations": {
-        "development": {},
-        "production": {
-          "optimization": true
-        }
+        "development": {
+          "env": {
+            "NODE_ENV": "development"
+          }
+        },
+        "production": {}
       }
     },
     "serve": {
@@ -62,28 +51,42 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-remote"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-remote/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-remote/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "passWithNoTests": true
       }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "dependsOn": ["^build"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-remote-e2e"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-remote/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-remote/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }
     },
     "test:perf": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/perf-results/demo-e2e-remote"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-remote/jest.perf.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-remote/jest.perf.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }

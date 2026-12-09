@@ -8,6 +8,7 @@
     "build-cjs": {
       "executor": "@nx/esbuild:esbuild",
       "outputs": ["{options.outputPath}"],
+      "dependsOn": ["^build"],
       "options": {
         "outputPath": "libs/nestjs/dist",
         "main": "libs/nestjs/src/index.ts",
@@ -27,8 +28,7 @@
           },
           "external": ["@frontmcp/sdk", "@nestjs/common", "@nestjs/core"]
         }
-      },
-      "dependsOn": ["^build"]
+      }
     },
     "build-esm": {
       "executor": "@nx/esbuild:esbuild",
@@ -63,13 +63,6 @@
           "node scripts/escape-non-ascii.mjs libs/nestjs/dist"
         ],
         "parallel": false
-      }
-    },
-    "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/nestjs"],
-      "options": {
-        "jestConfig": "libs/nestjs/jest.config.ts"
       }
     },
     "publish": {

@@ -4,7 +4,7 @@
     "noEmit": true,
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "types": ["node"]
+    "types": ["node", "jest"]
   },
   "include": ["fixture/**/*.ts"]
 }

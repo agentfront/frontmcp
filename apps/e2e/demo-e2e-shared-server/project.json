@@ -6,20 +6,39 @@
   "tags": ["scope:demo", "type:e2e", "feature:shared-server"],
   "targets": {
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "projects": ["sdk"],
+          "target": "build"
+        }
+      ],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-shared-server"],
-      "dependsOn": [{ "projects": ["sdk"], "target": "build" }],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-shared-server/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-shared-server/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true
       }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-shared-server-e2e"],
-      "dependsOn": [{ "projects": ["sdk"], "target": "build" }],
+      "dependsOn": [
+        {
+          "projects": ["sdk"],
+          "target": "build"
+        }
+      ],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-shared-server/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-shared-server/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true
       }
     },

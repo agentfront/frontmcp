@@ -84,10 +84,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-webmcp"],
       "options": {
-        "jestConfig": "plugins/plugin-webmcp/jest.config.ts",
         "passWithNoTests": true
       }
     },

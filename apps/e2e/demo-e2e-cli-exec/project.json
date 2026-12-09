@@ -8,31 +8,51 @@
   "targets": {
     "build": {
       "executor": "nx:run-commands",
-      "dependsOn": [{ "projects": ["cli"], "target": "build" }],
+      "dependsOn": [
+        {
+          "projects": ["cli"],
+          "target": "build"
+        }
+      ],
+      "outputs": ["{projectRoot}/fixture/dist"],
       "options": {
         "command": "node ../../../../libs/cli/dist/src/core/cli.js build --target cli --js",
         "cwd": "apps/e2e/demo-e2e-cli-exec/fixture"
-      },
-      "outputs": ["{projectRoot}/fixture/dist"]
+      }
     },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "dependsOn": [
         "^build",
-        { "projects": ["cli"], "target": "build" },
-        { "projects": ["plugin-skilled-openapi"], "target": "build" }
+        {
+          "projects": ["cli"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-skilled-openapi"],
+          "target": "build"
+        }
       ],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-cli-exec"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-cli-exec/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-cli-exec/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true
       }
     },
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-cli-exec-e2e"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-cli-exec/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-cli-exec/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true
       }
     },

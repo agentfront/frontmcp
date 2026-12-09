@@ -2214,3 +2214,25 @@ auth: { mode: 'public', publicAccess: { tools: ['search'], resources: ['docs://r
 ```
 
 **Automatic fix:** no
+
+## BC2-156: @frontmcp/nx needs Nx 23 or later
+
+**Package:** `@frontmcp/nx` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/nx` depends on `@nx/devkit` 22.7.12 and takes `nx >=22.0.0` as a peer, its `workspace` generator and `frontmcp create --nx` write Nx 22 into the new workspace's `package.json`, and the UI generators add `@nx/esbuild` at that version when the workspace has none. In 2.0 it depends on `@nx/devkit` 24.1.1, whose own peer range is `nx >=23 <=25`, so the plugin takes `nx >=23.0.0` as a peer: in a workspace still on Nx 22, npm refuses the install with `ERESOLVE` and yarn and pnpm warn about the unmet peer, and the generators can fail when they load Nx. New workspaces from the `workspace` generator or `frontmcp create --nx` get `nx` and every `@nx/*` package at 24.1.1. Unchanged: the generators, executors and their options, and the files they write besides those versions; the generated projects use the `@frontmcp/nx` executors and the inferred `@nx/jest/plugin` and `@nx/eslint/plugin` targets, none of which Nx 24 removed. To prepare: move the workspace to Nx 23 or 24 first, one major at a time (`npx nx migrate 23` and `npx nx migrate --run-migrations`, then the same for `24`), then install `@frontmcp/nx` 2.0. Nx 24 removed the `@nx/jest:jest`, `@nx/webpack:webpack` and `@nx/vite:build` executors; its migrations turn targets of your own that use them into inferred tasks or `nx:run-commands` targets.
+
+**Before:**
+
+```json
+// 1.x: package.json of an Nx 22 workspace
+{ "devDependencies": { "nx": "22.7.12", "@nx/devkit": "22.7.12", "@frontmcp/nx": "^1.15.0" } }
+```
+
+**After:**
+
+```json
+// 2.0: Nx 23 or later (npx nx migrate 23, then 24), then @frontmcp/nx 2.0
+{ "devDependencies": { "nx": "24.1.1", "@nx/devkit": "24.1.1", "@frontmcp/nx": "^2.0.0" } }
+```
+
+**Automatic fix:** no

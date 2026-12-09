@@ -77,10 +77,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/auth"],
       "options": {
-        "jestConfig": "libs/auth/jest.config.cts",
         "passWithNoTests": true
       }
     },

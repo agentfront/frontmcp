@@ -4,7 +4,7 @@
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { join, resolve } from 'path';
 
 import { describeRenderOptionProblems } from '../../adapters/render-options';
 import { renderToolTemplate } from '../../adapters/template-renderer';
@@ -29,14 +29,21 @@ export function Named() {
 describe('hydrate', () => {
   let dir: string;
   let file: string;
+  let cwd: jest.SpiedFunction<typeof process.cwd>;
 
   beforeAll(() => {
+    // The bundler takes @frontmcp/ui from the consuming project's node_modules (process.cwd()), which
+    // here is the repository's, whatever folder jest runs in.
+    cwd = jest.spyOn(process, 'cwd').mockReturnValue(resolve(__dirname, '../../../../..'));
     dir = mkdtempSync(join(__dirname, 'hydrate-widget-'));
     file = join(dir, 'counter.widget.tsx');
     writeFileSync(file, WIDGET);
   });
 
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+    cwd.mockRestore();
+  });
 
   function page(extra: Record<string, unknown> = {}) {
     return renderToolTemplate({

@@ -6,7 +6,7 @@
   "tags": ["scope:demo", "type:e2e", "feature:nx-plugin"],
   "targets": {
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "dependsOn": [
         {
           "projects": ["nx-plugin"],
@@ -29,9 +29,14 @@
           "target": "build"
         }
       ],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-nx-plugin"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-nx-plugin/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-nx-plugin/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true
       }
     },

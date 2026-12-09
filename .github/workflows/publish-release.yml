@@ -62,11 +62,13 @@ jobs:
       matrix: ${{ steps.matrix.outputs.projects }}
 
     steps:
+      # No token is kept in .git/config: install, build and test steps run without one, and the version bump is
+      # written through the API by its own step, with the token in that step's env only
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-          token: ${{ secrets.DOCS_SYNC_TOKEN }}
+          persist-credentials: false
 
       - name: Get Node version
         id: node-version
@@ -81,14 +83,17 @@ jobs:
       - name: Determine release context
         id: context
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
 
           # Get current branch
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             BRANCH="${GITHUB_REF#refs/heads/}"
           else
-            BRANCH="${{ github.event.pull_request.base.ref }}"
+            BRANCH="$PR_BASE_REF"
           fi
 
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
@@ -109,12 +114,26 @@ jobs:
       - name: Determine version
         id: version
         shell: bash
+        env:
+          RELEASE_LINE: ${{ steps.context.outputs.release_line }}
+          RELEASE_TYPE: ${{ inputs.release_type || 'stable' }}
+          PRE_RELEASE_NUM: ${{ inputs.pre_release_number }}
         run: |
           set -euo pipefail
 
-          RELEASE_LINE="${{ steps.context.outputs.release_line }}"
-          RELEASE_TYPE="${{ inputs.release_type || 'stable' }}"
-          PRE_RELEASE_NUM="${{ inputs.pre_release_number }}"
+          # The inputs arrive through env and are checked before use: a release type from the list, and a
+          # pre-release number of digits only (or empty for the next one)
+          case "$RELEASE_TYPE" in
+            stable | rc | beta) ;;
+            *)
+              echo "::error::release_type must be stable, rc or beta"
+              exit 1
+              ;;
+          esac
+          if [[ ! "$PRE_RELEASE_NUM" =~ ^[0-9]*$ ]]; then
+            echo "::error::pre_release_number must be digits only, or empty"
+            exit 1
+          fi
 
           # Fetch all tags
           git fetch --tags
@@ -169,12 +188,16 @@ jobs:
           echo "Projects matrix: $PROJECTS_JSON"
 
       - name: Update package versions
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npx nx release version "${{ steps.version.outputs.version }}" \
+          npx nx release version "$VERSION" \
             --git-tag=false --git-commit=false
 
       - name: Normalize internal @frontmcp/* dep ranges
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
 
@@ -183,7 +206,7 @@ jobs:
           # range untouched if its old value still satisfies the OLD package version, even when the
           # NEW version no longer matches. That trips @nx/dependency-checks lint on the next push.
           # We rewrite unconditionally so the working tree is internally consistent before commit.
-          node scripts/normalize-internal-versions.mjs "${{ steps.version.outputs.version }}"
+          node scripts/normalize-internal-versions.mjs "$VERSION"
 
       - name: Refresh yarn.lock to match bumped versions
         shell: bash
@@ -301,8 +324,10 @@ jobs:
           exit 1
 
       - name: Build all packages
+        env:
+          PROJECTS_JSON: ${{ steps.matrix.outputs.projects }}
         run: |
-          PROJECTS=$(echo '${{ steps.matrix.outputs.projects }}' | jq -r 'join(",")')
+          PROJECTS=$(echo "$PROJECTS_JSON" | jq -r 'join(",")')
           npx nx run-many --targets=build --projects="$PROJECTS" --parallel=5
 
       - name: Run E2E tests (pre-release gate)
@@ -339,19 +364,26 @@ jobs:
           retention-days: 1
 
       - name: Prepare summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TYPE: ${{ steps.version.outputs.release_type }}
+          NPM_TAG: ${{ steps.version.outputs.npm_tag }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
+          BRANCH: ${{ steps.context.outputs.branch }}
+          PROJECTS_JSON: ${{ steps.matrix.outputs.projects }}
         run: |
           echo "## Prepare Job Complete" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
           echo "|----------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Version | \`${{ steps.version.outputs.version }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Release type | ${{ steps.version.outputs.release_type }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| NPM tag | \`${{ steps.version.outputs.npm_tag }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Pre-release | ${{ steps.version.outputs.is_prerelease }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Branch | \`${{ steps.context.outputs.branch }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version | \`$VERSION\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Release type | $RELEASE_TYPE |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| NPM tag | \`$NPM_TAG\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Pre-release | $IS_PRERELEASE |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Branch | \`$BRANCH\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Projects to publish:**" >> "$GITHUB_STEP_SUMMARY"
-          echo '${{ steps.matrix.outputs.projects }}' | jq -r '.[] | "- \(.)"' >> "$GITHUB_STEP_SUMMARY"
+          echo "$PROJECTS_JSON" | jq -r '.[] | "- \(.)"' >> "$GITHUB_STEP_SUMMARY"
 
   # =============================================================================
   # JOB 2: PUBLISH (Matrix)
@@ -379,6 +411,7 @@ jobs:
             .nvmrc
             .github/actions/setup-node-yarn
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Get Node version
         id: node-version
@@ -456,11 +489,15 @@ jobs:
 
       - name: Job summary
         if: success()
+        env:
+          PROJECT: ${{ matrix.project }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
         run: |
-          echo "## Published ${{ matrix.project }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Published $PROJECT" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Version:** \`${{ needs.prepare.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **NPM tag:** \`${{ needs.prepare.outputs.npm_tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Version:** \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **NPM tag:** \`$NPM_TAG\`" >> "$GITHUB_STEP_SUMMARY"
 
   # =============================================================================
   # JOB 3: FINALIZE
@@ -473,11 +510,12 @@ jobs:
     environment: release
 
     steps:
+      # The tag, release and notification steps get the token in their own env; none is kept in .git/config
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-          token: ${{ secrets.DOCS_SYNC_TOKEN }}
+          persist-credentials: false
 
       - name: Configure git
         run: |
@@ -486,12 +524,12 @@ jobs:
 
       - name: Get previous version
         id: prev_version
+        env:
+          CURRENT_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_LINE: ${{ needs.prepare.outputs.release_line }}
         run: |
           # Find the latest stable tag before this release for generating diff
           git fetch --tags
-
-          CURRENT_VERSION="${{ needs.prepare.outputs.version }}"
-          RELEASE_LINE="${{ needs.prepare.outputs.release_line }}"
 
           # Find the previous stable tag within the same release line
           # Filter to vX.Y.* where X.Y matches the release line, excluding pre-releases
@@ -524,13 +562,13 @@ jobs:
 
       - name: Prepare release body
         id: release_body
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TYPE: ${{ needs.prepare.outputs.release_type }}
+          RELEASE_LINE: ${{ needs.prepare.outputs.release_line }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          RELEASE_TYPE="${{ needs.prepare.outputs.release_type }}"
-          RELEASE_LINE="${{ needs.prepare.outputs.release_line }}"
-          BRANCH="${{ needs.prepare.outputs.branch }}"
-          IS_PRERELEASE="${{ needs.prepare.outputs.is_prerelease }}"
-
           # Start with header
           cat > /tmp/release-body.md << EOF
           ## Release v$VERSION
@@ -590,15 +628,15 @@ jobs:
         if: ${{ steps.prev_version.outputs.prev_tag != '' }}
         env:
           GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PREV_TAG: ${{ steps.prev_version.outputs.prev_tag }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          PREV_TAG="${{ steps.prev_version.outputs.prev_tag }}"
-          BRANCH="${{ needs.prepare.outputs.branch }}"
           # GitHub's auto "generate_release_notes" chooses the previous tag itself and
           # frequently picks the wrong base (e.g. v1.4.1 -> v1.3.0, or v1.4.0 -> v1.0.0).
           # Generate the notes explicitly against the predecessor we already computed so
           # the "Full Changelog" compare link is always vPREV...vNEW.
-          NOTES=$(gh api "repos/${{ github.repository }}/releases/generate-notes" \
+          NOTES=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
             -f tag_name="v$VERSION" \
             -f previous_tag_name="$PREV_TAG" \
             -f target_commitish="$BRANCH" \
@@ -662,16 +700,21 @@ jobs:
         run: gh release upload "$TAG" sbom/*.cdx.json --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Final summary
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TYPE: ${{ needs.prepare.outputs.release_type }}
+          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
           echo "## Release Complete" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
           echo "|----------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Version | \`${{ needs.prepare.outputs.version }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Tag | \`v${{ needs.prepare.outputs.version }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Release type | ${{ needs.prepare.outputs.release_type }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| NPM tag | \`${{ needs.prepare.outputs.npm_tag }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Pre-release | ${{ needs.prepare.outputs.is_prerelease }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version | \`$VERSION\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Tag | \`v$VERSION\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Release type | $RELEASE_TYPE |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| NPM tag | \`$NPM_TAG\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Pre-release | $IS_PRERELEASE |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "All packages published successfully!" >> "$GITHUB_STEP_SUMMARY"
 
@@ -696,11 +739,12 @@ jobs:
       RELEASE_BRANCH: ${{ needs.prepare.outputs.branch }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
+      # The sync commit is written through the API with the token in that step's env; none is kept in .git/config
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Check the release is the latest and not yet on the default branch
         id: check
@@ -744,9 +788,11 @@ jobs:
       # Keeps this run's copy of the commit helper, which the default branch may not have yet
       - name: Switch to the default branch
         if: steps.check.outputs.sync == 'true'
+        env:
+          SYNC_BRANCH: ${{ steps.check.outputs.sync_branch }}
         run: |
           cp scripts/signed-commit.mjs "$RUNNER_TEMP/signed-commit.mjs"
-          git checkout -B "${{ steps.check.outputs.sync_branch }}" "origin/$DEFAULT_BRANCH"
+          git checkout -B "$SYNC_BRANCH" "origin/$DEFAULT_BRANCH"
 
       - name: Get Node version
         if: steps.check.outputs.sync == 'true'
@@ -831,6 +877,13 @@ jobs:
 
     steps:
       - name: Dry run summary
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TYPE: ${{ needs.prepare.outputs.release_type }}
+          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          PROJECTS_JSON: ${{ needs.prepare.outputs.matrix }}
         run: |
           echo "## Dry Run Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -838,11 +891,11 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
           echo "|----------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Version | \`${{ needs.prepare.outputs.version }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Release type | ${{ needs.prepare.outputs.release_type }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| NPM tag | \`${{ needs.prepare.outputs.npm_tag }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Pre-release | ${{ needs.prepare.outputs.is_prerelease }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Branch | \`${{ needs.prepare.outputs.branch }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version | \`$VERSION\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Release type | $RELEASE_TYPE |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| NPM tag | \`$NPM_TAG\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Pre-release | $IS_PRERELEASE |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Branch | \`$BRANCH\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Packages that would be published:**" >> "$GITHUB_STEP_SUMMARY"
-          echo '${{ needs.prepare.outputs.matrix }}' | jq -r '.[] | "- \(.)"' >> "$GITHUB_STEP_SUMMARY"
+          echo "$PROJECTS_JSON" | jq -r '.[] | "- \(.)"' >> "$GITHUB_STEP_SUMMARY"

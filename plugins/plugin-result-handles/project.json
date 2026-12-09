@@ -69,10 +69,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-result-handles"],
       "options": {
-        "jestConfig": "plugins/plugin-result-handles/jest.config.ts",
         "passWithNoTests": true
       }
     },
