@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Writes a workflow's commit or tag through the GitHub API, which signs it, instead of pushing unsigned objects.
 // Usage: commit <branch> [--mode update|force|create]  |  tag <tag> <commit-sha> <message>
+//        applied <commit> <ref>  |  deps-digest
 // update fast-forwards a branch that must point at HEAD's parent; force and create commit on a temporary branch, then move the ref once.
 // Needs GH_TOKEN or GITHUB_TOKEN and GITHUB_REPOSITORY. Exit 1: nothing written; exit 3: commit written but its tree differs.
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 /** The commit is on the branch, but its tree is not the local one. */
@@ -203,6 +205,44 @@ export async function createTag(tag, sha, message, env = process.env, log = cons
   return object.sha;
 }
 
+/**
+ * The sha of ref when every path that commit changes has the same content at ref, else null.
+ * After a rebase drops a local commit as already upstream (a rerun, or a write whose response was lost),
+ * this tells that the same change is on the branch, so it is not written again.
+ */
+export function changesApplied(commit, ref) {
+  if (commit.startsWith('-') || ref.startsWith('-')) throw new Error('a commit or ref cannot start with -');
+  const sha = git(['rev-parse', '--verify', `${ref}^{commit}`]).trim();
+  const paths = git(['diff', '--name-only', '-z', '--no-renames', `${commit}^`, commit])
+    .split('\0')
+    .filter(Boolean);
+  if (paths.length === 0) return sha;
+  const res = spawnSync('git', ['diff', '--quiet', '--no-renames', commit, sha, '--', ...paths]);
+  if (res.status === 0) return sha;
+  if (res.status === 1) return null;
+  throw new Error(`git diff ${commit} ${sha} failed`);
+}
+
+const DEPENDENCY_FILE = /(^|\/)package\.json$|^yarn\.lock$|^\.yarnrc\.yml$/;
+
+/** A digest of the working tree's dependency inputs: every package.json, yarn.lock and .yarnrc.yml, tracked or new. */
+export function dependencyDigest() {
+  const listed = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0');
+  const files = [...new Set(listed.filter((p) => p && DEPENDENCY_FILE.test(p)))].sort();
+  const digest = createHash('sha256');
+  for (const file of files) {
+    let content;
+    try {
+      content = createHash('sha256').update(readFileSync(file)).digest('hex');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      content = 'deleted';
+    }
+    digest.update(`${file}\0${content}\n`);
+  }
+  return digest.digest('hex');
+}
+
 async function main(argv) {
   const [command, ...args] = argv;
   if (command === 'commit') {
@@ -216,7 +256,15 @@ async function main(argv) {
     if (!tag || !sha || !message) throw new Error('usage: tag <tag> <commit-sha> <message>');
     return createTag(tag, sha, message);
   }
-  throw new Error('usage: signed-commit.mjs commit <branch> [--mode m] | tag <tag> <sha> <message>');
+  if (command === 'applied') {
+    const [commit, ref] = args;
+    if (!commit || !ref) throw new Error('usage: applied <commit> <ref>');
+    return changesApplied(commit, ref) ?? '';
+  }
+  if (command === 'deps-digest') return dependencyDigest();
+  throw new Error(
+    'usage: signed-commit.mjs commit <branch> [--mode m] | tag <tag> <sha> <message> | applied <commit> <ref> | deps-digest',
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
