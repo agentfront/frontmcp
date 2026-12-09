@@ -1,6 +1,7 @@
 import { readJson, readNxJson, updateNxJson, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
+import { jestTransformIgnorePatterns } from '../../utils/jest-config';
 import { getEsbuildVersion, getFrontmcpVersion, getNxVersion } from '../../utils/versions';
 import { uiComponentGenerator } from '../ui-component/ui-component';
 import { uiPageGenerator } from '../ui-page/ui-page';
@@ -14,6 +15,20 @@ describe('ensureUiPackage', () => {
   beforeEach(() => {
     tree = createTreeWithEmptyWorkspace();
   });
+
+  it.each([
+    ['ui/components', 'ui-components', 'react'],
+    ['ui/shells', 'ui-shells', 'shell'],
+  ] as const)(
+    'makes Jest transform jose and entities in %s, as the app and lib configs do',
+    (packageRoot, projectName, kind) => {
+      ensureUiPackage(tree, { packageRoot, projectName, kind });
+
+      expect(tree.read(`${packageRoot}/jest.config.cjs`, 'utf-8')).toContain(
+        `transformIgnorePatterns: ${jestTransformIgnorePatterns()},`,
+      );
+    },
+  );
 
   it('creates the package as an Nx project when the workspace has none', () => {
     ensureUiPackage(tree, { packageRoot: 'ui/components', projectName: 'ui-components', kind: 'react' });

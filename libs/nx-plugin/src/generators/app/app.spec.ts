@@ -1,6 +1,7 @@
 import { readJson, updateJson, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
+import { jestTransformIgnorePatterns } from '../../utils/jest-config';
 import { appGenerator } from './app';
 
 /** The `transformIgnorePatterns` array of a generated Jest config. */
@@ -149,7 +150,9 @@ describe('app generator', () => {
     ])('transforms the ESM-only dependency at %s, nested installs included', async (filePath) => {
       await appGenerator(tree, { name: 'demo', skipFormat: true });
 
-      const patterns = readTransformIgnorePatterns(tree.read('apps/demo/jest.config.cjs', 'utf-8') ?? '');
+      const config = tree.read('apps/demo/jest.config.cjs', 'utf-8') ?? '';
+      expect(config).toContain(`transformIgnorePatterns: ${jestTransformIgnorePatterns()},`);
+      const patterns = readTransformIgnorePatterns(config);
       expect(patterns.some((pattern) => new RegExp(pattern).test(filePath))).toBe(false);
       expect(
         patterns.some((pattern) => new RegExp(pattern).test('/proj/node_modules/entities/node_modules/x/i.js')),

@@ -1,5 +1,6 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { type Tree, readJson } from '@nx/devkit';
+import { jestTransformIgnorePatterns } from '../../utils/jest-config';
 import { getFrontmcpVersion } from '../../utils/versions';
 import { adapterGenerator } from '../adapter/adapter';
 import { appGenerator } from '../app/app';
@@ -172,6 +173,7 @@ describe('lib generator', () => {
       await libGenerator(tree, { name: 'my-lib', skipFormat: true });
 
       const config = tree.read('libs/my-lib/jest.config.cjs', 'utf-8') ?? '';
+      expect(config).toContain(`transformIgnorePatterns: ${jestTransformIgnorePatterns()},`);
       const literal = /transformIgnorePatterns: (\[.*\]),$/m.exec(config)?.[1] ?? '[]';
       const patterns = new Function(`return ${literal}`)() as string[];
       const isIgnored = (filePath: string) => patterns.some((pattern) => new RegExp(pattern).test(filePath));

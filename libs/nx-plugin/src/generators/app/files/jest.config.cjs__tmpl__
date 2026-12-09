@@ -33,5 +33,5 @@ module.exports = {
   moduleFileExtensions: ['ts', 'js', 'html'],
   moduleNameMapper,
   // Transpile ESM-only deps wherever installed: the last `node_modules/` decides, so root, nested and pnpm installs work.
-  transformIgnorePatterns: ['node_modules[/\\\\](?!.*node_modules[/\\\\])(?!(jose|entities)[/\\\\])'],
+  transformIgnorePatterns: <%- transformIgnorePatterns %>,
 };
