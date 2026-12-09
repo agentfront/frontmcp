@@ -56,6 +56,15 @@ describe('generateDashboardHtml', () => {
       expect(html).toContain('<link rel="stylesheet" href="https://esm.sh/@xyflow/react@13/dist/style.css"');
     });
 
+    it('ranks its reset below the XyFlow layer, declared before the stylesheet', () => {
+      const html = generateDashboardHtml(dashboardPluginOptionsSchema.parse({}));
+
+      expect(html.indexOf('@layer reset, xyflow;')).toBeGreaterThan(-1);
+      expect(html.indexOf('@layer reset, xyflow;')).toBeLessThan(html.indexOf('<link rel="stylesheet"'));
+      expect(html).toMatch(/@layer reset \{\s*\* \{ margin: 0; padding: 0; box-sizing: border-box; \}\s*\}/);
+      expect(html).not.toMatch(/<style>\s*\* \{/);
+    });
+
     it('should include custom CDN URLs', () => {
       const options = dashboardPluginOptionsSchema.parse({
         cdn: {
