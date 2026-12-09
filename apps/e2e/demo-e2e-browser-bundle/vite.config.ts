@@ -1,10 +1,12 @@
 import { resolve } from 'path';
 
+import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 import { defineConfig } from 'vite';
 
 const root = resolve(__dirname, '../../..');
 
 export default defineConfig({
+  plugins: [nxReadySignal()],
   root: __dirname,
   resolve: {
     conditions: ['browser', 'development', 'import'],
@@ -56,7 +58,7 @@ export default defineConfig({
   build: {
     outDir: resolve(root, 'dist/apps/e2e/demo-e2e-browser-bundle'),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       shimMissingExports: true,
       onwarn(warning, warn) {
         // Suppress circular dependency warnings from reflect-metadata

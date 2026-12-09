@@ -72,10 +72,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/guard"],
       "options": {
-        "jestConfig": "libs/guard/jest.config.ts",
         "passWithNoTests": true
       }
     },

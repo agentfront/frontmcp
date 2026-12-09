@@ -91,10 +91,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-skilled-openapi"],
       "options": {
-        "jestConfig": "plugins/plugin-skilled-openapi/jest.config.ts",
         "passWithNoTests": true
       }
     },

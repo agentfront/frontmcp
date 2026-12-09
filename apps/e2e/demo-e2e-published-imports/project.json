@@ -6,11 +6,21 @@
   "tags": ["scope:demo", "type:e2e", "feature:published-imports"],
   "targets": {
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "projects": ["plugin-cache", "plugin-dashboard", "edge"],
+          "target": "build"
+        }
+      ],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-published-imports"],
-      "dependsOn": [{ "projects": ["plugin-cache", "plugin-dashboard", "edge"], "target": "build" }],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-published-imports/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-published-imports/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": false
       }

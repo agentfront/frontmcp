@@ -1,5 +1,6 @@
 import { resolve } from 'path';
 
+import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
@@ -71,7 +72,7 @@ function rendererDepsPlugin(): Plugin {
 
 export default defineConfig({
   root: __dirname,
-  plugins: [rendererDepsPlugin(), react()],
+  plugins: [rendererDepsPlugin(), react(), nxReadySignal()],
   resolve: {
     alias: {
       '@frontmcp/ui/renderer': resolve(root, 'libs/ui/src/renderer/index.ts'),

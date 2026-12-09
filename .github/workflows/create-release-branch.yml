@@ -48,6 +48,7 @@ jobs:
         with:
           ref: ${{ inputs.base_branch }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
@@ -108,11 +109,11 @@ jobs:
 
       - name: Create release branch
         shell: bash
+        env:
+          BRANCH: ${{ steps.check_branch.outputs.branch_name }}
+          BASE: ${{ inputs.base_branch }}
         run: |
           set -euo pipefail
-
-          BRANCH="${{ steps.check_branch.outputs.branch_name }}"
-          BASE="${{ inputs.base_branch }}"
 
           # Validate BASE is a real git ref (tags already fetched)
           if ! git rev-parse --verify "origin/$BASE" >/dev/null 2>&1; then
@@ -127,6 +128,8 @@ jobs:
 
       - name: Normalize internal @frontmcp/* dep ranges
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.initial_version }}
         run: |
           set -euo pipefail
 
@@ -135,13 +138,14 @@ jobs:
           # nx release (preserveMatchingDependencyRanges), but they do NOT satisfy prereleases
           # like 1.1.0-beta.1 per semver — which breaks the publish-release workflow downstream.
           # Exact pins make later nx release version bumps replace cleanly for both stable and beta.
-          node scripts/normalize-internal-versions.mjs "${{ steps.version.outputs.initial_version }}"
+          node scripts/normalize-internal-versions.mjs "$VERSION"
 
       - name: Update package versions
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.initial_version }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.version.outputs.initial_version }}"
 
           echo "Updating all synchronized libraries to v$VERSION..."
           npx nx release version "$VERSION" --git-tag=false --git-commit=false
@@ -164,9 +168,10 @@ jobs:
 
       - name: Update CHANGELOG.md files
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.initial_version }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.version.outputs.initial_version }}"
           DATE=$(date -u +%Y-%m-%d)
 
           # Update [Unreleased] markers in all CHANGELOG.md files (no-op if marker absent)
@@ -180,11 +185,11 @@ jobs:
 
       - name: Commit release preparation
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.initial_version }}
+          BRANCH: ${{ steps.check_branch.outputs.branch_name }}
         run: |
           set -euo pipefail
-
-          VERSION="${{ steps.version.outputs.initial_version }}"
-          BRANCH="${{ steps.check_branch.outputs.branch_name }}"
 
           if [ -n "$(git status --porcelain)" ]; then
             git add -A
@@ -210,27 +215,32 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.check_branch.outputs.branch_name }}
         run: |
           set -euo pipefail
-          BRANCH="${{ steps.check_branch.outputs.branch_name }}"
 
           git show "$GITHUB_SHA:scripts/signed-commit.mjs" > "$RUNNER_TEMP/signed-commit.mjs"
           node "$RUNNER_TEMP/signed-commit.mjs" commit "$BRANCH" --mode create
           echo "Pushed branch $BRANCH"
 
       - name: Summary
+        env:
+          BRANCH: ${{ steps.check_branch.outputs.branch_name }}
+          VERSION: ${{ steps.version.outputs.initial_version }}
+          RELEASE_LINE: ${{ steps.version.outputs.release_line }}
+          BASE: ${{ inputs.base_branch }}
         run: |
           echo "## Release Branch Created" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
           echo "|----------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Branch | \`${{ steps.check_branch.outputs.branch_name }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Initial version | \`${{ steps.version.outputs.initial_version }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Release line | \`${{ steps.version.outputs.release_line }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Base branch | \`${{ inputs.base_branch }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Branch | \`$BRANCH\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Initial version | \`$VERSION\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Release line | \`$RELEASE_LINE\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Base branch | \`$BASE\` |" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "### Next Steps" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "1. Open PRs targeting \`${{ steps.check_branch.outputs.branch_name }}\` for hotfixes" >> "$GITHUB_STEP_SUMMARY"
+          echo "1. Open PRs targeting \`$BRANCH\` for hotfixes" >> "$GITHUB_STEP_SUMMARY"
           echo "2. Use **Publish Release** workflow to publish versions" >> "$GITHUB_STEP_SUMMARY"
           echo "3. Cherry-picks to main will be prompted automatically" >> "$GITHUB_STEP_SUMMARY"

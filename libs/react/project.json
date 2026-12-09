@@ -116,10 +116,8 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/libs/react"],
+      "outputs": ["{workspaceRoot}/coverage/libs/react", "{workspaceRoot}/coverage/unit/react"],
       "options": {
-        "jestConfig": "libs/react/jest.config.ts",
         "passWithNoTests": false
       }
     }

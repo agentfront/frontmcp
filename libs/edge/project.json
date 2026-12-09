@@ -8,6 +8,7 @@
     "build-cjs": {
       "executor": "@nx/esbuild:esbuild",
       "outputs": ["{options.outputPath}"],
+      "dependsOn": ["^build"],
       "options": {
         "outputPath": "libs/edge/dist",
         "main": "libs/edge/src/index.ts",
@@ -27,8 +28,7 @@
           },
           "external": ["@frontmcp/sdk", "@frontmcp/utils", "@frontmcp/plugin-skilled-openapi"]
         }
-      },
-      "dependsOn": ["^build"]
+      }
     },
     "build-esm": {
       "executor": "@nx/esbuild:esbuild",
@@ -66,14 +66,17 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/edge"],
       "dependsOn": [
-        { "projects": ["sdk"], "target": "build" },
-        { "projects": ["plugin-skilled-openapi"], "target": "build" }
+        {
+          "projects": ["sdk"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-skilled-openapi"],
+          "target": "build"
+        }
       ],
       "options": {
-        "jestConfig": "libs/edge/jest.config.ts",
         "passWithNoTests": true
       }
     },

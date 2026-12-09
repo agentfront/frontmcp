@@ -6,10 +6,14 @@
   "tags": ["scope:demo", "type:e2e", "feature:authorities"],
   "targets": {
     "test:e2e": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/e2e/demo-e2e-authorities"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-authorities/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-authorities/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }

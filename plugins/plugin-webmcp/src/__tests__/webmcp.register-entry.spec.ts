@@ -1,3 +1,5 @@
+import { resolve } from 'path';
+
 import { build } from 'esbuild';
 
 import { FakeModelContext } from './helpers/fake-model-context';
@@ -19,8 +21,10 @@ describe('the register entry', () => {
       logLevel: 'silent',
     });
 
-    const inputs = Object.keys(result.metafile.inputs);
-    expect(inputs.filter((input) => !input.includes('plugins/plugin-webmcp/src/'))).toEqual([]);
+    // Metafile paths are relative to the folder esbuild runs in, which is wherever jest runs.
+    const srcDir = resolve(__dirname, '..');
+    const inputs = Object.keys(result.metafile.inputs).map((input) => resolve(input));
+    expect(inputs.filter((input) => !input.startsWith(srcDir))).toEqual([]);
     expect(result.outputFiles[0].contents.byteLength).toBeLessThan(6 * 1024);
   });
 
