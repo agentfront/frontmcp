@@ -26,6 +26,17 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # Jest stays on 30.2 (#1894): from 30.5, process.getBuiltinModule returns Jest's sandboxed
+      # node:module, whose require refuses the ES modules @frontmcp/uipack loads from the project.
+      - dependency-name: "jest"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "jest-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "@jest/*"
+        update-types: ["version-update:semver-minor"]
+      # A Prettier minor reformats files across the repository: take it by hand, with the reformat.
+      - dependency-name: "prettier"
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directories:
