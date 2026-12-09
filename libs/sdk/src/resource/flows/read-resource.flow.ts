@@ -10,6 +10,7 @@ import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-place
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
+  buildPartitionContext,
   Flow,
   FlowBase,
   FlowControl,
@@ -45,6 +46,7 @@ import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { enforceResourcePublicAccess } from '../resource-public-access';
 
 const inputSchema = z.object({
   request: ReadResourceRequestSchema,
@@ -90,6 +92,7 @@ const plan = {
     'useResourceHooks',
     'checkEnabled',
     'checkAppLoaded',
+    'checkPublicAccess',
     'checkEntryAuthorities',
     'createResourceContext',
   ],
@@ -377,6 +380,21 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   async checkAppLoaded() {
     const { resource } = this.state;
     if (resource) assertAppLoaded(resource);
+  }
+
+  /**
+   * An anonymous caller may read only the resources `publicAccess` lists, within its rate limit, as `tools/call` and
+   * `prompts/get`. An agent's model reading one of the agent's own resources (`agentPrivateCall`) is not checked: the
+   * caller's call to the agent was.
+   */
+  @Stage('checkPublicAccess')
+  async checkPublicAccess() {
+    await enforceResourcePublicAccess(this.scope, {
+      uri: this.state.required.input.uri,
+      resource: this.state.resource,
+      ctx: { ...(this.input.ctx as object | undefined), authInfo: this.state.authInfo },
+      partition: buildPartitionContext(this.tryGetContext()),
+    });
   }
 
   /**

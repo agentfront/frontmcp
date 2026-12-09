@@ -1028,8 +1028,8 @@ describe('Nx scaffold (--nx flag)', () => {
     const bootstrapPath = path.join(tempDir, 'my-nx-app', 'package.json');
     expect(await fileExists(bootstrapPath)).toBe(true);
     const pkg = JSON.parse(readFileSync(bootstrapPath, 'utf8'));
-    expect(pkg.devDependencies['nx']).toBe('22.3.3');
-    expect(pkg.devDependencies['@nx/devkit']).toBe('22.3.3');
+    expect(pkg.devDependencies['nx']).toBe('24.1.1');
+    expect(pkg.devDependencies['@nx/devkit']).toBe('24.1.1');
     expect(pkg.devDependencies['@frontmcp/nx']).toBeDefined();
   });
 

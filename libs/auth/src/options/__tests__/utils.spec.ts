@@ -19,6 +19,7 @@ import {
   isRemoteMode,
   isTransparentMode,
   parseAuthOptions,
+  publicAccessResourcesOf,
   requiresSignedInBrowser,
 } from '../utils';
 
@@ -390,8 +391,11 @@ describe('allowsPublicAccess', () => {
 });
 
 describe('admitsAnonymousCallers', () => {
-  const publicOptions = (publicAccess?: { tools: string[] | 'all'; prompts: string[] | 'all' }) =>
-    ({ mode: 'public', publicAccess: publicAccess && { ...publicAccess, rateLimit: 60 } }) as PublicAuthOptions;
+  const publicOptions = (publicAccess?: {
+    tools: string[] | 'all';
+    prompts: string[] | 'all';
+    resources?: string[] | 'all';
+  }) => ({ mode: 'public', publicAccess: publicAccess && { ...publicAccess, rateLimit: 60 } }) as PublicAuthOptions;
 
   it('admits them without publicAccess', () => {
     expect(admitsAnonymousCallers(publicOptions())).toBe(true);
@@ -402,8 +406,27 @@ describe('admitsAnonymousCallers', () => {
     expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: 'all' }))).toBe(true);
   });
 
-  it('refuses them when publicAccess lists no tool and no prompt', () => {
+  it('refuses them when publicAccess lists no tool, no prompt and no resource', () => {
     expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: [] }))).toBe(false);
+    expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: [], resources: [] }))).toBe(false);
+  });
+
+  it('admits them when publicAccess lists a resource alone', () => {
+    expect(admitsAnonymousCallers(publicOptions({ tools: [], prompts: [], resources: ['docs://readme'] }))).toBe(true);
+  });
+});
+
+describe('publicAccessResourcesOf', () => {
+  it('is the resources publicAccess lists', () => {
+    expect(publicAccessResourcesOf({ tools: ['echo'], resources: ['docs://readme'] })).toEqual(['docs://readme']);
+    expect(publicAccessResourcesOf({ tools: ['echo'], resources: 'all' })).toBe('all');
+  });
+
+  it('follows tools when resources is left out: all with all tools, none with a list of tools', () => {
+    expect(publicAccessResourcesOf({})).toBe('all');
+    expect(publicAccessResourcesOf({ tools: 'all' })).toBe('all');
+    expect(publicAccessResourcesOf({ tools: ['echo'] })).toEqual([]);
+    expect(publicAccessResourcesOf({ tools: [] })).toEqual([]);
   });
 });
 

@@ -14,9 +14,15 @@ describe('VaultEncryption', () => {
   // Constructor
   // -----------------------------------------------------------------------
   describe('constructor', () => {
-    it('should create with default config', () => {
-      const enc = new VaultEncryption();
-      expect(enc).toBeInstanceOf(VaultEncryption);
+    it.each([
+      ['no config', undefined],
+      ['no pepper', {}],
+      ['an empty pepper', { pepper: '' }],
+      ['a blank pepper', { pepper: '   ' }],
+    ])('refuses %s, since every other input of the key derivation is a stored or token value', (_case, config) => {
+      expect(() => new VaultEncryption(config as never)).toThrow(
+        'VaultEncryption needs a pepper that is not empty, such as VAULT_SECRET',
+      );
     });
 
     it('should accept custom pepper', () => {
@@ -25,7 +31,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should accept custom hkdfInfo', () => {
-      const enc = new VaultEncryption({ hkdfInfo: 'custom-info-v2' });
+      const enc = new VaultEncryption({ pepper: 'test-pepper', hkdfInfo: 'custom-info-v2' });
       expect(enc).toBeInstanceOf(VaultEncryption);
     });
 
@@ -46,7 +52,7 @@ describe('VaultEncryption', () => {
     };
 
     it('should produce a 32-byte key', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key = await enc.deriveKey(baseClaims);
 
       expect(key).toBeInstanceOf(Uint8Array);
@@ -54,7 +60,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should produce the same key for the same claims', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key1 = await enc.deriveKey(baseClaims);
       const key2 = await enc.deriveKey(baseClaims);
 
@@ -62,7 +68,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should produce different keys for different jti', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key1 = await enc.deriveKey({ ...baseClaims, jti: 'aaa' });
       const key2 = await enc.deriveKey({ ...baseClaims, jti: 'bbb' });
 
@@ -70,7 +76,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should produce different keys for different sub', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key1 = await enc.deriveKey({ ...baseClaims, sub: 'user-A' });
       const key2 = await enc.deriveKey({ ...baseClaims, sub: 'user-B' });
 
@@ -78,7 +84,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should produce different keys for different iat', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key1 = await enc.deriveKey({ ...baseClaims, iat: 1000 });
       const key2 = await enc.deriveKey({ ...baseClaims, iat: 2000 });
 
@@ -86,7 +92,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should produce different keys with different vaultKey', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key1 = await enc.deriveKey({ ...baseClaims, vaultKey: 'vk-1' });
       const key2 = await enc.deriveKey({ ...baseClaims, vaultKey: 'vk-2' });
 
@@ -104,8 +110,8 @@ describe('VaultEncryption', () => {
     });
 
     it('should produce different keys with different hkdfInfo', async () => {
-      const enc1 = new VaultEncryption({ hkdfInfo: 'info-A' });
-      const enc2 = new VaultEncryption({ hkdfInfo: 'info-B' });
+      const enc1 = new VaultEncryption({ pepper: 'test-pepper', hkdfInfo: 'info-A' });
+      const enc2 = new VaultEncryption({ pepper: 'test-pepper', hkdfInfo: 'info-B' });
 
       const key1 = await enc1.deriveKey(baseClaims);
       const key2 = await enc2.deriveKey(baseClaims);
@@ -125,7 +131,7 @@ describe('VaultEncryption', () => {
     };
 
     it('should produce a 32-byte key', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key = await enc.deriveKeyFromToken('header.payload.signature', claims);
 
       expect(key).toBeInstanceOf(Uint8Array);
@@ -133,7 +139,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should include JWT signature in derivation (different from deriveKey)', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const keyFromToken = await enc.deriveKeyFromToken('h.p.sig123', claims);
       const keyFromClaims = await enc.deriveKey(claims);
 
@@ -142,7 +148,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should produce different keys with different JWT signatures', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const key1 = await enc.deriveKeyFromToken('h.p.sig-A', claims);
       const key2 = await enc.deriveKeyFromToken('h.p.sig-B', claims);
 
@@ -150,7 +156,7 @@ describe('VaultEncryption', () => {
     });
 
     it('should handle JWT with no signature part gracefully', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       // parts[2] is undefined => uses '' as signature
       const key = await enc.deriveKeyFromToken('header.payload', claims);
 
@@ -230,20 +236,20 @@ describe('VaultEncryption', () => {
   // -----------------------------------------------------------------------
   describe('encrypt key validation', () => {
     it('should throw when key is not 32 bytes', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const shortKey = new Uint8Array(16);
 
       await expect(enc.encrypt('text', shortKey)).rejects.toThrow('Encryption key must be 32 bytes');
     });
 
     it('should throw when key is 0 bytes', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
 
       await expect(enc.encrypt('text', new Uint8Array(0))).rejects.toThrow('Encryption key must be 32 bytes');
     });
 
     it('should throw when key is 64 bytes', async () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
 
       await expect(enc.encrypt('text', new Uint8Array(64))).rejects.toThrow('Encryption key must be 32 bytes');
     });
@@ -257,7 +263,7 @@ describe('VaultEncryption', () => {
     let key: Uint8Array;
 
     beforeAll(async () => {
-      enc = new VaultEncryption();
+      enc = new VaultEncryption({ pepper: 'test-pepper' });
       key = await enc.deriveKey({ jti: 'j', sub: 's', iat: 1 });
     });
 
@@ -296,7 +302,7 @@ describe('VaultEncryption', () => {
     let key: Uint8Array;
 
     beforeAll(async () => {
-      enc = new VaultEncryption();
+      enc = new VaultEncryption({ pepper: 'test-pepper' });
       key = await enc.deriveKey({ jti: 'j', sub: 's', iat: 1 });
     });
 
@@ -337,49 +343,49 @@ describe('VaultEncryption', () => {
   // -----------------------------------------------------------------------
   describe('isEncrypted', () => {
     it('should return true for valid encrypted data', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       const valid: EncryptedData = { v: 1, alg: 'aes-256-gcm', iv: 'abc', ct: 'def', tag: 'ghi' };
 
       expect(enc.isEncrypted(valid)).toBe(true);
     });
 
     it('should return false for null', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted(null)).toBe(false);
     });
 
     it('should return false for undefined', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted(undefined)).toBe(false);
     });
 
     it('should return false for string', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted('hello')).toBe(false);
     });
 
     it('should return false for object missing v', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted({ alg: 'aes-256-gcm', iv: 'a', ct: 'b', tag: 'c' })).toBe(false);
     });
 
     it('should return false for object with wrong v', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted({ v: 2, alg: 'aes-256-gcm', iv: 'a', ct: 'b', tag: 'c' })).toBe(false);
     });
 
     it('should return false for object with wrong alg', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted({ v: 1, alg: 'aes-128-cbc', iv: 'a', ct: 'b', tag: 'c' })).toBe(false);
     });
 
     it('should return false for empty object', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted({})).toBe(false);
     });
 
     it('should return false for number', () => {
-      const enc = new VaultEncryption();
+      const enc = new VaultEncryption({ pepper: 'test-pepper' });
       expect(enc.isEncrypted(42)).toBe(false);
     });
   });

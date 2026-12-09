@@ -65,6 +65,12 @@ function withCheckedOptions(options: RememberPluginOptionsInput): RememberPlugin
       'RememberPlugin encryption.customKey must not be empty; omit it to derive keys from the server secret',
     );
   }
+  const globalWrite = options.tools?.global?.write;
+  if (globalWrite !== undefined && !['none', 'authenticated', 'any'].includes(globalWrite)) {
+    throw new RememberConfigurationError(
+      `RememberPlugin tools.global.write must be 'none', 'authenticated' or 'any', got ${String(globalWrite)}`,
+    );
+  }
   assertPositiveIntegers('quota', { ...options.quota });
   const { sweepEvery: _sweepEvery, ...retention } = options.retention ?? {};
   assertPositiveIntegers('retention', retention);

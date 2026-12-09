@@ -1,3 +1,4 @@
+import { SessionSecretRequiredError } from '../../errors';
 import type { StoredSession } from '../transport-session.types';
 import { UpstashSessionStore } from '../upstash-session.store';
 
@@ -79,6 +80,18 @@ describe('UpstashSessionStore', () => {
       expect(mockStoredValues.has('session-1')).toBe(expected !== null);
     },
   );
+
+  it('refuses to build a store with signing enabled and no signing secret, outside production too', () => {
+    const saved = process.env['MCP_SESSION_SECRET'];
+    delete process.env['MCP_SESSION_SECRET'];
+    try {
+      expect(() => new UpstashSessionStore({ ...connection, security: { enableSigning: true } })).toThrow(
+        SessionSecretRequiredError,
+      );
+    } finally {
+      if (saved !== undefined) process.env['MCP_SESSION_SECRET'] = saved;
+    }
+  });
 
   it('refuses and removes an unsigned session when signing is enabled', async () => {
     const store = new UpstashSessionStore({

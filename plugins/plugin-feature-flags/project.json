@@ -87,10 +87,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-feature-flags"],
       "options": {
-        "jestConfig": "plugins/plugin-feature-flags/jest.config.ts",
         "passWithNoTests": true
       }
     },

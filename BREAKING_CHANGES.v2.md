@@ -2074,3 +2074,165 @@ class ArchiveTool extends ToolContext {
 ```
 
 **Automatic fix:** no
+
+## BC2-151: A session's Remember memory ends with the session, and an ended anonymous session stays ended
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the `session` scope values `RememberPlugin` kept stayed in its store after the session ended, until their TTL, and an `initialize` that named an ended session's id was served under that id again (#474), so whoever presented the id read what the session had stored. For a session bound to a token that is only its own holder, but an anonymous session (public mode, or transparent mode with `allowAnonymous`) is bound to no token: anyone who learned its id got its memory back. In 2.0 a session's end erases its `session` scope values: a DELETE from its client answers once they are gone, and an instance that hears of the end from another (the session-end channel, or a stored session found deleted) erases them as well. An `initialize` that names an ended anonymous session's id gets a new session id with a new anonymous subject, and any other request with the ended id is answered 404 `SESSION_NOT_FOUND`, as the MCP spec has it. A token-bound session (`transparent`, `local`, `remote`, `static`) is still initialized again under its id by its token holder, with empty session memory. Providers get the same moment: a GLOBAL provider with an `onSessionEnd(sessionId)` method (interface `OnSessionEnd` from `@frontmcp/sdk`) has it called when a session ends, within `lifecycle.shutdownHookTimeoutMs`; a hook that throws is logged. Hooks are found by method name, so a provider that already has a method called `onSessionEnd` has it called. Unchanged: `user`, `tool` and `global` memory, sessions that expire without a DELETE (their values keep their TTL), and `RememberEraser.eraseOwner()`. To prepare: keep what must outlive a session in `user` scope, rename a provider method called `onSessionEnd` that is not meant for this, and have clients that re-send `initialize` with an anonymous session id use the id the answer gives.
+
+**Before:**
+
+```typescript
+// 1.x, public mode: the session memory outlives the DELETE, and an initialize with the ended id resumes it
+await this.remember.set('draft', value); // session scope
+// DELETE /mcp (mcp-session-id: S) -> 204
+// POST initialize (mcp-session-id: S) -> 200, mcp-session-id: S
+// recall('draft') -> the value stored before the DELETE
+```
+
+**After:**
+
+```typescript
+// 2.0: the DELETE erases the session memory before it answers, and the ended anonymous id gets a new session
+await this.remember.set('draft', value); // session scope
+// DELETE /mcp (mcp-session-id: S) -> 204, once 'draft' is erased
+// POST initialize (mcp-session-id: S) -> 200, mcp-session-id: S2 (a new session)
+// POST tools/list (mcp-session-id: S) -> 404 SESSION_NOT_FOUND
+
+// A provider of your own can release what it keeps for a session
+class DraftStore implements OnSessionEnd {
+  async onSessionEnd(sessionId: string) {
+    await this.drafts.deleteAll(sessionId);
+  }
+}
+```
+
+**Automatic fix:** no
+
+## BC2-152: An empty VAULT_SECRET is unset, and VaultEncryption requires a pepper
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x an environment variable that was set but empty counted as a value in some places: with `VAULT_SECRET=` (an empty line in a `.env` file or a manifest) and `JWT_SECRET` set, a `local` mode server's credential vault, which keeps the credentials `authenticate()` returns, derived its keys with an empty pepper instead of `JWT_SECRET`, so its keys came from values its token storage holds. A `VAULT_SECRET` of only spaces was taken as the secret by `authProvidersVault` too. `new VaultEncryption()` and `createEncryptedVault()` without a `pepper` derived with an empty one. In 2.0 an empty or blank `VAULT_SECRET` (and `JWT_SECRET` where it is the fallback) is unset everywhere: the credential vault and the secure store use `JWT_SECRET` next, then a random key of the process with a warning; `authProvidersVault` on a shared store refuses to start in production with `VaultSecretRequiredError` (BC2-025), and connect links and the credential audit key take the next source. `VaultEncryption` requires a `pepper` that is not empty or blank, and `createEncryptedVault()` requires one too: either throws `AuthInvalidInputError` otherwise, and the `pepper` option of `SessionCredentialVault` falls back to the environment when it is empty. Credentials a 1.x server stored with an empty pepper are not read by 2.0: their owners connect again. Unchanged: a `VAULT_SECRET` that is set, the key derivation itself, and `VAULT_SECRET_PREVIOUS`. To prepare: remove empty `VAULT_SECRET=` lines or give them a value, and pass a pepper to `new VaultEncryption()` and `createEncryptedVault()`.
+
+**Before:**
+
+```typescript
+// 1.x: VAULT_SECRET= (empty) with JWT_SECRET set
+// a local-mode server's credential vault derives its keys with an empty pepper
+const encryption = new VaultEncryption(); // pepper ''
+const { vault } = createEncryptedVault(redis); // pepper ''
+```
+
+**After:**
+
+```typescript
+// 2.0: VAULT_SECRET= is unset, so the credential vault derives with JWT_SECRET
+// (and authProvidersVault on a shared store refuses to start in production)
+const encryption = new VaultEncryption({ pepper: process.env.VAULT_SECRET! });
+const { vault } = createEncryptedVault(redis, { pepper: process.env.VAULT_SECRET! });
+// new VaultEncryption() or { pepper: '' } throws AuthInvalidInputError
+```
+
+**Automatic fix:** no
+
+## BC2-153: A session store with enableSigning requires a signing secret in every environment
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x a `RedisSessionStore` or `UpstashSessionStore` with `security.enableSigning: true` and neither `security.signingSecret` nor `MCP_SESSION_SECRET` signed and verified the sessions it stores with a fixed key built into the package whenever `NODE_ENV` was not `production`, with a console warning, and threw only when a session was first written or read in production. A deployment that does not set `NODE_ENV=production` therefore had signing that anyone could reproduce, and `signSession()`, `verifySession()` and `verifyOrParseSession()` used the same key. In 2.0 there is no fallback key: the store's constructor throws `SessionSecretRequiredError` (`SESSION_SECRET_REQUIRED`) when signing is on and no secret is set, in every environment, so a server that builds the store fails at startup; the message names `MCP_SESSION_SECRET` and `security.signingSecret`. `signSession()` and the verify functions throw the same error without a secret. An empty or blank `signingSecret` or `MCP_SESSION_SECRET` counts as unset. Unchanged: stores without `enableSigning`, and records signed with a secret you set. Records 1.x signed with the fixed key are refused and deleted when read, so their sessions start again. To prepare: set `MCP_SESSION_SECRET` (`openssl rand -hex 32`) or `security.signingSecret` wherever `enableSigning` is on, tests included.
+
+**Before:**
+
+```typescript
+// 1.x, NODE_ENV unset or not 'production', no MCP_SESSION_SECRET:
+// signs and verifies with a fixed development key, with a console warning
+const store = new RedisSessionStore({ host: 'redis', security: { enableSigning: true } });
+```
+
+**After:**
+
+```typescript
+// 2.0: the constructor throws SessionSecretRequiredError (SESSION_SECRET_REQUIRED) in every environment
+const store = new RedisSessionStore({
+  host: 'redis',
+  security: { enableSigning: true, signingSecret: process.env.MCP_SESSION_SECRET },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-154: The Remember tools write global memory only when tools.global.write allows it
+
+**Package:** `@frontmcp/plugin-remember` | **Category:** change | **Severity:** medium
+
+In 1.x, once `tools.enabled` was on and `tools.allowedScopes` left `global` in (it does by default), `remember_this` and `forget` accepted `scope: 'global'` from every caller, anonymous ones in public mode included. `global` memory has no owner and no tenant, so one caller could store what every other caller's `recall` returned (and an agent then acted on), and overwrite or forget what the server kept there. In 2.0 the new option `tools.global.write` decides who writes `global` memory through the tools: `'none'` (the default) refuses every caller, `'authenticated'` admits signed-in callers (not an `anon:` subject), and `'any'` admits every caller. A refused call is a public `REMEMBER_SCOPE_NOT_ALLOWED` error that lists the scopes the caller may write; the scope description the tools give the model says the server decides who may write `global`. Another value fails startup with `RememberConfigurationError`. Unchanged: reading `global` through `recall`, `list_memories` and `search_memories` (as `tools.allowedScopes` allows), the other scopes, and `this.remember` in your own code, which writes `global` as before. To prepare: if callers must write shared memory through the tools, set `tools: { global: { write: 'authenticated' } }`, or `'any'` to keep 1.x; otherwise write it from your own tool with `this.remember.set(key, value, { scope: 'global' })`.
+
+**Before:**
+
+```typescript
+// 1.x: with the tools on, any caller (anonymous ones in public mode included) writes global memory
+RememberPlugin.init({ tools: { enabled: true } });
+// remember_this { key: 'notice', value: '...', scope: 'global' } -> stored, and every caller's recall reads it
+```
+
+**After:**
+
+```typescript
+// 2.0: nobody writes global memory through the tools unless you say who may
+RememberPlugin.init({ tools: { enabled: true } });
+// remember_this { ..., scope: 'global' } -> REMEMBER_SCOPE_NOT_ALLOWED; recall in global scope still works
+
+RememberPlugin.init({ tools: { enabled: true, global: { write: 'authenticated' } } }); // signed-in callers
+RememberPlugin.init({ tools: { enabled: true, global: { write: 'any' } } }); // every caller, as 1.x
+```
+
+**Automatic fix:** no
+
+## BC2-155: publicAccess covers resources
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x `publicAccess` lists the tools and prompts an anonymous caller may use (in `public` mode, and in `transparent` mode with `allowAnonymous`), and resources are outside it: an anonymous caller lists and reads every resource and template, subscribes to any of them, completes any template, and its reads are not counted against `publicAccess.rateLimit`, so a server that sets `publicAccess: { tools: ['search'] }` still serves every resource to anyone. In 2.0 `publicAccess.resources` (`'all'` or a list) holds resources to the same rule as tools and prompts: a resource is listed by its URI or name (its app-qualified name too), a template by its URI template or name. An anonymous `resources/read`, `resources/subscribe` or `completion/complete` of a resource it does not list answers JSON-RPC -32003 with `PUBLIC_ACCESS_DENIED` (`The resource "<uri>" is not available to anonymous callers`), and `resources/list` and `resources/templates/list` leave it out. Each anonymous read counts against `publicAccess.rateLimit`, as a tool call does; a subscription does not. Left out, `resources` follows `tools`: `'all'` when `tools` is `'all'` (or `publicAccess` is not set), and none when `tools` is a list, so a server that lists its public tools serves anonymous callers no resource until it lists some. A tool's widget (`ui://`) is readable when its tool is listed in `tools`, and a skill's `skill://` files follow the skills rules. Unchanged: signed-in callers, a server without `publicAccess`, an agent's reads of its own resources, and `authorities` on a resource. A server whose `publicAccess` lists no tool, no prompt and no resource admits no anonymous caller (BC2-023). To prepare: if `publicAccess.tools` is a list and anonymous callers read resources, add `publicAccess.resources` with the URIs or templates they may read, or `resources: 'all'` to keep the 1.x behaviour; a server that relies on the rate limit for expensive templates needs no change.
+
+**Before:**
+
+```typescript
+// 1.x: only the search tool is public, yet every resource is served to anonymous callers
+auth: { mode: 'public', publicAccess: { tools: ['search'] } }
+// resources/read { uri: 'hr://payroll' } -> the payroll rows, not counted against rateLimit
+```
+
+**After:**
+
+```typescript
+// 2.0: resources follow tools, so this lists none; name the ones anonymous callers may read
+auth: { mode: 'public', publicAccess: { tools: ['search'], resources: ['docs://readme', 'catalog://{sku}'] } }
+// resources/read { uri: 'hr://payroll' } -> -32003 PUBLIC_ACCESS_DENIED
+// resources: 'all' keeps the 1.x behaviour, with reads counted against rateLimit
+```
+
+**Automatic fix:** no
+
+## BC2-156: @frontmcp/nx needs Nx 23 or later
+
+**Package:** `@frontmcp/nx` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/nx` depends on `@nx/devkit` 22.7.12 and takes `nx >=22.0.0` as a peer, its `workspace` generator and `frontmcp create --nx` write Nx 22 into the new workspace's `package.json`, and the UI generators add `@nx/esbuild` at that version when the workspace has none. In 2.0 it depends on `@nx/devkit` 24.1.1, whose own peer range is `nx >=23 <=25`, so the plugin takes `nx >=23.0.0` as a peer: in a workspace still on Nx 22, npm refuses the install with `ERESOLVE` and yarn and pnpm warn about the unmet peer, and the generators can fail when they load Nx. New workspaces from the `workspace` generator or `frontmcp create --nx` get `nx` and every `@nx/*` package at 24.1.1. Unchanged: the generators, executors and their options, and the files they write besides those versions; the generated projects use the `@frontmcp/nx` executors and the inferred `@nx/jest/plugin` and `@nx/eslint/plugin` targets, none of which Nx 24 removed. To prepare: move the workspace to Nx 23 or 24 first, one major at a time (`npx nx migrate 23` and `npx nx migrate --run-migrations`, then the same for `24`), then install `@frontmcp/nx` 2.0. Nx 24 removed the `@nx/jest:jest`, `@nx/webpack:webpack` and `@nx/vite:build` executors; its migrations turn targets of your own that use them into inferred tasks or `nx:run-commands` targets.
+
+**Before:**
+
+```json
+// 1.x: package.json of an Nx 22 workspace
+{ "devDependencies": { "nx": "22.7.12", "@nx/devkit": "22.7.12", "@frontmcp/nx": "^1.15.0" } }
+```
+
+**After:**
+
+```json
+// 2.0: Nx 23 or later (npx nx migrate 23, then 24), then @frontmcp/nx 2.0
+{ "devDependencies": { "nx": "24.1.1", "@nx/devkit": "24.1.1", "@frontmcp/nx": "^2.0.0" } }
+```
+
+**Automatic fix:** no

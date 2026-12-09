@@ -311,5 +311,67 @@ describe('SessionCredentialVault', () => {
       await v.store('s', vid, 'k', { secret: 'x' });
       expect(await v.get('s', 'k')).toEqual({ secret: 'x' });
     });
+
+    describe('with an empty or blank secret in the environment', () => {
+      const saved = { vault: process.env['VAULT_SECRET'], jwt: process.env['JWT_SECRET'] };
+      const restore = (name: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      };
+
+      afterEach(() => {
+        restore('VAULT_SECRET', saved.vault);
+        restore('JWT_SECRET', saved.jwt);
+      });
+
+      /** Whether a vault built with `options` reads a credential a vault with pepper `pepper` stored. */
+      async function readsWhatPepperStored(pepper: string, options: { pepper?: string } = {}) {
+        const writer = new SessionCredentialVault({ storage: adapter, pepper });
+        const vid = await writer.rotateVault('owner');
+        await writer.store('owner', vid, 'github', { secret: 'gho_value' });
+        const reader = new SessionCredentialVault({ storage: adapter, ...options });
+        return (await reader.get('owner', 'github'))?.secret === 'gho_value';
+      }
+
+      it.each(['', '   '])('treats VAULT_SECRET=%j as unset and uses JWT_SECRET', async (blank) => {
+        process.env['VAULT_SECRET'] = blank;
+        process.env['JWT_SECRET'] = 'jwt-secret-of-the-server';
+
+        await expect(readsWhatPepperStored('jwt-secret-of-the-server')).resolves.toBe(true);
+      });
+
+      it('never derives with an empty pepper when VAULT_SECRET is empty', async () => {
+        process.env['VAULT_SECRET'] = '';
+        process.env['JWT_SECRET'] = 'jwt-secret-of-the-server';
+        const writer = new SessionCredentialVault({ storage: adapter });
+        const vid = await writer.rotateVault('owner');
+        await writer.store('owner', vid, 'github', { secret: 'gho_value' });
+
+        expect(() => new SessionCredentialVault({ storage: adapter, pepper: '' })).not.toThrow();
+        delete process.env['JWT_SECRET'];
+        const withoutSecrets = new SessionCredentialVault({
+          storage: adapter,
+          logger: { info() {}, warn() {}, error() {}, debug() {} },
+        });
+        await expect(withoutSecrets.get('owner', 'github')).resolves.not.toEqual({ secret: 'gho_value' });
+      });
+
+      it('uses VAULT_SECRET when the pepper option is empty', async () => {
+        process.env['VAULT_SECRET'] = 'vault-secret-of-the-server';
+        delete process.env['JWT_SECRET'];
+
+        await expect(readsWhatPepperStored('vault-secret-of-the-server', { pepper: '' })).resolves.toBe(true);
+      });
+
+      it('warns and uses a random pepper when VAULT_SECRET is blank and JWT_SECRET is unset', () => {
+        process.env['VAULT_SECRET'] = '  ';
+        delete process.env['JWT_SECRET'];
+        const warn = jest.fn();
+
+        new SessionCredentialVault({ storage: adapter, logger: { info() {}, warn, error() {}, debug() {} } });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('neither VAULT_SECRET nor JWT_SECRET is set'));
+      });
+    });
   });
 });

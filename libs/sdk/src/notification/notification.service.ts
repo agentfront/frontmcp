@@ -454,6 +454,8 @@ export class NotificationService {
   /** Which termination of each terminated session is current, so a DELETE records only the end it made. */
   private readonly terminationEpochs = new Map<string, number>();
   private terminationCount = 0;
+  /** The `onSessionEnd()` runs still going, by session id: a DELETE waits for its own before it answers. */
+  private readonly sessionEndRuns = new Map<string, Promise<void>>();
   /** Maximum number of terminated sessions to track before eviction */
   private static readonly MAX_TERMINATED_SESSIONS = 10000;
 
@@ -588,6 +590,7 @@ export class NotificationService {
     this.scope.skillSession?.endSession(sessionId).catch((error: unknown) => {
       this.logger.warn(`Failed to forget the skill session of ${sessionId.slice(0, 20)}...: ${String(error)}`);
     });
+    this.runSessionEndHooks(sessionId);
 
     // Add to terminated sessions set (even if not registered, to handle edge cases)
     // Implement LRU-style eviction to prevent unbounded memory growth
@@ -608,6 +611,28 @@ export class NotificationService {
     );
 
     return wasRegistered;
+  }
+
+  /**
+   * Run the providers' `onSessionEnd()` hooks for a session that ended, and keep the run until it settles so a DELETE can
+   * wait for it ({@link sessionEndSettled}). The hooks log their own failures.
+   */
+  private runSessionEndHooks(sessionId: string): void {
+    const previous = this.sessionEndRuns.get(sessionId) ?? Promise.resolve();
+    const run = previous
+      .then(() => this.scope.providers.runSessionEndHooks?.(sessionId, this.logger))
+      .catch((error: unknown) => {
+        this.logger.warn(`Failed to run the session-end hooks of ${sessionId.slice(0, 20)}...: ${String(error)}`);
+      })
+      .finally(() => {
+        if (this.sessionEndRuns.get(sessionId) === run) this.sessionEndRuns.delete(sessionId);
+      });
+    this.sessionEndRuns.set(sessionId, run);
+  }
+
+  /** Resolves once the `onSessionEnd()` hooks started for a session have run; at once when none is running. */
+  sessionEndSettled(sessionId: string): Promise<void> {
+    return this.sessionEndRuns.get(sessionId) ?? Promise.resolve();
   }
 
   /**

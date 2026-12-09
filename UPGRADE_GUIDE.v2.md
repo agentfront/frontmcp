@@ -61,9 +61,13 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-051](BREAKING_CHANGES.v2.md#bc2-051-optional-parts-of-frontmcpsdk-are-optional-peer-dependencies): Optional parts of @frontmcp/sdk are optional peer dependencies
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
+- [BC2-156](BREAKING_CHANGES.v2.md#bc2-156-frontmcpnx-needs-nx-23-or-later): @frontmcp/nx needs Nx 23 or later
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
+
+**Nx (BC2-156).** In an Nx workspace, move to Nx 23 or 24 before installing `@frontmcp/nx` 2.0: run `npx nx migrate 23`
+and `npx nx migrate --run-migrations`, then the same for `24`. npm refuses `@frontmcp/nx` 2.0 next to Nx 22.
 
 Steps for packages:
 
@@ -257,6 +261,8 @@ Public, remote and local modes.
 - [BC2-023](BREAKING_CHANGES.v2.md#bc2-023-a-token-from-another-issuer-is-anonymous-only-where-anonymous-callers-are-admitted): A token from another issuer is anonymous only where anonymous callers are admitted
 - [BC2-024](BREAKING_CHANGES.v2.md#bc2-024-remote-mode-reads-its-providers-endpoints-from-the-providers-metadata): Remote mode reads its provider's endpoints from the provider's metadata
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
+- [BC2-153](BREAKING_CHANGES.v2.md#bc2-153-a-session-store-with-enablesigning-requires-a-signing-secret-in-every-environment): A session store with enableSigning requires a signing secret in every environment. Check each `RedisSessionStore` or `UpstashSessionStore` you build with `security.enableSigning`, tests included, and set `MCP_SESSION_SECRET` or `security.signingSecret` there.
+- [BC2-155](BREAKING_CHANGES.v2.md#bc2-155-publicaccess-covers-resources): publicAccess covers resources
 
 - **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
   dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.
@@ -268,6 +274,11 @@ Public, remote and local modes.
   startup without it. Check: `curl <provider>/.well-known/openid-configuration` (or `oauth-authorization-server`)
   answers with an `issuer` equal to `provider`. Change: set the endpoints, or `providerConfig.discoveryEnabled: false`
   to keep the appended paths. Verify: the server starts and a sign-in reaches the provider's authorize page.
+- **BC2-155:** an anonymous caller reads, subscribes to and lists only the resources `publicAccess.resources` lists,
+  and `resources` left out follows `tools` (none when `tools` is a list). Check: each `publicAccess` whose `tools` is a
+  list, on a server whose anonymous callers read resources. Change: add `resources: [...]` with the URIs, URI
+  templates or names they may read, or `resources: 'all'` for every resource. Verify: an anonymous `resources/read` of
+  a listed resource answers, and an unlisted one answers -32003 `PUBLIC_ACCESS_DENIED`.
 
 <!-- TODO: what to check, what to change, how to verify -->
 
@@ -286,6 +297,7 @@ Public, remote and local modes.
 - [BC2-073](BREAKING_CHANGES.v2.md#bc2-073-credential-factory-refresh-and-source-errors-are-logged-and-answered-without-their-message): Credential factory, refresh and source errors are logged and answered without their message
 - [BC2-074](BREAKING_CHANGES.v2.md#bc2-074-revokeall-and-deleteuser-find-credentials-through-a-per-caller-index): revokeAll() and deleteUser() find credentials through a per-caller index
 - [BC2-075](BREAKING_CHANGES.v2.md#bc2-075-authproviders-provider-names-cant-hold-): authProviders provider names can't hold ":"
+- [BC2-152](BREAKING_CHANGES.v2.md#bc2-152-an-empty-vault_secret-is-unset-and-vaultencryption-requires-a-pepper): An empty VAULT_SECRET is unset, and VaultEncryption requires a pepper. Check your `.env` files and manifests for `VAULT_SECRET=` with no value, and code that calls `new VaultEncryption()` or `createEncryptedVault()` without a `pepper`.
 
 Connect links in `local` and `remote` mode (BC2-070):
 
@@ -599,6 +611,8 @@ Cache, config, CodeCall and the dashboard.
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
 - [BC2-120](BREAKING_CHANGES.v2.md#bc2-120-a-cancelled-codecall-run-answers-run_cancelled): A cancelled CodeCall run answers RUN_CANCELLED
+- [BC2-151](BREAKING_CHANGES.v2.md#bc2-151-a-sessions-remember-memory-ends-with-the-session-and-an-ended-anonymous-session-stays-ended): A session's Remember memory ends with the session, and an ended anonymous session stays ended
+- [BC2-154](BREAKING_CHANGES.v2.md#bc2-154-the-remember-tools-write-global-memory-only-when-toolsglobalwrite-allows-it): The Remember tools write global memory only when tools.global.write allows it
 
 - **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
   `.env` by default; remove `applyPort`.
@@ -625,6 +639,25 @@ Cache, config, CodeCall and the dashboard.
   ended. On protocol 2025-11-25 the same `codecall.execute` after a cancel is a new run.
 - Verify: cancel a paused run, then call `codecall.resume` with its `runId`: the answer's `_meta.code` is
   `RUN_CANCELLED`.
+
+**Remember: session memory ends with the session (BC2-151).**
+
+- Check: tools that store in `session` scope (the default) and read it back after the client ended the session, and
+  clients that send `initialize` again with the id of an anonymous session they ended. Providers of your own with a
+  method called `onSessionEnd`.
+- Change: store what must outlive a session in `user` scope. Have the client take the session id the `initialize`
+  answer gives. Rename an `onSessionEnd` method that is not meant to run when a session ends.
+- Verify: store a value, send `DELETE` for the session (204), then `initialize` with the same id: an anonymous session
+  gets a new id, and the value is gone.
+
+**Remember: who writes global memory through the tools (BC2-154).**
+
+- Check: each `RememberPlugin.init()` with `tools.enabled`, and whether your callers store or forget memory with
+  `scope: 'global'` through `remember_this` or `forget`.
+- Change: nothing if they don't. Otherwise set `tools: { global: { write: 'authenticated' } }` for signed-in callers,
+  or `'any'` for every caller as in 1.x, or store shared values from a tool of your own with `this.remember`.
+- Verify: `remember_this` with `scope: 'global'` from an anonymous caller answers `REMEMBER_SCOPE_NOT_ALLOWED`, and
+  `recall` with `scope: 'global'` still answers.
 
 **Remember: values stored before 2.0 (#1846).** 2.0 keeps an owner index beside each Remember value, and `quota`,
 the retention sweep and erasure work from it. Values a 1.x server stored have no index entry: quotas do not count them

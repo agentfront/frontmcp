@@ -21,6 +21,7 @@ import {
   isAnonymousSubject,
   isQualifiedUser,
   LazyCredentialLoader,
+  secretFromEnv,
   UNIDENTIFIED_SESSION_PREFIX,
   VaultSecretRequiredError,
   type AuthorizationVault,
@@ -369,7 +370,7 @@ function connectSiteOf(
 ): AuthProvidersConnectSite | undefined {
   if (!options.providers?.some((provider) => provider.connect)) return undefined;
   const scope = providers.getActiveScope();
-  const secret = getEnv('VAULT_SECRET') || getEnv('JWT_SECRET');
+  const secret = secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET');
   if (!secret) {
     logger.warn(
       'authProvidersVault connect links are signed with a random key of this process, since neither VAULT_SECRET nor ' +
@@ -400,7 +401,7 @@ function connectSiteOf(
  */
 function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, logger: FrontMcpLogger): VaultSecrets {
   if (options.keys?.length) return { keys: options.keys };
-  const pepper = getEnv('VAULT_SECRET') || undefined;
+  const pepper = secretFromEnv('VAULT_SECRET');
   const previousPeppers = (getEnv('VAULT_SECRET_PREVIOUS') ?? '')
     .split(',')
     .map((secret) => secret.trim())

@@ -89,6 +89,26 @@ describe('init generator', () => {
     expect(readJson(tree, 'nx.json').targetDefaults['@frontmcp/nx:build'].cache).toBe(false);
   });
 
+  it('puts its defaults first in a filtered target-defaults array, so the workspace entries still win', async () => {
+    const filtered = { filter: { projects: ['legacy-*'] }, cache: false };
+    writeJson(tree, 'nx.json', { targetDefaults: { '@frontmcp/nx:build': [filtered] } });
+
+    await initGenerator(tree, { skipFormat: true });
+    const once = readJson(tree, 'nx.json').targetDefaults['@frontmcp/nx:build'];
+    expect(once).toEqual([{ cache: true, dependsOn: ['^build'] }, filtered]);
+
+    await initGenerator(tree, { skipFormat: true });
+    expect(readJson(tree, 'nx.json').targetDefaults['@frontmcp/nx:build']).toEqual(once);
+  });
+
+  it('keeps an unfiltered first entry of a target-defaults array and fills in what it leaves out', async () => {
+    writeJson(tree, 'nx.json', { targetDefaults: { '@frontmcp/nx:test': [{ cache: false }] } });
+
+    await initGenerator(tree, { skipFormat: true });
+
+    expect(readJson(tree, 'nx.json').targetDefaults['@frontmcp/nx:test']).toEqual([{ cache: false }]);
+  });
+
   it('is idempotent', async () => {
     await initGenerator(tree, { skipFormat: true });
     const first = readJson(tree, 'nx.json');

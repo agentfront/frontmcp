@@ -46,6 +46,7 @@
         }
       }
     },
+    "./scripts/nx-typecheck-plugin.js",
     {
       "plugin": "@nx/webpack/plugin",
       "options": {
@@ -70,6 +71,23 @@
         "targetName": "test"
       },
       "exclude": ["apps/expenses-e2e/**/*"]
+    },
+    {
+      "plugin": "@nx/vite/plugin",
+      "options": {
+        "devTargetName": "dev",
+        "typecheckTargetName": "typecheck",
+        "buildTargetName": "build",
+        "serveTargetName": "serve",
+        "previewTargetName": "preview",
+        "serveStaticTargetName": "serve-static"
+      },
+      "include": [
+        "apps/e2e/demo-e2e-browser-bundle/**/*",
+        "apps/e2e/demo-e2e-react/**/*",
+        "apps/e2e/demo-e2e-renderer-showcase/**/*",
+        "apps/e2e/demo-e2e-webmcp/**/*"
+      ]
     }
   ],
   "targetDefaults": {
@@ -84,7 +102,14 @@
     },
     "@nx/esbuild:esbuild": {
       "cache": true,
-      "inputs": ["production", "^production"]
+      "inputs": [
+        "production",
+        "^production",
+        {
+          "dependentTasksOutputFiles": "**/*",
+          "transitive": true
+        }
+      ]
     },
     "build": {
       "cache": true,
@@ -100,5 +125,8 @@
       "updateDependents": "always"
     }
   },
-  "analytics": false
+  "analytics": false,
+  "affected": {
+    "legacy": true
+  }
 }

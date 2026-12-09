@@ -55,6 +55,7 @@ export {
 // Types
 export type {
   RememberScope,
+  RememberGlobalWrite,
   RememberEntry,
   RememberPluginOptions,
   RememberPluginOptionsInput,

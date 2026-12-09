@@ -217,3 +217,53 @@ describe('NotificationService - terminateSession', () => {
     });
   });
 });
+
+describe('NotificationService - session end hooks', () => {
+  it('runs the providers onSessionEnd hooks for the session it terminates', async () => {
+    const mockScope = createMockScope();
+    const runSessionEndHooks = jest.fn().mockResolvedValue(undefined);
+    (mockScope.providers as Record<string, unknown>)['runSessionEndHooks'] = runSessionEndHooks;
+    const service = new NotificationService(mockScope as never);
+
+    service.terminateSession('session-ended');
+    await service.sessionEndSettled('session-ended');
+
+    expect(runSessionEndHooks).toHaveBeenCalledWith('session-ended', expect.anything());
+  });
+
+  it('settles only once the hooks have run', async () => {
+    const mockScope = createMockScope();
+    let finish: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => (finish = resolve));
+    (mockScope.providers as Record<string, unknown>)['runSessionEndHooks'] = jest.fn(() => running);
+    const service = new NotificationService(mockScope as never);
+
+    service.terminateSession('session-slow');
+    let settled = false;
+    const waiting = service.sessionEndSettled('session-slow').then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    finish();
+    await waiting;
+    expect(settled).toBe(true);
+  });
+
+  it('settles at once for a session with no hooks running', async () => {
+    const service = new NotificationService(createMockScope() as never);
+
+    await expect(service.sessionEndSettled('never-ended')).resolves.toBeUndefined();
+  });
+
+  it('settles even when the hooks fail', async () => {
+    const mockScope = createMockScope();
+    (mockScope.providers as Record<string, unknown>)['runSessionEndHooks'] = jest
+      .fn()
+      .mockRejectedValue(new Error('down'));
+    const service = new NotificationService(mockScope as never);
+
+    service.terminateSession('session-failing');
+
+    await expect(service.sessionEndSettled('session-failing')).resolves.toBeUndefined();
+  });
+});

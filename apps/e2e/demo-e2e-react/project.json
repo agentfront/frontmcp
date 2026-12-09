@@ -6,16 +6,13 @@
   "tags": ["scope:e2e"],
   "targets": {
     "build": {
-      "executor": "@nx/vite:build",
-      "outputs": ["{options.outputPath}"],
+      "outputs": ["{projectRoot}/{options.outDir}", "{workspaceRoot}/dist/apps/e2e/demo-e2e-react"],
       "options": {
-        "outputPath": "dist/apps/e2e/demo-e2e-react"
+        "outDir": "../../../dist/apps/e2e/demo-e2e-react"
       }
     },
     "serve": {
-      "executor": "@nx/vite:dev-server",
       "options": {
-        "buildTarget": "demo-e2e-react:build",
         "port": 4402
       }
     },

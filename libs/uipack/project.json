@@ -121,10 +121,8 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/libs/uipack"],
+      "outputs": ["{workspaceRoot}/coverage/libs/uipack", "{workspaceRoot}/coverage/unit/uipack"],
       "options": {
-        "jestConfig": "libs/uipack/jest.config.ts",
         "passWithNoTests": true
       }
     }

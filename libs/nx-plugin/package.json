@@ -34,11 +34,11 @@
   },
   "dependencies": {
     "@frontmcp/skills": "1.15.2",
-    "@nx/devkit": "22.7.12",
+    "@nx/devkit": "24.1.1",
     "tslib": "^2.9.1"
   },
   "peerDependencies": {
-    "nx": ">=22.0.0"
+    "nx": ">=23.0.0"
   },
   "publishConfig": {
     "access": "public"

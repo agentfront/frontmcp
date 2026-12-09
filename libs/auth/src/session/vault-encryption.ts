@@ -30,6 +30,8 @@ import {
   randomBytes,
 } from '@frontmcp/utils';
 
+import { AuthInvalidInputError } from '../errors/auth-internal.errors';
+
 // ============================================
 // Types and Schemas
 // ============================================
@@ -71,11 +73,11 @@ export interface VaultKeyDerivationClaims {
  */
 export interface VaultEncryptionConfig {
   /**
-   * Server-side pepper added to key derivation
-   * This adds defense-in-depth: even with a stolen JWT,
-   * attacker needs the pepper to derive the key
+   * Server-side pepper added to key derivation, such as `VAULT_SECRET`. Required, and not empty: the other inputs of
+   * the derivation are values a store or a token holds, so the pepper is what keeps the key out of reach of whoever
+   * reads them.
    */
-  pepper?: string;
+  pepper: string;
   /**
    * Key derivation info string for HKDF
    * Allows domain separation between different uses
@@ -110,9 +112,14 @@ export class VaultEncryption {
   private readonly pepper: Uint8Array;
   private readonly hkdfInfo: string;
 
-  constructor(config: VaultEncryptionConfig = {}) {
-    // Convert pepper to Uint8Array, use empty if not provided
-    this.pepper = new TextEncoder().encode(config.pepper ?? '');
+  constructor(config: VaultEncryptionConfig) {
+    if (typeof config?.pepper !== 'string' || config.pepper.trim().length === 0) {
+      throw new AuthInvalidInputError(
+        'VaultEncryption needs a pepper that is not empty, such as VAULT_SECRET: every other input of its key ' +
+          'derivation is a value the store or the token holds',
+      );
+    }
+    this.pepper = new TextEncoder().encode(config.pepper);
     this.hkdfInfo = config.hkdfInfo ?? 'frontmcp-vault-v1';
   }
 

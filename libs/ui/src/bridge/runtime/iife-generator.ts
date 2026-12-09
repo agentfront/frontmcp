@@ -471,6 +471,8 @@ var ExtAppsAdapter = {
     return self.performHandshake(context);
   },
   handleMessage: function(context, event) {
+    // Only the host, the parent window, speaks for the view: not a frame inside it, an opener or a popup
+    if (event.source !== window.parent) return;
     if (!this.isOriginTrusted(event.origin)) return;
     var data = event.data;
     if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0') return;

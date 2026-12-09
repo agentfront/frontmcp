@@ -6,22 +6,24 @@
   "tags": ["scope:e2e"],
   "targets": {
     "build": {
-      "executor": "@nx/vite:build",
-      "outputs": ["{options.outputPath}"],
+      "outputs": ["{projectRoot}/{options.outDir}", "{workspaceRoot}/dist/apps/e2e/demo-e2e-browser-bundle"],
       "options": {
-        "outputPath": "dist/apps/e2e/demo-e2e-browser-bundle"
+        "outDir": "../../../dist/apps/e2e/demo-e2e-browser-bundle"
       }
     },
     "serve": {
-      "executor": "@nx/vite:dev-server",
       "options": {
-        "buildTarget": "demo-e2e-browser-bundle:build",
         "port": 4401
       }
     },
     "test:pw": {
       "executor": "nx:run-commands",
-      "dependsOn": [{ "projects": ["sdk", "react"], "target": "build" }],
+      "dependsOn": [
+        {
+          "projects": ["sdk", "react"],
+          "target": "build"
+        }
+      ],
       "options": {
         "command": "npx playwright test --config=apps/e2e/demo-e2e-browser-bundle/playwright.config.ts",
         "cwd": "{workspaceRoot}"

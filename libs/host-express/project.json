@@ -8,6 +8,7 @@
     "build-cjs": {
       "executor": "@nx/esbuild:esbuild",
       "outputs": ["{options.outputPath}"],
+      "dependsOn": ["^build"],
       "options": {
         "outputPath": "libs/host-express/dist",
         "main": "libs/host-express/src/index.ts",
@@ -27,8 +28,7 @@
           },
           "external": ["@frontmcp/sdk"]
         }
-      },
-      "dependsOn": ["^build"]
+      }
     },
     "build-esm": {
       "executor": "@nx/esbuild:esbuild",
@@ -63,13 +63,6 @@
           "node scripts/escape-non-ascii.mjs libs/host-express/dist"
         ],
         "parallel": false
-      }
-    },
-    "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/host-express"],
-      "options": {
-        "jestConfig": "libs/host-express/jest.config.ts"
       }
     },
     "publish": {
