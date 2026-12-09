@@ -179,4 +179,22 @@ describe('createSecureStore', () => {
     expect(await withFactoryPepper.backend.get('u:ns', 'k')).toBeNull();
     await adapter.disconnect();
   });
+  it('a blank encryption.pepper falls back to the factory pepper', async () => {
+    const adapter = new MemoryStorageAdapter();
+    await adapter.connect();
+    const blankConfig = await createSecureStore({
+      config: { redis: { host: 'localhost', port: 6379 }, encryption: { pepper: '   ' } },
+      pepper: 'factory-pepper-32-bytes-minimum-aa',
+      storage: adapter,
+    });
+    await blankConfig.backend.set('u:ns', 'k', 'secret');
+
+    const factoryOnly = await createSecureStore({
+      config: 'memory',
+      pepper: 'factory-pepper-32-bytes-minimum-aa',
+      storage: adapter,
+    });
+    expect(await factoryOnly.backend.get('u:ns', 'k')).toBe('secret');
+    await adapter.disconnect();
+  });
 });

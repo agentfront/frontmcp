@@ -988,6 +988,22 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return pending;
   }
 
+  private emptyVaultSecretNoted = false;
+
+  /**
+   * The secret the credential vault and the secure store derive their keys from: `VAULT_SECRET`, else
+   * `JWT_SECRET`. A variable that is set but empty (or only whitespace) counts as unset, with a warning:
+   * an empty secret would leave keys anyone who reads the storage can derive.
+   */
+  private vaultSecretFromEnv(): string | undefined {
+    const vaultSecret = getEnv('VAULT_SECRET');
+    if (vaultSecret !== undefined && !vaultSecret.trim() && !this.emptyVaultSecretNoted) {
+      this.emptyVaultSecretNoted = true;
+      this.logger.warn('VAULT_SECRET is set but empty; it is ignored, as if unset (JWT_SECRET is used when set).');
+    }
+    return [vaultSecret, getEnv('JWT_SECRET')].find((value): value is string => !!value?.trim());
+  }
+
   private async initializeCredentialVault(): Promise<void> {
     // Public mode has no authenticate() verifier and no stable sub — no vault.
     if (isPublicMode(this.options)) {
@@ -1006,10 +1022,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       storage = memory;
     }
 
-    // Pepper: VAULT_SECRET ?? JWT_SECRET, else the in-memory default secret.
-    // SessionCredentialVault warns when no env secret is set (random fallback);
-    // we pass the decoded server secret so behavior matches the token signer.
-    const pepper = getEnv('VAULT_SECRET') ?? getEnv('JWT_SECRET') ?? undefined;
+    // Pepper: VAULT_SECRET, else JWT_SECRET (an empty value counts as unset).
+    // SessionCredentialVault warns when neither is set (random fallback).
+    const pepper = this.vaultSecretFromEnv();
 
     this.credentialVaultImpl = new SessionCredentialVault({
       storage,
@@ -1081,7 +1096,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     // Built-in encrypted backings derive their pepper from the server JWT secret
     // (matching the token signer / credential vault) unless overridden in config.
-    const pepper = getEnv('VAULT_SECRET') ?? getEnv('JWT_SECRET') ?? new TextDecoder().decode(this.secret);
+    const pepper = this.vaultSecretFromEnv() ?? new TextDecoder().decode(this.secret);
 
     const resolved = await createSecureStore({
       config,

@@ -106,7 +106,8 @@ export class SessionCredentialVault {
     this.pendingTtlMs = options.pendingTtlMs ?? DEFAULT_PENDING_TTL_MS;
     this.logger = options.logger ?? noopAuthLogger;
 
-    const pepper = options.pepper ?? resolveVaultPepper(this.logger);
+    // An empty pepper counts as none: keys derived without a secret are derivable from the storage alone
+    const pepper = options.pepper?.trim() ? options.pepper : resolveVaultPepper(this.logger, options.pepper);
     this.encryption = new VaultEncryption({ pepper, hkdfInfo: 'frontmcp-session-credential-vault-v1' });
   }
 
@@ -365,10 +366,14 @@ export class SessionCredentialVault {
 /**
  * Resolve the vault pepper from the environment, warning (and using a random
  * per-process fallback) when neither `VAULT_SECRET` nor `JWT_SECRET` is set.
+ * A variable (or a `pepper` option) that is set but empty counts as unset.
  */
-function resolveVaultPepper(logger: AuthLogger): string {
-  const fromEnv = getEnv('VAULT_SECRET') ?? getEnv('JWT_SECRET');
-  if (fromEnv && fromEnv.trim().length > 0) return fromEnv;
+function resolveVaultPepper(logger: AuthLogger, givenPepper?: string): string {
+  if (givenPepper !== undefined) {
+    logger.warn('SessionCredentialVault: the pepper option is empty; it is ignored, as if unset.');
+  }
+  const fromEnv = [getEnv('VAULT_SECRET'), getEnv('JWT_SECRET')].find((value) => !!value?.trim());
+  if (fromEnv) return fromEnv;
   logger.warn(
     'SessionCredentialVault: neither VAULT_SECRET nor JWT_SECRET is set; using a random per-process pepper. ' +
       'Stored credentials will NOT survive a restart and cannot be shared across instances. ' +
