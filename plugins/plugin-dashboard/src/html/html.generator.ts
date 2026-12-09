@@ -608,7 +608,10 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
           onEdgesChange,
           nodeTypes,
           fitView: true,
-          fitViewOptions: { padding: 0.2 },
+          // 13 reads a bare number as pixels; 8% is what 0.2 gave in 12
+          fitViewOptions: { padding: '8%' },
+          // 12's default; 13 follows the system color scheme
+          forceColorMode: 'light',
           minZoom: 0.1,
           maxZoom: 2,
         },

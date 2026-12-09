@@ -2280,3 +2280,25 @@ transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose|entitie
 ```
 
 **Automatic fix:** no
+
+## BC2-159: The flow renderer needs @xyflow/react 13
+
+**Package:** `@frontmcp/ui`, `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/ui` takes `@xyflow/react` `^12.0.0` as an optional peer, and its flow renderer (`@frontmcp/ui/renderer/flow`) loads `@xyflow/react@12` and its stylesheet from esm.sh when the package is not installed. In 2.0 the peer is `^13.0.0` and the fallback loads 13: next to an installed `@xyflow/react` 12, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. The renderer looks the same: it sets `forceColorMode: 'light'`, 12's default, where 13 follows the system color scheme. The dashboard plugin's default `cdn.xyflow` and `cdn.xyflowCss` move to 13 too, and its graph keeps 12's look with `forceColorMode: 'light'` and a fit padding of `'8%'`, as 13 reads a bare number as pixels. To prepare: move an installed `@xyflow/react` to 13 (`npm i @xyflow/react@^13`), and move a `cdn.xyflow` or `cdn.xyflowCss` override that pins 12 to 13. Code of your own that uses React Flow follows its 13 migration guide: `onNodesChange` receives a changeset, `useStore` is split into one store per part, `colorMode` is replaced by `forceColorMode`, and a bare `fitViewOptions.padding` is pixels.
+
+**Before:**
+
+```json
+// 1.x: package.json
+{ "dependencies": { "@frontmcp/ui": "^1.15.0", "@xyflow/react": "^12.11.0" } }
+```
+
+**After:**
+
+```json
+// 2.0: React Flow 13
+{ "dependencies": { "@frontmcp/ui": "^2.0.0", "@xyflow/react": "^13.0.3" } }
+```
+
+**Automatic fix:** no

@@ -596,15 +596,19 @@ The MCP Skills extension (SEP-2640) only.
 
 ### UI
 
-Widget serving modes.
+Widget serving modes and renderer peers.
 
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
+- [BC2-159](BREAKING_CHANGES.v2.md#bc2-159-the-flow-renderer-needs-xyflowreact-13): The flow renderer needs @xyflow/react 13
 
 **What to check.** Search your code and configs for `servingMode: 'hybrid'` (or `"hybrid"`): on a tool's `ui`, and in `@FrontMcp({ ui })` or `@App({ ui })`. Then search your tests and clients for `ui/component`, and for `hasToolUI()` assertions that expect `false`.
 
 **What to change.** Set `servingMode: 'static'`: `frontmcp upgrade` rewrites `'hybrid'` to `'static'` in TypeScript and JavaScript files. It is what `'hybrid'` already did for the clients it served, and 2.0 serves it to every UI-capable client, Claude included, instead of none. Drop any code that reads `_meta['ui/component']`: 2.0 no longer sends it, nor `ui/type` and `ui/mimeType` with it. In tests, `hasToolUI()` is now `true` for a widget served from its `ui://` resource; where a test meant "no page in the result", assert `expect(result).toNotHaveMetaKey('ui/html')`.
 
 **How to verify.** TypeScript compiles with no `'hybrid'` left. The server starts without the warning that names BC2-043. A `tools/call` of the tool, from any UI-capable client, has no `ui/component` key, and `tools/list` gives the tool `_meta.ui.resourceUri`, which `resources/read` serves.
+
+**React Flow (BC2-159).** Move an installed `@xyflow/react` to 13 (`npm i @xyflow/react@^13`), and any dashboard
+`cdn.xyflow` or `cdn.xyflowCss` override that pins 12. A flow renders as in 1.x.
 
 ### Plugins
 

@@ -53,7 +53,7 @@ describe('generateDashboardHtml', () => {
       const options = dashboardPluginOptionsSchema.parse({});
       const html = generateDashboardHtml(options);
 
-      expect(html).toContain('<link rel="stylesheet" href="https://esm.sh/@xyflow/react@12/dist/style.css"');
+      expect(html).toContain('<link rel="stylesheet" href="https://esm.sh/@xyflow/react@13/dist/style.css"');
     });
 
     it('should include custom CDN URLs', () => {
