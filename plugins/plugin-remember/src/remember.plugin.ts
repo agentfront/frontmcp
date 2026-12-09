@@ -7,6 +7,7 @@ import {
   isVercelKvProvider,
   Plugin,
   ProviderScope,
+  ScopeEntry,
   storeProvider,
   type FrontMcpConfigType,
   type PluginStoreInBrowser,
@@ -22,7 +23,13 @@ import RememberMemoryProvider from './providers/remember-memory.provider';
 import RememberRedisProvider from './providers/remember-redis.provider';
 import RememberVercelKvProvider from './providers/remember-vercel-kv.provider';
 import { RememberConfigurationError } from './remember.errors';
-import { RememberAccessorToken, RememberConfigToken, RememberStoreToken } from './remember.symbols';
+import { RememberSessionEnd } from './remember.session-end';
+import {
+  RememberAccessorToken,
+  RememberConfigToken,
+  RememberSessionEndToken,
+  RememberStoreToken,
+} from './remember.symbols';
 import type { RememberPluginOptions, RememberPluginOptionsInput } from './remember.types';
 import { createRememberTools } from './tools/remember-tools.factory';
 
@@ -272,6 +279,18 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
       name: 'remember:config',
       provide: RememberConfigToken,
       useValue: config,
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Session end: a session's session- and tool-scoped memory ends with it
+    // ─────────────────────────────────────────────────────────────────────────
+
+    providers.push({
+      name: 'remember:session-end',
+      provide: RememberSessionEndToken,
+      inject: () => [RememberStoreToken, ScopeEntry, FrontMcpLogger] as const,
+      useFactory: (store, scope, logger) =>
+        new RememberSessionEnd(store, config.keyPrefix ?? 'remember:', scope, logger.child('RememberPlugin')),
     });
 
     // ─────────────────────────────────────────────────────────────────────────

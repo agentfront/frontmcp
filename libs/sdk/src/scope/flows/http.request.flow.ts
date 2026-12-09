@@ -1149,6 +1149,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         return;
       }
 
+      // What plugins kept under the session id (Remember's session memory) is released before the 204
+      await this.scope.notifications.whenSessionEndSettled(sessionId);
       this.logger.info(`[${this.requestId}] Session terminated: ${sessionId.slice(0, 20)}...`);
       // Only a confirmed end makes a later DELETE of this id a 404; after an uncertain cleanup it tries again.
       if (cleanupUncertain) {

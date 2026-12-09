@@ -194,6 +194,19 @@ function noteForeignTokenRefused(logger: { warn(message: string): void }): void 
   );
 }
 
+let endedSessionReopenNoted = false;
+
+/** Say once per process that public mode opened an ended session id again, and how to refuse that. */
+function noteEndedSessionReopened(logger: { warn(message: string): void }): void {
+  if (endedSessionReopenNoted) return;
+  endedSessionReopenNoted = true;
+  logger.warn(
+    'A public-mode initialize presented a session id whose session was ended (DELETE) and opened it again. ' +
+      'A public session id is bound to no caller, so whoever holds an ended id can open it this way. Set ' +
+      'auth.reopenEndedSessions to false to give such an initialize a new session instead; 2.0 makes false the default.',
+  );
+}
+
 /** Public mode's `sessionTtl` when the options were not parsed with its default. */
 const DEFAULT_PUBLIC_SESSION_TTL_SECONDS = 3600;
 
@@ -228,6 +241,11 @@ interface AnonymousSessionOptions {
   sessionIdHeader?: string;
   /** How long a session id may resume its session after it was minted, in seconds (public mode's `sessionTtl`). */
   sessionTtlSeconds?: number;
+  /**
+   * Public mode's `reopenEndedSessions`: whether an `initialize` that presents the id of a session ended on
+   * this instance opens that session again. Unset reopens it and warns once.
+   */
+  reopenEndedSessions?: boolean;
 }
 
 @Flow({
@@ -306,8 +324,17 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       const decrypted = decryptPublicSession(sessionIdHeader, authSignature);
       const outlived =
         !!decrypted && sessionTtlSeconds !== undefined && decrypted.iat + sessionTtlSeconds <= Date.now() / 1000;
+      // An `initialize` that presents the id of a session ended here opens it again (#474), unless public
+      // mode's `reopenEndedSessions` is false: then it gets a new session, and the ended id stays refused.
+      const endedHere = !!decrypted && isInitialize && !!this.scope.notifications?.isSessionTerminated(sessionIdHeader);
+      const refuseEnded = endedHere && authMode === 'public' && options.reopenEndedSessions === false;
       const existingPayload =
-        outlived || (decrypted && isInitialize && decrypted.nodeId !== machineId) ? undefined : decrypted;
+        outlived || refuseEnded || (decrypted && isInitialize && decrypted.nodeId !== machineId)
+          ? undefined
+          : decrypted;
+      if (existingPayload && endedHere && authMode === 'public' && options.reopenEndedSessions === undefined) {
+        noteEndedSessionReopened(this.logger);
+      }
       // `decryptPublicSession` already rejects any payload not signed with this
       // exact signature, so a session issued for one mode — or, in static mode,
       // for a DIFFERENT token — never reaches here.
@@ -559,6 +586,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       scopes: authOptions.anonymousScopes ?? ['anonymous'],
       sessionIdHeader: this.state.sessionIdHeader,
       sessionTtlSeconds: authOptions.sessionTtl ?? DEFAULT_PUBLIC_SESSION_TTL_SECONDS,
+      reopenEndedSessions: authOptions.reopenEndedSessions,
     });
   }
 

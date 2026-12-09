@@ -460,6 +460,12 @@ export class NotificationService {
   /** Which termination of each terminated session is current, so a DELETE records only the end it made. */
   private readonly terminationEpochs = new Map<string, number>();
   private terminationCount = 0;
+  /** Called with the id of each session that ends, to release what was kept for it elsewhere (`onSessionEnd`). */
+  private readonly sessionEndListeners = new Set<(sessionId: string) => void | Promise<void>>();
+  /** The session end listeners still running, per session id (`whenSessionEndSettled`). */
+  private readonly pendingSessionEnds = new Map<string, Promise<void>>();
+  /** How long a DELETE waits for the session end listeners before it answers. */
+  private static readonly SESSION_END_WAIT_MS = 2000;
   /** Maximum number of terminated sessions to track before eviction */
   private static readonly MAX_TERMINATED_SESSIONS = 10000;
 
@@ -624,8 +630,63 @@ export class NotificationService {
     this.logger.verbose(
       `Terminated session: ${sessionId.slice(0, 20)}... (total terminated: ${this.terminatedSessions.size})`,
     );
+    this.notifySessionEnd(sessionId);
 
     return wasRegistered;
+  }
+
+  /**
+   * Call `listener` with the id of every session that ends from now on: ended by its client (DELETE), on
+   * this instance or through another one, or found deleted from the session store. A plugin uses it to
+   * release what it kept under the session id, so an `initialize` that opens the id again starts empty.
+   * The listener may run more than once for one session (each instance that held it ends it). A DELETE
+   * waits for it (up to 2 seconds) before it answers; what it throws is logged.
+   *
+   * @returns A function that removes the listener.
+   */
+  onSessionEnd(listener: (sessionId: string) => void | Promise<void>): () => void {
+    this.sessionEndListeners.add(listener);
+    return () => {
+      this.sessionEndListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Resolves once the session end listeners called for `sessionId` finished, or after `timeoutMs`. A DELETE waits
+   * for them, so what they release is gone by the time the client reads the 204.
+   */
+  async whenSessionEndSettled(
+    sessionId: string,
+    timeoutMs: number = NotificationService.SESSION_END_WAIT_MS,
+  ): Promise<void> {
+    const pending = this.pendingSessionEnds.get(sessionId);
+    if (!pending) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+      (timer as { unref?: () => void }).unref?.();
+    });
+    try {
+      await Promise.race([pending, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private notifySessionEnd(sessionId: string): void {
+    if (this.sessionEndListeners.size === 0) return;
+    const runs = [...this.sessionEndListeners].map(async (listener) => {
+      try {
+        await listener(sessionId);
+      } catch (error) {
+        this.logger.warn(`A session end listener failed for ${sessionId.slice(0, 20)}...: ${String(error)}`);
+      }
+    });
+    const previous = this.pendingSessionEnds.get(sessionId);
+    const settled: Promise<void> = Promise.all([previous, ...runs]).then(() => {
+      if (this.pendingSessionEnds.get(sessionId) === settled) this.pendingSessionEnds.delete(sessionId);
+    });
+    this.pendingSessionEnds.set(sessionId, settled);
   }
 
   /**
@@ -1386,6 +1447,8 @@ export class NotificationService {
     this.terminatedSessions.clear();
     this.endedSessions.clear();
     this.terminationEpochs.clear();
+    this.sessionEndListeners.clear();
+    this.pendingSessionEnds.clear();
 
     this.logger.info('Notification service destroyed');
   }
