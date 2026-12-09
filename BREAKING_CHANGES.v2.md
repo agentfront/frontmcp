@@ -2109,3 +2109,30 @@ class DraftStore implements OnSessionEnd {
 ```
 
 **Automatic fix:** no
+
+## BC2-152: An empty VAULT_SECRET is unset, and VaultEncryption requires a pepper
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x an environment variable that was set but empty counted as a value in some places: with `VAULT_SECRET=` (an empty line in a `.env` file or a manifest) and `JWT_SECRET` set, a `local` mode server's credential vault, which keeps the credentials `authenticate()` returns, derived its keys with an empty pepper instead of `JWT_SECRET`, so its keys came from values its token storage holds. A `VAULT_SECRET` of only spaces was taken as the secret by `authProvidersVault` too. `new VaultEncryption()` and `createEncryptedVault()` without a `pepper` derived with an empty one. In 2.0 an empty or blank `VAULT_SECRET` (and `JWT_SECRET` where it is the fallback) is unset everywhere: the credential vault and the secure store use `JWT_SECRET` next, then a random key of the process with a warning; `authProvidersVault` on a shared store refuses to start in production with `VaultSecretRequiredError` (BC2-025), and connect links and the credential audit key take the next source. `VaultEncryption` requires a `pepper` that is not empty or blank, and `createEncryptedVault()` requires one too: either throws `AuthInvalidInputError` otherwise, and the `pepper` option of `SessionCredentialVault` falls back to the environment when it is empty. Credentials a 1.x server stored with an empty pepper are not read by 2.0: their owners connect again. Unchanged: a `VAULT_SECRET` that is set, the key derivation itself, and `VAULT_SECRET_PREVIOUS`. To prepare: remove empty `VAULT_SECRET=` lines or give them a value, and pass a pepper to `new VaultEncryption()` and `createEncryptedVault()`.
+
+**Before:**
+
+```typescript
+// 1.x: VAULT_SECRET= (empty) with JWT_SECRET set
+// a local-mode server's credential vault derives its keys with an empty pepper
+const encryption = new VaultEncryption(); // pepper ''
+const { vault } = createEncryptedVault(redis); // pepper ''
+```
+
+**After:**
+
+```typescript
+// 2.0: VAULT_SECRET= is unset, so the credential vault derives with JWT_SECRET
+// (and authProvidersVault on a shared store refuses to start in production)
+const encryption = new VaultEncryption({ pepper: process.env.VAULT_SECRET! });
+const { vault } = createEncryptedVault(redis, { pepper: process.env.VAULT_SECRET! });
+// new VaultEncryption() or { pepper: '' } throws AuthInvalidInputError
+```
+
+**Automatic fix:** no

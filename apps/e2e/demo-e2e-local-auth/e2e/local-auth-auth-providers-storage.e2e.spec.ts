@@ -175,6 +175,31 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
     expect(outcome).not.toContain(JWT_SECRET);
   }, 120000);
 
+  it('treats a VAULT_SECRET of only spaces as unset: production does not start, and names it', async () => {
+    const outcome = await startServer('production-blank', join(directory, 'production-blank.sqlite'), {
+      VAULT_SECRET: '   ',
+      NODE_ENV: 'production',
+      MCP_SESSION_SECRET,
+    }).then(
+      async (server) => {
+        await server.stop();
+        return 'started';
+      },
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+
+    expect(outcome).toMatch(/VAULT_SECRET is required in production/);
+  }, 120000);
+
+  it('treats a VAULT_SECRET of only spaces as unset in development: no key is derived from it', async () => {
+    expect(
+      await githubTokensAcrossARestart(join(directory, 'blank-vault-secret.sqlite'), {
+        VAULT_SECRET: '   ',
+        NODE_ENV: 'development',
+      }),
+    ).toEqual({ beforeRestart: 'github-first-1', afterRestart: 'github-second-1' });
+  }, 180000);
+
   it('serves a credential across a restart in production with VAULT_SECRET', async () => {
     expect(
       await githubTokensAcrossARestart(join(directory, 'production-vault-secret.sqlite'), {

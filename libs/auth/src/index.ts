@@ -636,6 +636,7 @@ export {
   isSameOwner,
   QUALIFIED_USER_FAMILY,
   qualifiedUser,
+  secretFromEnv,
   subjectOfOwner,
   userStoreKeyPart,
 } from './utils';
