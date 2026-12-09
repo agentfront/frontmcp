@@ -986,14 +986,15 @@ export class QuotaExceededError extends PublicMcpError {
 }
 
 /**
- * An anonymous caller asked for a tool or prompt that `publicAccess` does not list: the entry exists, signed-in
- * callers may use it. `tools/call` answers it with an `isError: true` result whose `_meta.code` is
- * `'PUBLIC_ACCESS_DENIED'`; `prompts/get` and `completion/complete` answer JSON-RPC -32003 (FORBIDDEN).
+ * An anonymous caller asked for a tool, prompt or resource that `publicAccess` does not list: the entry exists,
+ * signed-in callers may use it. `tools/call` answers it with an `isError: true` result whose `_meta.code` is
+ * `'PUBLIC_ACCESS_DENIED'`; `prompts/get`, `resources/read`, `resources/subscribe` and `completion/complete` answer
+ * JSON-RPC -32003 (FORBIDDEN).
  */
 export class PublicAccessDeniedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
 
-  constructor(kind: 'tool' | 'prompt', name: string) {
+  constructor(kind: 'tool' | 'prompt' | 'resource', name: string) {
     super(`The ${kind} "${name}" is not available to anonymous callers`, 'PUBLIC_ACCESS_DENIED', 403);
   }
 

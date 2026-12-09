@@ -107,12 +107,30 @@ export function allowsPublicAccess(options: AuthOptions): boolean {
 
 /**
  * Whether a public server admits anonymous callers, which `foreignTokens: 'auto'` serves a foreign JWT as
- * (BC2-023): unless `publicAccess` lists no tool and no prompt for them.
+ * (BC2-023): unless `publicAccess` lists no tool, no prompt and no resource for them.
  */
 export function admitsAnonymousCallers(options: PublicAuthOptions): boolean {
   const publicAccess = options.publicAccess;
   const none = (allowed: 'all' | string[] | undefined) => Array.isArray(allowed) && allowed.length === 0;
-  return !(publicAccess && none(publicAccess.tools) && none(publicAccess.prompts));
+  return !(
+    publicAccess &&
+    none(publicAccess.tools) &&
+    none(publicAccess.prompts) &&
+    none(publicAccessResourcesOf(publicAccess))
+  );
+}
+
+/**
+ * The resources `publicAccess` lets an anonymous caller read: its `resources`, else what `tools` implies, `'all'`
+ * when `tools` is `'all'` (or unset) and none when `tools` is a list, so a server that lists its public tools does
+ * not leave every resource readable.
+ */
+export function publicAccessResourcesOf(publicAccess: {
+  tools?: 'all' | string[];
+  resources?: 'all' | string[];
+}): 'all' | string[] {
+  if (publicAccess.resources !== undefined) return publicAccess.resources;
+  return Array.isArray(publicAccess.tools) ? [] : 'all';
 }
 
 /**

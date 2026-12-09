@@ -25,7 +25,7 @@ import type {
 // ============================================
 
 /**
- * Public access configuration for tools/prompts
+ * Public access configuration for tools, prompts and resources
  */
 export const publicAccessConfigSchema = z.object({
   /**
@@ -39,6 +39,13 @@ export const publicAccessConfigSchema = z.object({
    * @default 'all'
    */
   prompts: z.union([z.literal('all'), z.array(z.string())]).default('all'),
+
+  /**
+   * Allow all resources or explicit whitelist. A resource is listed by its URI or name, a template by its
+   * URI template or name. Left out, it follows `tools`: `'all'` when `tools` is `'all'`, and none when
+   * `tools` is a list (`publicAccessResourcesOf`).
+   */
+  resources: z.union([z.literal('all'), z.array(z.string())]).optional(),
 
   /**
    * Rate limit per IP per minute

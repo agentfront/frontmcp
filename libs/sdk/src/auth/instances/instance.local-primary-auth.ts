@@ -27,6 +27,7 @@ import {
   requiresSignedInBrowser,
   reservePrincipalClaims,
   resolveUpstreamClient,
+  secretFromEnv,
   SessionCredentialVault,
   StorageAuthorizationStore,
   StorageConsentStore,
@@ -1060,10 +1061,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       storage = memory;
     }
 
-    // Pepper: VAULT_SECRET ?? JWT_SECRET, else the in-memory default secret.
-    // SessionCredentialVault warns when no env secret is set (random fallback);
-    // we pass the decoded server secret so behavior matches the token signer.
-    const pepper = getEnv('VAULT_SECRET') ?? getEnv('JWT_SECRET') ?? undefined;
+    // Pepper: VAULT_SECRET, else JWT_SECRET, each only when set and not blank (an empty VAULT_SECRET is unset);
+    // without either SessionCredentialVault warns and uses a random per-process pepper.
+    const pepper = secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET');
 
     this.credentialVaultImpl = new SessionCredentialVault({
       storage,
@@ -1135,7 +1135,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     // Built-in encrypted backings derive their pepper from the server JWT secret
     // (matching the token signer / credential vault) unless overridden in config.
-    const pepper = getEnv('VAULT_SECRET') ?? getEnv('JWT_SECRET') ?? new TextDecoder().decode(this.secret);
+    const pepper =
+      secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET') ?? new TextDecoder().decode(this.secret);
 
     const resolved = await createSecureStore({
       config,

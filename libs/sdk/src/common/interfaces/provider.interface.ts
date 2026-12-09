@@ -33,6 +33,15 @@ export interface OnShutdown {
 }
 
 /**
+ * A GLOBAL provider whose `onSessionEnd()` runs when a session ends: its client ended it with a DELETE, or it was ended
+ * or deleted through another instance. It runs on each instance that hears of the end, so it must be safe to run more
+ * than once, within `lifecycle.shutdownHookTimeoutMs`. Use it to release what the provider keeps for the session.
+ */
+export interface OnSessionEnd {
+  onSessionEnd(sessionId: string): void | Promise<void>;
+}
+
+/**
  * Helper to define factory providers without tuple widening.
  * Enforces that `useFactory` params follow the `inject()` tokens (order + arity).
  *

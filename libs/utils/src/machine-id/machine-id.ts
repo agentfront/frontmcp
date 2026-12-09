@@ -17,7 +17,8 @@
  *
  * **Standalone** (default — `node` or `cli` build targets):
  *   1. MACHINE_ID env var (explicit override)
- *   2. File persistence at `.frontmcp/machine-id` (dev mode)
+ *   2. File persistence at `.frontmcp/machine-id` (dev mode): only a regular file of this user's, in a folder of
+ *      this user's, that no other user can write, never through a symbolic link; written with mode 0600
  *   3. Random UUID (production)
  */
 
@@ -48,25 +49,84 @@ function resolveMachineIdPath(): string {
   return path.isAbsolute(machineIdPath) ? machineIdPath : path.resolve(cwd, machineIdPath);
 }
 
-function loadMachineIdSync(): string | null {
-  if (!isDevPersistenceEnabled()) return null;
+/**
+ * What the machine id file at the path gives: the id it holds, and whether a new id may be written there. The file and
+ * its folder must belong to this user, with no group or other write bit, and neither may be a symbolic link: a file
+ * another local user planted (in a shared working directory, say) would choose the key of this server's dev sessions,
+ * and a link would have the write land in a file it points at.
+ */
+interface MachineIdFile {
+  id?: string;
+  /** Whether a new id may be written: no file is there, or one of ours that holds no valid id. */
+  writable: boolean;
+  /** Whether a file of ours holding no valid id must be removed before the new one is written. */
+  replace?: boolean;
+}
 
-  const machineIdPath = resolveMachineIdPath();
+type Fs = typeof import('fs');
+
+/** Why a file or folder is refused, or undefined when it is this user's and only this user can write it. */
+function refusalOf(stats: import('fs').Stats, kind: 'file' | 'folder'): string | undefined {
+  if (stats.isSymbolicLink()) return `the ${kind} is a symbolic link`;
+  if (kind === 'file' ? !stats.isFile() : !stats.isDirectory()) return `it is not a ${kind}`;
+  const uid = typeof process !== 'undefined' && typeof process.getuid === 'function' ? process.getuid() : undefined;
+  if (uid === undefined) return undefined; // Windows: no POSIX owner or mode
+  if (stats.uid !== uid) return `the ${kind} belongs to another user`;
+  if ((stats.mode & 0o022) !== 0) return `other users can write the ${kind}`;
+  return undefined;
+}
+
+function lstatOrUndefined(fs: Fs, path: string): import('fs').Stats | undefined {
   try {
-    const fs = require('fs') as typeof import('fs');
-    const content = fs.readFileSync(machineIdPath, 'utf8').trim();
-    if (/^[0-9a-f-]{32,36}$/i.test(content)) return content;
-    console.warn(`[MachineId] Invalid format at ${machineIdPath}, will regenerate`);
-    return null;
+    return fs.lstatSync(path);
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[MachineId] Failed to load from ${machineIdPath}: ${(error as Error).message}`);
-    }
-    return null;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
 }
 
-function saveMachineIdAsync(machineId: string): void {
+function loadMachineIdSync(): MachineIdFile {
+  if (!isDevPersistenceEnabled()) return { writable: false };
+
+  const machineIdPath = resolveMachineIdPath();
+  try {
+    const fs = require('fs') as Fs;
+    const path = require('path') as typeof import('path');
+    const folder = lstatOrUndefined(fs, path.dirname(machineIdPath));
+    const folderRefusal = folder && refusalOf(folder, 'folder');
+    if (folderRefusal) {
+      console.warn(`[MachineId] Ignoring ${machineIdPath}: ${folderRefusal}`);
+      return { writable: false };
+    }
+    const file = lstatOrUndefined(fs, machineIdPath);
+    if (!file) return { writable: true };
+    const fileRefusal = refusalOf(file, 'file');
+    if (fileRefusal) {
+      console.warn(`[MachineId] Ignoring ${machineIdPath}: ${fileRefusal}`);
+      return { writable: false };
+    }
+    // Opened without following a link, and checked again on the open file, so a swap after the lstat is not read
+    const fd = fs.openSync(machineIdPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const opened = refusalOf(fs.fstatSync(fd), 'file');
+      if (opened) {
+        console.warn(`[MachineId] Ignoring ${machineIdPath}: ${opened}`);
+        return { writable: false };
+      }
+      const content = fs.readFileSync(fd, 'utf8').trim();
+      if (/^[0-9a-f-]{32,36}$/i.test(content)) return { id: content, writable: false };
+    } finally {
+      fs.closeSync(fd);
+    }
+    console.warn(`[MachineId] Invalid format at ${machineIdPath}, will regenerate`);
+    return { writable: true, replace: true };
+  } catch (error: unknown) {
+    console.warn(`[MachineId] Failed to load from ${machineIdPath}: ${(error as Error).message}`);
+    return { writable: false };
+  }
+}
+
+function saveMachineIdAsync(machineId: string, replace = false): void {
   if (!isDevPersistenceEnabled()) return;
 
   const machineIdPath = resolveMachineIdPath();
@@ -77,7 +137,14 @@ function saveMachineIdAsync(machineId: string): void {
     try {
       const fsp = require('fs').promises as typeof import('fs/promises');
       await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-      await fsp.writeFile(machineIdPath, machineId, { mode: 0o600 });
+      if (replace) await fsp.unlink(machineIdPath);
+      // Created here, never opened when something is already at the path: a link planted there is not followed
+      const handle = await fsp.open(machineIdPath, 'wx', 0o600);
+      try {
+        await handle.writeFile(machineId);
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
       console.warn(`[MachineId] Failed to save to ${machineIdPath}: ${(error as Error).message}`);
     }
@@ -120,10 +187,10 @@ function computeMachineId(): string {
   }
 
   // 3. Standalone: file persistence in dev, random in prod (default behavior)
-  const loadedId = loadMachineIdSync();
-  if (loadedId) return loadedId;
+  const file = loadMachineIdSync();
+  if (file.id) return file.id;
   const newId = randomUUID();
-  saveMachineIdAsync(newId);
+  if (file.writable) saveMachineIdAsync(newId, file.replace);
   return newId;
 }
 

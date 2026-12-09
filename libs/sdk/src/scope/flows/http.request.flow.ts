@@ -10,7 +10,7 @@ import { GuardStorageUnavailableError, type GuardManager } from '@frontmcp/guard
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { randomUUID } from '@frontmcp/utils';
 
-import { sessionVerifyOutputSchema } from '../../auth/flows/session.verify.flow';
+import { isAnonymousSessionPayload, sessionVerifyOutputSchema } from '../../auth/flows/session.verify.flow';
 import {
   authInfoFromAuthorization,
   authorizeSessionTermination,
@@ -710,9 +710,11 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           // EXCEPTION: initialize with a valid signed session ID re-initializes under the
           // same session ID. The session is unmarked from terminated so subsequent requests
           // (notifications/initialized, tools/list, etc.) work normally.
+          // An anonymous session's id is bound to no token, so it is never re-initialized: session
+          // verification gives such an initialize a new id, and this answers 404 should one get here.
           if (this.scope.notifications.isSessionTerminated(sessionId)) {
             const body = request.body as { method?: string } | undefined;
-            if (body?.method === 'initialize') {
+            if (body?.method === 'initialize' && !isAnonymousSessionPayload(authorization.session.payload)) {
               this.logger.info(
                 `[${this.requestId}] Initialize with terminated session ${sessionId.slice(0, 20)}... - re-initializing`,
               );
@@ -1116,6 +1118,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         }
         await transportService.deleteStoredSession(sessionId);
       }
+      // What providers keep for the session (Remember's session memory) is released before the DELETE answers
+      await this.scope.notifications.sessionEndSettled(sessionId);
 
       if (unconfirmed) {
         // Ended everywhere else, but an instance may still run the session's calls: retryable, never a 204

@@ -597,15 +597,15 @@ export class EncryptedRedisVault implements AuthorizationVault {
 // ============================================
 
 /**
- * Create an encrypted vault with the given configuration
+ * Create an encrypted vault with the given configuration. `pepper` is required and not empty (`VAULT_SECRET`).
  */
 export function createEncryptedVault(
   redis: any,
   config: {
-    pepper?: string;
+    pepper: string;
     namespace?: string;
     toolOwner?: ToolOwnerOf;
-  } = {},
+  },
 ): { vault: EncryptedRedisVault; encryption: VaultEncryption } {
   const encryption = new VaultEncryption({ pepper: config.pepper });
   const vault = new EncryptedRedisVault(redis, encryption, config.namespace, { toolOwner: config.toolOwner });

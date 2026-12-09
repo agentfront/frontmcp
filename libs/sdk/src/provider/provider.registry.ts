@@ -51,6 +51,7 @@ import { type ContainerHandle } from './container-handle';
 import {
   bootstrapProvider,
   DEFAULT_SHUTDOWN_HOOK_TIMEOUT_MS,
+  endSessionOnProviders,
   lifecycleHooksOf,
   messageOf,
   outlasts,
@@ -422,6 +423,32 @@ export default class ProviderRegistry
   runReadyHooks(logger: LifecycleLogger): Promise<unknown[]> {
     this.readyHooksRun ??= this.readyHereAndBelow(logger);
     return this.readyHooksRun;
+  }
+
+  /**
+   * Run `onSessionEnd(sessionId)` on the providers held by the registries above (the server's), here, and in the
+   * registries below (apps, plugins), each instance once, each within `lifecycle.shutdownHookTimeoutMs`. A hook that
+   * throws is logged, and the others still run.
+   */
+  async runSessionEndHooks(sessionId: string, logger: LifecycleLogger): Promise<void> {
+    const seen = new Set<object>();
+    const entries: LifecycleEntry[] = [];
+    const take = (registry: ProviderRegistry): void => {
+      for (const entry of registry.heldEntries) {
+        if (typeof entry.instance.onSessionEnd !== 'function' || seen.has(entry.instance)) continue;
+        seen.add(entry.instance);
+        entries.push(entry);
+      }
+    };
+    const ancestors: ProviderRegistry[] = [];
+    for (let parent = this.parentProviders; parent; parent = parent.parentProviders) ancestors.unshift(parent);
+    ancestors.forEach(take);
+    const collect = (registry: ProviderRegistry): void => {
+      take(registry);
+      for (const child of registry.childRegistries) collect(child);
+    };
+    collect(this);
+    await endSessionOnProviders(entries, sessionId, this.shutdownHookTimeoutMs, logger);
   }
 
   /** Run `onShutdown()` on the providers of the registries below, then on those built here, in reverse order; once. */

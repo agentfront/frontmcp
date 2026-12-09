@@ -13,7 +13,7 @@ import {
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { SessionIdEmptyError } from '../errors/auth-internal.errors';
-import { signSession, verifySession } from './session-crypto';
+import { resolveSessionSigningSecret, signSession, verifySession } from './session-crypto';
 import { SessionRateLimiter } from './session-rate-limiter';
 import {
   RedisConfig,
@@ -56,6 +56,8 @@ export class RedisSessionStore implements SessionStore {
   // Security features
   private readonly security: SessionSecurityConfig;
   private readonly rateLimiter?: SessionRateLimiter;
+  /** The secret stored sessions are signed with, when `security.enableSigning` is on. */
+  private readonly signingSecret?: string;
 
   constructor(
     config:
@@ -76,6 +78,8 @@ export class RedisSessionStore implements SessionStore {
 
     // Initialize security configuration
     this.security = ('security' in config ? config.security : undefined) ?? {};
+    // Signing with no secret fails here, when the store is built at startup, in every environment
+    if (this.security.enableSigning) this.signingSecret = resolveSessionSigningSecret(this.security.signingSecret);
 
     // Initialize rate limiter if enabled
     if (this.security.enableRateLimiting) {
@@ -188,7 +192,7 @@ export class RedisSessionStore implements SessionStore {
       // With signing enabled, only a record whose signature verifies is read: an unsigned one is refused
       let parsed: StoredSession | null;
       if (this.security.enableSigning) {
-        parsed = verifySession(raw, { secret: this.security.signingSecret });
+        parsed = verifySession(raw, { secret: this.signingSecret });
         if (!parsed) {
           this.logger?.warn('[RedisSessionStore] Session signature verification failed', {
             sessionId: sessionId.slice(0, 20),
@@ -281,7 +285,7 @@ export class RedisSessionStore implements SessionStore {
     // Apply HMAC signing if enabled
     let value: string;
     if (this.security.enableSigning) {
-      value = signSession(session, { secret: this.security.signingSecret });
+      value = signSession(session, { secret: this.signingSecret });
     } else {
       value = JSON.stringify(session);
     }

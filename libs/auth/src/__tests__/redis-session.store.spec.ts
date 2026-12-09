@@ -4,7 +4,7 @@
  * Tests for the Redis-backed session storage implementation.
  * Uses mocked RedisStorageAdapter from @frontmcp/utils.
  */
-import { SessionIdEmptyError } from '../errors';
+import { SessionIdEmptyError, SessionSecretRequiredError } from '../errors';
 import { RedisSessionStore } from '../session/redis-session.store';
 import type { StoredSession, TransportSession } from '../session/transport-session.types';
 
@@ -234,6 +234,45 @@ describe('RedisSessionStore', () => {
       expect(result).toBeNull();
       await new Promise((resolve) => setImmediate(resolve));
       expect(mockStorageAdapter.delete).toHaveBeenCalledWith('test-session-id');
+    });
+
+    describe('with signing enabled and no signing secret', () => {
+      const saved = { secret: process.env['MCP_SESSION_SECRET'], nodeEnv: process.env['NODE_ENV'] };
+
+      afterEach(() => {
+        if (saved.secret === undefined) delete process.env['MCP_SESSION_SECRET'];
+        else process.env['MCP_SESSION_SECRET'] = saved.secret;
+        if (saved.nodeEnv === undefined) delete process.env['NODE_ENV'];
+        else process.env['NODE_ENV'] = saved.nodeEnv;
+      });
+
+      it.each([undefined, 'development', 'test', 'production'])(
+        'refuses to build the store when NODE_ENV is %s',
+        (nodeEnv) => {
+          delete process.env['MCP_SESSION_SECRET'];
+          if (nodeEnv === undefined) delete process.env['NODE_ENV'];
+          else process.env['NODE_ENV'] = nodeEnv;
+
+          expect(() => new RedisSessionStore({ host: 'localhost', security: { enableSigning: true } })).toThrow(
+            SessionSecretRequiredError,
+          );
+        },
+      );
+
+      it('builds the store with MCP_SESSION_SECRET and signs with it', async () => {
+        process.env['MCP_SESSION_SECRET'] = 'env-signing-secret-with-enough-length';
+        const signingStore = new RedisSessionStore({ host: 'localhost', security: { enableSigning: true } });
+        await signingStore.set('test-session-id', createValidStoredSession());
+
+        const written = JSON.parse(mockStorageAdapter.set.mock.calls[0][1] as string) as { sig?: string };
+        expect(typeof written.sig).toBe('string');
+      });
+
+      it('builds the store when signing is off', () => {
+        delete process.env['MCP_SESSION_SECRET'];
+
+        expect(() => new RedisSessionStore({ host: 'localhost', security: {} })).not.toThrow();
+      });
     });
 
     it('should read back a session it signed when signing is enabled', async () => {

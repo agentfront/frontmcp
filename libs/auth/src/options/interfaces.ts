@@ -24,7 +24,7 @@ import type { PrincipalResolver } from '../session/utils/principal';
 // ============================================
 
 /**
- * Public access configuration for tools/prompts
+ * Public access configuration for tools, prompts and resources
  */
 export interface PublicAccessConfig {
   /**
@@ -38,6 +38,13 @@ export interface PublicAccessConfig {
    * @default 'all'
    */
   prompts?: 'all' | string[];
+
+  /**
+   * Allow all resources or explicit whitelist: a resource by its URI or name, a template by its URI template
+   * or name. Reads count against `rateLimit`, as tool calls and prompt gets do.
+   * @default `'all'` when `tools` is `'all'`; none when `tools` is a list
+   */
+  resources?: 'all' | string[];
 
   /**
    * Rate limit per IP per minute
@@ -1012,7 +1019,7 @@ export interface PublicAuthOptionsInterface {
   /**
    * What a request whose bearer is a foreign JWT gets: one from an issuer this server does not know, which it
    * cannot verify. `'auto'` serves it as an anonymous caller when the server admits anonymous callers (unless
-   * `publicAccess` lists no tool and no prompt), and otherwise answers 401 with `WWW-Authenticate`, so an MCP
+   * `publicAccess` lists no tool, no prompt and no resource), and otherwise answers 401 with `WWW-Authenticate`, so an MCP
    * client starts its OAuth flow. `'anonymous'` always serves it as an anonymous caller, and `'reject'` always
    * answers 401, as 1.x did. An anonymous caller is served exactly as a request without a token, or with a bearer
    * that is not a JWT: it never gets more than an anonymous caller. A JWT this server verifies is honored either

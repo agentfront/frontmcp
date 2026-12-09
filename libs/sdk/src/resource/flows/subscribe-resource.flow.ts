@@ -6,7 +6,15 @@ import { EmptyResultSchema, SubscribeRequestSchema } from '@frontmcp/protocol';
 
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
-import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions, type ResourceEntry } from '../../common';
+import {
+  buildPartitionContext,
+  Flow,
+  FlowBase,
+  FlowHooksOf,
+  type FlowPlan,
+  type FlowRunOptions,
+  type ResourceEntry,
+} from '../../common';
 import { availabilityForCall, callSurfaceOf, entryUnavailableError } from '../../common/availability';
 import { isResourceKeyFamily } from '../../common/metadata/materialized.metadata';
 import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '../../errors';
@@ -15,6 +23,7 @@ import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
 import { mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 import { assertResourceKeyParams } from '../materialized/resource-store';
+import { enforceResourcePublicAccess } from '../resource-public-access';
 
 /** A UTF-16 surrogate without its pair: text no URI can encode. */
 const LONE_SURROGATE = /\p{Cs}/u;
@@ -39,7 +48,7 @@ const stateSchema = z.object({
 });
 
 const plan = {
-  pre: ['parseInput', 'validateResource', 'checkEntryAuthorities'],
+  pre: ['parseInput', 'validateResource', 'checkPublicAccess', 'checkEntryAuthorities'],
   execute: ['subscribe'],
   finalize: ['finalize'],
 } as const satisfies FlowPlan<string>;
@@ -138,6 +147,22 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     this.state.set({ resource: match.instance, params: match.params });
 
     this.logger.verbose('validateResource:done');
+  }
+
+  /**
+   * `publicAccess`, checked as `resources/read` checks it, so an anonymous caller is never told of a change to a
+   * resource it may not read. A subscription is not counted against the rate limit: the check each update repeats
+   * would use it up.
+   */
+  @Stage('checkPublicAccess')
+  async checkPublicAccess() {
+    await enforceResourcePublicAccess(this.scope, {
+      uri: this.state.required.input.uri,
+      resource: this.state.resource,
+      ctx: this.input.ctx as { authInfo?: unknown } | undefined,
+      partition: buildPartitionContext(this.tryGetContext()),
+      count: false,
+    });
   }
 
   /** The resource's `authorities`, checked as `resources/read` checks them, so a refused reader is never told of a change. */

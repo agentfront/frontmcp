@@ -567,8 +567,10 @@ an expired key for up to a second.
 
 ### Memory Scopes
 
-- `session` -- Default scope. With a verified session, valid only for that session and cleared
-  when it ends. Without one (stateless transport, MCP 2026-07-28), it belongs to the authenticated
+- `session` -- Default scope. With a verified session, valid only for that session and erased
+  when it ends: its client's DELETE answers once the session's values are gone, and a session
+  ended through another instance is erased there too. An `initialize` that names an ended
+  anonymous session's id gets a new session, never the ended one back. Without one (stateless transport, MCP 2026-07-28), it belongs to the authenticated
   principal and lasts across that principal's requests until its TTL, not per request.
 - `user` -- Persists for the signed-in user across sessions. Tied to user identity: the subject together
   with the issuer (`iss`) of its token, since a subject is unique only within its issuer, so the same `sub`
@@ -652,12 +654,22 @@ clear the legacy prefixes manually if you want the storage back.
 
 `tools.prefix` renames them (`prefix: 'memory_'` gives `memory_recall`, ...; each description names the prefixed siblings) and
 `tools.allowedScopes` rejects any other `scope` (including the default `session` when a call omits it) with a public `REMEMBER_SCOPE_NOT_ALLOWED` error that lists the allowed scopes. With `enabled` unset or `false` none is registered.
+`global` memory is shared by every caller, so the tools write it (`remember_this`, `forget`) only as
+`tools.global.write` allows: `'none'` (the default) refuses every caller with `REMEMBER_SCOPE_NOT_ALLOWED`,
+`'authenticated'` admits signed-in callers only, and `'any'` admits every caller, anonymous ones included, as 1.x did.
+`recall`, `list_memories` and `search_memories` read `global` as `allowedScopes` allows, and `this.remember` in your
+own code writes it as before (BC2-154).
+
+```typescript
+RememberPlugin.init({ tools: { enabled: true, global: { write: 'authenticated' } } });
+```
+
 With `RememberPlugin.init({ inject, useFactory })`, `tools` is read from the options the factory returns, at startup.
 
 All four take an optional `scope` (default `session`) and describe it to the model the same way:
 `session` is this session, or without one (stateless HTTP, MCP 2026-07-28) the signed-in caller
 across its requests; `user` is the signed-in caller across all of its sessions; `global` is shared
-by every caller. An anonymous caller cannot use `user`, nor `session` without a session. The tools
+by every caller, and the server decides who may write it. An anonymous caller cannot use `user`, nor `session` without a session. The tools
 don't offer `tool` scope, which is per tool: `recall` would never see what `remember_this` stored
 there (up to 1.11.2 they accepted it, and `tools.allowedScopes` naming it is ignored). No scope lasts
 "until disconnect" or "forever": entries last until forgotten or until their `ttl` (or `defaultTTL`) runs out, and

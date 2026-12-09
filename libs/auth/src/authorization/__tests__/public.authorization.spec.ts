@@ -24,10 +24,6 @@ jest.mock('../../session/utils/session-crypto.utils', () => ({
   encryptJson: jest.fn(() => 'encrypted'),
 }));
 
-jest.mock('../../machine-id', () => ({
-  getMachineId: jest.fn(() => 'machine-id-public'),
-}));
-
 // ---- Tests ----
 
 describe('PublicAuthorization', () => {

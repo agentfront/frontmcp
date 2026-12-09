@@ -27,6 +27,7 @@ import { buildSkillUri } from '../../skill/skill-uri';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { publicResourceFilter } from '../resource-public-access';
 
 const inputSchema = z.object({
   request: ListResourcesRequestSchema,
@@ -56,7 +57,14 @@ type ResponseResourceItem = Resource;
 
 const plan = {
   pre: ['parseInput', 'ensureRemoteCapabilities'],
-  execute: ['findResources', 'filterByEnabled', 'filterByAuthorities', 'filterSkillResources', 'resolveConflicts'],
+  execute: [
+    'findResources',
+    'filterByEnabled',
+    'filterByAuthorities',
+    'filterByPublicAccess',
+    'filterSkillResources',
+    'resolveConflicts',
+  ],
   post: ['parseResources'],
 } as const satisfies FlowPlan<string>;
 
@@ -266,6 +274,18 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
       filtered.filter((item): item is (typeof resources)[number] => item !== null),
     );
     this.logger.verbose('filterByAuthorities:done');
+  }
+
+  /** An anonymous caller sees only the resources `publicAccess` lists, as `resources/read` reads them. */
+  @Stage('filterByPublicAccess')
+  async filterByPublicAccess() {
+    const ctx = (this.rawInput as { ctx?: { authInfo?: unknown; agentPrivateCall?: boolean } } | undefined)?.ctx;
+    const isListed = publicResourceFilter(this.scope, ctx);
+    if (!isListed) return;
+    this.state.set(
+      'resources',
+      this.state.required.resources.filter(({ resource }) => isListed(resource)),
+    );
   }
 
   /** Leave out a skill's SKILL.md the `skills:filter` flow keeps from this caller, as reading it and `skills/list` do. */
