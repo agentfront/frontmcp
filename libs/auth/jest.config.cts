@@ -19,7 +19,7 @@ module.exports = {
   // Normal `nx test auth` stays parallel/fast; only `--coverage` forces one worker.
   ...(process.argv.some((arg) => arg.includes('coverage')) ? { maxWorkers: 1 } : {}),
   // Transform jose ESM module
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   // Auth has coverage gaps - using lower threshold for incremental improvement.
   // OAuth providers (providers/oauth), session management, and credential vault
   // need additional tests. Target is 95% per CLAUDE.md guidelines.

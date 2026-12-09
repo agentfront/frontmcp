@@ -9,6 +9,7 @@ import {
 } from '@nx/devkit';
 
 import { addFrontmcpDependencies } from '../../utils/add-dependencies.js';
+import { jestTransformIgnorePatterns } from '../../utils/jest-config.js';
 import { getModuleResolution } from '../../utils/project-paths.js';
 import {
   getFrontmcpVersion,
@@ -164,6 +165,7 @@ export function ensureUiPackage(tree: Tree, options: EnsureUiPackageOptions): Ge
     }],
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx'],
+  transformIgnorePatterns: ${jestTransformIgnorePatterns()},
 };
 `,
     );

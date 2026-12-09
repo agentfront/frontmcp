@@ -13,7 +13,7 @@ const config: Config.InitialOptions = {
   testTimeout: 120000, // 2 minutes for remote server tests
   maxWorkers: 1,
   setupFilesAfterEnv: ['<rootDir>/../../../libs/testing/src/setup.ts'],
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',

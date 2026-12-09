@@ -13,7 +13,7 @@ module.exports = {
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   moduleFileExtensions: ['ts', 'js', 'html'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),

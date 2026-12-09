@@ -55,6 +55,11 @@ describe('@frontmcp/testing/jest-preset', () => {
   it.each([
     '/proj/node_modules/jose/dist/webapi/index.js',
     '/proj/node_modules/.pnpm/jose@6.2.3/node_modules/jose/dist/webapi/index.js',
+    '/proj/node_modules/entities/dist/index.js',
+    '/proj/node_modules/@frontmcp/uipack/node_modules/entities/dist/index.js',
+    '/proj/node_modules/.pnpm/entities@9.0.0/node_modules/entities/dist/index.js',
+    'C:\\proj\\node_modules\\@frontmcp\\uipack\\node_modules\\entities\\dist\\index.js',
+    '/proj/node_modules/@frontmcp/auth/node_modules/jose/dist/webapi/index.js',
     '/proj/node_modules/@noble/hashes/sha2.js',
     '/proj/node_modules/.pnpm/@noble+hashes@2.0.1/node_modules/@noble/hashes/sha2.js',
     '/proj/node_modules/@noble/ciphers/aes.js',
@@ -66,6 +71,8 @@ describe('@frontmcp/testing/jest-preset', () => {
   it('still skips every other dependency', () => {
     expect(isIgnoredByPreset('/proj/node_modules/lodash/index.js')).toBe(true);
     expect(isIgnoredByPreset('/proj/node_modules/.pnpm/lodash@4.17.21/node_modules/lodash/index.js')).toBe(true);
+    expect(isIgnoredByPreset('/proj/node_modules/entities/node_modules/lodash/index.js')).toBe(true);
+    expect(isIgnoredByPreset('/proj/node_modules/@frontmcp/uipack/dist/index.js')).toBe(true);
   });
 
   it('discovers colocated unit specs as well as e2e specs, like `frontmcp test`', () => {
