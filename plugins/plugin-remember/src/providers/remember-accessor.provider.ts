@@ -35,7 +35,7 @@ import type { RememberStoreInterface } from './remember-store.interface';
  * the one-time purge of unreadable entries could not tell them apart and would delete live
  * data. `global` is not versioned: neither its keys nor its key derivation changed.
  */
-const STORAGE_LAYOUT_VERSION = 'v2';
+export const STORAGE_LAYOUT_VERSION = 'v2';
 
 /**
  * Make a namespace component unambiguous before it is joined with `:`.
@@ -43,7 +43,7 @@ const STORAGE_LAYOUT_VERSION = 'v2';
  * `encodeURIComponent` escapes the separator, so no combination of identity and key can
  * produce another pair's storage key.
  */
-function encodeKeyPart(value: string): string {
+export function encodeKeyPart(value: string): string {
   return encodeURIComponent(value);
 }
 

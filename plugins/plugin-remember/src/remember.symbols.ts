@@ -2,6 +2,7 @@ import { Reference } from '@frontmcp/sdk';
 
 import type { RememberAccessor } from './providers/remember-accessor.provider';
 import type { RememberStoreInterface } from './providers/remember-store.interface';
+import type { RememberSessionEnd } from './remember.session-end';
 import type { RememberPluginOptions } from './remember.types';
 
 /**
@@ -35,3 +36,10 @@ export const RememberConfigToken: Reference<RememberPluginOptions> = Symbol(
 export const RememberAccessorToken: Reference<RememberAccessor> = Symbol(
   'plugin:remember:accessor',
 ) as Reference<RememberAccessor>;
+
+/**
+ * DI token for the listener that deletes a session's memory when the session ends.
+ */
+export const RememberSessionEndToken: Reference<RememberSessionEnd> = Symbol(
+  'plugin:remember:session-end',
+) as Reference<RememberSessionEnd>;

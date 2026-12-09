@@ -60,6 +60,13 @@ export const publicAuthOptionsSchema = z.object({
    * @default 'reject'
    */
   foreignTokens: z.enum(['reject', 'anonymous']).optional(),
+
+  /**
+   * Whether an `initialize` that presents the id of a session ended with DELETE opens that session again.
+   * Unset reopens it, as earlier releases did, and logs a warning the first time.
+   * @default true (2.0: false)
+   */
+  reopenEndedSessions: z.boolean().optional(),
 } satisfies RawZodShape<PublicAuthOptionsInterface>);
 
 // ============================================

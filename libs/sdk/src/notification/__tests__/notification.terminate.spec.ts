@@ -216,4 +216,79 @@ describe('NotificationService - terminateSession', () => {
       expect(alreadyRegisteredCalls.length).toBe(0);
     });
   });
+
+  describe('session end listeners', () => {
+    it('calls each listener with the id of a session that ends', () => {
+      const first = jest.fn();
+      const second = jest.fn();
+      service.onSessionEnd(first);
+      service.onSessionEnd(second);
+
+      service.terminateSession('ended-session');
+
+      expect(first).toHaveBeenCalledWith('ended-session');
+      expect(second).toHaveBeenCalledWith('ended-session');
+    });
+
+    it('stops calling a listener once it is removed', () => {
+      const listener = jest.fn();
+      const remove = service.onSessionEnd(listener);
+      remove();
+
+      service.terminateSession('ended-session');
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('logs a listener that throws or rejects and still calls the others', async () => {
+      const after = jest.fn();
+      service.onSessionEnd(() => {
+        throw new Error('sync failure');
+      });
+      service.onSessionEnd(async () => {
+        throw new Error('async failure');
+      });
+      service.onSessionEnd(after);
+
+      service.terminateSession('ended-session');
+      await service.whenSessionEndSettled('ended-session');
+
+      expect(after).toHaveBeenCalledWith('ended-session');
+      const childLogger = mockScope.logger.child.mock.results[0]?.value;
+      expect(childLogger.warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('whenSessionEndSettled waits for the listeners of that session', async () => {
+      let finish: () => void = () => undefined;
+      let finished = false;
+      service.onSessionEnd(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = () => {
+              finished = true;
+              resolve();
+            };
+          }),
+      );
+
+      service.terminateSession('ended-session');
+      const settled = service.whenSessionEndSettled('ended-session');
+      finish();
+      await settled;
+
+      expect(finished).toBe(true);
+    });
+
+    it('whenSessionEndSettled stops waiting after its timeout', async () => {
+      service.onSessionEnd(() => new Promise<void>(() => undefined));
+
+      service.terminateSession('ended-session');
+
+      await expect(service.whenSessionEndSettled('ended-session', 10)).resolves.toBeUndefined();
+    });
+
+    it('whenSessionEndSettled resolves at once for a session with nothing pending', async () => {
+      await expect(service.whenSessionEndSettled('never-ended')).resolves.toBeUndefined();
+    });
+  });
 });

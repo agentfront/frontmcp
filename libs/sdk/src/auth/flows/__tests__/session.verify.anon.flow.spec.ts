@@ -256,3 +256,88 @@ describe('SessionVerifyFlow — public session ids past sessionTtl', () => {
     expect(await resumedSessionId(minted, 3602)).not.toBe(minted.sessionId);
   });
 });
+
+describe('SessionVerifyFlow — initialize with the id of an ended public session', () => {
+  const INITIALIZE = { jsonrpc: '2.0', id: 1, method: 'initialize' };
+
+  function runPublicWith(
+    headers: Record<string, string>,
+    body: unknown,
+    options: { reopenEndedSessions?: boolean; terminated: Set<string>; warn?: jest.Mock },
+  ) {
+    const scope = createMockScopeEntry({ auth: { mode: 'public' } as never });
+    (scope.auth as unknown as Record<string, unknown>)['options'] = {
+      mode: 'public',
+      reopenEndedSessions: options.reopenEndedSessions,
+    };
+    (scope as unknown as Record<string, unknown>)['notifications'] = {
+      isSessionTerminated: (id: string) => options.terminated.has(id),
+    };
+    // The mock logger's child() is the logger itself, so this is the flow's warn
+    if (options.warn) (scope.logger as unknown as { warn: jest.Mock }).warn = options.warn;
+    const input = createMockHttpRequest({ method: 'POST', path: '/', headers, body });
+    const flow = new SessionVerifyFlow(createMetadata(), input as never, scope, jest.fn(), new Map());
+    return runFlowStages(flow, ['parseInput', 'handlePublicMode']);
+  }
+
+  async function mintedId(): Promise<string> {
+    const first = await runPublicWith({}, undefined, { terminated: new Set() });
+    if (first.output?.kind !== 'authorized') throw new Error('not authorized');
+    return first.output.authorization.session?.id as string;
+  }
+
+  async function sessionIdFor(
+    sessionId: string,
+    body: unknown,
+    options: Parameters<typeof runPublicWith>[2],
+  ): Promise<string | undefined> {
+    const { output } = await runPublicWith({ 'mcp-session-id': sessionId }, body, options);
+    if (output?.kind !== 'authorized') throw new Error('not authorized');
+    return output.authorization.session?.id;
+  }
+
+  it('reopens the ended session by default, as earlier releases did, and warns once', async () => {
+    const ended = await mintedId();
+    const warn = jest.fn();
+
+    expect(await sessionIdFor(ended, INITIALIZE, { terminated: new Set([ended]), warn })).toBe(ended);
+    expect(await sessionIdFor(ended, INITIALIZE, { terminated: new Set([ended]), warn })).toBe(ended);
+
+    const notes = warn.mock.calls.filter(([message]) => String(message).includes('auth.reopenEndedSessions'));
+    expect(notes).toHaveLength(1);
+  });
+
+  it('reopens the ended session without a warning when reopenEndedSessions is true', async () => {
+    const ended = await mintedId();
+    const warn = jest.fn();
+
+    expect(
+      await sessionIdFor(ended, INITIALIZE, { terminated: new Set([ended]), reopenEndedSessions: true, warn }),
+    ).toBe(ended);
+    expect(warn.mock.calls.filter(([message]) => String(message).includes('reopenEndedSessions'))).toHaveLength(0);
+  });
+
+  it('gives a new session when reopenEndedSessions is false', async () => {
+    const ended = await mintedId();
+
+    const id = await sessionIdFor(ended, INITIALIZE, { terminated: new Set([ended]), reopenEndedSessions: false });
+
+    expect(id).toBeDefined();
+    expect(id).not.toBe(ended);
+  });
+
+  it('keeps a session that was not ended when reopenEndedSessions is false', async () => {
+    const live = await mintedId();
+
+    expect(await sessionIdFor(live, INITIALIZE, { terminated: new Set(), reopenEndedSessions: false })).toBe(live);
+  });
+
+  it('leaves a request other than initialize to the router when reopenEndedSessions is false', async () => {
+    const ended = await mintedId();
+    const toolsList = { jsonrpc: '2.0', id: 2, method: 'tools/list' };
+
+    expect(await sessionIdFor(ended, toolsList, { terminated: new Set([ended]), reopenEndedSessions: false })).toBe(
+      ended,
+    );
+  });
+});

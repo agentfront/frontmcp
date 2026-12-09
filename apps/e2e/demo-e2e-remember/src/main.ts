@@ -13,6 +13,8 @@ const port = parseInt(process.env['PORT'] ?? '3116', 10);
     mode: 'public',
     sessionTtl: 3600,
     anonymousScopes: ['anonymous'],
+    // The reopenEndedSessions spec starts this server with REMEMBER_E2E_REOPEN_ENDED=false
+    ...(process.env['REMEMBER_E2E_REOPEN_ENDED'] === 'false' ? { reopenEndedSessions: false } : {}),
   },
   transport: {
     protocol: { json: true, legacy: true, strictSession: false },

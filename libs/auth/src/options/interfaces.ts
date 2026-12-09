@@ -924,6 +924,15 @@ export interface PublicAuthOptionsInterface {
    * @default 'reject'
    */
   foreignTokens?: 'reject' | 'anonymous';
+  /**
+   * Whether an `initialize` that presents the id of a session its client ended (DELETE) opens that session
+   * again under the same id. A public session id is bound to no caller, so whoever holds an ended id could
+   * open it this way. `false` gives such an `initialize` a new session, and the ended id stays refused.
+   * Unset (or `true`) reopens it, as earlier releases did; unset also logs a warning the first time.
+   * 2.0 makes `false` the default.
+   * @default true
+   */
+  reopenEndedSessions?: boolean;
 }
 
 /**
