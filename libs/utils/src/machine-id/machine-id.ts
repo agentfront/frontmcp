@@ -17,7 +17,8 @@
  *
  * **Standalone** (default — `node` or `cli` build targets):
  *   1. MACHINE_ID env var (explicit override)
- *   2. File persistence at `.frontmcp/machine-id` (dev mode)
+ *   2. File persistence at `.frontmcp/machine-id` (dev mode): a symbolic link, or a file another user
+ *      owns or can write, is ignored with a warning; a new file is created exclusively with mode 0600
  *   3. Random UUID (production)
  */
 
@@ -48,25 +49,76 @@ function resolveMachineIdPath(): string {
   return path.isAbsolute(machineIdPath) ? machineIdPath : path.resolve(cwd, machineIdPath);
 }
 
-function loadMachineIdSync(): string | null {
-  if (!isDevPersistenceEnabled()) return null;
+/**
+ * What the dev machine-id file held: an id, nothing (missing), content to replace (a regular file of this
+ * user that holds no id), or a file that is not trusted, which is neither read nor written.
+ */
+type LoadedMachineId = { id: string } | { replace: boolean };
+
+const UNTRUSTED: LoadedMachineId = { replace: false };
+
+/**
+ * Why the machine-id file is not trusted, or undefined when it is: a symbolic link (reading it would follow
+ * the link, writing it would write wherever it points), something other than a regular file, a file owned by
+ * another user, or one that users other than its owner can write. Another local user who can write to the
+ * working directory could otherwise choose this process's machine id, which keys dev session ids.
+ */
+function untrustedReason(stats: import('fs').Stats): string | undefined {
+  if (stats.isSymbolicLink()) return 'it is a symbolic link';
+  if (!stats.isFile()) return 'it is not a regular file';
+  // Ownership and permission bits mean little on Windows, which has no getuid()
+  if (typeof process === 'undefined' || typeof process.getuid !== 'function') return undefined;
+  if (stats.uid !== process.getuid()) return 'it is owned by another user';
+  if ((stats.mode & 0o022) !== 0) return 'users other than its owner can write it';
+  return undefined;
+}
+
+function loadMachineIdSync(): LoadedMachineId {
+  if (!isDevPersistenceEnabled()) return UNTRUSTED;
 
   const machineIdPath = resolveMachineIdPath();
+  let fs: typeof import('fs') | undefined;
+  let fd: number | undefined;
   try {
-    const fs = require('fs') as typeof import('fs');
-    const content = fs.readFileSync(machineIdPath, 'utf8').trim();
-    if (/^[0-9a-f-]{32,36}$/i.test(content)) return content;
-    console.warn(`[MachineId] Invalid format at ${machineIdPath}, will regenerate`);
-    return null;
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[MachineId] Failed to load from ${machineIdPath}: ${(error as Error).message}`);
+    fs = require('fs') as typeof import('fs');
+    const linkReason = untrustedReason(fs.lstatSync(machineIdPath));
+    if (linkReason) {
+      console.warn(`[MachineId] Ignoring ${machineIdPath}: ${linkReason}. A random machine id is used instead.`);
+      return UNTRUSTED;
     }
-    return null;
+    // O_NOFOLLOW: a symbolic link put in its place since the check is refused, not followed
+    fd = fs.openSync(machineIdPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const reason = untrustedReason(fs.fstatSync(fd));
+    if (reason) {
+      console.warn(`[MachineId] Ignoring ${machineIdPath}: ${reason}. A random machine id is used instead.`);
+      return UNTRUSTED;
+    }
+    const content = fs.readFileSync(fd, 'utf8').trim();
+    if (/^[0-9a-f-]{32,36}$/i.test(content)) return { id: content };
+    console.warn(`[MachineId] Invalid format at ${machineIdPath}, will regenerate`);
+    return { replace: true };
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { replace: true };
+    if (code === 'ELOOP') {
+      console.warn(
+        `[MachineId] Ignoring ${machineIdPath}: it is a symbolic link. A random machine id is used instead.`,
+      );
+      return UNTRUSTED;
+    }
+    console.warn(`[MachineId] Failed to load from ${machineIdPath}: ${(error as Error).message}`);
+    return UNTRUSTED;
+  } finally {
+    if (fd !== undefined) fs?.closeSync(fd);
   }
 }
 
-function saveMachineIdAsync(machineId: string): void {
+/**
+ * Write a new machine id file, readable and writable by this user only. It is created exclusively
+ * (`wx`, O_CREAT|O_EXCL), so nothing that exists at the path is written through, a symbolic link included;
+ * a regular file of this user that held no id is removed first.
+ */
+function saveMachineIdAsync(machineId: string, replaceExisting: boolean): void {
   if (!isDevPersistenceEnabled()) return;
 
   const machineIdPath = resolveMachineIdPath();
@@ -77,7 +129,16 @@ function saveMachineIdAsync(machineId: string): void {
     try {
       const fsp = require('fs').promises as typeof import('fs/promises');
       await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-      await fsp.writeFile(machineIdPath, machineId, { mode: 0o600 });
+      if (replaceExisting) {
+        const existing = await fsp.lstat(machineIdPath).catch(() => undefined);
+        if (existing && !untrustedReason(existing)) await fsp.unlink(machineIdPath);
+      }
+      const file = await fsp.open(machineIdPath, 'wx', 0o600);
+      try {
+        await file.writeFile(machineId);
+      } finally {
+        await file.close();
+      }
     } catch (error) {
       console.warn(`[MachineId] Failed to save to ${machineIdPath}: ${(error as Error).message}`);
     }
@@ -120,10 +181,10 @@ function computeMachineId(): string {
   }
 
   // 3. Standalone: file persistence in dev, random in prod (default behavior)
-  const loadedId = loadMachineIdSync();
-  if (loadedId) return loadedId;
+  const loaded = loadMachineIdSync();
+  if ('id' in loaded) return loaded.id;
   const newId = randomUUID();
-  saveMachineIdAsync(newId);
+  if (loaded.replace) saveMachineIdAsync(newId, true);
   return newId;
 }
 
