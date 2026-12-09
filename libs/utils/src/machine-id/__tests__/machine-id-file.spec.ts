@@ -51,7 +51,7 @@ describe('machine id file', () => {
   /** Wait for the background write to settle (it is not awaited by getMachineId). */
   async function settled(): Promise<void> {
     for (let attempt = 0; attempt < 50; attempt++) {
-      if (fs.existsSync(file)) return;
+      if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0) return;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }

@@ -5,6 +5,7 @@ const config: Config.InitialOptions = {
   displayName: 'demo-e2e-optional-peers',
   preset: '../../../jest.preset.js',
   testEnvironment: 'node',
+  forceExit: true,
   testMatch: ['<rootDir>/e2e/**/*.e2e.spec.ts'],
   testTimeout: 60000,
   maxWorkers: 1,

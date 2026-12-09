@@ -4,6 +4,7 @@ const config: Config.InitialOptions = {
   displayName: 'demo-e2e-cloudflare',
   preset: '../../../jest.preset.js',
   testEnvironment: 'node',
+  forceExit: true,
   testMatch: ['<rootDir>/e2e/**/*.e2e.spec.ts'],
   // Cold wrangler bundling + workerd startup can take a while on CI.
   testTimeout: 180000,
