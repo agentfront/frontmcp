@@ -16,8 +16,8 @@
  *   disconnects and reconnects the old ciphertext becomes undecryptable and the
  *   reconnected session sees an EMPTY vault (per-session rotation).
  * - At-rest encryption is AES-256-GCM via the shared {@link VaultEncryption}
- *   primitive. The master pepper comes from `VAULT_SECRET ?? JWT_SECRET`; when
- *   neither is set a random per-process pepper is used and a warning is logged
+ *   primitive. The master pepper comes from `VAULT_SECRET`, else `JWT_SECRET` (an empty value counts as unset);
+ *   when neither is set a random per-process pepper is used and a warning is logged
  *   (credentials then do not survive a restart — fail-safe, never plaintext).
  * - The plaintext `secret` and `metadata` are NEVER written unencrypted. Only
  *   the unencrypted index (key names, vaultId pointer) is stored in the clear,
@@ -28,11 +28,12 @@
  * and this vault.
  */
 
-import { getEnv, randomUUID, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
+import { randomUUID, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
 import { isQualifiedUser, isSameOwner, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import { VaultEncryption, type EncryptedData } from './vault-encryption';
+import { vaultSecretFromEnv } from './vault-secret';
 
 /**
  * A stored credential value: the secret plus optional non-secret metadata.
@@ -51,8 +52,8 @@ export interface SessionCredentialVaultOptions {
   /** Connected storage adapter backing the vault (memory / Redis / SQLite). */
   storage: StorageAdapter;
   /**
-   * Master pepper for key derivation. When omitted, falls back to
-   * `VAULT_SECRET ?? JWT_SECRET`, and finally a random per-process value (with a
+   * Master pepper for key derivation. When omitted or empty, falls back to
+   * `VAULT_SECRET`, else `JWT_SECRET` (empty values count as unset), and finally a random per-process value (with a
    * warning). Defense-in-depth: even with a stolen vaultId an attacker still
    * needs this pepper to derive the AES key.
    */
@@ -106,7 +107,8 @@ export class SessionCredentialVault {
     this.pendingTtlMs = options.pendingTtlMs ?? DEFAULT_PENDING_TTL_MS;
     this.logger = options.logger ?? noopAuthLogger;
 
-    const pepper = options.pepper ?? resolveVaultPepper(this.logger);
+    // An empty pepper counts as none: keys derived without a secret are derivable from the storage alone
+    const pepper = options.pepper?.trim() ? options.pepper : resolveVaultPepper(this.logger, options.pepper);
     this.encryption = new VaultEncryption({ pepper, hkdfInfo: 'frontmcp-session-credential-vault-v1' });
   }
 
@@ -365,10 +367,14 @@ export class SessionCredentialVault {
 /**
  * Resolve the vault pepper from the environment, warning (and using a random
  * per-process fallback) when neither `VAULT_SECRET` nor `JWT_SECRET` is set.
+ * A variable (or a `pepper` option) that is set but empty counts as unset.
  */
-function resolveVaultPepper(logger: AuthLogger): string {
-  const fromEnv = getEnv('VAULT_SECRET') ?? getEnv('JWT_SECRET');
-  if (fromEnv && fromEnv.trim().length > 0) return fromEnv;
+function resolveVaultPepper(logger: AuthLogger, givenPepper?: string): string {
+  if (givenPepper !== undefined) {
+    logger.warn('SessionCredentialVault: the pepper option is empty; it is ignored, as if unset.');
+  }
+  const fromEnv = vaultSecretFromEnv().secret;
+  if (fromEnv) return fromEnv;
   logger.warn(
     'SessionCredentialVault: neither VAULT_SECRET nor JWT_SECRET is set; using a random per-process pepper. ' +
       'Stored credentials will NOT survive a restart and cannot be shared across instances. ' +

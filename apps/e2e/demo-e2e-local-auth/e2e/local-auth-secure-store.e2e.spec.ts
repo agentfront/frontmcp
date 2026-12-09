@@ -224,6 +224,59 @@ describe('LOCAL-mode session secure-secret store E2E (#470)', () => {
     }, 120000);
   });
 
+  describe('sqlite backing with an empty VAULT_SECRET', () => {
+    // VAULT_SECRET set but empty counts as unset: the keys come from JWT_SECRET, as with no VAULT_SECRET at all.
+    const PORT = '53592';
+    const sqlitePath = join(tmpdir(), `frontmcp-secure-store-empty-vault-${process.pid}-${Date.now()}.sqlite`);
+
+    function startServer(vaultSecret: Record<string, string>): Promise<TestServer> {
+      return TestServer.start({
+        command: `npx tsx ${SERVER_ENTRY}`,
+        project: 'demo-e2e-local-auth',
+        port: Number(PORT),
+        startupTimeout: 60000,
+        debug: process.env['DEBUG'] === '1',
+        env: { PORT, SECURE_STORE_BACKING: 'sqlite', SECURE_STORE_SQLITE_PATH: sqlitePath, JWT_SECRET, ...vaultSecret },
+      });
+    }
+
+    afterAll(() => {
+      for (const f of [sqlitePath, `${sqlitePath}-wal`, `${sqlitePath}-shm`]) {
+        if (existsSync(f)) rmSync(f, { force: true });
+      }
+    });
+
+    it('starts, and a secret it stores reads back after a restart without VAULT_SECRET', async () => {
+      // TestServer starts from this process's environment: leave no VAULT_SECRET for the restarted server to inherit
+      const parentVaultSecret = process.env['VAULT_SECRET'];
+      delete process.env['VAULT_SECRET'];
+      try {
+        const server1 = await startServer({ VAULT_SECRET: '' });
+        try {
+          await withSession(server1.info.baseUrl, async (client) => {
+            await client.tools.call('secret', { op: 'set', key: 'empty-vault.key', value: 'kept-secret' });
+          });
+        } finally {
+          await server1.stop();
+        }
+
+        const server2 = await startServer({});
+        try {
+          await withSession(server2.info.baseUrl, async (client) => {
+            const getRes = (
+              await client.tools.call('secret', { op: 'get', key: 'empty-vault.key' })
+            ).json<SecretOutput>();
+            expect(getRes.present).toBe(true);
+          });
+        } finally {
+          await server2.stop();
+        }
+      } finally {
+        if (parentVaultSecret !== undefined) process.env['VAULT_SECRET'] = parentVaultSecret;
+      }
+    }, 120000);
+  });
+
   describe('an unusable backing', () => {
     it('stops the server at startup, where the secrets went to the memory store', async () => {
       const outcome = await TestServer.start({

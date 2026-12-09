@@ -109,6 +109,7 @@ export type {
 
 // Session Credential Vault (Checkpoint 3b) — per-session encrypted credential store
 export { SessionCredentialVault } from './session-credential-vault';
+export { vaultSecretFromEnv, type VaultSecretFromEnv } from './vault-secret';
 export type { StoredCredential, SessionCredentialVaultOptions } from './session-credential-vault';
 export { createSessionCredentialVault } from './session-credential-vault.factory';
 export type { CreateSessionCredentialVaultOptions } from './session-credential-vault.factory';

@@ -260,7 +260,7 @@ export type SecureStoreScope = 'user' | 'session' | 'global';
  * for a custom `{ backend }` backing.
  */
 export interface SecureStoreEncryptionConfig {
-  /** Server pepper mixed into HKDF key derivation. Defaults to `VAULT_SECRET ?? JWT_SECRET`. */
+  /** Server pepper mixed into HKDF key derivation. Defaults to `VAULT_SECRET`, else `JWT_SECRET` (empty values count as unset). */
   pepper?: string;
 }
 

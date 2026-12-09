@@ -154,7 +154,8 @@ export async function createSecureStore(options: CreateSecureStoreOptions): Prom
 
   // Built-in encrypted backing over a StorageAdapter (memory / sqlite / redis).
   const kind: SecureStoreBackendKind = isSqliteConfig(config) ? 'sqlite' : isRedisConfig(config) ? 'redis' : 'memory';
-  const effectivePepper = readPepper(config) ?? pepper;
+  // An empty pepper counts as none, here and in the config
+  const effectivePepper = [readPepper(config), pepper].find((value) => !!value?.trim());
   if (kind !== 'memory' && !effectivePepper?.trim()) {
     throw new SecureStoreConfigError(
       `the ${kind} backing encrypts the secrets with a pepper, and none was given. Set VAULT_SECRET or JWT_SECRET ` +

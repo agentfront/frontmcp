@@ -312,4 +312,51 @@ describe('SessionCredentialVault', () => {
       expect(await v.get('s', 'k')).toEqual({ secret: 'x' });
     });
   });
+  describe('empty secrets count as unset', () => {
+    const savedEnv = { VAULT_SECRET: process.env['VAULT_SECRET'], JWT_SECRET: process.env['JWT_SECRET'] };
+    const quietLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
+
+    function setEnv(values: { VAULT_SECRET?: string; JWT_SECRET?: string }): void {
+      for (const name of ['VAULT_SECRET', 'JWT_SECRET'] as const) {
+        const value = values[name];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+
+    afterEach(() => setEnv(savedEnv));
+
+    /** Whether a vault keyed with `pepper` reads what `writer` stored. */
+    async function readableWith(writer: SessionCredentialVault, pepper: string): Promise<boolean> {
+      const vaultId = await writer.rotateVault('user-empty');
+      await writer.store('user-empty', vaultId, 'acme', { secret: 'sk-empty' });
+      const reader = new SessionCredentialVault({ storage: adapter, pepper, logger: quietLogger() });
+      return (await reader.get('user-empty', 'acme'))?.secret === 'sk-empty';
+    }
+
+    it('an empty pepper option uses VAULT_SECRET, never an empty pepper', async () => {
+      setEnv({ VAULT_SECRET: 'vault-secret-from-env-32-bytes-min' });
+      const logger = quietLogger();
+      const writer = new SessionCredentialVault({ storage: adapter, pepper: '', logger });
+
+      expect(await readableWith(writer, 'vault-secret-from-env-32-bytes-min')).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('the pepper option is empty'));
+    });
+
+    it('an empty VAULT_SECRET falls back to JWT_SECRET', async () => {
+      setEnv({ VAULT_SECRET: '', JWT_SECRET: 'jwt-secret-from-env-32-bytes-minimum' });
+      const writer = new SessionCredentialVault({ storage: adapter, logger: quietLogger() });
+
+      expect(await readableWith(writer, 'jwt-secret-from-env-32-bytes-minimum')).toBe(true);
+    });
+
+    it('a blank VAULT_SECRET and no JWT_SECRET use a random pepper and warn, as with neither set', async () => {
+      setEnv({ VAULT_SECRET: '   ' });
+      const logger = quietLogger();
+      const writer = new SessionCredentialVault({ storage: adapter, logger });
+
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('neither VAULT_SECRET nor JWT_SECRET is set'));
+      expect(await readableWith(writer, '   ')).toBe(false);
+    });
+  });
 });
