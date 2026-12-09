@@ -1334,8 +1334,8 @@ async function scaffoldNxWorkspace(projectName: string, flags?: CreateFlags): Pr
       version: '0.0.1',
       private: true,
       devDependencies: {
-        nx: '22.3.3',
-        '@nx/devkit': '22.3.3',
+        nx: '24.1.1',
+        '@nx/devkit': '24.1.1',
         '@frontmcp/nx': selfVersion,
       },
     });
