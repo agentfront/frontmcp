@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { McpClient, McpStdioClientTransport } from '@frontmcp/testing';
-import { ensureDir, mkdtemp, rm, writeFile } from '@frontmcp/utils';
+import { ensureDir, mkdtemp, readFile, rm, writeFile } from '@frontmcp/utils';
 
 import { extractArchive, readArchive } from './helpers/archive';
 import { runFrontmcp } from './helpers/mcpb-build';
@@ -71,12 +71,20 @@ export default class Server {}
 
   it('ships the addon with its .node binary and its dependencies, for this OS only', async () => {
     const { entries, manifest } = await readArchive(archive);
-    expect(entries).toEqual(
-      expect.arrayContaining([
-        'server/node_modules/better-sqlite3/package.json',
-        'server/node_modules/bindings/package.json',
-      ]),
+    // better-sqlite3 12 loads its binary through `bindings`; 13 has only `node-addon-api`.
+    const { dependencies = {} } = JSON.parse(
+      await readFile(require.resolve('better-sqlite3/package.json', { paths: [projectDir] })),
+    ) as { dependencies?: Record<string, string> };
+    expect(Object.keys(dependencies).length).toBeGreaterThan(0);
+    expect(entries).toContain('server/node_modules/better-sqlite3/package.json');
+    // A dependency sits at the top of server/node_modules, or nested under better-sqlite3 when the
+    // project hoists another version of it.
+    const missing = Object.keys(dependencies).filter(
+      (name) =>
+        !entries.includes(`server/node_modules/${name}/package.json`) &&
+        !entries.includes(`server/node_modules/better-sqlite3/node_modules/${name}/package.json`),
     );
+    expect(missing).toEqual([]);
     expect(entries.some((entry) => /^server\/node_modules\/better-sqlite3\/.+\.node$/.test(entry))).toBe(true);
     const compatibility = manifest['compatibility'] as { platforms?: string[] };
     if (MCPB_OS.includes(process.platform)) {
