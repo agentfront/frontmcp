@@ -382,6 +382,28 @@ describe('a connect link with confirmationCode on a server that binds no link to
     }
   });
 
+  it('takes an accepted code form whose answer carries no content', async () => {
+    const frank = await signedInClient(baseUrl, newBrowser(), 'sk-test-frank', { elicitation: { form: {} } });
+    let message = '';
+    frank.onElicitation(async (request) => {
+      message = request.message;
+      return { action: 'accept' };
+    });
+    try {
+      const result = await frank.tools.call('ticketing-status', {});
+      const connectUrl = (result.raw._meta as ConnectAnswerData | undefined)?.authUrl ?? '';
+      const code = message.match(/confirmation code: ([0-9A-Z]{4}-[0-9A-Z]{4})/)?.[1] ?? '';
+
+      expect(code).not.toBe('');
+      expect(connectUrl).toContain('/oauth/connect?token=');
+      expect(await (await submit(newBrowser(), baseUrl, connectUrl, 'tk_frank_n0ct', code)).text()).toContain(
+        'is now connected',
+      );
+    } finally {
+      await frank.disconnect();
+    }
+  });
+
   it('gives no link to a client whose user declines the code', async () => {
     const dave = await signedInClient(baseUrl, newBrowser(), 'sk-test-dave', { elicitation: { form: {} } });
     dave.onElicitation(async () => ({ action: 'decline' }));

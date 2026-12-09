@@ -55,10 +55,19 @@ class ConnectBillingWithEmptyIdTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'acknowledge', inputSchema: {} })
+class AcknowledgeTool extends ToolContext {
+  async execute() {
+    // A form with no fields, such as a connect link's confirmation code
+    const answer = await this.context.transport?.elicit('Your code is K7QM-2XRA', z.object({}), { mode: 'form' });
+    return { action: answer?.status ?? 'none' };
+  }
+}
+
 @App({
   id: 'desk',
   name: 'Desk',
-  tools: [ConfirmTool, ConnectBillingTool, ConnectBillingWithEmptyIdTool],
+  tools: [ConfirmTool, ConnectBillingTool, ConnectBillingWithEmptyIdTool, AcknowledgeTool],
   plugins: [ElicitationAuditPlugin],
 })
 class DeskApp {}
@@ -88,6 +97,16 @@ describe('elicitation through the in-memory transport', () => {
 
     expect(result.structuredContent).toEqual({ action: 'accept', confirmed: true });
     expect(ranStages).toEqual(['elicitation:request', 'elicitation:result']);
+  });
+
+  it('takes an accepted answer without content to a form with no fields', async () => {
+    const client = await connect(config(), { onElicitation: async () => ({ action: 'accept' }) });
+
+    const result = (await client.callTool('acknowledge', {})) as { isError?: boolean; structuredContent?: unknown };
+    await client.close();
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ action: 'accept' });
   });
 
   it('fails the call when the accepted content does not match the requested schema', async () => {
