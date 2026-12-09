@@ -2258,3 +2258,25 @@ In 1.x `@frontmcp/nx` depends on `@nx/devkit` 22.7.12 and takes `nx >=22.0.0` as
 ```
 
 **Automatic fix:** yes (`frontmcp upgrade`)
+
+## BC2-158: Jest compiles entities, which @frontmcp/uipack loads
+
+**Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/uipack`, which `@frontmcp/sdk` loads, depends on `entities` 6, which ships CommonJS and ES modules. In 2.0 it depends on `entities` 9, which ships ES modules only (since 8). Node 24 loads it with `require()`, so a server runs as before, and the widget sanitizer decodes attribute values the same way. Jest's CommonJS runtime does not: a spec that loads `@frontmcp/sdk` or `@frontmcp/uipack` in process fails with `SyntaxError: Cannot use import statement outside a module` in `node_modules/entities/dist/index.js` unless Jest compiles `entities`. `frontmcp test`, `preset: '@frontmcp/testing'`, `@frontmcp/testing/jest-preset-unit` and the Jest configs the `@frontmcp/nx` generators write compile it, as they compile `jose` and `@noble/*`. To prepare: in a Jest config of your own, add `entities` next to `jose` in the packages `transformIgnorePatterns` lets through, with a `transform` that matches `.js`.
+
+**Before:**
+
+```typescript
+// 1.x: a Jest config of your own
+transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose)[/\\\\])'];
+```
+
+**After:**
+
+```typescript
+// 2.0: entities is ESM-only too
+transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose|entities)[/\\\\])'];
+```
+
+**Automatic fix:** no

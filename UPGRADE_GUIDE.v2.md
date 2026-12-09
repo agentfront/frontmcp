@@ -62,12 +62,16 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
 - [BC2-156](BREAKING_CHANGES.v2.md#bc2-156-frontmcpnx-needs-nx-23-or-later): @frontmcp/nx needs Nx 23 or later
+- [BC2-158](BREAKING_CHANGES.v2.md#bc2-158-jest-compiles-entities-which-frontmcpuipack-loads): Jest compiles entities, which @frontmcp/uipack loads
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
 
 **Nx (BC2-156).** In an Nx workspace, move to Nx 23 or 24 before installing `@frontmcp/nx` 2.0: run `npx nx migrate 23`
 and `npx nx migrate --run-migrations`, then the same for `24`. npm refuses `@frontmcp/nx` 2.0 next to Nx 22.
+
+**Jest (BC2-158).** `entities` is ESM-only in 2.0. `frontmcp test` and the `@frontmcp/testing` presets compile it; in a Jest
+config of your own, add `entities` next to `jose` in `transformIgnorePatterns`.
 
 Steps for packages:
 

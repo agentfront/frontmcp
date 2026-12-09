@@ -3,7 +3,7 @@ module.exports = {
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
   roots: require('../../jest.security-specs')(__dirname, 'plugin-result-handles'),
-  transformIgnorePatterns: ['node_modules/(?!(jose|@noble/hashes|@noble/ciphers)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities|@noble/hashes|@noble/ciphers)/)'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',

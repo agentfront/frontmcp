@@ -57,6 +57,8 @@ describe('@frontmcp/testing/jest-preset-unit', () => {
   it.each([
     '/proj/node_modules/jose/dist/webapi/index.js',
     '/proj/node_modules/.pnpm/jose@6.2.3/node_modules/jose/dist/webapi/index.js',
+    '/proj/node_modules/entities/dist/index.js',
+    '/proj/node_modules/.pnpm/entities@9.0.0/node_modules/entities/dist/index.js',
     '/proj/node_modules/@noble/hashes/sha2.js',
     '/proj/node_modules/.pnpm/@noble+ciphers@2.1.1/node_modules/@noble/ciphers/aes.js',
   ])('transpiles the ESM-only dependency at %s', (filePath) => {

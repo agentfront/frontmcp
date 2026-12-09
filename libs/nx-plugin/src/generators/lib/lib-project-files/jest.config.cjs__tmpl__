@@ -33,7 +33,7 @@ module.exports = {
   moduleFileExtensions: ['ts', 'js', 'html'],
   moduleNameMapper,
   // Transpile ESM-only deps; the `.pnpm` skip keeps this correct under pnpm (issue #519).
-  transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose)[/\\\\])'],
+  transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose|entities)[/\\\\])'],
   coverageDirectory: '<%= offset %>coverage/unit/<%= projectName %>',
   collectCoverageFrom: ['src/**/*.ts', '!src/**/*.d.ts', '!src/**/index.ts'],
 };

@@ -247,6 +247,14 @@ describe('buildTransformIgnorePatterns (issue #519)', () => {
     ).toBe(false);
   });
 
+  it('transforms entities, which the @frontmcp/uipack sanitizer loads, without any configuration', () => {
+    const patterns = buildTransformIgnorePatterns();
+    expect(isIgnored(patterns, '/proj/node_modules/entities/dist/index.js')).toBe(false);
+    expect(isIgnored(patterns, '/proj/node_modules/.pnpm/entities@9.0.0/node_modules/entities/dist/index.js')).toBe(
+      false,
+    );
+  });
+
   it('escapes regex metacharacters in package names', () => {
     const patterns = buildTransformIgnorePatterns(['pkg.with+meta']);
     expect(() => patterns.map((pattern) => new RegExp(pattern))).not.toThrow();

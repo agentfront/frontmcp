@@ -5,7 +5,7 @@ const config: Config.InitialOptions = {
   preset: '../../../jest.preset.js',
   testEnvironment: 'node',
   testTimeout: 120_000,
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',

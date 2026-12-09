@@ -9,7 +9,7 @@ const config: Config.InitialOptions = {
   testMatch: ['<rootDir>/e2e/**/*.e2e.spec.ts'],
   testTimeout: 60000,
   maxWorkers: 1,
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', { jsc: { parser: { syntax: 'typescript' }, target: 'es2022' } }],
   },

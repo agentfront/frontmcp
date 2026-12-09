@@ -54,7 +54,8 @@ export function buildJestArgs(configPath: string, opts: ParsedArgs, positionalPa
  * every scaffolded project needs it transformed.
  */
 // `@noble/*` are ESM-only dependencies of CodeCall (via its crypto), so any spec that loads a CodeCall app needs them transformed.
-const DEFAULT_ESM_PACKAGES = ['jose', '@noble/hashes', '@noble/ciphers'];
+// `entities` is ESM-only from v8 and decodes attributes in the `@frontmcp/uipack` sanitizer the SDK loads.
+const DEFAULT_ESM_PACKAGES = ['jose', 'entities', '@noble/hashes', '@noble/ciphers'];
 
 /** Matches either path separator so the patterns hold on Windows too. */
 const PATH_SEPARATOR = '[/\\\\]';
