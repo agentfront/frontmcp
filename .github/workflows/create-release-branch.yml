@@ -46,6 +46,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           ref: ${{ inputs.base_branch }}
           fetch-depth: 0
 
@@ -205,13 +206,20 @@ jobs:
             git commit --allow-empty -m "chore(release): initialize $BRANCH at v$VERSION"
           fi
 
+      # The checkout keeps no credentials (the install step runs dependency scripts); the token is given to this push only
       - name: Push release branch
         shell: bash
+        env:
+          BRANCH: ${{ steps.check_branch.outputs.branch_name }}
+          PUSH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          BRANCH="${{ steps.check_branch.outputs.branch_name }}"
-
-          git push --set-upstream origin "$BRANCH"
+          PUSH_AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$PUSH_AUTH"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $PUSH_AUTH" \
+            git push --set-upstream origin "$BRANCH"
           echo "Pushed branch $BRANCH"
 
       - name: Summary

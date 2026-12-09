@@ -32,6 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Delete gate Workers and namespaces of earlier runs older than 2 hours
@@ -67,6 +68,7 @@ jobs:
         if: steps.secrets.outputs.present == 'true'
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Setup Node + Yarn

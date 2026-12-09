@@ -60,11 +60,13 @@ jobs:
       matrix: ${{ steps.matrix.outputs.projects }}
 
     steps:
+      # No credentials are kept in .git/config: install, build and test steps run third-party code.
+      # The one step that pushes (Commit version bump) is given DOCS_SYNC_TOKEN for that push only.
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           fetch-depth: 0
-          token: ${{ secrets.DOCS_SYNC_TOKEN }}
 
       - name: Get Node version
         id: node-version
@@ -79,14 +81,17 @@ jobs:
       - name: Determine release context
         id: context
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
 
           # Get current branch
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             BRANCH="${GITHUB_REF#refs/heads/}"
           else
-            BRANCH="${{ github.event.pull_request.base.ref }}"
+            BRANCH="$PR_BASE_REF"
           fi
 
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
@@ -107,12 +112,22 @@ jobs:
       - name: Determine version
         id: version
         shell: bash
+        # The inputs reach the script as environment variables, never as script text
+        env:
+          RELEASE_LINE: ${{ steps.context.outputs.release_line }}
+          RELEASE_TYPE: ${{ inputs.release_type || 'stable' }}
+          PRE_RELEASE_NUM: ${{ inputs.pre_release_number }}
         run: |
           set -euo pipefail
 
-          RELEASE_LINE="${{ steps.context.outputs.release_line }}"
-          RELEASE_TYPE="${{ inputs.release_type || 'stable' }}"
-          PRE_RELEASE_NUM="${{ inputs.pre_release_number }}"
+          if [[ ! "$RELEASE_TYPE" =~ ^(stable|rc|beta)$ ]]; then
+            echo "::error::Invalid release type: $RELEASE_TYPE. Must be stable, rc or beta."
+            exit 1
+          fi
+          if [[ ! "$PRE_RELEASE_NUM" =~ ^[0-9]*$ ]]; then
+            echo "::error::Invalid pre-release number: it must be digits only, or empty."
+            exit 1
+          fi
 
           # Fetch all tags
           git fetch --tags
@@ -167,12 +182,16 @@ jobs:
           echo "Projects matrix: $PROJECTS_JSON"
 
       - name: Update package versions
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npx nx release version "${{ steps.version.outputs.version }}" \
+          npx nx release version "$VERSION" \
             --git-tag=false --git-commit=false
 
       - name: Normalize internal @frontmcp/* dep ranges
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
 
@@ -181,7 +200,7 @@ jobs:
           # range untouched if its old value still satisfies the OLD package version, even when the
           # NEW version no longer matches. That trips @nx/dependency-checks lint on the next push.
           # We rewrite unconditionally so the working tree is internally consistent before commit.
-          node scripts/normalize-internal-versions.mjs "${{ steps.version.outputs.version }}"
+          node scripts/normalize-internal-versions.mjs "$VERSION"
 
       - name: Refresh yarn.lock to match bumped versions
         shell: bash
@@ -202,6 +221,9 @@ jobs:
       - name: Commit version bump
         env:
           BRANCH: ${{ steps.context.outputs.branch }}
+          VERSION: ${{ steps.version.outputs.version }}
+          # Pushes past the release branch's ruleset; set for this step only, not kept in .git/config
+          PUSH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
         run: |
           set -euo pipefail
           git config user.name "agentfront[bot]"
@@ -213,7 +235,17 @@ jobs:
           fi
 
           git add -A
-          git commit -m "chore(release): bump version to ${{ steps.version.outputs.version }}"
+          git commit -m "chore(release): bump version to $VERSION"
+
+          # The token is handed to the push alone, through git's environment config (not the command line)
+          PUSH_AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$PUSH_AUTH"
+          push_with_token() {
+            GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $PUSH_AUTH" \
+              git push "$@"
+          }
 
           # Rebase onto remote in case the branch advanced while we were running
           # (manual hotfix push, concurrent workflow, etc). Retry a couple of times
@@ -221,7 +253,7 @@ jobs:
           for attempt in 1 2 3; do
             git fetch origin "$BRANCH"
             if git rebase "origin/$BRANCH"; then
-              if git push origin "HEAD:$BRANCH"; then
+              if push_with_token origin "HEAD:$BRANCH"; then
                 echo "Pushed version bump on attempt $attempt"
                 exit 0
               fi
@@ -237,8 +269,10 @@ jobs:
           exit 1
 
       - name: Build all packages
+        env:
+          PROJECTS_JSON: ${{ steps.matrix.outputs.projects }}
         run: |
-          PROJECTS=$(echo '${{ steps.matrix.outputs.projects }}' | jq -r 'join(",")')
+          PROJECTS=$(echo "$PROJECTS_JSON" | jq -r 'join(",")')
           npx nx run-many --targets=build --projects="$PROJECTS" --parallel=5
 
       - name: Run E2E tests (pre-release gate)
@@ -307,6 +341,7 @@ jobs:
       - name: Checkout (for .nvmrc + local action)
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           # The local composite action below (./.github/actions/setup-node-yarn)
           # must exist on disk, so its directory has to be part of the sparse
           # checkout alongside .nvmrc — otherwise the action resolves to a
@@ -338,9 +373,10 @@ jobs:
         run: npm install -g npm@11.5.1 # Pin to version with proper OIDC publishing support
 
       - name: Publish ${{ matrix.project }}
+        env:
+          PROJECT: ${{ matrix.project }}
+          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
         run: |
-          PROJECT="${{ matrix.project }}"
-          NPM_TAG="${{ needs.prepare.outputs.npm_tag }}"
 
           # Determine dist path
           if [ -d "libs/$PROJECT/dist" ]; then
@@ -376,11 +412,12 @@ jobs:
     environment: release
 
     steps:
+      # No credentials are kept in .git/config; the tag push below gets DOCS_SYNC_TOKEN for that push only.
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           fetch-depth: 0
-          token: ${{ secrets.DOCS_SYNC_TOKEN }}
 
       - name: Configure git
         run: |
@@ -389,12 +426,12 @@ jobs:
 
       - name: Get previous version
         id: prev_version
+        env:
+          CURRENT_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_LINE: ${{ needs.prepare.outputs.release_line }}
         run: |
           # Find the latest stable tag before this release for generating diff
           git fetch --tags
-
-          CURRENT_VERSION="${{ needs.prepare.outputs.version }}"
-          RELEASE_LINE="${{ needs.prepare.outputs.release_line }}"
 
           # Find the previous stable tag within the same release line
           # Filter to vX.Y.* where X.Y matches the release line, excluding pre-releases
@@ -427,12 +464,13 @@ jobs:
 
       - name: Prepare release body
         id: release_body
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TYPE: ${{ needs.prepare.outputs.release_type }}
+          RELEASE_LINE: ${{ needs.prepare.outputs.release_line }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          RELEASE_TYPE="${{ needs.prepare.outputs.release_type }}"
-          RELEASE_LINE="${{ needs.prepare.outputs.release_line }}"
-          BRANCH="${{ needs.prepare.outputs.branch }}"
-          IS_PRERELEASE="${{ needs.prepare.outputs.is_prerelease }}"
 
           # Start with header
           cat > /tmp/release-body.md << EOF
@@ -477,10 +515,12 @@ jobs:
           echo "Release body prepared"
 
       - name: Create and push git tag
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          PUSH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
           TAG="v$VERSION"
-          BRANCH="${{ needs.prepare.outputs.branch }}"
 
           # Fetch latest to ensure we tag the committed version
           git fetch origin "$BRANCH"
@@ -488,7 +528,12 @@ jobs:
           git pull origin "$BRANCH"
 
           git tag -a "$TAG" -m "Release $TAG"
-          git push origin "$TAG"
+          PUSH_AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$PUSH_AUTH"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $PUSH_AUTH" \
+            git push origin "$TAG"
 
           echo "Created and pushed tag: $TAG"
 
@@ -498,10 +543,10 @@ jobs:
         if: ${{ steps.prev_version.outputs.prev_tag != '' }}
         env:
           GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PREV_TAG: ${{ steps.prev_version.outputs.prev_tag }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          PREV_TAG="${{ steps.prev_version.outputs.prev_tag }}"
-          BRANCH="${{ needs.prepare.outputs.branch }}"
           # GitHub's auto "generate_release_notes" chooses the previous tag itself and
           # frequently picks the wrong base (e.g. v1.4.1 -> v1.3.0, or v1.4.0 -> v1.0.0).
           # Generate the notes explicitly against the predecessor we already computed so
@@ -593,8 +638,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check the release is the latest and not yet on the default branch
         id: check
@@ -637,7 +682,9 @@ jobs:
 
       - name: Switch to the default branch
         if: steps.check.outputs.sync == 'true'
-        run: git checkout -B "${{ steps.check.outputs.sync_branch }}" "origin/$DEFAULT_BRANCH"
+        env:
+          SYNC_BRANCH: ${{ steps.check.outputs.sync_branch }}
+        run: git checkout -B "$SYNC_BRANCH" "origin/$DEFAULT_BRANCH"
 
       - name: Get Node version
         if: steps.check.outputs.sync == 'true'
@@ -660,6 +707,7 @@ jobs:
         if: steps.check.outputs.sync == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SYNC_BRANCH: ${{ steps.check.outputs.sync_branch }}
           VERSION_COMMIT: ${{ steps.check.outputs.version_commit }}
         run: |
@@ -684,7 +732,12 @@ jobs:
           fi
           git commit -m "chore: sync version to $VERSION" -m "$COMMIT_BODY"
 
-          git push --force origin "$SYNC_BRANCH"
+          PUSH_AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$PUSH_AUTH"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $PUSH_AUTH" \
+            git push --force origin "$SYNC_BRANCH"
 
           EXISTING_PR=$(gh pr list --head "$SYNC_BRANCH" --base "$DEFAULT_BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING_PR" ]; then
