@@ -167,6 +167,20 @@ describe('lib generator', () => {
       });
       expect(tree.exists('libs/my-lib/jest.config.cjs')).toBe(true);
     });
+
+    it('transforms entities and jose at the root, nested under another package and in the pnpm store', async () => {
+      await libGenerator(tree, { name: 'my-lib', skipFormat: true });
+
+      const config = tree.read('libs/my-lib/jest.config.cjs', 'utf-8') ?? '';
+      const literal = /transformIgnorePatterns: (\[.*\]),$/m.exec(config)?.[1] ?? '[]';
+      const patterns = new Function(`return ${literal}`)() as string[];
+      const isIgnored = (filePath: string) => patterns.some((pattern) => new RegExp(pattern).test(filePath));
+      expect(isIgnored('/proj/node_modules/entities/dist/index.js')).toBe(false);
+      expect(isIgnored('/proj/node_modules/@frontmcp/uipack/node_modules/entities/dist/index.js')).toBe(false);
+      expect(isIgnored('/proj/node_modules/.pnpm/entities@9.0.0/node_modules/entities/dist/index.js')).toBe(false);
+      expect(isIgnored('/proj/node_modules/@frontmcp/auth/node_modules/jose/dist/webapi/index.js')).toBe(false);
+      expect(isIgnored('/proj/node_modules/@frontmcp/uipack/dist/index.js')).toBe(true);
+    });
   });
 
   describe('typescript configuration', () => {

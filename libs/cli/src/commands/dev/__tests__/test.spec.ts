@@ -255,6 +255,17 @@ describe('buildTransformIgnorePatterns (issue #519)', () => {
     );
   });
 
+  it('transforms a package npm nested under another one, and nothing else in that package', () => {
+    const patterns = buildTransformIgnorePatterns();
+    expect(isIgnored(patterns, '/proj/node_modules/@frontmcp/uipack/node_modules/entities/dist/index.js')).toBe(false);
+    expect(isIgnored(patterns, '/proj/node_modules/@frontmcp/auth/node_modules/jose/dist/webapi/index.js')).toBe(false);
+    expect(isIgnored(patterns, 'C:\\proj\\node_modules\\@frontmcp\\uipack\\node_modules\\entities\\index.js')).toBe(
+      false,
+    );
+    expect(isIgnored(patterns, '/proj/node_modules/@frontmcp/uipack/dist/index.js')).toBe(true);
+    expect(isIgnored(patterns, '/proj/node_modules/entities/node_modules/lodash/index.js')).toBe(true);
+  });
+
   it('escapes regex metacharacters in package names', () => {
     const patterns = buildTransformIgnorePatterns(['pkg.with+meta']);
     expect(() => patterns.map((pattern) => new RegExp(pattern))).not.toThrow();

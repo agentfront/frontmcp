@@ -32,8 +32,8 @@ module.exports = {
   setupFilesAfterEnv: ['@frontmcp/testing/setup'],
   moduleFileExtensions: ['ts', 'js', 'html'],
   moduleNameMapper,
-  // Transpile ESM-only deps; the `.pnpm` skip keeps this correct under pnpm (issue #519).
-  transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose|entities)[/\\\\])'],
+  // Transpile ESM-only deps wherever installed: the last `node_modules/` decides, so root, nested and pnpm installs work.
+  transformIgnorePatterns: ['node_modules[/\\\\](?!.*node_modules[/\\\\])(?!(jose|entities)[/\\\\])'],
   coverageDirectory: '<%= offset %>coverage/unit/<%= projectName %>',
   collectCoverageFrom: ['src/**/*.ts', '!src/**/*.d.ts', '!src/**/index.ts'],
 };
