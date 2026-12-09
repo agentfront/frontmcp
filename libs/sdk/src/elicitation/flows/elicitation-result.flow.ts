@@ -166,14 +166,12 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // A form with no fields (a message the user accepts, such as a confirmation code) may be accepted with no content
-    if (content === undefined && hasNoFields(pendingRecord.requestedSchema)) {
-      this.logger.verbose('validateContent:skip (accepted form with no fields)');
-      return;
-    }
-
-    // Validate content against stored schema
-    const validationResult = validateElicitationContent(content, pendingRecord.requestedSchema);
+    // A form with no root fields may be accepted with no content: it is checked as `{}`, so composed fields still count
+    const acceptedWithoutContent = content === undefined && hasNoFields(pendingRecord.requestedSchema);
+    const validationResult = validateElicitationContent(
+      acceptedWithoutContent ? {} : content,
+      pendingRecord.requestedSchema,
+    );
 
     if (!validationResult.success) {
       this.logger.warn('validateContent:failed', {
@@ -257,8 +255,20 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
 
 export { ElicitationResultFlow };
 
-/** Whether a form's JSON Schema asks for nothing: no properties and nothing required. */
+/** Keys a form's JSON Schema may carry and still ask for nothing; any other key (allOf, $ref, ...) may add fields. */
+const NO_FIELD_SCHEMA_KEYS = new Set([
+  'type',
+  'title',
+  'description',
+  '$schema',
+  'additionalProperties',
+  'properties',
+  'required',
+]);
+
+/** Whether a form's JSON Schema asks for nothing: no properties, nothing required, and nothing composed. */
 function hasNoFields(schema: Record<string, unknown>): boolean {
+  if (Object.keys(schema).some((key) => !NO_FIELD_SCHEMA_KEYS.has(key))) return false;
   const properties = schema['properties'];
   const required = schema['required'];
   const noProperties =

@@ -32,4 +32,15 @@ describe('ElicitationResultFlow validateContent with an accepted form and no con
       ElicitationResultFlow.prototype.validateContent.call(flowWith(undefined, withOptional)),
     ).rejects.toThrow('Invalid elicitation result content');
   });
+
+  it('refuses a missing answer to a form whose required fields sit inside allOf', async () => {
+    const composed = {
+      type: 'object',
+      allOf: [{ properties: { code: { type: 'string' } }, required: ['code'] }],
+    };
+
+    await expect(ElicitationResultFlow.prototype.validateContent.call(flowWith(undefined, composed))).rejects.toThrow(
+      'Invalid elicitation result content',
+    );
+  });
 });
