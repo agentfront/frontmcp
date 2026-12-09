@@ -104,7 +104,7 @@
     "@xyflow/react": "^12.11.0",
     "arktype": "^3.0.4",
     "autoprefixer": "^10.5.0",
-    "better-sqlite3": "^12.10.0",
+    "better-sqlite3": "^13.2.0",
     "dompurify": "^3.4.10",
     "esbuild": "^0.28.1",
     "eslint": "^10.5.0",
