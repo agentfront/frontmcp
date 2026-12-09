@@ -244,3 +244,61 @@ test('tag refuses a bad name or a short sha before any request', async () => {
   assert.equal((await run('tag', 'v1.2.1', 'abc123', 'm')).status, 1);
   assert.equal(requests.length, 0);
 });
+
+test('applied prints the ref when the dropped commit is already on it, so a rerun writes nothing', async () => {
+  await bumpCommit();
+  const local = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '-B', 'remote', 'release/1.2.x');
+  git('cherry-pick', local);
+  await write('notes.txt', 'later\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'later');
+  const remote = git('rev-parse', 'HEAD');
+  const res = await run('applied', local, 'remote');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, remote);
+  assert.equal(requests.length, 0);
+});
+
+test('applied prints nothing when the ref lacks the change or has another version', async () => {
+  await bumpCommit();
+  const local = git('rev-parse', 'HEAD');
+  let res = await run('applied', local, 'release/1.2.x');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, '');
+  git('checkout', '-q', '-B', 'remote', 'release/1.2.x');
+  git('cherry-pick', local);
+  await write('package.json', '{"version":"1.2.2"}\n');
+  git('commit', '-q', '-am', 'bump version to 1.2.2');
+  res = await run('applied', local, 'remote');
+  assert.equal(res.stdout, '');
+  res = await run('applied', '--output=x', 'remote');
+  assert.equal(res.status, 1);
+});
+
+test('deps-digest changes with a package.json, yarn.lock or .yarnrc.yml, and nothing else', async () => {
+  git('checkout', '-q', '-B', 'work', 'release/1.2.x');
+  const digest = async () => {
+    const res = await run('deps-digest');
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^[0-9a-f]{64}$/);
+    return res.stdout;
+  };
+  const start = await digest();
+  await write('notes.txt', 'unrelated\n');
+  assert.equal(await digest(), start);
+  await write('yarn.lock', 'lock v1\n');
+  const withLock = await digest();
+  assert.notEqual(withLock, start);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'lock');
+  assert.equal(await digest(), withLock);
+  await write('libs/a/package.json', '{"dependencies":{"x":"1.0.1"}}\n');
+  assert.notEqual(await digest(), withLock);
+  await fs.rm(path.join(repo, 'libs/a'), { recursive: true });
+  await write('.yarnrc.yml', 'nodeLinker: node-modules\n');
+  assert.notEqual(await digest(), withLock);
+  await fs.rm(path.join(repo, '.yarnrc.yml'));
+  git('reset', '-q', '--hard', 'release/1.2.x');
+  git('clean', '-qfd');
+});

@@ -203,6 +203,7 @@ jobs:
 
       # A CycloneDX SBOM per published package, from the bumped yarn.lock, before anything is committed or published; a failure stops the release
       - name: Generate SBOMs
+        id: sbom
         env:
           PROJECTS: ${{ steps.matrix.outputs.projects }}
         run: |
@@ -218,6 +219,8 @@ jobs:
             echo "::error::SBOM generation changed the working tree"
             exit 1
           fi
+          # The bump step compares this digest with the rebased tree's
+          echo "deps_digest=$(node scripts/signed-commit.mjs deps-digest)" >> "$GITHUB_OUTPUT"
 
       - name: Upload SBOMs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -231,6 +234,8 @@ jobs:
         id: bump
         env:
           BRANCH: ${{ steps.context.outputs.branch }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SBOM_DEPS_DIGEST: ${{ steps.sbom.outputs.deps_digest }}
           GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
         run: |
           set -euo pipefail
@@ -244,7 +249,8 @@ jobs:
           fi
 
           git add -A
-          git commit -m "chore(release): bump version to ${{ steps.version.outputs.version }}"
+          git commit -m "chore(release): bump version to $VERSION"
+          BUMP_COMMIT=$(git rev-parse HEAD)
 
           # Rebase onto remote in case the branch advanced while we were running
           # (manual hotfix push, concurrent workflow, etc). Retry a couple of times
@@ -252,6 +258,24 @@ jobs:
           for attempt in 1 2 3; do
             git fetch origin "$BRANCH"
             if git rebase "origin/$BRANCH"; then
+              # A dependency change brought in by the rebase would make the SBOMs stale; stop before writing anything
+              if [ "$(node scripts/signed-commit.mjs deps-digest)" != "$SBOM_DEPS_DIGEST" ]; then
+                echo "::error::$BRANCH gained a package.json, yarn.lock or .yarnrc.yml change after the SBOMs were generated. Nothing was written: dispatch a new run (a re-run keeps the old revision)."
+                exit 1
+              fi
+
+              # The rebase dropped the bump as already upstream (a rerun, or a write whose response was lost)
+              if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$BRANCH")" ]; then
+                SHA=$(node scripts/signed-commit.mjs applied "$BUMP_COMMIT" "origin/$BRANCH")
+                if [ -z "$SHA" ]; then
+                  echo "::error::The rebase left nothing to commit, but $BRANCH does not have the v$VERSION bump"
+                  exit 1
+                fi
+                echo "release_sha=$SHA" >> "$GITHUB_OUTPUT"
+                echo "The v$VERSION bump is already on $BRANCH at $SHA; nothing to write"
+                exit 0
+              fi
+
               # GitHub writes and signs the commit; it fails if the branch moved past origin/$BRANCH (exit 3: written but differs)
               STATUS=0
               SHA=$(node scripts/signed-commit.mjs commit "$BRANCH") || STATUS=$?
