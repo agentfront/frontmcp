@@ -3,7 +3,7 @@ import { Tool, ToolContext } from '@frontmcp/sdk';
 
 import { RememberScopeNotAllowedError } from '../remember.errors';
 import { RememberAccessorToken, RememberConfigToken } from '../remember.symbols';
-import { allowedMemoryToolScopes, MEMORY_TOOL_SCOPES, REMEMBER_SCOPE_DESCRIPTION } from './remember-scope.description';
+import { MEMORY_TOOL_SCOPES, REMEMBER_SCOPE_DESCRIPTION, writableMemoryToolScopes } from './remember-scope.description';
 import { rememberToolNames, type RememberToolNames } from './remember-tool-names';
 
 /**
@@ -54,9 +54,9 @@ export default class ForgetTool extends ToolContext {
     const remember = this.get(RememberAccessorToken);
     const config = this.get(RememberConfigToken);
 
-    // Validate scope is allowed for tools
+    // Validate scope is allowed for tools; `global` is written only as `tools.global.write` allows this caller
     const scope = input.scope ?? 'session';
-    const allowedScopes = allowedMemoryToolScopes(config.tools?.allowedScopes);
+    const allowedScopes = writableMemoryToolScopes(config.tools, this.getAuthInfo());
 
     if (!allowedScopes.includes(scope)) {
       throw this.fail(new RememberScopeNotAllowedError(scope, allowedScopes));

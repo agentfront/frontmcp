@@ -2162,3 +2162,30 @@ const store = new RedisSessionStore({
 ```
 
 **Automatic fix:** no
+
+## BC2-154: The Remember tools write global memory only when tools.global.write allows it
+
+**Package:** `@frontmcp/plugin-remember` | **Category:** change | **Severity:** medium
+
+In 1.x, once `tools.enabled` was on and `tools.allowedScopes` left `global` in (it does by default), `remember_this` and `forget` accepted `scope: 'global'` from every caller, anonymous ones in public mode included. `global` memory has no owner and no tenant, so one caller could store what every other caller's `recall` returned (and an agent then acted on), and overwrite or forget what the server kept there. In 2.0 the new option `tools.global.write` decides who writes `global` memory through the tools: `'none'` (the default) refuses every caller, `'authenticated'` admits signed-in callers (not an `anon:` subject), and `'any'` admits every caller. A refused call is a public `REMEMBER_SCOPE_NOT_ALLOWED` error that lists the scopes the caller may write; the scope description the tools give the model says the server decides who may write `global`. Another value fails startup with `RememberConfigurationError`. Unchanged: reading `global` through `recall`, `list_memories` and `search_memories` (as `tools.allowedScopes` allows), the other scopes, and `this.remember` in your own code, which writes `global` as before. To prepare: if callers must write shared memory through the tools, set `tools: { global: { write: 'authenticated' } }`, or `'any'` to keep 1.x; otherwise write it from your own tool with `this.remember.set(key, value, { scope: 'global' })`.
+
+**Before:**
+
+```typescript
+// 1.x: with the tools on, any caller (anonymous ones in public mode included) writes global memory
+RememberPlugin.init({ tools: { enabled: true } });
+// remember_this { key: 'notice', value: '...', scope: 'global' } -> stored, and every caller's recall reads it
+```
+
+**After:**
+
+```typescript
+// 2.0: nobody writes global memory through the tools unless you say who may
+RememberPlugin.init({ tools: { enabled: true } });
+// remember_this { ..., scope: 'global' } -> REMEMBER_SCOPE_NOT_ALLOWED; recall in global scope still works
+
+RememberPlugin.init({ tools: { enabled: true, global: { write: 'authenticated' } } }); // signed-in callers
+RememberPlugin.init({ tools: { enabled: true, global: { write: 'any' } } }); // every caller, as 1.x
+```
+
+**Automatic fix:** no
