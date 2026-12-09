@@ -27,9 +27,9 @@ export default {
     // reach Jest untransformed.
     '^.+\\.[tj]sx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
   },
-  // ESM-only deps (jose, reached via @frontmcp/sdk) must be transpiled, not
-  // ignored. The `.pnpm` skip keeps this correct under pnpm's symlinked store.
-  transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose)[/\\\\])'],
+  // ESM-only deps (jose and entities, reached via @frontmcp/sdk) must be transpiled, not
+  // ignored. Matching only at the last `node_modules/` covers root, nested and pnpm installs.
+  transformIgnorePatterns: ['node_modules[/\\\\](?!.*node_modules[/\\\\])(?!(jose|entities)[/\\\\])'],
   coverageThreshold: {
     global: {
       statements: 95,

@@ -1,7 +1,14 @@
 import { readJson, updateJson, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
+import { jestTransformIgnorePatterns } from '../../utils/jest-config';
 import { appGenerator } from './app';
+
+/** The `transformIgnorePatterns` array of a generated Jest config. */
+function readTransformIgnorePatterns(config: string): string[] {
+  const literal = /transformIgnorePatterns: (\[.*\]),$/m.exec(config)?.[1] ?? '[]';
+  return new Function(`return ${literal}`)() as string[];
+}
 
 describe('app generator', () => {
   let tree: Tree;
@@ -132,6 +139,24 @@ describe('app generator', () => {
       const jestConfig = tree.read('apps/team/deep/jest.config.cjs', 'utf-8') ?? '';
       expect(jestConfig).toContain("join(__dirname, '../../../')");
       expect(jestConfig).toContain('moduleNameMapper');
+    });
+
+    it.each([
+      '/proj/node_modules/entities/dist/index.js',
+      '/proj/node_modules/@frontmcp/uipack/node_modules/entities/dist/index.js',
+      '/proj/node_modules/.pnpm/entities@9.0.0/node_modules/entities/dist/index.js',
+      'C:\\proj\\node_modules\\@frontmcp\\uipack\\node_modules\\entities\\dist\\index.js',
+      '/proj/node_modules/@frontmcp/auth/node_modules/jose/dist/webapi/index.js',
+    ])('transforms the ESM-only dependency at %s, nested installs included', async (filePath) => {
+      await appGenerator(tree, { name: 'demo', skipFormat: true });
+
+      const config = tree.read('apps/demo/jest.config.cjs', 'utf-8') ?? '';
+      expect(config).toContain(`transformIgnorePatterns: ${jestTransformIgnorePatterns()},`);
+      const patterns = readTransformIgnorePatterns(config);
+      expect(patterns.some((pattern) => new RegExp(pattern).test(filePath))).toBe(false);
+      expect(
+        patterns.some((pattern) => new RegExp(pattern).test('/proj/node_modules/entities/node_modules/x/i.js')),
+      ).toBe(true);
     });
 
     it('sets sourceRoot relative to the workspace, without the scaffold folder', async () => {

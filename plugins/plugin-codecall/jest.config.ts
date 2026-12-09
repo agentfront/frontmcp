@@ -8,7 +8,7 @@ module.exports = {
   workerIdleMemoryLimit: '512MB',
   // A spec's first script pays the sandbox's cold start, which can pass Jest's 5 s default on a loaded CI runner
   testTimeout: 20_000,
-  transformIgnorePatterns: ['node_modules/(?!(jose|@enclave-vm)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities|@enclave-vm)/)'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',

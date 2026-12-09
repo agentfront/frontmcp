@@ -30,7 +30,7 @@ module.exports = {
     ],
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   // Resolve the SDK to its built CJS bundle (self-contained) rather than source,
   // so this package's test doesn't need to mirror the SDK's own jest mappings
   // for its whole dependency graph. The `test` target dependsOn `sdk:build`.

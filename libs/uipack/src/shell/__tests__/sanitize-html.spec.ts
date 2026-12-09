@@ -130,6 +130,38 @@ describe('sanitizeHtml', () => {
       expect(sanitizeHtml('<p title="a\u0000b">x</p>')).toBe('<p title="a\ufffdb">x</p>');
     });
 
+    it.each([
+      ['decimal references', '&#106;&#97;&#00000106;', 'jaj'],
+      ['hex references in mixed case', '&#x6A;&#X6a;&#x0000006A;&#X41;', 'jjjA'],
+      ['numeric references without semicolons', '&#106x&#x6Ag&#x6a', 'jxjgj'],
+      ['legacy named references without semicolons', '&copy 2026 &amp &lt&gt &quot&apos;', '\u00a9 2026 & <> "\''],
+      [
+        'legacy names followed by "=" or a letter',
+        '&copy=1 &copya &ampx &noti &notin<',
+        '&copy=1 &copya &ampx &noti &notin<',
+      ],
+      ['names that are case-sensitive', '&COPY;&COPY &AMP; &Amp; &Colon; &colon;', '\u00a9\u00a9 & &Amp; \u2237 :'],
+      ['a referenced NUL', '&#0;&#0;&#x0;', '\ufffd\ufffd\ufffd'],
+      ['out-of-range code points and surrogates', '&#x110000;&#99999999999;&#xD800;', '\ufffd\ufffd\ufffd'],
+      ['C1 references, mapped as in windows-1252', '&#128;&#x80;&#x9F;', '\u20ac\u20ac\u0178'],
+      ['references with no digits', '&#; &#x; & &&', '&#; &#x; & &&'],
+      ['whitespace references', '&Tab;&NewLine;&#9;&#13;', '\t\n\t\r'],
+    ])('decodes %s in an attribute value as the browser does', (_name, raw, decoded) => {
+      expect(sanitizeHtml(`<p title="${raw}">x</p>`)).toBe(
+        `<p title="${decoded.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}">x</p>`,
+      );
+    });
+
+    it.each([
+      ['jav&#x61;script:alert(1)'],
+      ['javascript&colon;alert(1)'],
+      ['JaV&#X41;sCrIpT&colon;alert(1)'],
+      ['&#x6A&#X61vascript&#58alert(1)'],
+      ['&#106;avascript&#x3A;alert(1)'],
+    ])('decodes %s before it checks the scheme', (href) => {
+      expect(sanitizeHtml(`<a href="${href}">x</a>`)).toBe('<a>x</a>');
+    });
+
     it('writes the text of a style element so that HTML and SVG read the same CSS', () => {
       expect(sanitizeHtml('<svg><style>&#64;import url(x); a::after { content: "&lt;" }</style></svg>')).toBe(
         '<svg><style>\\26 #64;import url(x); a::after { content: "\\26 lt;" }</style></svg>',

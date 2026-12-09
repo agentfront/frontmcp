@@ -62,12 +62,16 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-017](BREAKING_CHANGES.v2.md#bc2-017-frontmcp-runs-on-the-mcp-sdk-v2): FrontMCP runs on the MCP SDK v2
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
 - [BC2-156](BREAKING_CHANGES.v2.md#bc2-156-frontmcpnx-needs-nx-23-or-later): @frontmcp/nx needs Nx 23 or later
+- [BC2-158](BREAKING_CHANGES.v2.md#bc2-158-jest-compiles-entities-which-frontmcpuipack-loads): Jest compiles entities, which @frontmcp/uipack loads
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
 
 **Nx (BC2-156).** In an Nx workspace, move to Nx 23 or 24 before installing `@frontmcp/nx` 2.0: run `npx nx migrate 23`
 and `npx nx migrate --run-migrations`, then the same for `24`. npm refuses `@frontmcp/nx` 2.0 next to Nx 22.
+
+**Jest (BC2-158).** `entities` is ESM-only in 2.0. `frontmcp test` and the `@frontmcp/testing` presets compile it; in a Jest
+config of your own, add `entities` next to `jose` in `transformIgnorePatterns`.
 
 Steps for packages:
 
@@ -592,15 +596,19 @@ The MCP Skills extension (SEP-2640) only.
 
 ### UI
 
-Widget serving modes.
+Widget serving modes and renderer peers.
 
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
+- [BC2-159](BREAKING_CHANGES.v2.md#bc2-159-the-flow-renderer-needs-xyflowreact-13): The flow renderer needs @xyflow/react 13
 
 **What to check.** Search your code and configs for `servingMode: 'hybrid'` (or `"hybrid"`): on a tool's `ui`, and in `@FrontMcp({ ui })` or `@App({ ui })`. Then search your tests and clients for `ui/component`, and for `hasToolUI()` assertions that expect `false`.
 
 **What to change.** Set `servingMode: 'static'`: `frontmcp upgrade` rewrites `'hybrid'` to `'static'` in TypeScript and JavaScript files. It is what `'hybrid'` already did for the clients it served, and 2.0 serves it to every UI-capable client, Claude included, instead of none. Drop any code that reads `_meta['ui/component']`: 2.0 no longer sends it, nor `ui/type` and `ui/mimeType` with it. In tests, `hasToolUI()` is now `true` for a widget served from its `ui://` resource; where a test meant "no page in the result", assert `expect(result).toNotHaveMetaKey('ui/html')`.
 
 **How to verify.** TypeScript compiles with no `'hybrid'` left. The server starts without the warning that names BC2-043. A `tools/call` of the tool, from any UI-capable client, has no `ui/component` key, and `tools/list` gives the tool `_meta.ui.resourceUri`, which `resources/read` serves.
+
+**React Flow (BC2-159).** Move an installed `@xyflow/react` to 13 (`npm i @xyflow/react@^13`), and any dashboard
+`cdn.xyflow` or `cdn.xyflowCss` override that pins 12. A flow renders as in 1.x.
 
 ### Plugins
 

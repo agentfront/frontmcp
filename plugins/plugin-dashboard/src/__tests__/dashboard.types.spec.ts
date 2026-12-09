@@ -20,9 +20,9 @@ describe('Dashboard Types', () => {
       expect(result.reactDomClient).toBe('https://esm.sh/react-dom@19/client');
       expect(result.reactJsxRuntime).toBe('https://esm.sh/react@19/jsx-runtime');
       expect(result.reactRouter).toBe('https://esm.sh/react-router-dom@7');
-      expect(result.xyflow).toBe('https://esm.sh/@xyflow/react@12?external=react,react-dom');
+      expect(result.xyflow).toBe('https://esm.sh/@xyflow/react@13?external=react,react-dom');
       expect(result.dagre).toBe('https://esm.sh/dagre@0.8.5');
-      expect(result.xyflowCss).toBe('https://esm.sh/@xyflow/react@12/dist/style.css');
+      expect(result.xyflowCss).toBe('https://esm.sh/@xyflow/react@13/dist/style.css');
     });
 
     it('should allow custom CDN URLs', () => {

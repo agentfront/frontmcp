@@ -2,6 +2,7 @@ import { join } from 'path';
 
 import { formatFiles, generateFiles, readJson, writeJson, type GeneratorCallback, type Tree } from '@nx/devkit';
 
+import { jestTransformIgnorePatterns } from '../../utils/jest-config.js';
 import { addTsPathAlias } from '../../utils/project-paths.js';
 import { getFrontmcpVersion } from '../../utils/versions.js';
 import { normalizeOptions, type NormalizedLibOptions } from './lib/index.js';
@@ -54,7 +55,7 @@ export async function libGenerator(tree: Tree, schema: LibGeneratorSchema): Prom
 
 async function libGeneratorInternal(tree: Tree, schema: LibGeneratorSchema): Promise<GeneratorCallback | void> {
   const options = normalizeOptions(tree, schema);
-  const substitutions = { ...options, tmpl: '' };
+  const substitutions = { ...options, transformIgnorePatterns: jestTransformIgnorePatterns(), tmpl: '' };
 
   // Generate project config files (project.json, tsconfig, jest)
   generateFiles(tree, join(__dirname, 'lib-project-files'), options.projectRoot, substitutions);

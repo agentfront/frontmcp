@@ -12,7 +12,7 @@ const config: Config.InitialOptions = {
     '<rootDir>/../../../libs/testing/src/setup.ts',
     '<rootDir>/../../../libs/testing/src/perf/perf-setup.ts',
   ],
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',

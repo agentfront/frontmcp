@@ -14,7 +14,7 @@ import type { ContentRenderer, RenderOptions } from '../types';
 // Constants
 // ============================================
 
-const XYFLOW_CSS_URL = 'https://esm.sh/@xyflow/react@12/dist/style.css';
+const XYFLOW_CSS_URL = 'https://esm.sh/@xyflow/react@13/dist/style.css';
 const XYFLOW_CSS_ID = 'fmcp-xyflow-css';
 
 // ============================================
@@ -74,7 +74,7 @@ interface XYFlowModule {
 const lazyXYFlow = createLazyImport<XYFlowModule>('@xyflow/react', async () => {
   const mod = await runtimeImportWithFallback(
     '@xyflow/react',
-    esmShUrl('@xyflow/react@12', { external: ['react', 'react-dom'] }),
+    esmShUrl('@xyflow/react@13', { external: ['react', 'react-dom'] }),
   );
   return mod as unknown as XYFlowModule;
 });
@@ -162,6 +162,8 @@ function FlowView({ config, className }: FlowViewProps): React.ReactElement {
           nodes: styledNodes,
           edges: styledEdges,
           fitView: config.fitView !== false,
+          // 12's default; 13 follows the system color scheme
+          forceColorMode: 'light',
           proOptions: { hideAttribution: true },
         },
         React.createElement(Controls, {

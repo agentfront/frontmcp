@@ -45,7 +45,7 @@ npx frontmcp test
 | `preset: '@frontmcp/testing'`                  | The configuration `frontmcp test` generates: unit and e2e specs, a 60-second timeout, and the matchers registered through `@frontmcp/testing/setup`                                                                                                 |
 | `preset: '@frontmcp/testing/jest-preset-unit'` | Unit tests, in a CommonJS project too: Jest's default 5-second timeout, no setup file, and every `*.spec.ts(x)` except `*.e2e.spec`, `*.perf.spec` and `*.pw.spec` files. Add `@frontmcp/testing/setup` to `setupFilesAfterEnv` to use the matchers |
 
-Both compile TypeScript and TSX with `@swc/jest`, and both compile `jose`, `@noble/hashes` and `@noble/ciphers`, ESM-only packages the SDK loads, which Jest's CommonJS runtime otherwise fails on with `SyntaxError: Unexpected token 'export'`. To compile your TypeScript with `ts-jest`, set a transform for `.ts` only, so the preset still compiles those packages:
+Both compile TypeScript and TSX with `@swc/jest`, and both compile `jose`, `entities`, `@noble/hashes` and `@noble/ciphers`, ESM-only packages the SDK loads, which Jest's CommonJS runtime otherwise fails on with `SyntaxError: Unexpected token 'export'`. To compile your TypeScript with `ts-jest`, set a transform for `.ts` only, so the preset still compiles those packages:
 
 ```js
 // jest.config.js
@@ -158,12 +158,12 @@ describeRuntimes(
 );
 ```
 
-| Runtime      | How it runs                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------------- |
-| `in-process` | Builds the server in the test process and serves every scope at its path, with no port            |
-| `stdio`      | Spawns `command` with `FRONTMCP_STDIO=1` for each client                                           |
-| `http`       | Starts `command`, which listens on `PORT`, or connects to `url`                                    |
-| `workers`    | Runs `npx wrangler dev` in `cwd` (or `command`), on a free port; build the Worker first            |
+| Runtime      | How it runs                                                                             |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `in-process` | Builds the server in the test process and serves every scope at its path, with no port  |
+| `stdio`      | Spawns `command` with `FRONTMCP_STDIO=1` for each client                                |
+| `http`       | Starts `command`, which listens on `PORT`, or connects to `url`                         |
+| `workers`    | Runs `npx wrangler dev` in `cwd` (or `command`), on a free port; build the Worker first |
 
 `runtime.client` connects without a token. For a server that requires one, set `client` to the connect options, or to a function of the runtime that returns them (it may be async, to sign a token); `client: false` connects none, and the tests call `runtime.connect()` themselves. `runtime.connect({ token })` connects another client that sends `Authorization: Bearer <token>`, on the in-process, HTTP and Workers runtimes. The in-process runtime runs the same HTTP auth flow, so a token is checked there too. On stdio, which has no request headers, `connect({ token })` starts the server process with the token in `FRONTMCP_STDIO_TOKEN`, which a server with `auth.stdio.identity: 'env'` verifies as it would a bearer token. `startRuntime(runtime, options)` returns `connect()` and `stop()` for a runner other than Jest.
 

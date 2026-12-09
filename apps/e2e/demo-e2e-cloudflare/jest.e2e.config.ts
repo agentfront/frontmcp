@@ -9,7 +9,7 @@ const config: Config.InitialOptions = {
   // Cold wrangler bundling + workerd startup can take a while on CI.
   testTimeout: 180000,
   maxWorkers: 1,
-  transformIgnorePatterns: ['node_modules/(?!(jose)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',
