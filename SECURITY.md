@@ -22,6 +22,8 @@ When reporting a vulnerability, please include:
 - **Status Updates**: We will provide updates on the investigation within 7 days
 - **Resolution**: We will work to address confirmed vulnerabilities promptly and coordinate disclosure timing with you
 
+The process behind this policy is in [docs/security/vulnerability-handling.md](docs/security/vulnerability-handling.md), and how our development practices map to NIST SSDF is in [docs/security/ssdf.md](docs/security/ssdf.md).
+
 ## Supported Versions
 
 Every `@frontmcp/*` package and the `frontmcp` CLI are released together, at the same version.
@@ -56,10 +58,12 @@ FrontMCP implements security best practices throughout the framework:
 
 ### Code Quality
 
-- 95%+ test coverage requirement
+- Coverage thresholds in each project's Jest config, enforced in CI
 - Strict TypeScript (no `any` types without justification)
-- Snyk dependency scanning
-- ESLint security rules
+- CodeQL code scanning on every pull request
+- Dependabot alerts and version updates, and a CI gate that fails on high or critical advisories in runtime dependencies
+- A security test suite run in CI
+- ESLint rules, including `eslint-plugin-regexp`, so regexes on outside input stay linear
 
 ## External Packages
 
