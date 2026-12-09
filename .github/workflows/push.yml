@@ -59,7 +59,7 @@ jobs:
       - name: Check internal @frontmcp/* version pins agree
         run: node scripts/normalize-internal-versions.mjs --check
 
-  # Fails on a high or critical advisory in the runtime dependencies (`dependencies` of any workspace).
+  # Fails on a moderate, high or critical advisory in the runtime dependencies (`dependencies` of any workspace).
   dependency-audit:
     name: "Dependency Audit"
     needs: setup
@@ -78,11 +78,15 @@ jobs:
       - name: Audit runtime dependencies
         run: |
           # Accepted advisories by npm advisory id (yarn matches no GHSA ids); drop each once fixed or past its review date.
-          # None accepted today. Format: `<npm id> # <GHSA id>`, under a comment with the package, path, reason and review date.
-          IGNORED=()
+          IGNORED=(
+            # minimatch 10.2.5, pinned exactly by @nx/devkit 22.7.12 (a dependency of @frontmcp/nx); patched only in minimatch 11,
+            # which @nx/devkit takes in Nx 24. It matches the developer's own workspace globs, not remote input. Review 2027-03-01.
+            1244623 # GHSA-g3hv-75wg-m249
+            1251034 # GHSA-c859-jr93-m5j4
+          )
           ARGS=()
           for id in "${IGNORED[@]}"; do ARGS+=(--ignore "$id"); done
-          yarn npm audit --all --environment production --recursive --severity high --no-deprecations "${ARGS[@]}"
+          yarn npm audit --all --environment production --recursive --severity moderate --no-deprecations "${ARGS[@]}"
 
   # Lint and format checks (fast, independent)
   lint:

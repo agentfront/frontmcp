@@ -89,7 +89,7 @@ FrontMCP implements security best practices throughout the framework:
 - Coverage thresholds in each project's Jest config, enforced in CI
 - Strict TypeScript (no `any` types without justification)
 - CodeQL code scanning on every pull request
-- Dependabot alerts and version updates, and a CI gate that fails on high or critical advisories in runtime dependencies
+- Dependabot alerts and version updates, and a CI gate that fails on moderate, high or critical advisories in runtime dependencies
 - A security test suite run in CI
 - ESLint rules, including `eslint-plugin-regexp`, so regexes on outside input stay linear
 
