@@ -64,7 +64,7 @@
     "@frontmcp/plugin-result-handles": "1.15.2",
     "@frontmcp/protocol": "1.15.2",
     "@frontmcp/utils": "1.15.2",
-    "acorn": "^8.15.0",
+    "acorn": "^8.19.0",
     "vectoriadb": "^2.3.4"
   },
   "peerDependencies": {

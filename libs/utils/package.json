@@ -29,8 +29,8 @@
   },
   "dependencies": {
     "@enclave-vm/ast": "^2.21.3",
-    "@noble/ciphers": "^2.1.1",
-    "@noble/hashes": "^2.0.1"
+    "@noble/ciphers": "^2.4.0",
+    "@noble/hashes": "^2.4.0"
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.2",
