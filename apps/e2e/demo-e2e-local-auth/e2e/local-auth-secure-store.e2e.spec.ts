@@ -247,22 +247,32 @@ describe('LOCAL-mode session secure-secret store E2E (#470)', () => {
     });
 
     it('starts, and a secret it stores reads back after a restart without VAULT_SECRET', async () => {
-      const server1 = await startServer({ VAULT_SECRET: '' });
-      await withSession(server1.info.baseUrl, async (client) => {
-        await client.tools.call('secret', { op: 'set', key: 'empty-vault.key', value: 'kept-secret' });
-      });
-      await server1.stop();
-
-      const server2 = await startServer({});
+      // TestServer starts from this process's environment: leave no VAULT_SECRET for the restarted server to inherit
+      const parentVaultSecret = process.env['VAULT_SECRET'];
+      delete process.env['VAULT_SECRET'];
       try {
-        await withSession(server2.info.baseUrl, async (client) => {
-          const getRes = (
-            await client.tools.call('secret', { op: 'get', key: 'empty-vault.key' })
-          ).json<SecretOutput>();
-          expect(getRes.present).toBe(true);
-        });
+        const server1 = await startServer({ VAULT_SECRET: '' });
+        try {
+          await withSession(server1.info.baseUrl, async (client) => {
+            await client.tools.call('secret', { op: 'set', key: 'empty-vault.key', value: 'kept-secret' });
+          });
+        } finally {
+          await server1.stop();
+        }
+
+        const server2 = await startServer({});
+        try {
+          await withSession(server2.info.baseUrl, async (client) => {
+            const getRes = (
+              await client.tools.call('secret', { op: 'get', key: 'empty-vault.key' })
+            ).json<SecretOutput>();
+            expect(getRes.present).toBe(true);
+          });
+        } finally {
+          await server2.stop();
+        }
       } finally {
-        await server2.stop();
+        if (parentVaultSecret !== undefined) process.env['VAULT_SECRET'] = parentVaultSecret;
       }
     }, 120000);
   });

@@ -25,6 +25,7 @@ import {
   StorageFederatedAuthSessionStore,
   StorageOrchestratedTokenStore,
   tokenStorageKeyHashSecret,
+  vaultSecretFromEnv,
   verifyClientAssertion,
   verifyPkce,
   type AuthorizationStore,
@@ -996,12 +997,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * an empty secret would leave keys anyone who reads the storage can derive.
    */
   private vaultSecretFromEnv(): string | undefined {
-    const vaultSecret = getEnv('VAULT_SECRET');
-    if (vaultSecret !== undefined && !vaultSecret.trim() && !this.emptyVaultSecretNoted) {
+    const { secret, blankVaultSecret } = vaultSecretFromEnv();
+    if (blankVaultSecret && !this.emptyVaultSecretNoted) {
       this.emptyVaultSecretNoted = true;
       this.logger.warn('VAULT_SECRET is set but empty; it is ignored, as if unset (JWT_SECRET is used when set).');
     }
-    return [vaultSecret, getEnv('JWT_SECRET')].find((value): value is string => !!value?.trim());
+    return secret;
   }
 
   private async initializeCredentialVault(): Promise<void> {

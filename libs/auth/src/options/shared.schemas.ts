@@ -582,7 +582,7 @@ export type SecureStoreScope = z.infer<typeof secureStoreScopeSchema>;
 export const secureStoreEncryptionSchema = z.object({
   /**
    * Server pepper mixed into HKDF key derivation (defense-in-depth). Defaults to
-   * `VAULT_SECRET ?? JWT_SECRET` at runtime when omitted.
+   * `VAULT_SECRET`, else `JWT_SECRET`, at runtime when omitted (empty values count as unset).
    */
   pepper: z.string().min(1).optional(),
 });
