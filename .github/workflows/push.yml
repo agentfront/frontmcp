@@ -72,6 +72,7 @@ jobs:
         uses: ./.github/actions/setup-node-yarn
         with:
           node-version: ${{ needs.setup.outputs.node-version }}
+          cache: ""
           install: "false"
 
       - name: Audit runtime dependencies
