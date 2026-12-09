@@ -56,6 +56,7 @@ jobs:
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       release_type: ${{ steps.version.outputs.release_type }}
       branch: ${{ steps.context.outputs.branch }}
+      release_sha: ${{ steps.bump.outputs.release_sha }}
       release_line: ${{ steps.context.outputs.release_line }}
       matrix: ${{ steps.matrix.outputs.projects }}
 
@@ -200,8 +201,10 @@ jobs:
           yarn install --mode=update-lockfile
 
       - name: Commit version bump
+        id: bump
         env:
           BRANCH: ${{ steps.context.outputs.branch }}
+          GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
         run: |
           set -euo pipefail
           git config user.name "agentfront[bot]"
@@ -209,6 +212,7 @@ jobs:
 
           if [ -z "$(git status --porcelain)" ]; then
             echo "No changes to commit"
+            echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -221,9 +225,18 @@ jobs:
           for attempt in 1 2 3; do
             git fetch origin "$BRANCH"
             if git rebase "origin/$BRANCH"; then
-              if git push origin "HEAD:$BRANCH"; then
+              # GitHub writes and signs the commit; it fails if the branch moved past origin/$BRANCH (exit 3: written but differs)
+              STATUS=0
+              SHA=$(node scripts/signed-commit.mjs commit "$BRANCH") || STATUS=$?
+              if [ "$STATUS" -eq 0 ]; then
+                git fetch origin "$BRANCH"
+                git reset -q --hard "$SHA"
+                echo "release_sha=$SHA" >> "$GITHUB_OUTPUT"
                 echo "Pushed version bump on attempt $attempt"
                 exit 0
+              fi
+              if [ "$STATUS" -eq 3 ]; then
+                exit 1
               fi
             else
               echo "::error::Rebase onto origin/$BRANCH failed — aborting"
@@ -498,20 +511,15 @@ jobs:
 
           echo "Release body prepared"
 
+      # An annotated tag object and its ref, made through the API on the signed commit the packages were built from
       - name: Create and push git tag
+        env:
+          GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          TAG: v${{ needs.prepare.outputs.version }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          TAG="v$VERSION"
-          BRANCH="${{ needs.prepare.outputs.branch }}"
-
-          # Fetch latest to ensure we tag the committed version
-          git fetch origin "$BRANCH"
-          git checkout "$BRANCH"
-          git pull origin "$BRANCH"
-
-          git tag -a "$TAG" -m "Release $TAG"
-          git push origin "$TAG"
-
+          set -euo pipefail
+          node scripts/signed-commit.mjs tag "$TAG" "$RELEASE_SHA" "Release $TAG"
           echo "Created and pushed tag: $TAG"
 
       - name: Generate changelog notes against the correct previous tag
@@ -672,9 +680,12 @@ jobs:
             echo "sync_branch=cherry-pick/v${VERSION}-version-to-${DEFAULT_BRANCH}"
           } >> "$GITHUB_OUTPUT"
 
+      # Keeps this run's copy of the commit helper, which the default branch may not have yet
       - name: Switch to the default branch
         if: steps.check.outputs.sync == 'true'
-        run: git checkout -B "${{ steps.check.outputs.sync_branch }}" "origin/$DEFAULT_BRANCH"
+        run: |
+          cp scripts/signed-commit.mjs "$RUNNER_TEMP/signed-commit.mjs"
+          git checkout -B "${{ steps.check.outputs.sync_branch }}" "origin/$DEFAULT_BRANCH"
 
       - name: Get Node version
         if: steps.check.outputs.sync == 'true'
@@ -721,7 +732,8 @@ jobs:
           fi
           git commit -m "chore: sync version to $VERSION" -m "$COMMIT_BODY"
 
-          git push --force origin "$SYNC_BRANCH"
+          # Signed by GitHub; --mode force moves the branch to the new commit in one update, as git push --force did
+          node "$RUNNER_TEMP/signed-commit.mjs" commit "$SYNC_BRANCH" --mode force
 
           EXISTING_PR=$(gh pr list --head "$SYNC_BRANCH" --base "$DEFAULT_BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING_PR" ]; then
