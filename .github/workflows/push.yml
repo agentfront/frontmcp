@@ -78,31 +78,8 @@ jobs:
       - name: Audit runtime dependencies
         run: |
           # Accepted advisories by npm advisory id (yarn matches no GHSA ids); drop each once fixed or past its review date.
-          IGNORED=(
-            # sharp 0.34.5 via @huggingface/transformers 3.8.1 (optional peer, in no published package); needs sharp 0.35. Review 2027-03-01.
-            1124066 # GHSA-f88m-g3jw-g9cj
-            1193725 # GHSA-rgj7-g3m4-5g8c
-            1241331 # GHSA-wq5f-xc86-pv6w
-            # tar 7.5.21 via the same path, used only by onnxruntime-node's CUDA download at install; needs tar 8. Review 2027-03-01.
-            1251100 # GHSA-mhqm-9wj8-w7r4
-            1251101 # GHSA-jmj2-9c5q-vw73
-            1251102 # GHSA-hqgx-p3r3-2cfg
-            1251103 # GHSA-gvrf-jx37-rjv5
-            1251105 # GHSA-4pf9-5fpx-xmr6
-            1251106 # GHSA-3wwj-8j6r-q339
-            1251110 # GHSA-wpwg-r92p-fjjh
-            1251111 # GHSA-rgjp-p5j7-w36x
-            1251112 # GHSA-qv2w-fc3h-pm27
-            1251114 # GHSA-mpg7-vg3p-wc3m
-            1251115 # GHSA-ffhw-4r4q-5cwv
-            1251116 # GHSA-7c32-79xj-j3jp
-            1251118 # GHSA-ph3c-p786-j4rp
-            1251319 # GHSA-xm6h-2993-3ch9
-            1251320 # GHSA-9hmx-4f52-v64x
-            1251643 # GHSA-9239-v992-p74f
-            1251785 # GHSA-5qxq-cgm8-6j7r
-            1251786 # GHSA-343g-5v7x-x325
-          )
+          # None accepted today. Format: `<npm id> # <GHSA id>`, under a comment with the package, path, reason and review date.
+          IGNORED=()
           ARGS=()
           for id in "${IGNORED[@]}"; do ARGS+=(--ignore "$id"); done
           yarn npm audit --all --environment production --recursive --severity high --no-deprecations "${ARGS[@]}"
