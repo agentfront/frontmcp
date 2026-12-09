@@ -35,6 +35,34 @@ Every `@frontmcp/*` package and the `frontmcp` CLI are released together, at the
 
 **Runtime**: Node.js 24+ (LTS) is required.
 
+## Verifying a Release
+
+Every `@frontmcp/*` package is published by [`.github/workflows/publish-release.yml`](.github/workflows/publish-release.yml). You can check that a package you installed came from that workflow, unchanged.
+
+- **npm provenance and registry signatures.** In a project that depends on `@frontmcp/*` packages, run:
+
+  ```bash
+  npm audit signatures
+  ```
+
+  It checks the registry signature of every installed package and the provenance attestation of those that have one. Each `@frontmcp/*` package should be counted under "verified attestations".
+
+- **GitHub artifact attestations.** Each published tarball has a build provenance attestation and an SBOM attestation, signed through Sigstore by the release workflow. Download the tarball from npm and verify it with the [GitHub CLI](https://cli.github.com/):
+
+  ```bash
+  npm pack @frontmcp/sdk@<version>
+  gh attestation verify frontmcp-sdk-<version>.tgz --repo agentfront/frontmcp \
+    --signer-workflow agentfront/frontmcp/.github/workflows/publish-release.yml
+  gh attestation verify frontmcp-sdk-<version>.tgz --repo agentfront/frontmcp \
+    --predicate-type https://cyclonedx.org/bom
+  ```
+
+  The first command checks the build provenance, the second the SBOM attestation. Releases published before the workflow added attestations have npm provenance only.
+
+- **SBOMs.** Each GitHub release carries a CycloneDX SBOM per package, `sbom-<package>.cdx.json`. The release workflow stops before publishing if one cannot be generated.
+
+- **Release commits and tags.** The workflow creates the version bump commit through the GitHub API, so GitHub signs it and shows it as Verified. The release tag `v<version>` points at that commit.
+
 ## Security Features
 
 FrontMCP implements security best practices throughout the framework:
