@@ -31,6 +31,7 @@ permissions:
   contents: write
   packages: write
   id-token: write
+  attestations: write
 
 concurrency:
   group: publish-release-${{ github.ref }}
@@ -56,14 +57,15 @@ jobs:
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       release_type: ${{ steps.version.outputs.release_type }}
       branch: ${{ steps.context.outputs.branch }}
+      release_sha: ${{ steps.bump.outputs.release_sha }}
       release_line: ${{ steps.context.outputs.release_line }}
       matrix: ${{ steps.matrix.outputs.projects }}
 
     steps:
       # No credentials are kept in .git/config: install, build and test steps run third-party code.
-      # The one step that pushes (Commit version bump) is given DOCS_SYNC_TOKEN for that push only.
+      # The one step that writes to the branch (Commit version bump, through the API) is given DOCS_SYNC_TOKEN for that step only.
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -218,12 +220,43 @@ jobs:
           # workspace soft-links) and only rewrites the recorded pins — no fetch/link.
           yarn install --mode=update-lockfile
 
+      # A CycloneDX SBOM per published package, from the bumped yarn.lock, before anything is committed or published; a failure stops the release
+      - name: Generate SBOMs
+        id: sbom
+        env:
+          PROJECTS: ${{ steps.matrix.outputs.projects }}
+        run: |
+          set -euo pipefail
+          BEFORE=$(git status --porcelain)
+          mkdir -p "$RUNNER_TEMP/sbom"
+          for PROJECT in $(echo "$PROJECTS" | jq -r '.[]'); do
+            if [ -d "libs/$PROJECT" ]; then DIR="libs/$PROJECT"; else DIR="plugins/$PROJECT"; fi
+            (cd "$DIR" && yarn dlx -q @cyclonedx/yarn-plugin-cyclonedx@3.4.0 --production --mc-type library --output-file "$RUNNER_TEMP/sbom/sbom-$PROJECT.cdx.json")
+            jq -e '.bomFormat == "CycloneDX"' "$RUNNER_TEMP/sbom/sbom-$PROJECT.cdx.json" > /dev/null
+          done
+          if [ "$(git status --porcelain)" != "$BEFORE" ]; then
+            echo "::error::SBOM generation changed the working tree"
+            exit 1
+          fi
+          # The bump step compares this digest with the rebased tree's
+          echo "deps_digest=$(node scripts/signed-commit.mjs deps-digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Commit version bump
+        id: bump
         env:
           BRANCH: ${{ steps.context.outputs.branch }}
           VERSION: ${{ steps.version.outputs.version }}
-          # Pushes past the release branch's ruleset; set for this step only, not kept in .git/config
-          PUSH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          SBOM_DEPS_DIGEST: ${{ steps.sbom.outputs.deps_digest }}
+          # Writes the bump through the API past the release branch's ruleset; set for this step only, not kept in .git/config
+          GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
         run: |
           set -euo pipefail
           git config user.name "agentfront[bot]"
@@ -231,21 +264,13 @@ jobs:
 
           if [ -z "$(git status --porcelain)" ]; then
             echo "No changes to commit"
+            echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           git add -A
           git commit -m "chore(release): bump version to $VERSION"
-
-          # The token is handed to the push alone, through git's environment config (not the command line)
-          PUSH_AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
-          echo "::add-mask::$PUSH_AUTH"
-          push_with_token() {
-            GIT_CONFIG_COUNT=1 \
-              GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
-              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $PUSH_AUTH" \
-              git push "$@"
-          }
+          BUMP_COMMIT=$(git rev-parse HEAD)
 
           # Rebase onto remote in case the branch advanced while we were running
           # (manual hotfix push, concurrent workflow, etc). Retry a couple of times
@@ -253,9 +278,36 @@ jobs:
           for attempt in 1 2 3; do
             git fetch origin "$BRANCH"
             if git rebase "origin/$BRANCH"; then
-              if push_with_token origin "HEAD:$BRANCH"; then
+              # A dependency change brought in by the rebase would make the SBOMs stale; stop before writing anything
+              if [ "$(node scripts/signed-commit.mjs deps-digest)" != "$SBOM_DEPS_DIGEST" ]; then
+                echo "::error::$BRANCH gained a package.json, yarn.lock or .yarnrc.yml change after the SBOMs were generated. Nothing was written: dispatch a new run (a re-run keeps the old revision)."
+                exit 1
+              fi
+
+              # The rebase dropped the bump as already upstream (a rerun, or a write whose response was lost)
+              if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$BRANCH")" ]; then
+                SHA=$(node scripts/signed-commit.mjs applied "$BUMP_COMMIT" "origin/$BRANCH")
+                if [ -z "$SHA" ]; then
+                  echo "::error::The rebase left nothing to commit, but $BRANCH does not have the v$VERSION bump"
+                  exit 1
+                fi
+                echo "release_sha=$SHA" >> "$GITHUB_OUTPUT"
+                echo "The v$VERSION bump is already on $BRANCH at $SHA; nothing to write"
+                exit 0
+              fi
+
+              # GitHub writes and signs the commit; it fails if the branch moved past origin/$BRANCH (exit 3: written but differs)
+              STATUS=0
+              SHA=$(node scripts/signed-commit.mjs commit "$BRANCH") || STATUS=$?
+              if [ "$STATUS" -eq 0 ]; then
+                git fetch origin "$BRANCH"
+                git reset -q --hard "$SHA"
+                echo "release_sha=$SHA" >> "$GITHUB_OUTPUT"
                 echo "Pushed version bump on attempt $attempt"
                 exit 0
+              fi
+              if [ "$STATUS" -eq 3 ]; then
+                exit 1
               fi
             else
               echo "::error::Rebase onto origin/$BRANCH failed — aborting"
@@ -300,7 +352,7 @@ jobs:
         run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh cleanup decorated edge
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-packages
           path: |
@@ -339,7 +391,7 @@ jobs:
 
     steps:
       - name: Checkout (for .nvmrc + local action)
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           # The local composite action below (./.github/actions/setup-node-yarn)
@@ -356,9 +408,15 @@ jobs:
         run: echo "version=$(cat .nvmrc)" >> "$GITHUB_OUTPUT"
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-packages
+
+      - name: Download SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom
 
       - name: Setup Node for npm publish
         uses: ./.github/actions/setup-node-yarn
@@ -372,11 +430,13 @@ jobs:
       - name: Update npm CLI for OIDC
         run: npm install -g npm@11.5.1 # Pin to version with proper OIDC publishing support
 
-      - name: Publish ${{ matrix.project }}
+      # The tarball that is attested is the one published, so npm pack of the released version has the attested digest
+      - name: Pack ${{ matrix.project }}
+        id: pack
         env:
           PROJECT: ${{ matrix.project }}
-          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
         run: |
+          set -euo pipefail
 
           # Determine dist path
           if [ -d "libs/$PROJECT/dist" ]; then
@@ -388,8 +448,32 @@ jobs:
             exit 1
           fi
 
-          echo "Publishing $PROJECT from $DIST_PATH with tag $NPM_TAG..."
-          npm publish "$DIST_PATH" --access public --tag "$NPM_TAG"
+          test -s "sbom/sbom-$PROJECT.cdx.json"
+          mkdir -p "$RUNNER_TEMP/pack"
+          FILE=$(npm pack "$DIST_PATH" --pack-destination "$RUNNER_TEMP/pack" --json | jq -r '.[0].filename')
+          test -s "$RUNNER_TEMP/pack/$FILE"
+          echo "tarball=$RUNNER_TEMP/pack/$FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.pack.outputs.tarball }}
+
+      - name: Attest SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: ${{ steps.pack.outputs.tarball }}
+          sbom-path: sbom/sbom-${{ matrix.project }}.cdx.json
+
+      - name: Publish ${{ matrix.project }}
+        env:
+          PROJECT: ${{ matrix.project }}
+          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          echo "Publishing $PROJECT from $TARBALL with tag $NPM_TAG..."
+          npm publish "$TARBALL" --access public --tag "$NPM_TAG"
 
           echo "✅ Successfully published $PROJECT"
 
@@ -412,9 +496,9 @@ jobs:
     environment: release
 
     steps:
-      # No credentials are kept in .git/config; the tag push below gets DOCS_SYNC_TOKEN for that push only.
+      # No credentials are kept in .git/config; the tag step below gets DOCS_SYNC_TOKEN for that step only.
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -514,27 +598,15 @@ jobs:
 
           echo "Release body prepared"
 
+      # An annotated tag object and its ref, made through the API on the signed commit the packages were built from
       - name: Create and push git tag
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          BRANCH: ${{ needs.prepare.outputs.branch }}
-          PUSH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          TAG: v${{ needs.prepare.outputs.version }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
         run: |
-          TAG="v$VERSION"
-
-          # Fetch latest to ensure we tag the committed version
-          git fetch origin "$BRANCH"
-          git checkout "$BRANCH"
-          git pull origin "$BRANCH"
-
-          git tag -a "$TAG" -m "Release $TAG"
-          PUSH_AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
-          echo "::add-mask::$PUSH_AUTH"
-          GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $PUSH_AUTH" \
-            git push origin "$TAG"
-
+          set -euo pipefail
+          node scripts/signed-commit.mjs tag "$TAG" "$RELEASE_SHA" "Release $TAG"
           echo "Created and pushed tag: $TAG"
 
       - name: Generate changelog notes against the correct previous tag
@@ -562,7 +634,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
           name: v${{ needs.prepare.outputs.version }}
@@ -579,7 +651,7 @@ jobs:
       - name: Notify frontmcp.dev
         if: ${{ needs.prepare.outputs.is_prerelease != 'true' }}
         continue-on-error: true
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           PREVIOUS_TAG: ${{ steps.prev_version.outputs.prev_tag }}
@@ -599,6 +671,19 @@ jobs:
               console.error(`Could not notify frontmcp.dev: ${error.message}`);
               if (error.status === 404) console.error('Check that DOCS_SYNC_TOKEN can write to agentfront/frontmcp.dev');
             }
+
+      # After the notification, so a failed upload is visible without holding it back; --clobber makes a manual re-upload safe
+      - name: Download SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom
+
+      - name: Attach SBOMs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.prepare.outputs.version }}
+        run: gh release upload "$TAG" sbom/*.cdx.json --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Final summary
         run: |
@@ -636,7 +721,7 @@ jobs:
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -680,11 +765,14 @@ jobs:
             echo "sync_branch=cherry-pick/v${VERSION}-version-to-${DEFAULT_BRANCH}"
           } >> "$GITHUB_OUTPUT"
 
+      # Keeps this run's copy of the commit helper, which the default branch may not have yet
       - name: Switch to the default branch
         if: steps.check.outputs.sync == 'true'
         env:
           SYNC_BRANCH: ${{ steps.check.outputs.sync_branch }}
-        run: git checkout -B "$SYNC_BRANCH" "origin/$DEFAULT_BRANCH"
+        run: |
+          cp scripts/signed-commit.mjs "$RUNNER_TEMP/signed-commit.mjs"
+          git checkout -B "$SYNC_BRANCH" "origin/$DEFAULT_BRANCH"
 
       - name: Get Node version
         if: steps.check.outputs.sync == 'true'
@@ -707,7 +795,6 @@ jobs:
         if: steps.check.outputs.sync == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PUSH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SYNC_BRANCH: ${{ steps.check.outputs.sync_branch }}
           VERSION_COMMIT: ${{ steps.check.outputs.version_commit }}
         run: |
@@ -732,12 +819,8 @@ jobs:
           fi
           git commit -m "chore: sync version to $VERSION" -m "$COMMIT_BODY"
 
-          PUSH_AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
-          echo "::add-mask::$PUSH_AUTH"
-          GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $PUSH_AUTH" \
-            git push --force origin "$SYNC_BRANCH"
+          # Signed by GitHub; --mode force moves the branch to the new commit in one update, as git push --force did
+          node "$RUNNER_TEMP/signed-commit.mjs" commit "$SYNC_BRANCH" --mode force
 
           EXISTING_PR=$(gh pr list --head "$SYNC_BRANCH" --base "$DEFAULT_BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING_PR" ]; then

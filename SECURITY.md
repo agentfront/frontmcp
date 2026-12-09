@@ -35,6 +35,47 @@ Every `@frontmcp/*` package and the `frontmcp` CLI are released together, at the
 
 **Runtime**: Node.js 24+ (LTS) is required.
 
+## Verifying a Release
+
+Every `@frontmcp/*` package is published by [`.github/workflows/publish-release.yml`](.github/workflows/publish-release.yml). The checks below show that a package came from that workflow. Each one says what it covers.
+
+- **Registry signatures and npm provenance, per package.** In a project that depends on `@frontmcp/*` packages, list the ones with verified provenance:
+
+  ```bash
+  npm audit signatures --json --include-attestations \
+    | jq -r '.verified[] | select(.name | startswith("@frontmcp/"))
+        | "\(.name)@\(.version) \(.attestations.provenance.predicateType)"'
+  ```
+
+  Every `@frontmcp/*` package in your lockfile should be listed with `https://slsa.dev/provenance/v1`. If one is missing, it has no verified provenance. The summary from a plain `npm audit signatures` counts all your dependencies together, so it can't show that a given package was verified. To check a single version, run `npm view @frontmcp/sdk@<version> dist.attestations`.
+
+  These commands check the registry's signatures and attestations for the versions your lockfile names. They don't read the files installed in `node_modules`.
+
+- **GitHub artifact attestations, per tarball.** Each published tarball has a build provenance attestation and an SBOM attestation, signed through Sigstore by the release workflow. Download the tarball from npm and verify it with the [GitHub CLI](https://cli.github.com/):
+
+  ```bash
+  npm pack @frontmcp/sdk@<version> --json | jq -r '.[0].integrity'
+  gh attestation verify frontmcp-sdk-<version>.tgz --repo agentfront/frontmcp \
+    --signer-workflow agentfront/frontmcp/.github/workflows/publish-release.yml
+  gh attestation verify frontmcp-sdk-<version>.tgz --repo agentfront/frontmcp \
+    --predicate-type https://cyclonedx.org/bom
+  ```
+
+  The two `gh` commands check the build provenance and the SBOM attestation of the tarball you just downloaded. Repeat them for each `@frontmcp/*` package you use.
+
+- **Matching your install to the verified tarball.** The first command above prints the tarball's `integrity`. Compare it with the `integrity` your lockfile records for that package, for example `packages["node_modules/@frontmcp/sdk"].integrity` in `package-lock.json`. If they match, your package manager installed the attested tarball. (Yarn Berry's `checksum` is computed over its own cache archive, so it can't be compared this way.) To check the files now on disk, unpack the verified tarball and compare it with the installed copy:
+
+  ```bash
+  mkdir verified && tar -xzf frontmcp-sdk-<version>.tgz -C verified
+  diff -r verified/package node_modules/@frontmcp/sdk
+  ```
+
+- **Older releases.** Versions 1.15.2 and earlier were published before the workflow added GitHub artifact attestations. They have npm provenance only, and `gh attestation verify` returns HTTP 404 for them.
+
+- **SBOMs.** Each GitHub release carries a CycloneDX SBOM per package, `sbom-<package>.cdx.json`. The release workflow stops before writing anything in two cases: an SBOM can't be generated, or the release branch gains a dependency change after the SBOMs were generated.
+
+- **Release commits and tags.** The workflow creates the version bump commit through the GitHub API, so GitHub signs it and shows it as Verified. The release tag `v<version>` points at that commit.
+
 ## Security Features
 
 FrontMCP implements security best practices throughout the framework:
