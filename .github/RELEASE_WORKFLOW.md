@@ -176,9 +176,27 @@ or
 Required in GitHub repository settings:
 
 - `CODEX_OPENAI_KEY` - OpenAI API key for Codex (environment: release)
-- `NPM_TOKEN` - npm publish token (for trusted publishing)
-- `DOCS_SYNC_TOKEN` (organization secret) - also starts frontmcp.dev's release pass, so it needs Contents: read and write
-  on `agentfront/frontmcp.dev`
+- `DOCS_SYNC_TOKEN` (organization secret) - pushes the version bump commit and the release tag, and also starts
+  frontmcp.dev's release pass, so it needs Contents: read and write on `agentfront/frontmcp.dev`. The workflow
+  hands it to the steps that push or call the API only; checkouts keep no credentials in `.git/config`.
+
+No npm token is stored anywhere: packages are published with npm trusted publishing (below).
+
+### npm Trusted Publishing (OIDC)
+
+The `publish` job of `publish-release.yml` publishes without a token. It runs with `permissions: id-token: write`
+in the `release` environment, and `npm publish` (npm 11.5.1 or later) exchanges the job's GitHub OIDC token for a
+short-lived publish credential. For this to work, each `@frontmcp/*` package on npmjs.com has a trusted publisher
+entry with:
+
+- Publisher: GitHub Actions
+- Organization or user: `agentfront`, repository: `frontmcp`
+- Workflow filename: `publish-release.yml`
+- Environment: `release`
+
+A new package is published by hand once (or created on npmjs.com) before its trusted publisher can be added. In
+each package's settings, set publishing access to require two-factor authentication and disallow tokens, so only
+the trusted publisher can publish.
 
 ### Node Version
 
@@ -194,7 +212,7 @@ Specified in `.nvmrc` file at repository root.
 
 ### Publish fails
 
-- Verify npm trusted publishing is configured
+- Verify npm trusted publishing is configured for the package (see npm Trusted Publishing above)
 - Check package `package.json` files are valid
 - Verify `tag:versioning:synchronized` or `tag:versioning:independent` tags exist
 
