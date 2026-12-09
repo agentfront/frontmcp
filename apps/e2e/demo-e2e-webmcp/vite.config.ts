@@ -37,7 +37,7 @@ export default defineConfig({
   build: {
     outDir: resolve(root, 'dist/apps/e2e/demo-e2e-webmcp'),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       shimMissingExports: true,
       onwarn(warning, warn) {
         if (warning.code === 'CIRCULAR_DEPENDENCY') return;

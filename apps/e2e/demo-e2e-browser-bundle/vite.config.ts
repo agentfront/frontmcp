@@ -56,7 +56,7 @@ export default defineConfig({
   build: {
     outDir: resolve(root, 'dist/apps/e2e/demo-e2e-browser-bundle'),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       shimMissingExports: true,
       onwarn(warning, warn) {
         // Suppress circular dependency warnings from reflect-metadata
