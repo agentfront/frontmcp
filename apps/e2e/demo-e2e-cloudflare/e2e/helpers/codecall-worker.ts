@@ -1,8 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { Readable } from 'node:stream';
 
-import { Miniflare } from 'miniflare';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
 import { mkdtemp, readFile, rm, runCmd } from '@frontmcp/utils';
 
@@ -70,17 +69,16 @@ export class CodecallWorker {
     const bundle = await readFile(bundlePath);
 
     const runtimeLog: string[] = [];
-    const collect = (stream: Readable) => stream.on('data', (chunk: Buffer) => runtimeLog.push(chunk.toString()));
-    const miniflare = new Miniflare({
-      modulesRoot: bundleDir,
-      modules: [{ type: 'ESModule', path: bundlePath }],
-      compatibilityDate: '2024-09-23',
-      compatibilityFlags: ['nodejs_compat', 'nodejs_compat_populate_process_env'],
-      handleRuntimeStdio: (stdout, stderr) => {
-        collect(stdout);
-        collect(stderr);
-      },
-    });
+    // Miniflare 5 takes `{ config, dev }` per Worker; its own converter maps the v4-shaped options below.
+    const miniflare = new Miniflare(
+      convertV4MiniflareOptions({
+        modulesRoot: bundleDir,
+        modules: [{ type: 'ESModule', path: bundlePath }],
+        compatibilityDate: '2024-09-23',
+        compatibilityFlags: ['nodejs_compat', 'nodejs_compat_populate_process_env'],
+        handleStructuredLogs: ({ message }) => runtimeLog.push(`${message}\n`),
+      }),
+    );
     await miniflare.ready;
     return new CodecallWorker(miniflare, bundleDir, runtimeLog, bundle);
   }

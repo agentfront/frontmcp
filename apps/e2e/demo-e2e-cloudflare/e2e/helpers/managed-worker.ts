@@ -1,8 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { Readable } from 'node:stream';
 
-import { Miniflare } from 'miniflare';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
 import { mkdtemp, rm, runCmd } from '@frontmcp/utils';
 
@@ -81,7 +80,6 @@ export class ManagedWorker {
       env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG: 'error', CI: '1' },
     });
     const runtimeLog: string[] = [];
-    const collect = (stream: Readable) => stream.on('data', (chunk: Buffer) => runtimeLog.push(chunk.toString()));
     const replica = (
       name: string,
       pushReplayObject: { className: string; scriptName?: string; useSQLite: boolean },
@@ -96,17 +94,17 @@ export class ManagedWorker {
       bindings,
       outboundService: outbound,
     });
-    const miniflare = new Miniflare({
-      workers: [
-        replica(FIRST_REPLICA, { className: PUSH_REPLAY_CLASS, useSQLite: true }),
-        replica(SECOND_REPLICA, { className: PUSH_REPLAY_CLASS, scriptName: FIRST_REPLICA, useSQLite: true }),
-        replica(THIRD_REPLICA, { className: PUSH_REPLAY_CLASS, scriptName: FIRST_REPLICA, useSQLite: true }),
-      ],
-      handleRuntimeStdio: (stdout, stderr) => {
-        collect(stdout);
-        collect(stderr);
-      },
-    });
+    // Miniflare 5 takes `{ config, dev }` per Worker; its own converter maps the v4-shaped options below.
+    const miniflare = new Miniflare(
+      convertV4MiniflareOptions({
+        workers: [
+          replica(FIRST_REPLICA, { className: PUSH_REPLAY_CLASS, useSQLite: true }),
+          replica(SECOND_REPLICA, { className: PUSH_REPLAY_CLASS, scriptName: FIRST_REPLICA, useSQLite: true }),
+          replica(THIRD_REPLICA, { className: PUSH_REPLAY_CLASS, scriptName: FIRST_REPLICA, useSQLite: true }),
+        ],
+        handleStructuredLogs: ({ message }) => runtimeLog.push(`${message}\n`),
+      }),
+    );
     await miniflare.ready;
     return new ManagedWorker(miniflare, bundleDir, runtimeLog);
   }

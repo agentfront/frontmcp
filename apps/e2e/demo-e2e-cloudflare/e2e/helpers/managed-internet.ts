@@ -3,7 +3,7 @@ import type { ResolvedBundle } from '@frontmcp/adapters/skills';
 import { BILLING_API_URL, BUNDLE_URL, JWKS_URL } from './managed-bundles';
 
 const DNS_OVER_HTTPS_URL = 'https://cloudflare-dns.com/dns-query';
-const DNS_TYPE_A = 1;
+const DNS_TYPES: Record<string, number> = { A: 1, AAAA: 28 };
 const PUBLIC_BILLING_API_ADDRESS = '93.184.215.14';
 
 export interface OutboundRequest {
@@ -66,10 +66,14 @@ export class ManagedInternet {
   }
 }
 
-/** workerd's `node:dns` asks DNS over HTTPS: the billing API's host resolves to a public address, other names to none. */
+/**
+ * workerd's `node:dns` asks DNS over HTTPS: the billing API's host resolves to a public address, other names to none.
+ * Types are numbers, as cloudflare-dns.com answers: workerd keeps only the answers whose type matches the question's.
+ */
 function resolveBillingHost(query: URL): Response {
   const name = query.searchParams.get('name');
-  const isBillingHostA = name === new URL(BILLING_API_URL).hostname && query.searchParams.get('type') === 'A';
-  const answer = isBillingHostA ? [{ name, type: DNS_TYPE_A, TTL: 300, data: PUBLIC_BILLING_API_ADDRESS }] : [];
-  return Response.json({ Status: 0, Question: [{ name, type: query.searchParams.get('type') }], Answer: answer });
+  const type = DNS_TYPES[query.searchParams.get('type') ?? ''];
+  const isBillingHostA = name === new URL(BILLING_API_URL).hostname && type === DNS_TYPES['A'];
+  const answer = isBillingHostA ? [{ name, type, TTL: 300, data: PUBLIC_BILLING_API_ADDRESS }] : [];
+  return Response.json({ Status: 0, Question: [{ name, type }], Answer: answer });
 }
