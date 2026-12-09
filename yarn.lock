@@ -2704,7 +2704,7 @@ __metadata:
     "@frontmcp/di": "npm:1.15.2"
     "@frontmcp/sdk": "npm:1.15.2"
     "@frontmcp/utils": "npm:1.15.2"
-    js-yaml: "npm:^4.3.2"
+    js-yaml: "npm:^5.5.0"
     mcp-from-openapi: "npm:2.11.0"
     openapi-types: "npm:^12.1.3"
   peerDependencies:
@@ -3078,7 +3078,7 @@ __metadata:
     croner: "npm:11.1.0"
     ioredis: "npm:^5.8.0"
     jose: "npm:^6.3.0"
-    js-yaml: "npm:^4.3.2"
+    js-yaml: "npm:^5.5.0"
     reflect-metadata: "npm:^0.2.2"
     semver: "npm:^7.8.6"
     typescript: "npm:^5.9.3"
@@ -13333,7 +13333,7 @@ __metadata:
     "@types/yazl": "npm:^2.4.5"
     commander: "npm:^13.0.0"
     esbuild: "npm:^0.28.2"
-    js-yaml: "npm:^4.3.2"
+    js-yaml: "npm:^5.5.0"
     jsonc-parser: "npm:^3.2.0"
     tslib: "npm:^2.9.1"
     tsx: "npm:^4.23.15"
@@ -15284,7 +15284,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"js-yaml@npm:^5.4.2":
+"js-yaml@npm:^5.4.2, js-yaml@npm:^5.5.0":
   version: 5.5.0
   resolution: "js-yaml@npm:5.5.0"
   dependencies:

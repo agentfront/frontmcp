@@ -43,7 +43,7 @@
     "@rspack/core": "^1.7.6",
     "commander": "^13.0.0",
     "esbuild": "^0.28.2",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^5.5.0",
     "jsonc-parser": "^3.2.0",
     "tslib": "^2.9.1",
     "vectoriadb": "^2.3.4",
