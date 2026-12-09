@@ -53,7 +53,7 @@ jobs:
 
       # The PR's code runs only in a container that gets the PR checkout and an output folder, not the runner's token.
       - name: Checkout the build script
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: trusted
           persist-credentials: false
@@ -67,7 +67,7 @@ jobs:
         run: echo "version=$(sed 's/^v//' trusted/.nvmrc)" >> "$GITHUB_OUTPUT"
 
       - name: Checkout PR branch
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: pr
           fetch-depth: 0
@@ -170,7 +170,7 @@ jobs:
           echo "full_sha=$FULL_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Checkout (for .nvmrc + local action)
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -454,7 +454,7 @@ jobs:
           retention-days: 1
 
       - name: Comment on PR with registry info
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             const marker = '<!-- frontmcp-pr-testing-registry -->';
@@ -698,7 +698,7 @@ jobs:
 
       - name: Comment on PR (registry stopped)
         if: always()
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             const marker = '<!-- frontmcp-pr-testing-registry -->';

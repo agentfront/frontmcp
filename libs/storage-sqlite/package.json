@@ -50,7 +50,7 @@
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.2",
-    "better-sqlite3": "^12.6.2"
+    "better-sqlite3": "^12.6.2 || ^13.0.0"
   },
   "peerDependenciesMeta": {
     "better-sqlite3": {
