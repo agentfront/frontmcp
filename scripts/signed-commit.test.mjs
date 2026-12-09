@@ -248,7 +248,6 @@ test('tag refuses a bad name or a short sha before any request', async () => {
 test('applied prints the ref when the dropped commit is already on it, so a rerun writes nothing', async () => {
   await bumpCommit();
   const local = git('rev-parse', 'HEAD');
-  // The branch got the same change as another commit (the first run's API write), with a later commit on top
   git('checkout', '-q', '-B', 'remote', 'release/1.2.x');
   git('cherry-pick', local);
   await write('notes.txt', 'later\n');
@@ -291,7 +290,6 @@ test('deps-digest changes with a package.json, yarn.lock or .yarnrc.yml, and not
   await write('yarn.lock', 'lock v1\n');
   const withLock = await digest();
   assert.notEqual(withLock, start);
-  // The same bytes committed give the same digest, so the SBOM step and the bump step agree
   git('add', '-A');
   git('commit', '-q', '-m', 'lock');
   assert.equal(await digest(), withLock);

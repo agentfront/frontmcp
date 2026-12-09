@@ -238,7 +238,7 @@ jobs:
             echo "::error::SBOM generation changed the working tree"
             exit 1
           fi
-          # The dependency inputs the SBOMs describe; the bump step checks the rebased tree still has them
+          # The bump step compares this digest with the rebased tree's
           echo "deps_digest=$(node scripts/signed-commit.mjs deps-digest)" >> "$GITHUB_OUTPUT"
 
       - name: Upload SBOMs
@@ -278,15 +278,13 @@ jobs:
           for attempt in 1 2 3; do
             git fetch origin "$BRANCH"
             if git rebase "origin/$BRANCH"; then
-              # The SBOMs were generated before the rebase: a dependency change it brought in would leave them stale.
-              # Stopping here writes nothing; a new dispatch starts from the branch head and generates matching SBOMs.
+              # A dependency change brought in by the rebase would make the SBOMs stale; stop before writing anything
               if [ "$(node scripts/signed-commit.mjs deps-digest)" != "$SBOM_DEPS_DIGEST" ]; then
                 echo "::error::$BRANCH gained a package.json, yarn.lock or .yarnrc.yml change after the SBOMs were generated. Nothing was written: dispatch a new run (a re-run keeps the old revision)."
                 exit 1
               fi
 
-              # The rebase dropped the bump as already upstream: a rerun after a written bump, or a write whose
-              # response was lost. The branch has the same changes, so its head is the release commit.
+              # The rebase dropped the bump as already upstream (a rerun, or a write whose response was lost)
               if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$BRANCH")" ]; then
                 SHA=$(node scripts/signed-commit.mjs applied "$BUMP_COMMIT" "origin/$BRANCH")
                 if [ -z "$SHA" ]; then

@@ -205,11 +205,7 @@ export async function createTag(tag, sha, message, env = process.env, log = cons
   return object.sha;
 }
 
-/**
- * The sha of ref when every path that commit changes has the same content at ref, else null.
- * After a rebase drops a local commit as already upstream (a rerun, or a write whose response was lost),
- * this tells that the same change is on the branch, so it is not written again.
- */
+/** The sha of ref when every path that commit changes has the same content at ref, else null. */
 export function changesApplied(commit, ref) {
   if (commit.startsWith('-') || ref.startsWith('-')) throw new Error('a commit or ref cannot start with -');
   const sha = git(['rev-parse', '--verify', `${ref}^{commit}`]).trim();
@@ -217,9 +213,9 @@ export function changesApplied(commit, ref) {
     .split('\0')
     .filter(Boolean);
   if (paths.length === 0) return sha;
-  const res = spawnSync('git', ['diff', '--quiet', '--no-renames', commit, sha, '--', ...paths]);
-  if (res.status === 0) return sha;
-  if (res.status === 1) return null;
+  const diffResult = spawnSync('git', ['diff', '--quiet', '--no-renames', commit, sha, '--', ...paths]);
+  if (diffResult.status === 0) return sha;
+  if (diffResult.status === 1) return null;
   throw new Error(`git diff ${commit} ${sha} failed`);
 }
 
@@ -228,17 +224,17 @@ const DEPENDENCY_FILE = /(^|\/)package\.json$|^yarn\.lock$|^\.yarnrc\.yml$/;
 /** A digest of the working tree's dependency inputs: every package.json, yarn.lock and .yarnrc.yml, tracked or new. */
 export function dependencyDigest() {
   const listed = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0');
-  const files = [...new Set(listed.filter((p) => p && DEPENDENCY_FILE.test(p)))].sort();
+  const files = [...new Set(listed.filter((filePath) => filePath && DEPENDENCY_FILE.test(filePath)))].sort();
   const digest = createHash('sha256');
   for (const file of files) {
-    let content;
+    let contentHash;
     try {
-      content = createHash('sha256').update(readFileSync(file)).digest('hex');
+      contentHash = createHash('sha256').update(readFileSync(file)).digest('hex');
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      content = 'deleted';
+      contentHash = 'deleted';
     }
-    digest.update(`${file}\0${content}\n`);
+    digest.update(`${file}\0${contentHash}\n`);
   }
   return digest.digest('hex');
 }
