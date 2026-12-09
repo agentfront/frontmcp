@@ -286,6 +286,7 @@ Public, remote and local modes.
 - [BC2-073](BREAKING_CHANGES.v2.md#bc2-073-credential-factory-refresh-and-source-errors-are-logged-and-answered-without-their-message): Credential factory, refresh and source errors are logged and answered without their message
 - [BC2-074](BREAKING_CHANGES.v2.md#bc2-074-revokeall-and-deleteuser-find-credentials-through-a-per-caller-index): revokeAll() and deleteUser() find credentials through a per-caller index
 - [BC2-075](BREAKING_CHANGES.v2.md#bc2-075-authproviders-provider-names-cant-hold-): authProviders provider names can't hold ":"
+- [BC2-152](BREAKING_CHANGES.v2.md#bc2-152-an-empty-vault_secret-is-unset-and-vaultencryption-requires-a-pepper): An empty VAULT_SECRET is unset, and VaultEncryption requires a pepper. Check your `.env` files and manifests for `VAULT_SECRET=` with no value, and code that calls `new VaultEncryption()` or `createEncryptedVault()` without a `pepper`.
 
 Connect links in `local` and `remote` mode (BC2-070):
 

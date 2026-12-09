@@ -357,7 +357,7 @@ class CallAcmeTool extends ToolContext {
   - The page opens only in a browser that signed in to this server as the link's user (#1694): the sign-in sets an HttpOnly cookie (`frontmcp_browser`, `__Host-frontmcp_browser` over https) naming the latest five users who signed in there, for 30 days; with `auth.tenant`, each with their issuer and tenant, so the same `sub` in another tenant doesn't open it. Elsewhere it answers `403` (`signed_in_browser_required`) and the link stays usable. `connect: { requireSignedInBrowser: false }` (local and remote mode) turns this off, for users who never sign in in a browser.
   - The framework mints no link for an anonymous caller. A link signed for one anyway answers `403` (`login_required`): there's no signed-in subject to store for, so the page asks the caller to sign in first.
 
-Security: per-record AES key derived (HKDF) from a fresh per-session `vaultId` + a pepper from `VAULT_SECRET ?? JWT_SECRET` (random per-process fallback, logged with a warning — credentials then do not survive a restart, never plaintext). A new sign-in rotates the `vaultId`, so it starts with an **empty vault** and old ciphertext is undecryptable. That includes a vault a mid-session connect created: a sign-in that returns no `credentials` still rotates it. The vault is backed by the same `auth.tokenStorage` backend (memory / Redis / SQLite). No login PII is stored.
+Security: per-record AES key derived (HKDF) from a fresh per-session `vaultId` + a pepper from `VAULT_SECRET`, else `JWT_SECRET` (an empty or blank value counts as unset, never as an empty pepper; random per-process fallback, logged with a warning — credentials then do not survive a restart, never plaintext). A new sign-in rotates the `vaultId`, so it starts with an **empty vault** and old ciphertext is undecryptable. That includes a vault a mid-session connect created: a sign-in that returns no `credentials` still rotates it. The vault is backed by the same `auth.tokenStorage` backend (memory / Redis / SQLite). No login PII is stored.
 
 The `@Tool({ authProviders })` credential gate reads this vault too, and so does `@frontmcp/plugin-skilled-openapi`: with `authProviders: { '<vaultRef>': '<key>' }`, a bundle auth binding sends each caller the credential they connected under `<key>`, and a caller without it gets `-32001` with the `requireConnect` resume URL as `authUrl` in the error's data (never its message), or `signInRequired: true` when the caller isn't signed in. A `<vaultRef>` it also lists under `credentials` is refused at startup (`VaultRefListedTwiceError`).
 
@@ -690,8 +690,8 @@ and the `session` credentials it stored then are not found again. Later requests
 the factory again, until it expires,
 or, for a credential without an expiry, until the provider's `cacheTtl` passes (default `defaultCacheTtl`, one hour).
 With a Redis or SQLite `tokenStorage`, the credentials go to that store, encrypted with a key derived from
-`VAULT_SECRET`, never `JWT_SECRET`, so every instance on the store and a restart find them. Without `VAULT_SECRET` (or
-`authProvidersVault.keys`), production refuses to start (`VAULT_SECRET_REQUIRED`), and development and tests use a key
+`VAULT_SECRET`, never `JWT_SECRET`, so every instance on the store and a restart find them. Without `VAULT_SECRET` (an
+empty or blank value counts as unset) or `authProvidersVault.keys`, production refuses to start (`VAULT_SECRET_REQUIRED`), and development and tests use a key
 random to the process, with a startup warning; 1.x data written under `JWT_SECRET` reads with `VAULT_SECRET` set to its
 value (BC2-025). `VAULT_SECRET_PREVIOUS` (comma-separated) or
 `authProvidersVault.keys` (the current secret first, earlier ones after it; it replaces both variables) lists

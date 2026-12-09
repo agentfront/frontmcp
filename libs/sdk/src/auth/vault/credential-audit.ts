@@ -1,10 +1,11 @@
-import type {
-  AuthProvidersVaultOptions,
-  CredentialChangeCaller,
-  CredentialChangeEvent,
-  CredentialUseEvent,
+import {
+  secretFromEnv,
+  type AuthProvidersVaultOptions,
+  type CredentialChangeCaller,
+  type CredentialChangeEvent,
+  type CredentialUseEvent,
 } from '@frontmcp/auth';
-import { bytesToHex, getEnv, hkdfSha256, hmacSha256, randomBytes } from '@frontmcp/utils';
+import { bytesToHex, hkdfSha256, hmacSha256, randomBytes } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import type { CredentialChanges } from './credential-changes';
@@ -93,7 +94,7 @@ function callerFields(caller: CredentialChangeCaller, identifierOf: (id: string)
 }
 
 function hasherOf(vaultOptions: Pick<AuthProvidersVaultOptions, 'keys'>): (id: string) => string {
-  const secret = vaultOptions.keys?.[0]?.secret || getEnv('VAULT_SECRET');
+  const secret = vaultOptions.keys?.[0]?.secret || secretFromEnv('VAULT_SECRET');
   const key = auditKeyOf(secret ? new TextEncoder().encode(secret) : randomBytes(32));
   return (identifier) => hashUnder(key, identifier);
 }
