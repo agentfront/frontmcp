@@ -6,6 +6,8 @@
  * (import 'reflect-metadata', FlowHooksOf() calls, etc.)
  */
 module.exports = {
+  // Exit once the run ends, as the @nx/jest:jest executor did, rather than wait on handles a suite leaves open.
+  forceExit: true,
   coverageReporters: ['json'],
   collectCoverageFrom: [
     '<rootDir>/../../../libs/sdk/src/**/*.ts',

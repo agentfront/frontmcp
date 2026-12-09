@@ -4,6 +4,7 @@ const config: Config.InitialOptions = {
   displayName: 'demo-e2e-nx-plugin',
   preset: '../../../jest.preset.js',
   testEnvironment: 'node',
+  forceExit: true,
   testMatch: ['<rootDir>/e2e/**/*.e2e.spec.ts'],
   testTimeout: 300000,
   maxWorkers: 1,
