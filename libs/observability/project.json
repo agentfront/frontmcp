@@ -95,10 +95,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/observability"],
       "options": {
-        "jestConfig": "libs/observability/jest.config.ts",
         "passWithNoTests": false
       }
     },

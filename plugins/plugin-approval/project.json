@@ -69,10 +69,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-approval"],
       "options": {
-        "jestConfig": "plugins/plugin-approval/jest.config.ts",
         "passWithNoTests": true
       }
     },

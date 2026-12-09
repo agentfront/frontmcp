@@ -8,6 +8,7 @@
     "build-cjs": {
       "executor": "@nx/esbuild:esbuild",
       "outputs": ["{options.outputPath}"],
+      "dependsOn": ["^build"],
       "options": {
         "outputPath": "libs/lazy-zod/dist",
         "main": "libs/lazy-zod/src/index.ts",
@@ -20,8 +21,7 @@
         "platform": "node",
         "assets": ["libs/lazy-zod/README.md", "libs/lazy-zod/CHANGELOG.md", "LICENSE", "libs/lazy-zod/package.json"],
         "esbuildConfig": "libs/lazy-zod/esbuild.cjs.config.js"
-      },
-      "dependsOn": ["^build"]
+      }
     },
     "build-esm": {
       "executor": "@nx/esbuild:esbuild",
@@ -59,10 +59,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/lazy-zod"],
       "options": {
-        "jestConfig": "libs/lazy-zod/jest.config.ts",
         "passWithNoTests": true
       }
     },

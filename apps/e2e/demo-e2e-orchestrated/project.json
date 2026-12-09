@@ -1,29 +1,15 @@
 {
-  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "name": "demo-e2e-orchestrated",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "apps/e2e/demo-e2e-orchestrated/src",
   "projectType": "application",
   "tags": ["scope:demo", "type:e2e", "feature:orchestrated"],
   "implicitDependencies": [],
   "targets": {
     "build": {
-      "executor": "@nx/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "development",
-      "options": {
-        "target": "node",
-        "compiler": "tsc",
-        "outputPath": "dist/apps/e2e/demo-e2e-orchestrated",
-        "main": "apps/e2e/demo-e2e-orchestrated/src/main.ts",
-        "tsConfig": "apps/e2e/demo-e2e-orchestrated/tsconfig.app.json",
-        "webpackConfig": "apps/e2e/demo-e2e-orchestrated/webpack.config.js",
-        "generatePackageJson": true
-      },
       "configurations": {
-        "development": {},
-        "production": {
-          "optimization": true
-        }
+        "production": {}
       }
     },
     "serve": {
@@ -35,20 +21,29 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-orchestrated"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-orchestrated/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-orchestrated/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
-      },
-      "dependsOn": ["^build"]
+      }
     },
     "test:perf": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/perf-results/demo-e2e-orchestrated"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-orchestrated/jest.perf.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-orchestrated/jest.perf.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true,
         "passWithNoTests": true
       }

@@ -1,6 +1,9 @@
 const { NxAppWebpackPlugin } = require('@nx/webpack/app-plugin');
 const { join } = require('path');
 
+// The production configuration of the build-local target turns optimization on.
+const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
+
 module.exports = {
   output: {
     path: join(__dirname, '../../../dist/apps/e2e/demo-e2e-remote-local'),
@@ -19,10 +22,11 @@ module.exports = {
       tsConfig: './tsconfig.app.json',
       assets: [],
       externalDependencies: 'all',
-      optimization: false,
+      optimization: configuration === 'production',
       outputHashing: 'none',
-      generatePackageJson: false,
+      generatePackageJson: true,
       buildLibsFromSource: true,
+      outputPath: '../../../dist/apps/e2e/demo-e2e-remote-local',
     }),
   ],
 };

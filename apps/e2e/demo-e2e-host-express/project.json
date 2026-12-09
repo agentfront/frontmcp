@@ -6,10 +6,16 @@
   "tags": ["scope:demo", "type:e2e", "feature:host-express"],
   "targets": {
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-host-express"],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-host-express/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-host-express/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true
       }
     },

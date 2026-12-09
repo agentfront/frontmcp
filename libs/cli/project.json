@@ -6,8 +6,7 @@
   "tags": ["scope:libs", "scope:publishable", "versioning:synchronized"],
   "targets": {
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
+      "outputs": ["{workspaceRoot}/coverage/{projectRoot}", "{workspaceRoot}/coverage/unit/cli"],
       "inputs": [
         "default",
         "^default",
@@ -19,10 +18,7 @@
         "{workspaceRoot}/libs/sdk/src/server/adapters/host-notices.ts",
         "{workspaceRoot}/libs/auth/src/session/utils/reserved-claims.ts",
         "{workspaceRoot}/libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts"
-      ],
-      "options": {
-        "jestConfig": "libs/cli/jest.config.ts"
-      }
+      ]
     },
     "test:e2e": {
       "executor": "nx:run-commands",

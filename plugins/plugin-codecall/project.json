@@ -105,10 +105,7 @@
       }
     },
     "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/unit/plugin-codecall"],
       "options": {
-        "jestConfig": "plugins/plugin-codecall/jest.config.ts",
         "passWithNoTests": true
       }
     },

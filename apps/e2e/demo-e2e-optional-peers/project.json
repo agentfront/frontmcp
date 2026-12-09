@@ -6,11 +6,21 @@
   "tags": ["scope:demo", "type:e2e", "feature:optional-peers"],
   "targets": {
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "projects": ["sdk", "plugin-approval"],
+          "target": "build"
+        }
+      ],
+      "inputs": ["default", "^default", "securitySpecs"],
       "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-optional-peers"],
-      "dependsOn": [{ "projects": ["sdk", "plugin-approval"], "target": "build" }],
       "options": {
-        "jestConfig": "apps/e2e/demo-e2e-optional-peers/jest.e2e.config.ts",
+        "command": "jest --config ./apps/e2e/demo-e2e-optional-peers/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
         "runInBand": true
       }
     },

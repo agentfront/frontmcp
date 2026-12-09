@@ -649,7 +649,7 @@ jobs:
           npx nx run demo-e2e-cli-exec:test
           --excludeTaskDependencies
           --skip-nx-cache
-          --testFile="cli-dev-(signals|stdio)\.e2e\.spec\.ts"
+          --testPathPatterns="cli-dev-(signals|stdio)\.e2e\.spec\.ts"
 
   # Coverage report (runs on main branch only, merges artifacts from test jobs)
   coverage:
