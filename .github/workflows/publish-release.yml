@@ -65,7 +65,7 @@ jobs:
       # No token is kept in .git/config: install, build and test steps run without one, and the version bump is
       # written through the API by its own step, with the token in that step's env only
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -401,7 +401,7 @@ jobs:
 
     steps:
       - name: Checkout (for .nvmrc + local action)
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The local composite action below (./.github/actions/setup-node-yarn)
           # must exist on disk, so its directory has to be part of the sparse
@@ -512,7 +512,7 @@ jobs:
     steps:
       # The tag, release and notification steps get the token in their own env; none is kept in .git/config
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -741,7 +741,7 @@ jobs:
     steps:
       # The sync commit is written through the API with the token in that step's env; none is kept in .git/config
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
