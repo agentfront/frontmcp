@@ -2302,3 +2302,25 @@ In 1.x `@frontmcp/ui` takes `@xyflow/react` `^12.0.0` as an optional peer, and i
 ```
 
 **Automatic fix:** no
+
+## BC2-160: The PDF renderer takes react-pdf 11 on React 19
+
+**Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/ui` takes `react-pdf` `^9.0.0 || ^10.0.0` as an optional peer, and its PDF renderer (`@frontmcp/ui/renderer/pdf`) loads `react-pdf@9` from esm.sh when the package is not installed. In 2.0 the peer is `^9.0.0 || ^10.0.0 || ^11.0.0`, so an installed `react-pdf` 9, 10 or 11 is used as before. When it is not installed, the renderer loads `react-pdf@11` from esm.sh under React 19 and keeps `react-pdf@9` under React 18, since 11 needs React 19. 11 uses PDF.js 6, whose worker the renderer loads from esm.sh at the version react-pdf reports, and it needs Chrome 125 or Safari 18 or later. The renderer sets `suspense={false}` on `Document`, so loading and load errors still show inside the viewer instead of reaching a Suspense or Error Boundary of your own. To prepare: nothing for the renderer. To move an installed `react-pdf` to 11, upgrade React to 19 first (`npm i react-pdf@^11`); code of your own that uses react-pdf follows its 11 upgrade guide.
+
+**Before:**
+
+```json
+// 1.x: package.json
+{ "dependencies": { "@frontmcp/ui": "^1.15.0", "react-pdf": "^10.4.1" } }
+```
+
+**After:**
+
+```json
+// 2.0: react-pdf 10 still works; 11 needs React 19
+{ "dependencies": { "@frontmcp/ui": "^2.0.0", "react": "^19.0.0", "react-pdf": "^11.1.0" } }
+```
+
+**Automatic fix:** no

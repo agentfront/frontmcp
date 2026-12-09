@@ -21,10 +21,17 @@ interface ReactPdfModule {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/**
+ * The react-pdf the esm.sh fallback loads for a React version: 11 needs React 19, so React 18 keeps 9.
+ */
+export function reactPdfCdnPackage(reactVersion: string = React.version): string {
+  return Number.parseInt(reactVersion, 10) >= 19 ? 'react-pdf@11' : 'react-pdf@9';
+}
+
 const lazyReactPdf = createLazyImport<ReactPdfModule>('react-pdf', async () => {
   const mod = await runtimeImportWithFallback(
     'react-pdf',
-    esmShUrl('react-pdf@9', { external: ['react', 'react-dom'] }),
+    esmShUrl(reactPdfCdnPackage(), { external: ['react', 'react-dom'] }),
   );
 
   // Configure PDF.js worker — the default bare specifier 'pdf.worker.mjs'
@@ -185,7 +192,9 @@ function PdfView({ content, className, title }: PdfViewProps): React.ReactElemen
       null,
       React.createElement(
         Document,
-        { file: dataUri, onLoadSuccess: onDocumentLoadSuccess },
+        // react-pdf 11 suspends by default; `suspense: false` keeps the loading and error
+        // states inside the viewer, as 9 and 10 do (they ignore the prop).
+        { file: dataUri, onLoadSuccess: onDocumentLoadSuccess, suspense: false },
         React.createElement(Page, { pageNumber, scale, renderTextLayer: false, renderAnnotationLayer: false }),
       ),
     ),
