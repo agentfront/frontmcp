@@ -289,7 +289,7 @@ export type SecureStoreScope = 'user' | 'session' | 'global';
  * for a custom `{ backend }` backing.
  */
 export interface SecureStoreEncryptionConfig {
-  /** Server pepper mixed into HKDF key derivation. Defaults to `VAULT_SECRET ?? JWT_SECRET`. */
+  /** Server pepper mixed into HKDF key derivation. Defaults to `VAULT_SECRET`, else `JWT_SECRET` (empty values count as unset). */
   pepper?: string;
 }
 
@@ -1029,6 +1029,11 @@ export interface PublicAuthOptionsInterface {
    * @default 'auto'
    */
   foreignTokens?: 'auto' | 'reject' | 'anonymous';
+  /**
+   * Removed in 2.0 (BC2-157): an `initialize` that names the id of a session its client ended always gets a new
+   * session, and the ended id stays refused. `frontmcp upgrade` removes the option.
+   */
+  reopenEndedSessions?: never;
   /**
    * The identity of a caller over stdio (`FrontMcpInstance.runStdio`), which presents no token.
    * @default none: stdio callers are anonymous

@@ -307,7 +307,13 @@ describe('tokenStorageConfigSchema', () => {
   it('should reject an adapter that is not a StorageAdapter', () => {
     const result = tokenStorageConfigSchema.safeParse({ adapter: { get: () => undefined } });
     expect(tokenStorageConfigSchema.safeParse({ adapter: null }).success).toBe(false);
-    const withoutDisconnect = { connect: jest.fn(), get: jest.fn(), set: jest.fn(), delete: jest.fn(), keys: jest.fn() };
+    const withoutDisconnect = {
+      connect: jest.fn(),
+      get: jest.fn(),
+      set: jest.fn(),
+      delete: jest.fn(),
+      keys: jest.fn(),
+    };
     expect(tokenStorageConfigSchema.safeParse({ adapter: withoutDisconnect }).success).toBe(false);
     expect(result.success).toBe(false);
   });
@@ -1414,5 +1420,18 @@ describe('remoteAuthSchema', () => {
     if (result.success) {
       expect(result.data.cimd?.enabled).toBe(true);
     }
+  });
+});
+
+describe('publicAuthOptionsSchema reopenEndedSessions', () => {
+  it.each([true, false])('refuses reopenEndedSessions: %s, naming its catalog entry', (reopenEndedSessions) => {
+    const result = authOptionsSchema.safeParse({ mode: 'public', reopenEndedSessions });
+
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.issues)).toContain('auth.reopenEndedSessions is removed (BC2-157)');
+  });
+
+  it('accepts public mode without it', () => {
+    expect(publicAuthOptionsSchema.safeParse({ mode: 'public' }).success).toBe(true);
   });
 });

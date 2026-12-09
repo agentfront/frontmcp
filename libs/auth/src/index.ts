@@ -266,6 +266,8 @@ export {
   tryJwtExp,
   // Session Credential Vault (Checkpoint 3b)
   SessionCredentialVault,
+  vaultSecretFromEnv,
+  type VaultSecretFromEnv,
   createSessionCredentialVault,
   // Credential resume-link signing
   signCredentialResumeToken,
