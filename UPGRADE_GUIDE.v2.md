@@ -602,6 +602,7 @@ Cache, config, CodeCall and the dashboard.
 - [BC2-056](BREAKING_CHANGES.v2.md#bc2-056-codecalls-and-the-dashboards-tools-are-named-with-): CodeCall's and the dashboard's tools are named with .
 - [BC2-120](BREAKING_CHANGES.v2.md#bc2-120-a-cancelled-codecall-run-answers-run_cancelled): A cancelled CodeCall run answers RUN_CANCELLED
 - [BC2-151](BREAKING_CHANGES.v2.md#bc2-151-a-sessions-remember-memory-ends-with-the-session-and-an-ended-anonymous-session-stays-ended): A session's Remember memory ends with the session, and an ended anonymous session stays ended
+- [BC2-154](BREAKING_CHANGES.v2.md#bc2-154-the-remember-tools-write-global-memory-only-when-toolsglobalwrite-allows-it): The Remember tools write global memory only when tools.global.write allows it
 
 - **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
   `.env` by default; remove `applyPort`.
@@ -638,6 +639,15 @@ Cache, config, CodeCall and the dashboard.
   answer gives. Rename an `onSessionEnd` method that is not meant to run when a session ends.
 - Verify: store a value, send `DELETE` for the session (204), then `initialize` with the same id: an anonymous session
   gets a new id, and the value is gone.
+
+**Remember: who writes global memory through the tools (BC2-154).**
+
+- Check: each `RememberPlugin.init()` with `tools.enabled`, and whether your callers store or forget memory with
+  `scope: 'global'` through `remember_this` or `forget`.
+- Change: nothing if they don't. Otherwise set `tools: { global: { write: 'authenticated' } }` for signed-in callers,
+  or `'any'` for every caller as in 1.x, or store shared values from a tool of your own with `this.remember`.
+- Verify: `remember_this` with `scope: 'global'` from an anonymous caller answers `REMEMBER_SCOPE_NOT_ALLOWED`, and
+  `recall` with `scope: 'global'` still answers.
 
 **Remember: values stored before 2.0 (#1846).** 2.0 keeps an owner index beside each Remember value, and `quota`,
 the retention sweep and erasure work from it. Values a 1.x server stored have no index entry: quotas do not count them
