@@ -299,6 +299,28 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: apps/e2e/demo-e2e-cloudflare/deploy-gate/cloudflare-gate.sh cleanup decorated edge
 
+      # A CycloneDX SBOM per published package, from yarn.lock; the finalize job attaches them to the GitHub release
+      - name: Generate SBOMs
+        continue-on-error: true
+        env:
+          PROJECTS: ${{ steps.matrix.outputs.projects }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sbom"
+          for PROJECT in $(echo "$PROJECTS" | jq -r '.[]'); do
+            if [ -d "libs/$PROJECT" ]; then DIR="libs/$PROJECT"; else DIR="plugins/$PROJECT"; fi
+            (cd "$DIR" && yarn dlx -q @cyclonedx/yarn-plugin-cyclonedx@3.4.0 --production --mc-type library --output-file "$RUNNER_TEMP/sbom/sbom-$PROJECT.cdx.json")
+          done
+
+      - name: Upload SBOMs
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom/*.cdx.json
+          if-no-files-found: warn
+          retention-days: 1
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -573,6 +595,20 @@ jobs:
           body_path: /tmp/release-body.md
         env:
           GITHUB_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+
+      - name: Download SBOMs
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: sbom
+          path: sbom
+
+      - name: Attach SBOMs to the release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.prepare.outputs.version }}
+        run: gh release upload "$TAG" sbom/*.cdx.json --repo "$GITHUB_REPOSITORY" --clobber
 
       # frontmcp.dev opens a "Move to FrontMCP X.Y.Z" pull request: its docs are drafted from this release's
       # diff and pull request descriptions, then reviewed (frontmcp.dev's docs/release-pass.md).
