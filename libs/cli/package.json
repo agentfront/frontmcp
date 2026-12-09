@@ -42,12 +42,12 @@
     "@frontmcp/utils": "1.15.2",
     "@rspack/core": "^1.7.6",
     "commander": "^13.0.0",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "js-yaml": "^4.3.2",
     "jsonc-parser": "^3.2.0",
-    "tslib": "^2.3.0",
+    "tslib": "^2.9.1",
     "vectoriadb": "^2.3.4",
-    "yauzl": "^3.2.0",
+    "yauzl": "^3.4.0",
     "yazl": "^3.3.1"
   },
   "peerDependencies": {
@@ -60,9 +60,9 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@types/yauzl": "^2.10.3",
+    "@types/yauzl": "^3.4.0",
     "@types/yazl": "^2.4.5",
-    "tsx": "^4.20.6",
+    "tsx": "^4.23.15",
     "typescript": "^5.5.3"
   }
 }

@@ -107,12 +107,12 @@ describe('ensureUiPackage', () => {
       expect(pkg[other]?.esbuild).toBeUndefined();
     });
 
-    it('is kept when it is the same or newer', () => {
-      tree.write('package.json', JSON.stringify({ devDependencies: { esbuild: '^0.28.1' } }));
+    it.each([getEsbuildVersion(), '^0.99.0'])('is kept when it is the same or newer (%s)', (existing) => {
+      tree.write('package.json', JSON.stringify({ devDependencies: { esbuild: existing } }));
 
       ensureUiPackage(tree, { packageRoot: 'ui/shells', projectName: 'ui-shells', kind: 'shell' });
 
-      expect(readJson(tree, 'package.json').devDependencies.esbuild).toBe('^0.28.1');
+      expect(readJson(tree, 'package.json').devDependencies.esbuild).toBe(existing);
     });
 
     it('is raised for React packages too, without touching the other existing ranges', () => {
