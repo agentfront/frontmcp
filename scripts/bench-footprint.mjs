@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { measureInstall, npmInstall, withTarballs } from './bench-footprint/install.mjs';
-import { assertIsolated, parseArgs } from './bench-footprint/lib.mjs';
+import { assertIsolated, parseArgs, scratchDir } from './bench-footprint/lib.mjs';
 import { packPackages, registryTarball, workspaceClosure, workspaceDistDirs } from './bench-footprint/pack.mjs';
 import { renderReport } from './bench-footprint/report.mjs';
 import { runStartup } from './bench-footprint/startup.mjs';
@@ -24,7 +24,9 @@ const versionOf = (name) =>
 const options = parseArgs(process.argv.slice(2), workspaceRoot);
 const log = (message) => process.stderr.write(`[bench-footprint] ${message}\n`);
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
-const work = (...parts) => path.join(options.work, ...parts);
+// Everything goes in a new child of --work, and only that child is deleted: never a directory the run didn't create
+const scratch = scratchDir(options.work);
+const work = (...parts) => path.join(scratch, ...parts);
 
 // The official SDK at the versions this workspace pins, so a rerun installs the same baseline
 const official = {
@@ -42,7 +44,7 @@ function scaffold(name, target) {
 }
 
 function install(dir, manifest, omitDev, core) {
-  log(`npm install in ${path.relative(options.work, dir)}`);
+  log(`npm install in ${path.relative(scratch, dir)}`);
   mkdirSync(dir, { recursive: true });
   npmInstall(dir, manifest, { omitDev });
   return measureInstall(dir, { core });
@@ -50,8 +52,9 @@ function install(dir, manifest, omitDev, core) {
 
 const loadAtStart = os.loadavg()[0];
 assertIsolated(options.work);
-rmSync(options.work, { recursive: true, force: true });
 mkdirSync(options.work, { recursive: true });
+mkdirSync(scratch);
+log(`working in ${scratch}`);
 
 const minimalApp = scaffold('minimal-app', 'node');
 const workerApp = scaffold('worker-app', 'cloudflare');
@@ -221,5 +224,6 @@ const result = {
 mkdirSync(options.out, { recursive: true });
 writeFileSync(path.join(options.out, 'footprint.json'), `${JSON.stringify(result, null, 2)}\n`);
 writeFileSync(path.join(options.out, 'footprint.md'), renderReport(result));
-if (!options.keep) rmSync(options.work, { recursive: true, force: true });
+if (options.keep) log(`kept ${scratch}`);
+else rmSync(scratch, { recursive: true, force: true });
 log(`written to ${path.join(options.out, 'footprint.json')} and footprint.md`);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +17,7 @@ import {
   parseWranglerUpload,
   percentile,
   resolveLocation,
+  scratchDir,
   summarize,
 } from './bench-footprint/lib.mjs';
 import { unresolvedImports } from './bench-footprint/worker.mjs';
@@ -37,6 +39,32 @@ test('assertIsolated refuses a work directory below a node_modules', () => {
     () => assertIsolated(path.join(path.dirname(fileURLToPath(import.meta.url)), 'bench')),
     /would leak into the installs/,
   );
+});
+
+test('assertIsolated refuses a work directory that is a checkout or holds a node_modules', (context) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bench-footprint-test-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.doesNotThrow(() => assertIsolated(dir));
+  for (const [holder, entry, refusal] of [
+    ['checkout', '.git', /holds \.git/],
+    ['project', 'node_modules', /holds node_modules/],
+  ]) {
+    mkdirSync(path.join(dir, holder, entry), { recursive: true });
+    assert.throws(() => assertIsolated(path.join(dir, holder)), refusal);
+  }
+  // `--work .` from the workspace root: the checkout itself
+  assert.throws(
+    () => assertIsolated(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')),
+    /holds \.git|holds node_modules/,
+  );
+});
+
+test('scratchDir is a new child of the work directory on each run, never the work directory itself', () => {
+  const first = scratchDir('/work');
+  assert.equal(path.dirname(first), '/work');
+  assert.match(path.basename(first), new RegExp(`^frontmcp-footprint-${process.pid}-[0-9a-f]{8}$`));
+  assert.notEqual(scratchDir('/work'), first);
+  assert.equal(scratchDir('rel', 'x'), path.resolve('rel', 'frontmcp-footprint-x'));
 });
 
 test('percentile takes the nearest rank, and summarize reports median and p95 of each numeric field', () => {

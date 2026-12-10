@@ -1,4 +1,5 @@
 // Pure helpers of the footprint benchmark (#1623): options, statistics, dependency graphs and their savings.
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,9 +29,18 @@ export function parseArgs(argv, workspaceRoot) {
   return options;
 }
 
-/** Node and bundlers walk up from an app to every node_modules above it, so none may sit above the work directory. */
+/**
+ * Node and bundlers walk up from an app to every node_modules above it, so none may sit above the work directory.
+ * The work directory itself may not be a checkout or hold a node_modules either: the run goes in a child of it.
+ */
 export function assertIsolated(dir) {
-  for (let parent = path.dirname(path.resolve(dir)); ; parent = path.dirname(parent)) {
+  const resolved = path.resolve(dir);
+  for (const entry of ['.git', 'node_modules']) {
+    if (existsSync(path.join(resolved, entry))) {
+      throw new Error(`${resolved} holds ${entry}: pick a --work directory outside any project`);
+    }
+  }
+  for (let parent = path.dirname(resolved); ; parent = path.dirname(parent)) {
     if (existsSync(path.join(parent, 'node_modules'))) {
       throw new Error(
         `${parent}/node_modules would leak into the installs: pick a --work directory outside any project`,
@@ -38,6 +48,11 @@ export function assertIsolated(dir) {
     }
     if (parent === path.dirname(parent)) return;
   }
+}
+
+/** A directory of this run's own under `work`, new on each run: the only directory the benchmark deletes. */
+export function scratchDir(work, id = `${process.pid}-${randomBytes(4).toString('hex')}`) {
+  return path.join(path.resolve(work), `frontmcp-footprint-${id}`);
 }
 
 /** Nearest-rank percentile of a list of numbers. */
