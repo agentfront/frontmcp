@@ -116,11 +116,11 @@ export class EncryptedElicitationStore implements ElicitationStore {
   }
 
   /**
-   * Get a pending elicitation by session ID.
+   * Get a pending elicitation of a session: the given one, or else the session's latest.
    * Attempts decryption, falls back to plaintext for migration.
    */
-  async getPending(sessionId: string): Promise<PendingElicitRecord | null> {
-    const stored = await this.store.getPending(sessionId);
+  async getPending(sessionId: string, elicitId?: string): Promise<PendingElicitRecord | null> {
+    const stored = await this.store.getPending(sessionId, elicitId);
     if (!stored) {
       return null;
     }
@@ -129,10 +129,10 @@ export class EncryptedElicitationStore implements ElicitationStore {
   }
 
   /**
-   * Delete a pending elicitation by session ID.
+   * Delete a pending elicitation of a session: the given one, or else the session's latest.
    */
-  async deletePending(sessionId: string): Promise<void> {
-    await this.store.deletePending(sessionId);
+  async deletePending(sessionId: string, elicitId?: string): Promise<void> {
+    await this.store.deletePending(sessionId, elicitId);
   }
 
   // ============================================

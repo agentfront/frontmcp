@@ -8,7 +8,7 @@
  */
 
 import { type ZodType } from '@frontmcp/lazy-zod';
-import { awaitOutsideRequest, randomUUID } from '@frontmcp/utils';
+import { randomUUID } from '@frontmcp/utils';
 
 import { type FrontMcpContext } from '../../context';
 import {
@@ -203,8 +203,8 @@ export async function performElicit<S extends ElicitFormSchema>(
   }
 
   // 6. Send elicit request (timeout throws ElicitationTimeoutError); the transport checks the answer
-  // The client may call the server before it answers; in a browser build that means stepping aside.
-  return (await awaitOutsideRequest(transport.elicit(message, zodSchema, elicitOptions))) as Result;
+  // Inside the request's turn: the transport's elicitation flows read the request context
+  return (await transport.elicit(message, zodSchema, elicitOptions)) as Result;
 }
 
 /**

@@ -65,7 +65,8 @@ function requireSubscriberSession(elicitId: string, sessionId: string | undefine
  * - Automatic TTL-based expiration
  *
  * Storage layout:
- * - `pending:{sessionId}` - Pending elicitation records
+ * - `pending:{sessionId}` - The session's latest pending elicitation record
+ * - `pending-elicit:{sessionId}:{elicitId}` - Each pending elicitation record, so open ones never mix
  * - `fallback:{elicitId}` - Fallback context for re-invocation
  * - `resolved:{elicitId}` - Pre-resolved results for fallback flow
  * - Pub/sub channel: `result:{sessionId}:{elicitId}` - Result routing, within the session that asked
@@ -73,6 +74,7 @@ function requireSubscriberSession(elicitId: string, sessionId: string | undefine
 export class StorageElicitationStore implements ElicitationStore {
   private readonly storage: NamespacedStorage;
   private readonly pending: TypedStorage<PendingElicitRecord>;
+  private readonly pendingByElicitation: TypedStorage<PendingElicitRecord>;
   private readonly fallback: TypedStorage<PendingElicitFallback>;
   private readonly resolved: TypedStorage<ResolvedElicitResult>;
   private readonly logger?: FrontMcpLogger;
@@ -101,6 +103,7 @@ export class StorageElicitationStore implements ElicitationStore {
 
     // Create typed storage instances for each data type
     this.pending = new TypedStorage(storage.namespace('pending'));
+    this.pendingByElicitation = new TypedStorage(storage.namespace('pending-elicit'));
     this.fallback = new TypedStorage(storage.namespace('fallback'));
     this.resolved = new TypedStorage(storage.namespace('resolved'));
   }
@@ -110,7 +113,7 @@ export class StorageElicitationStore implements ElicitationStore {
   // ============================================
 
   /**
-   * Store a pending elicitation with TTL.
+   * Store a pending elicitation with TTL: as the session's latest, and under its own elicitation.
    */
   async setPending(record: PendingElicitRecord): Promise<void> {
     const { sessionId, expiresAt } = record;
@@ -126,6 +129,7 @@ export class StorageElicitationStore implements ElicitationStore {
     }
 
     await this.pending.set(sessionId, record, { ttlSeconds });
+    await this.pendingByElicitation.set(elicitationResultRoute(sessionId, record.elicitId), record, { ttlSeconds });
 
     this.logger?.debug('[StorageElicitationStore] Stored pending elicitation', {
       sessionIdHash: sessionIdHash(sessionId),
@@ -135,10 +139,13 @@ export class StorageElicitationStore implements ElicitationStore {
   }
 
   /**
-   * Get a pending elicitation by session ID.
+   * Get a pending elicitation: the given one of the session, or else the session's latest.
    */
-  async getPending(sessionId: string): Promise<PendingElicitRecord | null> {
-    const record = await this.pending.get(sessionId);
+  async getPending(sessionId: string, elicitId?: string): Promise<PendingElicitRecord | null> {
+    const record =
+      elicitId === undefined
+        ? await this.pending.get(sessionId)
+        : await this.pendingByElicitation.get(elicitationResultRoute(sessionId, elicitId));
 
     if (!record) {
       return null;
@@ -146,7 +153,7 @@ export class StorageElicitationStore implements ElicitationStore {
 
     // Double-check expiration (storage TTL should handle this, but be safe)
     if (Date.now() > record.expiresAt) {
-      await this.deletePending(sessionId);
+      await this.deletePending(sessionId, record.elicitId);
       return null;
     }
 
@@ -154,12 +161,20 @@ export class StorageElicitationStore implements ElicitationStore {
   }
 
   /**
-   * Delete a pending elicitation by session ID.
+   * Delete a pending elicitation: the given one of the session, or else the session's latest; another latest stays.
    */
-  async deletePending(sessionId: string): Promise<void> {
-    await this.pending.delete(sessionId);
+  async deletePending(sessionId: string, elicitId?: string): Promise<void> {
+    const latest = await this.pending.get(sessionId);
+    const target = elicitId ?? latest?.elicitId;
+    if (latest && latest.elicitId === target) {
+      await this.pending.delete(sessionId);
+    }
+    if (target !== undefined) {
+      await this.pendingByElicitation.delete(elicitationResultRoute(sessionId, target));
+    }
     this.logger?.debug('[StorageElicitationStore] Deleted pending elicitation', {
       sessionIdHash: sessionIdHash(sessionId),
+      elicitId: target,
     });
   }
 
@@ -334,8 +349,8 @@ export class StorageElicitationStore implements ElicitationStore {
       }
     }
 
-    // Clean up the pending record
-    await this.deletePending(sessionId);
+    // Clean up the pending record of this elicitation
+    await this.deletePending(sessionId, elicitId);
 
     this.logger?.debug('[StorageElicitationStore] Published result', {
       elicitId,

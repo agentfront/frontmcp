@@ -6,7 +6,7 @@
  * single-node/development environments.
  *
  * Key design decisions:
- * - Pending records are keyed by sessionId (only one elicit per session allowed)
+ * - Pending records are keyed by sessionId (the latest) and by sessionId and elicitId (each open one)
  * - Pub/sub channels are keyed by sessionId and elicitId (a result reaches only the session that asked)
  * - This separation allows form mode (lookup by session) and URL mode (direct elicitId)
  */
@@ -21,8 +21,7 @@ import {
 } from '../elicitation.types';
 
 /**
- * Record stored for each pending elicitation.
- * Keyed by sessionId since only one pending elicit per session is allowed.
+ * Record stored for each pending elicitation, as its session's latest and under its own elicitation.
  */
 export interface PendingElicitRecord {
   /** Unique identifier for this elicit request (used for pub/sub routing) */
@@ -66,7 +65,7 @@ export type ElicitUnsubscribe = () => Promise<void>;
  * Provides storage and pub/sub for elicitation state. In distributed deployments,
  * this enables routing elicitation responses to the correct node via Redis pub/sub.
  *
- * Storage is keyed by sessionId (only one pending elicit per session).
+ * Storage is keyed by sessionId (the latest pending elicit) and by sessionId and elicitId (each pending elicit).
  * Pub/sub is keyed by sessionId and elicitId (for cross-node result routing).
  *
  * @example
@@ -96,28 +95,30 @@ export type ElicitUnsubscribe = () => Promise<void>;
 export interface ElicitationStore {
   /**
    * Store a pending elicitation with TTL.
-   * The record is keyed by sessionId and will auto-expire based on `expiresAt`.
+   * The record is the session's latest and is kept under its own elicitation; it auto-expires at `expiresAt`.
    *
    * @param record - The pending elicitation record to store
    */
   setPending(record: PendingElicitRecord): Promise<void>;
 
   /**
-   * Get a pending elicitation by session ID.
-   * Since only one elicit per session is allowed, sessionId is the lookup key.
+   * Get a pending elicitation of a session: the given one, or else the session's latest.
+   * A transport that keeps several elicitations of a session open passes the elicitId.
    *
    * @param sessionId - The session ID to look up
+   * @param elicitId - The elicitation to look up (the session's latest when omitted)
    * @returns The pending record, or null if not found or expired
    */
-  getPending(sessionId: string): Promise<PendingElicitRecord | null>;
+  getPending(sessionId: string, elicitId?: string): Promise<PendingElicitRecord | null>;
 
   /**
-   * Delete a pending elicitation by session ID.
-   * Called after the elicitation is resolved or times out.
+   * Delete a pending elicitation of a session: the given one, or else the session's latest.
+   * Called after the elicitation is resolved or times out. The session's latest stays when it is another one.
    *
-   * @param sessionId - The session ID to delete
+   * @param sessionId - The session ID of the elicitation
+   * @param elicitId - The elicitation to delete (the session's latest when omitted)
    */
-  deletePending(sessionId: string): Promise<void>;
+  deletePending(sessionId: string, elicitId?: string): Promise<void>;
 
   /**
    * Subscribe to elicitation results for a specific elicit ID.
@@ -138,7 +139,7 @@ export interface ElicitationStore {
    * Publish an elicitation result.
    * In distributed mode, this publishes via Redis pub/sub to reach the
    * correct node regardless of which node received the client response.
-   * Also cleans up the pending record.
+   * Also cleans up the pending record of that elicitation.
    *
    * @param elicitId - The elicitation ID
    * @param sessionId - The session ID (for cleanup)

@@ -81,6 +81,34 @@ describe('StorageElicitationStore', () => {
 
       expect(retrieved).toBeNull();
     });
+
+    it('keeps each open elicitation of a session under its own id', async () => {
+      const first: PendingElicitRecord = {
+        elicitId: 'elicit-first',
+        sessionId: testSessionId,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 300000,
+        message: 'Pick a color',
+        mode: 'form',
+        requestedSchema: { type: 'object', properties: { color: { type: 'string' } } },
+      };
+      const second: PendingElicitRecord = { ...first, elicitId: 'elicit-second', message: 'Pick a count' };
+
+      await store.setPending(first);
+      await store.setPending(second);
+
+      expect(await store.getPending(testSessionId)).toEqual(second);
+      expect(await store.getPending(testSessionId, 'elicit-first')).toEqual(first);
+
+      await store.publishResult('elicit-first', testSessionId, { status: 'accept', content: { color: 'red' } });
+      expect(await store.getPending(testSessionId, 'elicit-first')).toBeNull();
+      expect(await store.getPending(testSessionId)).toEqual(second);
+      expect(await store.getPending(testSessionId, 'elicit-second')).toEqual(second);
+
+      await store.deletePending(testSessionId);
+      expect(await store.getPending(testSessionId)).toBeNull();
+      expect(await store.getPending(testSessionId, 'elicit-second')).toBeNull();
+    });
   });
 
   describe('publishResult / subscribeResult', () => {

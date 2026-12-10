@@ -14,7 +14,7 @@ import {
   type AuthInfo,
   type Transport,
 } from '@frontmcp/protocol';
-import { randomUUID, runRequestExclusive } from '@frontmcp/utils';
+import { awaitOutsideRequest, randomUUID, runRequestExclusive } from '@frontmcp/utils';
 
 import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
@@ -142,22 +142,26 @@ export async function createInMemoryServer(
       let answer: { action: 'accept' | 'cancel' | 'decline'; content?: unknown };
       try {
         // The client's capabilities were checked by `this.elicit()` (the SDK server never saw its initialize)
-        answer = await mcpServer.request(
-          {
-            method: 'elicitation/create',
-            params: { ...requestParams, _meta: { [ELICITATION_META_KEY]: { elicitId, expiresAt } } } as never,
-          },
-          ElicitResultSchema,
-          { relatedRequestId, timeout: ttl },
+        answer = await awaitOutsideRequest(
+          // Only the wait steps aside, after the request flow read the context in the request's turn (#1869)
+          mcpServer.request(
+            {
+              method: 'elicitation/create',
+              params: { ...requestParams, _meta: { [ELICITATION_META_KEY]: { elicitId, expiresAt } } } as never,
+            },
+            ElicitResultSchema,
+            { relatedRequestId, timeout: ttl },
+          ),
         );
       } catch (error) {
-        await scope.elicitationStore?.deletePending(sessionId);
+        await scope.elicitationStore?.deletePending(sessionId, elicitId);
         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
           throw new ElicitationTimeoutError(elicitId, ttl);
         }
         throw error;
       }
-      const output = await scope.runFlow('elicitation:result', { sessionId, result: answer });
+      // Several questions of one connection may be open: the answer is checked against its own (#1869)
+      const output = await scope.runFlow('elicitation:result', { sessionId, elicitId, result: answer });
       return (output?.result ?? { status: answer.action }) as ElicitResult<S extends ZodType<infer O> ? O : unknown>;
     },
   };

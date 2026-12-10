@@ -48,6 +48,17 @@ test.describe('Browser bundle integration', () => {
     expect(results['ConfigPlugin']).toEqual({ pass: true, value: '{"pageSize":20}' });
   });
 
+  test('asks an in-memory client by this.elicit() on a runtime without AsyncContext (#1869)', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="summary"]');
+    const results = (await page.evaluate(
+      () => (window as unknown as Record<string, unknown>).__BUNDLE_RESULTS__,
+    )) as Record<string, { pass: boolean; value: string }>;
+
+    expect(results['asyncContextMode']).toEqual({ pass: true, value: 'serialized' });
+    expect(results['elicit']).toEqual({ pass: true, value: '{"action":"accept","confirmed":true}' });
+  });
+
   test('searches skills in the browser', async ({ page }) => {
     await page.goto('/');
     await page.waitForSelector('[data-testid="summary"]');
