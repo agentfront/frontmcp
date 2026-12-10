@@ -1,7 +1,7 @@
 {
   "name": "@frontmcp/protocol",
   "version": "1.15.4",
-  "description": "Internal FrontMCP package: the single re-export point for the MCP SDK's types, server, client and transports (@modelcontextprotocol/core, server, client and node)",
+  "description": "Internal FrontMCP package: the single re-export point for the MCP SDK's types, server, client and transports (@modelcontextprotocol/core and server, and @modelcontextprotocol/client when installed)",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
   "keywords": [
@@ -26,13 +26,17 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/core": "2.4.0",
-    "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.4"
+    "@frontmcp/lazy-zod": "1.15.4",
+    "@modelcontextprotocol/client": "2.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@modelcontextprotocol/client": {
+      "optional": true
+    }
   },
   "imports": {
     "#mcp-streamable-http": {
@@ -121,15 +125,7 @@
       },
       "default": "@modelcontextprotocol/server/validators/ajv"
     },
-    "#mcp-sdk/node": {
-      "workerd": "@modelcontextprotocol/node",
-      "worker": "@modelcontextprotocol/node",
-      "browser": "@modelcontextprotocol/node",
-      "node": {
-        "require": "./dist/mcp/node.js"
-      },
-      "default": "@modelcontextprotocol/node"
-    },
+    "#mcp-sdk/node": "./dist/mcp/node.js",
     "#mcp-sdk/client": {
       "workerd": "@modelcontextprotocol/client",
       "worker": "@modelcontextprotocol/client",

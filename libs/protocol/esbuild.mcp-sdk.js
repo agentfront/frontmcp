@@ -141,12 +141,19 @@ function withDeferredValues(source, { schemas = [], values = [], shapeReaders = 
   return result;
 }
 
-/** Points `@modelcontextprotocol/*` imports of FrontMCP's own build at `#mcp-sdk/<bundle>`. */
+// FrontMCP's own Node transport, which the node bundle holds, and the `require` variant that loads it from there
+const NODE_TRANSPORT = /^\.\/mcp-sdk\/node-streamable-http$/;
+const LAZY_NODE_TRANSPORT = /[\\/]lazy-mcp-streamable-http\.ts$/;
+
+/** Points `@modelcontextprotocol/*` imports of FrontMCP's own build at `#mcp-sdk/<bundle>`, and the lazy Node transport at `#mcp-sdk/node`. */
 const mcpSdkImports = {
   name: 'mcp-sdk-imports',
   setup(build) {
     build.onResolve({ filter: SDK_PACKAGE }, (args) =>
       BUNDLE_OF[args.path] ? { path: `#mcp-sdk/${BUNDLE_OF[args.path][1]}`, external: true } : undefined,
+    );
+    build.onResolve({ filter: NODE_TRANSPORT }, (args) =>
+      LAZY_NODE_TRANSPORT.test(args.importer) ? { path: '#mcp-sdk/node', external: true } : undefined,
     );
   },
 };

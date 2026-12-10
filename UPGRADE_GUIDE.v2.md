@@ -63,6 +63,7 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
 - [BC2-156](BREAKING_CHANGES.v2.md#bc2-156-frontmcpnx-needs-nx-23-or-later): @frontmcp/nx needs Nx 23 or later
 - [BC2-158](BREAKING_CHANGES.v2.md#bc2-158-jest-compiles-entities-which-frontmcpuipack-loads): Jest compiles entities, which @frontmcp/uipack loads
+- [BC2-163](BREAKING_CHANGES.v2.md#bc2-163-modelcontextprotocolclient-is-an-optional-peer-install-it-to-connect): @modelcontextprotocol/client is an optional peer: install it to connect
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
@@ -72,6 +73,11 @@ and `npx nx migrate --run-migrations`, then the same for `24`. npm refuses `@fro
 
 **Jest (BC2-158).** `entities` is ESM-only in 2.0. `frontmcp test` and the `@frontmcp/testing` presets compile it; in a Jest
 config of your own, add `entities` next to `jose` in `transformIgnorePatterns`.
+
+**MCP client (BC2-163).** `npm i @frontmcp/sdk` no longer installs `@modelcontextprotocol/client`. A server that calls
+`connect()` (or `connectOpenAI()` and the other `connect*()`), has `App.remote()` or `Agent.remote()` apps, or is
+bundled for a browser or a Worker without `@frontmcp/react` or `@frontmcp/edge`, adds it: `npm i @modelcontextprotocol/client`.
+`@frontmcp/testing` brings it for tests.
 
 Steps for packages:
 

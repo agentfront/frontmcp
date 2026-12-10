@@ -50,7 +50,8 @@
   },
   "dependencies": {
     "@frontmcp/plugin-skilled-openapi": "1.15.4",
-    "@frontmcp/utils": "1.15.4"
+    "@frontmcp/utils": "1.15.4",
+    "@modelcontextprotocol/client": "2.4.0"
   },
   "peerDependencies": {
     "@frontmcp/sdk": "1.15.4"

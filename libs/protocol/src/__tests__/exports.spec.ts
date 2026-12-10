@@ -1,6 +1,5 @@
 import { IncomingMessage as NodeIncomingMessage, ServerResponse as NodeServerResponse } from 'http';
 
-import { NodeStreamableHTTPServerTransport as SdkStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import {
   LATEST_PROTOCOL_VERSION,
   InMemoryTransport as SdkInMemoryTransport,
@@ -22,6 +21,7 @@ import { StdioServerTransport as BrowserStdioServerTransport } from '../browser-
 import * as clients from '../clients';
 import { InMemoryTransport } from '../in-memory';
 import * as protocol from '../index';
+import { NodeStreamableHTTPServerTransport } from '../mcp-sdk/node-streamable-http';
 import { AjvJsonSchemaValidator as NodeAjvJsonSchemaValidator, Server as NodeServer } from '../node-mcp-server';
 import * as nodeStreamableHttp from '../node-mcp-streamable-http';
 import * as nodeServerTypes from '../node-server-types';
@@ -36,7 +36,8 @@ describe('@frontmcp/protocol exports', () => {
     expect(BrowserServer).toBe(NodeServer);
     expect(NodeAjvJsonSchemaValidator).toBe(SdkAjvJsonSchemaValidator);
     expect(BrowserAjvJsonSchemaValidator).toBe(CfWorkerJsonSchemaValidator);
-    expect(nodeStreamableHttp.StreamableHTTPServerTransport).toBe(SdkStreamableHTTPServerTransport);
+    // FrontMCP's own Node transport, so an install needs neither @modelcontextprotocol/node nor hono
+    expect(nodeStreamableHttp.StreamableHTTPServerTransport).toBe(NodeStreamableHTTPServerTransport);
     expect(nodeStreamableHttp.WebStandardStreamableHTTPServerTransport).toBe(SdkWebStandardTransport);
     expect(NodeStdioServerTransport.prototype).toBeInstanceOf(SdkStdioServerTransport);
     expect(StdioServerTransport).toBe(NodeStdioServerTransport);

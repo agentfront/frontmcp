@@ -2,7 +2,8 @@
 import * as vm from 'node:vm';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { withDeferredValues } = require('../../esbuild.mcp-sdk.js') as {
+const { mcpSdkImports, withDeferredValues } = require('../../esbuild.mcp-sdk.js') as {
+  mcpSdkImports: import('esbuild').Plugin;
   withDeferredValues: (source: string, deferred: { schemas?: string[]; values?: string[] }) => string;
 };
 
@@ -56,5 +57,36 @@ describe('withDeferredValues', () => {
 
   it('fails the build when a deferred value is never read', () => {
     expect(() => withDeferredValues('const UNUSED = 1;\nexports.x = 2;', { values: ['UNUSED'] })).toThrow(/never read/);
+  });
+});
+
+describe('mcpSdkImports', () => {
+  async function buildWithImports(entry: string): Promise<string> {
+    const { build } = await import('esbuild');
+    const result = await build({
+      entryPoints: [require.resolve(entry)],
+      bundle: true,
+      write: false,
+      format: 'cjs',
+      platform: 'node',
+      logLevel: 'silent',
+      plugins: [mcpSdkImports],
+    });
+    return result.outputFiles[0].text;
+  }
+
+  it('points the require variant of the Node transport at the node bundle, and the MCP SDK at its bundles', async () => {
+    const output = await buildWithImports('../lazy-mcp-streamable-http');
+
+    expect(output).toContain('require("#mcp-sdk/node")');
+    expect(output).toContain('require("#mcp-sdk/server")');
+    expect(output).not.toContain('NodeHeaders');
+  });
+
+  it('bundles the Node transport into the eager module, which loads no SDK bundle of its own', async () => {
+    const output = await buildWithImports('../node-mcp-streamable-http');
+
+    expect(output).toContain('NodeHeaders');
+    expect(output).not.toContain('#mcp-sdk/node');
   });
 });

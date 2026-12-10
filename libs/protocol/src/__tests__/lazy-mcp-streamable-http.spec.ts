@@ -1,4 +1,5 @@
-const NODE_TRANSPORT_MODULE = '@modelcontextprotocol/node';
+// FrontMCP's own Node transport, which no longer needs @modelcontextprotocol/node
+const NODE_TRANSPORT_MODULE = '../mcp-sdk/node-streamable-http';
 
 describe('lazy-mcp-streamable-http', () => {
   afterEach(() => {

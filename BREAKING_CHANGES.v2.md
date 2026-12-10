@@ -2372,3 +2372,30 @@ In 1.x `frontmcp create` (every `--target`) and the `@frontmcp/nx` `workspace` g
 ```
 
 **Automatic fix:** no
+
+## BC2-163: @modelcontextprotocol/client is an optional peer: install it to connect
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/protocol` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/protocol`, which `@frontmcp/sdk` depends on, installed all four MCP SDK packages: `@modelcontextprotocol/core`, `server`, `client` and `node` (with `hono` and `@hono/node-server`), although a server loads the client only to connect somewhere and never loads `@modelcontextprotocol/node` on Node's CommonJS path. In 2.0 it installs `core` and `server`, which takes `npm i @frontmcp/sdk` from 38 packages and 63.0 MB to 25 and 53.7 MB; `@modelcontextprotocol/client` is an optional peer, and `@modelcontextprotocol/node` is gone: the ES module build serves FrontMCP's own Node Streamable HTTP transport, as the CommonJS build already did. A server that only serves (stdio, HTTP, serverless, `createHandler()`) needs nothing. What needs the client: `connect()`, `connectOpenAI()`, `connectClaude()`, `connectLangChain()`, `connectVercelAI()` and the `DirectClient` they return, `App.remote()` and `Agent.remote()` apps, and `McpClient` from `@frontmcp/testing`. Without it, the first of these to run fails with `The MCP client (connect() and remote apps) needs the @modelcontextprotocol/client package: install it with npm i @modelcontextprotocol/client` (a `MissingPackageError` under ESM, an `Error` with the same advice under CommonJS); the server still starts. A bundler that builds the SDK for a browser or a Worker (Vite, webpack, wrangler) resolves the client when it builds, so it fails with `Could not resolve "@modelcontextprotocol/client"` when the package is missing. `@frontmcp/testing`, `@frontmcp/react` and `@frontmcp/edge` depend on it, so a project with one of them has it. `frontmcp build` bundles it when it is installed and leaves it out when it is not. To prepare: if your server connects or has remote apps, or a bundler builds it for a browser or a Worker without `@frontmcp/react` or `@frontmcp/edge`, add `@modelcontextprotocol/client` to your `dependencies` (`npm i @modelcontextprotocol/client`), at the version `@frontmcp/protocol` names as its peer. Code that imported `@modelcontextprotocol/node` through FrontMCP's install installs it itself.
+
+**Before:**
+
+```typescript
+// 1.x: npm i @frontmcp/sdk installs the MCP client too
+import { connect } from '@frontmcp/sdk';
+
+const client = await connect(config); // works
+```
+
+**After:**
+
+```typescript
+// 2.0: a server that connects installs the client itself
+// npm i @modelcontextprotocol/client
+import { connect } from '@frontmcp/sdk';
+
+const client = await connect(config); // without it: MissingPackageError naming the package
+```
+
+**Automatic fix:** no

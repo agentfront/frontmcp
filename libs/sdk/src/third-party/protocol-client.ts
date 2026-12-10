@@ -3,4 +3,8 @@ import * as protocolClient from '@frontmcp/protocol/client';
 
 export type ProtocolClientModule = typeof protocolClient;
 
-export const loadProtocolClient = async (): Promise<ProtocolClientModule> => protocolClient;
+// Reading Client loads it, so a missing @modelcontextprotocol/client fails here with the package to install
+export const loadProtocolClient = async (): Promise<ProtocolClientModule> => {
+  void protocolClient.Client;
+  return protocolClient;
+};

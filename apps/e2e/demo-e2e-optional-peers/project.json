@@ -9,7 +9,7 @@
       "executor": "nx:run-commands",
       "dependsOn": [
         {
-          "projects": ["sdk", "plugin-approval"],
+          "projects": ["sdk", "protocol", "plugin-approval"],
           "target": "build"
         }
       ],

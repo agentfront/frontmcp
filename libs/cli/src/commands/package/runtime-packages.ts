@@ -29,8 +29,8 @@ import { getSelfDependencyRange, getSelfVersion } from '../../core/version';
 const REQUIRED_PACKAGES = ['@frontmcp/sdk', 'reflect-metadata'] as const;
 
 /**
- * The optional peers of `@frontmcp/sdk` and `@frontmcp/utils` (`peerDependenciesMeta` in
- * their package.json — a unit test keeps them in sync). Both packages load these lazily,
+ * The optional peers of `@frontmcp/sdk`, `@frontmcp/utils` and `@frontmcp/protocol` (`peerDependenciesMeta` in
+ * their package.json — a unit test keeps them in sync). These packages load them lazily,
  * so each is installed when the project declares it, and `frontmcp build` bundles each
  * only when it is installed.
  */
@@ -40,6 +40,7 @@ export const OPTIONAL_RUNTIME_PEERS = [
   '@frontmcp/host-express',
   '@frontmcp/observability',
   '@frontmcp/storage-sqlite',
+  '@modelcontextprotocol/client',
   '@opentelemetry/api',
   '@opentelemetry/sdk-trace-base',
   '@upstash/redis',
