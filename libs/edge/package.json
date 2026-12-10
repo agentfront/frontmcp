@@ -49,12 +49,17 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@frontmcp/plugin-skilled-openapi": "1.15.4",
     "@frontmcp/utils": "1.15.4",
     "@modelcontextprotocol/client": "2.4.0"
   },
   "peerDependencies": {
+    "@frontmcp/plugin-skilled-openapi": "1.15.4",
     "@frontmcp/sdk": "1.15.4"
+  },
+  "peerDependenciesMeta": {
+    "@frontmcp/plugin-skilled-openapi": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -2421,3 +2421,41 @@ In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `depe
 ```
 
 **Automatic fix:** no
+
+## BC2-165: Managed edge mode loads @frontmcp/plugin-skilled-openapi through managed.loadPlugin
+
+**Package:** `@frontmcp/edge` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/edge` depended on `@frontmcp/plugin-skilled-openapi` and `createEdgeMcp()` imported it with a literal `import()`, which wrangler bundles whatever the config says: every Worker on `@frontmcp/edge` carried the plugin and its OpenAPI tooling, about 2.3 MB of a one-tool Worker's 11.1 MB, `managed` or not. In 2.0 the plugin is an optional peer of `@frontmcp/edge`, and `managed` takes a required `loadPlugin`, a function that imports it. The `import()` sits in your Worker's entry, so only a managed Worker's bundle holds the plugin; it is called on the first request or Cron run. A one-tool Worker without `managed` goes from 11085.8 to 8730.5 KiB (gzip 2308.0 to 1798.2 KiB). A `managed` config without `loadPlugin` makes `createEdgeMcp()` throw where it is called: `createEdgeMcp(managed): pass managed.loadPlugin: () => import('@frontmcp/plugin-skilled-openapi') and install it with npm i @frontmcp/plugin-skilled-openapi (BC2-165)`. A `loadPlugin` whose import finds no package fails the first request or Cron run with `createEdgeMcp(managed) needs the @frontmcp/plugin-skilled-openapi package: ...`; on a Worker, wrangler stops earlier with `Could not resolve "@frontmcp/plugin-skilled-openapi"`. A Worker without `managed` needs nothing. To prepare: in a managed Worker, add the package (`npm i @frontmcp/plugin-skilled-openapi`) and pass `loadPlugin: () => import('@frontmcp/plugin-skilled-openapi')` in `managed`.
+
+**Before:**
+
+```typescript
+// 1.x: @frontmcp/edge depends on the plugin, and every Worker bundles it
+export default createEdgeMcp({
+  info,
+  apps: [],
+  managed: { endpoint, authToken, expectedAudience, jwksUrl, expectedIssuer, trustedKeys },
+});
+```
+
+**After:**
+
+```typescript
+// 2.0: npm i @frontmcp/plugin-skilled-openapi, then load it from the Worker's entry
+export default createEdgeMcp({
+  info,
+  apps: [],
+  managed: {
+    loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
+    endpoint,
+    authToken,
+    expectedAudience,
+    jwksUrl,
+    expectedIssuer,
+    trustedKeys,
+  },
+});
+```
+
+**Automatic fix:** no

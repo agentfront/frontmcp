@@ -12,6 +12,7 @@ import { skilledOpenApiPluginOptionsSchema } from '@frontmcp/plugin-skilled-open
 import { buildManagedOpenApiPluginOptions, createEdgeMcp, type ManagedEdgeOptions } from '../index';
 
 const MANAGED: ManagedEdgeOptions = {
+  loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
   endpoint: 'https://cloud.frontmcp.dev/v1/bundles/acme',
   authToken: 'pinned-jwt',
   expectedAudience: 'acme-mcp',
@@ -84,13 +85,45 @@ describe('buildManagedOpenApiPluginOptions', () => {
 });
 
 describe('createEdgeMcp({ managed })', () => {
-  it('constructs lazily without loading the plugin (no throw at construction)', () => {
-    const edge = createEdgeMcp({
+  const managedEdge = (managed: Partial<ManagedEdgeOptions>) =>
+    createEdgeMcp({
       info: { name: 'managed-edge', version: '1.0.0' },
       apps: [],
       tasks: { enabled: false },
-      managed: MANAGED,
+      managed: { ...MANAGED, ...managed },
     } as Parameters<typeof createEdgeMcp>[0]);
+
+  it('constructs lazily without loading the plugin (no throw at construction)', () => {
+    const loadPlugin = jest.fn(MANAGED.loadPlugin);
+    const edge = managedEdge({ loadPlugin });
     expect(typeof edge.fetch).toBe('function');
+    expect(loadPlugin).not.toHaveBeenCalled();
+  });
+
+  it('refuses a managed config without loadPlugin where it is created (BC2-165)', () => {
+    expect(() => managedEdge({ loadPlugin: undefined })).toThrow(
+      "createEdgeMcp(managed): pass managed.loadPlugin: () => import('@frontmcp/plugin-skilled-openapi') and install it with npm i @frontmcp/plugin-skilled-openapi (BC2-165)",
+    );
+  });
+
+  it.each(['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'])(
+    'names the package to install when loadPlugin finds no plugin (%s)',
+    async (code) => {
+      const missing = Object.assign(new Error("Cannot find package '@frontmcp/plugin-skilled-openapi'"), { code });
+      const edge = managedEdge({ loadPlugin: () => Promise.reject(missing) });
+
+      if (!edge.scheduled) throw new Error('expected a scheduled handler in managed mode');
+      await expect(edge.scheduled({}, {})).rejects.toThrow(
+        "createEdgeMcp(managed) needs the @frontmcp/plugin-skilled-openapi package: pass managed.loadPlugin: () => import('@frontmcp/plugin-skilled-openapi') and install it with npm i @frontmcp/plugin-skilled-openapi",
+      );
+    },
+  );
+
+  it('rethrows any other loadPlugin failure as it is', async () => {
+    const failure = new Error('the plugin threw while loading');
+    const edge = managedEdge({ loadPlugin: () => Promise.reject(failure) });
+
+    if (!edge.scheduled) throw new Error('expected a scheduled handler in managed mode');
+    await expect(edge.scheduled({}, {})).rejects.toBe(failure);
   });
 });

@@ -28,6 +28,7 @@
  *   apps: [],
  *   tasks: { enabled: false },
  *   managed: {
+ *     loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
  *     endpoint: 'https://cloud.frontmcp.dev/v1/bundles/acme',
  *     authToken: env.FRONTMCP_PULL_TOKEN,
  *     expectedAudience: 'acme-mcp',
@@ -39,7 +40,6 @@
  * });
  * ```
  */
-import { setWorkerBindings } from '@frontmcp/utils';
 import {
   applyProductionThrottle,
   assertExplicitAuth,
@@ -52,10 +52,11 @@ import {
   type SkillIndexCache,
   type WebFetchHandler,
 } from '@frontmcp/sdk';
+import { setWorkerBindings } from '@frontmcp/utils';
 
+import { StorageDurableObject } from './auth-store';
 import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import { buildManagedOpenApiPluginOptions, type ManagedEdgeOptions } from './managed';
-import { StorageDurableObject } from './auth-store';
 import { PushReplayDurableObject, resolvePushReplayStore, type EdgePushReplayStore } from './push-replay';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
 import { kvSkillIndexCacheFromEnv, type EdgeSkillIndexCacheFactory } from './skill-index-cache';
@@ -117,6 +118,28 @@ export {
  * `SKILLED_OPENAPI_RUNTIME_DEPS_TOKEN` in the plugin.
  */
 const RUNTIME_DEPS_TOKEN = Symbol.for('frontmcp:skilled-openapi:runtime-deps');
+
+const SKILLED_OPENAPI_PACKAGE = '@frontmcp/plugin-skilled-openapi';
+const LOAD_PLUGIN_HINT = `pass managed.loadPlugin: () => import('${SKILLED_OPENAPI_PACKAGE}') and install it with npm i ${SKILLED_OPENAPI_PACKAGE}`;
+
+/** The Skilled OpenAPI plugin class from `managed.loadPlugin`; a missing package fails with the one to install. */
+async function loadSkilledOpenApiPlugin(managed: ManagedEdgeOptions): Promise<{ init(options: unknown): unknown }> {
+  let mod: unknown;
+  try {
+    mod = await managed.loadPlugin();
+  } catch (error) {
+    const { code, message } = Object(error) as { code?: unknown; message?: unknown };
+    const missing = code === 'MODULE_NOT_FOUND' || code === 'ERR_MODULE_NOT_FOUND';
+    if (missing && String(message).includes(SKILLED_OPENAPI_PACKAGE)) {
+      throw new Error(`createEdgeMcp(managed) needs the ${SKILLED_OPENAPI_PACKAGE} package: ${LOAD_PLUGIN_HINT}`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+  // The packed (CJS) and workspace (ESM) builds expose the default export through different namespace shapes
+  return (mod as { default: { init(options: unknown): unknown } }).default;
+}
 
 /** What the plugin's last bundle sync came to, as its `BundleSyncOutcome` says (only the fields a Cron run reads). */
 interface BundleSyncOutcome {
@@ -237,7 +260,7 @@ type BaseConfig = Parameters<typeof FrontMcpInstance.createForGraph>[0];
 export type EdgeMcpConfig = BaseConfig & {
   /**
    * Managed mode — pull an auto-updating skilled-openapi bundle from a SaaS
-   * endpoint, through `@frontmcp/plugin-skilled-openapi` (a dependency of this package).
+   * endpoint, through `@frontmcp/plugin-skilled-openapi` (an optional peer, loaded by `managed.loadPlugin`).
    */
   managed?: ManagedEdgeOptions;
   /**
@@ -364,6 +387,9 @@ export interface EdgeMcp {
 export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // A misconfigured server fails where it is created, not on its first request.
   assertStaticStartupConfig(config);
+  if (config.managed && typeof config.managed.loadPlugin !== 'function') {
+    throw new Error(`createEdgeMcp(managed): ${LOAD_PLUGIN_HINT} (BC2-165)`);
+  }
 
   // In managed mode a controller carries the KV cache + `disablePolling` into
   // the plugin and captures the plugin's scheduler for Cron runs. It's
@@ -395,14 +421,9 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
           ? resolvePushReplayStore(managed.pushReplay, env, `push-jti:${managed.expectedAudience}`)
           : undefined,
       );
-      // Wire the skilled-openapi plugin (SaaS source) so the bundle is pulled
-      // on boot and auto-refreshed. Lazy-imported so non-managed edges never
-      // evaluate it; it is a dependency, so wrangler always resolves the literal specifier (#769).
-      const mod = await import('@frontmcp/plugin-skilled-openapi');
-      // The packed (CJS) and workspace (ESM) builds expose the default export
-      // through different namespace shapes, so go through `unknown` to keep the
-      // cast valid under both resolutions (the runtime value is the plugin class).
-      const SkilledOpenApiPlugin = (mod as unknown as { default: { init(options: unknown): unknown } }).default;
+      // Wire the skilled-openapi plugin (SaaS source) so the bundle is pulled on boot and auto-refreshed. The app's
+      // own import() in managed.loadPlugin keeps the plugin out of every other Worker's bundle (#1623).
+      const SkilledOpenApiPlugin = await loadSkilledOpenApiPlugin(managed);
       const plugin = SkilledOpenApiPlugin.init(buildManagedOpenApiPluginOptions(managed));
       const existingPlugins = ((base as { plugins?: unknown[] }).plugins ?? []) as unknown[];
       // Provide the controller under the well-known token. Config-level

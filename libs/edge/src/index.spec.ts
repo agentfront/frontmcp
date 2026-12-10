@@ -181,6 +181,7 @@ describe('createEdgeMcp', () => {
       apps: [],
       tasks: { enabled: false },
       managed: {
+        loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
         endpoint: 'https://cloud.example.dev/v1/bundles/acme',
         authToken: 'tok',
         expectedAudience: 'acme:prod',
@@ -201,6 +202,7 @@ describe('createEdgeMcp', () => {
       apps: [],
       tasks: { enabled: false },
       managed: {
+        loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
         endpoint: 'https://cloud.example.dev/v1/bundles/acme',
         authToken: 'tok',
         expectedAudience: 'acme:prod',
@@ -289,6 +291,7 @@ describe('a managed edge Cron run in an isolate that has served no request', () 
         http: { entryPath: '/mcp' },
         ...settings,
         managed: {
+          loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
           endpoint: ENDPOINT,
           authToken: pullToken,
           expectedAudience: AUDIENCE,
@@ -347,6 +350,7 @@ describe('a managed edge Cron run in an isolate that has served no request', () 
         http: { entryPath: '/mcp' },
         health: { readyz: { enabled: true }, includeDetails: true },
         managed: {
+          loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
           endpoint: ENDPOINT,
           authToken: pullToken,
           expectedAudience: AUDIENCE,
@@ -530,6 +534,7 @@ describe('a managed edge whose confirm option names an action', () => {
       http: { entryPath: '/mcp' },
       ...(elicitation ? { elicitation: { enabled: true } } : {}),
       managed: {
+        loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
         endpoint: ENDPOINT,
         authToken: pullToken,
         expectedAudience: AUDIENCE,

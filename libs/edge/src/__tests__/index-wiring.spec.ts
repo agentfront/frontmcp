@@ -100,6 +100,7 @@ const BASE: EdgeMcpConfig = {
 } as unknown as EdgeMcpConfig;
 
 const MANAGED = {
+  loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
   endpoint: 'https://cloud.example.dev/v1/bundles/acme',
   authToken: 'tok',
   expectedAudience: 'acme:prod',

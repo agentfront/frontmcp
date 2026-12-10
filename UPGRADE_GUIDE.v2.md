@@ -638,7 +638,12 @@ Cache, config, CodeCall and the dashboard.
 - [BC2-120](BREAKING_CHANGES.v2.md#bc2-120-a-cancelled-codecall-run-answers-run_cancelled): A cancelled CodeCall run answers RUN_CANCELLED
 - [BC2-151](BREAKING_CHANGES.v2.md#bc2-151-a-sessions-remember-memory-ends-with-the-session-and-an-ended-anonymous-session-stays-ended): A session's Remember memory ends with the session, and an ended anonymous session stays ended
 - [BC2-154](BREAKING_CHANGES.v2.md#bc2-154-the-remember-tools-write-global-memory-only-when-toolsglobalwrite-allows-it): The Remember tools write global memory only when tools.global.write allows it
+- [BC2-165](BREAKING_CHANGES.v2.md#bc2-165-managed-edge-mode-loads-frontmcpplugin-skilled-openapi-through-managedloadplugin): Managed edge mode loads @frontmcp/plugin-skilled-openapi through managed.loadPlugin
 
+- **BC2-165:** a managed `@frontmcp/edge` Worker installs `@frontmcp/plugin-skilled-openapi` itself
+  (`npm i @frontmcp/plugin-skilled-openapi`) and passes `loadPlugin: () => import('@frontmcp/plugin-skilled-openapi')`
+  in `managed`; `createEdgeMcp()` throws without it. A Worker without `managed` changes nothing and no longer bundles
+  the plugin.
 - **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
   `.env` by default; remove `applyPort`.
 

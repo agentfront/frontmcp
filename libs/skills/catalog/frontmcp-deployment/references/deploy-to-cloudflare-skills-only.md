@@ -12,8 +12,8 @@ description: Deploy an auto-updating FrontMCP server to Cloudflare Workers with 
 > e2e bundles its Worker with `wrangler deploy --dry-run` and runs it in workerd
 > (Miniflare): the pull, the Cron refresh, pushes and `run_workflow` calls.
 > Managed mode (this page) needs a SaaS bundle
-> endpoint; `@frontmcp/plugin-skilled-openapi` is a dependency of
-> `@frontmcp/edge`, installed with it. A config that fails validation answers
+> endpoint; `@frontmcp/plugin-skilled-openapi` is an optional peer of
+> `@frontmcp/edge`: install it and pass `managed.loadPlugin`. A config that fails validation answers
 > `500 CONFIG_INVALID` and the worker log names the invalid fields. For the
 > simplest production path, the decorator build in
 > [`deploy-to-cloudflare.md`](./deploy-to-cloudflare.md) needs none of this.
@@ -125,6 +125,8 @@ export default createEdgeMcp({
   apps: [],
   tasks: { enabled: false },
   managed: {
+    // @frontmcp/plugin-skilled-openapi is an optional peer of @frontmcp/edge: install it, and load it here
+    loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
     endpoint: 'https://cloud.example.com/v1/bundles/acme',
     // The pull JWT the SaaS issued for this server (iss = expectedIssuer, aud includes
     // expectedAudience, with exp), kept in a Worker secret:

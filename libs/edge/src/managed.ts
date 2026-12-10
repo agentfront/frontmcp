@@ -16,6 +16,12 @@ import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import type { EdgePushReplayStoreFactory } from './push-replay';
 
 export interface ManagedEdgeOptions {
+  /**
+   * Loads `@frontmcp/plugin-skilled-openapi`, an optional peer of this package: pass
+   * `() => import('@frontmcp/plugin-skilled-openapi')`. Called on the first request or Cron run, and only a managed
+   * Worker's bundle holds the plugin.
+   */
+  loadPlugin: () => Promise<unknown>;
   /** SaaS pull endpoint serving the signed bundle (HTTPS). */
   endpoint: string;
   /** Pinned JWT the SaaS issued for this server. */

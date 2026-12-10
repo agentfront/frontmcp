@@ -20,6 +20,7 @@ const mcp = createEdgeMcp({
   health: { readyz: { enabled: true }, includeDetails: true },
   tasks: { enabled: false },
   managed: {
+    loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
     endpoint: 'https://bundles.example/v1/bundles/e2e-managed',
     authToken: bindings.BUNDLE_PULL_TOKEN,
     expectedAudience: 'e2e:managed',
