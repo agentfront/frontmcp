@@ -154,13 +154,14 @@ export async function createInMemoryServer(
           ),
         );
       } catch (error) {
-        await scope.elicitationStore?.deletePending(sessionId);
+        await scope.elicitationStore?.deletePending(sessionId, elicitId);
         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
           throw new ElicitationTimeoutError(elicitId, ttl);
         }
         throw error;
       }
-      const output = await scope.runFlow('elicitation:result', { sessionId, result: answer });
+      // Several questions of one connection may be open: the answer is checked against its own (#1869)
+      const output = await scope.runFlow('elicitation:result', { sessionId, elicitId, result: answer });
       return (output?.result ?? { status: answer.action }) as ElicitResult<S extends ZodType<infer O> ? O : unknown>;
     },
   };

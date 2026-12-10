@@ -65,6 +65,22 @@ class AcknowledgeTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'pick_color', inputSchema: {} })
+class PickColorTool extends ToolContext {
+  async execute() {
+    const answer = await this.elicit('Pick a color', z.object({ color: z.string() }));
+    return { action: answer.status, color: answer.content?.color };
+  }
+}
+
+@Tool({ name: 'pick_count', inputSchema: {} })
+class PickCountTool extends ToolContext {
+  async execute() {
+    const answer = await this.elicit('Pick a count', z.object({ count: z.number() }));
+    return { action: answer.status, count: answer.content?.count };
+  }
+}
+
 @Tool({ name: 'ping', inputSchema: {} })
 class PingTool extends ToolContext {
   async execute() {
@@ -75,7 +91,15 @@ class PingTool extends ToolContext {
 @App({
   id: 'desk',
   name: 'Desk',
-  tools: [ConfirmTool, ConnectBillingTool, ConnectBillingWithEmptyIdTool, AcknowledgeTool, PingTool],
+  tools: [
+    ConfirmTool,
+    ConnectBillingTool,
+    ConnectBillingWithEmptyIdTool,
+    AcknowledgeTool,
+    PickColorTool,
+    PickCountTool,
+    PingTool,
+  ],
   plugins: [ElicitationAuditPlugin],
 })
 class DeskApp {}
@@ -197,6 +221,39 @@ export function describeInMemoryElicitation(asyncContext: string): void {
 
       expect(pings).toEqual([{ pong: true }]);
       expect(result.structuredContent).toEqual({ action: 'accept', confirmed: true });
+    });
+
+    it('checks each of two open questions on one connection against its own form', async () => {
+      const asked: string[] = [];
+      let bothAsked!: () => void;
+      const whenBothAsked = new Promise<void>((resolve) => (bothAsked = resolve));
+      const client = await connect(config(), {
+        onElicitation: async (request) => {
+          asked.push(request.message);
+          if (asked.length === 2) bothAsked();
+          await whenBothAsked;
+          // The first question is answered while the second one is still open
+          if (request.message === 'Pick a count') await new Promise((resolve) => setTimeout(resolve, 20));
+          return request.message === 'Pick a color'
+            ? { action: 'accept', content: { color: 'red' } }
+            : { action: 'accept', content: { count: 3 } };
+        },
+      });
+
+      const [color, count] = (await Promise.all([
+        client.callTool('pick_color', {}),
+        client.callTool('pick_count', {}),
+      ])) as Array<{
+        isError?: boolean;
+        structuredContent?: unknown;
+      }>;
+      await client.close();
+
+      expect(asked.sort()).toEqual(['Pick a color', 'Pick a count']);
+      expect(color.isError).toBeFalsy();
+      expect(color.structuredContent).toEqual({ action: 'accept', color: 'red' });
+      expect(count.isError).toBeFalsy();
+      expect(count.structuredContent).toEqual({ action: 'accept', count: 3 });
     });
 
     it('fails an unanswered question with ElicitationTimeoutError', async () => {

@@ -72,6 +72,23 @@ describe('SqliteElicitationStore', () => {
       const result = await store.getPending('session-1');
       expect(result).toBeNull();
     });
+
+    it('keeps each open elicitation of a session under its own id', async () => {
+      const second: PendingElicitRecord = { ...record, elicitId: 'elicit-2', message: 'Pick a count' };
+      await store.setPending(record);
+      await store.setPending(second);
+
+      expect(await store.getPending('session-1')).toEqual(second);
+      expect(await store.getPending('session-1', 'elicit-1')).toEqual(record);
+
+      await store.publishResult('elicit-1', 'session-1', { status: 'accept' });
+      expect(await store.getPending('session-1', 'elicit-1')).toBeNull();
+      expect(await store.getPending('session-1')).toEqual(second);
+
+      await store.deletePending('session-1');
+      expect(await store.getPending('session-1')).toBeNull();
+      expect(await store.getPending('session-1', 'elicit-2')).toBeNull();
+    });
   });
 
   describe('pub/sub via EventEmitter', () => {
