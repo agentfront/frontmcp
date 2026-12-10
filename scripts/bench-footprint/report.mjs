@@ -77,7 +77,7 @@ Measured ${result.date.slice(0, 10)} on ${env.os}, ${env.cpu}, Node ${env.node},
 
 ## Install footprint
 
-\`npm install --omit=dev --ignore-scripts\`; sizes are file bytes under \`node_modules\` and blocks allocated on disk.
+\`npm install --omit=dev --ignore-scripts\` for every row except the Worker app, which installs its devDependencies too (\`npm install --ignore-scripts\`, no \`--omit=dev\`); sizes are file bytes under \`node_modules\` and blocks allocated on disk.
 
 ${table(
   ['Install', 'Packages', 'Unpacked (MB)', 'On disk (MB)'],

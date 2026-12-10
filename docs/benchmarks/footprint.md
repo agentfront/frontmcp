@@ -6,7 +6,7 @@ Measured 2026-12-10 on Darwin 25.6.0 arm64, Apple M4 Pro (14 cores), Node v24.22
 
 ## Install footprint
 
-`npm install --omit=dev --ignore-scripts`; sizes are file bytes under `node_modules` and blocks allocated on disk.
+`npm install --omit=dev --ignore-scripts` for every row except the Worker app, which installs its devDependencies too (`npm install --ignore-scripts`, no `--omit=dev`); sizes are file bytes under `node_modules` and blocks allocated on disk.
 
 | Install | Packages | Unpacked (MB) | On disk (MB) |
 | --- | --- | --- | --- |

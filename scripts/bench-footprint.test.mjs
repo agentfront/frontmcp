@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -21,6 +21,7 @@ import {
   scratchDir,
   summarize,
 } from './bench-footprint/lib.mjs';
+import { renderReport } from './bench-footprint/report.mjs';
 import { unresolvedImports } from './bench-footprint/worker.mjs';
 
 test('parseArgs defaults to 30 startup and 15 Worker runs, --quick lowers them, unknown flags are refused', () => {
@@ -249,4 +250,11 @@ test('withTarballs points workspace packages and their nested copies at the tarb
   const manifest = withTarballs({ dependencies: { '@frontmcp/sdk': '1.0.0', zod: '^4' }, devDependencies: {} }, packed);
   assert.deepEqual(manifest.dependencies, { '@frontmcp/sdk': 'file:/t/sdk.tgz', zod: '^4' });
   assert.deepEqual(manifest.overrides, { '@frontmcp/sdk': 'file:/t/sdk.tgz', '@frontmcp/utils': 'file:/t/utils.tgz' });
+});
+
+test('the committed report is the render of the committed run, and says the Worker app installs devDependencies', () => {
+  const docs = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../docs/benchmarks');
+  const report = renderReport(JSON.parse(readFileSync(path.join(docs, 'footprint.json'), 'utf8')));
+  assert.equal(report, readFileSync(path.join(docs, 'footprint.md'), 'utf8'));
+  assert.match(report, /`npm install --omit=dev --ignore-scripts` for every row except the Worker app/);
 });
