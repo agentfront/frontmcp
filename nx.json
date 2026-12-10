@@ -113,7 +113,7 @@
     },
     "build": {
       "cache": true,
-      "inputs": ["production", "^production"]
+      "inputs": ["production", "^production", "{workspaceRoot}/scripts/strip-dist-from-pkg.js"]
     },
     "typecheck": {
       "dependsOn": ["^typecheck", "^build"]

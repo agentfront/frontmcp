@@ -133,7 +133,8 @@
         "production",
         "^production",
         "{workspaceRoot}/scripts/build-subpath-reexports.mjs",
-        "{workspaceRoot}/scripts/cjs-interop-in-place.mjs"
+        "{workspaceRoot}/scripts/cjs-interop-in-place.mjs",
+        "{workspaceRoot}/scripts/strip-dist-from-pkg.js"
       ],
       "options": {
         "commands": [

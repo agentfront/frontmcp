@@ -58,7 +58,7 @@ class MySDK {}
 
 ## Programmatic Usage with `create()`
 
-The `create()` factory spins up a server from a flat config object — no decorators or classes needed:
+The `create()` factory spins up a server from a flat config object — no decorators or classes needed. It runs no MCP client, so it needs no `@modelcontextprotocol/client`; `connect*()` below does.
 
 ```typescript
 import { create, z } from '@frontmcp/sdk';
@@ -170,6 +170,13 @@ A `create()`, `createDirect()` or `connect()` server is reached in process only,
 ## Platform-Specific Connections
 
 Use `connect*()` functions to get tools formatted for a specific LLM platform:
+
+> **Install the MCP client to connect.** `connect()`, `connectOpenAI()`, `connectClaude()`, `connectLangChain()`,
+> `connectVercelAI()` and `server.connect()` on a `create()` server run an MCP client, from
+> `@modelcontextprotocol/client`, an optional peer that `@frontmcp/sdk` does not install. Add it to your
+> `dependencies`: `npm i @modelcontextprotocol/client`. Without it, the first `connect*()` fails with an error that names
+> the package to install. A library that only calls tools through `create()` (`callTool()`, `listTools()` and the rest)
+> needs nothing: it builds, runs and type-checks without the client.
 
 ### OpenAI Function Calling
 

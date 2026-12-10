@@ -2350,3 +2350,112 @@ mask: 10
 ```
 
 **Automatic fix:** no
+
+## BC2-162: A scaffolded project lists the frontmcp CLI in devDependencies
+
+**Package:** `frontmcp`, `@frontmcp/nx` | **Category:** change | **Severity:** low
+
+In 1.x `frontmcp create` (every `--target`) and the `@frontmcp/nx` `workspace` generator (`frontmcp create --nx`) put the `frontmcp` CLI in `dependencies`, so a production install (`npm ci --omit=dev`, `npm prune --omit=dev`, `yarn install --production`, the scaffolded `ci/Dockerfile`) kept it and the build toolchain it brings (rspack, esbuild, the skills catalog): 23 packages and 51 MB of the scaffolded node app's 83 packages and 132 MB. In 2.0 both put it in `devDependencies`. Nothing at runtime loads it: the node, Docker, Vercel, Lambda and Cloudflare targets run the bundle `frontmcp build` writes, and `frontmcp.config.ts` is read by the CLI only. The `dev`, `build`, `test` and `deploy` scripts are unchanged and run with devDependencies installed, as they do in the scaffolded Dockerfile and CI workflows. Existing projects are not changed. To prepare: nothing. To trim an existing project the same way, move `frontmcp` to `devDependencies` (`npm i -D frontmcp`), unless a production process of your own runs the `frontmcp` command (for example `npm start` calling `frontmcp dev`, or `frontmcp build` after an install that omits devDependencies).
+
+**Before:**
+
+```json
+// 1.x: package.json written by frontmcp create
+{ "dependencies": { "@frontmcp/sdk": "1.15.4", "frontmcp": "1.15.4" } }
+```
+
+**After:**
+
+```json
+// 2.0: the CLI builds, runs and tests the app; no deployment loads it
+{ "dependencies": { "@frontmcp/sdk": "2.0.0" }, "devDependencies": { "frontmcp": "2.0.0" } }
+```
+
+**Automatic fix:** no
+
+## BC2-163: @modelcontextprotocol/client is an optional peer: install it to connect
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/protocol` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/protocol`, which `@frontmcp/sdk` depends on, installed all four MCP SDK packages: `@modelcontextprotocol/core`, `server`, `client` and `node` (with `hono` and `@hono/node-server`), although a server loads the client only to connect somewhere and never loads `@modelcontextprotocol/node` on Node's CommonJS path. In 2.0 it installs `core` and `server`, which takes `npm i @frontmcp/sdk` from 38 packages and 63.0 MB to 25 and 53.7 MB; `@modelcontextprotocol/client` is an optional peer, and `@modelcontextprotocol/node` is gone: the ES module build serves FrontMCP's own Node Streamable HTTP transport, as the CommonJS build already did. A server that only serves (stdio, HTTP, serverless, `createHandler()`) needs nothing. What needs the client: `connect()`, `connectOpenAI()`, `connectClaude()`, `connectLangChain()`, `connectVercelAI()` and the `DirectClient` they return, `server.connect()` on a `create()` server, `App.remote()` and `Agent.remote()` apps, and `McpClient` from `@frontmcp/testing`. Without it, the first of these to run fails with `The MCP client (connect() and remote apps) needs the @modelcontextprotocol/client package: install it with npm i @modelcontextprotocol/client` (a `MissingPackageError` under ESM, an `Error` with the same advice under CommonJS); the server still starts. A bundler that builds the SDK for a browser or a Worker (Vite, webpack, wrangler) resolves the client when it builds, so it fails with `Could not resolve "@modelcontextprotocol/client"` when the package is missing. `@frontmcp/testing`, `@frontmcp/react` and `@frontmcp/edge` depend on it, so a project with one of them has it. `frontmcp build` bundles it when it is installed and leaves it out when it is not. The SDK's TypeScript declarations do not need it: a project that type-checks its dependencies (`skipLibCheck: false`) compiles without it, because `McpClientConnection.client` is typed `McpRemoteClient`, the requests FrontMCP sends a remote through it, where it was the MCP `Client` (the client of a 2026-07-28 remote never was one). To prepare: if your server connects or has remote apps, or a bundler builds it for a browser or a Worker without `@frontmcp/react` or `@frontmcp/edge`, add `@modelcontextprotocol/client` to your `dependencies` (`npm i @modelcontextprotocol/client`), at the version `@frontmcp/protocol` names as its peer. Code that imported `@modelcontextprotocol/node` through FrontMCP's install installs it itself. Code that calls other `Client` methods on `McpClientConnection.client` narrows it itself.
+
+**Before:**
+
+```typescript
+// 1.x: npm i @frontmcp/sdk installs the MCP client too
+import { connect } from '@frontmcp/sdk';
+
+const client = await connect(config); // works
+```
+
+**After:**
+
+```typescript
+// 2.0: a server that connects installs the client itself
+// npm i @modelcontextprotocol/client
+import { connect } from '@frontmcp/sdk';
+
+const client = await connect(config); // without it: MissingPackageError naming the package
+```
+
+**Automatic fix:** no
+
+## BC2-164: A scaffolded project no longer depends on @frontmcp/adapters
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `dependencies`, although the project it writes imports nothing from it: a production install carried the OpenAPI adapter's tooling (`mcp-from-openapi`, the JSON Schema reference parser, `js-yaml`) for nothing. In 2.0 the scaffold leaves it out. Existing projects are not changed. To prepare: nothing for a new project. When you add an adapter such as `OpenapiAdapter`, install the package first: `npm i @frontmcp/adapters`. Until then, an import of it fails to compile with `Cannot find module '@frontmcp/adapters'`.
+
+**Before:**
+
+```json
+// 1.x: package.json written by frontmcp create
+{ "dependencies": { "@frontmcp/sdk": "1.15.4", "@frontmcp/adapters": "1.15.4" } }
+```
+
+**After:**
+
+```json
+// 2.0: add @frontmcp/adapters when an app uses an adapter
+{ "dependencies": { "@frontmcp/sdk": "2.0.0" } }
+```
+
+**Automatic fix:** no
+
+## BC2-165: Managed edge mode loads @frontmcp/plugin-skilled-openapi through managed.loadPlugin
+
+**Package:** `@frontmcp/edge` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/edge` depended on `@frontmcp/plugin-skilled-openapi` and `createEdgeMcp()` imported it with a literal `import()`, which wrangler bundles whatever the config says: every Worker on `@frontmcp/edge` carried the plugin and its OpenAPI tooling, about 2.3 MB of a one-tool Worker's 11.1 MB, `managed` or not. In 2.0 the plugin is an optional peer of `@frontmcp/edge`, and `managed` takes a required `loadPlugin`, a function that imports it. The `import()` sits in your Worker's entry, so only a managed Worker's bundle holds the plugin; it is called on the first request or Cron run. A one-tool Worker without `managed` goes from 11085.8 to 8730.5 KiB (gzip 2308.0 to 1798.2 KiB). A `managed` config without `loadPlugin` makes `createEdgeMcp()` throw where it is called: `createEdgeMcp(managed): pass managed.loadPlugin: () => import('@frontmcp/plugin-skilled-openapi') and install it with npm i @frontmcp/plugin-skilled-openapi (BC2-165)`. A `loadPlugin` whose import finds no package fails the first request or Cron run with `createEdgeMcp(managed) needs the @frontmcp/plugin-skilled-openapi package: ...`; on a Worker, wrangler stops earlier with `Could not resolve "@frontmcp/plugin-skilled-openapi"`. A Worker without `managed` needs nothing. To prepare: in a managed Worker, add the package (`npm i @frontmcp/plugin-skilled-openapi`) and pass `loadPlugin: () => import('@frontmcp/plugin-skilled-openapi')` in `managed`.
+
+**Before:**
+
+```typescript
+// 1.x: @frontmcp/edge depends on the plugin, and every Worker bundles it
+export default createEdgeMcp({
+  info,
+  apps: [],
+  managed: { endpoint, authToken, expectedAudience, jwksUrl, expectedIssuer, trustedKeys },
+});
+```
+
+**After:**
+
+```typescript
+// 2.0: npm i @frontmcp/plugin-skilled-openapi, then load it from the Worker's entry
+export default createEdgeMcp({
+  info,
+  apps: [],
+  managed: {
+    loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
+    endpoint,
+    authToken,
+    expectedAudience,
+    jwksUrl,
+    expectedIssuer,
+    trustedKeys,
+  },
+});
+```
+
+**Automatic fix:** no

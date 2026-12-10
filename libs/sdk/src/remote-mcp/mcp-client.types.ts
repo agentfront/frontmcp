@@ -5,17 +5,28 @@
 
 import {
   type AuthInfo,
+  type CallToolRequest,
   type CallToolResult,
+  type GetPromptRequest,
   type GetPromptResult,
+  type ListPromptsRequest,
+  type ListPromptsResult,
+  type ListResourcesRequest,
+  type ListResourcesResult,
+  type ListResourceTemplatesRequest,
+  type ListResourceTemplatesResult,
+  type ListToolsRequest,
+  type ListToolsResult,
   type Prompt,
+  type ReadResourceRequest,
   type ReadResourceResult,
+  type RequestOptions,
   type Resource,
   type ResourceTemplate,
   type ServerCapabilities,
   type Tool,
   type Transport,
 } from '@frontmcp/protocol';
-import { type Client } from '@frontmcp/protocol/client';
 
 import type { RemoteRequestScopes } from './remote-request-headers';
 
@@ -29,11 +40,34 @@ import type { RemoteRequestScopes } from './remote-request-headers';
 export type McpConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
 
 /**
+ * The MCP client of a remote connection: the requests FrontMCP sends a remote server through it.
+ *
+ * Declared here rather than as the `Client` of `@frontmcp/protocol/client`, whose types come from
+ * `@modelcontextprotocol/client`, an optional peer (BC2-163): the SDK's types resolve without it. That `Client` is one;
+ * so is the client of a protocol 2026-07-28 remote, which has no session and implements these methods alone.
+ */
+export interface McpRemoteClient {
+  listTools(params?: ListToolsRequest['params'], options?: RequestOptions): Promise<ListToolsResult>;
+  /** The result of `tools/call`; FrontMCP reads it as a {@link CallToolResult}. */
+  callTool(params: CallToolRequest['params']): Promise<unknown>;
+  listResources(params?: ListResourcesRequest['params'], options?: RequestOptions): Promise<ListResourcesResult>;
+  readResource(params: ReadResourceRequest['params'], options?: RequestOptions): Promise<ReadResourceResult>;
+  listResourceTemplates(
+    params?: ListResourceTemplatesRequest['params'],
+    options?: RequestOptions,
+  ): Promise<ListResourceTemplatesResult>;
+  listPrompts(params?: ListPromptsRequest['params'], options?: RequestOptions): Promise<ListPromptsResult>;
+  getPrompt(params: GetPromptRequest['params'], options?: RequestOptions): Promise<GetPromptResult>;
+  getServerCapabilities(): ServerCapabilities | undefined;
+  close(): Promise<void>;
+}
+
+/**
  * Represents an active connection to a remote MCP server
  */
 export interface McpClientConnection {
-  /** The MCP client instance */
-  client: Client;
+  /** The MCP client of the connection */
+  client: McpRemoteClient;
   /**
    * The transport used for communication.
    *

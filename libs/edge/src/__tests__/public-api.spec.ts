@@ -1,8 +1,8 @@
 import * as utils from '@frontmcp/utils';
 
-import * as edge from '../index';
 import * as authStore from '../auth-store';
 import * as decoratedWorker from '../decorated-worker';
+import * as edge from '../index';
 
 /**
  * The Worker that `frontmcp build --target cloudflare` writes with deployments[].sessions imports

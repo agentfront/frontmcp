@@ -7,7 +7,13 @@ import * as path from 'node:path';
 import { TestTokenFactory } from '@frontmcp/auth/testing';
 import { App, FrontMcp, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
 
-import { describeRuntimes, RuntimeStartError, startRuntime, wranglerDevCommand, type StartedRuntime } from '../runtime-matrix';
+import {
+  describeRuntimes,
+  RuntimeStartError,
+  startRuntime,
+  wranglerDevCommand,
+  type StartedRuntime,
+} from '../runtime-matrix';
 
 @Tool({ name: 'ping', inputSchema: {} })
 class PingTool extends ToolContext {
@@ -59,7 +65,7 @@ describe('startRuntime', () => {
     expect(textOf(await client.callTool({ name: 'ping', arguments: {} }))).toBe('pong');
   });
 
-  it("reaches each app of a splitByApp server at its own path, as the Node server serves it", async () => {
+  it('reaches each app of a splitByApp server at its own path, as the Node server serves it', async () => {
     const runtime = await startRuntime('in-process', {
       path: '/mcp/desk',
       inProcess: { server: { ...serverConfig, apps: [DeskApp, BillingApp], splitByApp: true } },
@@ -148,7 +154,9 @@ describe('startRuntime', () => {
     started.push(runtime);
     const client = await runtime.connect({ token: 'desk-token' });
 
-    expect(textOf(await client.callTool({ name: 'stdio-token', arguments: {} }))).toBe('FRONTMCP_STDIO_TOKEN=desk-token');
+    expect(textOf(await client.callTool({ name: 'stdio-token', arguments: {} }))).toBe(
+      'FRONTMCP_STDIO_TOKEN=desk-token',
+    );
   });
 
   it('names the runtime that failed to start', async () => {
@@ -169,9 +177,9 @@ describe('wranglerDevCommand', () => {
 
 describe('describeRuntimes', () => {
   it('refuses a runtime it has no options for', () => {
-    expect(() => describeRuntimes(['in-process', 'workers'], { inProcess: { server: serverConfig } }, () => undefined)).toThrow(
-      'describeRuntimes: no options for "workers" (workers)',
-    );
+    expect(() =>
+      describeRuntimes(['in-process', 'workers'], { inProcess: { server: serverConfig } }, () => undefined),
+    ).toThrow('describeRuntimes: no options for "workers" (workers)');
   });
 });
 

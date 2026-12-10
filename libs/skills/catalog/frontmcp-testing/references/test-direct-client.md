@@ -7,6 +7,8 @@ description: In-memory testing with create() and connectOpenAI/connectClaude wit
 
 Use `create()` for an in-memory `DirectMcpServer` and `connectOpenAI()` / `connectClaude()` for an in-memory `DirectClient` with platform-specific tool formatting. None of these start an HTTP server — they wire client and server through an in-memory transport.
 
+A `DirectClient` (`connect()`, `connectOpenAI()`, `connectClaude()` and the other `connect*()`, and `server.connect()` on a `create()` server) is an MCP client: it needs `@modelcontextprotocol/client`, an optional peer that `@frontmcp/sdk` does not install. `@frontmcp/testing` depends on it, so a project with `@frontmcp/testing` has it; otherwise install it: `npm i -D @modelcontextprotocol/client`. Without it, the first `connect*()` fails with an error that names the package to install. Tests that only call `create()`'s server (`callTool()`, `listTools()` and the rest) need nothing.
+
 Real API references:
 
 - `create(config)` — `libs/sdk/src/direct/create.ts`. Returns `DirectMcpServer` with `listTools`, `callTool`, `listResources`, `readResource`, `listPrompts`, `getPrompt`, `dispose`.
@@ -102,7 +104,7 @@ await subscription.cancel();
   that implement `DirectMcpServer` kept compiling; in 1.14 an object typed as `DirectMcpServer` without a `scope` is a
   compile error (`Property 'scope' is missing`). Give a test double a `scope` (a stub when the test never reads it),
   and have a wrapper return its base server's. A double built with a cast (`{ callTool } as unknown as
-  DirectMcpServer`) still compiles. Code that read `server.scope?.` can drop the `?`. `createWrappedServer()` in
+DirectMcpServer`) still compiles. Code that read `server.scope?.` can drop the `?`. `createWrappedServer()` in
   `@frontmcp/react` now forwards the base server's `scope`; up to 1.13 the wrapped server had none.
 
 ## Examples

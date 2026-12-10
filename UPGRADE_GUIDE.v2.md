@@ -63,6 +63,7 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-052](BREAKING_CHANGES.v2.md#bc2-052-vercel-kv-storage-is-removed): Vercel KV storage is removed
 - [BC2-156](BREAKING_CHANGES.v2.md#bc2-156-frontmcpnx-needs-nx-23-or-later): @frontmcp/nx needs Nx 23 or later
 - [BC2-158](BREAKING_CHANGES.v2.md#bc2-158-jest-compiles-entities-which-frontmcpuipack-loads): Jest compiles entities, which @frontmcp/uipack loads
+- [BC2-163](BREAKING_CHANGES.v2.md#bc2-163-modelcontextprotocolclient-is-an-optional-peer-install-it-to-connect): @modelcontextprotocol/client is an optional peer: install it to connect
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
@@ -72,6 +73,12 @@ and `npx nx migrate --run-migrations`, then the same for `24`. npm refuses `@fro
 
 **Jest (BC2-158).** `entities` is ESM-only in 2.0. `frontmcp test` and the `@frontmcp/testing` presets compile it; in a Jest
 config of your own, add `entities` next to `jose` in `transformIgnorePatterns`.
+
+**MCP client (BC2-163).** `npm i @frontmcp/sdk` no longer installs `@modelcontextprotocol/client`. A server that calls
+`connect()` (or `connectOpenAI()` and the other `connect*()`, or `server.connect()` on a `create()` server), has
+`App.remote()` or `Agent.remote()` apps, or is bundled for a browser or a Worker without `@frontmcp/react` or
+`@frontmcp/edge`, adds it: `npm i @modelcontextprotocol/client`.
+`@frontmcp/testing` brings it for tests.
 
 Steps for packages:
 
@@ -214,6 +221,8 @@ One port precedence, the environment before `.env` files, and YAML read with js-
 
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-161](BREAKING_CHANGES.v2.md#bc2-161-complex-yaml-keys-and-set-are-refused-on-js-yaml-5): Complex YAML keys and !!set are refused on js-yaml 5
+- [BC2-162](BREAKING_CHANGES.v2.md#bc2-162-a-scaffolded-project-lists-the-frontmcp-cli-in-devdependencies): A scaffolded project lists the frontmcp CLI in devDependencies
+- [BC2-164](BREAKING_CHANGES.v2.md#bc2-164-a-scaffolded-project-no-longer-depends-on-frontmcpadapters): A scaffolded project no longer depends on @frontmcp/adapters
 
 - **BC2-022:** one port order, most important first: `frontmcp dev --port`, `PORT` in the environment, a `PORT` in
   `.env`, `@FrontMcp({ http: { port } })`, the CLI config port (`transport.http.port`, a deployment's
@@ -630,7 +639,12 @@ Cache, config, CodeCall and the dashboard.
 - [BC2-120](BREAKING_CHANGES.v2.md#bc2-120-a-cancelled-codecall-run-answers-run_cancelled): A cancelled CodeCall run answers RUN_CANCELLED
 - [BC2-151](BREAKING_CHANGES.v2.md#bc2-151-a-sessions-remember-memory-ends-with-the-session-and-an-ended-anonymous-session-stays-ended): A session's Remember memory ends with the session, and an ended anonymous session stays ended
 - [BC2-154](BREAKING_CHANGES.v2.md#bc2-154-the-remember-tools-write-global-memory-only-when-toolsglobalwrite-allows-it): The Remember tools write global memory only when tools.global.write allows it
+- [BC2-165](BREAKING_CHANGES.v2.md#bc2-165-managed-edge-mode-loads-frontmcpplugin-skilled-openapi-through-managedloadplugin): Managed edge mode loads @frontmcp/plugin-skilled-openapi through managed.loadPlugin
 
+- **BC2-165:** a managed `@frontmcp/edge` Worker installs `@frontmcp/plugin-skilled-openapi` itself
+  (`npm i @frontmcp/plugin-skilled-openapi`) and passes `loadPlugin: () => import('@frontmcp/plugin-skilled-openapi')`
+  in `managed`; `createEdgeMcp()` throws without it. A Worker without `managed` changes nothing and no longer bundles
+  the plugin.
 - **BC2-022:** ConfigPlugin applies a `.env` `PORT` (ahead of `http.port`) and serves the environment's value over
   `.env` by default; remove `applyPort`.
 
@@ -752,6 +766,11 @@ The Anthropic adapter, step scheduling and run errors.
   `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A port `--auto-port` picked
   because the requested one was busy goes as `PORT`, and so does the port a `--tunnel` forwards to. A built node or distributed
   server reads a deployment's `server.http.port` as `FRONTMCP_HTTP_PORT` too. Remove `transport.http.preferEnvPort`.
+- **BC2-162:** `frontmcp create` and `frontmcp create --nx` put the `frontmcp` CLI in `devDependencies`, so a production
+  install leaves out the CLI and its build toolchain. Nothing to change in an existing project; to trim it the same
+  way, run `npm i -D frontmcp`, unless a production process of your own runs the `frontmcp` command.
+- **BC2-164:** `frontmcp create` no longer adds `@frontmcp/adapters`, which the project it writes never imports. Run
+  `npm i @frontmcp/adapters` before you add an adapter such as `OpenapiAdapter`.
 
 ### Servers in the browser
 

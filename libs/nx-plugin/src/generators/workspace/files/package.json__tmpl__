@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@frontmcp/sdk": "<%= frontmcpVersion %>",
-    "frontmcp": "<%= frontmcpVersion %>",
     "reflect-metadata": "^0.2.2",
     "zod": "^4.0.0",
     "tslib": "^2.3.0"
@@ -26,6 +25,7 @@
   "devDependencies": {
     "@frontmcp/nx": "<%= frontmcpVersion %>",
     "@frontmcp/testing": "<%= frontmcpVersion %>",
+    "frontmcp": "<%= frontmcpVersion %>",
     "nx": "<%= nxVersion %>",
     "@nx/devkit": "<%= nxVersion %>",
     "@nx/js": "<%= nxVersion %>",

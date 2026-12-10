@@ -94,6 +94,7 @@ export * from '@frontmcp/guard';
 // Remote MCP and the ESM loader; the classes and functions of every subsystem in ./subsystems load on first use under CommonJS
 export type {
   McpClientConnection,
+  McpRemoteClient,
   McpConnectionStatus,
   McpConnectionInfo,
   McpTransportType,

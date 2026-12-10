@@ -21,6 +21,7 @@
  */
 
 import { TestTokenFactory } from '@frontmcp/auth/testing';
+
 import { McpTestClient } from '../client/mcp-test-client';
 import { McpTestClientBuilder } from '../client/mcp-test-client.builder';
 import { TestServer } from '../server/test-server';

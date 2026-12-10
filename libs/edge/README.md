@@ -11,7 +11,7 @@ npm install @frontmcp/edge @frontmcp/sdk
 npm install -D wrangler
 ```
 
-`@frontmcp/sdk` is a peer dependency. `@frontmcp/plugin-skilled-openapi`, which managed mode uses, is a dependency, so it's installed with this package. Install with Node.js 24 or later.
+`@frontmcp/sdk` is a peer dependency. `@frontmcp/plugin-skilled-openapi`, which managed mode uses, is an optional peer: install it (`npm install @frontmcp/plugin-skilled-openapi`) only for managed mode, which loads it through `managed.loadPlugin`, so a Worker without `managed` doesn't bundle it. Install with Node.js 24 or later.
 
 ## Usage
 
@@ -186,6 +186,7 @@ export default createEdgeMcp({
   info: { name: 'billing', version: '1.0.0' },
   apps: [],
   managed: {
+    loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
     endpoint: 'https://bundles.example.com/v1/bundles/billing',
     authToken: env.BUNDLE_PULL_TOKEN,
     expectedAudience: 'billing-prod',
@@ -207,12 +208,15 @@ id = "<your KV namespace id>"
 crons = ["*/5 * * * *"]
 ```
 
+`loadPlugin` loads `@frontmcp/plugin-skilled-openapi` (`npm install @frontmcp/plugin-skilled-openapi`) on the first request or Cron run. Since the `import()` is in your Worker's entry, only a managed Worker's bundle holds the plugin; a Worker without `managed` is about 2.3 MB smaller than it was up to 1.15. Without `loadPlugin`, `createEdgeMcp()` throws where it is called (BC2-165).
+
 `BUNDLE_PULL_TOKEN` is a secret (`npx wrangler secret put BUNDLE_PULL_TOKEN`). The configuration is evaluated when the module loads, so read the secret from the `env` that `cloudflare:workers` exports, not from a request.
 
 `BUNDLE_SIGNING_KEY` is the PEM of the public key the bundle server signs bundles with, and `keyId` is the key id its bundles name. It isn't secret: a `[vars]` entry in `wrangler.toml` will do. The keys at `jwksUrl` verify only the pull token, not the bundle, so without `trustedKeys` every bundle is refused with `unknown signing keyId` and the Worker serves no skills. Up to 1.11.2 this example left `trustedKeys` out.
 
 | Field                                                | Description                                                                                    |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `loadPlugin`                                         | `() => import('@frontmcp/plugin-skilled-openapi')`: required, see below                        |
 | `endpoint`                                           | HTTPS URL that serves the signed bundle                                                        |
 | `authToken`                                          | The token the bundle server issued for this server                                             |
 | `expectedAudience`, `jwksUrl`, `expectedIssuer`      | How the bundle server's tokens are verified                                                    |

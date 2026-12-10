@@ -12,7 +12,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { generateCodeVerifier, randomBytes, sha256Base64url, bytesToHex } from '@frontmcp/utils';
+import { bytesToHex, generateCodeVerifier, randomBytes, sha256Base64url } from '@frontmcp/utils';
 
 const ROOT_DIR = path.resolve(__dirname, '../../../..');
 const FIXTURE_DIR = path.resolve(__dirname, '..', 'fixture-auth-store');
@@ -50,7 +50,12 @@ async function startIsolate(): Promise<void> {
   worker = spawn(
     WRANGLER_BIN,
     ['dev', '--port', String(PORT), '--ip', '127.0.0.1', '--var', `JWT_SECRET:${JWT_SECRET}`],
-    { cwd: FIXTURE_DIR, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, detached: true, stdio: 'pipe' },
+    {
+      cwd: FIXTURE_DIR,
+      env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' },
+      detached: true,
+      stdio: 'pipe',
+    },
   );
   worker.stdout?.on('data', (chunk) => (workerLog += chunk.toString()));
   worker.stderr?.on('data', (chunk) => (workerLog += chunk.toString()));

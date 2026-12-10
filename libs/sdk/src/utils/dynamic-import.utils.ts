@@ -41,6 +41,9 @@ export async function importOptionalPeer<T>(packageName: string, feature: string
     const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
     const missing = code === 'MODULE_NOT_FOUND' || code === 'ERR_MODULE_NOT_FOUND';
     if (missing && String(message).includes(`'${packageName}'`)) throw new MissingPackageError(packageName, feature);
+    // workerd's error for a module the Worker's bundle left out
+    if (String(message).startsWith(`No such module "${packageName}"`))
+      throw new MissingPackageError(packageName, feature);
     throw error;
   }
 }

@@ -869,7 +869,7 @@ export class McpClientService {
   /** Connects `client` over `transport` within the app's timeout; a connection that times out is closed. */
   private async connectWithin(
     appId: string,
-    client: McpClientConnection['client'],
+    client: InstanceType<ProtocolClientModule['Client']>,
     transport: Transport,
   ): Promise<void> {
     try {
@@ -937,9 +937,9 @@ export class McpClientService {
     await adapter.connect();
 
     return {
-      // The adapter implements the subset of `Client` this service uses; the
-      // cast keeps `McpClientConnection` from having to become a union type
-      // that every consumer would then have to narrow.
+      // The adapter implements the methods of `McpRemoteClient` with its
+      // results typed `unknown`: the cast keeps `McpClientConnection` from
+      // having to become a union type that every consumer would then narrow.
       client: adapter as unknown as McpClientConnection['client'],
       // No `transport`: this revision is stateless, so there is nothing to keep.
       requestScopes,

@@ -36,7 +36,10 @@ export class CronSchedule {
  */
 export async function loadCronSchedule({ expression, timezone }: DutyCron): Promise<CronSchedule> {
   if (!isIanaTimeZone(timezone)) throw new Error(`"${timezone}" is not an IANA time zone`);
-  const { Cron } = await importOptionalPeer('croner', 'A cron schedule', () => import('croner'));
+  // `.catch()` lets a bundler (wrangler) leave croner out when it is not installed instead of failing the build (#1948)
+  const { Cron } = await importOptionalPeer('croner', 'A cron schedule', () =>
+    import('croner').catch((error: unknown) => Promise.reject(error)),
+  );
   const cron = readOrExplain(() => new Cron(expression, { timezone, mode: '5-or-6-parts' }));
   if (cron.getPattern() === undefined) throw new Error('a date is not a cron expression');
   if (cron.nextRun() === null) throw new Error('it never matches a date');

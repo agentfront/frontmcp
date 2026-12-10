@@ -60,11 +60,11 @@ import { FlowExitedWithoutOutputError, InternalMcpError, InvalidToolUiConfigErro
 import { PluginConfiguredTwiceError, UnenforcedMetadataError } from '../errors/plugin.errors';
 import type EventRegistry from '../event/event.registry';
 import { normalizeEvent } from '../event/event.utils';
+import type { FileTransfers } from '../files/file-transfers';
 import FlowRegistry from '../flows/flow.registry';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
 import { isDirectOnly } from '../front-mcp/direct-only.flag';
-import type { FileTransfers } from '../files/file-transfers';
 import type { HaManager } from '../ha';
 import type { HealthService } from '../health';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
@@ -1988,7 +1988,9 @@ export class Scope extends ScopeEntry {
   }
 
   /** Turns on the files extension when `files` is set, after checking the input schemas of the tools that take files. */
-  private async setUpFiles(httpServing: Pick<typeof import('./http-scope.helper'), 'registerCustomHttpRoutes'> | undefined) {
+  private async setUpFiles(
+    httpServing: Pick<typeof import('./http-scope.helper'), 'registerCustomHttpRoutes'> | undefined,
+  ) {
     const options = this.metadata.files;
     if (!options) return;
     const { checkFileArguments, setUpFileTransfers } = await import('../files/files-scope.helper.js');

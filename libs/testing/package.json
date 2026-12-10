@@ -126,6 +126,7 @@
     "@frontmcp/auth": "1.15.4",
     "@frontmcp/protocol": "1.15.4",
     "@frontmcp/utils": "1.15.4",
+    "@modelcontextprotocol/client": "2.4.0",
     "@swc/core": "~1.16.30",
     "@swc/jest": "~0.2.38",
     "jose": "^6.3.0",

@@ -21,6 +21,7 @@ export function parseArgs(argv, workspaceRoot) {
     else if (flag === '--worker-runs') options.workerRuns = Number(argv[++index]);
     else if (flag === '--out') options.out = path.resolve(argv[++index]);
     else if (flag === '--work') options.work = path.resolve(argv[++index]);
+    else if (flag === '--baseline') options.baseline = path.resolve(argv[++index]);
     else throw new Error(`unknown option ${flag}`);
   }
   for (const name of ['runs', 'workerRuns']) {
@@ -125,19 +126,17 @@ export function resolveLocation(packages, location, name) {
   }
 }
 
-/** The dependency edges of an npm lockfile: dependencies, optional ones, required peers and the root's dev ones. */
+/** The dependency edges of an npm lockfile: dependencies, optional ones, installed peers and the root's dev ones. */
 export function lockfileGraph(packages) {
   const graph = new Map();
   for (const [location, entry] of Object.entries(packages)) {
     if (entry.link) continue;
-    const requiredPeers = Object.keys(entry.peerDependencies ?? {}).filter(
-      (peer) => !entry.peerDependenciesMeta?.[peer]?.optional,
-    );
+    // Optional peers too: npm keeps an installed one under --omit=dev, also when only a devDependency installed it
     const rootDev = location === '' ? Object.keys(entry.devDependencies ?? {}) : [];
     const names = [
       ...Object.keys(entry.dependencies ?? {}),
       ...Object.keys(entry.optionalDependencies ?? {}),
-      ...requiredPeers,
+      ...Object.keys(entry.peerDependencies ?? {}),
       ...rootDev,
     ];
     graph.set(location, [...new Set(names.map((name) => resolveLocation(packages, location, name)).filter(Boolean))]);

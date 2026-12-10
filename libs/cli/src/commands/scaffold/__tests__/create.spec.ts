@@ -150,10 +150,35 @@ describe('runCreate', () => {
 
       const pkg = JSON.parse(readFileSync(path.join(tempDir, 'pinned-project', 'package.json'), 'utf8'));
       const all = { ...pkg.dependencies, ...pkg.devDependencies };
-      for (const name of ['@frontmcp/sdk', '@frontmcp/adapters', '@frontmcp/testing', 'frontmcp']) {
+      for (const name of ['@frontmcp/sdk', '@frontmcp/testing', 'frontmcp']) {
         expect(all[name]).toMatch(/^\d+\.\d+\.\d+/);
       }
     });
+
+    it.each(['node', 'vercel', 'lambda', 'cloudflare'] as const)(
+      'puts the frontmcp CLI in devDependencies for the %s target (#1623)',
+      async (target) => {
+        await runCreate(`cli-dev-${target}`, { yes: true, target });
+
+        const pkg = JSON.parse(readFileSync(path.join(tempDir, `cli-dev-${target}`, 'package.json'), 'utf8'));
+        expect(pkg.dependencies['frontmcp']).toBeUndefined();
+        expect(pkg.devDependencies['frontmcp']).toMatch(/^\d+\.\d+\.\d+/);
+      },
+    );
+
+    it.each(['node', 'vercel', 'lambda', 'cloudflare'] as const)(
+      'leaves @frontmcp/adapters, which the template never imports, out of the %s target (#1623)',
+      async (target) => {
+        await runCreate(`no-adapters-${target}`, { yes: true, target });
+
+        const dir = path.join(tempDir, `no-adapters-${target}`);
+        const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+        expect({ ...pkg.dependencies, ...pkg.devDependencies }['@frontmcp/adapters']).toBeUndefined();
+        for (const file of ['src/main.ts', 'src/calc.app.ts', 'src/tools/add.tool.ts']) {
+          expect(readFileSync(path.join(dir, file), 'utf8')).not.toContain('@frontmcp/adapters');
+        }
+      },
+    );
 
     it('scaffolds Jest 30 so a CodeCall app can be tested (#660)', async () => {
       await runCreate('jest-30', { yes: true });

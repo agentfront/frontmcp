@@ -6,6 +6,7 @@ import { OPTIONAL_RUNTIME_PEERS, resolveRuntimePackageSpecs } from '../runtime-p
 
 const SDK_PACKAGE_JSON = path.resolve(__dirname, '../../../../../sdk/package.json');
 const UTILS_PACKAGE_JSON = path.resolve(__dirname, '../../../../../utils/package.json');
+const PROTOCOL_PACKAGE_JSON = path.resolve(__dirname, '../../../../../protocol/package.json');
 
 describe('resolveRuntimePackageSpecs', () => {
   let dir: string;
@@ -137,7 +138,7 @@ describe('resolveRuntimePackageSpecs', () => {
     expect(optional).toEqual(['@frontmcp/storage-sqlite@1.14.0']);
   });
 
-  it('lists every optional peer of @frontmcp/sdk and @frontmcp/utils', () => {
+  it('lists every optional peer of @frontmcp/sdk, @frontmcp/utils and @frontmcp/protocol', () => {
     const optionalPeersOf = (packageJsonPath: string): string[] => {
       const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')) as {
         peerDependenciesMeta?: Record<string, { optional?: boolean }>;
@@ -147,7 +148,11 @@ describe('resolveRuntimePackageSpecs', () => {
         .map(([name]) => name);
     };
     const optional = [
-      ...new Set([...optionalPeersOf(SDK_PACKAGE_JSON), ...optionalPeersOf(UTILS_PACKAGE_JSON)]),
+      ...new Set(
+        [SDK_PACKAGE_JSON, UTILS_PACKAGE_JSON, PROTOCOL_PACKAGE_JSON].flatMap((packageJson) =>
+          optionalPeersOf(packageJson),
+        ),
+      ),
     ].sort();
     expect([...OPTIONAL_RUNTIME_PEERS].sort()).toEqual(optional);
   });

@@ -10,12 +10,31 @@
  * (which handles signature verification, replay/SSRF guards, and last-good
  * cache fallback).
  */
-import type { SkilledOpenApiPluginOptionsInput } from '@frontmcp/plugin-skilled-openapi';
-
 import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import type { EdgePushReplayStoreFactory } from './push-replay';
 
+/**
+ * `managed.confirm`: the `confirm` option of `@frontmcp/plugin-skilled-openapi`, declared here because the plugin is an
+ * optional peer, so this package's types resolve without it. The two types stay assignable to each other.
+ */
+export interface ManagedEdgeConfirmOptions {
+  /** HTTP methods whose actions ask the user first, such as `['DELETE']`. */
+  methods?: Array<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'>;
+  /** Tags whose actions ask the user first: a tag of the action's operation, or of a skill that lists it. */
+  tags?: string[];
+  /** The ids (operationIds) of actions that ask the user first. */
+  operations?: string[];
+  /** For a client that can't show the question: `'refuse'` the action (the default), or `'allow'` it without asking. */
+  whenUnsupported?: 'refuse' | 'allow';
+}
+
 export interface ManagedEdgeOptions {
+  /**
+   * Loads `@frontmcp/plugin-skilled-openapi`, an optional peer of this package: pass
+   * `() => import('@frontmcp/plugin-skilled-openapi')`. Called on the first request or Cron run, and only a managed
+   * Worker's bundle holds the plugin.
+   */
+  loadPlugin: () => Promise<unknown>;
   /** SaaS pull endpoint serving the signed bundle (HTTPS). */
   endpoint: string;
   /** Pinned JWT the SaaS issued for this server. */
@@ -69,7 +88,7 @@ export interface ManagedEdgeOptions {
    * whenUnsupported? }`. The question is an MCP elicitation: without `elicitation: { enabled: true }`, which a
    * Cloudflare Worker can't start with, such an action is refused, or runs unasked with `whenUnsupported: 'allow'`.
    */
-  confirm?: SkilledOpenApiPluginOptionsInput['confirm'];
+  confirm?: ManagedEdgeConfirmOptions;
   /**
    * Cache dir for the last-good bundle (boot fallback when a fresh pull fails).
    * Filesystem-only — a no-op on a Worker (there is no filesystem); use {@link

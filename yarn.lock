@@ -2749,12 +2749,16 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/edge@workspace:libs/edge"
   dependencies:
-    "@frontmcp/plugin-skilled-openapi": "npm:1.15.4"
     "@frontmcp/utils": "npm:1.15.4"
+    "@modelcontextprotocol/client": "npm:2.4.0"
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
   peerDependencies:
+    "@frontmcp/plugin-skilled-openapi": 1.15.4
     "@frontmcp/sdk": 1.15.4
+  peerDependenciesMeta:
+    "@frontmcp/plugin-skilled-openapi":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -2971,7 +2975,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/plugin-skilled-openapi@npm:1.15.4, @frontmcp/plugin-skilled-openapi@workspace:plugins/plugin-skilled-openapi":
+"@frontmcp/plugin-skilled-openapi@workspace:plugins/plugin-skilled-openapi":
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-skilled-openapi@workspace:plugins/plugin-skilled-openapi"
   dependencies:
@@ -3030,14 +3034,16 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/protocol@workspace:libs/protocol"
   dependencies:
-    "@modelcontextprotocol/client": "npm:2.4.0"
     "@modelcontextprotocol/core": "npm:2.4.0"
-    "@modelcontextprotocol/node": "npm:2.1.2"
     "@modelcontextprotocol/server": "npm:2.4.0"
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.4
+    "@modelcontextprotocol/client": 2.4.0
+  peerDependenciesMeta:
+    "@modelcontextprotocol/client":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -3047,6 +3053,7 @@ __metadata:
   dependencies:
     "@frontmcp/sdk": "npm:1.15.4"
     "@frontmcp/utils": "npm:1.15.4"
+    "@modelcontextprotocol/client": "npm:2.4.0"
     typescript: "npm:^5.9.3"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.4
@@ -3272,6 +3279,7 @@ __metadata:
     "@frontmcp/auth": "npm:1.15.4"
     "@frontmcp/protocol": "npm:1.15.4"
     "@frontmcp/utils": "npm:1.15.4"
+    "@modelcontextprotocol/client": "npm:2.4.0"
     "@swc/core": "npm:~1.16.30"
     "@swc/jest": "npm:~0.2.38"
     "@types/jest": "npm:^30.0.0"

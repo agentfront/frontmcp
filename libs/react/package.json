@@ -111,7 +111,8 @@
   },
   "dependencies": {
     "@frontmcp/sdk": "1.15.4",
-    "@frontmcp/utils": "1.15.4"
+    "@frontmcp/utils": "1.15.4",
+    "@modelcontextprotocol/client": "2.4.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3"
