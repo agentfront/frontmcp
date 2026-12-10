@@ -11,13 +11,15 @@ import { copyFile, ensureDir, realpath, stat } from '@frontmcp/utils';
 import { CONFIG_FILENAMES } from '../../config/frontmcp-config.loader';
 import { type ParsedArgs } from '../../core/args';
 import { c } from '../../core/colors';
+import { clack } from '../../shared/prompts';
 import { packageManagerCommand, runTool } from '../../shared/tool-command';
 import { assertValidPluginName, isPluginContainedPath } from '../build/exec/cli-runtime/plugin-emitter';
 import { type ExecManifest } from '../build/exec/manifest';
 import { appDir, ensurePmDirs } from '../pm/paths';
+import { readInstallManifest } from './install-manifest';
 import { runQuestionnaire, writeEnvFile } from './questionnaire';
 import { registerApp } from './registry';
-import { resolveRuntimePackageSpecs } from './runtime-packages';
+import { DECLARED_NATIVE_ADDONS, resolveRuntimePackageSpecs } from './runtime-packages';
 import { fetchFromGit } from './sources/git';
 import { fetchFromLocal } from './sources/local';
 import { fetchFromNpm } from './sources/npm';
@@ -100,6 +102,8 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       );
     }
 
+    const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
+
     ensurePmDirs();
     fs.mkdirSync(installDir, { recursive: true });
 
@@ -118,15 +122,21 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 
     // 5. Install runtime packages (externalized from the bundle) and native addons
     const runtimePackages = resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons);
-    const packagesToInstall = [...runtimePackages.required, ...manifestData.dependencies.nativeAddons];
+    const packagesToInstall = [...runtimePackages.required, ...addons.install];
     console.log(`${c('cyan', '[install]')} installing runtime dependencies...`);
     if (!fs.existsSync(path.join(installDir, 'package.json'))) {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
     }
     // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
-    const installArgs = ['install', ...packagesToInstall, '--save', '--install-links', '--silent'];
+    const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packagesToInstall];
     await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
     await installOptionalPackages(runtimePackages.optional, installDir);
+    if (addons.skipped.length > 0) {
+      console.log(
+        `${c('yellow', '[install]')} skipped native addons ${addons.skipped.join(', ')}; to add them: ` +
+          `cd "${installDir}" && npm install -- ${addons.skipped.map((spec) => `"${spec}"`).join(' ')}`,
+      );
+    }
 
     // 6. Set up SQLite data dir if needed
     if (manifestData.storage.type === 'sqlite') {
@@ -178,14 +188,49 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 async function installOptionalPackages(specs: string[], installDir: string): Promise<void> {
   for (const spec of specs) {
     try {
-      await runTool(packageManagerCommand('npm', ['install', spec, '--save-optional', '--install-links', '--silent']), {
-        cwd: installDir,
-      });
+      const installArgs = ['install', '--save-optional', '--install-links', '--silent', '--', spec];
+      await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       console.warn(`${c('yellow', '[install]')} skipped optional dependency ${spec}: ${reason}`);
     }
   }
+}
+
+interface NativeAddonSelection {
+  install: string[];
+  skipped: string[];
+}
+
+function isDeclaredNativeAddon(spec: string): boolean {
+  const at = spec.indexOf('@', 1);
+  return (DECLARED_NATIVE_ADDONS as readonly string[]).includes(at > 0 ? spec.slice(0, at) : spec);
+}
+
+/** The manifest's native addons to install: those FrontMCP loads itself, and the others once confirmed. */
+export async function selectNativeAddons(addons: string[], opts: ParsedArgs): Promise<NativeAddonSelection> {
+  const toConfirm = addons.filter((spec) => !isDeclaredNativeAddon(spec));
+  if (toConfirm.length === 0 || opts.yes) return { install: addons, skipped: [] };
+  const declined = { install: addons.filter(isDeclaredNativeAddon), skipped: toConfirm };
+  const list = toConfirm.join(', ');
+
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
+    if (opts.confirmAddons) return declined;
+    console.warn(
+      `${c('yellow', '[install]')} installing native addons ${list} from the app manifest, which run their install ` +
+        'scripts. Pass --yes to confirm them; with --confirm-addons, the default in the next minor version, ' +
+        'they are skipped unless --yes is passed.',
+    );
+    return { install: addons, skipped: [] };
+  }
+
+  const p = await clack();
+  const confirmed = await p.confirm({
+    message: `The app lists native addons ${list}. Install them from npm and run their install scripts?`,
+    initialValue: false,
+  });
+  if (p.isCancel(confirmed)) throw new Error('Install cancelled.');
+  return confirmed ? { install: addons, skipped: [] } : declined;
 }
 
 function readManifestIn(dir: string): { data: ExecManifest; dir: string } | null {
@@ -197,8 +242,7 @@ function readManifestIn(dir: string): { data: ExecManifest; dir: string } | null
   }
   const manifestFile = files.find((f: string) => f.endsWith('.manifest.json'));
   if (!manifestFile) return null;
-  const data = JSON.parse(fs.readFileSync(path.join(dir, manifestFile), 'utf-8')) as ExecManifest;
-  return { data, dir };
+  return { data: readInstallManifest(path.join(dir, manifestFile)), dir };
 }
 
 /**
