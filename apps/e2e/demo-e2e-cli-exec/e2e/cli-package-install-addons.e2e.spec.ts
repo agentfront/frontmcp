@@ -13,6 +13,8 @@ import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
 
 const ADDON = 'scripted-addon';
 const ADDON_SCRIPTS = { postinstall: `node -e "require('fs').writeFileSync(process.env.ADDON_MARKER, 'ran')"` };
+/** An addon npm never installs here: it is restricted to an OS that does not exist. */
+const OTHER_OS_ADDON = 'other-os-addon';
 const TIMEOUT = 120_000;
 
 let scratch: string | undefined;
@@ -24,13 +26,10 @@ async function writeJson(file: string, value: unknown): Promise<void> {
   await writeFile(file, JSON.stringify(value));
 }
 
-async function startRegistry(scratchDir: string): Promise<void> {
-  const addonDir = path.join(scratchDir, 'addon-src');
-  await writeJson(path.join(addonDir, 'package.json'), {
-    name: ADDON,
-    version: '1.0.0',
-    scripts: ADDON_SCRIPTS,
-  });
+/** Packs `name` with `fields` and returns the tarball's file name and bytes. */
+async function packAddon(scratchDir: string, name: string, fields: Record<string, unknown>): Promise<[string, Buffer]> {
+  const addonDir = path.join(scratchDir, `${name}-src`);
+  await writeJson(path.join(addonDir, 'package.json'), { name, version: '1.0.0', ...fields });
   // Node refuses to spawn a .cmd without a shell; the relative destination keeps spaces out of the command line.
   const tarballName = execFileSync(
     process.platform === 'win32' ? 'npm.cmd' : 'npm',
@@ -39,31 +38,40 @@ async function startRegistry(scratchDir: string): Promise<void> {
   )
     .toString()
     .trim();
-  const tarball = await readFileBuffer(path.join(scratchDir, tarballName));
+  return [tarballName, await readFileBuffer(path.join(scratchDir, tarballName))];
+}
 
-  // npm accepts a packument without `integrity` and checks the tarball against `shasum`.
-  const shasum = bytesToHex(sha1(tarball));
+async function startRegistry(scratchDir: string): Promise<void> {
+  const addons: Record<string, Record<string, unknown>> = {
+    [ADDON]: { scripts: ADDON_SCRIPTS },
+    [OTHER_OS_ADDON]: { os: ['no-such-os'] },
+  };
+  const tarballs = new Map<string, Buffer>();
+  const packuments = new Map<string, () => string>();
+  for (const [name, fields] of Object.entries(addons)) {
+    const [tarballName, tarball] = await packAddon(scratchDir, name, fields);
+    const tarballPath = `${name}/-/${tarballName}`;
+    tarballs.set(`/${tarballPath}`, tarball);
+    // npm accepts a packument without `integrity` and checks the tarball against `shasum`.
+    const shasum = bytesToHex(sha1(tarball));
+    packuments.set(`/${name}`, () =>
+      JSON.stringify({
+        name,
+        'dist-tags': { latest: '1.0.0' },
+        versions: {
+          '1.0.0': { name, version: '1.0.0', ...fields, dist: { tarball: `${registryUrl}${tarballPath}`, shasum } },
+        },
+      }),
+    );
+  }
+
   const registry = createServer((req, res) => {
-    if (req.url === `/${ADDON}`) {
+    const packument = packuments.get(req.url ?? '');
+    const tarball = tarballs.get(req.url ?? '');
+    if (packument !== undefined) {
       res.setHeader('content-type', 'application/json');
-      res.end(
-        JSON.stringify({
-          name: ADDON,
-          'dist-tags': { latest: '1.0.0' },
-          versions: {
-            '1.0.0': {
-              name: ADDON,
-              version: '1.0.0',
-              scripts: ADDON_SCRIPTS,
-              dist: {
-                tarball: `${registryUrl}${ADDON}/-/${tarballName}`,
-                shasum,
-              },
-            },
-          },
-        }),
-      );
-    } else if (req.url === `/${ADDON}/-/${tarballName}`) {
+      res.end(packument());
+    } else if (tarball !== undefined) {
       res.end(tarball);
     } else {
       res.statusCode = 404;
@@ -93,6 +101,8 @@ interface FixtureOptions {
   ioredisIn?: RuntimeStub;
   /** Dependencies of the `ioredis` stub, installed from the local registry with it. */
   ioredisDependencies?: Record<string, string>;
+  /** Optional dependencies of the `ioredis` stub, from the local registry. */
+  ioredisOptionalDependencies?: Record<string, string>;
 }
 
 /** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME. */
@@ -100,7 +110,7 @@ async function installFixture(
   appName: string,
   nativeAddons: string[],
   flags: string[],
-  { existingRoot, ioredisIn, ioredisDependencies }: FixtureOptions = {},
+  { existingRoot, ioredisIn, ioredisDependencies, ioredisOptionalDependencies }: FixtureOptions = {},
 ): Promise<InstallRun> {
   const root = existingRoot ?? (await mkdtemp(path.join(requireScratch(), `${appName}-`)));
   const pkg = path.join(root, 'pkg');
@@ -120,6 +130,7 @@ async function installFixture(
       version: '0.0.0',
       scripts: ADDON_SCRIPTS,
       dependencies: ioredisDependencies,
+      optionalDependencies: ioredisOptionalDependencies,
     });
     (ioredisIn === 'dependencies' ? dependencies : optionalDependencies).ioredis = 'file:./stubs/ioredis';
   }
@@ -329,6 +340,26 @@ describe('frontmcp install: native addons from the manifest', () => {
       expect(run.result.stdout).not.toContain('skipped native addons');
       expect(await fileExists(path.join(run.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
       expect(await fileExists(path.join(run.appDir, 'node_modules', 'ioredis', 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'reports a declined addon as skipped when npm skips it, even though the lockfile lists it',
+    async () => {
+      const run = await installFixture('other-os-addon-app', [`${OTHER_OS_ADDON}@1.0.0`], [], {
+        ioredisIn: 'dependencies',
+        ioredisOptionalDependencies: { [OTHER_OS_ADDON]: '1.0.0' },
+      });
+
+      expect(run.result.exitCode).toBe(0);
+      const lock = JSON.parse(await readFile(path.join(run.appDir, 'package-lock.json'))) as {
+        packages: Record<string, unknown>;
+      };
+      expect(Object.keys(lock.packages).some((key) => key.endsWith(`node_modules/${OTHER_OS_ADDON}`))).toBe(true);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', OTHER_OS_ADDON))).toBe(false);
+      expect(run.result.stdout).toContain(`skipped native addons ${OTHER_OS_ADDON}@1.0.0;`);
+      expect(run.result.stdout).not.toContain('was installed as a dependency');
     },
     TIMEOUT,
   );

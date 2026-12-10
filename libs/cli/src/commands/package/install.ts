@@ -263,9 +263,19 @@ function lockfileKeyName(key: string): string {
 }
 
 /**
+ * Whether the package at a lockfile key is on disk. npm keeps the entry of a package it skipped, such as an optional
+ * dependency restricted to another OS, so an entry alone does not mean it was installed.
+ */
+async function isOnDisk(installDir: string, lockfileKey: string): Promise<boolean> {
+  return fileExists(path.join(installDir, ...lockfileKey.split('/'), 'package.json'));
+}
+
+/**
  * The declined addons npm installed anyway, each with the packages that depend on it: an addon another package depends
- * on is installed with it. Read from the lockfile npm writes (`package-lock.json`, else `node_modules/.package-lock.json`);
- * without one, an addon in `node_modules` is reported with no dependents.
+ * on is installed with it. An addon counts as installed only when its `package.json` is on disk, at the top of
+ * `node_modules` or at a path the lockfile gives; the lockfile npm writes (`package-lock.json`, else
+ * `node_modules/.package-lock.json`) names the dependents. Without one, an addon in `node_modules` is reported with no
+ * dependents.
  */
 export async function findInstalledDeclinedAddons(installDir: string, names: string[]): Promise<Map<string, string[]>> {
   const found = new Map<string, string[]>();
@@ -277,9 +287,11 @@ export async function findInstalledDeclinedAddons(installDir: string, names: str
     ));
   const entries = Object.entries(lock?.packages ?? {}).filter(([key]) => key.includes('node_modules/'));
   for (const name of names) {
-    const installed =
-      entries.some(([key]) => lockfileKeyName(key) === name) ||
-      (await fileExists(path.join(installDir, 'node_modules', name, 'package.json')));
+    let installed = await fileExists(path.join(installDir, 'node_modules', name, 'package.json'));
+    for (const [key] of entries) {
+      if (installed) break;
+      if (lockfileKeyName(key) === name) installed = await isOnDisk(installDir, key);
+    }
     if (!installed) continue;
     const dependents = entries
       .filter(([, entry]) =>
