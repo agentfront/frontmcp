@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { withTarballs } from './bench-footprint/install.mjs';
+import {
+  assertIsolated,
+  bundleBreakdown,
+  exclusiveBytes,
+  formatChain,
+  lockfileGraph,
+  packageOfPath,
+  parseArgs,
+  parseWranglerUpload,
+  percentile,
+  resolveLocation,
+  summarize,
+} from './bench-footprint/lib.mjs';
+import { unresolvedImports } from './bench-footprint/worker.mjs';
+
+test('parseArgs defaults to 30 startup and 15 Worker runs, --quick lowers them, unknown flags are refused', () => {
+  const defaults = parseArgs([], '/repo');
+  assert.equal(defaults.runs, 30);
+  assert.equal(defaults.workerRuns, 15);
+  assert.equal(defaults.out, '/repo/perf-results/footprint');
+  assert.equal(path.dirname(defaults.work), os.tmpdir());
+  assert.deepEqual([parseArgs(['--quick'], '/repo').runs, parseArgs(['--quick'], '/repo').workerRuns], [5, 3]);
+  assert.equal(parseArgs(['--quick', '--runs', '7'], '/repo').runs, 7);
+  assert.throws(() => parseArgs(['--runs', '0'], '/repo'), /--runs takes a whole number from 1/);
+  assert.throws(() => parseArgs(['--warmup'], '/repo'), /unknown option --warmup/);
+});
+
+test('assertIsolated refuses a work directory below a node_modules', () => {
+  assert.throws(
+    () => assertIsolated(path.join(path.dirname(fileURLToPath(import.meta.url)), 'bench')),
+    /would leak into the installs/,
+  );
+});
+
+test('percentile takes the nearest rank, and summarize reports median and p95 of each numeric field', () => {
+  const values = Array.from({ length: 20 }, (_, index) => index + 1);
+  assert.equal(percentile(values, 50), 10);
+  assert.equal(percentile(values, 95), 19);
+  assert.equal(percentile([7], 95), 7);
+  const stats = summarize([{ ms: 3, label: 'x' }, { ms: 1 }, { ms: 2 }]);
+  assert.deepEqual(stats, { ms: { median: 2, p95: 3, min: 1, max: 3 } });
+});
+
+test('parseWranglerUpload reads the Total Upload line', () => {
+  assert.deepEqual(parseWranglerUpload('x\nTotal Upload: 9176.16 KiB / gzip: 1701.50 KiB\ny'), {
+    uploadKiB: 9176.16,
+    gzipKiB: 1701.5,
+  });
+  assert.throws(() => parseWranglerUpload('Build failed'), /no "Total Upload" line/);
+});
+
+test('unresolvedImports lists each package esbuild could not resolve once', () => {
+  assert.deepEqual(
+    unresolvedImports('✘ Could not resolve "croner"\n✘ Could not resolve "croner"\n✘ Could not resolve "a/b"'),
+    ['croner', 'a/b'],
+  );
+});
+
+test('packageOfPath takes the last node_modules segment, scoped or not', () => {
+  assert.equal(packageOfPath('../node_modules/a/node_modules/@scope/b/dist/x.js'), '@scope/b');
+  assert.equal(packageOfPath('node_modules/zod/index.js'), 'zod');
+  assert.equal(packageOfPath('src/main.ts'), undefined);
+});
+
+test('resolveLocation walks up nested node_modules like Node', () => {
+  const packages = {
+    '': {},
+    'node_modules/a': {},
+    'node_modules/a/node_modules/b': {},
+    'node_modules/b': {},
+    'node_modules/c': {},
+  };
+  assert.equal(resolveLocation(packages, 'node_modules/a', 'b'), 'node_modules/a/node_modules/b');
+  assert.equal(resolveLocation(packages, 'node_modules/a/node_modules/b', 'c'), 'node_modules/c');
+  assert.equal(resolveLocation(packages, '', 'missing'), undefined);
+});
+
+test('lockfileGraph follows dependencies, required peers and the root dev ones, not optional peers', () => {
+  const packages = {
+    '': { dependencies: { a: '1' }, devDependencies: { d: '1' } },
+    'node_modules/a': {
+      dependencies: { b: '1' },
+      peerDependencies: { c: '1', p: '1' },
+      peerDependenciesMeta: { p: { optional: true } },
+    },
+    'node_modules/b': {},
+    'node_modules/c': {},
+    'node_modules/d': {},
+    'node_modules/p': {},
+  };
+  const graph = lockfileGraph(packages);
+  assert.deepEqual(graph.get(''), ['node_modules/a', 'node_modules/d']);
+  assert.deepEqual(graph.get('node_modules/a'), ['node_modules/b', 'node_modules/c']);
+});
+
+test('exclusiveBytes frees a package and what only it reaches, not what another path keeps', () => {
+  const graph = new Map([
+    ['', ['a', 'b']],
+    ['a', ['shared', 'only-a']],
+    ['b', ['shared']],
+  ]);
+  const sizes = new Map([
+    ['a', 10],
+    ['b', 1],
+    ['shared', 100],
+    ['only-a', 5],
+  ]);
+  assert.deepEqual(exclusiveBytes(graph, '', sizes, ['a']), { bytes: 15, nodes: 2 });
+  assert.deepEqual(exclusiveBytes(graph, '', sizes, ['shared']), { bytes: 100, nodes: 1 });
+});
+
+test('bundleBreakdown groups bytes by package with the import chain and the savings of leaving one out', () => {
+  const meta = {
+    inputs: {
+      'src/main.js': { imports: [{ path: 'node_modules/sdk/index.js' }] },
+      'node_modules/sdk/index.js': {
+        imports: [{ path: 'node_modules/zod/index.js' }, { path: 'node_modules/openai/index.js' }],
+      },
+      'node_modules/zod/index.js': { imports: [] },
+      'node_modules/openai/index.js': { imports: [{ path: 'node_modules/zod/index.js' }] },
+    },
+    outputs: {
+      'out/index.js': {
+        entryPoint: 'src/main.js',
+        inputs: {
+          'src/main.js': { bytesInOutput: 1 },
+          'node_modules/sdk/index.js': { bytesInOutput: 50 },
+          'node_modules/zod/index.js': { bytesInOutput: 30 },
+          'node_modules/openai/index.js': { bytesInOutput: 20 },
+        },
+      },
+    },
+  };
+  const breakdown = bundleBreakdown(meta, { core: ['sdk'] });
+  assert.equal(breakdown.bundledBytes, 101);
+  assert.deepEqual(breakdown.largest[2], { name: 'openai', bytes: 20, chain: 'sdk > openai' });
+  assert.deepEqual(
+    breakdown.candidates.map(({ name, savesBytes }) => [name, savesBytes]),
+    [
+      ['zod', 30],
+      ['openai', 20],
+    ],
+  );
+  assert.deepEqual(breakdown.dualFormat, []);
+  meta.outputs['out/index.js'].inputs['node_modules/zod/index.cjs'] = { bytesInOutput: 40 };
+  assert.deepEqual(bundleBreakdown(meta).dualFormat, [{ name: 'zod', cjsBytes: 40, esmBytes: 30 }]);
+});
+
+test('formatChain collapses repeats', () => {
+  assert.equal(formatChain(['a', 'a', 'b', 'b', 'c']), 'a > b > c');
+});
+
+test('withTarballs points workspace packages and their nested copies at the tarballs', () => {
+  const packed = { '@frontmcp/sdk': { tarball: '/t/sdk.tgz' }, '@frontmcp/utils': { tarball: '/t/utils.tgz' } };
+  const manifest = withTarballs({ dependencies: { '@frontmcp/sdk': '1.0.0', zod: '^4' }, devDependencies: {} }, packed);
+  assert.deepEqual(manifest.dependencies, { '@frontmcp/sdk': 'file:/t/sdk.tgz', zod: '^4' });
+  assert.deepEqual(manifest.overrides, { '@frontmcp/sdk': 'file:/t/sdk.tgz', '@frontmcp/utils': 'file:/t/utils.tgz' });
+});

@@ -21,6 +21,7 @@
     "perf:fetch-baseline": "node scripts/perf-fetch-baseline.mjs",
     "perf:publish-baseline": "node scripts/perf-publish-baseline.mjs",
     "perf:startup": "node scripts/bench-startup.mjs",
+    "perf:footprint": "nx run-many -t build -p sdk,adapters,cli,edge,testing,plugin-cache,plugin-remember && node scripts/bench-footprint.mjs",
     "test:pw": "npx playwright test --config apps/e2e/demo-e2e-uipack/playwright.config.ts",
     "coverage:merge": "node scripts/merge-coverage.mjs",
     "coverage:status": "node scripts/coverage-status.mjs",

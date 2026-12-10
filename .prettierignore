@@ -23,3 +23,6 @@ apps/poc-lazy-zod/src/schemas/lazy.ts
 
 # The private security tests (git submodule): formatted in their own repository
 security-tests/
+
+# Footprint benchmark results — written by scripts/bench-footprint.mjs, not edited by hand.
+docs/benchmarks/
