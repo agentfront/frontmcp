@@ -127,6 +127,8 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     if (!fs.existsSync(path.join(installDir, 'package.json'))) {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
     }
+    // An earlier install may have saved an addon declined now; npm would install it again from package.json.
+    removeSavedDependencies(installDir, addons.skipped.map(addonName));
     // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
     const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packagesToInstall];
     await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
@@ -202,9 +204,32 @@ interface NativeAddonSelection {
   skipped: string[];
 }
 
-function isDeclaredNativeAddon(spec: string): boolean {
+function addonName(spec: string): string {
   const at = spec.indexOf('@', 1);
-  return (DECLARED_NATIVE_ADDONS as readonly string[]).includes(at > 0 ? spec.slice(0, at) : spec);
+  return at > 0 ? spec.slice(0, at) : spec;
+}
+
+function isDeclaredNativeAddon(spec: string): boolean {
+  return (DECLARED_NATIVE_ADDONS as readonly string[]).includes(addonName(spec));
+}
+
+/** Removes `names` from the dependencies saved in `installDir/package.json`, so `npm install` removes them too. */
+function removeSavedDependencies(installDir: string, names: string[]): void {
+  const file = path.join(installDir, 'package.json');
+  if (names.length === 0 || !fs.existsSync(file)) return;
+  const pkg = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
+  let changed = false;
+  for (const field of ['dependencies', 'optionalDependencies'] as const) {
+    const deps = pkg[field];
+    if (!deps || typeof deps !== 'object') continue;
+    for (const name of names) {
+      if (Object.prototype.hasOwnProperty.call(deps, name)) {
+        delete (deps as Record<string, unknown>)[name];
+        changed = true;
+      }
+    }
+  }
+  if (changed) fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
 }
 
 /** The manifest's native addons to install: those FrontMCP loads itself, and the others once confirmed. */

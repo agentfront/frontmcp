@@ -724,6 +724,60 @@ describe('runInstall', () => {
       expect(registerApp).toHaveBeenCalled();
     });
 
+    it('removes a declined addon an earlier install saved, before npm installs from package.json', async () => {
+      setTerminal(true);
+      confirmPrompt.mockResolvedValue(false);
+      const installDir = path.join(appsDir, 'demo-app');
+      fs.mkdirSync(installDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(installDir, 'package.json'),
+        JSON.stringify({
+          name: 'demo-app',
+          dependencies: { 'better-sqlite3': '^12.10.0', sharp: '^0.34.0', other: '1.0.0' },
+          optionalDependencies: { sharp: '^0.34.0' },
+        }),
+        'utf-8',
+      );
+      const savedAtInstall: unknown[] = [];
+      (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+        if (cmd === 'npm' && args[0] === 'install') {
+          savedAtInstall.push(JSON.parse(fs.readFileSync(path.join(installDir, 'package.json'), 'utf-8')));
+        }
+      });
+      writePackage(
+        {
+          name: 'demo-app',
+          bundle: 'bundle.js',
+          dependencies: { system: [], nativeAddons: ['better-sqlite3', 'sharp@^0.34.0'] },
+        },
+        { 'bundle.js': '1;' },
+      );
+
+      await install();
+
+      expect(savedAtInstall[0]).toEqual({
+        name: 'demo-app',
+        dependencies: { 'better-sqlite3': '^12.10.0', other: '1.0.0' },
+        optionalDependencies: {},
+      });
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining('skipped native addons sharp@^0.34.0'));
+    });
+
+    it('leaves package.json as it is when no addon is declined', async () => {
+      const installDir = path.join(appsDir, 'demo-app');
+      fs.mkdirSync(installDir, { recursive: true });
+      const saved = JSON.stringify({ name: 'demo-app', dependencies: { sharp: '^0.34.0' } });
+      fs.writeFileSync(path.join(installDir, 'package.json'), saved, 'utf-8');
+      writePackage(
+        { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp@^0.34.0'] } },
+        { 'bundle.js': '1;' },
+      );
+
+      await install({ yes: true } as Partial<ParsedArgs>);
+
+      expect(fs.readFileSync(path.join(installDir, 'package.json'), 'utf-8')).toBe(saved);
+    });
+
     it('stops the install when the prompt is cancelled', async () => {
       setTerminal(true);
       confirmPrompt.mockResolvedValue(Symbol('cancel'));

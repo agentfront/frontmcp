@@ -7,7 +7,7 @@ import { createServer, type Server } from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { bytesToHex, fileExists, mkdir, mkdtemp, readFileBuffer, rm, sha1, writeFile } from '@frontmcp/utils';
+import { bytesToHex, fileExists, mkdir, mkdtemp, readFile, readFileBuffer, rm, sha1, writeFile } from '@frontmcp/utils';
 
 import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
 
@@ -84,9 +84,14 @@ interface InstallRun {
   marker: string;
 }
 
-/** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME. */
-async function installFixture(appName: string, nativeAddons: string[], flags: string[]): Promise<InstallRun> {
-  const root = await mkdtemp(path.join(requireScratch(), `${appName}-`));
+/** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME (`existingRoot` reinstalls). */
+async function installFixture(
+  appName: string,
+  nativeAddons: string[],
+  flags: string[],
+  existingRoot?: string,
+): Promise<InstallRun> {
+  const root = existingRoot ?? (await mkdtemp(path.join(requireScratch(), `${appName}-`)));
   const pkg = path.join(root, 'pkg');
   await writeJson(path.join(pkg, 'stubs/sdk/package.json'), { name: '@frontmcp/sdk', version: '0.0.0' });
   await writeJson(path.join(pkg, 'stubs/reflect-metadata/package.json'), {
@@ -194,6 +199,31 @@ describe('frontmcp install: native addons from the manifest', () => {
       expect(run.result.stderr).not.toContain('--confirm-addons');
       expect(await fileExists(run.marker)).toBe(true);
       expect(await fileExists(path.join(run.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'on a reinstall, removes an addon saved by an earlier install once it is declined',
+    async () => {
+      const first = await installFixture('reinstalled-app', [ADDON], ['--yes', '--confirm-addons']);
+      expect(first.result.exitCode).toBe(0);
+      expect(await fileExists(path.join(first.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
+      await rm(first.marker, { force: true });
+      // Without node_modules, npm builds the tree from package.json alone.
+      await rm(path.join(first.appDir, 'node_modules'), { recursive: true, force: true });
+
+      const again = await installFixture('reinstalled-app', [ADDON], ['--confirm-addons'], first.root);
+
+      expect(again.result.exitCode).toBe(0);
+      expect(again.result.stdout).toContain(`skipped native addons ${ADDON}`);
+      expect(await fileExists(again.marker)).toBe(false);
+      expect(await fileExists(path.join(again.appDir, 'node_modules', ADDON))).toBe(false);
+      const saved = JSON.parse(await readFile(path.join(again.appDir, 'package.json'))) as {
+        dependencies?: Record<string, string>;
+      };
+      expect(saved.dependencies?.[ADDON]).toBeUndefined();
+      expect(saved.dependencies?.['@frontmcp/sdk']).toBeDefined();
     },
     TIMEOUT,
   );
