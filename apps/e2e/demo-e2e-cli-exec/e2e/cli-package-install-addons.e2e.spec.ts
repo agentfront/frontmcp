@@ -3,12 +3,11 @@
  * list only once confirmed. The addon comes from a registry on 127.0.0.1 and writes a file from its postinstall.
  */
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { fileExists, mkdir, mkdtemp, readFileBuffer, rm, writeFile } from '@frontmcp/utils';
+import { bytesToHex, fileExists, mkdir, mkdtemp, readFileBuffer, rm, sha1, writeFile } from '@frontmcp/utils';
 
 import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
 
@@ -16,8 +15,8 @@ const ADDON = 'scripted-addon';
 const ADDON_SCRIPTS = { postinstall: `node -e "require('fs').writeFileSync(process.env.ADDON_MARKER, 'ran')"` };
 const TIMEOUT = 120_000;
 
-let scratch: string;
-let server: Server;
+let scratch: string | undefined;
+let server: Server | undefined;
 let registryUrl: string;
 
 async function writeJson(file: string, value: unknown): Promise<void> {
@@ -25,19 +24,26 @@ async function writeJson(file: string, value: unknown): Promise<void> {
   await writeFile(file, JSON.stringify(value));
 }
 
-async function startRegistry(): Promise<void> {
-  const addonDir = path.join(scratch, 'addon-src');
+async function startRegistry(scratchDir: string): Promise<void> {
+  const addonDir = path.join(scratchDir, 'addon-src');
   await writeJson(path.join(addonDir, 'package.json'), {
     name: ADDON,
     version: '1.0.0',
     scripts: ADDON_SCRIPTS,
   });
-  const tarballName = execFileSync('npm', ['pack', '--silent', '--pack-destination', scratch], { cwd: addonDir })
+  // Node refuses to spawn a .cmd without a shell; the relative destination keeps spaces out of the command line.
+  const tarballName = execFileSync(
+    process.platform === 'win32' ? 'npm.cmd' : 'npm',
+    ['pack', '--silent', '--pack-destination', '..'],
+    { cwd: addonDir, shell: process.platform === 'win32' },
+  )
     .toString()
     .trim();
-  const tarball = await readFileBuffer(path.join(scratch, tarballName));
+  const tarball = await readFileBuffer(path.join(scratchDir, tarballName));
 
-  server = createServer((req, res) => {
+  // npm accepts a packument without `integrity` and checks the tarball against `shasum`.
+  const shasum = bytesToHex(sha1(tarball));
+  const registry = createServer((req, res) => {
     if (req.url === `/${ADDON}`) {
       res.setHeader('content-type', 'application/json');
       res.end(
@@ -51,8 +57,7 @@ async function startRegistry(): Promise<void> {
               scripts: ADDON_SCRIPTS,
               dist: {
                 tarball: `${registryUrl}${ADDON}/-/${tarballName}`,
-                shasum: createHash('sha1').update(tarball).digest('hex'),
-                integrity: `sha512-${createHash('sha512').update(tarball).digest('base64')}`,
+                shasum,
               },
             },
           },
@@ -65,8 +70,9 @@ async function startRegistry(): Promise<void> {
       res.end('{}');
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
+  server = registry;
+  await new Promise<void>((resolve) => registry.listen(0, '127.0.0.1', resolve));
+  const address = registry.address();
   if (!address || typeof address === 'string') throw new Error('no registry port');
   registryUrl = `http://127.0.0.1:${address.port}/`;
 }
@@ -80,7 +86,7 @@ interface InstallRun {
 
 /** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME. */
 async function installFixture(appName: string, nativeAddons: string[], flags: string[]): Promise<InstallRun> {
-  const root = await mkdtemp(path.join(scratch, `${appName}-`));
+  const root = await mkdtemp(path.join(requireScratch(), `${appName}-`));
   const pkg = path.join(root, 'pkg');
   await writeJson(path.join(pkg, 'stubs/sdk/package.json'), { name: '@frontmcp/sdk', version: '0.0.0' });
   await writeJson(path.join(pkg, 'stubs/reflect-metadata/package.json'), {
@@ -116,21 +122,30 @@ async function installFixture(appName: string, nativeAddons: string[], flags: st
   return { result, root, appDir: path.join(root, '.frontmcp', 'apps', appName), marker };
 }
 
+function requireScratch(): string {
+  if (!scratch) throw new Error('the scratch directory was not created');
+  return scratch;
+}
+
 describe('frontmcp install: native addons from the manifest', () => {
   beforeAll(async () => {
     scratch = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-install-addons-'));
-    await startRegistry();
+    await startRegistry(scratch);
   }, TIMEOUT);
 
   afterAll(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(scratch, { recursive: true, force: true });
+    const registry = server;
+    try {
+      if (registry) await new Promise<void>((resolve) => registry.close(() => resolve()));
+    } finally {
+      if (scratch) await rm(scratch, { recursive: true, force: true });
+    }
   });
 
   it(
     'refuses a manifest whose addons are an npm option or a path, and installs nothing',
     async () => {
-      const redirected = path.join(scratch, 'redirected');
+      const redirected = path.join(requireScratch(), 'redirected');
       const run = await installFixture('disallowed-app', [`--prefix=${redirected}`, 'file:./addon'], ['--yes']);
 
       expect(run.result.exitCode).not.toBe(0);
