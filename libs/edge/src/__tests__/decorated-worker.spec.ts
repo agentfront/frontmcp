@@ -92,7 +92,10 @@ describe('createDecoratedWorker', () => {
 
     expect(response.status).toBe(503);
     expect(buildPersistentWebStandardMcp).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('session Durable Object failed to start'), expect.any(Error));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('session Durable Object failed to start'),
+      expect.any(Error),
+    );
     error.mockRestore();
   });
 
@@ -148,6 +151,9 @@ describe('createDecoratedWorker', () => {
     expect(createForGraph).toHaveBeenCalledWith(serverConfig);
     expect(emitProvidersReady).toHaveBeenCalledTimes(1);
     expect(bridgeEnv).toHaveBeenCalledWith(env);
-    expect(buildPersistentWebStandardMcp).toHaveBeenCalledWith(scope, expect.objectContaining({ sessionId: 'session-2' }));
+    expect(buildPersistentWebStandardMcp).toHaveBeenCalledWith(
+      scope,
+      expect.objectContaining({ sessionId: 'session-2' }),
+    );
   });
 });

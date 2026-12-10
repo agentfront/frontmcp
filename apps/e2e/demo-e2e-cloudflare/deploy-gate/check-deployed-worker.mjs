@@ -8,7 +8,6 @@
 // and an older client's initialize answers 500 SESSION_SECRET_REQUIRED. `with-secret` runs once the secret is set:
 // initialize, tools/list and tools/call on 2025-11-25 and 2025-06-18, and with --sessions a session that keeps its id
 // and a standalone GET stream. A failed check prints its request, the response status and body, and exits 1.
-
 import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({
@@ -83,7 +82,9 @@ async function check(name, run) {
     console.log(`FAIL ${name}: ${error.message}`);
     if (error.exchange) {
       const { request, status, text } = error.exchange;
-      console.log(`     request:  ${request.method} ${request.url} ${request.body ? JSON.stringify(request.body) : ''}`);
+      console.log(
+        `     request:  ${request.method} ${request.url} ${request.body ? JSON.stringify(request.body) : ''}`,
+      );
       console.log(`     status:   ${status}`);
       console.log(`     response: ${text.slice(0, 1000)}`);
     }
@@ -91,7 +92,11 @@ async function check(name, run) {
 }
 
 function latestRequest(method, params = {}, id = 1) {
-  const headers = { accept: 'application/json, text/event-stream', 'mcp-protocol-version': LATEST, 'mcp-method': method };
+  const headers = {
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': LATEST,
+    'mcp-method': method,
+  };
   if (method === 'tools/call') headers['mcp-name'] = params.name;
   const meta = { [META.protocolVersion]: LATEST, [META.clientCapabilities]: {}, [META.clientInfo]: CLIENT_INFO };
   return send('POST', MCP_URL, { headers, body: { jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } } });
@@ -154,11 +159,20 @@ async function checksWithSecret() {
 
       const list = await send('POST', MCP_URL, { headers, body: { jsonrpc: '2.0', id: 2, method: 'tools/list' } });
       expectThat(list.status === 200, 'tools/list: expected 200', list);
-      expectThat(list.json?.result?.tools?.some((tool) => tool.name === 'echo'), 'tools/list: expected echo', list);
+      expectThat(
+        list.json?.result?.tools?.some((tool) => tool.name === 'echo'),
+        'tools/list: expected echo',
+        list,
+      );
 
       const call = await send('POST', MCP_URL, {
         headers,
-        body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'echo', arguments: { message: version } } },
+        body: {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'echo', arguments: { message: version } },
+        },
       });
       expectThat(call.status === 200, 'tools/call: expected 200', call);
       expectThat(call.text.includes(`Echo: ${version}`), 'tools/call: expected the echo', call);
@@ -192,7 +206,11 @@ async function checksWithSecret() {
     const stream = await send('GET', MCP_URL, { headers: { ...headers, accept: 'text/event-stream' } });
     const contentType = stream.response.headers.get('content-type') ?? '';
     await stream.response.body?.cancel();
-    expectThat(stream.status === 200 && contentType.includes('text/event-stream'), 'expected 200 text/event-stream', stream);
+    expectThat(
+      stream.status === 200 && contentType.includes('text/event-stream'),
+      'expected 200 text/event-stream',
+      stream,
+    );
   });
 }
 
