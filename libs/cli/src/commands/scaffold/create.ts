@@ -1996,7 +1996,6 @@ async function upsertPackageJsonWithTarget(
     dependencies: {
       '@frontmcp/sdk': frontmcpLibRange,
       '@frontmcp/adapters': frontmcpLibRange,
-      frontmcp: selfVersion,
       tslib: '^2.5.0',
       zod: '^4.0.0',
       'reflect-metadata': '^0.2.2',
@@ -2005,6 +2004,8 @@ async function upsertPackageJsonWithTarget(
       ...(deploymentTarget === 'cloudflare' ? { '@frontmcp/edge': frontmcpLibRange } : {}),
     },
     devDependencies: {
+      // The CLI only builds, runs and tests the app; no deployment loads it at runtime
+      frontmcp: selfVersion,
       ...(deploymentTarget === 'cloudflare' ? { wrangler: WRANGLER_VERSION_RANGE } : {}),
       '@frontmcp/testing': frontmcpLibRange,
       '@frontmcp/plugin-cache': frontmcpLibRange,

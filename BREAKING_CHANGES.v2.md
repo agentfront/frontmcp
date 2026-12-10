@@ -2350,3 +2350,25 @@ mask: 10
 ```
 
 **Automatic fix:** no
+
+## BC2-162: A scaffolded project lists the frontmcp CLI in devDependencies
+
+**Package:** `frontmcp`, `@frontmcp/nx` | **Category:** change | **Severity:** low
+
+In 1.x `frontmcp create` (every `--target`) and the `@frontmcp/nx` `workspace` generator (`frontmcp create --nx`) put the `frontmcp` CLI in `dependencies`, so a production install (`npm ci --omit=dev`, `npm prune --omit=dev`, `yarn install --production`, the scaffolded `ci/Dockerfile`) kept it and the build toolchain it brings (rspack, esbuild, the skills catalog): 23 packages and 51 MB of the scaffolded node app's 83 packages and 132 MB. In 2.0 both put it in `devDependencies`. Nothing at runtime loads it: the node, Docker, Vercel, Lambda and Cloudflare targets run the bundle `frontmcp build` writes, and `frontmcp.config.ts` is read by the CLI only. The `dev`, `build`, `test` and `deploy` scripts are unchanged and run with devDependencies installed, as they do in the scaffolded Dockerfile and CI workflows. Existing projects are not changed. To prepare: nothing. To trim an existing project the same way, move `frontmcp` to `devDependencies` (`npm i -D frontmcp`), unless a production process of your own runs the `frontmcp` command (for example `npm start` calling `frontmcp dev`, or `frontmcp build` after an install that omits devDependencies).
+
+**Before:**
+
+```json
+// 1.x: package.json written by frontmcp create
+{ "dependencies": { "@frontmcp/sdk": "1.15.4", "frontmcp": "1.15.4" } }
+```
+
+**After:**
+
+```json
+// 2.0: the CLI builds, runs and tests the app; no deployment loads it
+{ "dependencies": { "@frontmcp/sdk": "2.0.0" }, "devDependencies": { "frontmcp": "2.0.0" } }
+```
+
+**Automatic fix:** no

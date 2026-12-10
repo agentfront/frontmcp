@@ -155,6 +155,17 @@ describe('runCreate', () => {
       }
     });
 
+    it.each(['node', 'vercel', 'lambda', 'cloudflare'] as const)(
+      'puts the frontmcp CLI in devDependencies for the %s target (#1623)',
+      async (target) => {
+        await runCreate(`cli-dev-${target}`, { yes: true, target });
+
+        const pkg = JSON.parse(readFileSync(path.join(tempDir, `cli-dev-${target}`, 'package.json'), 'utf8'));
+        expect(pkg.dependencies['frontmcp']).toBeUndefined();
+        expect(pkg.devDependencies['frontmcp']).toMatch(/^\d+\.\d+\.\d+/);
+      },
+    );
+
     it('scaffolds Jest 30 so a CodeCall app can be tested (#660)', async () => {
       await runCreate('jest-30', { yes: true });
 
