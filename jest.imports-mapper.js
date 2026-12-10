@@ -15,6 +15,7 @@ module.exports = {
   '^#async-context$': path.resolve(root, 'libs/utils/src/async-context/node-async-context.ts'),
   '^#event-emitter$': path.resolve(root, 'libs/utils/src/event-emitter/node-event-emitter.ts'),
   '^#env$': path.resolve(root, 'libs/utils/src/env/node-env.ts'),
+  '^#js-yaml$': path.resolve(root, 'libs/utils/src/yaml/js-yaml.ts'),
   '^#path$': path.resolve(root, 'libs/utils/src/path/node-path.ts'),
 
   // @frontmcp/protocol MCP conditionals
@@ -27,7 +28,6 @@ module.exports = {
   '^#shared-server$': path.resolve(root, 'libs/sdk/src/shared/index.ts'),
   '^#enclave-core$': path.resolve(root, 'libs/sdk/src/job/enclave/enclave-core.ts'),
   '^#import-computed$': path.resolve(root, 'libs/sdk/src/esm-loader/import-computed.ts'),
-  '^#js-yaml$': path.resolve(root, 'libs/sdk/src/third-party/js-yaml.ts'),
   '^#semver$': path.resolve(root, 'libs/sdk/src/third-party/semver.ts'),
   '^#uipack-render$': path.resolve(root, 'libs/sdk/src/third-party/uipack-render.ts'),
   '^#protocol-client$': path.resolve(root, 'libs/sdk/src/third-party/protocol-client.ts'),

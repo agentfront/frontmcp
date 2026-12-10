@@ -5,7 +5,7 @@
  * "Hosts: Unified Treatment" guidance in SEP-2640.
  */
 
-import * as yaml from '#js-yaml';
+import { dumpYaml } from '@frontmcp/utils';
 
 import type { SkillAction, SkillContent } from '../../common/interfaces';
 
@@ -60,13 +60,11 @@ function buildFrontmatter(skill: SkillContent): SerializableFrontmatter {
  */
 export function serializeSkillMd(skill: SkillContent, rawInstructions?: string, actions?: SkillMdActions): string {
   const fm = buildFrontmatter(skill);
-  const yamlBlock = yaml
-    .dump(fm, {
-      lineWidth: -1, // don't wrap long lines (descriptions, allowed-tools)
-      noRefs: true,
-      sortKeys: false,
-    })
-    .trimEnd();
+  const yamlBlock = dumpYaml(fm, {
+    lineWidth: -1, // don't wrap long lines (descriptions, allowed-tools)
+    noRefs: true,
+    sortKeys: false,
+  }).trimEnd();
 
   const body = (rawInstructions ?? skill.instructions).trimEnd();
   const actionsSection = actions && actions.actions.length > 0 ? `\n\n${buildActionsSection(actions)}` : '';

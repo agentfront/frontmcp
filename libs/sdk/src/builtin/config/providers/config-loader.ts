@@ -1,7 +1,5 @@
 import { type z } from '@frontmcp/lazy-zod';
-import { fileExists, getCwd, pathResolve, readFile } from '@frontmcp/utils';
-
-import * as yaml from '#js-yaml';
+import { fileExists, getCwd, loadYaml as parseYaml, pathResolve, readFile } from '@frontmcp/utils';
 
 import { ConfigValidationError } from './config.service';
 import {
@@ -122,7 +120,7 @@ async function loadYamlConfig(basePath: string, configPath: string): Promise<Rec
 
     if (await fileExists(fullPath)) {
       const content = await readFile(fullPath);
-      const parsed = yaml.load(content);
+      const parsed = parseYaml(content, { filename: fullPath });
 
       if (parsed && typeof parsed === 'object') {
         return parsed as Record<string, unknown>;

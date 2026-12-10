@@ -163,6 +163,46 @@ describe('loadConfig — YAML with prototype keys', () => {
   });
 });
 
+describe('loadConfig — YAML merge keys and empty files', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'frontmcp-config-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const schema = z.object({
+    name: z.string().default('default'),
+    primary: z.object({ host: z.string(), port: z.number() }).optional(),
+    replica: z.object({ host: z.string(), port: z.number() }).optional(),
+  });
+
+  it('merges << keys', async () => {
+    await writeFile(
+      join(dir, 'config.yml'),
+      'primary: &db\n  host: db.internal\n  port: 5432\nreplica:\n  <<: *db\n  host: replica.internal\n',
+    );
+
+    const config = await loadConfig(schema, { basePath: dir, loadYaml: true, loadEnv: false });
+
+    expect(config.replica).toEqual({ host: 'replica.internal', port: 5432 });
+  });
+
+  it.each([
+    ['empty', ''],
+    ['comment-only', '# filled in later\n'],
+  ])('reads an %s config file as no values', async (_name, text) => {
+    await writeFile(join(dir, 'config.yml'), text);
+
+    const config = await loadConfig(schema, { basePath: dir, loadYaml: true, loadEnv: false });
+
+    expect(config).toEqual({ name: 'default' });
+  });
+});
+
 describe('loadConfig — values from the environment', () => {
   let dir: string;
   const keys = ['APP_PORT', 'APP_DEBUG', 'APP_NAME', 'APP_RATIO'];

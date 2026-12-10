@@ -9,9 +9,7 @@
  * @module skill/skill-md-parser
  */
 
-import { readFile } from '@frontmcp/utils';
-
-import * as yaml from '#js-yaml';
+import { loadYaml, readFile } from '@frontmcp/utils';
 
 import type {
   SkillExample,
@@ -68,7 +66,7 @@ export function parseSkillMdFrontmatter(content: string): SkillMdParseResult {
 
   let frontmatter: Record<string, unknown> = {};
   try {
-    const parsed: unknown = yaml.load(yamlBlock);
+    const parsed = loadYaml(yamlBlock);
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
       frontmatter = parsed as Record<string, unknown>;
     }

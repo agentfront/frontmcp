@@ -107,7 +107,7 @@ Just body content.`;
 
       const result = parseSkillMdFrontmatter(content);
 
-      // Empty YAML block returns null from js-yaml, which we handle
+      // An empty YAML block loads as undefined, which we handle
       expect(result.frontmatter).toEqual({});
       expect(result.body).toBe('Just body content.');
     });

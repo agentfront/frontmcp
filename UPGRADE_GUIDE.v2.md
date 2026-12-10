@@ -210,9 +210,10 @@ Steps for the host:
 
 ### Configuration and ports
 
-One port precedence, and the environment before `.env` files.
+One port precedence, the environment before `.env` files, and YAML read with js-yaml 5.
 
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
+- [BC2-161](BREAKING_CHANGES.v2.md#bc2-161-complex-yaml-keys-and-set-are-refused-on-js-yaml-5): Complex YAML keys and !!set are refused on js-yaml 5
 
 - **BC2-022:** one port order, most important first: `frontmcp dev --port`, `PORT` in the environment, a `PORT` in
   `.env`, `@FrontMcp({ http: { port } })`, the CLI config port (`transport.http.port`, a deployment's
@@ -221,6 +222,10 @@ One port precedence, and the environment before `.env` files.
   frontmcp.config and `applyPort` from `ConfigPlugin.init()`; both are ignored with a notice naming BC2-022. A
   schema-less ConfigPlugin now serves the environment's value over `.env` (`envPrecedence: 'file'` keeps 1.x).
   Verify: the startup line `MCP HTTP (...)` names the port you expect.
+- **BC2-161:** `config.yml`, SKILL.md frontmatter, YAML overlays and `frontmcp eval` suites load as in 1.x, merge keys,
+  dates and empty files included. Check: search them for `? ` complex keys, `[...]:` flow keys, `!!set` and `0b`
+  numbers. Change: use a string key or a nested mapping, a list, and a decimal or `0x` number. Verify: the server
+  starts with no YAML error and `skills/list` lists every skill.
 
 ### MCP protocol and types
 

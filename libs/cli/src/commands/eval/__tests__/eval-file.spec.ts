@@ -1,8 +1,8 @@
-import * as yaml from 'js-yaml';
+import { loadYaml } from '@frontmcp/utils';
 
 import { parseEvalSuite, parsePassRate } from '../eval-file';
 
-const parseYaml = (text: string) => yaml.load(text);
+const parseYaml = (text: string) => loadYaml(text);
 
 describe('parseEvalSuite', () => {
   it('reads a YAML suite', () => {

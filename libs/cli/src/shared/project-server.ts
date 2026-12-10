@@ -61,8 +61,6 @@ export interface ProjectServer {
   sdk: ProjectSdk;
   /** The entry's default export: the `@FrontMcp()` class or its config object. */
   serverConfig: unknown;
-  /** Loads a package the project's `@frontmcp/sdk` depends on, such as `js-yaml`. */
-  requireFromSdk(id: string): unknown;
 }
 
 /** The folder of the package.json nearest above `entry`, whose node_modules the entry's imports resolve from. */
@@ -96,11 +94,9 @@ export async function loadProjectServer(entry: string, cwd: string): Promise<Pro
     try {
       const entryModule = require(bundlePath) as { default?: unknown };
       const bundleRequire = createRequire(bundlePath);
-      const sdkPath = bundleRequire.resolve('@frontmcp/sdk');
       return {
-        sdk: bundleRequire(sdkPath) as ProjectSdk,
+        sdk: bundleRequire('@frontmcp/sdk') as ProjectSdk,
         serverConfig: entryModule.default ?? entryModule,
-        requireFromSdk: (id) => createRequire(sdkPath)(id),
       };
     } finally {
       restoreFlags();

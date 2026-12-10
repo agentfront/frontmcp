@@ -113,7 +113,6 @@ module.exports = {
   lineLimit: 200,
   outExtension: { '.js': '.js' },
   external: [
-    '#js-yaml',
     '#semver',
     '#uipack-render',
     '#protocol-client',

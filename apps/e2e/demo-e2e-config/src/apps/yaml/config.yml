@@ -1,0 +1,10 @@
+# Both connections share the defaults through a YAML merge key
+defaults: &db
+  host: db.internal
+  port: 5432
+primary:
+  <<: *db
+replica:
+  <<: *db
+  host: replica.internal
+releasedOn: 2026-05-01

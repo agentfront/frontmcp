@@ -55,11 +55,6 @@
       "import": "./src/esm-loader/import-computed.ts",
       "default": "./src/esm-loader/import-computed.ts"
     },
-    "#js-yaml": {
-      "types": "./src/third-party/js-yaml.ts",
-      "require": "./src/third-party/lazy-js-yaml.ts",
-      "default": "./src/third-party/js-yaml.ts"
-    },
     "#semver": {
       "types": "./src/third-party/semver.ts",
       "require": "./src/third-party/lazy-semver.ts",
@@ -203,7 +198,6 @@
     "@frontmcp/uipack": "1.15.4",
     "@frontmcp/utils": "1.15.4",
     "jose": "^6.3.0",
-    "js-yaml": "^4.3.2",
     "reflect-metadata": "^0.2.2",
     "semver": "^7.8.6",
     "undici": "^7.24.5"
