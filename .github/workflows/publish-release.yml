@@ -472,10 +472,33 @@ jobs:
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
-          echo "Publishing $PROJECT from $TARBALL with tag $NPM_TAG..."
-          npm publish "$TARBALL" --access public --tag "$NPM_TAG"
+          PACKAGE=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.name + "@" + .version')
 
-          echo "✅ Successfully published $PROJECT"
+          is_published() {
+            [ -n "$(npm view "$PACKAGE" version 2> /dev/null)" ]
+          }
+
+          if is_published; then
+            echo "$PACKAGE is already on npm, skipping"
+            exit 0
+          fi
+
+          # npm can fail after its own retry already logged the provenance (409 from the transparency log); a new attempt signs again.
+          for attempt in 1 2 3; do
+            echo "Publishing $PACKAGE with tag $NPM_TAG (attempt $attempt of 3)..."
+            if npm publish "$TARBALL" --access public --tag "$NPM_TAG"; then
+              echo "✅ Successfully published $PACKAGE"
+              exit 0
+            fi
+            sleep $((attempt * 15))
+            if is_published; then
+              echo "$PACKAGE reached npm despite the error"
+              exit 0
+            fi
+          done
+
+          echo "::error::Could not publish $PACKAGE after 3 attempts"
+          exit 1
 
       - name: Job summary
         if: success()
