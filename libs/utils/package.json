@@ -28,7 +28,7 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@enclave-vm/ast": "^2.21.3",
+    "@enclave-vm/ast": "^2.21.4",
     "@noble/ciphers": "^2.4.0",
     "@noble/hashes": "^2.4.0"
   },

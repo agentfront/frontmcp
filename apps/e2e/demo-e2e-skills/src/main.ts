@@ -4,8 +4,9 @@ import { FrontMcp, LogLevel, skillDir, SkillKind, type SkillType } from '@frontm
 
 import { CappedSkillProvider } from './apps/catalog/capped-skill.provider';
 import { DynamicSkillApp } from './apps/catalog/dynamic-skill.app';
-import { SkillsE2EApp, SkillsE2EAuthoritiesApp } from './apps/skills';
+import { SkillsE2EApp, SkillsE2EAuthoritiesApp, SkillsE2EProviderApp } from './apps/skills';
 import { SkillPolicyPlugin } from './apps/skills/plugins/skill-policy.plugin';
+import { SharedNotesProvider } from './apps/skills/providers/shared-notes.provider';
 
 const port = parseInt(process.env['PORT'] ?? '3107', 10);
 
@@ -14,6 +15,8 @@ const port = parseInt(process.env['PORT'] ?? '3107', 10);
 // the long-standing public-mode server (no authorities) so all existing skills
 // e2es behave exactly as before.
 const authoritiesMode = process.env['AUTHORITIES_MODE'] === '1';
+// With SKILLS_EXTERNAL_PROVIDER (authorities mode only), skills are also read from a read-only external provider.
+const externalProviderMode = process.env['SKILLS_EXTERNAL_PROVIDER'] === '1';
 const resourceAnnotations = process.env['SKILLS_RESOURCE_ANNOTATIONS'] === 'full' ? 'full' : undefined;
 const servesSkillDir = process.env['SKILL_DIR_FIXTURE'] === '1';
 const serverPlugins = process.env['SKILL_POLICY_PLUGIN'] === '1' ? [SkillPolicyPlugin] : [];
@@ -27,7 +30,7 @@ if (authoritiesMode) {
 
   @FrontMcp({
     info: { name: 'Demo E2E Skills (authorities)', version: '0.1.0' },
-    apps: [SkillsE2EAuthoritiesApp],
+    apps: [externalProviderMode ? SkillsE2EProviderApp : SkillsE2EAuthoritiesApp],
     logging: { level: LogLevel.Warn },
     http: { port },
     auth: {
@@ -54,6 +57,7 @@ if (authoritiesMode) {
       enabled: true,
       auth: 'inherit',
       mcpResources: true,
+      ...(externalProviderMode && { externalProvider: new SharedNotesProvider({ mode: 'read-only' }) }),
     },
   })
   class AuthoritiesServer {}

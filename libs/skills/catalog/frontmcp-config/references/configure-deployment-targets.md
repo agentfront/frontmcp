@@ -152,15 +152,15 @@ variable per `userConfig` entry (see `build-for-mcpb`).
 
 The top-level `build` block applies to `node`, `cli` and `mcpb` (every target bundled with esbuild):
 
-| Field                       | Effect                                                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `esbuild.external`          | Packages left out of the bundle and `require()`d at run time                                                  |
-| `esbuild.define`            | Identifier replacements, e.g. `{ 'process.env.FLAVOR': '"prod"' }`                                            |
-| `esbuild.target`            | esbuild target (default `node22`)                                                                             |
-| `esbuild.minify`            | Minify the bundle                                                                                             |
-| `dependencies.nativeAddons` | Native addon packages (`.node` binaries): always kept external; the installer and `frontmcp install` add them |
-| `dependencies.system`       | System packages the installed app needs (recorded in the build manifest)                                      |
-| `storage`, `network`        | Storage type and network defaults recorded in the build manifest                                              |
+| Field                       | Effect                                                                                                                                                                                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `esbuild.external`          | Packages left out of the bundle and `require()`d at run time                                                                                                                                                                                    |
+| `esbuild.define`            | Identifier replacements, e.g. `{ 'process.env.FLAVOR': '"prod"' }`                                                                                                                                                                              |
+| `esbuild.target`            | esbuild target (default `node22`)                                                                                                                                                                                                               |
+| `esbuild.minify`            | Minify the bundle                                                                                                                                                                                                                               |
+| `dependencies.nativeAddons` | Native addon packages (`.node` binaries), as registry `name` or `name@range`: always kept external; the installer and `frontmcp install` add them (`frontmcp install` asks before installing any other than `better-sqlite3`, or takes `--yes`) |
+| `dependencies.system`       | System packages the installed app needs (recorded in the build manifest)                                                                                                                                                                        |
+| `storage`, `network`        | Storage type and network defaults recorded in the build manifest                                                                                                                                                                                |
 
 A self-contained bundle (an SEA binary, or the `mcpb` server) has nothing beside it to load packages from, so
 `esbuild.external` does not apply there; `define`, `target` and `minify` do. An `mcpb` archive ships each

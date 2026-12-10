@@ -243,11 +243,17 @@ export default defineConfig({
 
 ### Install
 
-| Flag               | Description                                    |
-| ------------------ | ---------------------------------------------- |
-| `--registry <url>` | npm registry URL for private packages          |
-| `-y, --yes`        | Silent mode (use defaults, skip questionnaire) |
-| `-p, --port <N>`   | Override default port                          |
+| Flag               | Description                                                                               |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `--registry <url>` | npm registry URL for private packages                                                     |
+| `-y, --yes`        | Silent mode (use defaults, skip questionnaire, confirm native addons)                     |
+| `-p, --port <N>`   | Override default port                                                                     |
+| `--confirm-addons` | Without a terminal, skip native addons from the app manifest unless `--yes` confirms them |
+
+The manifest's `dependencies.nativeAddons` must be registry packages (`name` or `name@range`). In a terminal,
+`frontmcp install` lists the ones other than `better-sqlite3`, which run their install scripts, and asks before
+installing them; without a terminal it installs them with a notice, or with `--confirm-addons` skips them unless `--yes`
+is passed (the default in the next minor version).
 
 ### Create
 
