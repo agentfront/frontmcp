@@ -6,7 +6,7 @@ import { runCmd } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
 import { type ExecManifest } from '../../build/exec/manifest';
-import { runInstall } from '../install';
+import { runInstall, selectNativeAddons } from '../install';
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
 import { registerApp } from '../registry';
 import { fetchFromGit } from '../sources/git';
@@ -36,6 +36,11 @@ jest.mock('../questionnaire', () => ({
 jest.mock('../sources/npm', () => ({ fetchFromNpm: jest.fn(async () => packageDir) }));
 jest.mock('../sources/git', () => ({ fetchFromGit: jest.fn(async () => packageDir) }));
 jest.mock('../sources/local', () => ({ fetchFromLocal: jest.fn(async (ref: string) => ref) }));
+
+const confirmPrompt = jest.fn();
+jest.mock('../../../shared/prompts', () => ({
+  clack: async () => ({ confirm: confirmPrompt, isCancel: (value: unknown) => typeof value === 'symbol' }),
+}));
 
 let homeDir: string;
 let appsDir: string;
@@ -146,7 +151,7 @@ describe('runInstall', () => {
   it('rejects a manifest without a bundle', async () => {
     writePackage({ name: 'demo-app' });
 
-    await expect(install()).rejects.toThrow(/Invalid manifest bundle/);
+    await expect(install()).rejects.toThrow(/Invalid manifest app\.manifest\.json:\n {2}- bundle/);
     expect(registerApp).not.toHaveBeenCalled();
   });
 
@@ -503,7 +508,7 @@ describe('runInstall', () => {
       expect(installCalls[0][1].some((arg: string) => arg.startsWith('@frontmcp/storage-sqlite@'))).toBe(false);
       expect(installCalls[1]).toEqual([
         'npm',
-        ['install', '@frontmcp/storage-sqlite@^1.8.7', '--save-optional', '--install-links', '--silent'],
+        ['install', '--save-optional', '--install-links', '--silent', '--', '@frontmcp/storage-sqlite@^1.8.7'],
         { cwd: installDir },
       ]);
     });
@@ -607,6 +612,201 @@ describe('runInstall', () => {
         'demo-app',
         expect.objectContaining({ port: undefined, runner: path.join(appsDir, 'demo-app', 'demo-app') }),
       );
+    });
+  });
+
+  describe('native addons from the manifest', () => {
+    const ttyDescriptors = {
+      stdin: Object.getOwnPropertyDescriptor(process.stdin, 'isTTY'),
+      stdout: Object.getOwnPropertyDescriptor(process.stdout, 'isTTY'),
+    };
+
+    function setTerminal(isTTY: boolean): void {
+      Object.defineProperty(process.stdin, 'isTTY', { value: isTTY, configurable: true });
+      Object.defineProperty(process.stdout, 'isTTY', { value: isTTY, configurable: true });
+    }
+
+    function npmInstallArgs(): string[][] {
+      return (runCmd as jest.Mock).mock.calls
+        .filter(([cmd, args]) => cmd === 'npm' && args[0] === 'install')
+        .map(([, args]) => args as string[]);
+    }
+
+    beforeEach(() => {
+      setTerminal(false);
+      confirmPrompt.mockReset();
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      for (const [stream, descriptor] of [
+        [process.stdin, ttyDescriptors.stdin],
+        [process.stdout, ttyDescriptors.stdout],
+      ] as const) {
+        if (descriptor) Object.defineProperty(stream, 'isTTY', descriptor);
+        else delete (stream as { isTTY?: boolean }).isTTY;
+      }
+    });
+
+    it.each(['--prefix=/tmp/elsewhere', '-g', 'file:../addon', 'github:user/addon', 'addon@npm:other', 'addon.tgz'])(
+      'rejects the addon spec %p before anything is installed',
+      async (spec) => {
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: [spec] } },
+          { 'bundle.js': '1;' },
+        );
+
+        await expect(install({ yes: true } as Partial<ParsedArgs>)).rejects.toThrow(
+          /Invalid manifest app\.manifest\.json:\n {2}- dependencies\.nativeAddons\.0: /,
+        );
+        expect(runCmd).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.join(appsDir, 'demo-app'))).toBe(false);
+        expect(registerApp).not.toHaveBeenCalled();
+      },
+    );
+
+    it('passes the packages after -- so npm reads none of them as an option', async () => {
+      writePackage(
+        { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['better-sqlite3'] } },
+        { 'bundle.js': '1;' },
+      );
+
+      await install();
+
+      const [args] = npmInstallArgs();
+      expect(args.slice(0, 5)).toEqual(['install', '--save', '--install-links', '--silent', '--']);
+      expect(args.slice(5)).toEqual(
+        expect.arrayContaining(['better-sqlite3', expect.stringMatching(/^@frontmcp\/sdk@/)]),
+      );
+    });
+
+    it('installs better-sqlite3 without asking', async () => {
+      setTerminal(true);
+
+      await expect(selectNativeAddons(['better-sqlite3@^12.10.0'], { _: [] })).resolves.toEqual({
+        install: ['better-sqlite3@^12.10.0'],
+        skipped: [],
+      });
+      expect(confirmPrompt).not.toHaveBeenCalled();
+    });
+
+    it('asks in a terminal and installs the addons once confirmed', async () => {
+      setTerminal(true);
+      confirmPrompt.mockResolvedValue(true);
+
+      await expect(selectNativeAddons(['better-sqlite3', 'sharp@^0.34.0'], { _: [] })).resolves.toEqual({
+        install: ['better-sqlite3', 'sharp@^0.34.0'],
+        skipped: [],
+      });
+      expect(confirmPrompt).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining('sharp@^0.34.0'), initialValue: false }),
+      );
+    });
+
+    it('skips the declined addons and says how to add them later', async () => {
+      setTerminal(true);
+      confirmPrompt.mockResolvedValue(false);
+      writePackage(
+        {
+          name: 'demo-app',
+          bundle: 'bundle.js',
+          dependencies: { system: [], nativeAddons: ['better-sqlite3', 'sharp@^0.34.0'] },
+        },
+        { 'bundle.js': '1;' },
+      );
+
+      await install();
+
+      const installed = npmInstallArgs().flat();
+      expect(installed).toContain('better-sqlite3');
+      expect(installed.some((arg) => arg.startsWith('sharp'))).toBe(false);
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining('npm install -- "sharp@^0.34.0"'));
+      expect(registerApp).toHaveBeenCalled();
+    });
+
+    it('removes a declined addon an earlier install saved, before npm installs from package.json', async () => {
+      setTerminal(true);
+      confirmPrompt.mockResolvedValue(false);
+      const installDir = path.join(appsDir, 'demo-app');
+      fs.mkdirSync(installDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(installDir, 'package.json'),
+        JSON.stringify({
+          name: 'demo-app',
+          dependencies: { 'better-sqlite3': '^12.10.0', sharp: '^0.34.0', other: '1.0.0' },
+          optionalDependencies: { sharp: '^0.34.0' },
+        }),
+        'utf-8',
+      );
+      const savedAtInstall: unknown[] = [];
+      (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+        if (cmd === 'npm' && args[0] === 'install') {
+          savedAtInstall.push(JSON.parse(fs.readFileSync(path.join(installDir, 'package.json'), 'utf-8')));
+        }
+      });
+      writePackage(
+        {
+          name: 'demo-app',
+          bundle: 'bundle.js',
+          dependencies: { system: [], nativeAddons: ['better-sqlite3', 'sharp@^0.34.0'] },
+        },
+        { 'bundle.js': '1;' },
+      );
+
+      await install();
+
+      expect(savedAtInstall[0]).toEqual({
+        name: 'demo-app',
+        dependencies: { 'better-sqlite3': '^12.10.0', other: '1.0.0' },
+        optionalDependencies: {},
+      });
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining('skipped native addons sharp@^0.34.0'));
+    });
+
+    it('leaves package.json as it is when no addon is declined', async () => {
+      const installDir = path.join(appsDir, 'demo-app');
+      fs.mkdirSync(installDir, { recursive: true });
+      const saved = JSON.stringify({ name: 'demo-app', dependencies: { sharp: '^0.34.0' } });
+      fs.writeFileSync(path.join(installDir, 'package.json'), saved, 'utf-8');
+      writePackage(
+        { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp@^0.34.0'] } },
+        { 'bundle.js': '1;' },
+      );
+
+      await install({ yes: true } as Partial<ParsedArgs>);
+
+      expect(fs.readFileSync(path.join(installDir, 'package.json'), 'utf-8')).toBe(saved);
+    });
+
+    it('stops the install when the prompt is cancelled', async () => {
+      setTerminal(true);
+      confirmPrompt.mockResolvedValue(Symbol('cancel'));
+
+      await expect(selectNativeAddons(['sharp'], { _: [] })).rejects.toThrow(/Install cancelled/);
+    });
+
+    it('installs the addons with --yes, without asking', async () => {
+      setTerminal(true);
+
+      await expect(selectNativeAddons(['sharp'], { _: [], yes: true })).resolves.toEqual({
+        install: ['sharp'],
+        skipped: [],
+      });
+      expect(confirmPrompt).not.toHaveBeenCalled();
+      expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it('without a terminal, installs the addons as before and warns', async () => {
+      await expect(selectNativeAddons(['sharp'], { _: [] })).resolves.toEqual({ install: ['sharp'], skipped: [] });
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('--confirm-addons'));
+      expect(confirmPrompt).not.toHaveBeenCalled();
+    });
+
+    it('without a terminal and with --confirm-addons, skips the unconfirmed addons', async () => {
+      await expect(
+        selectNativeAddons(['better-sqlite3', 'sharp'], { _: [], confirmAddons: true } as ParsedArgs),
+      ).resolves.toEqual({ install: ['better-sqlite3'], skipped: ['sharp'] });
+      expect(confirmPrompt).not.toHaveBeenCalled();
     });
   });
 });

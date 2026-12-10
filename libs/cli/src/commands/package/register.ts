@@ -8,12 +8,18 @@ export function registerPackageCommands(program: Command): void {
     .description('Install an MCP app from npm, local path, or git')
     .argument('<source>', 'Package source (npm package, local path, or github:user/repo)')
     .option('--registry <url>', 'npm registry URL for private packages')
-    .option('-y, --yes', 'Silent mode (use defaults, skip questionnaire)')
+    .option('-y, --yes', 'Silent mode (use defaults, skip questionnaire, confirm native addons)')
     .option('-p, --port <N>', 'Override default port', parseInt)
-    .action(async (source: string, options: { registry?: string; yes?: boolean; port?: number }) => {
-      const { runInstall } = await import('./install.js');
-      await runInstall(toParsedArgs('install', [source], options));
-    });
+    .option(
+      '--confirm-addons',
+      'Without a terminal, skip native addons from the app manifest unless --yes confirms them (default in the next minor)',
+    )
+    .action(
+      async (source: string, options: { registry?: string; yes?: boolean; port?: number; confirmAddons?: boolean }) => {
+        const { runInstall } = await import('./install.js');
+        await runInstall(toParsedArgs('install', [source], options));
+      },
+    );
 
   program
     .command('uninstall')

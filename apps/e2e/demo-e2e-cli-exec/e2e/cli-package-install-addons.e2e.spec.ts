@@ -1,0 +1,230 @@
+/**
+ * E2E: `frontmcp install <path>` checks the manifest's native addons and installs the ones outside FrontMCP's own
+ * list only once confirmed. The addon comes from a registry on 127.0.0.1 and writes a file from its postinstall.
+ */
+import { execFileSync } from 'node:child_process';
+import { createServer, type Server } from 'node:http';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { bytesToHex, fileExists, mkdir, mkdtemp, readFile, readFileBuffer, rm, sha1, writeFile } from '@frontmcp/utils';
+
+import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
+
+const ADDON = 'scripted-addon';
+const ADDON_SCRIPTS = { postinstall: `node -e "require('fs').writeFileSync(process.env.ADDON_MARKER, 'ran')"` };
+const TIMEOUT = 120_000;
+
+let scratch: string | undefined;
+let server: Server | undefined;
+let registryUrl: string;
+
+async function writeJson(file: string, value: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(value));
+}
+
+async function startRegistry(scratchDir: string): Promise<void> {
+  const addonDir = path.join(scratchDir, 'addon-src');
+  await writeJson(path.join(addonDir, 'package.json'), {
+    name: ADDON,
+    version: '1.0.0',
+    scripts: ADDON_SCRIPTS,
+  });
+  // Node refuses to spawn a .cmd without a shell; the relative destination keeps spaces out of the command line.
+  const tarballName = execFileSync(
+    process.platform === 'win32' ? 'npm.cmd' : 'npm',
+    ['pack', '--silent', '--pack-destination', '..'],
+    { cwd: addonDir, shell: process.platform === 'win32' },
+  )
+    .toString()
+    .trim();
+  const tarball = await readFileBuffer(path.join(scratchDir, tarballName));
+
+  // npm accepts a packument without `integrity` and checks the tarball against `shasum`.
+  const shasum = bytesToHex(sha1(tarball));
+  const registry = createServer((req, res) => {
+    if (req.url === `/${ADDON}`) {
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          name: ADDON,
+          'dist-tags': { latest: '1.0.0' },
+          versions: {
+            '1.0.0': {
+              name: ADDON,
+              version: '1.0.0',
+              scripts: ADDON_SCRIPTS,
+              dist: {
+                tarball: `${registryUrl}${ADDON}/-/${tarballName}`,
+                shasum,
+              },
+            },
+          },
+        }),
+      );
+    } else if (req.url === `/${ADDON}/-/${tarballName}`) {
+      res.end(tarball);
+    } else {
+      res.statusCode = 404;
+      res.end('{}');
+    }
+  });
+  server = registry;
+  await new Promise<void>((resolve) => registry.listen(0, '127.0.0.1', resolve));
+  const address = registry.address();
+  if (!address || typeof address === 'string') throw new Error('no registry port');
+  registryUrl = `http://127.0.0.1:${address.port}/`;
+}
+
+interface InstallRun {
+  result: CliResult;
+  root: string;
+  appDir: string;
+  marker: string;
+}
+
+/** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME (`existingRoot` reinstalls). */
+async function installFixture(
+  appName: string,
+  nativeAddons: string[],
+  flags: string[],
+  existingRoot?: string,
+): Promise<InstallRun> {
+  const root = existingRoot ?? (await mkdtemp(path.join(requireScratch(), `${appName}-`)));
+  const pkg = path.join(root, 'pkg');
+  await writeJson(path.join(pkg, 'stubs/sdk/package.json'), { name: '@frontmcp/sdk', version: '0.0.0' });
+  await writeJson(path.join(pkg, 'stubs/reflect-metadata/package.json'), {
+    name: 'reflect-metadata',
+    version: '0.0.0',
+  });
+  await writeJson(path.join(pkg, 'package.json'), {
+    name: appName,
+    version: '1.0.0',
+    dependencies: { '@frontmcp/sdk': 'file:./stubs/sdk', 'reflect-metadata': 'file:./stubs/reflect-metadata' },
+  });
+  await writeFile(path.join(pkg, 'app.js'), 'module.exports = {};\n');
+  await writeJson(path.join(pkg, `${appName}.manifest.json`), {
+    name: appName,
+    version: '1.0.0',
+    nodeVersion: '>=22',
+    bundle: 'app.js',
+    storage: { type: 'none', required: false },
+    dependencies: { system: [], nativeAddons },
+  });
+
+  const marker = path.join(root, 'postinstall-ran');
+  const result = await runFrontmcpCliAsync(['install', pkg, ...flags], root, TIMEOUT, {
+    HOME: root,
+    USERPROFILE: root,
+    ADDON_MARKER: marker,
+    npm_config_registry: registryUrl,
+    npm_config_cache: path.join(root, 'npm-cache'),
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_update_notifier: 'false',
+  });
+  return { result, root, appDir: path.join(root, '.frontmcp', 'apps', appName), marker };
+}
+
+function requireScratch(): string {
+  if (!scratch) throw new Error('the scratch directory was not created');
+  return scratch;
+}
+
+describe('frontmcp install: native addons from the manifest', () => {
+  beforeAll(async () => {
+    scratch = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-install-addons-'));
+    await startRegistry(scratch);
+  }, TIMEOUT);
+
+  afterAll(async () => {
+    const registry = server;
+    try {
+      if (registry) await new Promise<void>((resolve) => registry.close(() => resolve()));
+    } finally {
+      if (scratch) await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    'refuses a manifest whose addons are an npm option or a path, and installs nothing',
+    async () => {
+      const redirected = path.join(requireScratch(), 'redirected');
+      const run = await installFixture('disallowed-app', [`--prefix=${redirected}`, 'file:./addon'], ['--yes']);
+
+      expect(run.result.exitCode).not.toBe(0);
+      const output = run.result.stdout + run.result.stderr;
+      expect(output).toContain('dependencies.nativeAddons.0');
+      expect(output).toContain('dependencies.nativeAddons.1');
+      expect(await fileExists(run.appDir)).toBe(false);
+      expect(await fileExists(redirected)).toBe(false);
+      expect(await fileExists(run.marker)).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'with --confirm-addons and no terminal, skips the addon and says how to add it',
+    async () => {
+      const run = await installFixture('skipped-app', [`${ADDON}@1.0.0`], ['--confirm-addons']);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(run.result.stdout).toContain(`skipped native addons ${ADDON}@1.0.0`);
+      expect(await fileExists(run.marker)).toBe(false);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', ADDON))).toBe(false);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', '@frontmcp', 'sdk', 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'without a terminal, still installs the addon and warns that it runs its install scripts',
+    async () => {
+      const run = await installFixture('warned-app', [ADDON], []);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(run.result.stderr).toContain('--confirm-addons');
+      expect(await fileExists(run.marker)).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'with --yes, installs the addon without a warning',
+    async () => {
+      const run = await installFixture('confirmed-app', [ADDON], ['--yes', '--confirm-addons']);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(run.result.stderr).not.toContain('--confirm-addons');
+      expect(await fileExists(run.marker)).toBe(true);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'on a reinstall, removes an addon saved by an earlier install once it is declined',
+    async () => {
+      const first = await installFixture('reinstalled-app', [ADDON], ['--yes', '--confirm-addons']);
+      expect(first.result.exitCode).toBe(0);
+      expect(await fileExists(path.join(first.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
+      await rm(first.marker, { force: true });
+      // Without node_modules, npm builds the tree from package.json alone.
+      await rm(path.join(first.appDir, 'node_modules'), { recursive: true, force: true });
+
+      const again = await installFixture('reinstalled-app', [ADDON], ['--confirm-addons'], first.root);
+
+      expect(again.result.exitCode).toBe(0);
+      expect(again.result.stdout).toContain(`skipped native addons ${ADDON}`);
+      expect(await fileExists(again.marker)).toBe(false);
+      expect(await fileExists(path.join(again.appDir, 'node_modules', ADDON))).toBe(false);
+      const saved = JSON.parse(await readFile(path.join(again.appDir, 'package.json'))) as {
+        dependencies?: Record<string, string>;
+      };
+      expect(saved.dependencies?.[ADDON]).toBeUndefined();
+      expect(saved.dependencies?.['@frontmcp/sdk']).toBeDefined();
+    },
+    TIMEOUT,
+  );
+});

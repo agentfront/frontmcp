@@ -71,6 +71,7 @@ export function toParsedArgs(
 
   // Package manager
   if (options['registry'] !== undefined) out.registry = options['registry'] as string;
+  if (options['confirmAddons'] !== undefined) out.confirmAddons = options['confirmAddons'] as boolean;
 
   // Dev (issue #398): port conflict handling
   if (options['autoPort'] !== undefined) out.autoPort = options['autoPort'] as boolean;
