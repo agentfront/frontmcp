@@ -19,7 +19,7 @@ import { appDir, ensurePmDirs } from '../pm/paths';
 import { readInstallManifest } from './install-manifest';
 import { runQuestionnaire, writeEnvFile } from './questionnaire';
 import { registerApp } from './registry';
-import { DECLARED_NATIVE_ADDONS, resolveRuntimePackageSpecs } from './runtime-packages';
+import { DECLARED_NATIVE_ADDONS, resolveRuntimePackageSpecs, type RuntimePackageSpecs } from './runtime-packages';
 import { fetchFromGit } from './sources/git';
 import { fetchFromLocal } from './sources/local';
 import { fetchFromNpm } from './sources/npm';
@@ -103,6 +103,11 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     }
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
+    // Runtime packages are externalized from the bundle; the final lists hold no declined addon.
+    const packages = finalInstallPackages(
+      resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons),
+      addons,
+    );
 
     ensurePmDirs();
     fs.mkdirSync(installDir, { recursive: true });
@@ -120,9 +125,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       fs.chmodSync(runnerPath, 0o755);
     }
 
-    // 5. Install runtime packages (externalized from the bundle) and native addons
-    const runtimePackages = resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons);
-    const packagesToInstall = [...runtimePackages.required, ...addons.install];
+    // 5. Install runtime packages and native addons
     console.log(`${c('cyan', '[install]')} installing runtime dependencies...`);
     if (!fs.existsSync(path.join(installDir, 'package.json'))) {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
@@ -130,9 +133,9 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     // An earlier install may have saved an addon declined now; npm would install it again from package.json.
     removeSavedDependencies(installDir, addons.skipped.map(addonName));
     // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
-    const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packagesToInstall];
+    const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packages.required];
     await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
-    await installOptionalPackages(runtimePackages.optional, installDir);
+    await installOptionalPackages(packages.optional, installDir);
     if (addons.skipped.length > 0) {
       console.log(
         `${c('yellow', '[install]')} skipped native addons ${addons.skipped.join(', ')}; to add them: ` +
@@ -199,7 +202,7 @@ async function installOptionalPackages(specs: string[], installDir: string): Pro
   }
 }
 
-interface NativeAddonSelection {
+export interface NativeAddonSelection {
   install: string[];
   skipped: string[];
 }
@@ -211,6 +214,28 @@ function addonName(spec: string): string {
 
 function isDeclaredNativeAddon(spec: string): boolean {
   return (DECLARED_NATIVE_ADDONS as readonly string[]).includes(addonName(spec));
+}
+
+/**
+ * The packages npm installs: the runtime packages and the confirmed addons, in `required`, and the runtime packages the
+ * project lists in `optionalDependencies`, in `optional`. A declined addon is in neither list: an optional one is left
+ * out, and when the app needs it (it is in `required`), the install stops before anything is written.
+ */
+export function finalInstallPackages(runtime: RuntimePackageSpecs, addons: NativeAddonSelection): RuntimePackageSpecs {
+  const declined = new Set(addons.skipped.map(addonName));
+  const needed = [...new Set(runtime.required.map(addonName).filter((name) => declined.has(name)))];
+  if (needed.length > 0) {
+    const list = needed.join(', ');
+    throw new Error(
+      `The app needs ${list} at runtime, and its manifest lists ${list} among the native addons that were not ` +
+        'confirmed. Nothing was installed. To install the app, confirm its native addons: answer yes at the prompt, ' +
+        'or pass --yes.',
+    );
+  }
+  return {
+    required: [...runtime.required, ...addons.install],
+    optional: runtime.optional.filter((spec) => !declined.has(addonName(spec))),
+  };
 }
 
 /** Removes `names` from the dependencies saved in `installDir/package.json`, so `npm install` removes them too. */
