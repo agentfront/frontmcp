@@ -472,10 +472,41 @@ jobs:
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
-          echo "Publishing $PROJECT from $TARBALL with tag $NPM_TAG..."
-          npm publish "$TARBALL" --access public --tag "$NPM_TAG"
+          PACKAGE=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.name + "@" + .version')
+          LOCAL_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 | tr -d '\n')"
 
-          echo "✅ Successfully published $PROJECT"
+          # A version on npm counts as published only when its tarball is this build's tarball.
+          is_published() {
+            local published_integrity
+            published_integrity=$(npm view "$PACKAGE" dist.integrity 2> /dev/null || true)
+            [ -n "$published_integrity" ] || return 1
+            if [ "$published_integrity" != "$LOCAL_INTEGRITY" ]; then
+              echo "::error::$PACKAGE is on npm with other contents ($published_integrity) than this build ($LOCAL_INTEGRITY)"
+              exit 1
+            fi
+          }
+
+          if is_published; then
+            echo "$PACKAGE is already on npm, skipping"
+            exit 0
+          fi
+
+          # npm can fail after its own retry already logged the provenance (409 from the transparency log); a new attempt signs again.
+          for attempt in 1 2 3; do
+            echo "Publishing $PACKAGE with tag $NPM_TAG (attempt $attempt of 3)..."
+            if npm publish "$TARBALL" --access public --tag "$NPM_TAG"; then
+              echo "✅ Successfully published $PACKAGE"
+              exit 0
+            fi
+            sleep $((attempt * 15))
+            if is_published; then
+              echo "$PACKAGE reached npm despite the error"
+              exit 0
+            fi
+          done
+
+          echo "::error::Could not publish $PACKAGE after 3 attempts"
+          exit 1
 
       - name: Job summary
         if: success()
