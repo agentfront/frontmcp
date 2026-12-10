@@ -5,6 +5,8 @@
 
 import 'reflect-metadata';
 
+import { RedisStorageAdapter } from '@frontmcp/utils';
+
 import { App } from '../../common/decorators/app.decorator';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
@@ -49,14 +51,20 @@ interface HaScope {
 describe('Scope HA Redis client (#646)', () => {
   const originalMode = process.env['FRONTMCP_DEPLOYMENT_MODE'];
   const scopes: HaScope[] = [];
+  let storeConnect: jest.SpyInstance;
 
   beforeEach(() => {
     jest.clearAllMocks();
     process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'distributed';
+    // The session store's own client would resolve the fixture host; fail its connect at once instead (#1941)
+    storeConnect = jest
+      .spyOn(RedisStorageAdapter.prototype, 'connect')
+      .mockRejectedValue(new Error('no Redis in this test'));
   });
 
   afterEach(async () => {
     await Promise.all(scopes.splice(0).map((s) => s.dispose().catch(() => undefined)));
+    storeConnect.mockRestore();
     if (originalMode === undefined) delete process.env['FRONTMCP_DEPLOYMENT_MODE'];
     else process.env['FRONTMCP_DEPLOYMENT_MODE'] = originalMode;
   });
@@ -82,6 +90,8 @@ describe('Scope HA Redis client (#646)', () => {
       expect.objectContaining({ host: 'redis.internal', port: 6380, label: 'ha-subscriber' }),
     );
     expect(scope.haManager).toBeDefined();
+    // Startup already tried the session store and closed it, before any network
+    expect(storeConnect).toHaveBeenCalled();
     await new Promise((resolve) => setImmediate(resolve));
     expect(fakeClient.subscribe).toHaveBeenCalledWith(expect.stringMatching(/^mcp:ha:notify:/));
     // Heartbeat wrote through the client, not through the config object.
