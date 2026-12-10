@@ -92,7 +92,7 @@ export {
   type CloudflareDurableObjectAdapterOptions,
   type CloudflareKvAdapterOptions,
 } from '@frontmcp/utils';
-export type { ManagedEdgeOptions } from './managed';
+export type { ManagedEdgeConfirmOptions, ManagedEdgeOptions } from './managed';
 export { buildManagedOpenApiPluginOptions } from './managed';
 export {
   createKvBundleCache,
