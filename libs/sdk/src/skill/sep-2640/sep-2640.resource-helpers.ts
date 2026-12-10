@@ -18,6 +18,7 @@ import { PublicMcpError, ResourceNotFoundError } from '../../errors';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
 import { assertSkillAuthorized, filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
+import { createSkillEntryResolver } from '../skill-entry.resolver';
 import { externalSkillEntry } from '../skill-external-entry';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
@@ -57,7 +58,17 @@ export async function getExternalProviderSkills(scope: ScopeEntry): Promise<Skil
   const registry = scope.skills;
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return [];
   const { skills } = await registry.listSkills({ limit: Number.MAX_SAFE_INTEGER });
-  return skills.filter((metadata) => !registry.findByName(metadata.name));
+  const registered = registeredSkillAddresses(registry);
+  return skills.filter((metadata) => !registered(metadata.name) && !registered(metadata.id ?? metadata.name));
+}
+
+/** Whether `name` is a registered skill's id, name, qualified name, path or alias, which the provider never serves. */
+function registeredSkillAddresses(registry: NonNullable<ScopeEntry['skills']>): (name: string) => boolean {
+  const resolve = createSkillEntryResolver(registry);
+  const addresses = new Set(
+    registry.getSkills(true).flatMap((skill) => [skill.getSkillPath(), ...skillAliases(skill)]),
+  );
+  return (name) => addresses.has(name) || resolve(name) !== undefined;
 }
 
 /**
@@ -79,8 +90,11 @@ export async function loadExternalProviderSkill(
 ): Promise<SkillContent | undefined> {
   const registry = scope.skills;
   if (registry?.getExternalProvider()?.isReadOnly() !== true) return undefined;
-  if (skillPath.includes('/') || registry.findByName(skillPath)) return undefined;
-  return (await registry.loadSkill(skillPath))?.skill;
+  const registered = registeredSkillAddresses(registry);
+  if (skillPath.includes('/') || registered(skillPath)) return undefined;
+  const skill = (await registry.loadSkill(skillPath))?.skill;
+  // Content that turns out to be a registered skill is served only through that skill's own URI
+  return skill && !registered(skill.id) && !registered(skill.name) ? skill : undefined;
 }
 
 /**
