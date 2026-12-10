@@ -109,6 +109,8 @@ export interface ParsedArgs {
   showConflict?: boolean;
   // Install flags
   registry?: string;
+  /** `frontmcp install --confirm-addons`: without a terminal, skip unconfirmed native addons unless `--yes`. */
+  confirmAddons?: boolean;
   // Create --nx flag
   nx?: boolean;
   // Issue #399 — `frontmcp dev` watch-aware stdio bridge
@@ -187,6 +189,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     else if (a === '--nx') out.nx = true;
     // Install flags
     else if (a === '--registry') out.registry = argv[++i];
+    else if (a === '--confirm-addons') out.confirmAddons = true;
     else out._.push(a);
   }
   return out;
