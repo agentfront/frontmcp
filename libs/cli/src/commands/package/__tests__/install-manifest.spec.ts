@@ -25,6 +25,18 @@ describe('isRegistryAddonSpec', () => {
     'sharp@latest',
     'addon@>=1.0.0 <2 || ^3',
     'addon@1.x',
+    'addon@>=1 <3',
+    'addon@^1 || ^2',
+    'addon@1.0.0 - 2.0.0',
+    'addon@>= 1.2.3',
+    'addon@~1.2.3',
+    'addon@<2.0.0-0',
+    'addon@1.2.3-rc.1+build.5',
+    'addon@v1.0.0',
+    'addon@*',
+    'addon@next',
+    'addon@beta.1',
+    'addon@canary_2024-12',
   ])('accepts %p', (spec) => {
     expect(isRegistryAddonSpec(spec)).toBe(true);
   });
@@ -51,6 +63,15 @@ describe('isRegistryAddonSpec', () => {
     'addon@1.0.0.tgz',
     'addon.tar@1',
     'addon@',
+    'addon@>=',
+    'addon@>=1 <',
+    'addon@^1 ||',
+    'addon@foo bar',
+    'addon@1.2.3.4',
+    'addon@01.2.3',
+    'addon@1.2.3-',
+    'addon@v1.x.y',
+    'addon@^1 | ^2',
     '@scope',
     '.addon',
     '',
@@ -99,9 +120,27 @@ describe('readInstallManifest', () => {
     ['dependencies.nativeAddons', { dependencies: { system: [], nativeAddons: 'better-sqlite3' } }],
     ['network.defaultPort', { network: { defaultPort: '3000' } }],
     ['setup.steps', { setup: { steps: {} } }],
+    ['setup.steps.0.jsonSchema', { setup: { steps: [{ id: 'token', prompt: 'Token', env: 'TOKEN' }] } }],
+    [
+      'setup.steps.0.jsonSchema',
+      { setup: { steps: [{ id: 'token', prompt: 'Token', env: 'TOKEN', jsonSchema: 'string' }] } },
+    ],
+    [
+      'setup.steps.0.jsonSchema',
+      { setup: { steps: [{ id: 'token', prompt: 'Token', env: 'TOKEN', jsonSchema: [] }] } },
+    ],
   ])('rejects a manifest with a wrong %s', (field, override) => {
     const file = write({ ...validManifest, ...override });
 
-    expect(() => readInstallManifest(file)).toThrow(new RegExp(`- ${field.replace('.', '\\.')}`));
+    expect(() => readInstallManifest(file)).toThrow(new RegExp(`- ${field.replaceAll('.', '\\.')}:`));
+  });
+
+  it('accepts a setup step whose jsonSchema is an empty object', () => {
+    const manifest = {
+      ...validManifest,
+      setup: { steps: [{ id: 'token', prompt: 'Token', env: 'TOKEN', jsonSchema: {} }] },
+    };
+
+    expect(readInstallManifest(write(manifest))).toEqual(manifest);
   });
 });
