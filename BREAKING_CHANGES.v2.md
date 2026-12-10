@@ -2399,3 +2399,25 @@ const client = await connect(config); // without it: MissingPackageError naming 
 ```
 
 **Automatic fix:** no
+
+## BC2-164: A scaffolded project no longer depends on @frontmcp/adapters
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `dependencies`, although the project it writes imports nothing from it: a production install carried the OpenAPI adapter's tooling (`mcp-from-openapi`, the JSON Schema reference parser, `js-yaml`) for nothing. In 2.0 the scaffold leaves it out. Existing projects are not changed. To prepare: nothing for a new project. When you add an adapter such as `OpenapiAdapter`, install the package first: `npm i @frontmcp/adapters`. Until then, an import of it fails to compile with `Cannot find module '@frontmcp/adapters'`.
+
+**Before:**
+
+```json
+// 1.x: package.json written by frontmcp create
+{ "dependencies": { "@frontmcp/sdk": "1.15.4", "@frontmcp/adapters": "1.15.4" } }
+```
+
+**After:**
+
+```json
+// 2.0: add @frontmcp/adapters when an app uses an adapter
+{ "dependencies": { "@frontmcp/sdk": "2.0.0" } }
+```
+
+**Automatic fix:** no

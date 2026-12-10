@@ -1995,7 +1995,6 @@ async function upsertPackageJsonWithTarget(
     engines: PM_CONFIG[pm].engines,
     dependencies: {
       '@frontmcp/sdk': frontmcpLibRange,
-      '@frontmcp/adapters': frontmcpLibRange,
       tslib: '^2.5.0',
       zod: '^4.0.0',
       'reflect-metadata': '^0.2.2',

@@ -221,6 +221,7 @@ One port precedence, the environment before `.env` files, and YAML read with js-
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-161](BREAKING_CHANGES.v2.md#bc2-161-complex-yaml-keys-and-set-are-refused-on-js-yaml-5): Complex YAML keys and !!set are refused on js-yaml 5
 - [BC2-162](BREAKING_CHANGES.v2.md#bc2-162-a-scaffolded-project-lists-the-frontmcp-cli-in-devdependencies): A scaffolded project lists the frontmcp CLI in devDependencies
+- [BC2-164](BREAKING_CHANGES.v2.md#bc2-164-a-scaffolded-project-no-longer-depends-on-frontmcpadapters): A scaffolded project no longer depends on @frontmcp/adapters
 
 - **BC2-022:** one port order, most important first: `frontmcp dev --port`, `PORT` in the environment, a `PORT` in
   `.env`, `@FrontMcp({ http: { port } })`, the CLI config port (`transport.http.port`, a deployment's
@@ -762,6 +763,8 @@ The Anthropic adapter, step scheduling and run errors.
 - **BC2-162:** `frontmcp create` and `frontmcp create --nx` put the `frontmcp` CLI in `devDependencies`, so a production
   install leaves out the CLI and its build toolchain. Nothing to change in an existing project; to trim it the same
   way, run `npm i -D frontmcp`, unless a production process of your own runs the `frontmcp` command.
+- **BC2-164:** `frontmcp create` no longer adds `@frontmcp/adapters`, which the project it writes never imports. Run
+  `npm i @frontmcp/adapters` before you add an adapter such as `OpenapiAdapter`.
 
 ### Servers in the browser
 
