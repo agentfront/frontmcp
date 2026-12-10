@@ -125,13 +125,14 @@ test('resolveLocation walks up nested node_modules like Node', () => {
   assert.equal(resolveLocation(packages, '', 'missing'), undefined);
 });
 
-test('lockfileGraph follows dependencies, required peers and the root dev ones, not optional peers', () => {
+test('lockfileGraph follows dependencies, installed peers, optional ones too, and the root dev ones', () => {
+  // npm keeps an installed optional peer under --omit=dev, so it is an edge; one nobody installed is not in the graph
   const packages = {
     '': { dependencies: { a: '1' }, devDependencies: { d: '1' } },
     'node_modules/a': {
       dependencies: { b: '1' },
-      peerDependencies: { c: '1', p: '1' },
-      peerDependenciesMeta: { p: { optional: true } },
+      peerDependencies: { c: '1', p: '1', q: '1' },
+      peerDependenciesMeta: { p: { optional: true }, q: { optional: true } },
     },
     'node_modules/b': {},
     'node_modules/c': {},
@@ -140,7 +141,7 @@ test('lockfileGraph follows dependencies, required peers and the root dev ones, 
   };
   const graph = lockfileGraph(packages);
   assert.deepEqual(graph.get(''), ['node_modules/a', 'node_modules/d']);
-  assert.deepEqual(graph.get('node_modules/a'), ['node_modules/b', 'node_modules/c']);
+  assert.deepEqual(graph.get('node_modules/a'), ['node_modules/b', 'node_modules/c', 'node_modules/p']);
 });
 
 test('exclusiveBytes frees a package and what only it reaches, not what another path keeps', () => {
