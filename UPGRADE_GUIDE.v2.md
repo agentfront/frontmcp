@@ -75,8 +75,9 @@ and `npx nx migrate --run-migrations`, then the same for `24`. npm refuses `@fro
 config of your own, add `entities` next to `jose` in `transformIgnorePatterns`.
 
 **MCP client (BC2-163).** `npm i @frontmcp/sdk` no longer installs `@modelcontextprotocol/client`. A server that calls
-`connect()` (or `connectOpenAI()` and the other `connect*()`), has `App.remote()` or `Agent.remote()` apps, or is
-bundled for a browser or a Worker without `@frontmcp/react` or `@frontmcp/edge`, adds it: `npm i @modelcontextprotocol/client`.
+`connect()` (or `connectOpenAI()` and the other `connect*()`, or `server.connect()` on a `create()` server), has
+`App.remote()` or `Agent.remote()` apps, or is bundled for a browser or a Worker without `@frontmcp/react` or
+`@frontmcp/edge`, adds it: `npm i @modelcontextprotocol/client`.
 `@frontmcp/testing` brings it for tests.
 
 Steps for packages:
