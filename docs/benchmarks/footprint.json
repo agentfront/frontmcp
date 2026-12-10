@@ -1,0 +1,1398 @@
+{
+  "date": "2026-12-10T20:22:49.317Z",
+  "environment": {
+    "node": "v24.22.1",
+    "npm": "11.19.1",
+    "os": "Darwin 25.6.0 arm64",
+    "cpu": "Apple M4 Pro (14 cores)",
+    "memory": 51539607552,
+    "loadAverage": [
+      119.9,
+      80.5
+    ],
+    "wrangler": "4.172.1",
+    "miniflare": "5.20261207.1"
+  },
+  "quick": false,
+  "runs": 30,
+  "workerRuns": 15,
+  "sdkVersion": "1.15.4",
+  "official": {
+    "server": "2.4.0",
+    "node": "2.1.2",
+    "zod": "4.6.7"
+  },
+  "install": {
+    "sdk": {
+      "packages": 38,
+      "bytes": 63716915,
+      "diskBytes": 82538496,
+      "largest": [
+        {
+          "name": "@frontmcp/sdk",
+          "version": "1.15.4",
+          "bytes": 23374188,
+          "chain": "@frontmcp/sdk"
+        },
+        {
+          "name": "@modelcontextprotocol/client",
+          "version": "2.4.0",
+          "bytes": 7311863,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client"
+        },
+        {
+          "name": "@modelcontextprotocol/server",
+          "version": "2.4.0",
+          "bytes": 7023377,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/server"
+        },
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "@frontmcp/sdk > @frontmcp/lazy-zod > zod"
+        },
+        {
+          "name": "@frontmcp/auth",
+          "version": "1.15.4",
+          "bytes": 3284587,
+          "chain": "@frontmcp/sdk > @frontmcp/auth"
+        },
+        {
+          "name": "undici",
+          "version": "7.30.5",
+          "bytes": 1715046,
+          "chain": "@frontmcp/sdk > undici"
+        },
+        {
+          "name": "js-yaml",
+          "version": "5.6.0",
+          "bytes": 1667998,
+          "chain": "@frontmcp/sdk > @frontmcp/utils > js-yaml"
+        },
+        {
+          "name": "@frontmcp/uipack",
+          "version": "1.15.4",
+          "bytes": 1500173,
+          "chain": "@frontmcp/sdk > @frontmcp/uipack"
+        },
+        {
+          "name": "@enclave-vm/ast",
+          "version": "2.21.4",
+          "bytes": 1406191,
+          "chain": "@frontmcp/sdk > @frontmcp/utils > @enclave-vm/ast"
+        },
+        {
+          "name": "@frontmcp/utils",
+          "version": "1.15.4",
+          "bytes": 1383292,
+          "chain": "@frontmcp/sdk > @frontmcp/utils"
+        },
+        {
+          "name": "@modelcontextprotocol/core",
+          "version": "2.4.0",
+          "bytes": 1370840,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/core"
+        },
+        {
+          "name": "hono",
+          "version": "4.13.24",
+          "bytes": 1321013,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/node > hono"
+        }
+      ],
+      "candidates": [
+        {
+          "name": "@frontmcp/protocol",
+          "version": "1.15.4",
+          "bytes": 1272477,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol",
+          "savesBytes": 18935079,
+          "savesPackages": 16
+        },
+        {
+          "name": "@modelcontextprotocol/client",
+          "version": "2.4.0",
+          "bytes": 7311863,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client",
+          "savesBytes": 7652066,
+          "savesPackages": 10
+        },
+        {
+          "name": "@frontmcp/utils",
+          "version": "1.15.4",
+          "bytes": 1383292,
+          "chain": "@frontmcp/sdk > @frontmcp/utils",
+          "savesBytes": 7163699,
+          "savesPackages": 10
+        },
+        {
+          "name": "@modelcontextprotocol/server",
+          "version": "2.4.0",
+          "bytes": 7023377,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/server",
+          "savesBytes": 7023377,
+          "savesPackages": 1
+        },
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "@frontmcp/sdk > @frontmcp/lazy-zod > zod",
+          "savesBytes": 6148944,
+          "savesPackages": 1
+        },
+        {
+          "name": "@frontmcp/auth",
+          "version": "1.15.4",
+          "bytes": 3284587,
+          "chain": "@frontmcp/sdk > @frontmcp/auth",
+          "savesBytes": 3284587,
+          "savesPackages": 1
+        },
+        {
+          "name": "@enclave-vm/ast",
+          "version": "2.21.4",
+          "bytes": 1406191,
+          "chain": "@frontmcp/sdk > @frontmcp/utils > @enclave-vm/ast",
+          "savesBytes": 2312766,
+          "savesPackages": 5
+        },
+        {
+          "name": "js-yaml",
+          "version": "5.6.0",
+          "bytes": 1667998,
+          "chain": "@frontmcp/sdk > @frontmcp/utils > js-yaml",
+          "savesBytes": 1845841,
+          "savesPackages": 2
+        },
+        {
+          "name": "@frontmcp/uipack",
+          "version": "1.15.4",
+          "bytes": 1500173,
+          "chain": "@frontmcp/sdk > @frontmcp/uipack",
+          "savesBytes": 1827841,
+          "savesPackages": 2
+        },
+        {
+          "name": "undici",
+          "version": "7.30.5",
+          "bytes": 1715046,
+          "chain": "@frontmcp/sdk > undici",
+          "savesBytes": 1715046,
+          "savesPackages": 1
+        },
+        {
+          "name": "@modelcontextprotocol/node",
+          "version": "2.1.2",
+          "bytes": 153446,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/node",
+          "savesBytes": 1616319,
+          "savesPackages": 3
+        },
+        {
+          "name": "@modelcontextprotocol/core",
+          "version": "2.4.0",
+          "bytes": 1370840,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/core",
+          "savesBytes": 1370840,
+          "savesPackages": 1
+        }
+      ]
+    },
+    "officialServer": {
+      "packages": 3,
+      "bytes": 14544528,
+      "diskBytes": 17195008,
+      "largest": [
+        {
+          "name": "@modelcontextprotocol/server",
+          "version": "2.4.0",
+          "bytes": 7023377,
+          "chain": "@modelcontextprotocol/server"
+        },
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "@modelcontextprotocol/server > zod"
+        },
+        {
+          "name": "@modelcontextprotocol/core",
+          "version": "2.4.0",
+          "bytes": 1370840,
+          "chain": "@modelcontextprotocol/server > @modelcontextprotocol/core"
+        }
+      ],
+      "candidates": [
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "@modelcontextprotocol/server > zod",
+          "savesBytes": 6148944,
+          "savesPackages": 1
+        },
+        {
+          "name": "@modelcontextprotocol/core",
+          "version": "2.4.0",
+          "bytes": 1370840,
+          "chain": "@modelcontextprotocol/server > @modelcontextprotocol/core",
+          "savesBytes": 1370840,
+          "savesPackages": 1
+        }
+      ]
+    },
+    "minimalApp": {
+      "packages": 81,
+      "bytes": 131040118,
+      "diskBytes": 157057024,
+      "largest": [
+        {
+          "name": "@rspack/binding-darwin-arm64",
+          "version": "1.7.12",
+          "bytes": 40937833,
+          "chain": "frontmcp > @rspack/core > @rspack/binding > @rspack/binding-darwin-arm64"
+        },
+        {
+          "name": "@frontmcp/sdk",
+          "version": "1.15.4",
+          "bytes": 23374188,
+          "chain": "@frontmcp/sdk"
+        },
+        {
+          "name": "@esbuild/darwin-arm64",
+          "version": "0.28.2",
+          "bytes": 10591409,
+          "chain": "frontmcp > esbuild > @esbuild/darwin-arm64"
+        },
+        {
+          "name": "@modelcontextprotocol/client",
+          "version": "2.4.0",
+          "bytes": 7311863,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client"
+        },
+        {
+          "name": "@modelcontextprotocol/server",
+          "version": "2.4.0",
+          "bytes": 7023377,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/server"
+        },
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "zod"
+        },
+        {
+          "name": "@frontmcp/skills",
+          "version": "1.15.4",
+          "bytes": 4381125,
+          "chain": "frontmcp > @frontmcp/skills"
+        },
+        {
+          "name": "@frontmcp/auth",
+          "version": "1.15.4",
+          "bytes": 3284587,
+          "chain": "@frontmcp/adapters > @frontmcp/auth"
+        },
+        {
+          "name": "frontmcp",
+          "version": "1.15.4",
+          "bytes": 2154871,
+          "chain": "frontmcp"
+        },
+        {
+          "name": "undici",
+          "version": "7.30.5",
+          "bytes": 1715046,
+          "chain": "@frontmcp/sdk > undici"
+        },
+        {
+          "name": "js-yaml",
+          "version": "5.6.0",
+          "bytes": 1667998,
+          "chain": "@frontmcp/adapters > @frontmcp/utils > js-yaml"
+        },
+        {
+          "name": "@rspack/core",
+          "version": "1.7.12",
+          "bytes": 1544488,
+          "chain": "frontmcp > @rspack/core"
+        }
+      ],
+      "candidates": [
+        {
+          "name": "frontmcp",
+          "version": "1.15.4",
+          "bytes": 2154871,
+          "chain": "frontmcp",
+          "savesBytes": 62227146,
+          "savesPackages": 25
+        },
+        {
+          "name": "@rspack/core",
+          "version": "1.7.12",
+          "bytes": 1544488,
+          "chain": "frontmcp > @rspack/core",
+          "savesBytes": 43464548,
+          "savesPackages": 10
+        },
+        {
+          "name": "@rspack/binding",
+          "version": "1.7.12",
+          "bytes": 113218,
+          "chain": "frontmcp > @rspack/core > @rspack/binding",
+          "savesBytes": 41051051,
+          "savesPackages": 2
+        },
+        {
+          "name": "@rspack/binding-darwin-arm64",
+          "version": "1.7.12",
+          "bytes": 40937833,
+          "chain": "frontmcp > @rspack/core > @rspack/binding > @rspack/binding-darwin-arm64",
+          "savesBytes": 40937833,
+          "savesPackages": 1
+        },
+        {
+          "name": "@frontmcp/protocol",
+          "version": "1.15.4",
+          "bytes": 1272477,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol",
+          "savesBytes": 18935079,
+          "savesPackages": 16
+        },
+        {
+          "name": "esbuild",
+          "version": "0.28.2",
+          "bytes": 147361,
+          "chain": "frontmcp > esbuild",
+          "savesBytes": 10738770,
+          "savesPackages": 2
+        },
+        {
+          "name": "@esbuild/darwin-arm64",
+          "version": "0.28.2",
+          "bytes": 10591409,
+          "chain": "frontmcp > esbuild > @esbuild/darwin-arm64",
+          "savesBytes": 10591409,
+          "savesPackages": 1
+        },
+        {
+          "name": "@modelcontextprotocol/client",
+          "version": "2.4.0",
+          "bytes": 7311863,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client",
+          "savesBytes": 7652066,
+          "savesPackages": 10
+        },
+        {
+          "name": "@modelcontextprotocol/server",
+          "version": "2.4.0",
+          "bytes": 7023377,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/server",
+          "savesBytes": 7023377,
+          "savesPackages": 1
+        },
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "zod",
+          "savesBytes": 6148944,
+          "savesPackages": 1
+        },
+        {
+          "name": "@frontmcp/utils",
+          "version": "1.15.4",
+          "bytes": 1383292,
+          "chain": "@frontmcp/adapters > @frontmcp/utils",
+          "savesBytes": 5317858,
+          "savesPackages": 8
+        },
+        {
+          "name": "@frontmcp/skills",
+          "version": "1.15.4",
+          "bytes": 4381125,
+          "chain": "frontmcp > @frontmcp/skills",
+          "savesBytes": 4381125,
+          "savesPackages": 1
+        }
+      ]
+    },
+    "officialApp": {
+      "packages": 6,
+      "bytes": 16162163,
+      "diskBytes": 20586496,
+      "largest": [
+        {
+          "name": "@modelcontextprotocol/server",
+          "version": "2.4.0",
+          "bytes": 7023377,
+          "chain": "@modelcontextprotocol/server"
+        },
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "zod"
+        },
+        {
+          "name": "@modelcontextprotocol/core",
+          "version": "2.4.0",
+          "bytes": 1370840,
+          "chain": "@modelcontextprotocol/server > @modelcontextprotocol/core"
+        },
+        {
+          "name": "hono",
+          "version": "4.13.24",
+          "bytes": 1321013,
+          "chain": "@modelcontextprotocol/node > hono"
+        },
+        {
+          "name": "@modelcontextprotocol/node",
+          "version": "2.1.2",
+          "bytes": 153446,
+          "chain": "@modelcontextprotocol/node"
+        },
+        {
+          "name": "@hono/node-server",
+          "version": "2.1.11",
+          "bytes": 141860,
+          "chain": "@modelcontextprotocol/node > @hono/node-server"
+        }
+      ],
+      "candidates": [
+        {
+          "name": "zod",
+          "version": "4.6.7",
+          "bytes": 6148944,
+          "chain": "zod",
+          "savesBytes": 6148944,
+          "savesPackages": 1
+        },
+        {
+          "name": "@modelcontextprotocol/node",
+          "version": "2.1.2",
+          "bytes": 153446,
+          "chain": "@modelcontextprotocol/node",
+          "savesBytes": 1616319,
+          "savesPackages": 3
+        },
+        {
+          "name": "@modelcontextprotocol/core",
+          "version": "2.4.0",
+          "bytes": 1370840,
+          "chain": "@modelcontextprotocol/server > @modelcontextprotocol/core",
+          "savesBytes": 1370840,
+          "savesPackages": 1
+        },
+        {
+          "name": "hono",
+          "version": "4.13.24",
+          "bytes": 1321013,
+          "chain": "@modelcontextprotocol/node > hono",
+          "savesBytes": 1321013,
+          "savesPackages": 1
+        },
+        {
+          "name": "@hono/node-server",
+          "version": "2.1.11",
+          "bytes": 141860,
+          "chain": "@modelcontextprotocol/node > @hono/node-server",
+          "savesBytes": 141860,
+          "savesPackages": 1
+        }
+      ]
+    },
+    "workerApp": {
+      "packages": 437,
+      "bytes": 453779181,
+      "diskBytes": 547500032,
+      "largest": [
+        {
+          "name": "@cloudflare/workerd-darwin-arm64",
+          "version": "1.20261208.1",
+          "bytes": 154219124,
+          "chain": "wrangler > workerd > @cloudflare/workerd-darwin-arm64"
+        },
+        {
+          "name": "@rspack/binding-darwin-arm64",
+          "version": "1.7.12",
+          "bytes": 40937833,
+          "chain": "frontmcp > @rspack/core > @rspack/binding > @rspack/binding-darwin-arm64"
+        },
+        {
+          "name": "cloudflare",
+          "version": "5.2.0",
+          "bytes": 26387355,
+          "chain": "wrangler > cloudflare"
+        },
+        {
+          "name": "typescript",
+          "version": "5.9.3",
+          "bytes": 23625066,
+          "chain": "typescript"
+        },
+        {
+          "name": "@frontmcp/sdk",
+          "version": "1.15.4",
+          "bytes": 23374188,
+          "chain": "@frontmcp/sdk"
+        },
+        {
+          "name": "@img/sharp-libvips-darwin-arm64",
+          "version": "1.3.4",
+          "bytes": 18243502,
+          "chain": "wrangler > miniflare > sharp > @img/sharp-libvips-darwin-arm64"
+        },
+        {
+          "name": "miniflare",
+          "version": "5.20261208.1",
+          "bytes": 12276662,
+          "chain": "wrangler > miniflare"
+        },
+        {
+          "name": "@esbuild/darwin-arm64",
+          "version": "0.28.2",
+          "bytes": 10591409,
+          "chain": "frontmcp > esbuild > @esbuild/darwin-arm64"
+        },
+        {
+          "name": "wrangler",
+          "version": "4.173.1",
+          "bytes": 9270920,
+          "chain": "wrangler"
+        },
+        {
+          "name": "@swc/core-darwin-arm64",
+          "version": "1.16.30",
+          "bytes": 8082496,
+          "chain": "@swc/core > @swc/core-darwin-arm64"
+        },
+        {
+          "name": "@modelcontextprotocol/client",
+          "version": "2.4.0",
+          "bytes": 7311863,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client"
+        },
+        {
+          "name": "@modelcontextprotocol/server",
+          "version": "2.4.0",
+          "bytes": 7023377,
+          "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/server"
+        }
+      ],
+      "candidates": [
+        {
+          "name": "wrangler",
+          "version": "4.173.1",
+          "bytes": 9270920,
+          "chain": "wrangler",
+          "savesBytes": 252815322,
+          "savesPackages": 74
+        },
+        {
+          "name": "workerd",
+          "version": "1.20261208.1",
+          "bytes": 5078457,
+          "chain": "wrangler > workerd",
+          "savesBytes": 159297581,
+          "savesPackages": 2
+        },
+        {
+          "name": "@cloudflare/workerd-darwin-arm64",
+          "version": "1.20261208.1",
+          "bytes": 154219124,
+          "chain": "wrangler > workerd > @cloudflare/workerd-darwin-arm64",
+          "savesBytes": 154219124,
+          "savesPackages": 1
+        },
+        {
+          "name": "frontmcp",
+          "version": "1.15.4",
+          "bytes": 2154871,
+          "chain": "frontmcp",
+          "savesBytes": 51269182,
+          "savesPackages": 21
+        },
+        {
+          "name": "@rspack/core",
+          "version": "1.7.12",
+          "bytes": 1544488,
+          "chain": "frontmcp > @rspack/core",
+          "savesBytes": 43464548,
+          "savesPackages": 10
+        },
+        {
+          "name": "miniflare",
+          "version": "5.20261208.1",
+          "bytes": 12276662,
+          "chain": "wrangler > miniflare",
+          "savesBytes": 41093013,
+          "savesPackages": 20
+        },
+        {
+          "name": "@rspack/binding",
+          "version": "1.7.12",
+          "bytes": 113218,
+          "chain": "frontmcp > @rspack/core > @rspack/binding",
+          "savesBytes": 41051051,
+          "savesPackages": 2
+        },
+        {
+          "name": "@rspack/binding-darwin-arm64",
+          "version": "1.7.12",
+          "bytes": 40937833,
+          "chain": "frontmcp > @rspack/core > @rspack/binding > @rspack/binding-darwin-arm64",
+          "savesBytes": 40937833,
+          "savesPackages": 1
+        },
+        {
+          "name": "cloudflare",
+          "version": "5.2.0",
+          "bytes": 26387355,
+          "chain": "wrangler > cloudflare",
+          "savesBytes": 30539925,
+          "savesPackages": 36
+        },
+        {
+          "name": "jest",
+          "version": "30.5.2",
+          "bytes": 6698,
+          "chain": "jest",
+          "savesBytes": 28704992,
+          "savesPackages": 223
+        },
+        {
+          "name": "typescript",
+          "version": "5.9.3",
+          "bytes": 23625066,
+          "chain": "typescript",
+          "savesBytes": 23625066,
+          "savesPackages": 1
+        },
+        {
+          "name": "sharp",
+          "version": "0.35.5",
+          "bytes": 962168,
+          "chain": "wrangler > miniflare > sharp",
+          "savesBytes": 19571165,
+          "savesPackages": 4
+        }
+      ]
+    }
+  },
+  "tarballs": {
+    "frontmcp": {
+      "@frontmcp/auth": {
+        "version": "1.15.4",
+        "tarballBytes": 728964,
+        "unpackedBytes": 3284587,
+        "files": 534
+      },
+      "@frontmcp/di": {
+        "version": "1.15.4",
+        "tarballBytes": 29642,
+        "unpackedBytes": 117759,
+        "files": 31
+      },
+      "@frontmcp/guard": {
+        "version": "1.15.4",
+        "tarballBytes": 31292,
+        "unpackedBytes": 118110,
+        "files": 31
+      },
+      "@frontmcp/lazy-zod": {
+        "version": "1.15.4",
+        "tarballBytes": 93017,
+        "unpackedBytes": 426535,
+        "files": 18
+      },
+      "@frontmcp/protocol": {
+        "version": "1.15.4",
+        "tarballBytes": 258217,
+        "unpackedBytes": 1272477,
+        "files": 73
+      },
+      "@frontmcp/sdk": {
+        "version": "1.15.4",
+        "tarballBytes": 5205545,
+        "unpackedBytes": 23374188,
+        "files": 3418
+      },
+      "@frontmcp/uipack": {
+        "version": "1.15.4",
+        "tarballBytes": 395442,
+        "unpackedBytes": 1500173,
+        "files": 143
+      },
+      "@frontmcp/utils": {
+        "version": "1.15.4",
+        "tarballBytes": 364546,
+        "unpackedBytes": 1383292,
+        "files": 303
+      }
+    },
+    "official": {
+      "@modelcontextprotocol/server": {
+        "version": "2.4.0",
+        "tarballBytes": 1680027,
+        "unpackedBytes": 7023377,
+        "files": 117
+      },
+      "@modelcontextprotocol/core": {
+        "version": "2.4.0",
+        "tarballBytes": 157584,
+        "unpackedBytes": 1370840,
+        "files": 37
+      },
+      "@modelcontextprotocol/node": {
+        "version": "2.1.2",
+        "tarballBytes": 36247,
+        "unpackedBytes": 153446,
+        "files": 11
+      }
+    }
+  },
+  "startup": {
+    "emptyNode": {
+      "exitMs": {
+        "median": 23.9,
+        "p95": 26.8,
+        "min": 21.5,
+        "max": 27
+      }
+    },
+    "frontmcp": {
+      "stdio": {
+        "initializeMs": {
+          "median": 144.9,
+          "p95": 153.8,
+          "min": 138.7,
+          "max": 157.3
+        },
+        "firstCallMs": {
+          "median": 150.4,
+          "p95": 159,
+          "min": 143.4,
+          "max": 163.1
+        },
+        "rssKiB": {
+          "median": 102432,
+          "p95": 102960,
+          "min": 101968,
+          "max": 103120
+        }
+      },
+      "http": {
+        "listenMs": {
+          "median": 154.4,
+          "p95": 167.3,
+          "min": 149.3,
+          "max": 169.9
+        },
+        "initializeMs": {
+          "median": 171.8,
+          "p95": 185.1,
+          "min": 165.5,
+          "max": 198.7
+        },
+        "firstCallMs": {
+          "median": 180.1,
+          "p95": 194.3,
+          "min": 173.8,
+          "max": 208.4
+        },
+        "rssKiB": {
+          "median": 110480,
+          "p95": 111376,
+          "min": 110032,
+          "max": 111712
+        }
+      }
+    },
+    "official": {
+      "stdio": {
+        "initializeMs": {
+          "median": 82,
+          "p95": 88.5,
+          "min": 78.4,
+          "max": 89.1
+        },
+        "firstCallMs": {
+          "median": 83.9,
+          "p95": 90.3,
+          "min": 80.3,
+          "max": 90.9
+        },
+        "rssKiB": {
+          "median": 76032,
+          "p95": 76432,
+          "min": 75552,
+          "max": 76480
+        }
+      },
+      "http": {
+        "listenMs": {
+          "median": 100.8,
+          "p95": 109.7,
+          "min": 95,
+          "max": 110.7
+        },
+        "initializeMs": {
+          "median": 114.3,
+          "p95": 123.1,
+          "min": 109.2,
+          "max": 132.6
+        },
+        "firstCallMs": {
+          "median": 118.6,
+          "p95": 127.2,
+          "min": 113.6,
+          "max": 141.2
+        },
+        "rssKiB": {
+          "median": 90208,
+          "p95": 90720,
+          "min": 89904,
+          "max": 90736
+        }
+      }
+    }
+  },
+  "worker": {
+    "installedToBundle": [
+      "croner"
+    ],
+    "bundles": {
+      "frontmcpTarget": {
+        "uploadKiB": 11261.2,
+        "gzipKiB": 2175.23,
+        "breakdown": {
+          "bundledBytes": 11438850,
+          "packages": 31,
+          "largest": [
+            {
+              "name": "@frontmcp/sdk",
+              "bytes": 4760416,
+              "chain": "@frontmcp/sdk"
+            },
+            {
+              "name": "zod",
+              "bytes": 1925622,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod > zod"
+            },
+            {
+              "name": "@modelcontextprotocol/server",
+              "bytes": 1218528,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/server"
+            },
+            {
+              "name": "@frontmcp/lazy-zod",
+              "bytes": 594480,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod"
+            },
+            {
+              "name": "@modelcontextprotocol/client",
+              "bytes": 592571,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client"
+            },
+            {
+              "name": "@frontmcp/auth",
+              "bytes": 574938,
+              "chain": "@frontmcp/sdk > @frontmcp/auth"
+            },
+            {
+              "name": "@frontmcp/utils",
+              "bytes": 415037,
+              "chain": "@frontmcp/edge > @frontmcp/utils"
+            },
+            {
+              "name": "@frontmcp/uipack",
+              "bytes": 344843,
+              "chain": "@frontmcp/sdk > @frontmcp/uipack"
+            },
+            {
+              "name": "@modelcontextprotocol/core",
+              "bytes": 172131,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/core"
+            },
+            {
+              "name": "jose",
+              "bytes": 142688,
+              "chain": "@frontmcp/sdk > @frontmcp/auth > jose"
+            },
+            {
+              "name": "js-yaml",
+              "bytes": 140782,
+              "chain": "@frontmcp/edge > @frontmcp/utils > js-yaml"
+            },
+            {
+              "name": "unenv",
+              "bytes": 79353,
+              "chain": "@frontmcp/edge > @frontmcp/utils > unenv"
+            }
+          ],
+          "candidates": [
+            {
+              "name": "@frontmcp/protocol",
+              "bytes": 58682,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol",
+              "savesBytes": 2710319
+            },
+            {
+              "name": "zod",
+              "bytes": 1925622,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod > zod",
+              "savesBytes": 1925622
+            },
+            {
+              "name": "@modelcontextprotocol/client",
+              "bytes": 592571,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client",
+              "savesBytes": 622971
+            },
+            {
+              "name": "@frontmcp/utils",
+              "bytes": 415037,
+              "chain": "@frontmcp/edge > @frontmcp/utils",
+              "savesBytes": 602863
+            },
+            {
+              "name": "@frontmcp/lazy-zod",
+              "bytes": 594480,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod",
+              "savesBytes": 594770
+            },
+            {
+              "name": "@frontmcp/auth",
+              "bytes": 574938,
+              "chain": "@frontmcp/sdk > @frontmcp/auth",
+              "savesBytes": 574938
+            },
+            {
+              "name": "@frontmcp/uipack",
+              "bytes": 344843,
+              "chain": "@frontmcp/sdk > @frontmcp/uipack",
+              "savesBytes": 387493
+            },
+            {
+              "name": "@modelcontextprotocol/core",
+              "bytes": 172131,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/core",
+              "savesBytes": 172131
+            },
+            {
+              "name": "jose",
+              "bytes": 142688,
+              "chain": "@frontmcp/sdk > @frontmcp/auth > jose",
+              "savesBytes": 142688
+            },
+            {
+              "name": "js-yaml",
+              "bytes": 140782,
+              "chain": "@frontmcp/edge > @frontmcp/utils > js-yaml",
+              "savesBytes": 140782
+            },
+            {
+              "name": "@modelcontextprotocol/node",
+              "bytes": 13100,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/node",
+              "savesBytes": 103793
+            },
+            {
+              "name": "@hono/node-server",
+              "bytes": 60431,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/node > @hono/node-server",
+              "savesBytes": 90693
+            }
+          ],
+          "dualFormat": [
+            {
+              "name": "zod",
+              "cjsBytes": 1059191,
+              "esmBytes": 866431
+            },
+            {
+              "name": "@modelcontextprotocol/server",
+              "cjsBytes": 897787,
+              "esmBytes": 320741
+            },
+            {
+              "name": "@modelcontextprotocol/core",
+              "cjsBytes": 117189,
+              "esmBytes": 54942
+            }
+          ]
+        }
+      },
+      "frontmcpEdge": {
+        "uploadKiB": 13468.71,
+        "gzipKiB": 2654.65,
+        "breakdown": {
+          "bundledBytes": 13692647,
+          "packages": 40,
+          "largest": [
+            {
+              "name": "@frontmcp/sdk",
+              "bytes": 4755769,
+              "chain": "@frontmcp/sdk"
+            },
+            {
+              "name": "zod",
+              "bytes": 1927095,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod > zod"
+            },
+            {
+              "name": "@modelcontextprotocol/server",
+              "bytes": 1220161,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/server"
+            },
+            {
+              "name": "@enclave-vm/ast",
+              "bytes": 604115,
+              "chain": "@frontmcp/edge > @frontmcp/utils > @enclave-vm/ast"
+            },
+            {
+              "name": "@frontmcp/lazy-zod",
+              "bytes": 595448,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod"
+            },
+            {
+              "name": "@modelcontextprotocol/client",
+              "bytes": 593073,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client"
+            },
+            {
+              "name": "@frontmcp/auth",
+              "bytes": 575641,
+              "chain": "@frontmcp/sdk > @frontmcp/auth"
+            },
+            {
+              "name": "mcp-from-openapi",
+              "bytes": 489011,
+              "chain": "@frontmcp/edge > @frontmcp/plugin-skilled-openapi > mcp-from-openapi"
+            },
+            {
+              "name": "@frontmcp/utils",
+              "bytes": 416123,
+              "chain": "@frontmcp/edge > @frontmcp/utils"
+            },
+            {
+              "name": "@frontmcp/uipack",
+              "bytes": 345031,
+              "chain": "@frontmcp/sdk > @frontmcp/uipack"
+            },
+            {
+              "name": "yaml",
+              "bytes": 244268,
+              "chain": "@frontmcp/edge > @frontmcp/plugin-skilled-openapi > mcp-from-openapi > yaml"
+            },
+            {
+              "name": "acorn",
+              "bytes": 225942,
+              "chain": "@frontmcp/edge > @frontmcp/plugin-skilled-openapi > @enclave-vm/ast > acorn"
+            }
+          ],
+          "candidates": [
+            {
+              "name": "@frontmcp/protocol",
+              "bytes": 58767,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol",
+              "savesBytes": 2702333
+            },
+            {
+              "name": "@frontmcp/plugin-skilled-openapi",
+              "bytes": 126979,
+              "chain": "@frontmcp/edge > @frontmcp/plugin-skilled-openapi",
+              "savesBytes": 2240793
+            },
+            {
+              "name": "zod",
+              "bytes": 1927095,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod > zod",
+              "savesBytes": 1927095
+            },
+            {
+              "name": "mcp-from-openapi",
+              "bytes": 489011,
+              "chain": "@frontmcp/edge > @frontmcp/plugin-skilled-openapi > mcp-from-openapi",
+              "savesBytes": 1039839
+            },
+            {
+              "name": "@enclave-vm/ast",
+              "bytes": 604115,
+              "chain": "@frontmcp/edge > @frontmcp/utils > @enclave-vm/ast",
+              "savesBytes": 878323
+            },
+            {
+              "name": "@modelcontextprotocol/client",
+              "bytes": 593073,
+              "chain": "@frontmcp/sdk > @frontmcp/protocol > @modelcontextprotocol/client",
+              "savesBytes": 623550
+            },
+            {
+              "name": "@frontmcp/lazy-zod",
+              "bytes": 595448,
+              "chain": "@frontmcp/sdk > @frontmcp/lazy-zod",
+              "savesBytes": 595738
+            },
+            {
+              "name": "@frontmcp/auth",
+              "bytes": 575641,
+              "chain": "@frontmcp/sdk > @frontmcp/auth",
+              "savesBytes": 575641
+            },
+            {
+              "name": "@frontmcp/utils",
+              "bytes": 416123,
+              "chain": "@frontmcp/edge > @frontmcp/utils",
+              "savesBytes": 445109
+            },
+            {
+              "name": "@frontmcp/uipack",
+              "bytes": 345031,
+              "chain": "@frontmcp/sdk > @frontmcp/uipack",
+              "savesBytes": 387730
+            },
+            {
+              "name": "yaml",
+              "bytes": 244268,
+              "chain": "@frontmcp/edge > @frontmcp/plugin-skilled-openapi > mcp-from-openapi > yaml",
+              "savesBytes": 244268
+            },
+            {
+              "name": "acorn",
+              "bytes": 225942,
+              "chain": "@frontmcp/edge > @frontmcp/plugin-skilled-openapi > @enclave-vm/ast > acorn",
+              "savesBytes": 225942
+            }
+          ],
+          "dualFormat": [
+            {
+              "name": "zod",
+              "cjsBytes": 1060029,
+              "esmBytes": 867066
+            },
+            {
+              "name": "@modelcontextprotocol/server",
+              "cjsBytes": 899086,
+              "esmBytes": 321075
+            },
+            {
+              "name": "@modelcontextprotocol/core",
+              "cjsBytes": 117200,
+              "esmBytes": 54942
+            }
+          ]
+        }
+      },
+      "official": {
+        "uploadKiB": 1193.65,
+        "gzipKiB": 204.9,
+        "breakdown": {
+          "bundledBytes": 1214957,
+          "packages": 7,
+          "largest": [
+            {
+              "name": "zod",
+              "bytes": 782210,
+              "chain": "zod"
+            },
+            {
+              "name": "@modelcontextprotocol/server",
+              "bytes": 376598,
+              "chain": "@modelcontextprotocol/server"
+            },
+            {
+              "name": "@modelcontextprotocol/core",
+              "bytes": 35084,
+              "chain": "(not reached from the entry)"
+            },
+            {
+              "name": "unenv",
+              "bytes": 15315,
+              "chain": "(not reached from the entry)"
+            },
+            {
+              "name": "@cloudflare/unenv-preset",
+              "bytes": 5083,
+              "chain": "(not reached from the entry)"
+            },
+            {
+              "name": "(app)",
+              "bytes": 591,
+              "chain": ""
+            },
+            {
+              "name": "wrangler",
+              "bytes": 76,
+              "chain": "(not reached from the entry)"
+            }
+          ],
+          "candidates": [
+            {
+              "name": "zod",
+              "bytes": 782210,
+              "chain": "zod",
+              "savesBytes": 782210
+            },
+            {
+              "name": "@modelcontextprotocol/core",
+              "bytes": 35084,
+              "chain": "(not reached from the entry)",
+              "savesBytes": 35084
+            },
+            {
+              "name": "@cloudflare/unenv-preset",
+              "bytes": 5083,
+              "chain": "(not reached from the entry)",
+              "savesBytes": 20398
+            },
+            {
+              "name": "unenv",
+              "bytes": 15315,
+              "chain": "(not reached from the entry)",
+              "savesBytes": 15315
+            },
+            {
+              "name": "wrangler",
+              "bytes": 76,
+              "chain": "(not reached from the entry)",
+              "savesBytes": 13150
+            }
+          ],
+          "dualFormat": []
+        }
+      },
+      "hello": {
+        "uploadKiB": 22.67,
+        "gzipKiB": 5.34,
+        "breakdown": {
+          "bundledBytes": 20573,
+          "packages": 4,
+          "largest": [
+            {
+              "name": "unenv",
+              "bytes": 15315,
+              "chain": "(not reached from the entry)"
+            },
+            {
+              "name": "@cloudflare/unenv-preset",
+              "bytes": 5083,
+              "chain": "(not reached from the entry)"
+            },
+            {
+              "name": "(app)",
+              "bytes": 99,
+              "chain": ""
+            },
+            {
+              "name": "wrangler",
+              "bytes": 76,
+              "chain": "(not reached from the entry)"
+            }
+          ],
+          "candidates": [
+            {
+              "name": "@cloudflare/unenv-preset",
+              "bytes": 5083,
+              "chain": "(not reached from the entry)",
+              "savesBytes": 20398
+            },
+            {
+              "name": "unenv",
+              "bytes": 15315,
+              "chain": "(not reached from the entry)",
+              "savesBytes": 15315
+            },
+            {
+              "name": "wrangler",
+              "bytes": 76,
+              "chain": "(not reached from the entry)",
+              "savesBytes": 13150
+            }
+          ],
+          "dualFormat": []
+        }
+      }
+    },
+    "coldStart": {
+      "frontmcpTarget": {
+        "readyMs": {
+          "median": 287.4,
+          "p95": 302.6,
+          "min": 281.7,
+          "max": 302.6
+        },
+        "firstResponseMs": {
+          "median": 322,
+          "p95": 339.9,
+          "min": 316,
+          "max": 339.9
+        },
+        "firstCallMs": {
+          "median": 329,
+          "p95": 346.9,
+          "min": 322.7,
+          "max": 346.9
+        }
+      },
+      "frontmcpEdge": {
+        "readyMs": {
+          "median": 324.6,
+          "p95": 332.5,
+          "min": 317.7,
+          "max": 332.5
+        },
+        "firstResponseMs": {
+          "median": 359,
+          "p95": 367.2,
+          "min": 349.6,
+          "max": 367.2
+        },
+        "firstCallMs": {
+          "median": 379.9,
+          "p95": 388.3,
+          "min": 370.4,
+          "max": 388.3
+        }
+      },
+      "official": {
+        "readyMs": {
+          "median": 79.1,
+          "p95": 93.2,
+          "min": 76.7,
+          "max": 93.2
+        },
+        "firstResponseMs": {
+          "median": 84.4,
+          "p95": 98.2,
+          "min": 81.8,
+          "max": 98.2
+        },
+        "firstCallMs": {
+          "median": 86.1,
+          "p95": 100.6,
+          "min": 83.6,
+          "max": 100.6
+        }
+      },
+      "hello": {
+        "readyMs": {
+          "median": 50.8,
+          "p95": 53.8,
+          "min": 49.3,
+          "max": 53.8
+        },
+        "firstResponseMs": {
+          "median": 53.2,
+          "p95": 56.1,
+          "min": 51.4,
+          "max": 56.1
+        }
+      }
+    }
+  }
+}
