@@ -61,33 +61,36 @@ if (pkg.exports) {
 if (pkg.imports) {
   const cleaned = walk(pkg.imports);
   const distDir = path.dirname(pkgPath);
-  if (cleaned !== undefined) pkg.imports = withEsmImportTargets(withEsmBrowserTargets(cleaned, distDir), distDir);
+  if (cleaned !== undefined) pkg.imports = withEsmImportTargets(withEsmRuntimeTargets(cleaned, distDir), distDir);
   else delete pkg.imports;
 }
 
 /**
- * Point a `browser` subpath import at its ESM build when there is one.
+ * Point a `browser`, `worker` or `workerd` subpath import at its ESM build when there is one.
  *
  * The ESM bundle (`esm/index.mjs`) imports `#env` and friends through the same `imports` map as
  * the CJS bundle, so a browser bundler resolving `#env` from it got the CJS file. Rollup (Vite 7)
  * cannot see the named exports of esbuild's CJS output and fails the build ("getEnv is not
- * exported by .../browser-env.js"). A browser bundler importing from the ESM bundle now gets the
- * `.mjs` twin; `require` still gets the `.js`. Only `browser` changes: Node and `workerd` keep
- * resolving the files they resolved before.
+ * exported by .../browser-env.js"). A Worker bundler (wrangler) got the CJS file too, which
+ * `require()`s the CommonJS builds of its dependencies, so the bundle held zod and the MCP SDK in
+ * both module formats (#1623). A bundler importing from the ESM bundle now gets the `.mjs` twin;
+ * `require` still gets the `.js`. Node keeps resolving the files it resolved before.
  */
-function withEsmBrowserTargets(imports, distDir) {
+function withEsmRuntimeTargets(imports, distDir) {
   const out = {};
   for (const [specifier, entry] of Object.entries(imports)) {
-    if (!entry || typeof entry !== 'object' || typeof entry.browser !== 'string') {
+    if (!entry || typeof entry !== 'object') {
       out[specifier] = entry;
       continue;
     }
-    const target = entry.browser;
-    const esmTarget = target.replace(/^\.\//, './esm/').replace(/\.js$/, '.mjs');
-    out[specifier] =
-      target.endsWith('.js') && fs.existsSync(path.join(distDir, esmTarget))
-        ? { ...entry, browser: { import: esmTarget, default: target } }
-        : entry;
+    const rewritten = { ...entry };
+    for (const condition of ['browser', 'worker', 'workerd']) {
+      const target = entry[condition];
+      if (typeof target !== 'string' || !target.endsWith('.js')) continue;
+      const esmTarget = target.replace(/^\.\//, './esm/').replace(/\.js$/, '.mjs');
+      if (fs.existsSync(path.join(distDir, esmTarget))) rewritten[condition] = { import: esmTarget, default: target };
+    }
+    out[specifier] = rewritten;
   }
   return out;
 }

@@ -99,7 +99,8 @@
         "production",
         "^production",
         "{workspaceRoot}/scripts/cjs-interop-in-place.mjs",
-        "{workspaceRoot}/scripts/escape-non-ascii.mjs"
+        "{workspaceRoot}/scripts/escape-non-ascii.mjs",
+        "{workspaceRoot}/scripts/strip-dist-from-pkg.js"
       ],
       "options": {
         "commands": [

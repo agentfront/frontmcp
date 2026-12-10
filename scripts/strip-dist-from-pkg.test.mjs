@@ -161,3 +161,32 @@ test('#681: the package.json the build copies into dist/browser is removed', asy
   await assert.rejects(fs.access(path.join(dir, 'browser', 'package.json')));
   await fs.access(path.join(dir, 'browser', 'index.mjs'));
 });
+
+test('#1623: worker and workerd subpath imports resolve to their ESM twins for an ESM importer', async () => {
+  const { pkg } = await runOnDist(
+    {
+      name: 'x',
+      imports: {
+        '#server': {
+          workerd: './src/node-server.ts',
+          browser: './src/browser-server.ts',
+          default: './src/node-server.ts',
+        },
+        '#client': { worker: './src/client.ts', require: './src/lazy-client.ts', default: './src/client.ts' },
+        '#sdk': { workerd: '@scope/sdk', default: '@scope/sdk' },
+      },
+    },
+    ['node-server.js', 'browser-server.js', 'esm/node-server.mjs', 'client.js', 'lazy-client.js', 'esm/client.mjs'],
+  );
+  assert.deepEqual(pkg.imports['#server'], {
+    workerd: { import: './esm/node-server.mjs', default: './node-server.js' },
+    browser: './browser-server.js',
+    default: './node-server.js',
+  });
+  assert.deepEqual(pkg.imports['#client'], {
+    worker: { import: './esm/client.mjs', default: './client.js' },
+    require: './lazy-client.js',
+    default: './client.js',
+  });
+  assert.deepEqual(pkg.imports['#sdk'], { workerd: '@scope/sdk', default: '@scope/sdk' });
+});
