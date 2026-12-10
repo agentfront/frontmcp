@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -21,6 +21,7 @@ import {
   resolveLocation,
   scratchDir,
   summarize,
+  withScratch,
 } from './bench-footprint/lib.mjs';
 import { renderReport } from './bench-footprint/report.mjs';
 import { unresolvedImports } from './bench-footprint/worker.mjs';
@@ -44,7 +45,7 @@ test('assertIsolated refuses a work directory below a node_modules', () => {
   );
 });
 
-test('assertWorkDir refuses a --work that is a checkout or holds a node_modules; assertIsolated checks only above', (context) => {
+test('assertWorkDir refuses a --work that is a checkout, a workspace root or holds a node_modules; assertIsolated checks only above', (context) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'bench-footprint-test-'));
   context.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.doesNotThrow(() => assertWorkDir(dir));
@@ -55,6 +56,19 @@ test('assertWorkDir refuses a --work that is a checkout or holds a node_modules;
     mkdirSync(path.join(dir, holder, entry), { recursive: true });
     assert.throws(() => assertWorkDir(path.join(dir, holder)), refusal);
   }
+  // A workspace root without .git: npm or yarn workspaces, or pnpm's
+  for (const [holder, file, content, refusal] of [
+    ['npm-workspace', 'package.json', '{"workspaces":["libs/*"]}', /holds a package\.json with workspaces/],
+    ['pnpm-workspace', 'pnpm-workspace.yaml', 'packages:\n  - libs/*\n', /holds pnpm-workspace\.yaml/],
+  ]) {
+    mkdirSync(path.join(dir, holder));
+    writeFileSync(path.join(dir, holder, file), content);
+    assert.throws(() => assertWorkDir(path.join(dir, holder)), refusal);
+  }
+  // A package.json without workspaces is no workspace root
+  mkdirSync(path.join(dir, 'package'));
+  writeFileSync(path.join(dir, 'package', 'package.json'), '{"name":"app"}');
+  assert.doesNotThrow(() => assertWorkDir(path.join(dir, 'package')));
   // A fresh scaffold holds the .git that `frontmcp create` made: its own directory is not checked
   assert.doesNotThrow(() => assertIsolated(path.join(dir, 'checkout')));
   // `--work .` from the workspace root: the checkout itself
@@ -67,9 +81,48 @@ test('assertWorkDir refuses a --work that is a checkout or holds a node_modules;
 test('scratchDir is a new child of the work directory on each run, never the work directory itself', () => {
   const first = scratchDir('/work');
   assert.equal(path.dirname(first), '/work');
-  assert.match(path.basename(first), new RegExp(`^frontmcp-footprint-${process.pid}-[0-9a-f]{8}$`));
+  const prefix = `frontmcp-footprint-${process.pid}-`;
+  assert.ok(path.basename(first).startsWith(prefix), first);
+  assert.match(path.basename(first).slice(prefix.length), /^[0-9a-f]{8}$/);
   assert.notEqual(scratchDir('/work'), first);
   assert.equal(scratchDir('rel', 'x'), path.resolve('rel', 'frontmcp-footprint-x'));
+});
+
+test('withScratch deletes the scratch directory after a run that throws, and keeps it with --keep', async (context) => {
+  const work = mkdtempSync(path.join(os.tmpdir(), 'bench-footprint-test-'));
+  context.after(() => rmSync(work, { recursive: true, force: true }));
+  const logged = [];
+  const failingRun = (scratch) => async () => {
+    writeFileSync(path.join(scratch, 'package.json'), '{}');
+    throw new Error('npm install failed');
+  };
+
+  const failed = scratchDir(work);
+  await assert.rejects(
+    withScratch(failed, false, (line) => logged.push(line), failingRun(failed)),
+    /npm install failed/,
+  );
+  assert.equal(existsSync(failed), false);
+
+  const kept = scratchDir(work);
+  await assert.rejects(
+    withScratch(kept, true, (line) => logged.push(line), failingRun(kept)),
+    /npm install failed/,
+  );
+  assert.equal(existsSync(path.join(kept, 'package.json')), true);
+  assert.deepEqual(logged, [`kept ${kept}`]);
+
+  const done = scratchDir(work);
+  assert.equal(
+    await withScratch(
+      done,
+      false,
+      () => undefined,
+      async () => 'result',
+    ),
+    'result',
+  );
+  assert.equal(existsSync(done), false);
 });
 
 test('assertOutputKept refuses an --out the cleanup would delete, and keeps one beside the scratch directory', () => {

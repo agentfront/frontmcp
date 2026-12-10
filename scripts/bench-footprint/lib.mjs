@@ -1,6 +1,6 @@
 // Pure helpers of the footprint benchmark (#1623): options, statistics, dependency graphs and their savings.
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -43,16 +43,20 @@ export function assertIsolated(dir) {
 }
 
 /**
- * The benchmark's --work: isolated like an app directory, and not a checkout or a project itself (no .git or
- * node_modules in it), since the run goes in a child of it. An app directory the caller made, such as a fresh
- * scaffold that `frontmcp create` ran `git init` in, only needs assertIsolated.
+ * The benchmark's --work: isolated like an app directory, and not a checkout or a project itself (no .git,
+ * node_modules or workspace manifest in it), since the run goes in a child of it. An app directory the caller made,
+ * such as a fresh scaffold that `frontmcp create` ran `git init` in, only needs assertIsolated.
  */
 export function assertWorkDir(dir) {
   const resolved = path.resolve(dir);
-  for (const entry of ['.git', 'node_modules']) {
+  for (const entry of ['.git', 'node_modules', 'pnpm-workspace.yaml']) {
     if (existsSync(path.join(resolved, entry))) {
       throw new Error(`${resolved} holds ${entry}: pick a --work directory outside any project`);
     }
+  }
+  const manifest = path.join(resolved, 'package.json');
+  if (existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).workspaces) {
+    throw new Error(`${resolved} holds a package.json with workspaces: pick a --work directory outside any project`);
   }
   assertIsolated(resolved);
 }
@@ -60,6 +64,17 @@ export function assertWorkDir(dir) {
 /** A directory of this run's own under `work`, new on each run: the only directory the benchmark deletes. */
 export function scratchDir(work, id = `${process.pid}-${randomBytes(4).toString('hex')}`) {
   return path.join(path.resolve(work), `frontmcp-footprint-${id}`);
+}
+
+/** Makes `scratch`, runs `run`, then deletes `scratch` whether `run` returned or threw, unless `keep`. */
+export async function withScratch(scratch, keep, log, run) {
+  mkdirSync(scratch);
+  try {
+    return await run();
+  } finally {
+    if (keep) log(`kept ${scratch}`);
+    else rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** The reports must outlive the cleanup, so --out may not be the scratch directory or inside it. */
