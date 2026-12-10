@@ -896,5 +896,16 @@
     "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/ui\": \"^1.15.0\", \"@xyflow/react\": \"^12.11.0\" } }",
     "new": "// 2.0: React Flow 13\n{ \"dependencies\": { \"@frontmcp/ui\": \"^2.0.0\", \"@xyflow/react\": \"^13.0.3\" } }",
     "migration": "In 1.x `@frontmcp/ui` takes `@xyflow/react` `^12.0.0` as an optional peer, and its flow renderer (`@frontmcp/ui/renderer/flow`) loads `@xyflow/react@12` and its stylesheet from esm.sh when the package is not installed. In 2.0 the peer is `^13.0.0` and the fallback loads 13: next to an installed `@xyflow/react` 12, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. The renderer looks the same: it sets `forceColorMode: 'light'`, 12's default, where 13 follows the system color scheme. The dashboard plugin's default `cdn.xyflow` and `cdn.xyflowCss` move to 13 too, and its graph keeps 12's look with `forceColorMode: 'light'` and a fit padding of `'8%'`, as 13 reads a bare number as pixels. To prepare: move an installed `@xyflow/react` to 13 (`npm i @xyflow/react@^13`), and move a `cdn.xyflow` or `cdn.xyflowCss` override that pins 12 to 13. Code of your own that uses React Flow follows its 13 migration guide: `onNodesChange` receives a changeset, `useStore` is split into one store per part, `colorMode` is replaced by `forceColorMode`, and a bare `fitViewOptions.padding` is pixels."
+  },
+  {
+    "id": "BC2-160",
+    "title": "The PDF renderer takes react-pdf 11 on React 19",
+    "package": "@frontmcp/ui",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/ui\": \"^1.15.0\", \"react-pdf\": \"^10.4.1\" } }",
+    "new": "// 2.0: react-pdf 10 still works; 11 needs React 19\n{ \"dependencies\": { \"@frontmcp/ui\": \"^2.0.0\", \"react\": \"^19.0.0\", \"react-pdf\": \"^11.1.0\" } }",
+    "migration": "In 1.x `@frontmcp/ui` takes `react-pdf` `^9.0.0 || ^10.0.0` as an optional peer, and its PDF renderer (`@frontmcp/ui/renderer/pdf`) loads `react-pdf@9` from esm.sh when the package is not installed. In 2.0 the peer is `^9.0.0 || ^10.0.0 || ^11.0.0`, so an installed `react-pdf` 9, 10 or 11 is used as before. When it is not installed, the renderer loads `react-pdf@11` from esm.sh under React 19 and keeps `react-pdf@9` under React 18, since 11 needs React 19. 11 uses PDF.js 6, whose worker the renderer loads from esm.sh at the version react-pdf reports, and it needs Chrome 125 or Safari 18 or later. The renderer sets `suspense={false}` on `Document`, so loading and load errors still show inside the viewer instead of reaching a Suspense or Error Boundary of your own. To prepare: nothing for the renderer. To move an installed `react-pdf` to 11, upgrade React to 19 first (`npm i react-pdf@^11`); code of your own that uses react-pdf follows its 11 upgrade guide."
   }
 ]

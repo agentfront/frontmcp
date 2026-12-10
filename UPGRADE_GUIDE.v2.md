@@ -600,6 +600,7 @@ Widget serving modes and renderer peers.
 
 - [BC2-043](BREAKING_CHANGES.v2.md#bc2-043-servingmode-hybrid-is-removed): servingMode 'hybrid' is removed
 - [BC2-159](BREAKING_CHANGES.v2.md#bc2-159-the-flow-renderer-needs-xyflowreact-13): The flow renderer needs @xyflow/react 13
+- [BC2-160](BREAKING_CHANGES.v2.md#bc2-160-the-pdf-renderer-takes-react-pdf-11-on-react-19): The PDF renderer takes react-pdf 11 on React 19
 
 **What to check.** Search your code and configs for `servingMode: 'hybrid'` (or `"hybrid"`): on a tool's `ui`, and in `@FrontMcp({ ui })` or `@App({ ui })`. Then search your tests and clients for `ui/component`, and for `hasToolUI()` assertions that expect `false`.
 
@@ -609,6 +610,9 @@ Widget serving modes and renderer peers.
 
 **React Flow (BC2-159).** Move an installed `@xyflow/react` to 13 (`npm i @xyflow/react@^13`), and any dashboard
 `cdn.xyflow` or `cdn.xyflowCss` override that pins 12. A flow renders as in 1.x.
+
+**react-pdf (BC2-160).** Nothing to change: an installed `react-pdf` 9, 10 or 11 works. Without one, the PDF renderer
+loads `react-pdf` 11 from esm.sh under React 19 and 9 under React 18. Move to `react-pdf` 11 only with React 19.
 
 ### Plugins
 

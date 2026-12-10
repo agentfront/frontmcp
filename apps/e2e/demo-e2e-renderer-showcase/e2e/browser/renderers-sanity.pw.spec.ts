@@ -307,7 +307,9 @@ test.describe('Sanity: PDF', () => {
     const w = await renderAndWaitForContent(page, 'pdf', 0);
     await assertNotLoading(w, 20_000);
     await assertNoErrorAlert(w);
-    await expect(w.locator('canvas, iframe, .react-pdf__Page').first()).toBeVisible({ timeout: 15_000 });
+    // react-pdf is installed, so the page renders on a canvas, not in the iframe fallback.
+    await expect(w.locator('.react-pdf__Page canvas').first()).toBeVisible({ timeout: 15_000 });
+    await expect(w.locator('iframe')).toHaveCount(0);
   });
 });
 
