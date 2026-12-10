@@ -9,7 +9,7 @@
       "executor": "nx:run-commands",
       "dependsOn": [
         {
-          "projects": ["sdk", "protocol", "edge", "plugin-approval"],
+          "projects": ["sdk", "protocol", "edge", "plugin-approval", "storage-sqlite"],
           "target": "build"
         }
       ],

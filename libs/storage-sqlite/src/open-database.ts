@@ -16,8 +16,6 @@
  * 2. **ESM-safe native module load.** See {@link loadBetterSqlite3}.
  */
 
-import type Database from 'better-sqlite3';
-
 import { dirname, ensureDirSync, ensureOwnerOnlyFileSync, fileExistsSync, getEnv } from '@frontmcp/utils';
 
 import { loadBetterSqlite3, type BetterSqlite3LocationError } from './better-sqlite3-loader';
@@ -194,11 +192,11 @@ function ensureOwnerOnlyDatabaseFiles(path: string, storeName: string): void {
  * @param path - Filesystem path to the `.sqlite` file, or `:memory:`.
  * @param storeName - Name used in error messages (e.g. `'SqliteKvStore'`).
  * @param options - `busyTimeoutMs` (set before anything else touches the file) and `walMode`.
- * @returns An open better-sqlite3 `Database` instance. Opened by another driver (node:sqlite, or one set by
- *   `useSqliteDriver()`), it is that driver's database, which has the members of `SqliteDatabase` only.
+ * @returns An open better-sqlite3 `Database` instance, typed `SqliteDatabase` (BC2-168). Opened by another driver
+ *   (node:sqlite, or one set by `useSqliteDriver()`), it is that driver's database, which has those members only.
  * @throws Error wrapping the underlying failure with the store name and path.
  */
-export function openDatabase(path: string, storeName: string, options: OpenDatabaseOptions = {}): Database.Database {
+export function openDatabase(path: string, storeName: string, options: OpenDatabaseOptions = {}): SqliteDatabase {
   const driver = currentSqliteDriver();
   const open = driver ?? defaultDriver(storeName);
   if (!driver || isBuiltInNodeSqlite(driver)) {
@@ -224,5 +222,5 @@ export function openDatabase(path: string, storeName: string, options: OpenDatab
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`${storeName}: failed to configure database at "${path}": ${message}`, { cause: err });
   }
-  return db as Database.Database;
+  return db;
 }

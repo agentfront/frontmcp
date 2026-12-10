@@ -1,3 +1,5 @@
+import type Database from 'better-sqlite3';
+
 import { loadBetterSqlite3 } from '../better-sqlite3-loader';
 import type { DurableObjectStorageLike } from '../durable-object-sqlite';
 
@@ -77,9 +79,9 @@ function storageOf(database: ReturnType<typeof openInMemory>): FakeDurableObject
   };
 }
 
-function openInMemory() {
+function openInMemory(): Database.Database {
   const BetterSqlite3 = loadBetterSqlite3();
-  return new BetterSqlite3(':memory:');
+  return new BetterSqlite3(':memory:') as Database.Database;
 }
 
 /**

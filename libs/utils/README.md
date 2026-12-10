@@ -80,7 +80,7 @@ createRedisConnection({ cluster: { nodes: ['10.0.0.1:7000'], options: { scaleRea
 const { client, owned } = createRedisConnection({ client: myClient }); // owned === false
 ```
 
-The client answers the `FrontMcpRedisClient` commands (ioredis's arguments and replies). An ioredis client is used as it is; a node-redis one goes through a `sendCommand` adapter. A client you passed in is never closed: its `quit()` and `disconnect()` do nothing, while `duplicate()` opens a copy that belongs to its caller. `RedisStorageAdapter` and `createStorage({ type: 'redis', redis: { config: { host, cluster: true } } })` (or `redis: { client }`) take the same forms. On a cluster, `mget`/`mset`/`mdelete` go one key at a time, `keys()` scans every master, and keys keep their single-node names. `createRedisClient()` is deprecated: it still opens a single-node ioredis `Redis`.
+The client answers the `FrontMcpRedisClient` commands (ioredis's arguments and replies). An ioredis client is used as it is; a node-redis one goes through a `sendCommand` adapter. A client you passed in is never closed: its `quit()` and `disconnect()` do nothing, while `duplicate()` opens a copy that belongs to its caller. `RedisStorageAdapter` and `createStorage({ type: 'redis', redis: { config: { host, cluster: true } } })` (or `redis: { client }`) take the same forms. On a cluster, `mget`/`mset`/`mdelete` go one key at a time, `keys()` scans every master, and keys keep their single-node names. `createRedisClient()` is deprecated: it still opens a single-node ioredis `Redis`. `getClient()` and `createRedisClient()` are typed `FrontMcpRedisClient`, so the package's types need no ioredis (BC2-167): cast to ioredis's `Redis` for its other commands.
 
 ## Related packages
 

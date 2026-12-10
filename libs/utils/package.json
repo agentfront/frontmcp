@@ -48,31 +48,37 @@
   },
   "imports": {
     "#crypto-provider": {
+      "types": "./src/crypto/node.ts",
       "workerd": "./src/crypto/node.ts",
       "browser": "./src/crypto/browser.ts",
       "default": "./src/crypto/node.ts"
     },
     "#async-context": {
+      "types": "./src/async-context/node-async-context.ts",
       "workerd": "./src/async-context/node-async-context.ts",
       "browser": "./src/async-context/browser-async-context.ts",
       "default": "./src/async-context/node-async-context.ts"
     },
     "#event-emitter": {
+      "types": "./src/event-emitter/node-event-emitter.ts",
       "workerd": "./src/event-emitter/node-event-emitter.ts",
       "browser": "./src/event-emitter/browser-event-emitter.ts",
       "default": "./src/event-emitter/node-event-emitter.ts"
     },
     "#env": {
+      "types": "./src/env/node-env.ts",
       "workerd": "./src/env/node-env.ts",
       "browser": "./src/env/browser-env.ts",
       "default": "./src/env/node-env.ts"
     },
     "#runtime-context": {
+      "types": "./src/env/runtime-context.ts",
       "workerd": "./src/env/runtime-context.ts",
       "browser": "./src/env/browser-runtime-context.ts",
       "default": "./src/env/runtime-context.ts"
     },
     "#path": {
+      "types": "./src/path/node-path.ts",
       "workerd": "./src/path/node-path.ts",
       "browser": "./src/path/browser-path.ts",
       "default": "./src/path/node-path.ts"

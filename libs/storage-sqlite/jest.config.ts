@@ -43,7 +43,7 @@ module.exports = {
       ...project,
       displayName: '@frontmcp/storage-sqlite (node:sqlite)',
       setupFiles: ['<rootDir>/src/__test-utils__/use-node-sqlite.ts'],
-      // Type checks of the better-sqlite3 members `openDatabase()` and `getDatabase()` expose.
+      // Checks that `openDatabase()` and `getDatabase()` give better-sqlite3's databases.
       testPathIgnorePatterns: ['/node_modules/', 'public-database-types\\.spec\\.ts$'],
     },
   ],

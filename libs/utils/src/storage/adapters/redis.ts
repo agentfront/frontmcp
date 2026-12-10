@@ -38,9 +38,6 @@ import {
 } from '../utils/compare-and-delete';
 import { BaseStorageAdapter } from './base';
 
-// Type imports for ioredis (dynamic import at runtime)
-type Redis = import('ioredis').Redis;
-
 /**
  * Redis storage adapter.
  *
@@ -576,10 +573,10 @@ export class RedisStorageAdapter extends BaseStorageAdapter {
    *
    * An ioredis `Redis` for a single node. With a cluster it is an ioredis `Cluster`, and for a client
    * passed in it is that client (a node-redis one behind its {@link FrontMcpRedisClient} adapter), whose
-   * `quit()`/`disconnect()` do nothing; both answer the commands of {@link FrontMcpRedisClient}.
+   * `quit()`/`disconnect()` do nothing; both answer the commands of {@link FrontMcpRedisClient}, its type (BC2-167).
    */
-  getClient(): Redis | undefined {
-    return this.client as Redis | undefined;
+  getClient(): FrontMcpRedisClient | undefined {
+    return this.client;
   }
 }
 
@@ -612,12 +609,11 @@ export interface CreateRedisClientOptions {
  *
  * @deprecated since 1.14: use `createRedisConnection()`, which takes the same settings plus
  *   `cluster` (a Redis Cluster) and `client` (a client you made), and says who owns the client.
- *   This keeps opening a single-node ioredis `Redis`.
+ *   This keeps opening a single-node ioredis `Redis`, typed {@link FrontMcpRedisClient} (BC2-167).
  */
-export function createRedisClient(options: CreateRedisClientOptions): Redis {
+export function createRedisClient(options: CreateRedisClientOptions): FrontMcpRedisClient {
   const { url, host, port, password, db, tls, label, logger } = options;
-  return createRedisConnection({ url, host, port, password, db, tls, label: label ?? 'redis', logger })
-    .client as unknown as Redis;
+  return createRedisConnection({ url, host, port, password, db, tls, label: label ?? 'redis', logger }).client;
 }
 
 /** The arguments after `SET key value` for one write's options: `EX seconds`, then `NX` or `XX`. */

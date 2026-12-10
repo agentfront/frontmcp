@@ -28,6 +28,7 @@ export default [
           ignoredDependencies: [
             '@frontmcp/storage-sqlite', // Optional: lazy-required in session-store.factory
             'jose', // Used via dynamic require in token verification
+            'ioredis', // Optional: @frontmcp/utils loads it for the Redis session store; its types are local (#1959)
           ],
         },
       ],

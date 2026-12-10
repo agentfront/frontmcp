@@ -147,3 +147,14 @@ for (const pkgDir of ['libs/utils', 'libs/auth']) {
     assert.deepEqual(resolveAs('require', CLOUDFLARE), root.require);
   });
 }
+
+// TypeScript takes the first condition it knows, so `types` leads: under `bundler` resolution it would otherwise take
+// `import`, whose ESM build has no declarations beside it (#1959)
+test('every subpath import of a source file names its declarations first', () => {
+  for (const pkgDir of workspacePackages) {
+    for (const [specifier, entry] of Object.entries(readPkg(pkgDir).imports ?? {})) {
+      if (typeof entry !== 'object' || !JSON.stringify(entry).includes('"./src/')) continue;
+      assert.equal(Object.keys(entry)[0], 'types', `${pkgDir} ${specifier}`);
+    }
+  }
+});

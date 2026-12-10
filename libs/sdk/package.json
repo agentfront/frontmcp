@@ -27,31 +27,37 @@
   },
   "imports": {
     "#sse-transport": {
+      "types": "./src/transport/adapters/polyfills/node-sse-transport.ts",
       "worker": "./src/transport/adapters/polyfills/browser-sse-transport.ts",
       "browser": "./src/transport/adapters/polyfills/browser-sse-transport.ts",
       "default": "./src/transport/adapters/polyfills/node-sse-transport.ts"
     },
     "#host-kit": {
+      "types": "./src/server/adapters/host-kit.ts",
       "worker": "./src/server/adapters/polyfills/browser-host-kit.ts",
       "browser": "./src/server/adapters/polyfills/browser-host-kit.ts",
       "default": "./src/server/adapters/host-kit.ts"
     },
     "#node-http-host": {
+      "types": "./src/server/adapters/polyfills/node-http-host.ts",
       "worker": "./src/server/adapters/polyfills/browser-node-http-host.ts",
       "browser": "./src/server/adapters/polyfills/browser-node-http-host.ts",
       "default": "./src/server/adapters/polyfills/node-http-host.ts"
     },
     "#shared-server": {
+      "types": "./src/shared/index.ts",
       "worker": "./src/shared/browser-shared-server.ts",
       "browser": "./src/shared/browser-shared-server.ts",
       "default": "./src/shared/index.ts"
     },
     "#enclave-core": {
+      "types": "./src/job/enclave/enclave-core.ts",
       "worker": "./src/job/enclave/browser-enclave-core.ts",
       "browser": "./src/job/enclave/browser-enclave-core.ts",
       "default": "./src/job/enclave/enclave-core.ts"
     },
     "#import-computed": {
+      "types": "./src/esm-loader/import-computed.ts",
       "import": "./src/esm-loader/import-computed.ts",
       "default": "./src/esm-loader/import-computed.ts"
     },

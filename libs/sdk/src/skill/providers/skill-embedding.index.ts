@@ -1,6 +1,6 @@
 // file: libs/sdk/src/skill/providers/skill-embedding.index.ts
 
-import type { DocumentMetadata, SearchResult, VectoriaDB } from 'vectoriadb';
+import type { VectoriaDB } from 'vectoriadb';
 
 import { type SkillContent } from '../../common/interfaces';
 import { importOptionalPeer, importWithRequireFallback } from '../../utils/dynamic-import.utils';
@@ -36,6 +36,17 @@ export function skillEmbeddingText(skill: SkillContent): string {
     .join('. ');
 }
 
+/** VectoriaDB's `DocumentMetadata` and `SearchResult`, declared here so that the declarations need no vectoriadb (#1959). */
+export interface SkillEmbeddingMetadata {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface SkillEmbeddingResult<T> {
+  metadata: T;
+  score: number;
+}
+
 export interface SkillEmbeddingSearchOptions<T> {
   topK: number;
   threshold: number;
@@ -45,11 +56,11 @@ export interface SkillEmbeddingSearchOptions<T> {
 }
 
 /** Skill documents in a VectoriaDB, ranked by the cosine similarity of their embeddings to the query's. */
-export class SkillEmbeddingIndex<T extends DocumentMetadata> {
+export class SkillEmbeddingIndex<T extends SkillEmbeddingMetadata> {
   private constructor(private readonly db: VectoriaDB<T>) {}
 
   /** Load the model; rejects when it can't be loaded (offline with nothing cached, or no transformers installed). */
-  static async create<T extends DocumentMetadata>(
+  static async create<T extends SkillEmbeddingMetadata>(
     options: SkillEmbeddingOptions,
     defaults: { topK: number; threshold: number },
   ): Promise<SkillEmbeddingIndex<T>> {
@@ -76,7 +87,7 @@ export class SkillEmbeddingIndex<T extends DocumentMetadata> {
   }
 
   /** A `negativeQuery` demotes the skills close to it by `negativeWeight` times that similarity. */
-  search(query: string, options: SkillEmbeddingSearchOptions<T>): Promise<SearchResult<T>[]> {
+  search(query: string, options: SkillEmbeddingSearchOptions<T>): Promise<SkillEmbeddingResult<T>[]> {
     return this.db.search(query, options);
   }
 
