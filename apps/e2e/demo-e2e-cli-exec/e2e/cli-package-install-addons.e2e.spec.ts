@@ -306,4 +306,27 @@ describe('frontmcp install: native addons from the manifest', () => {
     },
     TIMEOUT,
   );
+
+  it(
+    'on a reinstall whose npm install fails, keeps the saved package.json as it was',
+    async () => {
+      const first = await installFixture('failed-reinstall-app', [ADDON], ['--yes', '--confirm-addons']);
+      expect(first.result.exitCode).toBe(0);
+      const file = path.join(first.appDir, 'package.json');
+      const saved = await readFile(file);
+      expect((JSON.parse(saved) as { dependencies?: Record<string, string> }).dependencies?.[ADDON]).toBeDefined();
+
+      // better-sqlite3 installs without confirming, and the local registry does not have it: npm install fails.
+      const again = await installFixture(
+        'failed-reinstall-app',
+        ['better-sqlite3', ADDON],
+        ['--confirm-addons'],
+        first.root,
+      );
+
+      expect(again.result.exitCode).not.toBe(0);
+      expect(await readFile(file)).toBe(saved);
+    },
+    TIMEOUT,
+  );
 });

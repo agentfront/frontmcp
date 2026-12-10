@@ -131,10 +131,11 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
     }
     // An earlier install may have saved an addon declined now; npm would install it again from package.json.
-    removeSavedDependencies(installDir, addons.skipped.map(addonName));
-    // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
-    const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packages.required];
-    await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
+    await installWithoutSavedDependencies(installDir, addons.skipped.map(addonName), async () => {
+      // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
+      const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packages.required];
+      await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
+    });
     await installOptionalPackages(packages.optional, installDir);
     if (addons.skipped.length > 0) {
       console.log(
@@ -238,11 +239,12 @@ export function finalInstallPackages(runtime: RuntimePackageSpecs, addons: Nativ
   };
 }
 
-/** Removes `names` from the dependencies saved in `installDir/package.json`, so `npm install` removes them too. */
-function removeSavedDependencies(installDir: string, names: string[]): void {
-  const file = path.join(installDir, 'package.json');
-  if (names.length === 0 || !fs.existsSync(file)) return;
-  const pkg = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
+/** The signals that end the install: the saved `package.json` is put back before the process ends. */
+const RESTORE_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/** `content`, a `package.json`, without `names` in its dependencies; `undefined` when it lists none of them. */
+function withoutDependencies(content: string, names: string[]): string | undefined {
+  const pkg = JSON.parse(content) as Record<string, unknown>;
   let changed = false;
   for (const field of ['dependencies', 'optionalDependencies'] as const) {
     const deps = pkg[field];
@@ -254,7 +256,53 @@ function removeSavedDependencies(installDir: string, names: string[]): void {
       }
     }
   }
-  if (changed) fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
+  return changed ? `${JSON.stringify(pkg, null, 2)}\n` : undefined;
+}
+
+/**
+ * Runs `install` with `names` removed from the dependencies saved in `installDir/package.json`, so `npm install`
+ * removes them too. When `install` fails, or the process gets SIGINT, SIGTERM or SIGHUP while it runs, the file is put
+ * back as it was; after a signal, the process then ends with that signal.
+ */
+export async function installWithoutSavedDependencies(
+  installDir: string,
+  names: string[],
+  install: () => Promise<void>,
+): Promise<void> {
+  const file = path.join(installDir, 'package.json');
+  const saved = names.length > 0 && fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : undefined;
+  const edited = saved === undefined ? undefined : withoutDependencies(saved, names);
+  if (saved === undefined || edited === undefined) return install();
+
+  let restored = false;
+  const restore = (): void => {
+    if (restored) return;
+    restored = true;
+    fs.writeFileSync(file, saved, 'utf-8');
+  };
+  const stopListening = (): void => {
+    for (const signal of RESTORE_SIGNALS) process.off(signal, onSignal);
+  };
+  function onSignal(signal: NodeJS.Signals): void {
+    stopListening();
+    try {
+      restore();
+    } finally {
+      // Without this handler, the signal would have ended the process.
+      process.kill(process.pid, signal);
+    }
+  }
+
+  for (const signal of RESTORE_SIGNALS) process.on(signal, onSignal);
+  try {
+    fs.writeFileSync(file, edited, 'utf-8');
+    await install();
+  } catch (err) {
+    restore();
+    throw err;
+  } finally {
+    stopListening();
+  }
 }
 
 /** The manifest's native addons to install: those FrontMCP loads itself, and the others once confirmed. */

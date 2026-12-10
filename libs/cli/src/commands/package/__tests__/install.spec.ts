@@ -778,6 +778,78 @@ describe('runInstall', () => {
       expect(fs.readFileSync(path.join(installDir, 'package.json'), 'utf-8')).toBe(saved);
     });
 
+    describe('the saved package.json when npm does not finish', () => {
+      const savedPackage = JSON.stringify({
+        name: 'demo-app',
+        dependencies: { '@frontmcp/sdk': '1.0.0', sharp: '^0.34.0' },
+      });
+
+      function declineSharpOnReinstall(): string {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        const installDir = path.join(appsDir, 'demo-app');
+        fs.mkdirSync(installDir, { recursive: true });
+        fs.writeFileSync(path.join(installDir, 'package.json'), savedPackage, 'utf-8');
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp@^0.34.0'] } },
+          { 'bundle.js': '1;' },
+        );
+        return path.join(installDir, 'package.json');
+      }
+
+      it('is put back as it was when npm install fails', async () => {
+        const file = declineSharpOnReinstall();
+        const seenByNpm: string[] = [];
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd !== 'npm' || args[0] !== 'install') return;
+          seenByNpm.push(fs.readFileSync(file, 'utf-8'));
+          throw new Error('npm exited with code 1');
+        });
+
+        await expect(install()).rejects.toThrow('npm exited with code 1');
+
+        expect(JSON.parse(seenByNpm[0]).dependencies).toEqual({ '@frontmcp/sdk': '1.0.0' });
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(registerApp).not.toHaveBeenCalled();
+      });
+
+      it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
+        'is put back as it was when %s arrives during npm install, and the signal then ends the process',
+        async (signal) => {
+          const file = declineSharpOnReinstall();
+          const listenersBefore = process.listenerCount(signal);
+          let restoredBeforeKill: string | undefined;
+          const kill = jest.spyOn(process, 'kill').mockImplementation(() => {
+            restoredBeforeKill = fs.readFileSync(file, 'utf-8');
+            return true;
+          });
+          (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+            if (cmd !== 'npm' || args[0] !== 'install') return;
+            process.emit(signal, signal);
+            throw new Error(`npm exited with signal ${signal}`);
+          });
+
+          await expect(install()).rejects.toThrow(`npm exited with signal ${signal}`);
+
+          expect(kill).toHaveBeenCalledWith(process.pid, signal);
+          expect(restoredBeforeKill).toBe(savedPackage);
+          expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+          expect(process.listenerCount(signal)).toBe(listenersBefore);
+        },
+      );
+
+      it('keeps the edited file and stops listening for signals once npm install succeeds', async () => {
+        const file = declineSharpOnReinstall();
+        const listenersBefore = process.listenerCount('SIGINT');
+
+        await install();
+
+        expect(JSON.parse(fs.readFileSync(file, 'utf-8')).dependencies).toEqual({ '@frontmcp/sdk': '1.0.0' });
+        expect(process.listenerCount('SIGINT')).toBe(listenersBefore);
+        expect(registerApp).toHaveBeenCalled();
+      });
+    });
+
     it('stops the install when the prompt is cancelled', async () => {
       setTerminal(true);
       confirmPrompt.mockResolvedValue(Symbol('cancel'));
