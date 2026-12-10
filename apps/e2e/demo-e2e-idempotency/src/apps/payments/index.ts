@@ -2,6 +2,7 @@ import { App } from '@frontmcp/sdk';
 
 import ChargeCardTool from './tools/charge-card.tool';
 import ChargeCountTool from './tools/charge-count.tool';
+import ChargeThenStopTool from './tools/charge-then-stop.tool';
 import ConnectAfterChargeTool from './tools/connect-after-charge.tool';
 import HookFailedChargeTool from './tools/hook-failed-charge.tool';
 import IssueReceiptTool from './tools/issue-receipt.tool';
@@ -17,6 +18,7 @@ import StampedQuoteTool from './tools/stamped-quote.tool';
   tools: [
     ChargeCardTool,
     ChargeCountTool,
+    ChargeThenStopTool,
     ConnectAfterChargeTool,
     HookFailedChargeTool,
     IssueReceiptTool,

@@ -74,6 +74,7 @@ import {
   ElicitationFallbackRequired,
   ElicitationNotSupportedError,
   FileRefusedError,
+  IdempotencyOutcomeUnknownError,
   InputRequiredSignal,
   InternalMcpError,
   InvalidInputError,
@@ -93,11 +94,11 @@ import {
   ToolNotFoundError,
 } from '../../errors';
 import { answeringErrorOf, entryFailure, failureOf, isInterimSignal } from '../../errors/mcp-answer';
+import type { CallFiles, FilesExchange } from '../../files/file-transfers';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
-import type { CallFiles, FilesExchange } from '../../files/file-transfers';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { declaredShapeOf, isZodRawShape, isZodSchema } from '../../schema/entry-schema';
 import { type Scope } from '../../scope';
@@ -118,6 +119,7 @@ import {
   isFailedResult,
   type IdempotentAnswer,
   type IdempotentCheckpoint,
+  type IdempotentExecution,
   type IdempotentRecord,
   type IdempotentRefusal,
 } from '../idempotency/idempotent-call';
@@ -1504,13 +1506,24 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
     this.idempotentClaim = idempotency;
-    const { executed } = (idempotency?.resumed as IdempotentCheckpoint | undefined)?.awaitingInput ?? {};
+    const progress: IdempotentExecution | undefined = idempotency?.takenOver
+      ? (idempotency.takenOver.checkpoint as IdempotentExecution | undefined)
+      : (idempotency?.resumed as IdempotentCheckpoint | undefined)?.awaitingInput;
+    if (idempotency?.takenOver && !progress?.executed) {
+      // The server holding the key stopped before execute() returned: the tool may have run, so it never runs again
+      this.idempotentClaim = undefined;
+      const unknown = new IdempotencyOutcomeUnknownError(tool.fullName);
+      await idempotency.complete(idempotentRefusalOf(unknown)).catch((error: unknown) => this.warnNotKept(error));
+      throw unknown;
+    }
+    const { executed } = progress ?? {};
     if (executed) {
-      // The call brings the input it waited for: the hooks after execute() go on from the output execute() returned
+      // Resumed with its input, or taken over from a stopped server: the hooks go on from what execute() returned
       toolContext.output = executed.output;
       this.executed = executed;
       this.toolRan = true;
-      this.logger.verbose('execute:done (resumed with the input it asked for)');
+      if (!idempotency?.takenOver) await this.checkpointIdempotentCall();
+      this.logger.verbose('execute:done (resumed from its checkpoint)');
       return;
     }
 
@@ -1527,6 +1540,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       await (timeoutMs ? withTimeout(() => running, timeoutMs, tool.metadata.name) : running);
       this.redactExecuteOutput(toolContext);
       this.executed = { output: toolContext.output };
+      await this.checkpointIdempotentCall();
       this.logger.verbose('execute:done');
     } catch (error) {
       // `this.respond(value)` set the output and ends execute(), which validateOutput and finalize treat as returned
@@ -1534,6 +1548,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         this.toolRan = true;
         this.redactExecuteOutput(toolContext);
         this.executed = { output: toolContext.output };
+        await this.checkpointIdempotentCall();
         this.logger.verbose('execute:done (respond)');
         return;
       }
@@ -1704,6 +1719,24 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     await this.settleIdempotentClaim(claim, record);
   }
 
+  /** Keep the output execute() returned on the running call, so a server taking it over goes on from it. */
+  private async checkpointIdempotentCall(): Promise<void> {
+    const claim = this.idempotentClaim;
+    if (!claim || !this.executed) return;
+    const execution: IdempotentExecution = { executed: this.executed };
+    try {
+      if (!(await claim.checkpoint(execution))) this.warnNotKept(new Error('another call took the key over'));
+    } catch (error) {
+      this.warnNotKept(error);
+    }
+  }
+
+  private warnNotKept(error: unknown): void {
+    this.logger.warn('could not store the idempotent result', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
   /**
    * Keep `record` for the key, without the credentials handed out during this request, which a replay to a request
    * that handed out none would not redact; free the key when there is nothing to keep.
@@ -1717,9 +1750,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         ? claim.complete(redactHandedOutCredentials(this.credentialsRequest(), record)?.value ?? record)
         : claim.release());
     } catch (error) {
-      this.logger.warn('could not store the idempotent result', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      this.warnNotKept(error);
       // A tool that ran keeps its key with a refusal, so a repeat never runs it again
       if (!record || !this.toolRan) await claim.release().catch(() => undefined);
       else {

@@ -64,6 +64,7 @@ For a call with a key, the first call claims it and runs. Then:
 | same caller, tool and arguments, finished | the stored result, with `_meta['frontmcp/idempotency']: { replayed: true }`      |
 | same caller and tool, other arguments     | `isError` result, `_meta.code: IDEMPOTENCY_KEY_CONFLICT`                         |
 | while the first call still runs           | `isError` result, `_meta.code: IDEMPOTENCY_KEY_IN_PROGRESS`; send it again later |
+| after the server running it stopped       | goes on from its checkpoint, or `_meta.code: IDEMPOTENCY_OUTCOME_UNKNOWN`        |
 | another caller                            | runs: results are kept per caller                                                |
 
 - The result is stored as the call sends it, after the hooks that run after `execute()` edited the output. A call
@@ -75,8 +76,17 @@ For a call with a key, the first call claims it and runs. Then:
   `timeout.executeMs` plus 30 seconds, else 5 minutes), because it may still finish.
 - When the store cannot keep the result or the checkpoint of a call whose `execute()` returned (a value JSON cannot
   hold, such as a bigint, in an output kept while the call waits for input), the key keeps a refusal instead, and a
-  repeat gets it without running the tool. A server that stops after `execute()` returned and before the result is
-  kept leaves the key held until its lease ends; a repeat after that runs the tool again.
+  repeat gets it without running the tool.
+- A running call holds a lease, renewed every third of it; its record outlives the lease. When `execute()` returns,
+  the call keeps that output on its record as a checkpoint, before the hooks after it run. When the server running the
+  call stops (a crash, a killed pod), a repeat after the lease ended takes the call over: with a checkpoint it goes on
+  from it (the hooks after `execute()`, then finalize) and keeps that answer, and the tool does not run again; without
+  one (the server stopped before `execute()` returned) it answers `IDEMPOTENCY_OUTCOME_UNKNOWN` (`409`), kept for the
+  TTL like any refusal, because the tool may have run. Check whether the call took effect, then use a new key. Of two
+  repeats that arrive together, one takes the call over and the other gets `IDEMPOTENCY_KEY_IN_PROGRESS`. A server
+  that only paused past its lease still answers its own caller, but its result is not kept: the repeat's is. Taking a
+  call over uses the store's atomic writes (`SET NX`, compare-and-set) and its TTLs, never two servers' clocks: Redis
+  and Upstash expire on the server's clock, SQLite on the machine's.
 - A call that asks for input (`this.elicit()` under protocol 2026-07-28, in `execute()` or a hook after it, or an
   elicitation fallback) keeps the key, bound to its arguments, for the call that brings the input. That call goes on
   from the output `execute()` returned: a hook after it gets the answer, and the tool does not run again.

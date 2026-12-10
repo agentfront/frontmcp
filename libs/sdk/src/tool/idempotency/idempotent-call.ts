@@ -61,7 +61,12 @@ export interface IdempotentRefusal {
  * input resumes from it, holding the key: a tool that returned never runs again.
  */
 export interface IdempotentCheckpoint {
-  awaitingInput: { executed?: { output: unknown } };
+  awaitingInput: IdempotentExecution;
+}
+
+/** How far a call got: the output `execute()` returned, once it returned; a running call keeps it too. */
+export interface IdempotentExecution {
+  executed?: { output: unknown };
 }
 
 /** Whether a kept record is a checkpoint a call resumes from. */
