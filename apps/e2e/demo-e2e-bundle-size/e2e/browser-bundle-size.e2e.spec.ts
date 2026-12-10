@@ -193,8 +193,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +2,423 and +2,419: resources in publicAccess, checked on read, subscribe, completion and the listings
   // Then +211 and +211: auth.reopenEndedSessions refused by name (BC2-157), and one vault secret lookup
   // Then -4 and -4: this.elicit() asks inside the request turn, and only the in-memory wait steps aside (#1869)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_453_645 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_460_846 },
+  // Then -313 and -313: the browser build loads @frontmcp/observability only from registerOptionalModule() (#1944)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_453_332 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_460_533 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

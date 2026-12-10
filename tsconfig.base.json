@@ -133,7 +133,8 @@
       "#js-yaml": ["libs/sdk/src/third-party/js-yaml.ts"],
       "#semver": ["libs/sdk/src/third-party/semver.ts"],
       "#uipack-render": ["libs/sdk/src/third-party/uipack-render.ts"],
-      "#protocol-client": ["libs/sdk/src/third-party/protocol-client.ts"]
+      "#protocol-client": ["libs/sdk/src/third-party/protocol-client.ts"],
+      "#observability": ["libs/sdk/src/third-party/observability.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

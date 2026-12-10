@@ -1,11 +1,13 @@
 import { getRuntimeContext } from '@frontmcp/utils';
 
+import { requireObservability } from '#observability';
+
 import { type FrontMcpLogger, type PluginType } from '../common';
 import { type ObservabilityOptionsInput } from '../common/types/options/observability/schema';
 import { FrontMcpContextStorage } from '../context';
 import LoggerRegistry from '../logger/logger.registry';
 import type ProviderRegistry from '../provider/provider.registry';
-import { probeOptionalDependency, requireOptionalModule } from './optional-dependency.util';
+import { probeOptionalDependency } from './optional-dependency.util';
 import { hasRegisteredTracerProvider, registerExportingTracerProvider } from './tracer-provider.utils';
 
 export interface ObservabilityScopeOptions {
@@ -71,9 +73,7 @@ export function observabilityPlugins({
   const plugins: PluginType[] = [];
   let ObservabilityPluginModule: any;
   try {
-    ObservabilityPluginModule = requireOptionalModule('@frontmcp/observability', () =>
-      require('@frontmcp/observability'),
-    );
+    ObservabilityPluginModule = requireObservability();
   } catch (err) {
     // Don't blindly report "not installed" — `require()` also throws when the
     // package resolves but fails to load (export-condition / transpile / peer

@@ -70,6 +70,12 @@
       "require": "./src/third-party/lazy-uipack-render.ts",
       "default": "./src/third-party/uipack-render.ts"
     },
+    "#observability": {
+      "types": "./src/third-party/observability.ts",
+      "worker": "./src/third-party/browser-observability.ts",
+      "browser": "./src/third-party/browser-observability.ts",
+      "default": "./src/third-party/observability.ts"
+    },
     "#protocol-client": {
       "types": "./src/third-party/protocol-client.ts",
       "worker": "./src/third-party/protocol-client.ts",

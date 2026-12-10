@@ -513,6 +513,11 @@ jobs:
       - name: Set Nx SHAs
         uses: nrwl/nx-set-shas@v5
 
+      # demo-e2e-browser-bundle runs its page in Chromium with Playwright (#1944)
+      - name: Install Chromium for Playwright
+        if: contains(join(matrix.chunk.projects, ','), 'demo-e2e-browser-bundle')
+        run: npx playwright install --with-deps chromium
+
       - name: Run E2E tests (chunk ${{ matrix.chunk.index }})
         id: test
         continue-on-error: true

@@ -31,6 +31,7 @@ module.exports = {
   '^#semver$': path.resolve(root, 'libs/sdk/src/third-party/semver.ts'),
   '^#uipack-render$': path.resolve(root, 'libs/sdk/src/third-party/uipack-render.ts'),
   '^#protocol-client$': path.resolve(root, 'libs/sdk/src/third-party/protocol-client.ts'),
+  '^#observability$': path.resolve(root, 'libs/sdk/src/third-party/observability.ts'),
 
   // @frontmcp/plugin-codecall conditionals
   '^#node-vm-enclave$': path.resolve(root, 'plugins/plugin-codecall/src/services/runtime/node-vm-enclave.ts'),

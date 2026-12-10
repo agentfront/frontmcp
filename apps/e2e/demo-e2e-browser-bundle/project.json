@@ -3,7 +3,7 @@
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "apps/e2e/demo-e2e-browser-bundle/src",
   "projectType": "application",
-  "tags": ["scope:e2e"],
+  "tags": ["scope:e2e", "type:e2e"],
   "targets": {
     "build": {
       "outputs": ["{projectRoot}/{options.outDir}", "{workspaceRoot}/dist/apps/e2e/demo-e2e-browser-bundle"],
@@ -15,6 +15,10 @@
       "options": {
         "port": 4401
       }
+    },
+    "test": {
+      "executor": "nx:noop",
+      "dependsOn": ["test:pw"]
     },
     "test:pw": {
       "executor": "nx:run-commands",

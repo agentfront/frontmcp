@@ -2,8 +2,9 @@
 
 import type { CallToolResult } from '@frontmcp/protocol';
 
+import { requireObservability } from '#observability';
+
 import type { MetricsOptionsInterface } from '../common/types/options/metrics';
-import { requireOptionalModule } from '../scope/optional-dependency.util';
 
 /** The `/metrics` counters of what tool answers cost, labelled `tool` and `client`. */
 export const ANSWER_COUNTERS = {
@@ -54,9 +55,7 @@ export function measureAnswer(result: CallToolResult): AnswerCost {
 
 /** Load `createCounter` from the optional `@frontmcp/observability` package. */
 export function loadCounterFactory(): CounterFactory {
-  return requireOptionalModule<{ createCounter: CounterFactory }>('@frontmcp/observability', () =>
-    require('@frontmcp/observability'),
-  ).createCounter;
+  return requireObservability<{ createCounter: CounterFactory }>().createCounter;
 }
 
 /** Add an answer's cost to the `/metrics` counters. `client` is a platform name, so the labels stay bounded. */
