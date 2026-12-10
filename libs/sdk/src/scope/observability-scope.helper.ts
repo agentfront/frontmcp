@@ -1,6 +1,6 @@
 import { getRuntimeContext } from '@frontmcp/utils';
 
-import { requireObservability } from '#observability';
+import { requireObservability, resolveObservability } from '#observability';
 
 import { type FrontMcpLogger, type PluginType } from '../common';
 import { type ObservabilityOptionsInput } from '../common/types/options/observability/schema';
@@ -79,7 +79,7 @@ export function observabilityPlugins({
     // package resolves but fails to load (export-condition / transpile / peer
     // mismatch, e.g. tsx + yarn resolving the source entry). Re-probe with the
     // runtime resolver so the warning matches reality and is debuggable (#453).
-    const probe = probeOptionalDependency('@frontmcp/observability', err, require.resolve);
+    const probe = probeOptionalDependency('@frontmcp/observability', err, resolveObservability);
     if (probe.status === 'not-installed' && implied) {
       logger.info(
         'frontmcp dev writes call timings, failures and stalls to its events file with @frontmcp/observability; ' +

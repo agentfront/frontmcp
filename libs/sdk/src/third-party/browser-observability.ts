@@ -6,3 +6,8 @@ export function requireObservability<T>(): T {
     throw new Error("Cannot find module '@frontmcp/observability'");
   });
 }
+
+/** Browser and worker builds resolve no package: without a registered copy, it is not installed. */
+export function resolveObservability(): string {
+  throw new Error("Cannot find module '@frontmcp/observability'");
+}

@@ -4,3 +4,8 @@ import { requireOptionalModule } from '../scope/optional-dependency.util';
 export function requireObservability<T>(): T {
   return requireOptionalModule<T>('@frontmcp/observability', () => require('@frontmcp/observability'));
 }
+
+/** Where @frontmcp/observability resolves from, to tell a missing package from one that fails to load. */
+export function resolveObservability(): string {
+  return require.resolve('@frontmcp/observability');
+}

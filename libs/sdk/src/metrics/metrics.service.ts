@@ -5,7 +5,7 @@
 
 import { parseBearerToken } from '@frontmcp/utils';
 
-import { requireObservability } from '#observability';
+import { requireObservability, resolveObservability } from '#observability';
 
 import type { MetricsCategory, MetricsOptionsInterface } from '../common';
 import { probeOptionalDependency } from '../scope/optional-dependency.util';
@@ -80,7 +80,7 @@ function loadObservability(): ObservabilityRuntime {
       observabilityRuntime = requireObservability<ObservabilityRuntime>();
     } catch (cause) {
       // Say what to install, not a bare "Cannot find module"; a package that resolves but fails to load keeps its error
-      if (probeOptionalDependency('@frontmcp/observability', cause, require.resolve).status === 'not-installed') {
+      if (probeOptionalDependency('@frontmcp/observability', cause, resolveObservability).status === 'not-installed') {
         throw new MetricsObservabilityMissingError(cause);
       }
       throw cause;
