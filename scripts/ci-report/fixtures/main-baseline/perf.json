@@ -1,0 +1,26 @@
+{
+  "demo-e2e-cache::parallel stress: 5000 total cache hits (shared keys)": {
+    "durationMs": 6175,
+    "heapDelta": 45429432
+  },
+  "demo-e2e-cache::cached results should not accumulate memory": {
+    "durationMs": 304,
+    "heapDelta": 4226528
+  },
+  "demo-e2e-cache::no memory leak on repeated cache operations": {
+    "durationMs": 4276,
+    "heapDelta": 1189000
+  },
+  "demo-e2e-skills::parallel stress: 5000 total tool listings": {
+    "durationMs": 5916,
+    "heapDelta": 87567736
+  },
+  "demo-e2e-skills::searchSkills should be fast": {
+    "durationMs": 222,
+    "heapDelta": 4004608
+  },
+  "demo-e2e-skills::no memory leak on repeated searchSkills calls": {
+    "durationMs": 16087,
+    "heapDelta": 974320
+  }
+}

@@ -1,0 +1,314 @@
+{
+  "/home/runner/work/frontmcp/frontmcp/libs/di/src/registry/container.ts": {
+    "lines": {
+      "total": 349,
+      "covered": 261,
+      "skipped": 0,
+      "pct": 74.78
+    },
+    "statements": {
+      "total": 390,
+      "covered": 287,
+      "skipped": 0,
+      "pct": 73.58
+    },
+    "functions": {
+      "total": 39,
+      "covered": 37,
+      "skipped": 0,
+      "pct": 94.87
+    },
+    "branches": {
+      "total": 256,
+      "covered": 170,
+      "skipped": 0,
+      "pct": 66.4
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/di/src/registry/indexed.registry.ts": {
+    "lines": {
+      "total": 90,
+      "covered": 86,
+      "skipped": 0,
+      "pct": 95.55
+    },
+    "statements": {
+      "total": 100,
+      "covered": 95,
+      "skipped": 0,
+      "pct": 95
+    },
+    "functions": {
+      "total": 33,
+      "covered": 31,
+      "skipped": 0,
+      "pct": 93.93
+    },
+    "branches": {
+      "total": 26,
+      "covered": 21,
+      "skipped": 0,
+      "pct": 80.76
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/di/src/utils/token.utils.ts": {
+    "lines": {
+      "total": 45,
+      "covered": 45,
+      "skipped": 0,
+      "pct": 100
+    },
+    "statements": {
+      "total": 56,
+      "covered": 56,
+      "skipped": 0,
+      "pct": 100
+    },
+    "functions": {
+      "total": 18,
+      "covered": 18,
+      "skipped": 0,
+      "pct": 100
+    },
+    "branches": {
+      "total": 32,
+      "covered": 32,
+      "skipped": 0,
+      "pct": 100
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/guard/src/ip-filter/ip-filter.ts": {
+    "lines": {
+      "total": 93,
+      "covered": 93,
+      "skipped": 0,
+      "pct": 100
+    },
+    "statements": {
+      "total": 108,
+      "covered": 108,
+      "skipped": 0,
+      "pct": 100
+    },
+    "functions": {
+      "total": 16,
+      "covered": 16,
+      "skipped": 0,
+      "pct": 100
+    },
+    "branches": {
+      "total": 94,
+      "covered": 94,
+      "skipped": 0,
+      "pct": 100
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/guard/src/manager/guard.manager.ts": {
+    "lines": {
+      "total": 84,
+      "covered": 84,
+      "skipped": 0,
+      "pct": 100
+    },
+    "statements": {
+      "total": 93,
+      "covered": 93,
+      "skipped": 0,
+      "pct": 100
+    },
+    "functions": {
+      "total": 17,
+      "covered": 17,
+      "skipped": 0,
+      "pct": 100
+    },
+    "branches": {
+      "total": 49,
+      "covered": 46,
+      "skipped": 0,
+      "pct": 93.87
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/guard/src/concurrency/semaphore.ts": {
+    "lines": {
+      "total": 83,
+      "covered": 83,
+      "skipped": 0,
+      "pct": 100
+    },
+    "statements": {
+      "total": 97,
+      "covered": 96,
+      "skipped": 0,
+      "pct": 98.96
+    },
+    "functions": {
+      "total": 21,
+      "covered": 21,
+      "skipped": 0,
+      "pct": 100
+    },
+    "branches": {
+      "total": 35,
+      "covered": 34,
+      "skipped": 0,
+      "pct": 97.14
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/protocol/src/compat-server.ts": {
+    "lines": {
+      "total": 72,
+      "covered": 72,
+      "skipped": 0,
+      "pct": 100
+    },
+    "statements": {
+      "total": 77,
+      "covered": 76,
+      "skipped": 0,
+      "pct": 98.7
+    },
+    "functions": {
+      "total": 19,
+      "covered": 19,
+      "skipped": 0,
+      "pct": 100
+    },
+    "branches": {
+      "total": 34,
+      "covered": 32,
+      "skipped": 0,
+      "pct": 94.11
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/protocol/src/mcp-sdk/node-streamable-http.ts": {
+    "lines": {
+      "total": 69,
+      "covered": 69,
+      "skipped": 0,
+      "pct": 100
+    },
+    "statements": {
+      "total": 79,
+      "covered": 78,
+      "skipped": 0,
+      "pct": 98.73
+    },
+    "functions": {
+      "total": 30,
+      "covered": 29,
+      "skipped": 0,
+      "pct": 96.66
+    },
+    "branches": {
+      "total": 34,
+      "covered": 33,
+      "skipped": 0,
+      "pct": 97.05
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/libs/protocol/src/compat-client.ts": {
+    "lines": {
+      "total": 53,
+      "covered": 53,
+      "skipped": 0,
+      "pct": 100
+    },
+    "statements": {
+      "total": 54,
+      "covered": 53,
+      "skipped": 0,
+      "pct": 98.14
+    },
+    "functions": {
+      "total": 13,
+      "covered": 13,
+      "skipped": 0,
+      "pct": 100
+    },
+    "branches": {
+      "total": 30,
+      "covered": 28,
+      "skipped": 0,
+      "pct": 93.33
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/plugins/plugin-remember/src/providers/remember-accessor.provider.ts": {
+    "lines": {
+      "total": 242,
+      "covered": 241,
+      "skipped": 0,
+      "pct": 99.58
+    },
+    "statements": {
+      "total": 277,
+      "covered": 273,
+      "skipped": 0,
+      "pct": 98.55
+    },
+    "functions": {
+      "total": 58,
+      "covered": 58,
+      "skipped": 0,
+      "pct": 100
+    },
+    "branches": {
+      "total": 259,
+      "covered": 243,
+      "skipped": 0,
+      "pct": 93.82
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/plugins/plugin-remember/src/remember.plugin.ts": {
+    "lines": {
+      "total": 116,
+      "covered": 111,
+      "skipped": 0,
+      "pct": 95.68
+    },
+    "statements": {
+      "total": 120,
+      "covered": 115,
+      "skipped": 0,
+      "pct": 95.83
+    },
+    "functions": {
+      "total": 27,
+      "covered": 23,
+      "skipped": 0,
+      "pct": 85.18
+    },
+    "branches": {
+      "total": 93,
+      "covered": 85,
+      "skipped": 0,
+      "pct": 91.39
+    }
+  },
+  "/home/runner/work/frontmcp/frontmcp/plugins/plugin-remember/src/providers/remember-storage.provider.ts": {
+    "lines": {
+      "total": 111,
+      "covered": 103,
+      "skipped": 0,
+      "pct": 92.79
+    },
+    "statements": {
+      "total": 122,
+      "covered": 112,
+      "skipped": 0,
+      "pct": 91.8
+    },
+    "functions": {
+      "total": 37,
+      "covered": 31,
+      "skipped": 0,
+      "pct": 83.78
+    },
+    "branches": {
+      "total": 58,
+      "covered": 55,
+      "skipped": 0,
+      "pct": 94.82
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "unit": {
+    "passed": 1037,
+    "failed": 0,
+    "skipped": 1
+  },
+  "e2e": {
+    "passed": 41,
+    "failed": 0,
+    "skipped": 0
+  }
+}

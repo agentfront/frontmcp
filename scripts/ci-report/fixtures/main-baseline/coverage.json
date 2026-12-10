@@ -1,0 +1,28 @@
+{
+  "total": {
+    "lines": 92.07,
+    "statements": 91.67,
+    "branches": 87.3,
+    "functions": 95.43
+  },
+  "packages": {
+    "di": {
+      "lines": 80.39,
+      "statements": 79.72,
+      "branches": 71.12,
+      "functions": 95.56
+    },
+    "guard": {
+      "lines": 100,
+      "statements": 99.66,
+      "branches": 97.75,
+      "functions": 100
+    },
+    "plugin-remember": {
+      "lines": 97.21,
+      "statements": 96.5,
+      "branches": 93.41,
+      "functions": 91.8
+    }
+  }
+}
