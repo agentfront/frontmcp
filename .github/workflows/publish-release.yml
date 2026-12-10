@@ -483,9 +483,17 @@ jobs:
         run: |
           set -euo pipefail
           PACKAGE=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.name + "@" + .version')
+          LOCAL_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 | tr -d '\n')"
 
+          # A version on npm counts as published only when its tarball is this build's tarball.
           is_published() {
-            [ -n "$(npm view "$PACKAGE" version 2> /dev/null)" ]
+            local published_integrity
+            published_integrity=$(npm view "$PACKAGE" dist.integrity 2> /dev/null || true)
+            [ -n "$published_integrity" ] || return 1
+            if [ "$published_integrity" != "$LOCAL_INTEGRITY" ]; then
+              echo "::error::$PACKAGE is on npm with other contents ($published_integrity) than this build ($LOCAL_INTEGRITY)"
+              exit 1
+            fi
           }
 
           if is_published; then
