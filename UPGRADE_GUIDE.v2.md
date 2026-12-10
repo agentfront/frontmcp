@@ -46,8 +46,9 @@
 | `observability.tracing.exportFromEnv: true`                                                                 | [BC2-048](BREAKING_CHANGES.v2.md#bc2-048-otel_exporter_otlp_endpoint-alone-exports-traces): OTEL_EXPORTER_OTLP_ENDPOINT alone exports traces                                                                     |
 | `keepThinking: true` (Anthropic adapter, `llm`)                                                             | [BC2-049](BREAKING_CHANGES.v2.md#bc2-049-the-anthropic-adapter-keeps-a-thinking-models-thinking-blocks): The Anthropic adapter keeps a thinking model's thinking blocks                                          |
 | `startStepsWhenReady: true` (workflow)                                                                      | [BC2-050](BREAKING_CHANGES.v2.md#bc2-050-ready-workflow-steps-start-without-waiting-for-their-batch): Ready workflow steps start without waiting for their batch                                                 |
+| `frontmcp install --confirm-addons`                                                                         | [BC2-166](BREAKING_CHANGES.v2.md#bc2-166-frontmcp-install-skips-unconfirmed-native-addons-without-a-terminal): frontmcp install skips unconfirmed native addons without a terminal                               |
 
-2.0 makes each of these the default and logs none of the 1.15 warnings about them. Each option stays, so an explicit value keeps the 1.x behaviour: `missingSessionStatus: 200`, `keepLegacyRoute: false`, `foreignTokens: 'reject'`, `discoveryEnabled: false`, `exportFromEnv: false`, `keepThinking: false`, `startStepsWhenReady: false`. The port options are replaced by one order (BC2-022).
+2.0 makes each of these the default and logs none of the 1.15 warnings about them. Each option stays, so an explicit value keeps the 1.x behaviour: `missingSessionStatus: 200`, `keepLegacyRoute: false`, `foreignTokens: 'reject'`, `discoveryEnabled: false`, `exportFromEnv: false`, `keepThinking: false`, `startStepsWhenReady: false`. The port options are replaced by one order (BC2-022). `frontmcp install --confirm-addons` has no value that keeps 1.x: it is accepted with a notice and has no effect, and `--yes` installs the addons as 1.x did without a terminal (BC2-166).
 
 `providerConfig.forwardClaims` does not flip: it stays opt-in, so identity-provider claims stay out of FrontMCP's tokens unless listed, and the line that says so is logged at debug level.
 
@@ -758,9 +759,10 @@ The Anthropic adapter, step scheduling and run errors.
 
 ### CLI
 
-`frontmcp dev` and the CLI config.
+`frontmcp dev`, `frontmcp install` and the CLI config.
 
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
+- [BC2-166](BREAKING_CHANGES.v2.md#bc2-166-frontmcp-install-skips-unconfirmed-native-addons-without-a-terminal): frontmcp install skips unconfirmed native addons without a terminal
 
 - **BC2-022:** `frontmcp dev` passes `--port`, or the `PORT` it found, to the server as `PORT`, and
   `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A port `--auto-port` picked
@@ -771,6 +773,9 @@ The Anthropic adapter, step scheduling and run errors.
   way, run `npm i -D frontmcp`, unless a production process of your own runs the `frontmcp` command.
 - **BC2-164:** `frontmcp create` no longer adds `@frontmcp/adapters`, which the project it writes never imports. Run
   `npm i @frontmcp/adapters` before you add an adapter such as `OpenapiAdapter`.
+- **BC2-166:** without a terminal, `frontmcp install` skips the app's native addons other than `better-sqlite3`
+  unless `--yes` is passed, and prints the `npm install -- …` command that adds them. CI that installs an app with
+  such addons, and needs them, passes `--yes`. Remove `--confirm-addons`: it has no effect and prints a notice.
 
 ### Servers in the browser
 

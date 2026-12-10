@@ -165,17 +165,17 @@ describe('readInstallManifest', () => {
     return file;
   }
 
-  it('returns a manifest from frontmcp build with every field kept', () => {
-    expect(readInstallManifest(write(validManifest))).toEqual(validManifest);
+  it('returns a manifest from frontmcp build with every field kept', async () => {
+    await expect(readInstallManifest(write(validManifest))).resolves.toEqual(validManifest);
   });
 
-  it('names each disallowed native addon spec', () => {
+  it('names each disallowed native addon spec', async () => {
     const file = write({
       ...validManifest,
       dependencies: { system: [], nativeAddons: ['better-sqlite3', '--prefix=/tmp/elsewhere', 'file:../addon'] },
     });
 
-    expect(() => readInstallManifest(file)).toThrow(
+    await expect(readInstallManifest(file)).rejects.toThrow(
       /Invalid manifest demo-app\.manifest\.json:\n {2}- dependencies\.nativeAddons\.1: .*\n {2}- dependencies\.nativeAddons\.2: /,
     );
   });
@@ -197,24 +197,30 @@ describe('readInstallManifest', () => {
       'setup.steps.0.jsonSchema',
       { setup: { steps: [{ id: 'token', prompt: 'Token', env: 'TOKEN', jsonSchema: [] }] } },
     ],
-  ])('rejects a manifest with a wrong %s', (field, override) => {
+  ])('rejects a manifest with a wrong %s', async (field, override) => {
     const file = write({ ...validManifest, ...override });
 
-    expect(() => readInstallManifest(file)).toThrow(new RegExp(`- ${field.replaceAll('.', '\\.')}:`));
+    await expect(readInstallManifest(file)).rejects.toThrow(new RegExp(`- ${field.replaceAll('.', '\\.')}:`));
   });
 
-  it.each(['addon@.', 'addon@..', 'addon@.x'])('names the native addon %p as disallowed', (spec) => {
+  it.each(['addon@.', 'addon@..', 'addon@.x'])('names the native addon %p as disallowed', async (spec) => {
     const file = write({ ...validManifest, dependencies: { system: [], nativeAddons: ['better-sqlite3', spec] } });
 
-    expect(() => readInstallManifest(file)).toThrow(/- dependencies\.nativeAddons\.1: must be a registry package/);
+    await expect(readInstallManifest(file)).rejects.toThrow(
+      /- dependencies\.nativeAddons\.1: must be a registry package/,
+    );
   });
 
-  it('accepts a setup step whose jsonSchema is an empty object', () => {
+  it('rejects when the file cannot be read', async () => {
+    await expect(readInstallManifest(path.join(dir, 'missing.manifest.json'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('accepts a setup step whose jsonSchema is an empty object', async () => {
     const manifest = {
       ...validManifest,
       setup: { steps: [{ id: 'token', prompt: 'Token', env: 'TOKEN', jsonSchema: {} }] },
     };
 
-    expect(readInstallManifest(write(manifest))).toEqual(manifest);
+    await expect(readInstallManifest(write(manifest))).resolves.toEqual(manifest);
   });
 });

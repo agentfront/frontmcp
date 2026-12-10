@@ -1,4 +1,4 @@
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 
 import { toParsedArgs } from '../../core/bridge';
 
@@ -10,10 +10,8 @@ export function registerPackageCommands(program: Command): void {
     .option('--registry <url>', 'npm registry URL for private packages')
     .option('-y, --yes', 'Silent mode (use defaults, skip questionnaire, confirm native addons)')
     .option('-p, --port <N>', 'Override default port', parseInt)
-    .option(
-      '--confirm-addons',
-      'Without a terminal, skip native addons from the app manifest unless --yes confirms them (default in the next minor)',
-    )
+    // No effect since 2.0, where skipping unconfirmed addons without a terminal is the default: accepted with a notice.
+    .addOption(new Option('--confirm-addons').hideHelp())
     .action(
       async (source: string, options: { registry?: string; yes?: boolean; port?: number; confirmAddons?: boolean }) => {
         const { runInstall } = await import('./install.js');
