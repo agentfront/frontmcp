@@ -1,9 +1,9 @@
 /** Reads the `*.manifest.json` of a fetched package and checks the fields `frontmcp install` acts on. */
 
-import * as fs from 'fs';
 import * as path from 'path';
 
 import { z } from '@frontmcp/lazy-zod';
+import { readFile } from '@frontmcp/utils';
 
 import { type ExecManifest } from '../build/exec/manifest';
 
@@ -85,8 +85,8 @@ export const installManifestSchema = z.looseObject({
 });
 
 /** Parses and checks `file`; throws with every field that does not match. */
-export function readInstallManifest(file: string): ExecManifest {
-  const result = installManifestSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf-8')));
+export async function readInstallManifest(file: string): Promise<ExecManifest> {
+  const result = installManifestSchema.safeParse(JSON.parse(await readFile(file)));
   if (!result.success) {
     const issues = result.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid manifest ${path.basename(file)}:\n${issues}`);

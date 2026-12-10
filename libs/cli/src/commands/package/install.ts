@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { copyFile, ensureDir, realpath, stat } from '@frontmcp/utils';
+import { copyFile, ensureDir, fileExists, readdir, readFile, realpath, stat, writeFileAtomic } from '@frontmcp/utils';
 
 import { CONFIG_FILENAMES } from '../../config/frontmcp-config.loader';
 import { type ParsedArgs } from '../../core/args';
@@ -60,7 +60,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     }
 
     // 2. Look for manifest
-    let manifest = findManifest(packageDir);
+    let manifest = await findManifest(packageDir);
 
     // 3. If no manifest, check for frontmcp.config.js and build
     if (!manifest) {
@@ -78,7 +78,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
         await runTool(packageManagerCommand('npx', ['frontmcp', 'build', '--target', 'node']), {
           cwd: packageDir,
         });
-        manifest = findManifest(packageDir);
+        manifest = await findManifest(packageDir);
       }
     }
 
@@ -270,35 +270,32 @@ export async function installWithoutSavedDependencies(
   install: () => Promise<void>,
 ): Promise<void> {
   const file = path.join(installDir, 'package.json');
-  const saved = names.length > 0 && fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : undefined;
+  const saved = names.length > 0 && (await fileExists(file)) ? await readFile(file) : undefined;
   const edited = saved === undefined ? undefined : withoutDependencies(saved, names);
   if (saved === undefined || edited === undefined) return install();
 
-  let restored = false;
-  const restore = (): void => {
-    if (restored) return;
-    restored = true;
-    fs.writeFileSync(file, saved, 'utf-8');
-  };
+  let restored: Promise<void> | undefined;
+  const restore = (): Promise<void> => (restored ??= writeFileAtomic(file, saved));
   const stopListening = (): void => {
     for (const signal of RESTORE_SIGNALS) process.off(signal, onSignal);
   };
   function onSignal(signal: NodeJS.Signals): void {
     stopListening();
-    try {
-      restore();
-    } finally {
+    void restore()
+      .catch((err: unknown) => {
+        const reason = err instanceof Error ? err.message : String(err);
+        console.error(`${c('red', '[install]')} could not put back ${file}: ${reason}`);
+      })
       // Without this handler, the signal would have ended the process.
-      process.kill(process.pid, signal);
-    }
+      .then(() => process.kill(process.pid, signal));
   }
 
   for (const signal of RESTORE_SIGNALS) process.on(signal, onSignal);
   try {
-    fs.writeFileSync(file, edited, 'utf-8');
+    await writeFileAtomic(file, edited);
     await install();
   } catch (err) {
-    restore();
+    await restore();
     throw err;
   } finally {
     stopListening();
@@ -331,16 +328,24 @@ export async function selectNativeAddons(addons: string[], opts: ParsedArgs): Pr
   return confirmed ? { install: addons, skipped: [] } : declined;
 }
 
-function readManifestIn(dir: string): { data: ExecManifest; dir: string } | null {
+async function readManifestIn(dir: string): Promise<{ data: ExecManifest; dir: string } | null> {
   let files: string[];
   try {
-    files = fs.readdirSync(dir);
+    files = await readdir(dir);
   } catch {
     return null;
   }
   const manifestFile = files.find((f: string) => f.endsWith('.manifest.json'));
   if (!manifestFile) return null;
-  return { data: readInstallManifest(path.join(dir, manifestFile)), dir };
+  return { data: await readInstallManifest(path.join(dir, manifestFile)), dir };
+}
+
+async function isDirectory(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -351,25 +356,25 @@ function readManifestIn(dir: string): { data: ExecManifest; dir: string } | null
  * target builds — so `dist/node` wins over the other targets. Directory order used
  * to decide, and `dist/cli` (no port in its manifest) sorted first (#679).
  */
-export function findManifest(dir: string): { data: ExecManifest; dir: string } | null {
-  if (!fs.existsSync(dir)) return null;
+export async function findManifest(dir: string): Promise<{ data: ExecManifest; dir: string } | null> {
+  if (!(await fileExists(dir))) return null;
 
-  const direct = readManifestIn(dir);
+  const direct = await readManifestIn(dir);
   if (direct) return direct;
 
   const distDir = path.join(dir, 'dist');
-  if (!fs.existsSync(distDir)) return null;
+  if (!(await fileExists(distDir))) return null;
 
-  const inDist = readManifestIn(distDir);
+  const inDist = await readManifestIn(distDir);
   if (inDist) return inDist;
 
-  const targetDirs = fs
-    .readdirSync(distDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort((a, b) => (a === 'node' ? -1 : b === 'node' ? 1 : a.localeCompare(b)));
+  const targetDirs: string[] = [];
+  for (const name of await readdir(distDir)) {
+    if (await isDirectory(path.join(distDir, name))) targetDirs.push(name);
+  }
+  targetDirs.sort((a, b) => (a === 'node' ? -1 : b === 'node' ? 1 : a.localeCompare(b)));
   for (const name of targetDirs) {
-    const nested = readManifestIn(path.join(distDir, name));
+    const nested = await readManifestIn(path.join(distDir, name));
     if (nested) return nested;
   }
   return null;

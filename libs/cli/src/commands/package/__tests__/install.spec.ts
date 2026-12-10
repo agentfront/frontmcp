@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { runCmd } from '@frontmcp/utils';
+import { runCmd, writeFileAtomic } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
 import { type ExecManifest } from '../../build/exec/manifest';
@@ -26,6 +26,7 @@ jest.mock('@frontmcp/utils', () => ({
   // the child-process runner.
   ...jest.requireActual('@frontmcp/utils'),
   runCmd: jest.fn(),
+  writeFileAtomic: jest.fn((...args: unknown[]) => jest.requireActual('@frontmcp/utils').writeFileAtomic(...args)),
 }));
 
 jest.mock('../questionnaire', () => ({
@@ -222,6 +223,27 @@ describe('runInstall', () => {
       expect(fs.existsSync(path.join(appsDir, 'demo-app', 'node.bundle.js'))).toBe(true);
       expect(fs.existsSync(path.join(appsDir, 'demo-app', 'cli.bundle.js'))).toBe(false);
       expect(registerApp).toHaveBeenCalledWith('demo-app', expect.objectContaining({ port: 3456 }));
+    });
+
+    it('skips files in dist/ when it looks for a per-target directory', async () => {
+      fs.mkdirSync(path.join(packageDir, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(packageDir, 'dist', 'aaa'), 'not a directory', 'utf-8');
+      writePackage(
+        { name: 'demo-app', bundle: 'demo-app.bundle.js' },
+        { 'demo-app.bundle.js': '1;' },
+        path.join(packageDir, 'dist', 'node'),
+      );
+
+      await install();
+
+      expect(registerApp).toHaveBeenCalledWith('demo-app', expect.anything());
+    });
+
+    it('reports a manifest it cannot parse', async () => {
+      fs.writeFileSync(path.join(packageDir, 'app.manifest.json'), '{ not json', 'utf-8');
+
+      await expect(install()).rejects.toThrow(SyntaxError);
+      expect(registerApp).not.toHaveBeenCalled();
     });
 
     it.each(['frontmcp.config.ts', 'frontmcp.config.mjs', 'frontmcp.config.cjs', 'frontmcp.config.json'])(
@@ -837,6 +859,23 @@ describe('runInstall', () => {
           expect(process.listenerCount(signal)).toBe(listenersBefore);
         },
       );
+
+      it('finishes writing the edited file before npm install starts', async () => {
+        const file = declineSharpOnReinstall();
+        const actualWrite = jest.requireActual('@frontmcp/utils').writeFileAtomic as typeof writeFileAtomic;
+        (writeFileAtomic as jest.Mock).mockImplementationOnce(async (...args: Parameters<typeof writeFileAtomic>) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          await actualWrite(...args);
+        });
+        const seenByNpm: string[] = [];
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === 'npm' && args[0] === 'install') seenByNpm.push(fs.readFileSync(file, 'utf-8'));
+        });
+
+        await install();
+
+        expect(JSON.parse(seenByNpm[0]).dependencies).toEqual({ '@frontmcp/sdk': '1.0.0' });
+      });
 
       it('keeps the edited file and stops listening for signals once npm install succeeds', async () => {
         const file = declineSharpOnReinstall();
