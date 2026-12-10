@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Install, startup and Worker footprint of FrontMCP packed from this checkout against the official MCP SDK (#1623).
-// yarn perf:footprint [--quick] [--runs 30] [--worker-runs 15] [--out <dir>] [--work <dir>] [--keep]
+// yarn perf:footprint [--quick] [--runs 30] [--worker-runs 15] [--out <dir>] [--work <dir>] [--keep] [--baseline <json>]
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -48,6 +48,26 @@ function install(dir, manifest, omitDev, core) {
   mkdirSync(dir, { recursive: true });
   npmInstall(dir, manifest, { omitDev });
   return measureInstall(dir, { core });
+}
+
+// An earlier footprint.json to compare with, read now: --out may be where it lives
+const baseline = options.baseline ? baselineOf(readJson(options.baseline)) : undefined;
+
+/** The numbers of a result that the report compares, without its breakdowns. */
+function baselineOf(earlier) {
+  const sizes = ({ packages, bytes, diskBytes }) => ({ packages, bytes, diskBytes });
+  return {
+    date: earlier.date,
+    sdkVersion: earlier.sdkVersion,
+    install: Object.fromEntries(Object.entries(earlier.install).map(([name, scenario]) => [name, sizes(scenario)])),
+    startup: earlier.startup,
+    worker: {
+      bundles: Object.fromEntries(
+        Object.entries(earlier.worker.bundles).map(([name, { uploadKiB, gzipKiB }]) => [name, { uploadKiB, gzipKiB }]),
+      ),
+      coldStart: earlier.worker.coldStart,
+    },
+  };
 }
 
 const loadAtStart = os.loadavg()[0];
@@ -220,6 +240,7 @@ const result = {
     ),
     coldStart,
   },
+  ...(baseline ? { baseline } : {}),
 };
 
 mkdirSync(options.out, { recursive: true });
