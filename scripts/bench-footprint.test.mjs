@@ -155,6 +155,24 @@ test('exclusiveBytes frees a package and what only it reaches, not what another 
   assert.deepEqual(exclusiveBytes(graph, '', sizes, ['shared']), { bytes: 100, nodes: 1 });
 });
 
+test('exclusiveBytes counts only what was reached before and is not after: removing nothing saves nothing', () => {
+  const graph = new Map([
+    ['', ['a']],
+    ['orphan', ['orphan-dep']],
+  ]);
+  const sizes = new Map([
+    ['a', 10],
+    ['orphan', 7],
+    ['orphan-dep', 3],
+  ]);
+  assert.deepEqual(exclusiveBytes(graph, '', sizes, []), { bytes: 0, nodes: 0 });
+  assert.deepEqual(exclusiveBytes(graph, '', sizes, ['a']), { bytes: 10, nodes: 1 });
+  assert.deepEqual(exclusiveBytes(graph, '', sizes, ['orphan']), { bytes: 0, nodes: 0 });
+  // With it as a root of its own, leaving it out frees it and what only it reaches
+  assert.deepEqual(exclusiveBytes(graph, ['', 'orphan'], sizes, ['orphan']), { bytes: 10, nodes: 2 });
+  assert.deepEqual(exclusiveBytes(graph, ['', 'orphan'], sizes, []), { bytes: 0, nodes: 0 });
+});
+
 test('bundleBreakdown groups bytes by package with the import chain and the savings of leaving one out', () => {
   const meta = {
     inputs: {
@@ -190,6 +208,36 @@ test('bundleBreakdown groups bytes by package with the import chain and the savi
   assert.deepEqual(breakdown.dualFormat, []);
   meta.outputs['out/index.js'].inputs['node_modules/zod/index.cjs'] = { bytesInOutput: 40 };
   assert.deepEqual(bundleBreakdown(meta).dualFormat, [{ name: 'zod', cjsBytes: 40, esmBytes: 30 }]);
+});
+
+test('bundleBreakdown counts a file wrangler injects beside the entry as its own, not in every saving', () => {
+  const meta = {
+    inputs: {
+      'src/main.js': { imports: [{ path: 'node_modules/zod/index.js' }] },
+      'node_modules/zod/index.js': { imports: [] },
+      'node_modules/@cloudflare/unenv-preset/index.mjs': { imports: [{ path: 'node_modules/unenv/polyfill.mjs' }] },
+      'node_modules/unenv/polyfill.mjs': { imports: [] },
+    },
+    outputs: {
+      'out/index.js': {
+        entryPoint: 'src/main.js',
+        inputs: {
+          'src/main.js': { bytesInOutput: 1 },
+          'node_modules/zod/index.js': { bytesInOutput: 30 },
+          'node_modules/@cloudflare/unenv-preset/index.mjs': { bytesInOutput: 5 },
+          'node_modules/unenv/polyfill.mjs': { bytesInOutput: 15 },
+        },
+      },
+    },
+  };
+  assert.deepEqual(
+    bundleBreakdown(meta).candidates.map(({ name, savesBytes }) => [name, savesBytes]),
+    [
+      ['zod', 30],
+      ['@cloudflare/unenv-preset', 20],
+      ['unenv', 15],
+    ],
+  );
 });
 
 test('formatChain collapses repeats', () => {

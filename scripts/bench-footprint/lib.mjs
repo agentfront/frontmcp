@@ -139,10 +139,11 @@ export function lockfileGraph(packages) {
   return graph;
 }
 
-/** Breadth-first parents from `root`, skipping the nodes in `removed`. */
-export function reach(graph, root, removed = new Set()) {
-  const parents = new Map([[root, undefined]]);
-  const queue = [root];
+/** Breadth-first parents from `roots` (one node or a list), skipping the nodes in `removed`. */
+export function reach(graph, roots, removed = new Set()) {
+  const starts = [roots].flat().filter((root) => !removed.has(root));
+  const parents = new Map(starts.map((root) => [root, undefined]));
+  const queue = [...starts];
   while (queue.length > 0) {
     const node = queue.shift();
     for (const next of graph.get(node) ?? []) {
@@ -161,13 +162,14 @@ export function chainTo(parents, node) {
   return chain;
 }
 
-/** Bytes that leave when `removed` and everything only it reaches are gone. */
-export function exclusiveBytes(graph, root, sizes, removed) {
-  const kept = reach(graph, root, new Set(removed));
+/** Bytes that leave when `removed` goes: the nodes `roots` reached before and no longer reach without it. */
+export function exclusiveBytes(graph, roots, sizes, removed) {
+  const before = reach(graph, roots);
+  const after = reach(graph, roots, new Set(removed));
   let freed = 0;
   let nodes = 0;
   for (const [node, bytes] of sizes) {
-    if (!kept.has(node)) {
+    if (before.has(node) && !after.has(node)) {
       freed += bytes;
       nodes++;
     }
@@ -188,6 +190,12 @@ export function bundleBreakdown(meta, { core = [], top = 12 } = {}) {
     ]),
   );
   const parents = reach(graph, output.entryPoint);
+  // wrangler injects its polyfills (unenv) beside the entry: a bundled file nothing imports is a root of the bundle too
+  const imported = new Set([...graph.values()].flat());
+  const roots = [
+    output.entryPoint,
+    ...[...sizes.keys()].filter((file) => file !== output.entryPoint && !imported.has(file)),
+  ];
   const packageOf = (file) => packageOfPath(file) ?? '(app)';
   const packages = new Map();
   for (const [file, bytes] of sizes) {
@@ -220,7 +228,7 @@ export function bundleBreakdown(meta, { core = [], top = 12 } = {}) {
       name,
       bytes,
       chain: chainOf(files),
-      savesBytes: exclusiveBytes(graph, output.entryPoint, sizes, files).bytes,
+      savesBytes: exclusiveBytes(graph, roots, sizes, files).bytes,
     }))
     .sort((left, right) => right.savesBytes - left.savesBytes)
     .slice(0, top);
