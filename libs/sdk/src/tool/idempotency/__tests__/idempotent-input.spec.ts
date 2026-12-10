@@ -78,10 +78,28 @@ class BigintThenAskTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'fee_then_tip', inputSchema: { amount: z.number() }, idempotent: true })
+class FeeThenTipTool extends ToolContext {
+  async execute(input: { amount: number }) {
+    charges += 1;
+    return { total: input.amount };
+  }
+
+  @ToolHook.Did('execute')
+  async addFeeThenAskForTip() {
+    if (this.output === undefined) return;
+    const bill = this.output as { total: number; tip?: number };
+    // Edits the output in place, then asks: the resumed hook must start from the output execute() returned
+    bill.total += 5;
+    const answer = await this.elicit('Add a tip?', z.object({ tip: z.number() }));
+    bill.tip = answer.content?.tip;
+  }
+}
+
 @App({
   id: 'shop',
   name: 'Shop',
-  tools: [ChargeThenAskTool, AskThenChargeTool, ChargeThenConnectTool, BigintThenAskTool],
+  tools: [ChargeThenAskTool, AskThenChargeTool, ChargeThenConnectTool, BigintThenAskTool, FeeThenTipTool],
 })
 class ShopApp {}
 
@@ -159,6 +177,18 @@ describe('idempotent calls that ask for input under MCP 2026-07-28', () => {
     expect(answered.result?.['structuredContent']).toEqual({ chargeId: 'ch_1', amount: 5, receipt: true });
     expect(repeat.result?.['structuredContent']).toEqual({ chargeId: 'ch_1', amount: 5, receipt: true });
     expect(repeat.result?.['_meta']).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+    expect(charges).toBe(1);
+  });
+
+  it('resumes a hook that edited the output in place before it asked from the output execute() returned', async () => {
+    const asking = await call('fee_then_tip', { arguments: { amount: 10 } }, 'fee-1');
+    expect((asking.result as InputRequired).resultType).toBe('input_required');
+
+    const answered = await answer('fee_then_tip', { amount: 10 }, 'fee-1', asking, { tip: 2 });
+    const repeat = await call('fee_then_tip', { arguments: { amount: 10 } }, 'fee-1');
+
+    expect(answered.result?.['structuredContent']).toEqual({ total: 15, tip: 2 });
+    expect(repeat.result?.['structuredContent']).toEqual({ total: 15, tip: 2 });
     expect(charges).toBe(1);
   });
 

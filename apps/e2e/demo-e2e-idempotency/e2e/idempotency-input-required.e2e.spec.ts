@@ -113,6 +113,26 @@ describe('Idempotent calls that ask for input E2E', () => {
     expect(after - before).toBe(1);
   });
 
+  it('resumes a hook that edited the bill in place from the bill execute() returned, so the fee is added once', async () => {
+    const before = await chargeCount();
+    const asking = await call('tip_after_fee', { arguments: { amount: 30 } }, 'tip-fee-1');
+    expect(asking.result?.resultType).toBe('input_required');
+    const [inputKey] = Object.keys(asking.result?.inputRequests ?? {});
+
+    const answered = await call(
+      'tip_after_fee',
+      {
+        arguments: { amount: 30 },
+        inputResponses: { [inputKey]: { action: 'accept', content: { tip: 3 } } },
+        requestState: asking.result?.requestState,
+      },
+      'tip-fee-1',
+    );
+
+    expect(answered.result?.structuredContent).toMatchObject({ total: 31, tip: 3 });
+    expect((await chargeCount()) - before).toBe(1);
+  });
+
   it('refuses the retry of a call whose checkpoint could not be kept, without charging again', async () => {
     const before = await chargeCount();
     const asking = await call('ledger_units_after_charge', { arguments: { amount: 4 } }, 'ledger-units-1');

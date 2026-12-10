@@ -321,6 +321,15 @@ const name = 'tools:call-tool' as const;
 export const toolClassHooksJoin = entryClassHooksJoin({ flow: name, plan, contextStage: 'createToolCallContext' });
 const { Stage } = FlowHooksOf<'tools:call-tool'>(name);
 
+/** A copy of an output the hooks after execute() may edit in place; one `structuredClone` cannot copy is kept as is. */
+function outputSnapshot(output: unknown): unknown {
+  try {
+    return structuredClone(output);
+  } catch {
+    return output;
+  }
+}
+
 /** Tools `resolveHookOwnerId` found, reused by the same run's `findTool`. */
 const resolvedTools = new ResolvedEntries<ToolEntry>();
 
@@ -382,7 +391,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   private idempotentClaim?: Extract<IdempotencyClaim, { replay: false }>;
   /** Whether the tool's execute() returned (or responded): from then on the call is never run again for its key. */
   private toolRan = false;
-  /** The output execute() returned, which a call waiting for input keeps as its checkpoint. */
+  /** The output execute() returned, before any hook edited it, which a call waiting for input keeps as its checkpoint. */
   private executed?: { output: unknown };
   /** The answer finalize sent, which an idempotent call keeps for its key unless the run fails after it. */
   private keptAnswer?: IdempotentAnswer;
@@ -1519,7 +1528,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const { executed } = progress ?? {};
     if (executed) {
       // Resumed with its input, or taken over from a stopped server: the hooks go on from what execute() returned
-      toolContext.output = executed.output;
+      toolContext.output = outputSnapshot(executed.output);
       this.executed = executed;
       this.toolRan = true;
       if (!idempotency?.takenOver) await this.checkpointIdempotentCall();
@@ -1539,7 +1548,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     try {
       await (timeoutMs ? withTimeout(() => running, timeoutMs, tool.metadata.name) : running);
       this.redactExecuteOutput(toolContext);
-      this.executed = { output: toolContext.output };
+      this.executed = { output: this.idempotentClaim ? outputSnapshot(toolContext.output) : toolContext.output };
       await this.checkpointIdempotentCall();
       this.logger.verbose('execute:done');
     } catch (error) {
@@ -1547,7 +1556,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       if (error instanceof FlowControl && error.type === 'respond') {
         this.toolRan = true;
         this.redactExecuteOutput(toolContext);
-        this.executed = { output: toolContext.output };
+        this.executed = { output: this.idempotentClaim ? outputSnapshot(toolContext.output) : toolContext.output };
         await this.checkpointIdempotentCall();
         this.logger.verbose('execute:done (respond)');
         return;

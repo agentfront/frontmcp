@@ -12,6 +12,7 @@ import ReceiptAfterChargeTool from './tools/receipt-after-charge.tool';
 import ReceiptCardTool from './tools/receipt-card.tool';
 import RepairedChargeTool from './tools/repaired-charge.tool';
 import StampedQuoteTool from './tools/stamped-quote.tool';
+import TipAfterFeeTool from './tools/tip-after-fee.tool';
 
 @App({
   name: 'payments',
@@ -28,6 +29,7 @@ import StampedQuoteTool from './tools/stamped-quote.tool';
     ReceiptCardTool,
     RepairedChargeTool,
     StampedQuoteTool,
+    TipAfterFeeTool,
   ],
 })
 export class PaymentsApp {}

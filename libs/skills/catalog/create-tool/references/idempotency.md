@@ -89,7 +89,9 @@ For a call with a key, the first call claims it and runs. Then:
   and Upstash expire on the server's clock, SQLite on the machine's.
 - A call that asks for input (`this.elicit()` under protocol 2026-07-28, in `execute()` or a hook after it, or an
   elicitation fallback) keeps the key, bound to its arguments, for the call that brings the input. That call goes on
-  from the output `execute()` returned: a hook after it gets the answer, and the tool does not run again.
+  from the output `execute()` returned: a hook after it gets the answer, and the tool does not run again. The
+  checkpoint is a copy (`structuredClone`) taken when `execute()` returned, so a hook that edited the output in place
+  before it asked starts again from the output as `execute()` returned it, and its edit is applied once.
 - Credentials `this.authProviders` handed out during the call are replaced with `[REDACTED]` in what is stored, also
   when a hook after `execute()` added them.
 - The caller is the signed-in user, else the verified session. An anonymous call without a session has the key but no
