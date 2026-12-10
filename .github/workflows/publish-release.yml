@@ -26,6 +26,11 @@ on:
         required: false
         type: boolean
         default: false
+      footprint_gate:
+        description: "Fail the release when a footprint size grows more than 10% over the previous release (off: report only)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -386,11 +391,98 @@ jobs:
           echo "$PROJECTS_JSON" | jq -r '.[] | "- \(.)"' >> "$GITHUB_STEP_SUMMARY"
 
   # =============================================================================
-  # JOB 2: PUBLISH (Matrix)
+  # JOB 2: FOOTPRINT
+  # - yarn perf:footprint --quick on the packages prepare built, attached to the release by finalize
+  # - Gates publish on the sizes against the previous release's footprint.json (#1623)
+  # =============================================================================
+  footprint:
+    needs: prepare
+    runs-on: ubuntu-latest
+    # It installs and runs packages from the registry: no release environment, and a read-only token
+    permissions:
+      contents: read
+    env:
+      NX_DAEMON: "false"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get Node version
+        id: node-version
+        run: echo "version=$(cat .nvmrc)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node + Yarn
+        uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version: ${{ steps.node-version.outputs.version }}
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-packages
+
+      # The previous release as finalize picks it: the latest stable tag of this line, else the latest stable tag.
+      # A release without a footprint.json (1.x) leaves nothing to compare.
+      - name: Download the previous release's footprint
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_LINE: ${{ needs.prepare.outputs.release_line }}
+        run: |
+          set -euo pipefail
+          STABLE=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "v$VERSION" || true)
+          PREV_TAG=$(grep -E "^v${RELEASE_LINE}\.[0-9]+$" <<< "$STABLE" | head -1 || true)
+          [ -n "$PREV_TAG" ] || PREV_TAG=$(head -1 <<< "$STABLE")
+          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --pattern footprint.json --dir "$RUNNER_TEMP/previous"; then
+            echo "tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+          fi
+
+      # npm pack of the dist publish packs; sizes come from the release's own packages, timings from this runner
+      - name: Footprint benchmark
+        id: bench
+        env:
+          PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PREVIOUS_TAG" ]; then
+            node scripts/bench-footprint.mjs --quick --out "$RUNNER_TEMP/footprint" --baseline "$RUNNER_TEMP/previous/footprint.json"
+          else
+            node scripts/bench-footprint.mjs --quick --out "$RUNNER_TEMP/footprint"
+          fi
+
+      # Sizes are the same on every run of the same packages, so +10% stops the release; timings are reported only
+      - name: Footprint gate
+        env:
+          PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
+          GATE: ${{ inputs.footprint_gate }}
+        run: |
+          set -euo pipefail
+          ARGS=(--line "$RUNNER_TEMP/footprint/release-line.md")
+          if [ -n "$PREVIOUS_TAG" ]; then ARGS+=(--previous "$RUNNER_TEMP/previous/footprint.json" --previous-tag "$PREVIOUS_TAG"); fi
+          if [ "$GATE" = "false" ]; then ARGS+=(--report-only); fi
+          node scripts/footprint-gate.mjs "$RUNNER_TEMP/footprint/footprint.json" "${ARGS[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload footprint
+        if: ${{ !cancelled() && steps.bench.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: footprint
+          path: ${{ runner.temp }}/footprint/
+          if-no-files-found: error
+          retention-days: 1
+
+  # =============================================================================
+  # JOB 3: PUBLISH (Matrix)
   # - Each package publishes in its own job for independent re-runs
   # =============================================================================
   publish:
-    needs: prepare
+    needs: [prepare, footprint]
     if: ${{ inputs.dry_run != true && inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     environment: release
@@ -531,7 +623,7 @@ jobs:
           echo "- **NPM tag:** \`$NPM_TAG\`" >> "$GITHUB_STEP_SUMMARY"
 
   # =============================================================================
-  # JOB 3: FINALIZE
+  # JOB 4: FINALIZE
   # - Create git tag and GitHub release after all publishes succeed
   # =============================================================================
   finalize:
@@ -591,6 +683,13 @@ jobs:
           PREVIOUS_TAG: ${{ steps.prev_version.outputs.prev_tag }}
         run: node scripts/release-notes.mjs "$VERSION" "$PREVIOUS_TAG" /tmp
 
+      # The footprint job's results: a line for the release notes, and the files attached with the SBOMs
+      - name: Download footprint
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: footprint
+          path: footprint
+
       - name: Prepare release body
         id: release_body
         env:
@@ -628,6 +727,10 @@ jobs:
             echo "" >> /tmp/release-body.md
             cat /tmp/changelog.md >> /tmp/release-body.md
             echo "" >> /tmp/release-body.md
+          fi
+
+          if [ -s footprint/release-line.md ]; then
+            cat footprint/release-line.md >> /tmp/release-body.md
           fi
 
           # Add Card MDX as a hidden comment: frontmcp.dev's releases page reads it
@@ -724,11 +827,11 @@ jobs:
           name: sbom
           path: sbom
 
-      - name: Attach SBOMs to the release
+      - name: Attach SBOMs and the footprint to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.prepare.outputs.version }}
-        run: gh release upload "$TAG" sbom/*.cdx.json --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$TAG" sbom/*.cdx.json footprint/footprint.json footprint/footprint.md --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Final summary
         env:
@@ -750,7 +853,7 @@ jobs:
           echo "All packages published successfully!" >> "$GITHUB_STEP_SUMMARY"
 
   # =============================================================================
-  # JOB 4: SYNC VERSION TO MAIN
+  # JOB 5: SYNC VERSION TO MAIN
   # - After a stable release that is the newest stable tag, open a PR that
   #   brings the default branch's package versions to it
   # =============================================================================
@@ -898,7 +1001,7 @@ jobs:
           )"
 
   # =============================================================================
-  # JOB 5: DRY RUN SUMMARY
+  # JOB 6: DRY RUN SUMMARY
   # - Shows what would be published without actually publishing
   # =============================================================================
   dry-run-summary:
