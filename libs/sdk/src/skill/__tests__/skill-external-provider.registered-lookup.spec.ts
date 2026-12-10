@@ -93,6 +93,13 @@ const readUri = (client: RawSessionClient, uri: string) => client.request('resou
 const textOf = (reply: RawJsonRpcReply) =>
   (reply.result?.['contents'] as Array<{ text: string }> | undefined)?.[0].text;
 
+async function readSkillIndex(client: RawSessionClient): Promise<{ skills: Array<{ name?: string }> }> {
+  const uri = 'skill://index.json';
+  const text = textOf(await readUri(client, uri));
+  if (text === undefined) throw new Error(`${uri} returned no text`);
+  return JSON.parse(text) as { skills: Array<{ name?: string }> };
+}
+
 describe('external provider lookup of registered skills', () => {
   let server: TestFetchServer;
   let viewer: RawSessionClient;
@@ -118,17 +125,14 @@ describe('external provider lookup of registered skills', () => {
       authorities: { claimsMapping: { roles: 'roles' } },
       skillsConfig: { externalProvider: new StoredSkillsProvider({ mode: 'read-only' }) },
     } as unknown as Parameters<typeof createTestFetchServer>[0]);
-    const registry = (server.instance.getScopes()[0] as Scope).skills!;
+    const registry = (server.instance.getScopes()[0] as Scope).skills;
     qualifiedNames = Object.fromEntries(
       ['runbook_1', 'playbook_1', 'ledger', 'vault'].map((id) => {
-        const entry = registry.findByName(id)!;
-        return [
-          id,
-          `${registry
-            .lineageOf(entry)!
-            .map((o) => `${o.kind}:${o.id}`)
-            .join('/')}:${id}`,
-        ];
+        const entry = registry.findByName(id);
+        if (!entry) throw new Error(`skill ${id} is not registered`);
+        const lineage = registry.lineageOf(entry);
+        if (!lineage) throw new Error(`skill ${id} has no lineage`);
+        return [id, `${lineage.map((o) => `${o.kind}:${o.id}`).join('/')}:${id}`];
       }),
     );
     viewer = await session(['viewer']);
@@ -192,9 +196,7 @@ describe('external provider lookup of registered skills', () => {
     expect(textOf(reply) ?? '').not.toContain(RUNBOOK_TEXT);
     expect(reply.error?.code).toBe(-32002);
     expect((await viewer.request('skills/get', { uri: 'skill://copied-notes/SKILL.md' })).result).toBeUndefined();
-    const index = JSON.parse(textOf(await readUri(viewer, 'skill://index.json'))!) as {
-      skills: Array<{ name?: string }>;
-    };
+    const index = await readSkillIndex(viewer);
     expect(index.skills.map((entry) => entry.name)).not.toContain('copied-notes');
   });
 
@@ -207,9 +209,7 @@ describe('external provider lookup of registered skills', () => {
     expect(textOf(await readUri(viewer, 'skill://open-notes/SKILL.md'))).toContain('Use open-notes.');
     const got = await viewer.request('skills/get', { uri: 'skill://open-notes/SKILL.md' });
     expect(got.result?.['skill']).toMatchObject({ uri: 'skill://open-notes/SKILL.md' });
-    const index = JSON.parse(textOf(await readUri(viewer, 'skill://index.json'))!) as {
-      skills: Array<{ name?: string }>;
-    };
+    const index = await readSkillIndex(viewer);
     expect(index.skills.map((entry) => entry.name)).toContain('open-notes');
   });
 });
