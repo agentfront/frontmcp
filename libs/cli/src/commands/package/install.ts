@@ -6,7 +6,17 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { copyFile, ensureDir, fileExists, readdir, readFile, realpath, stat, writeFileAtomic } from '@frontmcp/utils';
+import {
+  copyFile,
+  ensureDir,
+  fileExists,
+  readdir,
+  readFile,
+  readJSON,
+  realpath,
+  stat,
+  writeFileAtomic,
+} from '@frontmcp/utils';
 
 import { CONFIG_FILENAMES } from '../../config/frontmcp-config.loader';
 import { type ParsedArgs } from '../../core/args';
@@ -137,12 +147,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
     });
     await installOptionalPackages(packages.optional, installDir);
-    if (addons.skipped.length > 0) {
-      console.log(
-        `${c('yellow', '[install]')} skipped native addons ${addons.skipped.join(', ')}; to add them: ` +
-          `cd "${installDir}" && npm install -- ${addons.skipped.map((spec) => `"${spec}"`).join(' ')}`,
-      );
-    }
+    await reportDeclinedAddons(installDir, addons.skipped);
 
     // 6. Set up SQLite data dir if needed
     if (manifestData.storage.type === 'sqlite') {
@@ -237,6 +242,70 @@ export function finalInstallPackages(runtime: RuntimePackageSpecs, addons: Nativ
     required: [...runtime.required, ...addons.install],
     optional: runtime.optional.filter((spec) => !declined.has(addonName(spec))),
   };
+}
+
+interface LockfilePackage {
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+}
+
+/** The package a lockfile key such as `node_modules/a/node_modules/@scope/b` names: `@scope/b`. */
+function lockfileKeyName(key: string): string {
+  return key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+}
+
+/**
+ * The declined addons npm installed anyway, each with the packages that depend on it: an addon another package depends
+ * on is installed with it. Read from the lockfile npm writes (`package-lock.json`, else `node_modules/.package-lock.json`);
+ * without one, an addon in `node_modules` is reported with no dependents.
+ */
+export async function findInstalledDeclinedAddons(installDir: string, names: string[]): Promise<Map<string, string[]>> {
+  const found = new Map<string, string[]>();
+  if (names.length === 0) return found;
+  const lock =
+    (await readJSON<{ packages?: Record<string, LockfilePackage> }>(path.join(installDir, 'package-lock.json'))) ??
+    (await readJSON<{ packages?: Record<string, LockfilePackage> }>(
+      path.join(installDir, 'node_modules', '.package-lock.json'),
+    ));
+  const entries = Object.entries(lock?.packages ?? {}).filter(([key]) => key.includes('node_modules/'));
+  for (const name of names) {
+    const installed =
+      entries.some(([key]) => lockfileKeyName(key) === name) ||
+      (await fileExists(path.join(installDir, 'node_modules', name, 'package.json')));
+    if (!installed) continue;
+    const dependents = entries
+      .filter(([, entry]) =>
+        [entry.dependencies, entry.optionalDependencies, entry.peerDependencies].some(
+          (deps) => deps !== undefined && Object.prototype.hasOwnProperty.call(deps, name),
+        ),
+      )
+      .map(([key]) => lockfileKeyName(key));
+    found.set(name, [...new Set(dependents)].sort());
+  }
+  return found;
+}
+
+/**
+ * Says which declined addons were skipped, with the command that adds them, and which ones npm installed anyway as a
+ * dependency of another package. Those stay installed: removing them would break the package that needs them.
+ */
+async function reportDeclinedAddons(installDir: string, declined: string[]): Promise<void> {
+  const installed = await findInstalledDeclinedAddons(installDir, [...new Set(declined.map(addonName))]);
+  const skipped = declined.filter((spec) => !installed.has(addonName(spec)));
+  if (skipped.length > 0) {
+    console.log(
+      `${c('yellow', '[install]')} skipped native addons ${skipped.join(', ')}; to add them: ` +
+        `cd "${installDir}" && npm install -- ${skipped.map((spec) => `"${spec}"`).join(' ')}`,
+    );
+  }
+  for (const [name, dependents] of installed) {
+    const by = dependents.length > 0 ? dependents.join(', ') : 'another package';
+    console.log(
+      `${c('yellow', '[install]')} native addon ${name} was not confirmed, and was installed as a dependency of ` +
+        `${by}; it stays installed, since ${by} needs it.`,
+    );
+  }
 }
 
 /** The signals that end the install: the saved `package.json` is put back before the process ends. */

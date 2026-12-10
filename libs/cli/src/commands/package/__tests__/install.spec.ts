@@ -6,7 +6,7 @@ import { runCmd, writeFileAtomic } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
 import { type ExecManifest } from '../../build/exec/manifest';
-import { finalInstallPackages, runInstall, selectNativeAddons } from '../install';
+import { finalInstallPackages, findInstalledDeclinedAddons, runInstall, selectNativeAddons } from '../install';
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
 import { registerApp } from '../registry';
 import { fetchFromGit } from '../sources/git';
@@ -983,6 +983,107 @@ describe('runInstall', () => {
 
         expect(npmInstallArgs()[0]).toEqual(expect.arrayContaining(['ioredis@^5.4.0', 'ioredis']));
         expect(registerApp).toHaveBeenCalled();
+      });
+    });
+
+    describe('a declined addon that npm installs as a dependency of another package', () => {
+      function writeInstalled(installDir: string, lock: unknown, lockFile = 'package-lock.json'): void {
+        fs.mkdirSync(path.join(installDir, 'node_modules', 'sharp'), { recursive: true });
+        fs.writeFileSync(path.join(installDir, 'node_modules', 'sharp', 'package.json'), '{}', 'utf-8');
+        if (lock !== undefined) {
+          fs.mkdirSync(path.dirname(path.join(installDir, lockFile)), { recursive: true });
+          fs.writeFileSync(path.join(installDir, lockFile), JSON.stringify(lock), 'utf-8');
+        }
+      }
+
+      const lockWithImageKit = {
+        packages: {
+          '': { dependencies: { 'image-kit': '^1.0.0' } },
+          'node_modules/image-kit': { dependencies: { sharp: '^0.34.0' } },
+          'node_modules/sharp': {},
+        },
+      };
+
+      it('is reported as installed as a dependency of the package that needs it, not as skipped', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writePackage(
+          {
+            name: 'demo-app',
+            bundle: 'bundle.js',
+            dependencies: { system: [], nativeAddons: ['sharp@^0.34.0', 'canvas'] },
+          },
+          { 'bundle.js': '1;' },
+        );
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === 'npm' && args[0] === 'install') writeInstalled(path.join(appsDir, 'demo-app'), lockWithImageKit);
+        });
+
+        await install();
+
+        const logged = (console.log as jest.Mock).mock.calls.map(([line]) => String(line));
+        expect(logged).toContainEqual(
+          expect.stringContaining(
+            'native addon sharp was not confirmed, and was installed as a dependency of image-kit; it stays installed',
+          ),
+        );
+        const skippedLine = logged.find((line) => line.includes('skipped native addons'));
+        expect(skippedLine).toContain('skipped native addons canvas;');
+        expect(skippedLine).not.toContain('sharp');
+        expect(fs.existsSync(path.join(appsDir, 'demo-app', 'node_modules', 'sharp'))).toBe(true);
+      });
+
+      it('finds the dependents in a nested tree, scoped names included', async () => {
+        const installDir = path.join(homeDir, 'nested');
+        writeInstalled(installDir, {
+          packages: {
+            '': {},
+            'node_modules/@img/kit': { optionalDependencies: { '@img/sharp-native': '1.0.0' } },
+            'node_modules/@img/kit/node_modules/@img/sharp-native': {},
+            'node_modules/viewer': { peerDependencies: { '@img/sharp-native': '*' } },
+          },
+        });
+
+        await expect(findInstalledDeclinedAddons(installDir, ['@img/sharp-native', 'canvas'])).resolves.toEqual(
+          new Map([['@img/sharp-native', ['@img/kit', 'viewer']]]),
+        );
+      });
+
+      it('reads the hidden lockfile when there is no package-lock.json', async () => {
+        const installDir = path.join(homeDir, 'hidden-lock');
+        writeInstalled(installDir, lockWithImageKit, path.join('node_modules', '.package-lock.json'));
+
+        await expect(findInstalledDeclinedAddons(installDir, ['sharp'])).resolves.toEqual(
+          new Map([['sharp', ['image-kit']]]),
+        );
+      });
+
+      it('without a lockfile, reports an addon in node_modules with no dependents', async () => {
+        const installDir = path.join(homeDir, 'no-lock');
+        writeInstalled(installDir, undefined);
+
+        await expect(findInstalledDeclinedAddons(installDir, ['sharp', 'canvas'])).resolves.toEqual(
+          new Map([['sharp', []]]),
+        );
+      });
+
+      it('says "another package" when it cannot tell which package needs the addon', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp'] } },
+          { 'bundle.js': '1;' },
+        );
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === 'npm' && args[0] === 'install') writeInstalled(path.join(appsDir, 'demo-app'), undefined);
+        });
+
+        await install();
+
+        expect(console.log).toHaveBeenCalledWith(
+          expect.stringContaining('native addon sharp was not confirmed, and was installed as a dependency of another'),
+        );
+        expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('skipped native addons'));
       });
     });
 

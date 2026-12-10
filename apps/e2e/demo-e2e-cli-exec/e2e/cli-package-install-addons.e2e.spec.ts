@@ -87,13 +87,20 @@ interface InstallRun {
 /** Where the project lists the `ioredis` runtime package, a file: stub whose postinstall writes the marker too. */
 type RuntimeStub = 'dependencies' | 'optionalDependencies';
 
-/** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME (`existingRoot` reinstalls). */
+interface FixtureOptions {
+  /** Reinstall into the HOME of an earlier run. */
+  existingRoot?: string;
+  ioredisIn?: RuntimeStub;
+  /** Dependencies of the `ioredis` stub, installed from the local registry with it. */
+  ioredisDependencies?: Record<string, string>;
+}
+
+/** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME. */
 async function installFixture(
   appName: string,
   nativeAddons: string[],
   flags: string[],
-  existingRoot?: string,
-  ioredisIn?: RuntimeStub,
+  { existingRoot, ioredisIn, ioredisDependencies }: FixtureOptions = {},
 ): Promise<InstallRun> {
   const root = existingRoot ?? (await mkdtemp(path.join(requireScratch(), `${appName}-`)));
   const pkg = path.join(root, 'pkg');
@@ -112,6 +119,7 @@ async function installFixture(
       name: 'ioredis',
       version: '0.0.0',
       scripts: ADDON_SCRIPTS,
+      dependencies: ioredisDependencies,
     });
     (ioredisIn === 'dependencies' ? dependencies : optionalDependencies).ioredis = 'file:./stubs/ioredis';
   }
@@ -201,13 +209,9 @@ describe('frontmcp install: native addons from the manifest', () => {
   it(
     'leaves out a declined addon that the project lists as an optional runtime package',
     async () => {
-      const run = await installFixture(
-        'declined-runtime-app',
-        ['ioredis'],
-        ['--confirm-addons'],
-        undefined,
-        'optionalDependencies',
-      );
+      const run = await installFixture('declined-runtime-app', ['ioredis'], ['--confirm-addons'], {
+        ioredisIn: 'optionalDependencies',
+      });
 
       expect(run.result.exitCode).toBe(0);
       expect(run.result.stdout).toContain('skipped native addons ioredis;');
@@ -227,13 +231,9 @@ describe('frontmcp install: native addons from the manifest', () => {
   it(
     'stops before installing anything when a declined addon is a runtime package the app needs',
     async () => {
-      const run = await installFixture(
-        'needed-runtime-app',
-        ['ioredis'],
-        ['--confirm-addons'],
-        undefined,
-        'dependencies',
-      );
+      const run = await installFixture('needed-runtime-app', ['ioredis'], ['--confirm-addons'], {
+        ioredisIn: 'dependencies',
+      });
 
       expect(run.result.exitCode).not.toBe(0);
       expect(run.result.stdout + run.result.stderr).toContain('The app needs ioredis at runtime');
@@ -292,7 +292,9 @@ describe('frontmcp install: native addons from the manifest', () => {
       // Without node_modules, npm builds the tree from package.json alone.
       await rm(path.join(first.appDir, 'node_modules'), { recursive: true, force: true });
 
-      const again = await installFixture('reinstalled-app', [ADDON], ['--confirm-addons'], first.root);
+      const again = await installFixture('reinstalled-app', [ADDON], ['--confirm-addons'], {
+        existingRoot: first.root,
+      });
 
       expect(again.result.exitCode).toBe(0);
       expect(again.result.stdout).toContain(`skipped native addons ${ADDON}`);
@@ -308,6 +310,25 @@ describe('frontmcp install: native addons from the manifest', () => {
   );
 
   it(
+    'reports a declined addon that npm installs as a dependency of another package, and leaves it installed',
+    async () => {
+      const run = await installFixture('dependency-addon-app', [`${ADDON}@1.0.0`], ['--confirm-addons'], {
+        ioredisIn: 'dependencies',
+        ioredisDependencies: { [ADDON]: '1.0.0' },
+      });
+
+      expect(run.result.exitCode).toBe(0);
+      expect(run.result.stdout).toContain(
+        `native addon ${ADDON} was not confirmed, and was installed as a dependency of ioredis; it stays installed`,
+      );
+      expect(run.result.stdout).not.toContain('skipped native addons');
+      expect(await fileExists(path.join(run.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', 'ioredis', 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
     'on a reinstall whose npm install fails, keeps the saved package.json as it was',
     async () => {
       const first = await installFixture('failed-reinstall-app', [ADDON], ['--yes', '--confirm-addons']);
@@ -317,12 +338,9 @@ describe('frontmcp install: native addons from the manifest', () => {
       expect((JSON.parse(saved) as { dependencies?: Record<string, string> }).dependencies?.[ADDON]).toBeDefined();
 
       // better-sqlite3 installs without confirming, and the local registry does not have it: npm install fails.
-      const again = await installFixture(
-        'failed-reinstall-app',
-        ['better-sqlite3', ADDON],
-        ['--confirm-addons'],
-        first.root,
-      );
+      const again = await installFixture('failed-reinstall-app', ['better-sqlite3', ADDON], ['--confirm-addons'], {
+        existingRoot: first.root,
+      });
 
       expect(again.result.exitCode).not.toBe(0);
       expect(await readFile(file)).toBe(saved);
