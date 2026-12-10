@@ -30,7 +30,8 @@
   "dependencies": {
     "@enclave-vm/ast": "^2.21.4",
     "@noble/ciphers": "^2.4.0",
-    "@noble/hashes": "^2.4.0"
+    "@noble/hashes": "^2.4.0",
+    "js-yaml": "^5.6.0"
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.4",
@@ -75,6 +76,12 @@
       "workerd": "./src/path/node-path.ts",
       "browser": "./src/path/browser-path.ts",
       "default": "./src/path/node-path.ts"
+    },
+    "#js-yaml": {
+      "types": "./src/yaml/js-yaml.ts",
+      "require": "./src/yaml/lazy-js-yaml.ts",
+      "import": "./src/yaml/js-yaml.ts",
+      "default": "./src/yaml/js-yaml.ts"
     }
   },
   "type": "commonjs",

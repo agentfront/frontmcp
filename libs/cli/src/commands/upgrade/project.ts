@@ -1,9 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import * as path from 'path';
 
-import { load as loadYaml } from 'js-yaml';
-
-import { trimTrailing } from '@frontmcp/utils';
+import { loadYaml, trimTrailing } from '@frontmcp/utils';
 
 import { compareVersions, parseRange, UpgradeError } from './versions';
 

@@ -21,8 +21,6 @@
         "thirdParty": false,
         "platform": "node",
         "additionalEntryPoints": [
-          "libs/sdk/src/third-party/js-yaml.ts",
-          "libs/sdk/src/third-party/lazy-js-yaml.ts",
           "libs/sdk/src/third-party/semver.ts",
           "libs/sdk/src/third-party/lazy-semver.ts",
           "libs/sdk/src/third-party/uipack-render.ts",

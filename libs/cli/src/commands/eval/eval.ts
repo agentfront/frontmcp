@@ -1,6 +1,6 @@
 import * as path from 'path';
 
-import { readFile } from '@frontmcp/utils';
+import { loadYaml, readFile } from '@frontmcp/utils';
 
 import { envOverlayFor, resolveConfig, type ResolvedFrontMcpConfig } from '../../config';
 import { c } from '../../core/colors';
@@ -69,9 +69,8 @@ async function evalProject(
     : await resolveEntry(projectDir, resolved.config?.entry);
 
   const server = await loadProjectServer(entry, projectDir);
-  const yaml = server.requireFromSdk('js-yaml') as { load(text: string): unknown };
   const filePath = path.resolve(cwd, options.file);
-  const suite = parseEvalSuite(await readFile(filePath), path.basename(filePath), (text) => yaml.load(text));
+  const suite = parseEvalSuite(await readFile(filePath), path.basename(filePath), (text) => loadYaml(text));
   const provider = options.provider ?? suite.provider;
   const modelId = options.model ?? suite.model;
   if (!provider || !modelId) {

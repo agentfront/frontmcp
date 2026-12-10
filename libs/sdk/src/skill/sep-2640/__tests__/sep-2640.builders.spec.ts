@@ -4,7 +4,7 @@
 
 import 'reflect-metadata';
 
-import * as yaml from 'js-yaml';
+import { loadYaml } from '@frontmcp/utils';
 
 import type { SkillContent } from '../../../common/interfaces';
 import { serializeSkillMd } from '../sep-2640.builders';
@@ -45,7 +45,7 @@ describe('SEP-2640 builders', () => {
       if (!fmMatch) {
         throw new Error('Expected SKILL.md frontmatter block');
       }
-      const fm = yaml.load(fmMatch[1]) as Record<string, unknown>;
+      const fm = loadYaml(fmMatch[1]) as Record<string, unknown>;
       expect(fm['license']).toBe('MIT');
       expect(fm['compatibility']).toBe('Node 20+');
       expect(fm['allowed-tools']).toBe('Read Edit Bash(git status)');

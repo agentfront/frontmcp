@@ -1,6 +1,4 @@
-import * as yaml from 'js-yaml';
-
-import { generateRsaKeyPair, rsaSignBase64Url } from '@frontmcp/utils';
+import { dumpYaml, generateRsaKeyPair, loadYaml, rsaSignBase64Url } from '@frontmcp/utils';
 
 import type { ResolvedBundle } from '../bundle/bundle.types';
 import { OverlayParseError, parseOverlay } from '../bundle/overlay-parser';
@@ -37,6 +35,11 @@ const baseBundle = {
   },
 };
 
+/** YAML for `value` with `generatedAt` unquoted, the way a hand-written overlay has it. */
+function yamlWithBareTimestamp(value: unknown): string {
+  return dumpYaml(value).replace("generatedAt: '2026-05-01T12:00:00.000Z'", 'generatedAt: 2026-05-01T12:00:00.000Z');
+}
+
 describe('parseOverlay', () => {
   it('parses a bare bundle object directly (object input)', () => {
     const bundle = parseOverlay({ kind: 'object', content: baseBundle });
@@ -57,13 +60,13 @@ describe('parseOverlay', () => {
   });
 
   it('parses YAML input', () => {
-    const yamlContent = yaml.dump(baseBundle);
+    const yamlContent = dumpYaml(baseBundle);
     const bundle = parseOverlay({ kind: 'yaml', content: yamlContent });
     expect(bundle.bundleId).toBe('acme:prod');
   });
 
   it('keeps an unquoted ISO timestamp the string it was written as', () => {
-    const yamlContent = yaml.dump(baseBundle, { schema: yaml.CORE_SCHEMA });
+    const yamlContent = yamlWithBareTimestamp(baseBundle);
 
     const bundle = parseOverlay({ kind: 'yaml', content: yamlContent });
 
@@ -88,20 +91,18 @@ describe('parseOverlay', () => {
       publicKeyPem: String(keys.publicKey.export({ type: 'spki', format: 'pem' })),
     };
 
-    const bundle = parseOverlay({ kind: 'yaml', content: yaml.dump(signed, { schema: yaml.CORE_SCHEMA }) });
+    const bundle = parseOverlay({ kind: 'yaml', content: yamlWithBareTimestamp(signed) });
 
     expect(verifyBundleSignature(bundle, [trustedKey])).toMatchObject({ ok: true, keyId: 'ci' });
   });
 
   it('reads YAML with the core schema, so a merge key (<<) stays a key, which the bundle schema refuses', () => {
-    const yamlContent = yaml
-      .dump(baseBundle)
-      .replace(
-        'authBindings:\n  default:\n    kind: bearer\n    vaultRef: stripe-key\n',
-        'authBindings:\n  none: &none\n    kind: none\n  default:\n    <<: *none\n',
-      );
+    const yamlContent = dumpYaml(baseBundle).replace(
+      'authBindings:\n  default:\n    kind: bearer\n    vaultRef: stripe-key\n',
+      'authBindings:\n  none: &none\n    kind: none\n  default:\n    <<: *none\n',
+    );
 
-    const mergedByDefaultSchema = parseOverlay({ kind: 'object', content: yaml.load(yamlContent) });
+    const mergedByDefaultSchema = parseOverlay({ kind: 'object', content: loadYaml(yamlContent) });
 
     expect(mergedByDefaultSchema.authBindings['default']).toEqual({ kind: 'none' });
     expect(() => parseOverlay({ kind: 'yaml', content: yamlContent })).toThrow('Bundle schema validation failed');
@@ -114,6 +115,11 @@ describe('parseOverlay', () => {
 
   it('throws OverlayParseError on invalid YAML', () => {
     expect(() => parseOverlay({ kind: 'yaml', content: '!! malformed [yaml::' })).toThrow(OverlayParseError);
+  });
+
+  it('reports empty YAML as a root that is not an object', () => {
+    expect(() => parseOverlay({ kind: 'yaml', content: '' })).toThrow('Overlay root must be an object');
+    expect(() => parseOverlay({ kind: 'yaml', content: '# nothing yet\n' })).toThrow('Overlay root must be an object');
   });
 
   it('throws OverlayParseError on invalid JSON', () => {

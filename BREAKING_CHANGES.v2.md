@@ -2324,3 +2324,29 @@ In 1.x `@frontmcp/ui` takes `react-pdf` `^9.0.0 || ^10.0.0` as an optional peer,
 ```
 
 **Automatic fix:** no
+
+## BC2-161: Complex YAML keys and !!set are refused on js-yaml 5
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/adapters`, `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x FrontMCP reads YAML with js-yaml 4: `config.yml` (`ConfigPlugin.init({ loadYaml: true })`), SKILL.md frontmatter, Skilled OpenAPI overlays given as YAML, `frontmcp eval` suites, and the `pnpm-workspace.yaml` that `frontmcp upgrade` reads. In 2.0 it reads them with js-yaml 5 (#1911), through one loader, `loadYaml` in `@frontmcp/utils`, that keeps what js-yaml 4 did by default: `<<` merge keys are merged, timestamps such as `2026-05-01` load as `Date`, `!!binary`, `!!omap` and `!!pairs` load as before, and an empty or comment-only file loads as no values instead of failing. A Skilled OpenAPI overlay is still read with the YAML 1.2 core schema, where `<<` stays a plain key and a timestamp stays the string that was signed. What changes: a complex mapping key (`? [a, b]` or `[a]: 1`) and a `!!set` are refused with a YAML error, where 1.x loaded them as the string key `a,b` and an object of nulls; a `0b` binary number, which YAML 1.2 does not define, loads as a string; and some parse errors are worded differently. A refused `config.yml` fails startup with the error and the file name, a refused SKILL.md frontmatter leaves the file's frontmatter empty, as malformed frontmatter does in 1.x, and a refused overlay fails with `OverlayParseError`. To prepare: write a complex key as a string key or a nested mapping, a set as a list, and a binary number in decimal or `0x` hex.
+
+**Before:**
+
+```yaml
+# 1.x (js-yaml 4): config.yml or SKILL.md frontmatter
+[primary, replica]: db.internal # loads as the key 'primary,replica'
+flags: !!set { beta, audit } # loads as { beta: null, audit: null }
+mask: 0b1010 # loads as 10
+```
+
+**After:**
+
+```yaml
+# 2.0 (js-yaml 5): the key and the set above are refused, and 0b1010 is the string '0b1010'
+hosts: { primary: db.internal, replica: db.internal }
+flags: [beta, audit]
+mask: 10
+```
+
+**Automatic fix:** no

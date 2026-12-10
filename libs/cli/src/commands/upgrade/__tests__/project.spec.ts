@@ -63,6 +63,11 @@ describe('upgrade project detection', () => {
     expect(() => readPnpmWorkspacePatterns('packages: [unclosed\n')).toThrow(UpgradeError);
   });
 
+  it('reads an empty or comment-only pnpm-workspace.yaml as no packages', () => {
+    expect(readPnpmWorkspacePatterns('')).toEqual([]);
+    expect(readPnpmWorkspacePatterns('# packages come later\n')).toEqual([]);
+  });
+
   it('expands braces in workspace patterns, inclusions and exclusions alike', () => {
     expect(expandBraces('packages/{api,web}')).toEqual(['packages/api', 'packages/web']);
     expect(expandBraces('{apps,libs}/{a,b{1,2}}')).toEqual([

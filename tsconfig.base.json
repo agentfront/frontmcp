@@ -119,6 +119,7 @@
       "#env": ["libs/utils/src/env/node-env.ts"],
       "#runtime-context": ["libs/utils/src/env/runtime-context.ts"],
       "#path": ["libs/utils/src/path/node-path.ts"],
+      "#js-yaml": ["libs/utils/src/yaml/js-yaml.ts"],
 
       "#langchain-messages": ["libs/sdk/src/agent/adapters/polyfills/node-langchain-messages.ts"],
       "#langchain-openai": ["libs/sdk/src/agent/adapters/polyfills/node-langchain-openai.ts"],
@@ -130,7 +131,6 @@
       "#enclave-core": ["libs/sdk/src/job/enclave/enclave-core.ts"],
       "#node-vm-enclave": ["plugins/plugin-codecall/src/services/runtime/node-vm-enclave.ts"],
       "#import-computed": ["libs/sdk/src/esm-loader/import-computed.ts"],
-      "#js-yaml": ["libs/sdk/src/third-party/js-yaml.ts"],
       "#semver": ["libs/sdk/src/third-party/semver.ts"],
       "#uipack-render": ["libs/sdk/src/third-party/uipack-render.ts"],
       "#protocol-client": ["libs/sdk/src/third-party/protocol-client.ts"],

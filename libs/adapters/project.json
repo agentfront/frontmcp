@@ -41,7 +41,6 @@
             "@modelcontextprotocol/server/*",
             "openapi-types",
             "mcp-from-openapi",
-            "js-yaml",
             "jose",
             "zod"
           ]
@@ -82,7 +81,6 @@
             "@modelcontextprotocol/server/*",
             "openapi-types",
             "mcp-from-openapi",
-            "js-yaml",
             "jose",
             "zod"
           ]

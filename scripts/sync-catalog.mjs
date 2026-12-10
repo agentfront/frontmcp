@@ -36,12 +36,13 @@ function readBody(content) {
 function parseFrontmatter(content) {
   const m = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!m) return { frontmatter: {}, raw: '' };
-  const fm = yaml.load(m[1]) ?? {};
+  // js-yaml 5's load() throws on an empty block, where loadAll() gives no document
+  const fm = yaml.loadAll(m[1])[0] ?? {};
   return { frontmatter: fm, raw: m[0] };
 }
 
 function writeFrontmatter(content, fm) {
-  const yamlStr = yaml.dump(fm, { lineWidth: 1000, quotingType: "'", forceQuotes: false });
+  const yamlStr = yaml.dump(fm, { lineWidth: 1000, quoteStyle: 'single' });
   const body = readBody(content);
   return `---\n${yamlStr}---\n\n${body.replace(/^\n+/, '')}`;
 }

@@ -66,7 +66,6 @@ describe('frontmcp eval', () => {
     loadProjectServer.mockResolvedValue({
       sdk: { connect } as unknown as ProjectSdk,
       serverConfig: { name: 'server' },
-      requireFromSdk: (id: string) => require(id),
     });
   });
 

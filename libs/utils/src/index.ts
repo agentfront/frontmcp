@@ -226,6 +226,9 @@ export { registerOptionalModule, requireOptionalModule } from './optional-module
 // Serialization utilities
 export { safeStringify, canonicalJson } from './serialization';
 
+// YAML loading with js-yaml 4's defaults kept on js-yaml 5
+export { loadYaml, loadAllYaml, dumpYaml, type LoadYamlOptions, type DumpYamlOptions } from './yaml/yaml';
+
 // Crypto utilities (cross-platform: Node.js and browser)
 // Includes: core crypto, encrypted blobs, PKCE (RFC 7636), secret persistence
 export {

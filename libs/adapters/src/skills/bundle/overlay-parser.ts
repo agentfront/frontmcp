@@ -1,6 +1,6 @@
 // file: plugins/plugin-skilled-openapi/src/bundle/overlay-parser.ts
 
-import * as yaml from 'js-yaml';
+import { loadYaml } from '@frontmcp/utils';
 
 import { crossValidate, resolvedBundleSchema, type ParsedBundle } from './bundle.schema';
 import type { ResolvedBundle } from './bundle.types';
@@ -46,7 +46,7 @@ function parseRaw(input: OverlayInput): unknown {
     case 'yaml':
       try {
         // The YAML 1.2 core schema keeps a timestamp the string that was signed, rather than a Date.
-        return yaml.load(input.content, { schema: yaml.CORE_SCHEMA });
+        return loadYaml(input.content, { core: true });
       } catch (e) {
         throw new OverlayParseError(`Overlay YAML parse failed: ${(e as Error).message}`);
       }
