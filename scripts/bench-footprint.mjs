@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { measureInstall, npmInstall, withTarballs } from './bench-footprint/install.mjs';
-import { assertIsolated, assertOutputKept, parseArgs, scratchDir } from './bench-footprint/lib.mjs';
+import { assertOutputKept, assertWorkDir, parseArgs, scratchDir } from './bench-footprint/lib.mjs';
 import { packPackages, registryTarball, workspaceClosure, workspaceDistDirs } from './bench-footprint/pack.mjs';
 import { renderReport } from './bench-footprint/report.mjs';
 import { runStartup } from './bench-footprint/startup.mjs';
@@ -51,7 +51,7 @@ function install(dir, manifest, omitDev, core) {
 }
 
 const loadAtStart = os.loadavg()[0];
-assertIsolated(options.work);
+assertWorkDir(options.work);
 assertOutputKept(options.out, scratch);
 mkdirSync(options.work, { recursive: true });
 mkdirSync(scratch);

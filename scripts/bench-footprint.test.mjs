@@ -9,6 +9,7 @@ import { withTarballs } from './bench-footprint/install.mjs';
 import {
   assertIsolated,
   assertOutputKept,
+  assertWorkDir,
   bundleBreakdown,
   exclusiveBytes,
   formatChain,
@@ -43,20 +44,22 @@ test('assertIsolated refuses a work directory below a node_modules', () => {
   );
 });
 
-test('assertIsolated refuses a work directory that is a checkout or holds a node_modules', (context) => {
+test('assertWorkDir refuses a --work that is a checkout or holds a node_modules; assertIsolated checks only above', (context) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'bench-footprint-test-'));
   context.after(() => rmSync(dir, { recursive: true, force: true }));
-  assert.doesNotThrow(() => assertIsolated(dir));
+  assert.doesNotThrow(() => assertWorkDir(dir));
   for (const [holder, entry, refusal] of [
     ['checkout', '.git', /holds \.git/],
     ['project', 'node_modules', /holds node_modules/],
   ]) {
     mkdirSync(path.join(dir, holder, entry), { recursive: true });
-    assert.throws(() => assertIsolated(path.join(dir, holder)), refusal);
+    assert.throws(() => assertWorkDir(path.join(dir, holder)), refusal);
   }
+  // A fresh scaffold holds the .git that `frontmcp create` made: its own directory is not checked
+  assert.doesNotThrow(() => assertIsolated(path.join(dir, 'checkout')));
   // `--work .` from the workspace root: the checkout itself
   assert.throws(
-    () => assertIsolated(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')),
+    () => assertWorkDir(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')),
     /holds \.git|holds node_modules/,
   );
 });

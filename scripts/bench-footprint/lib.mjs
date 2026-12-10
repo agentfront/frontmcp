@@ -29,18 +29,9 @@ export function parseArgs(argv, workspaceRoot) {
   return options;
 }
 
-/**
- * Node and bundlers walk up from an app to every node_modules above it, so none may sit above the work directory.
- * The work directory itself may not be a checkout or hold a node_modules either: the run goes in a child of it.
- */
+/** Node and bundlers walk up from an app to every node_modules above it, so none may sit above the work directory. */
 export function assertIsolated(dir) {
-  const resolved = path.resolve(dir);
-  for (const entry of ['.git', 'node_modules']) {
-    if (existsSync(path.join(resolved, entry))) {
-      throw new Error(`${resolved} holds ${entry}: pick a --work directory outside any project`);
-    }
-  }
-  for (let parent = path.dirname(resolved); ; parent = path.dirname(parent)) {
+  for (let parent = path.dirname(path.resolve(dir)); ; parent = path.dirname(parent)) {
     if (existsSync(path.join(parent, 'node_modules'))) {
       throw new Error(
         `${parent}/node_modules would leak into the installs: pick a --work directory outside any project`,
@@ -48,6 +39,21 @@ export function assertIsolated(dir) {
     }
     if (parent === path.dirname(parent)) return;
   }
+}
+
+/**
+ * The benchmark's --work: isolated like an app directory, and not a checkout or a project itself (no .git or
+ * node_modules in it), since the run goes in a child of it. An app directory the caller made, such as a fresh
+ * scaffold that `frontmcp create` ran `git init` in, only needs assertIsolated.
+ */
+export function assertWorkDir(dir) {
+  const resolved = path.resolve(dir);
+  for (const entry of ['.git', 'node_modules']) {
+    if (existsSync(path.join(resolved, entry))) {
+      throw new Error(`${resolved} holds ${entry}: pick a --work directory outside any project`);
+    }
+  }
+  assertIsolated(resolved);
 }
 
 /** A directory of this run's own under `work`, new on each run: the only directory the benchmark deletes. */
