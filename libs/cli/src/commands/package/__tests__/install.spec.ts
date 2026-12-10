@@ -907,10 +907,76 @@ describe('runInstall', () => {
       expect(console.warn).not.toHaveBeenCalled();
     });
 
-    it('without a terminal, installs the addons as before and warns', async () => {
-      await expect(selectNativeAddons(['sharp'], { _: [] })).resolves.toEqual({ install: ['sharp'], skipped: [] });
-      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('--confirm-addons'));
-      expect(confirmPrompt).not.toHaveBeenCalled();
+    describe('without a terminal', () => {
+      it('skips the addons that need confirming, keeps better-sqlite3, and says to pass --yes', async () => {
+        await expect(selectNativeAddons(['better-sqlite3', 'sharp'], { _: [] })).resolves.toEqual({
+          install: ['better-sqlite3'],
+          skipped: ['sharp'],
+        });
+        expect(console.warn).toHaveBeenCalledWith(
+          expect.stringContaining('the app lists native addons sharp, which run their install scripts'),
+        );
+        expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('pass --yes to install them'));
+        expect(confirmPrompt).not.toHaveBeenCalled();
+      });
+
+      it('installs without the skipped addons and prints the npm install command that adds them', async () => {
+        writePackage(
+          {
+            name: 'demo-app',
+            bundle: 'bundle.js',
+            dependencies: { system: [], nativeAddons: ['better-sqlite3', 'sharp@^0.34.0'] },
+          },
+          { 'bundle.js': '1;' },
+        );
+
+        await install();
+
+        const installed = npmInstallArgs().flat();
+        expect(installed).toContain('better-sqlite3');
+        expect(installed.some((arg) => arg.startsWith('sharp'))).toBe(false);
+        expect(console.log).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `skipped native addons sharp@^0.34.0; to add them: cd "${path.join(appsDir, 'demo-app')}" && ` +
+              'npm install -- "sharp@^0.34.0"',
+          ),
+        );
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('installs the addons with --yes, with no notice', async () => {
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp@^0.34.0'] } },
+          { 'bundle.js': '1;' },
+        );
+
+        await install({ yes: true } as Partial<ParsedArgs>);
+
+        expect(npmInstallArgs()[0]).toContain('sharp@^0.34.0');
+        expect(console.warn).not.toHaveBeenCalled();
+        expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('skipped native addons'));
+      });
+
+      it('takes --confirm-addons with a notice that it has no effect, and skips the addons as without it', async () => {
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp'] } },
+          { 'bundle.js': '1;' },
+        );
+
+        await install({ confirmAddons: true } as Partial<ParsedArgs>);
+
+        expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('--confirm-addons has no effect'));
+        expect(npmInstallArgs().flat()).not.toContain('sharp');
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining('skipped native addons sharp;'));
+      });
+
+      it('gives no --confirm-addons notice when the flag is not passed', async () => {
+        writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+        await install();
+
+        expect(console.warn).not.toHaveBeenCalled();
+      });
     });
 
     describe('a declined addon that is also a runtime package', () => {
@@ -936,10 +1002,10 @@ describe('runInstall', () => {
         expect(registerApp).toHaveBeenCalled();
       });
 
-      it('is left out with --confirm-addons and no terminal', async () => {
+      it('is left out without a terminal', async () => {
         writeApp(['ioredis'], { optionalDependencies: { ioredis: '^5.4.0', openai: '^4.0.0' } });
 
-        await install({ confirmAddons: true } as Partial<ParsedArgs>);
+        await install();
 
         const calls = npmInstallArgs();
         expect(calls.flat().some((arg) => arg.startsWith('ioredis'))).toBe(false);
@@ -1121,13 +1187,6 @@ describe('runInstall', () => {
           finalInstallPackages(runtime, { install: [], skipped: ['openai@^4', 'reflect-metadata', 'sharp'] }),
         ).toThrow(/The app needs reflect-metadata, openai at runtime/);
       });
-    });
-
-    it('without a terminal and with --confirm-addons, skips the unconfirmed addons', async () => {
-      await expect(
-        selectNativeAddons(['better-sqlite3', 'sharp'], { _: [], confirmAddons: true } as ParsedArgs),
-      ).resolves.toEqual({ install: ['better-sqlite3'], skipped: ['sharp'] });
-      expect(confirmPrompt).not.toHaveBeenCalled();
     });
   });
 });

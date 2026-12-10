@@ -209,7 +209,7 @@ describe('frontmcp install: native addons from the manifest', () => {
   it(
     'leaves out a declined addon that the project lists as an optional runtime package',
     async () => {
-      const run = await installFixture('declined-runtime-app', ['ioredis'], ['--confirm-addons'], {
+      const run = await installFixture('declined-runtime-app', ['ioredis'], [], {
         ioredisIn: 'optionalDependencies',
       });
 
@@ -231,7 +231,7 @@ describe('frontmcp install: native addons from the manifest', () => {
   it(
     'stops before installing anything when a declined addon is a runtime package the app needs',
     async () => {
-      const run = await installFixture('needed-runtime-app', ['ioredis'], ['--confirm-addons'], {
+      const run = await installFixture('needed-runtime-app', ['ioredis'], [], {
         ioredisIn: 'dependencies',
       });
 
@@ -244,12 +244,15 @@ describe('frontmcp install: native addons from the manifest', () => {
   );
 
   it(
-    'with --confirm-addons and no terminal, skips the addon and says how to add it',
+    'without a terminal and without --yes, skips the addon and prints the npm install command that adds it',
     async () => {
-      const run = await installFixture('skipped-app', [`${ADDON}@1.0.0`], ['--confirm-addons']);
+      const run = await installFixture('skipped-app', [`${ADDON}@1.0.0`], []);
 
       expect(run.result.exitCode).toBe(0);
-      expect(run.result.stdout).toContain(`skipped native addons ${ADDON}@1.0.0`);
+      expect(run.result.stderr).toContain(`the app lists native addons ${ADDON}@1.0.0`);
+      expect(run.result.stderr).toContain('pass --yes to install them');
+      expect(run.result.stdout).toContain(`skipped native addons ${ADDON}@1.0.0; to add them: cd "${run.appDir}"`);
+      expect(run.result.stdout).toContain(`npm install -- "${ADDON}@1.0.0"`);
       expect(await fileExists(run.marker)).toBe(false);
       expect(await fileExists(path.join(run.appDir, 'node_modules', ADDON))).toBe(false);
       expect(await fileExists(path.join(run.appDir, 'node_modules', '@frontmcp', 'sdk', 'package.json'))).toBe(true);
@@ -258,24 +261,26 @@ describe('frontmcp install: native addons from the manifest', () => {
   );
 
   it(
-    'without a terminal, still installs the addon and warns that it runs its install scripts',
+    'takes --confirm-addons with a notice that it has no effect, and skips the addon as without it',
     async () => {
-      const run = await installFixture('warned-app', [ADDON], []);
+      const run = await installFixture('confirm-flag-app', [ADDON], ['--confirm-addons']);
 
       expect(run.result.exitCode).toBe(0);
-      expect(run.result.stderr).toContain('--confirm-addons');
-      expect(await fileExists(run.marker)).toBe(true);
+      expect(run.result.stderr).toContain('--confirm-addons has no effect');
+      expect(run.result.stdout).toContain(`skipped native addons ${ADDON};`);
+      expect(await fileExists(run.marker)).toBe(false);
     },
     TIMEOUT,
   );
 
   it(
-    'with --yes, installs the addon without a warning',
+    'without a terminal and with --yes, installs the addon without a notice',
     async () => {
-      const run = await installFixture('confirmed-app', [ADDON], ['--yes', '--confirm-addons']);
+      const run = await installFixture('confirmed-app', [ADDON], ['--yes']);
 
       expect(run.result.exitCode).toBe(0);
-      expect(run.result.stderr).not.toContain('--confirm-addons');
+      expect(run.result.stderr).not.toContain('native addons');
+      expect(run.result.stdout).not.toContain('skipped native addons');
       expect(await fileExists(run.marker)).toBe(true);
       expect(await fileExists(path.join(run.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
     },
@@ -285,14 +290,14 @@ describe('frontmcp install: native addons from the manifest', () => {
   it(
     'on a reinstall, removes an addon saved by an earlier install once it is declined',
     async () => {
-      const first = await installFixture('reinstalled-app', [ADDON], ['--yes', '--confirm-addons']);
+      const first = await installFixture('reinstalled-app', [ADDON], ['--yes']);
       expect(first.result.exitCode).toBe(0);
       expect(await fileExists(path.join(first.appDir, 'node_modules', ADDON, 'package.json'))).toBe(true);
       await rm(first.marker, { force: true });
       // Without node_modules, npm builds the tree from package.json alone.
       await rm(path.join(first.appDir, 'node_modules'), { recursive: true, force: true });
 
-      const again = await installFixture('reinstalled-app', [ADDON], ['--confirm-addons'], {
+      const again = await installFixture('reinstalled-app', [ADDON], [], {
         existingRoot: first.root,
       });
 
@@ -312,7 +317,7 @@ describe('frontmcp install: native addons from the manifest', () => {
   it(
     'reports a declined addon that npm installs as a dependency of another package, and leaves it installed',
     async () => {
-      const run = await installFixture('dependency-addon-app', [`${ADDON}@1.0.0`], ['--confirm-addons'], {
+      const run = await installFixture('dependency-addon-app', [`${ADDON}@1.0.0`], [], {
         ioredisIn: 'dependencies',
         ioredisDependencies: { [ADDON]: '1.0.0' },
       });
@@ -331,14 +336,14 @@ describe('frontmcp install: native addons from the manifest', () => {
   it(
     'on a reinstall whose npm install fails, keeps the saved package.json as it was',
     async () => {
-      const first = await installFixture('failed-reinstall-app', [ADDON], ['--yes', '--confirm-addons']);
+      const first = await installFixture('failed-reinstall-app', [ADDON], ['--yes']);
       expect(first.result.exitCode).toBe(0);
       const file = path.join(first.appDir, 'package.json');
       const saved = await readFile(file);
       expect((JSON.parse(saved) as { dependencies?: Record<string, string> }).dependencies?.[ADDON]).toBeDefined();
 
       // better-sqlite3 installs without confirming, and the local registry does not have it: npm install fails.
-      const again = await installFixture('failed-reinstall-app', ['better-sqlite3', ADDON], ['--confirm-addons'], {
+      const again = await installFixture('failed-reinstall-app', ['better-sqlite3', ADDON], [], {
         existingRoot: first.root,
       });
 

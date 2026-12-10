@@ -243,17 +243,18 @@ export default defineConfig({
 
 ### Install
 
-| Flag               | Description                                                                               |
-| ------------------ | ----------------------------------------------------------------------------------------- |
-| `--registry <url>` | npm registry URL for private packages                                                     |
-| `-y, --yes`        | Silent mode (use defaults, skip questionnaire, confirm native addons)                     |
-| `-p, --port <N>`   | Override default port                                                                     |
-| `--confirm-addons` | Without a terminal, skip native addons from the app manifest unless `--yes` confirms them |
+| Flag               | Description                                                           |
+| ------------------ | --------------------------------------------------------------------- |
+| `--registry <url>` | npm registry URL for private packages                                 |
+| `-y, --yes`        | Silent mode (use defaults, skip questionnaire, confirm native addons) |
+| `-p, --port <N>`   | Override default port                                                 |
 
 The manifest's `dependencies.nativeAddons` must be registry packages (`name` or `name@range`). In a terminal,
 `frontmcp install` lists the ones other than `better-sqlite3`, which run their install scripts, and asks before
-installing them; without a terminal it installs them with a notice, or with `--confirm-addons` skips them unless `--yes`
-is passed (the default in the next minor version).
+installing them. Without a terminal (CI, scripts) it skips them unless `--yes` is passed, and prints the
+`npm install -- …` command that adds them later; CI that installs an app with such addons passes `--yes`. A skipped
+addon that another installed package depends on is installed with it: the notice names the package that needs it.
+`--confirm-addons`, which turned this on in 1.15, is still accepted, has no effect, and prints a notice.
 
 ### Create
 

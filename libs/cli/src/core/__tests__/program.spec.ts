@@ -137,6 +137,22 @@ describe('createProgram', () => {
     expect(opts.lines).toBe(100);
   });
 
+  it('accepts install --confirm-addons, which no longer has an effect, and leaves it out of the help', async () => {
+    const program = await createProgram();
+    program.exitOverride();
+    const installCmd = program.commands.find((c) => c.name() === 'install');
+    if (!installCmd) throw new Error('Expected install command to exist');
+    installCmd.action(() => {
+      /* no-op */
+    });
+
+    await program.parseAsync(['node', 'frontmcp', 'install', './app', '--confirm-addons']);
+
+    expect(installCmd.opts().confirmAddons).toBe(true);
+    expect(installCmd.helpInformation()).not.toContain('--confirm-addons');
+    expect(installCmd.helpInformation()).toContain('--yes');
+  });
+
   it('should exit with error for unknown commands', async () => {
     const program = await createProgram();
     program.exitOverride();

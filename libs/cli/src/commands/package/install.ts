@@ -41,6 +41,13 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     throw new Error('Missing install source. Usage: frontmcp install <npm-package|./local-path|github:user/repo>');
   }
 
+  if (opts.confirmAddons) {
+    console.warn(
+      `${c('yellow', '[install]')} --confirm-addons has no effect: without a terminal, native addons that need ` +
+        'confirming are skipped unless --yes is passed. Remove the flag.',
+    );
+  }
+
   const source = parseInstallSource(sourceStr);
   console.log(`${c('cyan', '[install]')} source: ${source.type} → ${source.ref}`);
 
@@ -379,13 +386,11 @@ export async function selectNativeAddons(addons: string[], opts: ParsedArgs): Pr
   const list = toConfirm.join(', ');
 
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
-    if (opts.confirmAddons) return declined;
     console.warn(
-      `${c('yellow', '[install]')} installing native addons ${list} from the app manifest, which run their install ` +
-        'scripts. Pass --yes to confirm them; with --confirm-addons, the default in the next minor version, ' +
-        'they are skipped unless --yes is passed.',
+      `${c('yellow', '[install]')} the app lists native addons ${list}, which run their install scripts. With no ` +
+        'terminal to confirm them, they are skipped; pass --yes to install them.',
     );
-    return { install: addons, skipped: [] };
+    return declined;
   }
 
   const p = await clack();

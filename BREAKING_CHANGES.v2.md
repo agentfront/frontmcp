@@ -2459,3 +2459,25 @@ export default createEdgeMcp({
 ```
 
 **Automatic fix:** no
+
+## BC2-166: frontmcp install skips unconfirmed native addons without a terminal
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** medium
+
+In 1.15.4 `frontmcp install` lists the native addons of an app's manifest (`dependencies.nativeAddons`) other than `better-sqlite3`, which run their install scripts, and asks before installing them in a terminal. Without a terminal and without `--yes` (CI, scripts, a pipe), 1.15 installs them, with a notice that names them and `--confirm-addons`; `--confirm-addons` skips them instead. In 2.0 (#1940) skipping them is the default: without a terminal, the addons that need confirming are skipped unless `--yes` is passed, with a notice on stderr, and the install prints the `cd "<app dir>" && npm install -- "<addon>"` command that adds them. The app is installed without them, so a feature that loads one fails when it runs. `--confirm-addons` is still accepted, has no effect, and prints a notice; it is no longer listed in `frontmcp install --help`. Unchanged: the prompt in a terminal, `--yes`, and `better-sqlite3`, which installs without confirming. A skipped addon that another installed package depends on is installed with it, and the notice names that package instead of listing the addon as skipped. To prepare: in CI or a script that installs an app whose manifest lists such addons and needs them, pass `--yes` (`frontmcp install <source> --yes`); `--yes` also answers the setup questionnaire with its defaults, as in 1.x. Remove `--confirm-addons` from your commands.
+
+**Before:**
+
+```bash
+# 1.15: without a terminal, installs the app's native addons (sharp) with a notice
+frontmcp install @acme/image-app
+```
+
+**After:**
+
+```bash
+# 2.0: without a terminal, the addons are skipped unless --yes confirms them
+frontmcp install @acme/image-app --yes
+```
+
+**Automatic fix:** no
