@@ -133,6 +133,35 @@ describe('Idempotent calls that ask for input E2E', () => {
     expect((await chargeCount()) - before).toBe(1);
   });
 
+  it("numbers the resumed hook's question as the first run did, so it gets the tip and not the seat count", async () => {
+    const before = await chargeCount();
+    const seats = await call('seats_then_tip', { arguments: {} }, 'seats-tip-1');
+    expect(Object.keys(seats.result?.inputRequests ?? {})).toEqual(['elicitation-1']);
+    const tip = await call(
+      'seats_then_tip',
+      {
+        arguments: {},
+        inputResponses: { 'elicitation-1': { action: 'accept', content: { value: 2 } } },
+        requestState: seats.result?.requestState,
+      },
+      'seats-tip-1',
+    );
+    expect(Object.keys(tip.result?.inputRequests ?? {})).toEqual(['elicitation-2']);
+
+    const answered = await call(
+      'seats_then_tip',
+      {
+        arguments: {},
+        inputResponses: { 'elicitation-2': { action: 'accept', content: { value: 5 } } },
+        requestState: tip.result?.requestState,
+      },
+      'seats-tip-1',
+    );
+
+    expect(answered.result?.structuredContent).toMatchObject({ seats: 2, tip: 5 });
+    expect((await chargeCount()) - before).toBe(1);
+  });
+
   it('refuses the retry of a call whose checkpoint could not be kept, without charging again', async () => {
     const before = await chargeCount();
     const asking = await call('ledger_units_after_charge', { arguments: { amount: 4 } }, 'ledger-units-1');

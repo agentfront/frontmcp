@@ -392,7 +392,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   /** Whether the tool's execute() returned (or responded): from then on the call is never run again for its key. */
   private toolRan = false;
   /** The output execute() returned, before any hook edited it, which a call waiting for input keeps as its checkpoint. */
-  private executed?: { output: unknown };
+  private executed?: IdempotentExecution['executed'];
   /** The answer finalize sent, which an idempotent call keeps for its key unless the run fails after it. */
   private keptAnswer?: IdempotentAnswer;
   /** An idempotent call's stored answer this call replays, as `execute` set it, with the data its UI rendered. */
@@ -1530,6 +1530,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // Resumed with its input, or taken over from a stopped server: the hooks go on from what execute() returned
       toolContext.output = outputSnapshot(executed.output);
       this.executed = executed;
+      // The requests execute() asked keep their numbers, so the hooks' requests get the keys they had
+      if (executed.inputCounts) this.mrtrExchange()?.restoreInputCounts?.(executed.inputCounts);
       this.toolRan = true;
       if (!idempotency?.takenOver) await this.checkpointIdempotentCall();
       this.logger.verbose('execute:done (resumed from its checkpoint)');
@@ -1548,7 +1550,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     try {
       await (timeoutMs ? withTimeout(() => running, timeoutMs, tool.metadata.name) : running);
       this.redactExecuteOutput(toolContext);
-      this.executed = { output: this.idempotentClaim ? outputSnapshot(toolContext.output) : toolContext.output };
+      this.executed = this.executedOf(toolContext.output);
       await this.checkpointIdempotentCall();
       this.logger.verbose('execute:done');
     } catch (error) {
@@ -1556,7 +1558,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       if (error instanceof FlowControl && error.type === 'respond') {
         this.toolRan = true;
         this.redactExecuteOutput(toolContext);
-        this.executed = { output: this.idempotentClaim ? outputSnapshot(toolContext.output) : toolContext.output };
+        this.executed = this.executedOf(toolContext.output);
         await this.checkpointIdempotentCall();
         this.logger.verbose('execute:done (respond)');
         return;
@@ -1726,6 +1728,21 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         this.keptAnswer ??
         idempotentRefusalOf(new InternalMcpError(`The call of ${tool.fullName} ended without an answer`));
     await this.settleIdempotentClaim(claim, record);
+  }
+
+  /** What execute() left: a copy of its output and the input requests counted, for an idempotent call to resume from. */
+  private executedOf(output: unknown): NonNullable<IdempotentExecution['executed']> {
+    if (!this.idempotentClaim) return { output };
+    const inputCounts = this.mrtrExchange()?.inputCounts?.();
+    return {
+      output: outputSnapshot(output),
+      ...(inputCounts && Object.keys(inputCounts).length > 0 && { inputCounts }),
+    };
+  }
+
+  /** The request's 2026-07-28 input exchange, if it runs under that protocol. */
+  private mrtrExchange() {
+    return (this.state.toolContext?.tryGetContext() ?? this.tryGetContext())?.getMrtrExchange?.();
   }
 
   /** Keep the output execute() returned on the running call, so a server taking it over goes on from it. */

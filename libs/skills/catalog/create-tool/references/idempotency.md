@@ -91,7 +91,10 @@ For a call with a key, the first call claims it and runs. Then:
   elicitation fallback) keeps the key, bound to its arguments, for the call that brings the input. That call goes on
   from the output `execute()` returned: a hook after it gets the answer, and the tool does not run again. The
   checkpoint is a copy (`structuredClone`) taken when `execute()` returned, so a hook that edited the output in place
-  before it asked starts again from the output as `execute()` returned it, and its edit is applied once.
+  before it asked starts again from the output as `execute()` returned it, and its edit is applied once. The
+  checkpoint also keeps how many input requests the call had asked when `execute()` returned, so the hooks' requests
+  keep their keys on the resume (an `execute()` question is `elicitation-1`, the hook's after it stays
+  `elicitation-2`) and each gets its own answer, also when both use the same form.
 - Credentials `this.authProviders` handed out during the call are replaced with `[REDACTED]` in what is stored, also
   when a hook after `execute()` added them.
 - The caller is the signed-in user, else the verified session. An anonymous call without a session has the key but no

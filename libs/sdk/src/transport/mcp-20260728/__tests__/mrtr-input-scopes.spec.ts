@@ -150,3 +150,40 @@ describe('MrtrExchange carried values', () => {
     expect(ex.carried('__proto__')).toBe('x');
   });
 });
+
+describe('MrtrExchange input counts', () => {
+  const answered = { action: 'accept', content: {} };
+
+  it("reads the counts of the calling code's scope and the scopes inside it", () => {
+    const ex = exchange({ inputResponses: { 'call/elicitation-1': answered, 'call/x/elicitation-1': answered } });
+    runInInputScope('call', () => ex.resolveElicitation(QUESTION));
+    runInInputScope('call/x', () => ex.resolveElicitation(QUESTION));
+    signalOf(() => runInInputScope('other', () => ex.resolveElicitation(QUESTION)));
+
+    const counts = runInInputScope('call', () => ex.inputCounts());
+
+    expect(counts).toEqual({
+      call: { elicitation: 1, sampling: 0, roots: 0 },
+      'call/x': { elicitation: 1, sampling: 0, roots: 0 },
+    });
+  });
+
+  it('counts on from restored counts, so a resumed call asks under the key it had', () => {
+    const ex = exchange({ inputResponses: { 'elicitation-2': { action: 'accept', content: { tip: 7 } } } });
+
+    ex.restoreInputCounts({ '': { elicitation: 1 } });
+
+    expect(ex.resolveElicitation(QUESTION)).toEqual({ status: 'accept', content: { tip: 7 } });
+  });
+
+  it('reads counts that are no counts as none', () => {
+    const ex = exchange();
+
+    ex.restoreInputCounts({ '': { elicitation: -1, sampling: 'two', roots: 1.5 } });
+    ex.restoreInputCounts(undefined);
+    ex.restoreInputCounts('elicitation-9');
+
+    expect(ex.inputCounts()).toEqual({ '': { elicitation: 0, sampling: 0, roots: 0 } });
+    expect(Object.keys(signalOf(() => ex.resolveElicitation(QUESTION)).inputRequests)).toEqual(['elicitation-1']);
+  });
+});

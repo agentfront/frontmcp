@@ -193,7 +193,8 @@ There are no server-to-client requests in this revision. `this.elicit()` answers
   ```
 
   A scope must name the call, not the attempt, so the retry gives it the same keys. CodeCall runs each script call in
-  `codecall/<runId>/<position>`.
+  `codecall/<runId>/<position>`. An `idempotent` tool resumed from its checkpoint skips `execute()` but counts its
+  questions as asked, so a question of a hook after `execute()` keeps its key (see `idempotency.md`).
 
 - **More than one instance? Set `VAULT_SECRET` (or `JWT_SECRET`) to the same value on every instance.** `requestState` is signed with `VAULT_SECRET`, else `JWT_SECRET`, else a random per-process key; under the per-process key a round that lands on another instance (or after a restart) fails verification and the tool asks its first question again. Production servers with `redis`/`transport.persistence` but neither secret log a startup warning, and each rejected round logs `reason: 'bad-signature'` with a `hint` naming `VAULT_SECRET`.
 
