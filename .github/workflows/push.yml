@@ -115,7 +115,6 @@ jobs:
 
       - name: Run prettier
         run: npx prettier --check .
-        continue-on-error: true
 
       - name: Validate package manifests (strip-dist + worker export conditions)
         run: node --test scripts/*.test.mjs
