@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/protocol",
-  "version": "1.15.2",
+  "version": "1.15.3",
   "description": "Internal FrontMCP package: the single re-export point for the MCP SDK's types, server, client and transports (@modelcontextprotocol/core, server, client and node)",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -32,7 +32,7 @@
     "@modelcontextprotocol/server": "2.4.0"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.2"
+    "@frontmcp/lazy-zod": "1.15.3"
   },
   "imports": {
     "#mcp-streamable-http": {
