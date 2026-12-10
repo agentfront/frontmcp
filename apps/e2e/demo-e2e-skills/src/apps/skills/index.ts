@@ -14,6 +14,7 @@ import {
   ReviewPRSkill,
 } from './skills';
 import { fixtureSkills } from './skills/ranking-fixtures.skill';
+import { AgentPlaybookSkill, RunbookSkill } from './skills/runbook.skill';
 import { AdminActionTool } from './tools/admin-action.tool';
 import { GitHubAddCommentTool } from './tools/github-add-comment.tool';
 import { GitHubGetPRTool } from './tools/github-get-pr.tool';
@@ -61,3 +62,11 @@ export class SkillsE2EApp {}
   plugins: [DevOpsPlugin],
 })
 export class SkillsE2EAuthoritiesApp {}
+
+/** Variant app for a server with a read-only external skill provider (SKILLS_EXTERNAL_PROVIDER). */
+@App({
+  name: 'skills-e2e',
+  tools: [GitHubGetPRTool, AdminActionTool],
+  skills: [ReviewPRSkill, AdminGatedSkill, RunbookSkill, AgentPlaybookSkill],
+})
+export class SkillsE2EProviderApp {}
