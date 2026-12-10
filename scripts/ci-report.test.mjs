@@ -16,6 +16,7 @@ import {
   formatDuration,
   LEGACY_MARKER,
   percentBar,
+  projectShifts,
   readSections,
   renderComment,
   renderCoverageSection,
@@ -206,10 +207,12 @@ describe('perf section', () => {
       table,
       /\| cache › no memory leak on repeated cache operations \| 4\.19 s \| ▼2% \| \+1\.1 MB ⚠️ leak \| ▁▂▂▃▄▄▅▅▆▇▇█ \|/,
     );
-    assert.match(table, /\| skills › parallel stress: 5000 total tool listings \| 5\.21 s \| ▼12% \| \+83\.5 MB \|/);
+    assert.match(table, /\| skills › parallel stress: 5000 total tool listings \| 5\.21 s \| ▼20% \| \+83\.5 MB \|/);
     assert.doesNotMatch(table, /searchSkills should be fast/);
+    assert.match(table, /^Δ is the time against main\. A runner's speed varies between runs, so ⚠️ needs a test/m);
     assert.match(folded, /All 6 perf tests · 2 projects/);
-    assert.match(folded, /\*\*skills\*\*\n\n\| test \|[^\n]*\n[^\n]*\n\| parallel stress/);
+    assert.match(folded, /\*\*cache\*\* · median ▼2% vs main\n/);
+    assert.match(folded, /\*\*skills\*\* · median ▼2% vs main\n\n\| test \|[^\n]*\n[^\n]*\n\| parallel stress/);
     assert.match(folded, /\| searchSkills should be fast \| 218 ms \| ▼2% \| \+3\.8 MB \| ▁██ \|/);
   });
 
@@ -238,6 +241,87 @@ describe('perf section', () => {
   test('no reports at all', () => {
     const { block } = renderPerfSection({ reports: [], job: 'success', context });
     assert.match(block.text, /No perf results\./);
+  });
+});
+
+describe('perf flags relative to the project', () => {
+  /** A perf report of one project whose tests took `times` ms, and a main baseline where they took `mainTimes` ms. */
+  const project = (name, times, mainTimes) => {
+    const measurements = times.map((durationMs, i) => ({
+      project: name,
+      name: `test ${i}`,
+      timing: { durationMs },
+      memoryDelta: { heapUsed: 1024 },
+      baseline: { memory: { heapUsed: 100 } },
+      measurements: [{ memory: { heapUsed: 200 } }],
+      issues: [],
+    }));
+    const baseline = Object.fromEntries(mainTimes.map((durationMs, i) => [`${name}::test ${i}`, { durationMs }]));
+    return { report: { projects: [{ project: name, measurements }] }, baseline };
+  };
+  const render = (...projects) =>
+    renderPerfSection({
+      reports: projects.map((p) => p.report),
+      job: 'success',
+      baseline: Object.assign({}, ...projects.map((p) => p.baseline)),
+      context,
+    }).block;
+  const main = [1000, 2000, 4000, 8000];
+
+  test("a project's shift is the median change of its tests on main, with at least 3 of them", () => {
+    const tests = [
+      { project: 'a', change: 30 },
+      { project: 'a', change: 10 },
+      { project: 'a', change: 20 },
+      { project: 'b', change: 5 },
+      { project: 'b', change: 7 },
+      { project: 'b', change: 1 },
+      { project: 'b', change: 3 },
+      { project: 'c', change: 40 },
+      { project: 'c', change: 40 },
+      { project: 'd', change: undefined },
+    ];
+    assert.deepEqual(
+      [...projectShifts(tests)],
+      [
+        ['a', 20],
+        ['b', 4],
+        ['c', undefined],
+      ],
+    );
+  });
+
+  test('a runner that is faster or slower for a whole project flags nothing, as when main is compared with main', () => {
+    const slower = project('demo-e2e-slow', [1310, 2560, 5180, 10480], main);
+    const faster = project('demo-e2e-fast', [740, 1440, 2960, 5800], main);
+    const block = render(slower, faster);
+    assert.equal(block.meta.summary, '0 regressions · 0 leaks');
+    assert.equal(block.meta.status, 'ok');
+    assert.match(block.text, /No test changed by more than 10% beyond its project's median, and none has an issue\./);
+    assert.match(block.text, /\*\*slow\*\* · median ▲30% vs main/);
+    assert.match(block.text, /\*\*fast\*\* · median ▼27% vs main/);
+    assert.match(block.text, /\| test 0 \| 1\.31 s \| ▲31% \(▲1% vs project\) \|/);
+  });
+
+  test('a real outlier inside a shifted project is flagged, with both changes shown', () => {
+    const block = render(project('demo-e2e-slow', [1250, 2500, 5000, 11600], main));
+    assert.equal(block.meta.summary, '1 regression · 0 leaks');
+    const [table] = block.text.split('<details>');
+    assert.match(table, /\| slow › test 3 \| 11\.6 s \| ▲45% \(▲20% vs project\) ⚠️ \|/);
+    assert.doesNotMatch(table, /test [012]/);
+  });
+
+  test('a project with fewer than 3 tests on main is not adjusted', () => {
+    const block = render(project('demo-e2e-small', [1300, 2600], [1000, 2000]));
+    assert.equal(block.meta.summary, '2 regressions · 0 leaks');
+    assert.match(block.text, /\| small › test 0 \| 1\.30 s \| ▲30% ⚠️ \|/);
+    assert.match(block.text, /\*\*small\*\* · not adjusted \(2 tests on main\)/);
+  });
+
+  test('a test less than 50 ms slower is not flagged, however large the percentage', () => {
+    const block = render(project('demo-e2e-quick', [100, 100, 140], [100, 100, 100]));
+    assert.equal(block.meta.summary, '0 regressions · 0 leaks');
+    assert.match(block.text, /\| test 2 \| 140 ms \| ▲40% \|/);
   });
 });
 

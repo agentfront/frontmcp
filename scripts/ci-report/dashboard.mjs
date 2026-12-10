@@ -4,9 +4,13 @@ export const COMMENT_MARKER = '<!-- frontmcp-ci-report -->';
 // The perf-only comment this report replaces
 export const LEGACY_MARKER = '<!-- frontmcp-perf-bot -->';
 export const SECTION_NAMES = ['tests', 'coverage', 'perf'];
-// A perf test is flagged when its time grows by more than this percentage and by at least this many milliseconds
+// A perf test is flagged when it is this much slower than its project's median change and at least this many ms slower
 export const REGRESSION_PERCENT = 10;
 export const REGRESSION_MIN_MS = 50;
+// A project's tests share one runner, whose speed varies between runs; fewer tests than this are not adjusted
+export const MIN_ADJUSTED_TESTS = 3;
+// The change relative to the project is shown next to the raw one when the project's median moved this much
+const SHOWN_SHIFT_PERCENT = 5;
 
 const SECTION_LABELS = { tests: 'Tests', coverage: 'Coverage', perf: 'Perf' };
 const COVERAGE_HEADING = '### 📊 Coverage vs main';
@@ -30,6 +34,11 @@ const MAX_DETAILS_LENGTH = 30000;
 const count = (n) => n.toLocaleString('en-US');
 const plural = (n, word) => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
 const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+const median = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
 const details = (summary, body) => `<details><summary>${summary}</summary>\n\n${body}\n\n</details>`;
 
 /** A bar `width` cells wide, filled to `pct` in eighths of a cell. */
@@ -275,36 +284,61 @@ export function collectPerfTests(reports) {
     });
 }
 
-/** The perf section: tests that changed against main or have an issue, then every test by project, folded. */
+/** Each project's runner shift: the median time change (%) of its tests on main, or undefined with too few of them. */
+export function projectShifts(tests) {
+  const changes = new Map();
+  for (const t of tests.filter((test) => test.change !== undefined)) {
+    changes.set(t.project, [...(changes.get(t.project) ?? []), t.change]);
+  }
+  return new Map([...changes].map(([project, c]) => [project, c.length >= MIN_ADJUSTED_TESTS ? median(c) : undefined]));
+}
+
+/** The perf section: tests that changed beyond their project's shift or have an issue, then every test by project. */
 export function renderPerfSection({ reports, job, baseline, context }) {
-  const tests = collectPerfTests(reports).map((t) => {
+  const compared = collectPerfTests(reports).map((t) => {
     const base = baseline?.[t.key];
     const change = base ? (100 * (t.durationMs - base.durationMs)) / base.durationMs : undefined;
-    const notable =
-      change !== undefined &&
-      Math.abs(change) > REGRESSION_PERCENT &&
-      Math.abs(t.durationMs - base.durationMs) >= REGRESSION_MIN_MS;
-    return { ...t, change, notable, regression: notable && change > 0 };
+    return { ...t, change, slowerMs: base ? t.durationMs - base.durationMs : 0 };
   });
+  const shifts = projectShifts(compared);
+  const tests = compared.map((t) => {
+    const shift = shifts.get(t.project) ?? 0;
+    const relative = t.change === undefined ? undefined : t.change - shift;
+    const notable =
+      relative !== undefined && Math.abs(relative) > REGRESSION_PERCENT && Math.abs(t.slowerMs) >= REGRESSION_MIN_MS;
+    return { ...t, shift, relative, notable, regression: notable && relative > 0 && t.slowerMs >= REGRESSION_MIN_MS };
+  });
+  const changeText = (t) =>
+    formatChange(t.change, 0, '%') +
+    (t.change !== undefined && Math.abs(t.shift) >= SHOWN_SHIFT_PERCENT
+      ? ` (${formatChange(t.relative, 0, '%')} vs project)`
+      : '');
   const row = (t, label) =>
     `| ${escapeMarkdown(label)} | ${formatDuration(t.durationMs)}${t.overThreshold ? ' ❌' : ''} | ` +
-    `${formatChange(t.change, 0, '%')}${t.regression ? ' ⚠️' : ''} | ` +
+    `${changeText(t)}${t.regression ? ' ⚠️' : ''} | ` +
     `${formatBytes(t.heapDelta)}${t.leak ? ' ⚠️ leak' : ''} | ${sparkline(t.heap)} |`;
   const shown = tests
     .filter((t) => t.notable || t.leak || t.overThreshold)
-    .sort((a, b) => (b.change ?? -Infinity) - (a.change ?? -Infinity));
+    .sort((a, b) => (b.relative ?? -Infinity) - (a.relative ?? -Infinity));
   const regressions = tests.filter((t) => t.regression).length;
   const leaks = tests.filter((t) => t.leak).length;
   const overThreshold = tests.filter((t) => t.overThreshold).length;
   const jobFailed = job !== undefined && job !== 'success';
   const body = [PERF_HEADING];
   if (jobFailed) body.push(`❌ A perf test job ended with \`${job}\`: see the run.`);
+  if (baseline) {
+    body.push(
+      `Δ is the time against main. A runner's speed varies between runs, so ⚠️ needs a test over ${REGRESSION_PERCENT}% ` +
+        `slower than its project's median change ("vs project") and at least ${REGRESSION_MIN_MS} ms slower; a project ` +
+        `with fewer than ${MIN_ADJUSTED_TESTS} tests on main is not adjusted.`,
+    );
+  }
   if (shown.length) {
     body.push([PERF_TABLE_HEADER, ...shown.map((t) => row(t, `${t.project} › ${t.name}`))].join('\n'));
   } else if (tests.length) {
     body.push(
       baseline
-        ? `No test changed its time by more than ${REGRESSION_PERCENT}% against main, and none has an issue.`
+        ? `No test changed by more than ${REGRESSION_PERCENT}% beyond its project's median, and none has an issue.`
         : 'No baseline from main yet, and no test has an issue.',
     );
   } else {
@@ -313,8 +347,16 @@ export function renderPerfSection({ reports, job, baseline, context }) {
   if (tests.length) {
     const projects = [...new Set(tests.map((t) => t.project))];
     const tables = projects.map((project) => {
-      const rows = tests.filter((t) => t.project === project).map((t) => row(t, t.name));
-      return `**${escapeMarkdown(project)}**\n\n${[PERF_TABLE_HEADER, ...rows].join('\n')}`;
+      const projectTests = tests.filter((t) => t.project === project);
+      const onMain = projectTests.filter((t) => t.change !== undefined).length;
+      const shift = shifts.get(project);
+      const note = !onMain
+        ? ''
+        : shift === undefined
+          ? ` · not adjusted (${plural(onMain, 'test')} on main)`
+          : ` · median ${formatChange(shift, 0, '%')} vs main`;
+      const rows = projectTests.map((t) => row(t, t.name));
+      return `**${escapeMarkdown(project)}**${note}\n\n${[PERF_TABLE_HEADER, ...rows].join('\n')}`;
     });
     const all = tables.join('\n\n');
     const summary = `All ${plural(tests.length, 'perf test')} · ${plural(projects.length, 'project')}`;

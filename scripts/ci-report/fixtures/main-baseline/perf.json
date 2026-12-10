@@ -12,7 +12,7 @@
     "heapDelta": 1189000
   },
   "demo-e2e-skills::parallel stress: 5000 total tool listings": {
-    "durationMs": 5916,
+    "durationMs": 6508,
     "heapDelta": 87567736
   },
   "demo-e2e-skills::searchSkills should be fast": {
