@@ -84,12 +84,16 @@ interface InstallRun {
   marker: string;
 }
 
+/** Where the project lists the `ioredis` runtime package, a file: stub whose postinstall writes the marker too. */
+type RuntimeStub = 'dependencies' | 'optionalDependencies';
+
 /** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME (`existingRoot` reinstalls). */
 async function installFixture(
   appName: string,
   nativeAddons: string[],
   flags: string[],
   existingRoot?: string,
+  ioredisIn?: RuntimeStub,
 ): Promise<InstallRun> {
   const root = existingRoot ?? (await mkdtemp(path.join(requireScratch(), `${appName}-`)));
   const pkg = path.join(root, 'pkg');
@@ -98,10 +102,24 @@ async function installFixture(
     name: 'reflect-metadata',
     version: '0.0.0',
   });
+  const dependencies: Record<string, string> = {
+    '@frontmcp/sdk': 'file:./stubs/sdk',
+    'reflect-metadata': 'file:./stubs/reflect-metadata',
+  };
+  const optionalDependencies: Record<string, string> = {};
+  if (ioredisIn) {
+    await writeJson(path.join(pkg, 'stubs/ioredis/package.json'), {
+      name: 'ioredis',
+      version: '0.0.0',
+      scripts: ADDON_SCRIPTS,
+    });
+    (ioredisIn === 'dependencies' ? dependencies : optionalDependencies).ioredis = 'file:./stubs/ioredis';
+  }
   await writeJson(path.join(pkg, 'package.json'), {
     name: appName,
     version: '1.0.0',
-    dependencies: { '@frontmcp/sdk': 'file:./stubs/sdk', 'reflect-metadata': 'file:./stubs/reflect-metadata' },
+    dependencies,
+    optionalDependencies,
   });
   await writeFile(path.join(pkg, 'app.js'), 'module.exports = {};\n');
   await writeJson(path.join(pkg, `${appName}.manifest.json`), {
@@ -159,6 +177,67 @@ describe('frontmcp install: native addons from the manifest', () => {
       expect(output).toContain('dependencies.nativeAddons.1');
       expect(await fileExists(run.appDir)).toBe(false);
       expect(await fileExists(redirected)).toBe(false);
+      expect(await fileExists(run.marker)).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'refuses a manifest whose addon tag starts with ".", and installs nothing',
+    async () => {
+      const run = await installFixture('dot-tag-app', [`${ADDON}@.`, `${ADDON}@..`, `${ADDON}@.x`], ['--yes']);
+
+      expect(run.result.exitCode).not.toBe(0);
+      const output = run.result.stdout + run.result.stderr;
+      expect(output).toContain('dependencies.nativeAddons.0');
+      expect(output).toContain('dependencies.nativeAddons.1');
+      expect(output).toContain('dependencies.nativeAddons.2');
+      expect(await fileExists(run.appDir)).toBe(false);
+      expect(await fileExists(run.marker)).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'leaves out a declined addon that the project lists as an optional runtime package',
+    async () => {
+      const run = await installFixture(
+        'declined-runtime-app',
+        ['ioredis'],
+        ['--confirm-addons'],
+        undefined,
+        'optionalDependencies',
+      );
+
+      expect(run.result.exitCode).toBe(0);
+      expect(run.result.stdout).toContain('skipped native addons ioredis;');
+      expect(await fileExists(run.marker)).toBe(false);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', 'ioredis'))).toBe(false);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', '@frontmcp', 'sdk', 'package.json'))).toBe(true);
+      const saved = JSON.parse(await readFile(path.join(run.appDir, 'package.json'))) as {
+        dependencies?: Record<string, string>;
+        optionalDependencies?: Record<string, string>;
+      };
+      expect(saved.dependencies?.ioredis).toBeUndefined();
+      expect(saved.optionalDependencies?.ioredis).toBeUndefined();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'stops before installing anything when a declined addon is a runtime package the app needs',
+    async () => {
+      const run = await installFixture(
+        'needed-runtime-app',
+        ['ioredis'],
+        ['--confirm-addons'],
+        undefined,
+        'dependencies',
+      );
+
+      expect(run.result.exitCode).not.toBe(0);
+      expect(run.result.stdout + run.result.stderr).toContain('The app needs ioredis at runtime');
+      expect(await fileExists(run.appDir)).toBe(false);
       expect(await fileExists(run.marker)).toBe(false);
     },
     TIMEOUT,

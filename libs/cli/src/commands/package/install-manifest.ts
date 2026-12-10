@@ -9,8 +9,17 @@ import { type ExecManifest } from '../build/exec/manifest';
 
 const ADDON_NAME = /^(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*$/i;
 const ARCHIVE_SUFFIX = /\.(?:tgz|tar|tar\.gz)$/i;
-/** A dist-tag such as `latest` or `next`: npm reads a name that starts with a digit or `v` and a digit as a version. */
-const DIST_TAG = /^(?![0-9]|v[0-9])[\w.-]+$/;
+/**
+ * A dist-tag such as `latest`, `next` or `beta.1`: npm reads a name that starts with a digit or `v` and a digit as a
+ * version, and one that starts with `.` as a directory.
+ */
+const DIST_TAG = /^(?![0-9]|v[0-9]|\.)[\w.-]+$/;
+/**
+ * What npm (npm-package-arg) reads as a directory, a file, a URL, a git repository or an alias rather than a registry
+ * range or tag: a part that starts with `.`, or that has a `/`, a backslash or a `:` (`~/dir`, `/dir`, `C:dir`, `file:`,
+ * `npm:`, `github:`). No range or tag has any of them.
+ */
+const NPM_NON_REGISTRY_PART = /^\.|[/\\:]/;
 /** A version, maybe partial (`1`, `1.2`, `1.x`, `*`), with its prerelease and build parts. */
 const PARTIAL_VERSION =
   /^=?v?(?:[xX*]|0|[1-9]\d*)(?:\.(?:[xX*]|0|[1-9]\d*)(?:\.(?:[xX*]|0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?)?$/;
@@ -47,7 +56,7 @@ export function isRegistryAddonSpec(spec: string): boolean {
   if (!ADDON_NAME.test(name) || ARCHIVE_SUFFIX.test(name)) return false;
   if (at < 0) return true;
   const range = spec.slice(at + 1);
-  if (ARCHIVE_SUFFIX.test(range)) return false;
+  if (ARCHIVE_SUFFIX.test(range) || NPM_NON_REGISTRY_PART.test(range)) return false;
   return isSemverRange(range) || DIST_TAG.test(range);
 }
 

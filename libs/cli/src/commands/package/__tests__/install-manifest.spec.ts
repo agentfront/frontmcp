@@ -37,6 +37,11 @@ describe('isRegistryAddonSpec', () => {
     'addon@next',
     'addon@beta.1',
     'addon@canary_2024-12',
+    'addon@v.next',
+    'addon@x.1',
+    'addon@~1',
+    'addon@ ^1',
+    '@scope/addon@beta.1',
   ])('accepts %p', (spec) => {
     expect(isRegistryAddonSpec(spec)).toBe(true);
   });
@@ -77,6 +82,69 @@ describe('isRegistryAddonSpec', () => {
     '',
   ])('rejects %p', (spec) => {
     expect(isRegistryAddonSpec(spec)).toBe(false);
+  });
+});
+
+describe('isRegistryAddonSpec: the part after @ is a registry range or tag', () => {
+  it.each([
+    'addon@.',
+    'addon@..',
+    'addon@.x',
+    'addon@.bin',
+    'addon@.next',
+    'addon@...',
+    '@scope/addon@.',
+    '@scope/addon@..',
+    'addon@./x',
+    'addon@../x',
+    'addon@~/x',
+    'addon@~',
+    'addon@/x',
+    'addon@x/y',
+    'addon@\\x',
+    'addon@..\\x',
+    'addon@C:',
+    'addon@c:x',
+    'addon@C:\\x',
+    'addon@file:x',
+    'addon@FILE:x',
+    'addon@npm:x',
+    'addon@git:x',
+    'addon@gist:abc',
+    'addon@x:1',
+    'addon@x.tgz',
+    'addon@x.TAR',
+  ])('rejects %p, which npm reads as a path, a URL, a git repository or an alias', (spec) => {
+    expect(isRegistryAddonSpec(spec)).toBe(false);
+  });
+
+  it.each(['latest', 'next', 'beta.1', 'beta', 'rc-1', 'canary_2024-12', 'v.next', 'x', 'X'])(
+    'accepts the tag %p',
+    (tag) => {
+      expect(isRegistryAddonSpec(`addon@${tag}`)).toBe(true);
+      expect(isRegistryAddonSpec(`@scope/addon@${tag}`)).toBe(true);
+    },
+  );
+
+  it.each([
+    '1.2.3',
+    '=1.2.3',
+    'v1.2.3',
+    '^1.2.3',
+    '~1.2.3',
+    '~>1.2',
+    '>=1.0.0 <2',
+    '1.x',
+    '1.2.X',
+    '*',
+    'x',
+    '1.0.0 - 2.0.0',
+    '^1 || ^2 || >=3 <4',
+    '>= 1.2.3',
+    '<2.0.0-0',
+    '1.2.3-rc.1+build.5',
+  ])('accepts the range %p', (range) => {
+    expect(isRegistryAddonSpec(`addon@${range}`)).toBe(true);
   });
 });
 
@@ -133,6 +201,12 @@ describe('readInstallManifest', () => {
     const file = write({ ...validManifest, ...override });
 
     expect(() => readInstallManifest(file)).toThrow(new RegExp(`- ${field.replaceAll('.', '\\.')}:`));
+  });
+
+  it.each(['addon@.', 'addon@..', 'addon@.x'])('names the native addon %p as disallowed', (spec) => {
+    const file = write({ ...validManifest, dependencies: { system: [], nativeAddons: ['better-sqlite3', spec] } });
+
+    expect(() => readInstallManifest(file)).toThrow(/- dependencies\.nativeAddons\.1: must be a registry package/);
   });
 
   it('accepts a setup step whose jsonSchema is an empty object', () => {
