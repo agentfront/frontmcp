@@ -14,6 +14,7 @@ export { McpClientService } from './mcp-client.service';
 export type {
   // Connection types
   McpClientConnection,
+  McpRemoteClient,
   McpConnectionStatus,
   McpConnectionInfo,
   // Transport types

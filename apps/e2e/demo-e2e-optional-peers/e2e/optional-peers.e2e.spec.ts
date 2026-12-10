@@ -3,6 +3,8 @@
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 
+import * as ts from 'typescript';
+
 const fixtureDir = path.join(__dirname, '..', 'fixture');
 
 function run(fixture: string, hiddenPackages: string[], env: Record<string, string> = {}, args: string[] = []): string {
@@ -72,5 +74,57 @@ describe('a production server started with only the Vercel KV variables (BC2-052
     expect(
       run('vercel-kv-variables.cjs', [], { NODE_ENV: 'production', KV_REST_API_URL: '', KV_REST_API_TOKEN: '' }),
     ).toBe('started\n');
+  });
+});
+
+// The declarations of @frontmcp/sdk and @frontmcp/edge resolve without their optional peers (#1623): a project that
+// type-checks its dependencies (skipLibCheck: false, the TypeScript default) needs neither the MCP client nor the
+// skilled-OpenAPI plugin installed. The built declarations are checked, with those packages resolving as not installed.
+describe('the declarations without the optional peers, skipLibCheck: false', () => {
+  const optionalPeers = ['@modelcontextprotocol/client', '@frontmcp/plugin-skilled-openapi'];
+
+  function typeErrors(fixture: string): string[] {
+    const options: ts.CompilerOptions = {
+      strict: true,
+      skipLibCheck: false,
+      noEmit: true,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      types: ['node'],
+    };
+    const host = ts.createCompilerHost(options);
+    const cache = ts.createModuleResolutionCache(host.getCurrentDirectory(), (name) => name, options);
+    const notInstalled = (specifier: string) =>
+      optionalPeers.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+    host.resolveModuleNameLiterals = (literals, containingFile, redirectedReference, compilerOptions, sourceFile) =>
+      literals.map((literal) =>
+        notInstalled(literal.text)
+          ? { resolvedModule: undefined }
+          : ts.resolveModuleName(
+              literal.text,
+              containingFile,
+              compilerOptions,
+              host,
+              cache,
+              redirectedReference,
+              ts.getModeForUsageLocation(sourceFile, literal, compilerOptions),
+            ),
+      );
+    const program = ts.createProgram([path.join(fixtureDir, 'types', fixture)], options, host);
+    return ts.getPreEmitDiagnostics(program).map((diagnostic) => {
+      const file = diagnostic.file ? path.relative(process.cwd(), diagnostic.file.fileName) : '';
+      return `${file}: TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`;
+    });
+  }
+
+  it('type-checks a project of the SDK and edge', () => {
+    expect(typeErrors('consumer.ts')).toEqual([]);
+  });
+
+  it('fails code that imports the MCP client itself, naming the package', () => {
+    expect(typeErrors('client-subpath.ts')).toContainEqual(
+      expect.stringContaining("TS2307 Cannot find module '@modelcontextprotocol/client'"),
+    );
   });
 });
