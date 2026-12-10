@@ -317,6 +317,7 @@
   "IP_FILTER_REJECTION_BODY": "object",
   "IdempotencyKeyConflictError": "class",
   "IdempotencyKeyInProgressError": "class",
+  "IdempotencyOutcomeUnknownError": "class",
   "ImageOutputSchema": "object",
   "InMemoryOrchestratedTokenStore": "class",
   "InMemoryStoreRequiredError": "class",

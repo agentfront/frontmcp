@@ -52,6 +52,8 @@ export interface JobRunRecorder {
   recordLog?(line: string): void;
   /** Keep the attempt's run of the job's `cleanup` (once), for a cancel that wins over the attempt's completion. */
   keepCleanup?(cleanup: (reason: JobInterruptReason) => Promise<void>): void;
+  /** Keep the answer `finalize` settled while a hook after it may still hold it, for a shutdown to wait for or record. */
+  keepFinalized?(outcome: Extract<JobAttemptOutcome, { state: 'completed' }>): void;
 }
 
 /** The workflow step an attempt runs for. */

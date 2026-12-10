@@ -526,7 +526,8 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
    * whose tool failed can be sent again. Once `execute()` returned, a failure after it (an output the `outputSchema`
    * still refuses, a hook or stage that throws) is stored as the answer the caller got, which a repeat gets without
    * running the tool again. A call that asks for input keeps its key for the call that brings it, which goes on from
-   * the output `execute()` returned. Results are kept in the server's `idempotency.store`, for `ttl` seconds (default: `idempotency.ttl`, else 24 hours).
+   * the output `execute()` returned. A repeat after the lease of a call whose server stopped takes it over: it goes on
+   * from that output, or answers `IDEMPOTENCY_OUTCOME_UNKNOWN` when `execute()` had not returned. Results are kept in the server's `idempotency.store`, for `ttl` seconds (default: `idempotency.ttl`, else 24 hours).
    *
    * @example
    * ```typescript

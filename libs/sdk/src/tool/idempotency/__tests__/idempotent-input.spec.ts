@@ -78,10 +78,54 @@ class BigintThenAskTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'fee_then_tip', inputSchema: { amount: z.number() }, idempotent: true })
+class FeeThenTipTool extends ToolContext {
+  async execute(input: { amount: number }) {
+    charges += 1;
+    return { total: input.amount };
+  }
+
+  @ToolHook.Did('execute')
+  async addFeeThenAskForTip() {
+    if (this.output === undefined) return;
+    const bill = this.output as { total: number; tip?: number };
+    // Edits the output in place, then asks: the resumed hook must start from the output execute() returned
+    bill.total += 5;
+    const answer = await this.elicit('Add a tip?', z.object({ tip: z.number() }));
+    bill.tip = answer.content?.tip;
+  }
+}
+
+const amountOf = z.object({ value: z.number() });
+
+@Tool({ name: 'quantity_then_tip', inputSchema: {}, idempotent: true })
+class QuantityThenTipTool extends ToolContext {
+  async execute() {
+    const quantity = await this.elicit('How many?', amountOf);
+    charges += 1;
+    return { quantity: quantity.content?.value };
+  }
+
+  @ToolHook.Did('execute')
+  async askForTip() {
+    if (this.output === undefined) return;
+    // Asks with the same schema as execute() did: only its key tells the two answers apart
+    const tip = await this.elicit('Add a tip?', amountOf);
+    (this.output as { tip?: number }).tip = tip.content?.value;
+  }
+}
+
 @App({
   id: 'shop',
   name: 'Shop',
-  tools: [ChargeThenAskTool, AskThenChargeTool, ChargeThenConnectTool, BigintThenAskTool],
+  tools: [
+    ChargeThenAskTool,
+    AskThenChargeTool,
+    ChargeThenConnectTool,
+    BigintThenAskTool,
+    FeeThenTipTool,
+    QuantityThenTipTool,
+  ],
 })
 class ShopApp {}
 
@@ -159,6 +203,30 @@ describe('idempotent calls that ask for input under MCP 2026-07-28', () => {
     expect(answered.result?.['structuredContent']).toEqual({ chargeId: 'ch_1', amount: 5, receipt: true });
     expect(repeat.result?.['structuredContent']).toEqual({ chargeId: 'ch_1', amount: 5, receipt: true });
     expect(repeat.result?.['_meta']).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+    expect(charges).toBe(1);
+  });
+
+  it('resumes a hook that edited the output in place before it asked from the output execute() returned', async () => {
+    const asking = await call('fee_then_tip', { arguments: { amount: 10 } }, 'fee-1');
+    expect((asking.result as InputRequired).resultType).toBe('input_required');
+
+    const answered = await answer('fee_then_tip', { amount: 10 }, 'fee-1', asking, { tip: 2 });
+    const repeat = await call('fee_then_tip', { arguments: { amount: 10 } }, 'fee-1');
+
+    expect(answered.result?.['structuredContent']).toEqual({ total: 15, tip: 2 });
+    expect(repeat.result?.['structuredContent']).toEqual({ total: 15, tip: 2 });
+    expect(charges).toBe(1);
+  });
+
+  it("numbers a resumed hook's input request as the first run did, so it gets its own answer", async () => {
+    const quantity = await call('quantity_then_tip', { arguments: {} }, 'tip-2');
+    expect(Object.keys((quantity.result as InputRequired).inputRequests ?? {})).toEqual(['elicitation-1']);
+    const tip = await answer('quantity_then_tip', {}, 'tip-2', quantity, { value: 3 });
+    expect(Object.keys((tip.result as InputRequired).inputRequests ?? {})).toEqual(['elicitation-2']);
+
+    const answered = await answer('quantity_then_tip', {}, 'tip-2', tip, { value: 7 });
+
+    expect(answered.result?.['structuredContent']).toEqual({ quantity: 3, tip: 7 });
     expect(charges).toBe(1);
   });
 

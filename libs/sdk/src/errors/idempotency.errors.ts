@@ -33,3 +33,21 @@ export class IdempotencyKeyInProgressError extends PublicMcpError {
     return { tool: this.toolName };
   }
 }
+
+/** The server that ran a call with this idempotency key stopped before `execute()` returned: it may have run. */
+export class IdempotencyOutcomeUnknownError extends PublicMcpError {
+  constructor(readonly toolName: string) {
+    super(
+      `The server running a call to "${toolName}" with this idempotency key stopped before the call finished, ` +
+        'so whether the tool ran is unknown; it was not run again',
+      'IDEMPOTENCY_OUTCOME_UNKNOWN',
+      409,
+      undefined,
+      { say: 'Check whether the call took effect, then send it with a new idempotency key if it did not' },
+    );
+  }
+
+  override publicData(): { tool: string } {
+    return { tool: this.toolName };
+  }
+}

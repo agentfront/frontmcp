@@ -126,6 +126,8 @@ export const DEFAULT_DETACHED_RUNS_PER_CALLER = 4;
 interface ActiveRun {
   controller: AbortController;
   settled: Promise<void>;
+  /** Where the run's attempts record how they ended, for an inline job run. */
+  recorder?: RunRecorder;
 }
 
 export interface ExecuteJobOptions {
@@ -499,16 +501,33 @@ export class JobExecutionManager {
     this.watchers.clear();
     this.detachedRuns.clear();
     const runs = [...this.activeRuns.entries()];
-    for (const [runId, run] of runs) run.controller.abort(new JobInterruptedError(runId));
+    for (const [runId, run] of runs) {
+      // A run whose answer finalize settled keeps it: shutdown waits for the hook still holding it, and starts no retry
+      if (run.recorder?.finalized) run.recorder.draining = true;
+      else run.controller.abort(new JobInterruptedError(runId));
+    }
     const orphanCleanups = [...this.orphanCleanups.values()];
     const ended = () => Promise.all([...runs.map(([, run]) => run.settled), ...orphanCleanups]);
     if (timeoutMs === undefined) {
       await ended();
     } else if (await outlasts(ended, timeoutMs)) {
+      for (const [runId, run] of runs) await this.handOffFinalized(runId, run);
       if (runs.length > 0) this.logger.warn(`The interrupted job runs did not end within ${timeoutMs} ms`);
       for (const runId of this.orphanCleanups.keys()) {
         this.logger.warn(`The cleanup of orphaned run ${runId} did not end before shutdown`);
       }
+    }
+  }
+
+  /** Record the answer finalize settled for a run a hook still holds at the end of shutdown, so its caller can read it. */
+  private async handOffFinalized(runId: string, run: ActiveRun): Promise<void> {
+    const finalized = run.recorder?.finalized;
+    if (!finalized || !this.activeRuns.has(runId)) return;
+    try {
+      await run.recorder?.ensureRecorded(finalized);
+      this.logger.warn(`A hook still held the answer of run ${runId} at shutdown; the run was recorded as completed`);
+    } catch (error) {
+      this.logger.warn(`Could not record the answer of run ${runId} at shutdown: ${toJobError(error).message}`);
     }
   }
 
@@ -1039,6 +1058,8 @@ export class JobExecutionManager {
       (progress) => this.recordProgress(runId, progress),
       (logs) => logFlusher.push(logs),
     );
+    const active = this.activeRuns.get(runId);
+    if (active) active.recorder = run;
     try {
       return await this.runAttempts(job, input, runId, opts, signal, run);
     } finally {
@@ -1080,7 +1101,7 @@ export class JobExecutionManager {
         });
       } catch (err) {
         const error = toJobError(err);
-        const retry = willRetryJobAttempt(error, attempt, maxAttempts);
+        const retry = willRetryJobAttempt(error, attempt, maxAttempts) && !run.draining;
         // The flow records a failed attempt, unless it failed before it could
         await run.ensureRecorded({ state: retry ? 'retrying' : 'failed', attempt, error });
         if (!retry) throw error;
@@ -1445,6 +1466,10 @@ class RunRecorder implements JobRunRecorder {
   endedAs?: JobExecutionState;
   /** The last attempt's run of the job's `cleanup`. */
   private cleanup?: (reason: JobInterruptReason) => Promise<void>;
+  /** The answer finalize settled for the running attempt, until an outcome of it is recorded. */
+  finalized?: Extract<JobAttemptOutcome, { state: 'completed' }>;
+  /** Set when shutdown waits for the run's finalized answer: no attempt follows this one. */
+  draining = false;
 
   constructor(
     readonly runId: string,
@@ -1474,6 +1499,7 @@ class RunRecorder implements JobRunRecorder {
   }
 
   async recordAttempt(outcome: JobAttemptOutcome): Promise<void> {
+    this.finalized = undefined;
     if (outcome.state !== 'retrying') this.finished = true;
     // A completed attempt's answer carries its lines (a hook may have answered for it)
     const taken = this.current.length;
@@ -1492,6 +1518,10 @@ class RunRecorder implements JobRunRecorder {
 
   keepCleanup(cleanup: (reason: JobInterruptReason) => Promise<void>): void {
     this.cleanup = cleanup;
+  }
+
+  keepFinalized(outcome: Extract<JobAttemptOutcome, { state: 'completed' }>): void {
+    this.finalized = outcome;
   }
 
   /** Run the last attempt's job `cleanup`, unless it already ran. */

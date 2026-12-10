@@ -46,6 +46,9 @@ const CAPABILITY_FOR_KIND = {
 
 export type MrtrRequestKind = keyof typeof CAPABILITY_FOR_KIND;
 
+/** The requests of each kind counted per input scope (`''` outside one), which keys them (`elicitation-2`). */
+export type InputCounts = Record<string, Record<MrtrRequestKind, number>>;
+
 /** Shape recorded for a pending elicitation before it becomes an input request. */
 export interface PendingElicitation {
   message: string;
@@ -295,6 +298,29 @@ export class MrtrExchange {
       { supported: this.supportsElicitation(mode), required: { elicitation: { [mode]: {} } } },
       inputKey,
     );
+  }
+
+  /** The requests of each kind the calling code's input scope and the scopes inside it counted so far, by scope. */
+  inputCounts(): InputCounts {
+    const scope = getInputScope();
+    const counts: InputCounts = {};
+    for (const [name, counters] of this.counters) {
+      if (scope === undefined || name === scope || name.startsWith(`${scope}/`)) counts[name] = { ...counters };
+    }
+    return counts;
+  }
+
+  /** Count on from `counts` (see {@link inputCounts}), as a call resumed past requests it does not ask again does. */
+  restoreInputCounts(counts: unknown): void {
+    if (typeof counts !== 'object' || counts === null) return;
+    for (const [name, counted] of Object.entries(counts)) {
+      const counters = { elicitation: 0, sampling: 0, roots: 0 };
+      for (const kind of Object.keys(counters) as MrtrRequestKind[]) {
+        const value: unknown = (counted as Record<string, unknown> | null)?.[kind];
+        if (Number.isSafeInteger(value) && (value as number) >= 0) counters[kind] = value as number;
+      }
+      this.counters.set(name, counters);
+    }
   }
 
   /** The next key of `kind` in the input scope of the calling code (`<scope>/<kind>-<n>`), counted per scope. */

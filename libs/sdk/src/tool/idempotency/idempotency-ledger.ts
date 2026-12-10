@@ -10,7 +10,7 @@ export interface IdempotentCall {
   arguments: unknown;
   /** Seconds a completed result is replayed. */
   ttlSeconds: number;
-  /** Seconds a running call holds its key, renewed while it runs; a crashed process frees it when they end. */
+  /** Seconds a running call holds its key, renewed while it runs; a repeat after it ends takes the call over. */
   leaseSeconds: number;
   /** Whether a kept result is a checkpoint the call resumes from (it claims the key again) rather than replays. */
   resumable?: (output: unknown) => boolean;
@@ -23,6 +23,10 @@ export type IdempotencyClaim =
       replay: false;
       /** The checkpoint this run resumes from, when the key held one (see `IdempotentCall.resumable`). */
       resumed?: unknown;
+      /** Set when this run took over a call whose holder stopped: the checkpoint that call kept, if it kept one. */
+      takenOver?: { checkpoint?: unknown };
+      /** Keep `checkpoint` on the running call, which a run that takes it over gets; false when the claim was lost. */
+      checkpoint(checkpoint: unknown): Promise<boolean>;
       /** Keep the result, unless another call claimed the key after this claim's lease ended (then it rejects). */
       complete(output: unknown): Promise<void>;
       release(): Promise<void>;
@@ -30,9 +34,10 @@ export type IdempotencyClaim =
       holdWhile(running: Promise<unknown>): void;
     };
 
-type LedgerRecord =
-  | { state: 'running'; claim: string; argumentsHash: string }
-  | { state: 'done'; argumentsHash: string; output: unknown };
+/** A running call; `leased` ones hold their lease in a key of its own and outlive it, unlike those written before. */
+type RunningRecord = { state: 'running'; claim: string; argumentsHash: string; leased?: true; checkpoint?: unknown };
+
+type LedgerRecord = RunningRecord | { state: 'done'; argumentsHash: string; output: unknown };
 
 type LedgerStorage = Pick<RootStorage, 'get' | 'set' | 'setIfEquals' | 'expireIfEquals' | 'deleteIfEquals'>;
 
@@ -45,11 +50,11 @@ function parseRecord(raw: string | null): LedgerRecord | undefined {
   }
 }
 
-/** Renew a running claim's lease every third of it until stopped or lost, so a call that runs longer keeps its key. */
-function renewLease(storage: LedgerStorage, recordKey: string, running: string, leaseSeconds: number): () => void {
+/** Run `renew` every third of the lease until stopped or it answers false, so a call that runs longer keeps its key. */
+function renewLease(leaseSeconds: number, renew: () => Promise<boolean>): () => void {
   const timer = setInterval(
     () => {
-      storage.expireIfEquals(recordKey, running, leaseSeconds).then(
+      renew().then(
         (held) => held || clearInterval(timer),
         () => undefined,
       );
@@ -69,48 +74,91 @@ export class IdempotencyLedger {
 
   async claim(call: IdempotentCall): Promise<IdempotencyClaim> {
     const recordKey = sha256Hex(canonicalJson([call.owner, call.tool, call.key]));
+    const leaseKey = `${recordKey}:lease`;
     const argumentsHash = sha256Hex(canonicalJson(call.arguments ?? {}));
     const claim = randomUUID();
-    const running = JSON.stringify({ state: 'running', claim, argumentsHash } satisfies LedgerRecord);
-    await this.storage.set(recordKey, running, {
-      ifNotExists: true,
-      ttlSeconds: call.leaseSeconds,
-    });
 
     const raw = await this.storage.get(recordKey);
     const record = parseRecord(raw);
-    if (!record || (record.state === 'running' && record.claim !== claim)) {
-      if (record && record.argumentsHash !== argumentsHash) throw new IdempotencyKeyConflictError(call.tool);
-      throw new IdempotencyKeyInProgressError(call.tool);
-    }
-    if (record.argumentsHash !== argumentsHash) throw new IdempotencyKeyConflictError(call.tool);
-    const resumes = record.state === 'done' && call.resumable?.(record.output) === true;
-    if (record.state === 'done' && !resumes) return { replay: true, output: record.output };
-    // One repeat takes a checkpoint over, in one step; a repeat alongside it finds the key running
-    if (
-      resumes &&
-      !(await this.storage.setIfEquals(recordKey, raw as string, running, { ttlSeconds: call.leaseSeconds }))
-    )
+    if (record && record.argumentsHash !== argumentsHash) throw new IdempotencyKeyConflictError(call.tool);
+    const resumes = record?.state === 'done' && call.resumable?.(record.output) === true;
+    if (record?.state === 'done' && !resumes) return { replay: true, output: record.output };
+    // A running call written before leases had keys of their own ends with its record, and is never taken over
+    if ((raw !== null && !record) || (record?.state === 'running' && !record.leased))
       throw new IdempotencyKeyInProgressError(call.tool);
 
-    const stopRenewing = renewLease(this.storage, recordKey, running, call.leaseSeconds);
+    // A fresh claim, a resume and a takeover of a call whose lease ended each take the lease first (SET NX): one wins
+    await this.storage.set(leaseKey, claim, { ifNotExists: true, ttlSeconds: call.leaseSeconds });
+    if ((await this.storage.get(leaseKey)) !== claim) throw new IdempotencyKeyInProgressError(call.tool);
+
+    const runningTtl = call.ttlSeconds + call.leaseSeconds;
+    const held: RunningRecord = {
+      state: 'running',
+      claim,
+      argumentsHash,
+      leased: true,
+      ...(record?.state === 'running' && record.checkpoint !== undefined && { checkpoint: record.checkpoint }),
+    };
+    let running = JSON.stringify(held);
+    try {
+      const taken = record
+        ? await this.storage.setIfEquals(recordKey, raw as string, running, { ttlSeconds: runningTtl })
+        : await this.createRecord(recordKey, running, runningTtl);
+      if (!taken) throw new IdempotencyKeyInProgressError(call.tool);
+    } catch (error) {
+      await this.storage.deleteIfEquals(leaseKey, claim).catch(() => undefined);
+      throw error;
+    }
+
+    const stopRenewing = renewLease(call.leaseSeconds, async () => {
+      const [lease] = await Promise.all([
+        this.storage.expireIfEquals(leaseKey, claim, call.leaseSeconds),
+        this.storage.expireIfEquals(recordKey, running, runningTtl),
+      ]);
+      return lease;
+    });
+    const freeLease = () => this.storage.deleteIfEquals(leaseKey, claim).catch(() => false);
     return {
       replay: false,
-      ...(resumes && { resumed: record.output }),
+      ...(resumes && { resumed: (record as { output: unknown }).output }),
+      ...(record?.state === 'running' && { takenOver: { checkpoint: record.checkpoint } }),
+      checkpoint: async (checkpoint) => {
+        const next = JSON.stringify({ ...held, checkpoint } satisfies RunningRecord);
+        if (!(await this.storage.setIfEquals(recordKey, running, next, { ttlSeconds: runningTtl }))) return false;
+        running = next;
+        return true;
+      },
       complete: async (output) => {
         stopRenewing();
         const done = JSON.stringify({ state: 'done', argumentsHash, output } satisfies LedgerRecord);
         if (!(await this.storage.setIfEquals(recordKey, running, done, { ttlSeconds: call.ttlSeconds }))) {
           throw new Error(`The key of ${call.tool} was claimed again after its lease ended; the result was not kept`);
         }
+        await freeLease();
       },
       release: async () => {
         stopRenewing();
         await this.storage.deleteIfEquals(recordKey, running);
+        await freeLease();
       },
       holdWhile: (execution) => {
-        execution.then(stopRenewing, stopRenewing);
+        const settled = () => {
+          stopRenewing();
+          // A timed-out call is no crash: once it stops, its key ends with one more lease, as before leases had keys
+          const bound = JSON.stringify({ state: 'running', claim, argumentsHash } satisfies RunningRecord);
+          void this.storage.setIfEquals(recordKey, running, bound, { ttlSeconds: call.leaseSeconds }).then(
+            (moved) => moved && freeLease(),
+            () => undefined,
+          );
+        };
+        execution.then(settled, settled);
       },
     };
+  }
+
+  /** Write the record of a fresh claim unless one exists (a writer without leases may have won), and say if it did. */
+  private async createRecord(recordKey: string, running: string, ttlSeconds: number): Promise<boolean> {
+    await this.storage.set(recordKey, running, { ifNotExists: true, ttlSeconds });
+    return (await this.storage.get(recordKey)) === running;
   }
 }
