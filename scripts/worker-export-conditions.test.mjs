@@ -2,10 +2,11 @@
 //
 // Cloudflare's bundlers resolve `workerd`, `worker` and `browser`. workerd provides the Node built-ins through
 // `nodejs_compat` and needs the web-fetch MCP transport, so a `workerd` condition listed before `browser` gives it the
-// Node variants, while the Node-only host transports (stdio, SSE, Express) stay stubs. A browser Web Worker (webpack's
-// `target: 'webworker'`, Parcel, or esbuild and Rollup given `worker`) resolves `worker` and `browser` and has no Node
-// built-ins, so it gets the browser variants, as a page does (#1031). demo-e2e-cloudflare consumes workspace `src`
-// through the `development` condition, so this guard runs the condition-resolution algorithm itself.
+// Node variants, while the Node-only host transports (stdio, SSE, Express) and the `node:http` classes, which
+// `nodejs_compat` lacks before 2025-08-15, stay stubs (#1623). A browser Web Worker (webpack's `target: 'webworker'`,
+// Parcel, or esbuild and Rollup given `worker`) resolves `worker` and `browser` and has no Node built-ins, so it gets
+// the browser variants, as a page does (#1031). demo-e2e-cloudflare consumes workspace `src` through the `development`
+// condition, so this guard runs the condition-resolution algorithm itself.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -48,7 +49,7 @@ const EXPECT = {
   'libs/protocol': {
     '#mcp-streamable-http': 'node',
     '#mcp-server': 'node',
-    '#server-types': 'node',
+    '#server-types': 'stub',
     '#stdio-client': 'stub',
     '#stdio-server': 'stub',
     '#client': 'node',

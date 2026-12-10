@@ -2,7 +2,8 @@
  * E2E: a fresh `frontmcp create --target cloudflare` app, installed outside the workspace from the packed packages
  * as a deploy installs it, builds with its own `frontmcp`, deploys and serves (#1948). Inside the monorepo every optional peer
  * (croner, ...) resolves from the workspace's node_modules, so a bundle that needs one passes the other Worker
- * e2e; here a missing optional peer fails `wrangler deploy`.
+ * e2e; here a missing optional peer fails `wrangler deploy`. Its bundle and a one-tool `@frontmcp/edge` Worker's hold no
+ * Node-only module (#1623).
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -13,6 +14,8 @@ const ROOT_DIR = path.resolve(__dirname, '../../../..');
 const FRONTMCP_BIN = path.join(ROOT_DIR, 'libs', 'cli', 'dist', 'src', 'core', 'cli.js');
 const WRANGLER_BIN = path.join(ROOT_DIR, 'node_modules', '.bin', 'wrangler');
 const INSTALL_SCAFFOLD = path.join(__dirname, 'helpers', 'install-scaffold.mjs');
+const NODE_ONLY_CHECK = path.join(ROOT_DIR, 'scripts', 'check-worker-node-only.mjs');
+const EDGE_WORKER = path.join(ROOT_DIR, 'scripts', 'bench-footprint', 'fixtures', 'edge-worker.mjs');
 const PORT = 8796;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 // Nx sets FORCE_COLOR, which wins over NO_COLOR
@@ -23,6 +26,17 @@ const appDir = path.join(workDir, 'cf-scaffold');
 let deployOutput = '';
 let worker: ChildProcess | undefined;
 let workerLog = '';
+
+/** The Node-only modules `check-worker-node-only.mjs` finds in a wrangler metafile, with their chains; '' when none. */
+function nodeOnlyModules(config: string, metafile: string): string {
+  try {
+    execFileSync(process.execPath, [NODE_ONLY_CHECK, config, metafile], { cwd: appDir, stdio: 'pipe' });
+    return '';
+  } catch (error) {
+    const { stdout = '', stderr = '' } = error as { stdout?: Buffer; stderr?: Buffer };
+    return `${stdout}${stderr}` || String(error);
+  }
+}
 
 async function mcpCall(id: number, method: string, params: Record<string, unknown>): Promise<string> {
   const res = await fetch(`${BASE_URL}/mcp`, {
@@ -48,12 +62,16 @@ describe('a fresh --target cloudflare scaffold, installed outside the workspace 
       stdio: 'pipe',
     });
     try {
-      deployOutput = execFileSync(WRANGLER_BIN, ['deploy', '--dry-run', '--outdir', 'wrangler-out'], {
-        cwd: appDir,
-        env: WRANGLER_ENV,
-        encoding: 'utf8',
-        stdio: 'pipe',
-      });
+      deployOutput = execFileSync(
+        WRANGLER_BIN,
+        ['deploy', '--dry-run', '--outdir', 'wrangler-out', '--metafile', 'wrangler-out/meta.json'],
+        {
+          cwd: appDir,
+          env: WRANGLER_ENV,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        },
+      );
     } catch (error) {
       const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string };
       deployOutput = `wrangler deploy --dry-run failed:\n${stdout}${stderr}`;
@@ -98,6 +116,38 @@ describe('a fresh --target cloudflare scaffold, installed outside the workspace 
 
   it('deploys: wrangler bundles the Worker', () => {
     expect(deployOutput.replace(/\x1b\[[\d;]*m/g, '')).toMatch(/Total Upload: [\d.]+ KiB \/ gzip: [\d.]+ KiB/);
+  });
+
+  it('bundles no Node-only module (#1623)', () => {
+    expect(nodeOnlyModules('wrangler.toml', 'wrangler-out/meta.json')).toBe('');
+  });
+
+  it('bundles no Node-only module in a one-tool @frontmcp/edge Worker (#1623)', () => {
+    // The footprint benchmark's edge Worker, with the scaffold's compatibility settings
+    fs.copyFileSync(EDGE_WORKER, path.join(appDir, 'edge-worker.mjs'));
+    const compatibility = fs
+      .readFileSync(path.join(appDir, 'wrangler.toml'), 'utf8')
+      .split('\n')
+      .filter((line) => /^compatibility_(date|flags)\s*=/.test(line));
+    fs.writeFileSync(
+      path.join(appDir, 'wrangler.edge.toml'),
+      ['name = "edge-worker"', 'main = "edge-worker.mjs"', ...compatibility, ''].join('\n'),
+    );
+    execFileSync(
+      WRANGLER_BIN,
+      [
+        'deploy',
+        '--dry-run',
+        '--config',
+        'wrangler.edge.toml',
+        '--outdir',
+        'edge-out',
+        '--metafile',
+        'edge-out/meta.json',
+      ],
+      { cwd: appDir, env: WRANGLER_ENV, stdio: 'pipe' },
+    );
+    expect(nodeOnlyModules('wrangler.edge.toml', 'edge-out/meta.json')).toBe('');
   });
 
   it("answers the scaffold's add tool", async () => {

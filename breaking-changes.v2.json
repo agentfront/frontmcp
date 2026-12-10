@@ -995,5 +995,16 @@
     "old": "// 1.x: typed with better-sqlite3's Database, so the declarations need better-sqlite3\nconst count = store.getDatabase().prepare('SELECT count(*) FROM kv').pluck().get();",
     "new": "// 2.0: typed SqliteDatabase; narrow to better-sqlite3's Database for its other members\nimport type Database from 'better-sqlite3';\n\nconst count = (store.getDatabase() as Database.Database).prepare('SELECT count(*) FROM kv').pluck().get();",
     "migration": "In 1.x `openDatabase()`, `SqliteConnection#db`, the `getDatabase()` of `SqliteKvStore`, `SqliteEventStore` and `SqliteTaskStore`, and `loadBetterSqlite3()` were typed with better-sqlite3's `Database`, so the package's declarations imported `better-sqlite3`, an optional peer since 1.14: a project on `node:sqlite` without it that type-checks its dependencies (`skipLibCheck: false`, the TypeScript default) failed with `TS2307: Cannot find module 'better-sqlite3'`. On `node:sqlite`, or with a driver set by `useSqliteDriver()`, those databases never had more than the members of `SqliteDatabase`. In 2.0 they are typed `SqliteDatabase`, and `loadBetterSqlite3()` returns a `BetterSqlite3Constructor` (`new (path, options?) => SqliteDatabase`), so the declarations need no `better-sqlite3` (#1959). The databases are the same objects. To prepare: code that calls a better-sqlite3-only member (`pluck()`, `iterate()`, `bind()`, `backup()`, `function()`) on them narrows first: `store.getDatabase() as Database.Database` (`import type Database from 'better-sqlite3'`), on a server that runs on `better-sqlite3`."
+  },
+  {
+    "id": "BC2-169",
+    "title": "A Worker gets the browser IncomingMessage and HttpServerResponse classes",
+    "package": "@frontmcp/protocol",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x, bundled for Cloudflare (the workerd condition): node:http's classes, an unenv polyfill before 2025-08-15\nimport { IncomingMessage } from '@frontmcp/protocol';",
+    "new": "// 2.0, bundled for Cloudflare: the classes a browser gets, and no node:http in the bundle\nimport { IncomingMessage } from '@frontmcp/protocol'; // method, url and headers",
+    "migration": "In 1.x the `workerd` condition resolved `IncomingMessage` and `HttpServerResponse` from `@frontmcp/protocol`, the base classes of `ServerRequest` and `ServerResponse` in `@frontmcp/sdk`, to `node:http`'s. Cloudflare's `nodejs_compat` has no `node:http` before compatibility date 2025-08-15, and `frontmcp create --target cloudflare` pins 2024-11-11, so wrangler bundled unenv's stand-in for `node:http` into every Worker on `@frontmcp/sdk` or `@frontmcp/edge`, although a Worker never uses those classes: the fetch handler builds its requests as plain objects, and its responses are FrontMCP's own. In 2.0 a Worker gets the classes a browser and a browser Web Worker already get (`IncomingMessage` with `method`, `url` and `headers`; `HttpServerResponse` with `statusCode` and an `end()` that does nothing), and its bundle holds no `node:http`: a one-tool Worker is about 7 KiB smaller (1.6 KiB gzip). Node is unchanged. To prepare: nothing, unless your own Worker code treats these classes as `node:http`'s (an `instanceof` check against `node:http`, or a Node method on them); import `node:http` there yourself, with a compatibility date of 2025-08-15 or later."
   }
 ]

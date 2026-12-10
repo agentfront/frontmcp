@@ -67,6 +67,7 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-163](BREAKING_CHANGES.v2.md#bc2-163-modelcontextprotocolclient-is-an-optional-peer-install-it-to-connect): @modelcontextprotocol/client is an optional peer: install it to connect
 - [BC2-167](BREAKING_CHANGES.v2.md#bc2-167-the-redis-clients-frontmcputils-and-frontmcpauth-return-are-typed-frontmcpredisclient-not-iorediss-redis): The Redis clients @frontmcp/utils and @frontmcp/auth return are typed FrontMcpRedisClient, not ioredis's Redis
 - [BC2-168](BREAKING_CHANGES.v2.md#bc2-168-frontmcpstorage-sqlites-databases-are-typed-sqlitedatabase-not-better-sqlite3s-database): @frontmcp/storage-sqlite's databases are typed SqliteDatabase, not better-sqlite3's Database
+- [BC2-169](BREAKING_CHANGES.v2.md#bc2-169-a-worker-gets-the-browser-incomingmessage-and-httpserverresponse-classes): A Worker gets the browser IncomingMessage and HttpServerResponse classes
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
@@ -90,6 +91,9 @@ under `nodenext` and `bundler` resolution with `skipLibCheck: false`. The Redis 
 those types lack narrows first (`adapter.getClient() as Redis | undefined`, `store.getDatabase() as Database.Database`).
 They use Node's types and reference `@types/node`, an optional peer of `@frontmcp/sdk`, `protocol`, `auth` and `utils`,
 so a project whose tsconfig lists no `types` still gets them; with `skipLibCheck: false`, install it (`npm i -D @types/node`).
+
+**Cloudflare Workers (BC2-169).** Nothing to change, unless your own Worker code uses `IncomingMessage` or
+`HttpServerResponse` from `@frontmcp/protocol` as `node:http`'s classes: import `node:http` there yourself.
 
 Steps for packages:
 

@@ -2531,3 +2531,25 @@ const count = (store.getDatabase() as Database.Database).prepare('SELECT count(*
 ```
 
 **Automatic fix:** no
+
+## BC2-169: A Worker gets the browser IncomingMessage and HttpServerResponse classes
+
+**Package:** `@frontmcp/protocol` | **Category:** change | **Severity:** low
+
+In 1.x the `workerd` condition resolved `IncomingMessage` and `HttpServerResponse` from `@frontmcp/protocol`, the base classes of `ServerRequest` and `ServerResponse` in `@frontmcp/sdk`, to `node:http`'s. Cloudflare's `nodejs_compat` has no `node:http` before compatibility date 2025-08-15, and `frontmcp create --target cloudflare` pins 2024-11-11, so wrangler bundled unenv's stand-in for `node:http` into every Worker on `@frontmcp/sdk` or `@frontmcp/edge`, although a Worker never uses those classes: the fetch handler builds its requests as plain objects, and its responses are FrontMCP's own. In 2.0 a Worker gets the classes a browser and a browser Web Worker already get (`IncomingMessage` with `method`, `url` and `headers`; `HttpServerResponse` with `statusCode` and an `end()` that does nothing), and its bundle holds no `node:http`: a one-tool Worker is about 7 KiB smaller (1.6 KiB gzip). Node is unchanged. To prepare: nothing, unless your own Worker code treats these classes as `node:http`'s (an `instanceof` check against `node:http`, or a Node method on them); import `node:http` there yourself, with a compatibility date of 2025-08-15 or later.
+
+**Before:**
+
+```typescript
+// 1.x, bundled for Cloudflare (the workerd condition): node:http's classes, an unenv polyfill before 2025-08-15
+import { IncomingMessage } from '@frontmcp/protocol';
+```
+
+**After:**
+
+```typescript
+// 2.0, bundled for Cloudflare: the classes a browser gets, and no node:http in the bundle
+import { IncomingMessage } from '@frontmcp/protocol'; // method, url and headers
+```
+
+**Automatic fix:** no
