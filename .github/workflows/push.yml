@@ -387,18 +387,22 @@ jobs:
       - name: Set Nx SHAs
         uses: nrwl/nx-set-shas@v5
 
+      # Each Jest run also writes its totals and failing tests for the CI report (scripts/ci-report) into the artifact
       - name: Run unit tests with coverage (chunk ${{ matrix.chunk.index }})
         env:
           PROJECTS: ${{ join(matrix.chunk.projects, ',') }}
           SHARD: ${{ matrix.chunk.shard }}
+          CI_REPORT_TESTS_DIR: ${{ github.workspace }}/coverage/unit/test-results
+          RESULTS_REPORTER: ${{ github.workspace }}/scripts/ci-report/jest-results-reporter.cjs
         run: |
           if [ -n "$SHARD" ]; then
             # --skip-nx-cache: a cache hit would restore only the project's default coverage
             # directory, not this shard's. Shards are libs/<project>, hence the ../../ path.
             npx nx run "${PROJECTS}:test" --skip-nx-cache --coverage --shard="$SHARD" \
-              --coverageDirectory="../../coverage/unit/${PROJECTS}-shard-${SHARD%%/*}" '--coverageThreshold={}'
+              --coverageDirectory="../../coverage/unit/${PROJECTS}-shard-${SHARD%%/*}" '--coverageThreshold={}' \
+              --reporters=default --reporters="$RESULTS_REPORTER"
           else
-            npx nx run-many -t test --projects="$PROJECTS" --coverage
+            npx nx run-many -t test --projects="$PROJECTS" --coverage --reporters=default --reporters="$RESULTS_REPORTER"
           fi
 
       - name: Upload unit coverage artifacts
@@ -489,6 +493,9 @@ jobs:
     env:
       NX_DAEMON: "false"
       RUN_COVERAGE: ${{ github.ref == 'refs/heads/main' }}
+      # Each Jest run also writes its totals and failing tests for the CI report comment (scripts/ci-report)
+      CI_REPORT_TESTS_DIR: ${{ github.workspace }}/coverage/e2e/test-results
+      RESULTS_REPORTER: ${{ github.workspace }}/scripts/ci-report/jest-results-reporter.cjs
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -532,9 +539,9 @@ jobs:
           PROJECTS='${{ join(matrix.chunk.projects, ',') }}'
           echo "Running E2E tests for: $PROJECTS"
           if [ "$RUN_COVERAGE" = "true" ]; then
-            npx nx run-many -t test --projects="$PROJECTS" --coverage --parallel=1
+            npx nx run-many -t test --projects="$PROJECTS" --coverage --parallel=1 --reporters=default --reporters="$RESULTS_REPORTER"
           else
-            npx nx run-many -t test --projects="$PROJECTS" --parallel=1
+            npx nx run-many -t test --projects="$PROJECTS" --parallel=1 --reporters=default --reporters="$RESULTS_REPORTER"
           fi
 
       - name: Reset Nx cache on failure
@@ -546,13 +553,14 @@ jobs:
         run: |
           PROJECTS='${{ join(matrix.chunk.projects, ',') }}'
           if [ "$RUN_COVERAGE" = "true" ]; then
-            npx nx run-many -t test --projects="$PROJECTS" --coverage --parallel=1
+            npx nx run-many -t test --projects="$PROJECTS" --coverage --parallel=1 --reporters=default --reporters="$RESULTS_REPORTER"
           else
-            npx nx run-many -t test --projects="$PROJECTS" --parallel=1
+            npx nx run-many -t test --projects="$PROJECTS" --parallel=1 --reporters=default --reporters="$RESULTS_REPORTER"
           fi
 
+      # Coverage on main; the test results on every run
       - name: Upload E2E coverage artifacts
-        if: env.RUN_COVERAGE == 'true' && always()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-coverage-chunk-${{ matrix.chunk.index }}
@@ -678,13 +686,21 @@ jobs:
           --skip-nx-cache
           --testPathPatterns="cli-dev-(signals|stdio)\.e2e\.spec\.ts"
 
-  # Coverage report (runs on main branch only, merges artifacts from test jobs)
+  # Merges and checks coverage, then writes the tests and coverage sections of the CI report (scripts/ci-report)
   coverage:
     name: "Coverage Report"
     needs: [setup, build, unit-tests, e2e-tests]
+    # Also when tests fail, to list them in the report; coverage is merged only when they all pass
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the baseline artifact of main's latest successful run
+      pull-requests: write # the CI report comment
     env:
       NX_DAEMON: "false"
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      TESTS_PASSED: ${{ needs.unit-tests.result == 'success' && needs.e2e-tests.result == 'success' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -711,10 +727,68 @@ jobs:
           merge-multiple: true
 
       - name: Merge coverage reports
+        id: merge
+        if: env.TESTS_PASSED == 'true'
         run: node scripts/merge-coverage.mjs
 
       - name: Check coverage threshold
+        if: env.TESTS_PASSED == 'true'
         # Thresholds match `.nycrc.json` and reflect the current floor across
         # all packages combined. Raise these as coverage improves; do not
         # silently lower them when new code lands.
         run: npx nyc check-coverage --temp-dir=coverage/merged --statements 60 --branches 49 --functions 58 --lines 60
+
+      # libs/* and plugins/* (.nycrc.json has libs/* only); also after a failed threshold, as the merge writes first
+      - name: Summarize coverage for the CI report
+        if: ${{ !cancelled() && steps.merge.outcome != 'skipped' }}
+        run: >-
+          npx nyc report --temp-dir=coverage/merged --report-dir=dist/ci-report/coverage --reporter=json-summary
+          --include='libs/*/src/**/*.ts' --include='plugins/*/src/**/*.ts' --no-check-coverage
+
+      - name: Download the main baseline
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow push.yml --branch main --event push --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run_id" ] || ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name ci-report-baseline \
+            --dir dist/ci-report/main-baseline; then
+            echo "::notice::No CI report baseline from main, so the tests and coverage sections have no comparison"
+          fi
+
+      - name: Render the tests and coverage sections of the CI report
+        if: ${{ !cancelled() }}
+        env:
+          UNIT_JOB: ${{ needs.unit-tests.result }}
+          E2E_JOB: ${{ needs.e2e-tests.result }}
+        run: |
+          node scripts/ci-report/cli.mjs tests --unit-job "$UNIT_JOB" --e2e-job "$E2E_JOB" --sha "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/ci-report/cli.mjs coverage --sha "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      # A fork's token cannot write to this repository, so a fork's PR gets the job summary only
+      - name: Update the CI report comment
+        if: >-
+          ${{ !cancelled() && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { loadSections, updateReportComment } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci-report/comment.mjs`);
+            const result = await updateReportComment({
+              github,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issueNumber: context.issue.number,
+              sha: process.env.HEAD_SHA,
+              sections: loadSections('dist/ci-report'),
+            });
+            core.info(`CI report comment: ${result}`);
+
+      - name: Upload the CI report baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.TESTS_PASSED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-baseline
+          path: dist/ci-report/baseline/
+          retention-days: 30
