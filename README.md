@@ -80,15 +80,15 @@ Then follow **[Learn][docs-learn]** on [frontmcp.dev](https://frontmcp.dev), or 
 
 FrontMCP's maintainers compared eight TypeScript options on auth, testing, protocol support and deployment. Each library's hello world was run, and every fact links to its source and check date in **[the full comparison][docs-compare]**.
 
-| If your server needs | Start with |
-| --- | --- |
-| Shared services, authenticated tools and background work in a modular server | FrontMCP ([why FrontMCP][compare-why]) |
-| A small tool server, or an MCP route inside an existing backend | [The official TypeScript SDK][compare-sdk] |
-| React views in an MCP App, with a development inspector | [mcp-use][compare-mcp-use], [xmcp][compare-xmcp], or [FrontMCP's tool UI][learn-tool-ui] |
-| File-based tool discovery inside a web application | [xmcp][compare-xmcp] |
-| A small stateless server on an edge runtime | [ViteMCP][compare-vitemcp] or [the official SDK][compare-sdk] |
-| Server composition, middleware and a general-purpose client | [Prefect's FastMCP TypeScript][compare-fastmcp-ts] |
-| An existing app built on a session-based framework | [FastMCP][compare-fastmcp] or [mcp-framework][compare-mcp-framework] |
+| If your server needs                                                         | Start with                                                                               |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Shared services, authenticated tools and background work in a modular server | FrontMCP ([why FrontMCP][compare-why])                                                   |
+| A small tool server, or an MCP route inside an existing backend              | [The official TypeScript SDK][compare-sdk]                                               |
+| React views in an MCP App, with a development inspector                      | [mcp-use][compare-mcp-use], [xmcp][compare-xmcp], or [FrontMCP's tool UI][learn-tool-ui] |
+| File-based tool discovery inside a web application                           | [xmcp][compare-xmcp]                                                                     |
+| A small stateless server on an edge runtime                                  | [ViteMCP][compare-vitemcp] or [the official SDK][compare-sdk]                            |
+| Server composition, middleware and a general-purpose client                  | [Prefect's FastMCP TypeScript][compare-fastmcp-ts]                                       |
+| An existing app built on a session-based framework                           | [FastMCP][compare-fastmcp] or [mcp-framework][compare-mcp-framework]                     |
 
 **Moving a server over?** [From the TypeScript SDK][migrate-sdk] &nbsp;&middot;&nbsp; [From FastMCP][migrate-fastmcp] &nbsp;&middot;&nbsp; [The best TypeScript MCP frameworks in 2026][blog-best-frameworks]
 

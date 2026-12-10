@@ -5,12 +5,7 @@ import { isStaticMode } from '@frontmcp/auth/schemas';
 import { ProviderScope } from '@frontmcp/di';
 import { watchPath } from '@frontmcp/utils';
 
-import {
-  type FrontMcpConfigInput,
-  type FrontMcpConfigType,
-  type HttpOptionsInput,
-  type ScopeEntry,
-} from '../common';
+import { type FrontMcpConfigInput, type FrontMcpConfigType, type HttpOptionsInput, type ScopeEntry } from '../common';
 import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { InternalMcpError } from '../errors';
 import { SharedServerStartError } from '../errors/shared-server.errors';

@@ -19,7 +19,8 @@ export const DEFAULT_DURABLE_OBJECT_STORE_BINDING = 'FRONTMCP_STORE';
  * with each request's `env`; call it yourself before a store is used outside them.
  */
 export function setWorkerBindings(env: unknown): void {
-  if (env !== null && typeof env === 'object') (globalThis as BindingsHolder)[WORKER_BINDINGS] = env as Record<string, unknown>;
+  if (env !== null && typeof env === 'object')
+    (globalThis as BindingsHolder)[WORKER_BINDINGS] = env as Record<string, unknown>;
 }
 
 /** The binding `name` of the Worker's `env`, or undefined when no `env` was recorded or it has no such binding. */

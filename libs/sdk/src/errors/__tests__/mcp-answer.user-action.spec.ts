@@ -304,10 +304,9 @@ describe('toMcpAnswer: errors the user must act on', () => {
       protocolVersion: '2026-07-28',
       client: { urlElicitation: true, inputExchange: exchangeOf(URL_MODE) },
     });
-    expect(Object.keys(((modern as Extract<McpAnswer, { outcome: 'signal' }>).signal as InputRequiredLike).inputRequests)).toEqual([
-      'connect-github',
-      'connect-slack',
-    ]);
+    expect(
+      Object.keys(((modern as Extract<McpAnswer, { outcome: 'signal' }>).signal as InputRequiredLike).inputRequests),
+    ).toEqual(['connect-github', 'connect-slack']);
   });
 
   it('answers a caller that has to sign in with the isError result, even to a URL-mode client', () => {

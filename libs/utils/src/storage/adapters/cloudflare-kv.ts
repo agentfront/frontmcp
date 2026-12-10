@@ -29,7 +29,9 @@ import { DEFAULT_KV_BINDING, requireWorkerBinding } from './cloudflare-bindings'
 
 function isKvNamespace(value: unknown): value is CloudflareKvNamespace {
   const candidate = value as Partial<CloudflareKvNamespace> | undefined;
-  return typeof candidate?.get === 'function' && typeof candidate.put === 'function' && typeof candidate.list === 'function';
+  return (
+    typeof candidate?.get === 'function' && typeof candidate.put === 'function' && typeof candidate.list === 'function'
+  );
 }
 
 /** Cloudflare KV's documented minimum `expirationTtl` (seconds). */

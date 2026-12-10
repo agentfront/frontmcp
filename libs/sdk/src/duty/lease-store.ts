@@ -22,8 +22,8 @@ import {
 import { findProjectRoot } from '../common/types/options/sqlite/resolve';
 import { UnsafeDutyStoreError } from '../errors/duty.errors';
 import { isManifestMode } from '../front-mcp/manifest-mode.flag';
-import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import type ProviderRegistry from '../provider/provider.registry';
+import { ServerReadinessProbes } from '../provider/server-readiness-probes';
 import { findReplaceableDirectory } from '../server/security/replaceable-directory';
 
 /** What a lease is for (a duty, a worker, a workflow's schedule): each kind keeps its leases under a prefix of its own. */

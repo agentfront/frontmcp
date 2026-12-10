@@ -119,7 +119,9 @@ describe('Scope task initialization on an edge runtime (#538)', () => {
         apps: [TasksStoreFalseApp],
         tasks: { store: false, storage: { type: 'cloudflare-d1' } },
       }),
-    ).rejects.toThrow('tasks.store: false keeps tasks in memory, so it takes no tasks.redis, tasks.sqlite or tasks.storage');
+    ).rejects.toThrow(
+      'tasks.store: false keeps tasks in memory, so it takes no tasks.redis, tasks.sqlite or tasks.storage',
+    );
   });
 
   it('leaves tasks enabled on a long-lived Node process', async () => {

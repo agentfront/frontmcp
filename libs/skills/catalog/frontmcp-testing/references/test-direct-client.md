@@ -102,7 +102,7 @@ await subscription.cancel();
   that implement `DirectMcpServer` kept compiling; in 1.14 an object typed as `DirectMcpServer` without a `scope` is a
   compile error (`Property 'scope' is missing`). Give a test double a `scope` (a stub when the test never reads it),
   and have a wrapper return its base server's. A double built with a cast (`{ callTool } as unknown as
-  DirectMcpServer`) still compiles. Code that read `server.scope?.` can drop the `?`. `createWrappedServer()` in
+DirectMcpServer`) still compiles. Code that read `server.scope?.` can drop the `?`. `createWrappedServer()` in
   `@frontmcp/react` now forwards the base server's `scope`; up to 1.13 the wrapped server had none.
 
 ## Examples

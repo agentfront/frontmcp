@@ -481,7 +481,11 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     if (isUploadRequired(error)) {
       return method === 'tools/call'
         ? { kind: 'result', result: decorate(buildUploadRequiredResult(error)) }
-        : { kind: 'error', status: 200, error: { code: -32603, message: `Internal error: ${method} cannot ask for uploads` } };
+        : {
+            kind: 'error',
+            status: 200,
+            error: { code: -32603, message: `Internal error: ${method} cannot ask for uploads` },
+          };
     }
     if (isInputRequired(error)) {
       // The spec restricts interim results to prompts/get, resources/read and
