@@ -48,6 +48,7 @@ describe('importOptionalPeer (#1646)', () => {
   it.each([
     ['require', notInstalled("Cannot find module 'croner'\nRequire stack:")],
     ['import', notInstalled("Cannot find package 'croner' imported from /app/server.mjs", 'ERR_MODULE_NOT_FOUND')],
+    ["a Worker's bundle (#1948)", new Error('No such module "croner".')],
   ])('names the package and the feature when %s cannot find it', async (_loader, error) => {
     const loaded = importOptionalPeer('croner', 'A cron schedule', () => Promise.reject(error));
 
@@ -57,6 +58,10 @@ describe('importOptionalPeer (#1646)', () => {
 
   it('rethrows another missing module, or any other failure, as it is', async () => {
     const missingDependency = notInstalled("Cannot find module 'luxon'");
+    const otherWorkerModule = new Error('No such module "luxon".');
+    await expect(importOptionalPeer('croner', 'A cron schedule', () => Promise.reject(otherWorkerModule))).rejects.toBe(
+      otherWorkerModule,
+    );
     const broken = new SyntaxError('Unexpected token');
 
     await expect(importOptionalPeer('croner', 'A cron schedule', () => Promise.reject(missingDependency))).rejects.toBe(
