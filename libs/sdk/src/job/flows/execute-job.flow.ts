@@ -394,6 +394,8 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     if (this.refusedAnswer) throw this.refusedAnswer;
     const { flowError, answer } = this.state;
     if (flowError || !answer) return;
+    const { attempt, ctx } = this.input;
+    ctx.run?.keepFinalized?.({ state: 'completed', attempt, result: answer.result, logs: answer.logs });
     this.respond(answer);
   }
 

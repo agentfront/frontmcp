@@ -68,3 +68,18 @@ export class AnswerNowJob extends JobContext {
     return { ok: true };
   }
 }
+
+@Job({
+  name: 'held-after-finalize',
+  description: 'Answers at once; a hook after finalize holds the answer for holdMs, then adds a receipt',
+  inputSchema: { ...tagged, holdMs: z.number().int().nonnegative() },
+  outputSchema: { answered: z.boolean(), receipt: z.boolean().optional() },
+  timeout: 0,
+  cleanup: logCleanup,
+})
+export class HeldAfterFinalizeJob extends JobContext {
+  async execute({ tag }: { tag: string; holdMs: number }) {
+    durableLog.push(`${tag}:started`);
+    return { answered: true };
+  }
+}
