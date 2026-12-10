@@ -71,7 +71,7 @@ export default [
             '@frontmcp/observability',
             '@frontmcp/host-express',
             '@frontmcp/nestjs',
-            '^#(mcp-.+|crypto-.+|async-.+|event-.+|langchain-.+|sse-.+|express-.+|server-.+|shared-server|enclave-core|node-vm-enclave|stdio-.+|env|runtime-context|path|client|import-computed|js-yaml|semver|uipack-render|protocol-client)$',
+            '^#(mcp-.+|crypto-.+|async-.+|event-.+|langchain-.+|sse-.+|express-.+|server-.+|shared-server|enclave-core|node-vm-enclave|stdio-.+|env|runtime-context|path|client|import-computed|js-yaml|semver|uipack-render|protocol-client|observability)$',
           ],
           depConstraints: [
             {
