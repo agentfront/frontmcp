@@ -192,8 +192,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,063 and +1,064: the dev machine id file read and written only when it is the user's own
   // Then +2,423 and +2,419: resources in publicAccess, checked on read, subscribe, completion and the listings
   // Then +211 and +211: auth.reopenEndedSessions refused by name (BC2-157), and one vault secret lookup
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_453_649 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_460_850 },
+  // Then -4 and -4: this.elicit() asks inside the request turn, and only the in-memory wait steps aside (#1869)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_453_645 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_460_846 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -293,7 +294,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +83: elicitation forms of any schema library (#1841)
 // Then +1,098: the MCP files extension (#1833): the files option, the resolveFiles stage, upload_required answers
 // Then +123: an accepted answer with no content to a form with no fields (#1849)
-const VITE_INITIAL_CHUNK_MAX_BYTES = 834_601;
+// Then -54: this.elicit() asks inside the request turn, and only the in-memory wait steps aside (#1869)
+const VITE_INITIAL_CHUNK_MAX_BYTES = 834_547;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

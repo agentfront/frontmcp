@@ -42,6 +42,7 @@ import {
   base64urlEncode,
   createKeyPersistence,
   EventEmitter,
+  getAsyncContextMode,
   getCwd,
   getEnv,
   getEnvFlag,
@@ -200,6 +201,40 @@ checkAsync('connect', async () => {
   try {
     const tools = (await client.listTools()) as Array<{ name: string }>;
     return tools.map((tool) => tool.name).join(',');
+  } finally {
+    await client.close();
+  }
+});
+
+// ── this.elicit() for an in-memory client, on a runtime without AsyncContext (#1869) ──
+@Tool({ name: 'confirm', inputSchema: {} })
+class BrowserConfirmTool extends ToolContext {
+  async execute() {
+    const answer = await this.elicit('Proceed?', z.object({ confirmed: z.boolean() }), { ttl: 5_000 });
+    return { action: answer.status, confirmed: answer.content?.confirmed ?? false };
+  }
+}
+
+@App({ id: 'browser-elicit', name: 'Browser elicit', tools: [BrowserConfirmTool, BrowserPingTool] })
+class BrowserElicitApp {}
+
+check('asyncContextMode', () => getAsyncContextMode());
+
+checkAsync('elicit', async () => {
+  let client: Awaited<ReturnType<typeof connect>> | undefined;
+  client = await connect(
+    { info: { name: 'browser-elicit', version: '0.0.1' }, apps: [BrowserElicitApp], elicitation: { enabled: true } },
+    {
+      // The client calls the server before it answers, as a page that asks the user would
+      onElicitation: async () => {
+        await client?.callTool('ping', {});
+        return { action: 'accept', content: { confirmed: true } };
+      },
+    },
+  );
+  try {
+    const result = (await client.callTool('confirm', {})) as { structuredContent?: unknown };
+    return JSON.stringify(result.structuredContent);
   } finally {
     await client.close();
   }
