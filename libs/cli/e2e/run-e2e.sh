@@ -119,7 +119,9 @@ console.log(libs.join(' '));
 "))
 
 # Get plugin packages dynamically
-PLUGIN_PACKAGES=($(npx nx show projects --projects "plugin-*" 2>/dev/null))
+PLUGIN_PACKAGES=($(npx nx show projects --projects "plugin-*" --json 2>/dev/null | node -e "
+console.log(JSON.parse(require('fs').readFileSync(0, 'utf8')).join(' '));
+"))
 
 echo "  Libs: ${LIBS_PACKAGES[*]}"
 echo "  Plugins: ${PLUGIN_PACKAGES[*]}"
@@ -363,6 +365,33 @@ if [ "$DOCKER_AVAILABLE" = "true" ]; then
     exit 1
   fi
   echo "  ✅ npm docker:build succeeded"
+
+  # The image serves without the frontmcp CLI, a devDependency the Dockerfile prunes (BC2-162)
+  if docker run --rm test-npm-docker test ! -e node_modules/frontmcp; then
+    echo "  ✅ The image holds no frontmcp CLI"
+  else
+    echo "  ❌ The image still holds the frontmcp CLI"
+    exit 1
+  fi
+  CONTAINER=$(docker run -d -p 127.0.0.1::3000 -e MCP_SESSION_SECRET="$(openssl rand -hex 32)" test-npm-docker)
+  HOST_PORT=$(docker port "$CONTAINER" 3000 | head -1 | awk -F: '{print $NF}')
+  HEALTHY=false
+  for i in {1..30}; do
+    if curl -sf "http://127.0.0.1:$HOST_PORT/health" > /dev/null; then
+      HEALTHY=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$HEALTHY" = "true" ]; then
+    echo "  ✅ The container answers /health"
+    docker rm -f "$CONTAINER" > /dev/null
+  else
+    echo "  ❌ The container does not answer /health"
+    docker logs "$CONTAINER" 2>&1 | tail -20
+    docker rm -f "$CONTAINER" > /dev/null
+    exit 1
+  fi
   cd "$TEST_DIR"
 else
   echo ""
