@@ -513,10 +513,18 @@ jobs:
       - name: Set Nx SHAs
         uses: nrwl/nx-set-shas@v5
 
-      # demo-e2e-browser-bundle runs its page in Chromium with Playwright (#1944)
+      # demo-e2e-browser-bundle runs its page in Chromium with Playwright (#1944). The runner image's apt package
+      # lists can be stale (`Unable to locate package fonts-unifont`), so they are refreshed before --with-deps
+      # installs the system packages, and a failed install is tried once more.
       - name: Install Chromium for Playwright
         if: contains(join(matrix.chunk.projects, ','), 'demo-e2e-browser-bundle')
-        run: npx playwright install --with-deps chromium
+        run: |
+          sudo apt-get update
+          npx playwright install --with-deps chromium || {
+            echo "::warning::Installing Chromium failed; refreshing the package lists and trying once more"
+            sudo apt-get update
+            npx playwright install --with-deps chromium
+          }
 
       - name: Run E2E tests (chunk ${{ matrix.chunk.index }})
         id: test
