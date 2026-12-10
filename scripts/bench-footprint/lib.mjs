@@ -55,6 +55,14 @@ export function scratchDir(work, id = `${process.pid}-${randomBytes(4).toString(
   return path.join(path.resolve(work), `frontmcp-footprint-${id}`);
 }
 
+/** The reports must outlive the cleanup, so --out may not be the scratch directory or inside it. */
+export function assertOutputKept(out, scratch) {
+  const relative = path.relative(path.resolve(scratch), path.resolve(out));
+  if (relative === '' || (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative))) {
+    throw new Error(`--out ${out} is inside ${scratch}, which the run deletes: pick another --out`);
+  }
+}
+
 /** Nearest-rank percentile of a list of numbers. */
 export function percentile(values, rank) {
   const sorted = [...values].sort((left, right) => left - right);

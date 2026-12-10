@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { withTarballs } from './bench-footprint/install.mjs';
 import {
   assertIsolated,
+  assertOutputKept,
   bundleBreakdown,
   exclusiveBytes,
   formatChain,
@@ -65,6 +66,16 @@ test('scratchDir is a new child of the work directory on each run, never the wor
   assert.match(path.basename(first), new RegExp(`^frontmcp-footprint-${process.pid}-[0-9a-f]{8}$`));
   assert.notEqual(scratchDir('/work'), first);
   assert.equal(scratchDir('rel', 'x'), path.resolve('rel', 'frontmcp-footprint-x'));
+});
+
+test('assertOutputKept refuses an --out the cleanup would delete, and keeps one beside the scratch directory', () => {
+  // --work /tmp/footprint --out /tmp/footprint/results: the cleanup deletes only the scratch child, not results
+  const scratch = scratchDir('/tmp/footprint');
+  assert.doesNotThrow(() => assertOutputKept('/tmp/footprint/results', scratch));
+  assert.doesNotThrow(() => assertOutputKept('/tmp/footprint', scratch));
+  assert.doesNotThrow(() => assertOutputKept(`${scratch}-results`, scratch));
+  assert.throws(() => assertOutputKept(scratch, scratch), /which the run deletes/);
+  assert.throws(() => assertOutputKept(path.join(scratch, 'results'), scratch), /which the run deletes/);
 });
 
 test('percentile takes the nearest rank, and summarize reports median and p95 of each numeric field', () => {
