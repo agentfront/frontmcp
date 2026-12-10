@@ -646,7 +646,7 @@ export async function access(p: string, mode?: number): Promise<void> {
  * @param args - Command arguments
  * @param opts - Options including cwd
  * @returns Promise that resolves when command completes successfully
- * @throws Error if command exits with non-zero code
+ * @throws Error if command exits with non-zero code, or an `AbortError` once a child stopped by `signal` has exited
  *
  * @example
  * await runCmd('npm', ['install'], { cwd: '/project' });
@@ -662,13 +662,52 @@ export function runCmd(
      * are already quoted for `cmd.exe /d /s /c`; ignored on other platforms.
      */
     windowsVerbatimArguments?: boolean;
+    /**
+     * Stops the child: when it aborts, the child gets the abort reason when that is a signal name such as
+     * `'SIGINT'`, else `SIGTERM`, then `SIGKILL` if it is still running `killTimeoutMs` later. The promise
+     * settles only once the child has exited, so nothing the child does comes after it.
+     */
+    signal?: AbortSignal;
+    /** How long a stopped child has to exit before it gets `SIGKILL`. Default 5000. */
+    killTimeoutMs?: number;
   } = {},
 ): Promise<void> {
+  const { signal, killTimeoutMs = 5000, ...spawnOpts } = opts;
   const spawn = getSpawn();
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: 'inherit', shell: false, ...opts });
-    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} exited with code ${code}`))));
-    child.on('error', reject);
+    const stopped = (): Error =>
+      Object.assign(new Error(`${cmd} was stopped`), { name: 'AbortError', cause: signal?.reason });
+    if (signal?.aborted) {
+      reject(stopped());
+      return;
+    }
+    const child = spawn(cmd, args, { stdio: 'inherit', shell: false, ...spawnOpts });
+    let forceKill: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = (): void => {
+      const reason: unknown = signal?.reason;
+      const name = typeof reason === 'string' && /^SIG[A-Z0-9]+$/.test(reason) ? reason : 'SIGTERM';
+      try {
+        child.kill(name as NodeJS.Signals);
+      } catch {
+        child.kill('SIGTERM');
+      }
+      forceKill = setTimeout(() => child.kill('SIGKILL'), killTimeoutMs);
+    };
+    const settle = (): void => {
+      clearTimeout(forceKill);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.on('close', (code) => {
+      settle();
+      if (signal?.aborted) reject(stopped());
+      else if (code === 0) resolve();
+      else reject(new Error(`${cmd} exited with code ${code}`));
+    });
+    child.on('error', (err) => {
+      settle();
+      reject(err);
+    });
   });
 }
 

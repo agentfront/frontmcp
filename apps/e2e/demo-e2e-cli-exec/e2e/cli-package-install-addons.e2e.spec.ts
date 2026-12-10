@@ -2,7 +2,7 @@
  * E2E: `frontmcp install <path>` checks the manifest's native addons and installs the ones outside FrontMCP's own
  * list only once confirmed. The addon comes from a registry on 127.0.0.1 and writes a file from its postinstall.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -15,6 +15,16 @@ const ADDON = 'scripted-addon';
 const ADDON_SCRIPTS = { postinstall: `node -e "require('fs').writeFileSync(process.env.ADDON_MARKER, 'ran')"` };
 /** An addon npm never installs here: it is restricted to an OS that does not exist. */
 const OTHER_OS_ADDON = 'other-os-addon';
+/**
+ * With SLOW_STARTED set, writes that file, then waits until `<file>.release` exists (60 s at most): npm is still
+ * running while it waits.
+ */
+const SLOW_SCRIPTS = {
+  postinstall:
+    `node -e "const fs = require('fs'); const s = process.env.SLOW_STARTED; if (s) { fs.writeFileSync(s, ''); ` +
+    `const t0 = Date.now(); const t = setInterval(() => { ` +
+    `if (fs.existsSync(s + '.release') || Date.now() - t0 > 60000) clearInterval(t); }, 50); }"`,
+};
 const TIMEOUT = 120_000;
 
 let scratch: string | undefined;
@@ -103,6 +113,12 @@ interface FixtureOptions {
   ioredisDependencies?: Record<string, string>;
   /** Optional dependencies of the `ioredis` stub, from the local registry. */
   ioredisOptionalDependencies?: Record<string, string>;
+  /** The `ioredis` stub's scripts; by default its postinstall writes the marker. */
+  ioredisScripts?: Record<string, string>;
+  /** More environment for the CLI and the npm it runs. */
+  env?: Record<string, string>;
+  /** Gets the CLI process once it starts. */
+  onSpawn?: (cli: ChildProcess) => void;
 }
 
 /** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME. */
@@ -110,7 +126,15 @@ async function installFixture(
   appName: string,
   nativeAddons: string[],
   flags: string[],
-  { existingRoot, ioredisIn, ioredisDependencies, ioredisOptionalDependencies }: FixtureOptions = {},
+  {
+    existingRoot,
+    ioredisIn,
+    ioredisDependencies,
+    ioredisOptionalDependencies,
+    ioredisScripts = ADDON_SCRIPTS,
+    env,
+    onSpawn,
+  }: FixtureOptions = {},
 ): Promise<InstallRun> {
   const root = existingRoot ?? (await mkdtemp(path.join(requireScratch(), `${appName}-`)));
   const pkg = path.join(root, 'pkg');
@@ -128,7 +152,7 @@ async function installFixture(
     await writeJson(path.join(pkg, 'stubs/ioredis/package.json'), {
       name: 'ioredis',
       version: '0.0.0',
-      scripts: ADDON_SCRIPTS,
+      scripts: ioredisScripts,
       dependencies: ioredisDependencies,
       optionalDependencies: ioredisOptionalDependencies,
     });
@@ -151,16 +175,23 @@ async function installFixture(
   });
 
   const marker = path.join(root, 'postinstall-ran');
-  const result = await runFrontmcpCliAsync(['install', pkg, ...flags], root, TIMEOUT, {
-    HOME: root,
-    USERPROFILE: root,
-    ADDON_MARKER: marker,
-    npm_config_registry: registryUrl,
-    npm_config_cache: path.join(root, 'npm-cache'),
-    npm_config_audit: 'false',
-    npm_config_fund: 'false',
-    npm_config_update_notifier: 'false',
-  });
+  const result = await runFrontmcpCliAsync(
+    ['install', pkg, ...flags],
+    root,
+    TIMEOUT,
+    {
+      HOME: root,
+      USERPROFILE: root,
+      ADDON_MARKER: marker,
+      npm_config_registry: registryUrl,
+      npm_config_cache: path.join(root, 'npm-cache'),
+      npm_config_audit: 'false',
+      npm_config_fund: 'false',
+      npm_config_update_notifier: 'false',
+      ...env,
+    },
+    onSpawn,
+  );
   return { result, root, appDir: path.join(root, '.frontmcp', 'apps', appName), marker };
 }
 
@@ -360,6 +391,57 @@ describe('frontmcp install: native addons from the manifest', () => {
       expect(await fileExists(path.join(run.appDir, 'node_modules', OTHER_OS_ADDON))).toBe(false);
       expect(run.result.stdout).toContain(`skipped native addons ${OTHER_OS_ADDON}@1.0.0;`);
       expect(run.result.stdout).not.toContain('was installed as a dependency');
+    },
+    TIMEOUT,
+  );
+
+  // Windows has no SIGTERM to catch: process.kill() ends the process there.
+  (process.platform === 'win32' ? it.skip : it)(
+    'on SIGTERM during a reinstall, stops npm before putting package.json back, and npm writes nothing after',
+    async () => {
+      const first = await installFixture('signalled-reinstall-app', [ADDON], ['--yes'], {
+        ioredisIn: 'dependencies',
+        ioredisScripts: SLOW_SCRIPTS,
+      });
+      expect(first.result.exitCode).toBe(0);
+      const file = path.join(first.appDir, 'package.json');
+      const saved = await readFile(file);
+      expect((JSON.parse(saved) as { dependencies?: Record<string, string> }).dependencies?.[ADDON]).toBeDefined();
+      // Without node_modules, npm runs the stub's postinstall again.
+      await rm(path.join(first.appDir, 'node_modules'), { recursive: true, force: true });
+
+      const started = path.join(first.root, 'slow-postinstall-started');
+      let cli: ChildProcess | undefined;
+      const watcher = setInterval(() => {
+        void fileExists(started).then((exists) => {
+          if (exists && cli && cli.exitCode === null && !cli.killed) cli.kill('SIGTERM');
+        });
+      }, 50);
+      let again: InstallRun;
+      try {
+        // The addon is declined this time, so the CLI edits package.json while npm runs.
+        again = await installFixture('signalled-reinstall-app', [ADDON], [], {
+          existingRoot: first.root,
+          ioredisIn: 'dependencies',
+          ioredisScripts: SLOW_SCRIPTS,
+          env: { SLOW_STARTED: started },
+          onSpawn: (child) => {
+            cli = child;
+            // Once the CLI has exited, let a postinstall npm did not stop finish: an npm still running would then
+            // save package.json.
+            child.once('exit', () => void writeFile(`${started}.release`, ''));
+          },
+        });
+      } finally {
+        clearInterval(watcher);
+        await writeFile(`${started}.release`, '');
+      }
+
+      expect(await fileExists(started)).toBe(true);
+      expect(again.result.exitCode).not.toBe(0);
+      expect(await readFile(file)).toBe(saved);
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      expect(await readFile(file)).toBe(saved);
     },
     TIMEOUT,
   );

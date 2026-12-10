@@ -319,11 +319,12 @@ export function spawnTool(tool: ToolCommand, options: Omit<SpawnOptions, 'shell'
 
 /**
  * Run a resolved tool with inherited stdio and wait for it. Rejects when it
- * exits non-zero, naming the tool rather than `node.exe` or `cmd.exe`.
+ * exits non-zero, naming the tool rather than `node.exe` or `cmd.exe`. When
+ * `signal` aborts, the tool is stopped and the call settles once it has exited.
  */
 export async function runTool(
   tool: ToolCommand,
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
 ): Promise<void> {
   try {
     await runCmd(tool.command, tool.args, {

@@ -6,7 +6,13 @@ import { runCmd, writeFileAtomic } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
 import { type ExecManifest } from '../../build/exec/manifest';
-import { finalInstallPackages, findInstalledDeclinedAddons, runInstall, selectNativeAddons } from '../install';
+import {
+  finalInstallPackages,
+  findInstalledDeclinedAddons,
+  installWithoutSavedDependencies,
+  runInstall,
+  selectNativeAddons,
+} from '../install';
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
 import { registerApp } from '../registry';
 import { fetchFromGit } from '../sources/git';
@@ -859,6 +865,71 @@ describe('runInstall', () => {
           expect(process.listenerCount(signal)).toBe(listenersBefore);
         },
       );
+
+      it('forwards the signal to npm and puts the file back only once npm has exited', async () => {
+        const file = declineSharpOnReinstall();
+        const kill = jest.spyOn(process, 'kill').mockImplementation(() => true);
+        let forwarded: unknown;
+        let restoredWhileNpmRan: boolean | undefined;
+        (runCmd as jest.Mock).mockImplementation(
+          async (cmd: string, args: string[], opts: { signal?: AbortSignal }) => {
+            if (cmd !== 'npm' || args[0] !== 'install') return;
+            process.emit('SIGTERM', 'SIGTERM');
+            forwarded = opts.signal?.aborted ? opts.signal.reason : undefined;
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            restoredWhileNpmRan = fs.readFileSync(file, 'utf-8') === savedPackage;
+            // npm saves its own package.json as it stops.
+            fs.writeFileSync(file, JSON.stringify({ name: 'demo-app', dependencies: { '@frontmcp/sdk': '1.0.0' } }));
+            throw Object.assign(new Error('npm was stopped'), { name: 'AbortError' });
+          },
+        );
+
+        await expect(install()).rejects.toThrow('npm was stopped');
+
+        expect(forwarded).toBe('SIGTERM');
+        expect(restoredWhileNpmRan).toBe(false);
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(kill).toHaveBeenCalledWith(process.pid, 'SIGTERM');
+      });
+
+      it('finishes the edit before putting the file back when a signal arrives during it, and does not run npm', async () => {
+        const file = declineSharpOnReinstall();
+        const kill = jest.spyOn(process, 'kill').mockImplementation(() => true);
+        const actualWrite = jest.requireActual('@frontmcp/utils').writeFileAtomic as typeof writeFileAtomic;
+        (writeFileAtomic as jest.Mock).mockImplementationOnce(async (...args: Parameters<typeof writeFileAtomic>) => {
+          process.emit('SIGINT', 'SIGINT');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          await actualWrite(...args);
+        });
+        const npm = jest.fn(async () => undefined);
+
+        await expect(installWithoutSavedDependencies(path.dirname(file), ['sharp'], npm)).rejects.toThrow(
+          'Install stopped by SIGINT.',
+        );
+
+        expect(npm).not.toHaveBeenCalled();
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(kill).toHaveBeenCalledWith(process.pid, 'SIGINT');
+      });
+
+      it('puts the file back and ends the process when a signal arrives as npm finishes', async () => {
+        const file = declineSharpOnReinstall();
+        const listenersBefore = process.listenerCount('SIGHUP');
+        let listenersAtKill: number | undefined;
+        const kill = jest.spyOn(process, 'kill').mockImplementation(() => {
+          listenersAtKill = process.listenerCount('SIGHUP');
+          return true;
+        });
+
+        await installWithoutSavedDependencies(path.dirname(file), ['sharp'], async () => {
+          process.emit('SIGHUP', 'SIGHUP');
+        });
+
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(kill).toHaveBeenCalledWith(process.pid, 'SIGHUP');
+        // The signal sent again must reach the default handler, which ends the process.
+        expect(listenersAtKill).toBe(listenersBefore);
+      });
 
       it('finishes writing the edited file before npm install starts', async () => {
         const file = declineSharpOnReinstall();

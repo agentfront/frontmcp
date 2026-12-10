@@ -148,10 +148,10 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
     }
     // An earlier install may have saved an addon declined now; npm would install it again from package.json.
-    await installWithoutSavedDependencies(installDir, addons.skipped.map(addonName), async () => {
+    await installWithoutSavedDependencies(installDir, addons.skipped.map(addonName), async (signal) => {
       // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
       const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packages.required];
-      await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
+      await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir, signal });
     });
     await installOptionalPackages(packages.optional, installDir);
     await reportDeclinedAddons(installDir, addons.skipped);
@@ -351,43 +351,57 @@ function withoutDependencies(content: string, names: string[]): string | undefin
  * Runs `install` with `names` removed from the dependencies saved in `installDir/package.json`, so `npm install`
  * removes them too. When `install` fails, or the process gets SIGINT, SIGTERM or SIGHUP while it runs, the file is put
  * back as it was; after a signal, the process then ends with that signal.
+ *
+ * A signal is forwarded to `install` through the `AbortSignal` it gets, and the file is put back only once `install`
+ * has settled: npm, still running, would otherwise write its own `package.json` over the restored one. The edit made
+ * before `install` starts is likewise finished first.
  */
 export async function installWithoutSavedDependencies(
   installDir: string,
   names: string[],
-  install: () => Promise<void>,
+  install: (signal?: AbortSignal) => Promise<void>,
 ): Promise<void> {
   const file = path.join(installDir, 'package.json');
   const saved = names.length > 0 && (await fileExists(file)) ? await readFile(file) : undefined;
   const edited = saved === undefined ? undefined : withoutDependencies(saved, names);
   if (saved === undefined || edited === undefined) return install();
 
-  let restored: Promise<void> | undefined;
-  const restore = (): Promise<void> => (restored ??= writeFileAtomic(file, saved));
+  const stop = new AbortController();
+  let received: NodeJS.Signals | undefined;
+  // Listening keeps the signal from ending the process before the file is put back.
+  const onSignal = (signal: NodeJS.Signals): void => {
+    received ??= signal;
+    stop.abort(signal);
+  };
   const stopListening = (): void => {
     for (const signal of RESTORE_SIGNALS) process.off(signal, onSignal);
   };
-  function onSignal(signal: NodeJS.Signals): void {
-    stopListening();
-    void restore()
-      .catch((err: unknown) => {
-        const reason = err instanceof Error ? err.message : String(err);
-        console.error(`${c('red', '[install]')} could not put back ${file}: ${reason}`);
-      })
-      // Without this handler, the signal would have ended the process.
-      .then(() => process.kill(process.pid, signal));
-  }
-
   for (const signal of RESTORE_SIGNALS) process.on(signal, onSignal);
+
+  let failure: { error: unknown } | undefined;
   try {
     await writeFileAtomic(file, edited);
-    await install();
-  } catch (err) {
-    await restore();
-    throw err;
+    if (received !== undefined) throw new Error(`Install stopped by ${received}.`);
+    await install(stop.signal);
+  } catch (error) {
+    failure = { error };
+  }
+
+  try {
+    if (failure === undefined && received === undefined) return;
+    try {
+      await writeFileAtomic(file, saved);
+    } catch (err) {
+      if (received === undefined) throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      console.error(`${c('red', '[install]')} could not put back ${file}: ${reason}`);
+    }
   } finally {
     stopListening();
   }
+  // Without a listener, the signal sent again ends the process as it would have.
+  if (received !== undefined) process.kill(process.pid, received);
+  if (failure !== undefined) throw failure.error;
 }
 
 /** The manifest's native addons to install: those FrontMCP loads itself, and the others once confirmed. */

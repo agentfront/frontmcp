@@ -128,14 +128,19 @@ export function runFrontmcpCli(
   }
 }
 
-/** `runFrontmcpCli()` without blocking: the test process keeps serving its sockets while the CLI runs. */
+/**
+ * `runFrontmcpCli()` without blocking: the test process keeps serving its sockets while the CLI runs.
+ *
+ * @param onSpawn - Gets the CLI process once it starts, for a test that signals it
+ */
 export function runFrontmcpCliAsync(
   args: string[],
   cwd: string,
   timeoutMs: number,
   extraEnv?: Record<string, string>,
+  onSpawn?: (child: ChildProcess) => void,
 ): Promise<CliResult> {
-  return runNodeAsync([FRONTMCP_BIN, ...args], cwd, timeoutMs, extraEnv);
+  return runProgramAsync('node', [FRONTMCP_BIN, ...args], cwd, timeoutMs, extraEnv, undefined, onSpawn);
 }
 
 /**
@@ -174,12 +179,14 @@ function runProgramAsync(
   timeoutMs: number,
   extraEnv?: Record<string, string>,
   stdin?: string,
+  onSpawn?: (child: ChildProcess) => void,
 ): Promise<CliResult> {
   return new Promise((resolve) => {
     const child = spawn(program, args, {
       cwd,
       env: { ...process.env, NODE_ENV: 'test', ...extraEnv },
     });
+    onSpawn?.(child);
     if (stdin !== undefined) child.stdin.end(stdin);
     let stdout = '';
     let stderr = '';
