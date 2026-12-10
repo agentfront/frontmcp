@@ -6,7 +6,7 @@ import { runCmd } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
 import { type ExecManifest } from '../../build/exec/manifest';
-import { runInstall, selectNativeAddons } from '../install';
+import { finalInstallPackages, runInstall, selectNativeAddons } from '../install';
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
 import { registerApp } from '../registry';
 import { fetchFromGit } from '../sources/git';
@@ -800,6 +800,115 @@ describe('runInstall', () => {
       await expect(selectNativeAddons(['sharp'], { _: [] })).resolves.toEqual({ install: ['sharp'], skipped: [] });
       expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('--confirm-addons'));
       expect(confirmPrompt).not.toHaveBeenCalled();
+    });
+
+    describe('a declined addon that is also a runtime package', () => {
+      function writeApp(nativeAddons: string[], projectPackage: Record<string, unknown>): void {
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons } },
+          { 'bundle.js': '1;', 'package.json': JSON.stringify(projectPackage) },
+        );
+      }
+
+      it('is left out of the optional installs, and the notice names it as skipped', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writeApp(['better-sqlite3', 'ioredis@^5.4.0'], { optionalDependencies: { ioredis: '^5.4.0' } });
+
+        await install();
+
+        const calls = npmInstallArgs();
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toContain('better-sqlite3');
+        expect(calls.flat().some((arg) => arg.startsWith('ioredis'))).toBe(false);
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining('skipped native addons ioredis@^5.4.0'));
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('is left out with --confirm-addons and no terminal', async () => {
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: '^5.4.0', openai: '^4.0.0' } });
+
+        await install({ confirmAddons: true } as Partial<ParsedArgs>);
+
+        const calls = npmInstallArgs();
+        expect(calls.flat().some((arg) => arg.startsWith('ioredis'))).toBe(false);
+        expect(calls[1]).toEqual(['install', '--save-optional', '--install-links', '--silent', '--', 'openai@^4.0.0']);
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining('skipped native addons ioredis;'));
+      });
+
+      it.each([
+        ['ioredis', 'ioredis', { dependencies: { ioredis: '^5.4.0' } }],
+        ['@frontmcp/sdk', '@frontmcp/sdk@1.0.0', {}],
+        ['reflect-metadata', 'reflect-metadata', {}],
+      ])('stops the install before anything is written when the app needs %s', async (name, addon, project) => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writeApp([addon], project);
+
+        await expect(install()).rejects.toThrow(
+          new RegExp(`The app needs ${name} at runtime.*Nothing was installed.*pass --yes`, 's'),
+        );
+        expect(runCmd).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.join(appsDir, 'demo-app'))).toBe(false);
+        expect(registerApp).not.toHaveBeenCalled();
+      });
+
+      it('with --yes, installs the addon and the runtime package as before', async () => {
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: '^5.4.0' } });
+
+        await install({ yes: true } as Partial<ParsedArgs>);
+
+        const calls = npmInstallArgs();
+        expect(calls[0]).toContain('ioredis');
+        expect(calls[1]).toEqual(['install', '--save-optional', '--install-links', '--silent', '--', 'ioredis@^5.4.0']);
+      });
+
+      it('once confirmed in a terminal, installs the addon and the runtime package as before', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(true);
+        writeApp(['ioredis'], { dependencies: { ioredis: '^5.4.0' } });
+
+        await install();
+
+        expect(npmInstallArgs()[0]).toEqual(expect.arrayContaining(['ioredis@^5.4.0', 'ioredis']));
+        expect(registerApp).toHaveBeenCalled();
+      });
+    });
+
+    describe('finalInstallPackages', () => {
+      const runtime = {
+        required: ['@frontmcp/sdk@1.0.0', 'reflect-metadata@^0.2.2', 'openai@^4.0.0'],
+        optional: ['ioredis@^5.4.0', '@frontmcp/storage-sqlite@^1.15.0'],
+      };
+
+      it('adds the confirmed addons and keeps every runtime package when none is declined', () => {
+        expect(finalInstallPackages(runtime, { install: ['better-sqlite3', 'sharp'], skipped: [] })).toEqual({
+          required: [...runtime.required, 'better-sqlite3', 'sharp'],
+          optional: runtime.optional,
+        });
+      });
+
+      it('leaves a declined name out of the optional list', () => {
+        expect(
+          finalInstallPackages(runtime, { install: ['better-sqlite3'], skipped: ['ioredis@^5', 'sharp'] }),
+        ).toEqual({
+          required: [...runtime.required, 'better-sqlite3'],
+          optional: ['@frontmcp/storage-sqlite@^1.15.0'],
+        });
+      });
+
+      it('matches scoped names by the whole name', () => {
+        expect(
+          finalInstallPackages(runtime, { install: [], skipped: ['@frontmcp/storage-sqlite', '@other/ioredis'] })
+            .optional,
+        ).toEqual(['ioredis@^5.4.0']);
+      });
+
+      it('names each declined package the app needs', () => {
+        expect(() =>
+          finalInstallPackages(runtime, { install: [], skipped: ['openai@^4', 'reflect-metadata', 'sharp'] }),
+        ).toThrow(/The app needs reflect-metadata, openai at runtime/);
+      });
     });
 
     it('without a terminal and with --confirm-addons, skips the unconfirmed addons', async () => {
