@@ -2553,3 +2553,25 @@ import { IncomingMessage } from '@frontmcp/protocol'; // method, url and headers
 ```
 
 **Automatic fix:** no
+
+## BC2-170: Local and remote mode on a routable bind need a configured server address
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x, local and remote mode on a listener that accepts any Host from the network (a routable bind such as `FRONTMCP_BIND_ADDRESS=all`, with no `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) and no configured server address take their own address from each request; 1.15.5 logs a warning at startup naming `FRONTMCP_PUBLIC_URL`. In 2.0 such a server refuses to start with `ServerAddressRequiredError` (`SERVER_ADDRESS_REQUIRED`), whose message names the settings below. Any one of them is a configured address: `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, or allowed hosts. Unchanged: a loopback bind (the default) and a Unix socket, which check the Host themselves; handlers that open no listener (`createHandler()`, `createRequestListener()`, the fetch handler and Workers); public and transparent mode. On every line, the tokens a server issues name it (`frontmcp_server`, its `info.name`); replicas of one server (one `info.name`) keep accepting each other's tokens. To prepare: set `FRONTMCP_PUBLIC_URL` to the URL clients use (`https://mcp.example.com` behind a proxy or load balancer, the same value on every replica; `http://localhost:3000` for a container you reach on your machine), or `auth.local.issuer` to that URL, or list the names clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`, with the port when it is not 80 or 443). Verify: the server starts, and a sign-in's access token has that URL as its `iss`.
+
+**Before:**
+
+```typescript
+# 1.x: starts on every interface with no configured address (1.15.5 warns at startup)
+FRONTMCP_BIND_ADDRESS=all JWT_SECRET=... node dist/main.js   # auth: { mode: 'local' }
+```
+
+**After:**
+
+```typescript
+# 2.0: refuses to start without a configured address (SERVER_ADDRESS_REQUIRED); name the URL clients use
+FRONTMCP_BIND_ADDRESS=all FRONTMCP_PUBLIC_URL=https://mcp.example.com JWT_SECRET=... node dist/main.js
+```
+
+**Automatic fix:** no

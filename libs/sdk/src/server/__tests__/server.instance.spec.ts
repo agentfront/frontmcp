@@ -155,6 +155,71 @@ describe('FrontMcpServerInstance', () => {
     });
   });
 
+  describe('acceptsAnyHostFromNetwork', () => {
+    const saved = { bind: process.env['FRONTMCP_BIND_ADDRESS'], hosts: process.env['FRONTMCP_ALLOWED_HOSTS'] };
+
+    afterEach(() => {
+      for (const [key, value] of [
+        ['FRONTMCP_BIND_ADDRESS', saved.bind],
+        ['FRONTMCP_ALLOWED_HOSTS', saved.hosts],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    it('is true on a routable bind with no allowed hosts, from the config or FRONTMCP_BIND_ADDRESS', () => {
+      delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+      expect(
+        new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          security: { bindAddress: 'all' },
+        }).acceptsAnyHostFromNetwork(),
+      ).toBe(true);
+      process.env['FRONTMCP_BIND_ADDRESS'] = 'all';
+      expect(new FrontMcpServerInstance({ port: 3001, entryPath: '' }).acceptsAnyHostFromNetwork()).toBe(true);
+    });
+
+    it('is true on a routable bind whose dnsRebindingProtection is off, allowed hosts or not', () => {
+      const instance = new FrontMcpServerInstance({
+        port: 3001,
+        entryPath: '',
+        security: { bindAddress: 'all', dnsRebindingProtection: { enabled: false, allowedHosts: ['mcp.example.com'] } },
+      });
+
+      expect(instance.acceptsAnyHostFromNetwork()).toBe(true);
+    });
+
+    it('is false on a loopback bind, a unix socket, or with allowed hosts', () => {
+      delete process.env['FRONTMCP_BIND_ADDRESS'];
+      expect(new FrontMcpServerInstance({ port: 3001, entryPath: '' }).acceptsAnyHostFromNetwork()).toBe(false);
+      expect(
+        new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          socketPath: '/tmp/frontmcp.sock',
+          security: { bindAddress: 'all' },
+        }).acceptsAnyHostFromNetwork(),
+      ).toBe(false);
+      expect(
+        new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          security: { bindAddress: 'all', dnsRebindingProtection: { allowedHosts: ['mcp.example.com'] } },
+        }).acceptsAnyHostFromNetwork(),
+      ).toBe(false);
+      process.env['FRONTMCP_ALLOWED_HOSTS'] = 'mcp.example.com';
+      expect(
+        new FrontMcpServerInstance({
+          port: 3001,
+          entryPath: '',
+          security: { bindAddress: 'all' },
+        }).acceptsAnyHostFromNetwork(),
+      ).toBe(false);
+    });
+  });
+
   describe('listener passed to start() (GHSA-mc9g-v2cp-vfff)', () => {
     // The adapter derives its default Host allow-list from the arguments
     // `start()` is called with — the listener it actually opens — so those have

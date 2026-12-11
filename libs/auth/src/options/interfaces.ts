@@ -1176,7 +1176,8 @@ export interface LocalAuthOptionsInterface {
    * checked in place of the URL the request arrived at. List every resource
    * URL clients use (the `resource` their tokens are issued for).
    *
-   * @default this server's resource URL, taken from the request
+   * @default this server's resource URL, taken from the request (`FRONTMCP_PUBLIC_URL` when set); until an address
+   * is configured, a token issued by another server (its `frontmcp_server` claim) is refused too
    */
   expectedAudience?: string | string[];
   /**
