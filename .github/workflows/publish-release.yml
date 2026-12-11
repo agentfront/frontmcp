@@ -440,9 +440,28 @@ jobs:
           STABLE=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "v$VERSION" || true)
           PREV_TAG=$(grep -E "^v${RELEASE_LINE}\.[0-9]+$" <<< "$STABLE" | head -1 || true)
           [ -n "$PREV_TAG" ] || PREV_TAG=$(head -1 <<< "$STABLE")
-          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --pattern footprint.json --dir "$RUNNER_TEMP/previous"; then
-            echo "tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
-          fi
+          [ -n "$PREV_TAG" ] || exit 0
+          # Only the release's metadata can say there is no baseline: a listed footprint.json that won't download fails
+          for attempt in 1 2 3; do
+            if ASSETS=$(gh release view "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2> "$RUNNER_TEMP/gh-error"); then
+              if ! grep -qx footprint.json <<< "$ASSETS"; then
+                echo "$PREV_TAG has no footprint.json: nothing to compare"
+                exit 0
+              fi
+              if gh release download "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --pattern footprint.json --dir "$RUNNER_TEMP/previous" --clobber; then
+                echo "tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            elif grep -q "release not found" "$RUNNER_TEMP/gh-error"; then
+              echo "$PREV_TAG has no release: nothing to compare"
+              exit 0
+            else
+              cat "$RUNNER_TEMP/gh-error" >&2
+            fi
+            sleep $((attempt * 10))
+          done
+          echo "::error::Could not read footprint.json from the $PREV_TAG release after 3 attempts"
+          exit 1
 
       # npm pack of the dist publish packs; sizes come from the release's own packages, timings from this runner
       - name: Footprint benchmark
