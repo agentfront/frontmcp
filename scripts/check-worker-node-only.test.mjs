@@ -11,14 +11,22 @@ compatibility_date = "2024-11-11"
 compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 `;
 
-/** A wrangler metafile: `files` maps each bundled file to its import records. */
-function metafile(entry, files) {
+/** A wrangler metafile: `files` maps each file to its import records; `dropped` lists files and externals tree shaking removed. */
+function metafile(entry, files, dropped = []) {
+  const externals = Object.values(files)
+    .flat()
+    .filter((record) => record.external && !dropped.includes(record.path));
   return {
     inputs: Object.fromEntries(Object.entries(files).map(([file, imports]) => [file, { imports }])),
     outputs: {
       'out/index.js': {
         entryPoint: entry,
-        inputs: Object.fromEntries(Object.keys(files).map((file) => [file, { bytesInOutput: 1 }])),
+        imports: externals.map(({ path, kind }) => ({ path, kind, external: true })),
+        inputs: Object.fromEntries(
+          Object.keys(files)
+            .filter((file) => !dropped.includes(file))
+            .map((file) => [file, { bytesInOutput: 1 }]),
+        ),
       },
     },
   };
@@ -90,6 +98,39 @@ test('nodeOnlyModules reports unsupported built-ins and Node-only packages with 
     },
   ]);
   assert.match(formatOffenders(offenders), /^@hono\/node-server\n {2}src\/main\.js\n {2}> @frontmcp\/sdk\/index\.mjs/);
+});
+
+test('nodeOnlyModules skips what tree shaking removed, and keeps what the bundle still runs', () => {
+  // As wrangler bundles `function unused() { return require('node:child_process'); }` beside a used require('node:tty')
+  const meta = metafile(
+    'worker.mjs',
+    {
+      'worker.mjs': [{ path: 'a.mjs', kind: 'import-statement' }],
+      'a.mjs': [
+        { path: 'node-built-in-modules:node:child_process', kind: 'require-call', original: 'node:child_process' },
+        { path: 'node-built-in-modules:node:tty', kind: 'require-call', original: 'node:tty' },
+        { path: 'better-sqlite3', kind: 'dynamic-import', external: true },
+        { path: 'ioredis', kind: 'dynamic-import', external: true },
+      ],
+      'node-built-in-modules:node:child_process': [
+        { path: 'node_modules/unenv/dist/runtime/node/child_process.mjs', original: 'node:child_process' },
+      ],
+      'node-built-in-modules:node:tty': [
+        { path: 'node_modules/unenv/dist/runtime/node/tty.mjs', original: 'node:tty' },
+      ],
+      'node_modules/unenv/dist/runtime/node/child_process.mjs': [],
+      'node_modules/unenv/dist/runtime/node/tty.mjs': [],
+    },
+    [
+      'node-built-in-modules:node:child_process',
+      'node_modules/unenv/dist/runtime/node/child_process.mjs',
+      'better-sqlite3',
+    ],
+  );
+  assert.deepEqual(nodeOnlyModules(meta, new Set()), [
+    { module: 'ioredis', chain: ['worker.mjs', 'a.mjs', 'ioredis (external)'] },
+    { module: 'node:tty', chain: ['worker.mjs', 'a.mjs', 'node:tty'] },
+  ]);
 });
 
 test('nodeOnlyModules finds nothing in a bundle of supported built-ins and web packages', () => {

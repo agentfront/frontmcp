@@ -45,6 +45,9 @@ export function supportedBuiltins(preset) {
 export function nodeOnlyModules(meta, supported, nodeOnlyPackages = NODE_ONLY_PACKAGES) {
   const output = Object.values(meta.outputs).find((candidate) => candidate.entryPoint);
   const bundled = new Set(Object.keys(output.inputs));
+  // Source imports include code tree shaking dropped: only an external the output imports, or a bundled target, counts
+  const externals = new Set((output.imports ?? []).filter((record) => record.external).map((record) => record.path));
+  const survives = (record) => (record.external ? externals.has(record.path) : bundled.has(record.path));
   const graph = new Map(
     [...bundled].map((file) => [
       file,
@@ -63,7 +66,7 @@ export function nodeOnlyModules(meta, supported, nodeOnlyPackages = NODE_ONLY_PA
     if (POLYFILL.test(file)) continue;
     const name = packageOfPath(file);
     if (name && nodeOnlyPackages.includes(name)) add(name, chainOf(file));
-    for (const record of meta.inputs[file]?.imports ?? []) {
+    for (const record of (meta.inputs[file]?.imports ?? []).filter(survives)) {
       const specifier = record.original ?? record.path;
       const bare = specifier.replace(/^node:/, '');
       if (isBuiltin(specifier) && !supported.has(bare)) {
