@@ -61,7 +61,6 @@
     },
     "#server-types": {
       "types": "./src/node-server-types.ts",
-      "workerd": "./src/node-server-types.ts",
       "browser": "./src/browser-server-types.ts",
       "import": "./src/node-server-types.ts",
       "default": "./src/node-server-types.ts"
