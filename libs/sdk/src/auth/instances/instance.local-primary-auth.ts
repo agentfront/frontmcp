@@ -91,6 +91,7 @@ import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow
 import WellKnownPrmFlow from '../flows/well-known.prm.flow';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
+import { checkedAllowedHosts } from '../transparent-audience';
 
 let jose: Promise<typeof import('jose')> | undefined;
 
@@ -194,7 +195,11 @@ const RESERVED_JWT_CLAIMS = new Set<string>([
   'consent',
   'federated',
   'authorized_apps',
+  'frontmcp_server',
 ]);
+
+/** The claim naming the server (its `info.name`) that issued a token. */
+export const ISSUING_SERVER_CLAIM = 'frontmcp_server';
 
 /**
  * Extended token response from upstream providers (includes id_token)
@@ -407,6 +412,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   readonly issuer: string;
   /** Whether `FRONTMCP_PUBLIC_HOST` names the boot-time issuer's host, pinning it for every request. */
   private readonly publicHostPinned: boolean;
+  /** This server's `info.name`, which the tokens it issues name as their issuing server. */
+  private readonly serverName: string | undefined;
   readonly keys: JWK[] = [];
   readonly secret: Uint8Array;
   /** Whether {@link secret} is the configured `JWT_SECRET`, not the random per-process fallback. */
@@ -602,6 +609,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.host = getEnv('FRONTMCP_PUBLIC_HOST')?.trim() || 'localhost';
     this.issuer = this.deriveIssuer(options);
     this.publicHostPinned = !!getEnv('FRONTMCP_PUBLIC_HOST')?.trim();
+    this.serverName = scope.metadata?.info?.name;
 
     // A whitespace-only value is not a secret; treat it as absent so it takes
     // the branches below rather than silently becoming the signing key. The key
@@ -789,6 +797,30 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (origin) accepted.add(`${origin}${this.scope.fullPath}`);
     }
     return [...accepted];
+  }
+
+  /**
+   * Whether nothing configures this server's address, so the issuer and resource of its tokens follow each request: no `issuer` (`local.issuer`), `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `expectedAudience`
+   * (local and remote mode) or allowed hosts.
+   */
+  addressFollowsRequest(): boolean {
+    const options = this.options;
+    if (this.configuredIssuer(options) !== undefined || getPinnedPublicUrl() !== undefined || this.publicHostPinned) {
+      return false;
+    }
+    if (isOrchestratedMode(options) && options.expectedAudience !== undefined) return false;
+    return !checkedAllowedHosts(this.scope)?.length;
+  }
+
+  /** The claim naming this server (`info.name`) on the tokens it issues. */
+  private issuingServerClaim(): Record<string, string> {
+    return this.serverName ? { [ISSUING_SERVER_CLAIM]: this.serverName } : {};
+  }
+
+  /** A token naming another server is not this server's while its address follows the request; one naming none may be. */
+  private namesThisServer(payload: Record<string, unknown>): boolean {
+    const server = payload[ISSUING_SERVER_CLAIM];
+    return server === undefined || server === this.serverName || !this.addressFollowsRequest();
   }
 
   /**
@@ -1165,7 +1197,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   async signAnonymousJwt(options: { audience?: string; issuer?: string } = {}) {
     const { SignJWT } = await loadJose();
-    const jwt = new SignJWT({ sub: `anon:${randomUUID()}`, anonymous: true, scope: this.anonymousScopes().join(' ') })
+    const jwt = new SignJWT({
+      sub: `anon:${randomUUID()}`,
+      anonymous: true,
+      scope: this.anonymousScopes().join(' '),
+      ...this.issuingServerClaim(),
+    })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
       .setIssuer(options.issuer ?? this.issuer)
@@ -1203,6 +1240,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    *   or one of those resources (`aud`, compared as RFC 8707 resource URIs).
    *   `session:verify` passes the request's resource URL, or the configured
    *   `auth.expectedAudience` when there is one.
+   * - while nothing configures this server's address ({@link addressFollowsRequest}), not name another server as the
+   *   one that issued it (`frontmcp_server`, its `info.name`).
    *
    * Lifetime: `exp` is required (#272) and checked with `nbf` by `jose`. The
    * algorithms are pinned to the ones the keys sign with, to block `alg` confusion.
@@ -1221,6 +1260,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       });
       if (expectedAudience !== undefined && !audienceMatchesResource(payload.aud, expectedAudience)) {
         return { ok: false, error: 'Token audience does not match this resource' };
+      }
+      if (!this.namesThisServer(payload)) {
+        return { ok: false, error: 'Token was issued by another server' };
       }
       return {
         ok: true,
@@ -1314,7 +1356,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const claims = this.accessTokenClaims(user, scopes, consentMetadata);
 
     const { SignJWT } = await loadJose();
-    const jwt = new SignJWT(claims)
+    const jwt = new SignJWT({ ...claims, ...this.issuingServerClaim() })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
       .setIssuer(issuer ?? this.issuer)
@@ -1810,6 +1852,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       client_id: client.client_id,
       gty: 'client_credentials',
       scope: scopes.join(' '),
+      ...this.issuingServerClaim(),
     })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()

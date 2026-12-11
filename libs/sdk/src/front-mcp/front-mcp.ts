@@ -45,6 +45,7 @@ import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
+import { ADDRESS_FROM_REQUEST_HOST_WARNING, addressFollowsRequestHost } from './server-address.check';
 import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
 import { parseSetConfigKeys } from './set-config-keys.parse';
 import {
@@ -247,6 +248,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // Wire metrics service when configured (issue #397). Off by default.
     await this.wireMetricsService(server);
 
+    if (addressFollowsRequestHost(server, this.getScopes())) this.log?.warn(ADDRESS_FROM_REQUEST_HOST_WARNING);
     await server.start();
 
     // Emit server-started lifecycle event to all scopes

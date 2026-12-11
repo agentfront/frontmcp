@@ -36,6 +36,7 @@ import {
   allowedHostsFromEnv,
   deriveAllowedHosts,
   isLoopbackAddress,
+  isRoutableBind,
   sharedHostnames,
 } from './security/resolve-allowed-hosts';
 import { auditSecurityDefaults, logSecurityFindings, resolveBindAddress } from './security/security-audit';
@@ -317,6 +318,12 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         'Browsers share cookies between the ports of a host: serve user content from a registrable domain of its own ' +
         'in production, and keep a sandbox directive in http.userContent.csp.',
     );
+  }
+
+  /** Whether the MCP listener `start()` opens is reachable from the network and accepts any Host. */
+  acceptsAnyHostFromNetwork(): boolean {
+    const bindAddress = resolveBindAddress(this.config.security, getRuntimeContext().deployment);
+    return isRoutableBind(bindAddress) && this.mcpListenerHosts(bindAddress) === 'any';
   }
 
   /** The Host values the MCP listener accepts, as its host check derives them: `any` when it checks no Host. */
