@@ -46,12 +46,20 @@ test('compareFootprint gates the sizes past +10% and only reports the timings', 
   assert.ok(timing.change > 1);
 });
 
-test('compareFootprint gates exactly +10% as within the limit, and a smaller release never', () => {
+test('compareFootprint gates exactly +10% as within the limit, decimals too, and a smaller release never', () => {
   const atLimit = compareFootprint(footprint({ targetGzip: 1100 }), footprint({ targetGzip: 1000 }));
   assert.equal(
     atLimit.some((row) => row.regression),
     false,
   );
+  // (110.11 - 100.10) / 100.10 is 0.10000000000000006 in floating point: still exactly +10%
+  const decimalLimit = compareFootprint(footprint({ edgeGzip: 110.11 }), footprint({ edgeGzip: 100.1 }));
+  assert.equal(
+    decimalLimit.some((row) => row.regression),
+    false,
+  );
+  const justOver = compareFootprint(footprint({ edgeGzip: 110.12 }), footprint({ edgeGzip: 100.1 }));
+  assert.equal(justOver.find((row) => row.path === 'worker.bundles.frontmcpEdge.gzipKiB').regression, true);
   const smaller = compareFootprint(footprint({ installBytes: 10 }), footprint());
   assert.equal(
     smaller.some((row) => row.regression),

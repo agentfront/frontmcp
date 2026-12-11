@@ -55,7 +55,9 @@ export function compareFootprint(current, previous, threshold = THRESHOLD) {
     const now = valueAt(current, measure.path);
     const before = previous ? valueAt(previous, measure.path) : undefined;
     const change = typeof before === 'number' && before > 0 ? (now - before) / before : undefined;
-    return { ...measure, now, before, change, regression: measure.gated && change !== undefined && change > threshold };
+    // Rounded to 6 places, so float error can't push an exact +10% on decimal KiB (100.10 to 110.11) over the limit
+    const over = change !== undefined && Number(change.toFixed(6)) > threshold;
+    return { ...measure, now, before, change, regression: measure.gated && over };
   });
 }
 
