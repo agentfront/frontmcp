@@ -213,7 +213,7 @@ export async function buildExec(
     console.log(`${c('cyan', '[build:exec]')} extracting schemas for CLI...`);
 
     const { SYSTEM_TOOL_NAMES } = await import('./cli-runtime/schema-extractor.js');
-    const { generateCliEntry, resolveToolCommandName } = await import('./cli-runtime/generate-cli-entry.js');
+    const { generateCliEntry, isNativeDepName, resolveToolCommandName } = await import('./cli-runtime/generate-cli-entry.js');
     const { generateOutputFormatterSource } = await import('./cli-runtime/output-formatter.js');
     const { generateSessionManagerSource } = await import('./cli-runtime/session-manager.js');
     const { generateCredentialStoreSource } = await import('./cli-runtime/credential-store.js');
@@ -274,6 +274,13 @@ export async function buildExec(
     const outputDefault = cliConfig.outputDefault || 'text';
     const authRequired = cliConfig.authRequired ?? false;
     const nativeDeps = cliConfig.nativeDeps || {};
+    for (const pkg of [...(nativeDeps.brew ?? []), ...(nativeDeps.apt ?? []), ...(nativeDeps.npm ?? [])]) {
+      if (!isNativeDepName(pkg)) {
+        console.log(
+          `${c('yellow', '[build:exec]')} cli.nativeDeps: left out ${JSON.stringify(pkg)}, which is not one package name`,
+        );
+      }
+    }
     const oauthConfig = cliConfig.oauth;
     if (oauthConfig && !authRequired) {
       console.log(

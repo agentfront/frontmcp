@@ -1,5 +1,6 @@
 import {
   generateCliEntry,
+  isNativeDepName,
   type CliEntryOptions,
   resolveToolCommandName,
   skilledOpenApiToolNames,
@@ -1322,6 +1323,36 @@ describe('generateCliEntry', () => {
       expect(source).toContain("'brew'");
       expect(source).toContain('"sharp"');
       expect(source).toContain("'npm'");
+    });
+
+    it.each(['redis', 'postgresql@16', 'libssl-dev:amd64', 'libfoo=1.2-3~deb12u1', 'homebrew/cask/foo', '@img/sharp@^0.33.0'])(
+      'accepts the native dependency name %s',
+      (name) => {
+        expect(isNativeDepName(name)).toBe(true);
+      },
+    );
+
+    it.each(['', 'two words', '--global', "it's", 'name"x', 'a\nb', 42])('refuses the native dependency name %p', (name) => {
+      expect(isNativeDepName(name)).toBe(false);
+    });
+
+    it('checks and installs each usable native dependency, and leaves the others out', () => {
+      const source = generateCliEntry(makeOptions({
+        nativeDeps: {
+          brew: ['redis', 'two words'],
+          apt: ['libssl-dev:amd64', "it's"],
+          npm: ['@img/sharp@^0.33.0', '--global'],
+        },
+      }));
+
+      expect(source).toContain('check: "brew list redis"');
+      expect(source).toContain('install: "brew install redis"');
+      expect(source).toContain('check: "dpkg -l libssl-dev:amd64"');
+      expect(source).toContain('check: "npm ls @img/sharp@^0.33.0"');
+      expect(source).toContain('install: "npm install @img/sharp@^0.33.0"');
+      expect(source).not.toContain('two words');
+      expect(source).not.toContain("it's");
+      expect(source).not.toContain('--global');
     });
   });
 

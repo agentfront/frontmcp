@@ -1,8 +1,10 @@
 import * as path from 'path';
 import { existsSync } from 'fs';
-import { execSync } from 'child_process';
 import { mkdir, readdir, stat, cp, copyFile, readFile, writeFile } from '@frontmcp/utils';
 import type { AdapterBuildContext, AdapterTemplate } from '../types';
+import { c } from '../../../core/colors';
+import { packageManagerCommand, spawnTool } from '../../../shared/tool-command';
+import { isRegistryAddonSpec } from '../../package/install-manifest';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
 import { entryPathEnvLine } from './http-entry-path';
 import { buildVercelJson, type VercelPackageManager } from './vercel-config';
@@ -28,6 +30,41 @@ function detectPackageManager(cwd: string): VercelPackageManager {
     }
   }
   return 'npm'; // Default fallback
+}
+
+/**
+ * `<dep>@<version>` for each runtime dependency the project declares. A version that is not a registry range or tag
+ * (a path, URL, git or workspace spec) is left out with a warning.
+ */
+export function runtimeDependencySpecs(runtimeDeps: readonly string[], declared: Record<string, unknown>): string[] {
+  const specs: string[] = [];
+  for (const dep of runtimeDeps) {
+    const version = declared[dep];
+    if (!version) continue;
+    const spec = `${dep}@${typeof version === 'string' ? version : ''}`;
+    if (typeof version === 'string' && isRegistryAddonSpec(spec)) {
+      specs.push(spec);
+    } else {
+      console.log(
+        c('yellow', `  Not installing ${dep} in the function: its version in package.json is not a registry version or tag`),
+      );
+    }
+  }
+  return specs;
+}
+
+/** `npm install --omit=dev <specs>` in `cwd`, without a shell. Resolves with npm's error output when it fails. */
+export function installRuntimeDependencies(specs: string[], cwd: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawnTool(packageManagerCommand('npm', ['install', '--omit=dev', '--', ...specs]), {
+      cwd,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let errorOutput = '';
+    child.stderr?.on('data', (chunk) => (errorOutput += String(chunk)));
+    child.on('error', (error) => resolve(error.message));
+    child.on('close', (code) => resolve(code === 0 ? undefined : errorOutput.trim() || `npm exited with code ${code}`));
+  });
 }
 
 /**
@@ -142,28 +179,16 @@ module.exports.default = module.exports;
     const pkgJson = JSON.parse(await readFile(pkgJsonPath, 'utf-8'));
     const allDeps = { ...pkgJson.dependencies, ...pkgJson.devDependencies };
 
-    // Build list of deps with versions
-    const depsToInstall: string[] = [];
-    for (const dep of runtimeDeps) {
-      const version = allDeps[dep];
-      if (version) {
-        depsToInstall.push(`${dep}@${version}`);
-      }
-    }
+    const depsToInstall = runtimeDependencySpecs(runtimeDeps, allDeps);
 
     if (depsToInstall.length > 0) {
       // Create package.json in function directory
       const funcPkgJson = { name: 'index.func', private: true, dependencies: {} };
       await writeFile(path.join(funcDir, 'package.json'), JSON.stringify(funcPkgJson, null, 2));
 
-      // Install dependencies using npm (works on all platforms)
-      try {
-        execSync(`npm install ${depsToInstall.join(' ')} --omit=dev`, {
-          cwd: funcDir,
-          stdio: 'pipe',
-        });
-      } catch {
-        // Silently continue if install fails - the dep might not be needed
+      const installError = await installRuntimeDependencies(depsToInstall, funcDir);
+      if (installError) {
+        throw new Error(`Could not install ${depsToInstall.join(', ')} in the Vercel function (BC2-172):\n${installError}`);
       }
     }
 
