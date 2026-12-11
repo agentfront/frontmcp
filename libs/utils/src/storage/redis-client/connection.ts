@@ -16,6 +16,7 @@ import {
   describeRedisUrlConflicts,
   mergeRedisUrlFields,
   readRedisUrl,
+  type RedisUrlConnection,
   type RedisUrlMerge,
   type RedisUrlSiblingFields,
 } from '../redis-url';
@@ -41,8 +42,14 @@ type IoredisModule = typeof import('ioredis');
 type IoredisClass = IoredisModule['default'];
 type IoredisOptions = import('ioredis').RedisOptions;
 
+/** The ioredis options of a URL, declared here so that the declarations need no ioredis (#1959). */
+export interface RedisUrlOptions extends Omit<RedisUrlConnection, 'tls' | 'queryOptions'> {
+  tls?: object;
+  [option: string]: unknown;
+}
+
 /** ioredis, required when a client is opened, so that browser builds never bundle it. */
-export function loadIoredis(): IoredisClass {
+function loadIoredis(): IoredisClass {
   try {
     return require('ioredis').default || require('ioredis');
   } catch (error) {
@@ -104,7 +111,7 @@ function toFillInOptions({ port, password, db, tls }: RedisUrlMerge['fillIns']):
  * these options instead of the URL. A field that contradicts the URL throws a StorageConfigError;
  * undefined for a URL only ioredis reads.
  */
-export function urlConnectionOptions(url: string, fields: RedisUrlSiblingFields): IoredisOptions | undefined {
+export function urlConnectionOptions(url: string, fields: RedisUrlSiblingFields): RedisUrlOptions | undefined {
   const merge = mergeRedisUrlFields(url, fields);
   if (!merge) return undefined;
   if (merge.conflicts.length > 0) {

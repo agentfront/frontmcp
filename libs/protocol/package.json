@@ -31,10 +31,14 @@
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.4",
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "*"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@types/node": {
       "optional": true
     }
   },
@@ -48,6 +52,7 @@
       "default": "./src/node-mcp-streamable-http.ts"
     },
     "#mcp-server": {
+      "types": "./src/node-mcp-server.ts",
       "workerd": "./src/node-mcp-server.ts",
       "browser": "./src/browser-mcp-server.ts",
       "require": "./src/lazy-mcp-server.ts",
@@ -55,18 +60,21 @@
       "default": "./src/node-mcp-server.ts"
     },
     "#server-types": {
+      "types": "./src/node-server-types.ts",
       "workerd": "./src/node-server-types.ts",
       "browser": "./src/browser-server-types.ts",
       "import": "./src/node-server-types.ts",
       "default": "./src/node-server-types.ts"
     },
     "#stdio-client": {
+      "types": "./src/node-stdio-client.ts",
       "worker": "./src/browser-stdio-client.ts",
       "browser": "./src/browser-stdio-client.ts",
       "import": "./src/node-stdio-client.ts",
       "default": "./src/node-stdio-client.ts"
     },
     "#stdio-server": {
+      "types": "./src/node-stdio-server.ts",
       "worker": "./src/browser-stdio-server.ts",
       "browser": "./src/browser-stdio-server.ts",
       "import": "./src/node-stdio-server.ts",

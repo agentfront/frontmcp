@@ -1,6 +1,4 @@
 // auth/session/redis-session.store.ts
-import type { Redis } from 'ioredis';
-
 import {
   countRedisSubscribers,
   isRedisClusterClient,
@@ -64,7 +62,7 @@ export class RedisSessionStore implements SessionStore {
       | RedisSessionStoreConfig
       | {
           /** A client you made: ioredis Redis/Cluster, node-redis client/cluster, or a FrontMcpRedisClient. Never closed here. */
-          redis: Redis | RedisClientInput;
+          redis: RedisClientInput;
           keyPrefix?: string;
           defaultTtlMs?: number;
           security?: SessionSecurityConfig;
@@ -165,11 +163,11 @@ export class RedisSessionStore implements SessionStore {
     const redis = this.storage.getClient();
     const ttlSeconds = Math.ceil(this.defaultTtlMs / 1000);
 
-    if (redis) {
+    if (redis?.getex) {
       try {
         // GETEX with EX is atomic - no race condition possible
         // Note: Key prefix is handled by adapter, but GETEX needs full key
-        raw = await (redis as Redis).getex(this.keyPrefix + sessionId, 'EX', ttlSeconds);
+        raw = await redis.getex(this.keyPrefix + sessionId, 'EX', ttlSeconds);
       } catch {
         // Fallback for older Redis versions that don't support GETEX
         raw = await this.storage.get(sessionId);
@@ -347,7 +345,7 @@ export class RedisSessionStore implements SessionStore {
   /** Publish to the instances sharing this store; how many it reached (on a cluster, the most counted around it). */
   async publish(channel: string, message: string): Promise<number> {
     await this.ensureConnected();
-    const client = this.storage.getClient() as unknown as FrontMcpRedisClient | undefined;
+    const client = this.storage.getClient();
     if (!client || !isRedisClusterClient(client)) return this.storage.publish(channel, message);
     const prefixed = `${this.keyPrefix}${channel}`;
     const before = await countRedisSubscribers(client, prefixed, { strict: true });
@@ -367,10 +365,11 @@ export class RedisSessionStore implements SessionStore {
   }
 
   /**
-   * Get the underlying Redis client (for advanced use cases)
+   * Get the underlying Redis client (for advanced use cases): an ioredis `Redis` is typed
+   * {@link FrontMcpRedisClient} (BC2-167).
    */
-  getRedisClient(): Redis | undefined {
-    return this.storage.getClient() as Redis | undefined;
+  getRedisClient(): FrontMcpRedisClient | undefined {
+    return this.storage.getClient();
   }
 
   /**

@@ -1,3 +1,5 @@
+// The declarations use Node's types: a project whose tsconfig lists no `types` gets them through this (#1959)
+/// <reference types="node" preserve="true" />
 /**
  * @frontmcp/protocol
  * @internal

@@ -973,5 +973,27 @@
     "old": "# 1.15: without a terminal, installs the app's native addons (sharp) with a notice\nfrontmcp install @acme/image-app",
     "new": "# 2.0: without a terminal, the addons are skipped unless --yes confirms them\nfrontmcp install @acme/image-app --yes",
     "migration": "In 1.15.4 `frontmcp install` lists the native addons of an app's manifest (`dependencies.nativeAddons`) other than `better-sqlite3`, which run their install scripts, and asks before installing them in a terminal. Without a terminal and without `--yes` (CI, scripts, a pipe), 1.15 installs them, with a notice that names them and `--confirm-addons`; `--confirm-addons` skips them instead. In 2.0 (#1940) skipping them is the default: without a terminal, the addons that need confirming are skipped unless `--yes` is passed, with a notice on stderr, and the install prints the `cd \"<app dir>\" && npm install -- \"<addon>\"` command that adds them. The app is installed without them, so a feature that loads one fails when it runs. `--confirm-addons` is still accepted, has no effect, and prints a notice; it is no longer listed in `frontmcp install --help`. Unchanged: the prompt in a terminal, `--yes`, and `better-sqlite3`, which installs without confirming. A skipped addon that another installed package depends on is installed with it, and the notice names that package instead of listing the addon as skipped. To prepare: in CI or a script that installs an app whose manifest lists such addons and needs them, pass `--yes` (`frontmcp install <source> --yes`); `--yes` also answers the setup questionnaire with its defaults, as in 1.x. Remove `--confirm-addons` from your commands."
+  },
+  {
+    "id": "BC2-167",
+    "title": "The Redis clients @frontmcp/utils and @frontmcp/auth return are typed FrontMcpRedisClient, not ioredis's Redis",
+    "package": "@frontmcp/utils, @frontmcp/auth",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: typed with ioredis's Redis, so the declarations need ioredis\nconst redis = adapter.getClient(); // Redis | undefined\nawait redis?.hset('user:1', 'name', 'Ada');",
+    "new": "// 2.0: typed FrontMcpRedisClient; narrow to ioredis's Redis for its other commands\nimport type { Redis } from 'ioredis';\n\nconst redis = adapter.getClient() as Redis | undefined;\nawait redis?.hset('user:1', 'name', 'Ada');",
+    "migration": "In 1.x `RedisStorageAdapter.getClient()` and `createRedisClient()` from `@frontmcp/utils`, and `RedisSessionStore.getRedisClient()` from `@frontmcp/auth`, were typed with ioredis's `Redis`, so the declarations of `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/sdk` imported `ioredis`, an optional peer: a project that type-checks its dependencies (`skipLibCheck: false`, the TypeScript default) and has no `ioredis` failed with `TS2307: Cannot find module 'ioredis'`, Redis or not. In 2.0 they are typed `FrontMcpRedisClient`, the commands FrontMCP runs on a Redis connection, and those declarations need no `ioredis` (#1959). The objects are the same: the ioredis `Redis` or `Cluster` FrontMCP opened or you passed, or a node-redis client behind its adapter. `RedisSessionStore`'s `redis` option is typed `RedisClientInput`, which takes an ioredis client as before. To prepare: code that calls an ioredis command `FrontMcpRedisClient` does not have (`hset`, `multi`, ...) on these clients narrows them first: `adapter.getClient() as Redis | undefined` and `store.getRedisClient() as Redis | undefined` (`import type { Redis } from 'ioredis'`). For `createRedisClient()`, deprecated since 1.14, open the client with ioredis's own `new Redis()`, or narrow it with `as unknown as Redis`."
+  },
+  {
+    "id": "BC2-168",
+    "title": "@frontmcp/storage-sqlite's databases are typed SqliteDatabase, not better-sqlite3's Database",
+    "package": "@frontmcp/storage-sqlite",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: typed with better-sqlite3's Database, so the declarations need better-sqlite3\nconst count = store.getDatabase().prepare('SELECT count(*) FROM kv').pluck().get();",
+    "new": "// 2.0: typed SqliteDatabase; narrow to better-sqlite3's Database for its other members\nimport type Database from 'better-sqlite3';\n\nconst count = (store.getDatabase() as Database.Database).prepare('SELECT count(*) FROM kv').pluck().get();",
+    "migration": "In 1.x `openDatabase()`, `SqliteConnection#db`, the `getDatabase()` of `SqliteKvStore`, `SqliteEventStore` and `SqliteTaskStore`, and `loadBetterSqlite3()` were typed with better-sqlite3's `Database`, so the package's declarations imported `better-sqlite3`, an optional peer since 1.14: a project on `node:sqlite` without it that type-checks its dependencies (`skipLibCheck: false`, the TypeScript default) failed with `TS2307: Cannot find module 'better-sqlite3'`. On `node:sqlite`, or with a driver set by `useSqliteDriver()`, those databases never had more than the members of `SqliteDatabase`. In 2.0 they are typed `SqliteDatabase`, and `loadBetterSqlite3()` returns a `BetterSqlite3Constructor` (`new (path, options?) => SqliteDatabase`), so the declarations need no `better-sqlite3` (#1959). The databases are the same objects. To prepare: code that calls a better-sqlite3-only member (`pluck()`, `iterate()`, `bind()`, `backup()`, `function()`) on them narrows first: `store.getDatabase() as Database.Database` (`import type Database from 'better-sqlite3'`), on a server that runs on `better-sqlite3`."
   }
 ]

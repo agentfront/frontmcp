@@ -34,6 +34,7 @@
   },
   "imports": {
     "#node-vm-enclave": {
+      "types": "./src/services/runtime/node-vm-enclave.ts",
       "workerd": "./src/services/runtime/node-vm-enclave.ts",
       "browser": "./src/services/runtime/browser-node-vm-enclave.ts",
       "default": "./src/services/runtime/node-vm-enclave.ts"

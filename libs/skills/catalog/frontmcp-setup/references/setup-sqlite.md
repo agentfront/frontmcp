@@ -464,7 +464,7 @@ useSqliteDriver(nodeSqlite());
 
 - **A CLI published to npm** installs and runs without a native build: it depends on `@frontmcp/storage-sqlite` alone, and its stores use `node:sqlite`. `frontmcp install` installs `better-sqlite3` next to an app's bundle when the project lists it in `dependencies` (or `optionalDependencies`, as optional) or the build lists it in `build.dependencies.nativeAddons`; otherwise the installed app runs on `node:sqlite`.
 - **Processes on different libraries share a file safely**, a server on `better-sqlite3` and a CLI on `node:sqlite` wait for each other's locks. In one process, open a file with one library only: two SQLite libraries in one process don't see each other's locks.
-- **On `node:sqlite`, a store's `getDatabase()` and `openDatabase()` return a database with the members of `SqliteDatabase` only**, not `better-sqlite3`'s `Database`. Its errors carry `code: 'ERR_SQLITE_ERROR'` and an `errcode` (5 for `SQLITE_BUSY`); `isBusyError()` reads both forms.
+- **A store's `getDatabase()` and `openDatabase()` are typed `SqliteDatabase`** (2.0, BC2-168): on `better-sqlite3` the database is its `Database`, which a cast reaches (`as Database.Database`); on `node:sqlite` it has the members of `SqliteDatabase` only. Its errors carry `code: 'ERR_SQLITE_ERROR'` and an `errcode` (5 for `SQLITE_BUSY`); `isBusyError()` reads both forms.
 
 ## In a Cloudflare Durable Object
 

@@ -190,3 +190,20 @@ test('#1623: worker and workerd subpath imports resolve to their ESM twins for a
   });
   assert.deepEqual(pkg.imports['#sdk'], { workerd: '@scope/sdk', default: '@scope/sdk' });
 });
+
+test('#1959: a types condition on a source file names its emitted declarations', async () => {
+  const { pkg } = await runOnDist(
+    {
+      name: 'x',
+      imports: {
+        '#server': { types: './src/node-server.ts', import: './src/node-server.ts', default: './src/node-server.ts' },
+      },
+    },
+    ['node-server.js', 'node-server.d.ts', 'esm/node-server.mjs'],
+  );
+  assert.deepEqual(pkg.imports['#server'], {
+    types: './node-server.d.ts',
+    import: './esm/node-server.mjs',
+    default: './node-server.js',
+  });
+});

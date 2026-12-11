@@ -151,7 +151,7 @@ describe('shared SQLite connections', () => {
       useSqliteDriver(() => database);
     }
 
-    function openInMemory(): Database.Database {
+    function openInMemory(): SqliteDatabase {
       const BetterSqlite3 = loadBetterSqlite3();
       return new BetterSqlite3(':memory:');
     }

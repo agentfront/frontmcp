@@ -26,11 +26,14 @@
  * can replace, from the module up to the filesystem root.
  */
 
-import type Database from 'better-sqlite3';
-
 import { fileExistsSync, findReplaceableDirectorySync, pathJoin, sep } from '@frontmcp/utils';
 
-let cached: typeof Database | null = null;
+import type { SqliteDatabase } from './sqlite-driver';
+
+/** better-sqlite3's `Database` constructor, declared here so that the declarations need no better-sqlite3 (BC2-168). */
+export type BetterSqlite3Constructor = new (path: string, options?: object) => SqliteDatabase;
+
+let cached: BetterSqlite3Constructor | null = null;
 
 /** better-sqlite3 was found, but in a folder outside the application's install that another user can replace. */
 export class BetterSqlite3LocationError extends Error {
@@ -88,7 +91,7 @@ function untrustedLocation(resolved: string): BetterSqlite3LocationError | undef
  * @throws Error if `better-sqlite3` cannot be resolved/loaded, and a {@link BetterSqlite3LocationError} if it
  *   resolves outside the application's install to a folder another user can replace.
  */
-export function loadBetterSqlite3(): typeof Database {
+export function loadBetterSqlite3(): BetterSqlite3Constructor {
   if (cached) {
     return cached;
   }
@@ -98,7 +101,7 @@ export function loadBetterSqlite3(): typeof Database {
   // anchored to the bundle's own location (NOT process.cwd()).
   const untrusted = untrustedLocation(require.resolve('better-sqlite3'));
   if (untrusted) throw untrusted;
-  const mod = require('better-sqlite3') as typeof Database;
+  const mod = require('better-sqlite3') as BetterSqlite3Constructor;
   cached = mod;
   return mod;
 }

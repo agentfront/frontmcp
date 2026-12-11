@@ -1,6 +1,7 @@
 // croner and vectoriadb are optional peers of @frontmcp/sdk (#1646), and @modelcontextprotocol/client of
 // @frontmcp/protocol (#1623): a server without them fails where it needs one, naming the package to install.
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 
 import * as ts from 'typescript';
@@ -77,54 +78,98 @@ describe('a production server started with only the Vercel KV variables (BC2-052
   });
 });
 
-// The declarations of @frontmcp/sdk and @frontmcp/edge resolve without their optional peers (#1623): a project that
-// type-checks its dependencies (skipLibCheck: false, the TypeScript default) needs neither the MCP client nor the
-// skilled-OpenAPI plugin installed. The built declarations are checked, with those packages resolving as not installed.
-describe('the declarations without the optional peers, skipLibCheck: false', () => {
-  const optionalPeers = ['@modelcontextprotocol/client', '@frontmcp/plugin-skilled-openapi'];
+// The declarations of @frontmcp/sdk, @frontmcp/edge and @frontmcp/storage-sqlite resolve without their optional peers
+// (#1623, #1959): a project that type-checks its dependencies (skipLibCheck: false, the TypeScript default) needs none
+// of the optional peers of the packages they install, under nodenext and bundler resolution. The built declarations
+// are checked, with those packages resolving as not installed.
+const RESOLUTIONS = {
+  nodenext: { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext },
+  bundler: { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler },
+};
 
-  function typeErrors(fixture: string): string[] {
-    const options: ts.CompilerOptions = {
-      strict: true,
-      skipLibCheck: false,
-      noEmit: true,
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.NodeNext,
-      moduleResolution: ts.ModuleResolutionKind.NodeNext,
-      types: ['node'],
+/** The optional peers of `root` and of the packages it installs, but those another of them requires. */
+function optionalPeersOf(root: string): string[] {
+  const optional = new Set<string>();
+  const required = new Set<string>();
+  const visit = (name: string): void => {
+    if (required.has(name)) return;
+    required.add(name);
+    const pkg = JSON.parse(readFileSync(require.resolve(`${name}/package.json`), 'utf8')) as {
+      dependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
     };
-    const host = ts.createCompilerHost(options);
-    const cache = ts.createModuleResolutionCache(host.getCurrentDirectory(), (name) => name, options);
-    const notInstalled = (specifier: string) =>
-      optionalPeers.some((name) => specifier === name || specifier.startsWith(`${name}/`));
-    host.resolveModuleNameLiterals = (literals, containingFile, redirectedReference, compilerOptions, sourceFile) =>
-      literals.map((literal) =>
-        notInstalled(literal.text)
-          ? { resolvedModule: undefined }
-          : ts.resolveModuleName(
-              literal.text,
-              containingFile,
-              compilerOptions,
-              host,
-              cache,
-              redirectedReference,
-              ts.getModeForUsageLocation(sourceFile, literal, compilerOptions),
-            ),
+    for (const dependency of Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies })) {
+      if (pkg.peerDependenciesMeta?.[dependency]?.optional) optional.add(dependency);
+      else if (dependency.startsWith('@frontmcp/')) visit(dependency);
+      else required.add(dependency);
+    }
+  };
+  visit(root);
+  return [...optional].filter((name) => !required.has(name));
+}
+
+describe.each(Object.keys(RESOLUTIONS) as Array<keyof typeof RESOLUTIONS>)(
+  'the declarations without the optional peers, skipLibCheck: false, %s resolution',
+  (resolution) => {
+    function typeErrors(fixture: string, roots: string[]): string[] {
+      const optionalPeers = roots.flatMap(optionalPeersOf);
+      const options: ts.CompilerOptions = {
+        strict: true,
+        skipLibCheck: false,
+        noEmit: true,
+        target: ts.ScriptTarget.ES2022,
+        ...RESOLUTIONS[resolution],
+        types: ['node'],
+      };
+      const host = ts.createCompilerHost(options);
+      const cache = ts.createModuleResolutionCache(host.getCurrentDirectory(), (name) => name, options);
+      const notInstalled = (specifier: string) =>
+        optionalPeers.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+      host.resolveModuleNameLiterals = (literals, containingFile, redirectedReference, compilerOptions, sourceFile) =>
+        literals.map((literal) =>
+          notInstalled(literal.text)
+            ? { resolvedModule: undefined }
+            : ts.resolveModuleName(
+                literal.text,
+                containingFile,
+                compilerOptions,
+                host,
+                cache,
+                redirectedReference,
+                ts.getModeForUsageLocation(sourceFile, literal, compilerOptions),
+              ),
+        );
+      const program = ts.createProgram([path.join(fixtureDir, 'types', fixture)], options, host);
+      return ts.getPreEmitDiagnostics(program).map((diagnostic) => {
+        const file = diagnostic.file ? path.relative(process.cwd(), diagnostic.file.fileName) : '';
+        return `${file}: TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`;
+      });
+    }
+
+    it('leaves out ioredis, vectoriadb, the MCP client and the skilled-OpenAPI plugin', () => {
+      expect(['@frontmcp/sdk', '@frontmcp/edge'].flatMap(optionalPeersOf)).toEqual(
+        expect.arrayContaining([
+          'ioredis',
+          'vectoriadb',
+          '@modelcontextprotocol/client',
+          '@frontmcp/plugin-skilled-openapi',
+        ]),
       );
-    const program = ts.createProgram([path.join(fixtureDir, 'types', fixture)], options, host);
-    return ts.getPreEmitDiagnostics(program).map((diagnostic) => {
-      const file = diagnostic.file ? path.relative(process.cwd(), diagnostic.file.fileName) : '';
-      return `${file}: TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`;
     });
-  }
 
-  it('type-checks a project of the SDK and edge', () => {
-    expect(typeErrors('consumer.ts')).toEqual([]);
-  });
+    it('type-checks a project of the SDK and edge', () => {
+      expect(typeErrors('consumer.ts', ['@frontmcp/sdk', '@frontmcp/edge'])).toEqual([]);
+    });
 
-  it('fails code that imports the MCP client itself, naming the package', () => {
-    expect(typeErrors('client-subpath.ts')).toContainEqual(
-      expect.stringContaining("TS2307 Cannot find module '@modelcontextprotocol/client'"),
-    );
-  });
-});
+    it('type-checks a project of @frontmcp/storage-sqlite without better-sqlite3', () => {
+      expect(typeErrors('sqlite-consumer.ts', ['@frontmcp/storage-sqlite'])).toEqual([]);
+    });
+
+    it('fails code that imports the MCP client itself, naming the package', () => {
+      expect(typeErrors('client-subpath.ts', ['@frontmcp/sdk'])).toContainEqual(
+        expect.stringContaining("TS2307 Cannot find module '@modelcontextprotocol/client'"),
+      );
+    });
+  },
+);

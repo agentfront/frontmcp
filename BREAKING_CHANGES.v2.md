@@ -2481,3 +2481,53 @@ frontmcp install @acme/image-app --yes
 ```
 
 **Automatic fix:** no
+
+## BC2-167: The Redis clients @frontmcp/utils and @frontmcp/auth return are typed FrontMcpRedisClient, not ioredis's Redis
+
+**Package:** `@frontmcp/utils`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `RedisStorageAdapter.getClient()` and `createRedisClient()` from `@frontmcp/utils`, and `RedisSessionStore.getRedisClient()` from `@frontmcp/auth`, were typed with ioredis's `Redis`, so the declarations of `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/sdk` imported `ioredis`, an optional peer: a project that type-checks its dependencies (`skipLibCheck: false`, the TypeScript default) and has no `ioredis` failed with `TS2307: Cannot find module 'ioredis'`, Redis or not. In 2.0 they are typed `FrontMcpRedisClient`, the commands FrontMCP runs on a Redis connection, and those declarations need no `ioredis` (#1959). The objects are the same: the ioredis `Redis` or `Cluster` FrontMCP opened or you passed, or a node-redis client behind its adapter. `RedisSessionStore`'s `redis` option is typed `RedisClientInput`, which takes an ioredis client as before. To prepare: code that calls an ioredis command `FrontMcpRedisClient` does not have (`hset`, `multi`, ...) on these clients narrows them first: `adapter.getClient() as Redis | undefined` and `store.getRedisClient() as Redis | undefined` (`import type { Redis } from 'ioredis'`). For `createRedisClient()`, deprecated since 1.14, open the client with ioredis's own `new Redis()`, or narrow it with `as unknown as Redis`.
+
+**Before:**
+
+```typescript
+// 1.x: typed with ioredis's Redis, so the declarations need ioredis
+const redis = adapter.getClient(); // Redis | undefined
+await redis?.hset('user:1', 'name', 'Ada');
+```
+
+**After:**
+
+```typescript
+// 2.0: typed FrontMcpRedisClient; narrow to ioredis's Redis for its other commands
+import type { Redis } from 'ioredis';
+
+const redis = adapter.getClient() as Redis | undefined;
+await redis?.hset('user:1', 'name', 'Ada');
+```
+
+**Automatic fix:** no
+
+## BC2-168: @frontmcp/storage-sqlite's databases are typed SqliteDatabase, not better-sqlite3's Database
+
+**Package:** `@frontmcp/storage-sqlite` | **Category:** change | **Severity:** low
+
+In 1.x `openDatabase()`, `SqliteConnection#db`, the `getDatabase()` of `SqliteKvStore`, `SqliteEventStore` and `SqliteTaskStore`, and `loadBetterSqlite3()` were typed with better-sqlite3's `Database`, so the package's declarations imported `better-sqlite3`, an optional peer since 1.14: a project on `node:sqlite` without it that type-checks its dependencies (`skipLibCheck: false`, the TypeScript default) failed with `TS2307: Cannot find module 'better-sqlite3'`. On `node:sqlite`, or with a driver set by `useSqliteDriver()`, those databases never had more than the members of `SqliteDatabase`. In 2.0 they are typed `SqliteDatabase`, and `loadBetterSqlite3()` returns a `BetterSqlite3Constructor` (`new (path, options?) => SqliteDatabase`), so the declarations need no `better-sqlite3` (#1959). The databases are the same objects. To prepare: code that calls a better-sqlite3-only member (`pluck()`, `iterate()`, `bind()`, `backup()`, `function()`) on them narrows first: `store.getDatabase() as Database.Database` (`import type Database from 'better-sqlite3'`), on a server that runs on `better-sqlite3`.
+
+**Before:**
+
+```typescript
+// 1.x: typed with better-sqlite3's Database, so the declarations need better-sqlite3
+const count = store.getDatabase().prepare('SELECT count(*) FROM kv').pluck().get();
+```
+
+**After:**
+
+```typescript
+// 2.0: typed SqliteDatabase; narrow to better-sqlite3's Database for its other members
+import type Database from 'better-sqlite3';
+
+const count = (store.getDatabase() as Database.Database).prepare('SELECT count(*) FROM kv').pluck().get();
+```
+
+**Automatic fix:** no

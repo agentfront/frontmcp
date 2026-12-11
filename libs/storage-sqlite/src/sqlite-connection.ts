@@ -1,5 +1,3 @@
-import type Database from 'better-sqlite3';
-
 import { pathResolve } from '@frontmcp/utils';
 
 import {
@@ -102,8 +100,8 @@ export class SqliteConnection {
    * The shared database. With a driver set by `useSqliteDriver()` it is the driver's database, which has the
    * members of `SqliteDatabase` only.
    */
-  get db(): Database.Database {
-    return this.shared.db as Database.Database;
+  get db(): SqliteDatabase {
+    return this.shared.db;
   }
 
   /** Run `operation` in a `BEGIN IMMEDIATE` transaction, after this process's earlier queued operations. */

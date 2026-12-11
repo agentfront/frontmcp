@@ -28,21 +28,25 @@ const stripDist = (v) => {
   return v;
 };
 
-const walk = (v) => {
+// A `types` condition on a source file names the declarations the build emits for it
+const stripDistTypes = (v) =>
+  typeof v === 'string' ? stripDist(v.replace(/^\.\/src\/(?!.*\.d\.ts$)(.+)\.ts$/, './$1.d.ts')) : v;
+
+const walk = (v, condition) => {
   if (Array.isArray(v)) {
-    const arr = v.map(walk).filter((x) => x !== undefined);
+    const arr = v.map((x) => walk(x, condition)).filter((x) => x !== undefined);
     return arr.length ? arr : undefined;
   }
   if (v && typeof v === 'object') {
     const out = {};
     for (const [k, val] of Object.entries(v)) {
       if (k === 'development') continue; // drop "development" condition
-      const w = walk(val);
+      const w = walk(val, k);
       if (w !== undefined) out[k] = w; // prune empties
     }
     return Object.keys(out).length ? out : undefined;
   }
-  return stripDist(v);
+  return condition === 'types' ? stripDistTypes(v) : stripDist(v);
 };
 
 // Fix top-level fields

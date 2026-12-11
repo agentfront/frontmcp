@@ -65,6 +65,8 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-156](BREAKING_CHANGES.v2.md#bc2-156-frontmcpnx-needs-nx-23-or-later): @frontmcp/nx needs Nx 23 or later
 - [BC2-158](BREAKING_CHANGES.v2.md#bc2-158-jest-compiles-entities-which-frontmcpuipack-loads): Jest compiles entities, which @frontmcp/uipack loads
 - [BC2-163](BREAKING_CHANGES.v2.md#bc2-163-modelcontextprotocolclient-is-an-optional-peer-install-it-to-connect): @modelcontextprotocol/client is an optional peer: install it to connect
+- [BC2-167](BREAKING_CHANGES.v2.md#bc2-167-the-redis-clients-frontmcputils-and-frontmcpauth-return-are-typed-frontmcpredisclient-not-iorediss-redis): The Redis clients @frontmcp/utils and @frontmcp/auth return are typed FrontMcpRedisClient, not ioredis's Redis
+- [BC2-168](BREAKING_CHANGES.v2.md#bc2-168-frontmcpstorage-sqlites-databases-are-typed-sqlitedatabase-not-better-sqlite3s-database): @frontmcp/storage-sqlite's databases are typed SqliteDatabase, not better-sqlite3's Database
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
@@ -80,6 +82,14 @@ config of your own, add `entities` next to `jose` in `transformIgnorePatterns`.
 `App.remote()` or `Agent.remote()` apps, or is bundled for a browser or a Worker without `@frontmcp/react` or
 `@frontmcp/edge`, adds it: `npm i @modelcontextprotocol/client`.
 `@frontmcp/testing` brings it for tests.
+
+**Types without the optional peers (BC2-167, BC2-168).** The declarations of the SDK and the packages it installs, and
+of `@frontmcp/storage-sqlite`, resolve without `ioredis`, `vectoriadb`, `better-sqlite3` and the other optional peers,
+under `nodenext` and `bundler` resolution with `skipLibCheck: false`. The Redis clients they return are typed
+`FrontMcpRedisClient`, and the SQLite databases `SqliteDatabase`: code that calls an ioredis or better-sqlite3 member
+those types lack narrows first (`adapter.getClient() as Redis | undefined`, `store.getDatabase() as Database.Database`).
+They use Node's types and reference `@types/node`, an optional peer of `@frontmcp/sdk`, `protocol`, `auth` and `utils`,
+so a project whose tsconfig lists no `types` still gets them; with `skipLibCheck: false`, install it (`npm i -D @types/node`).
 
 Steps for packages:
 

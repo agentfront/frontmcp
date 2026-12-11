@@ -28,6 +28,7 @@ export default [
             // @frontmcp/utils opens every Redis client and loads ioredis, its optional peer; the SDK keeps
             // the dependency so an app on Redis has it installed (#1503)
             'ioredis',
+            '@types/node', // Optional type-only peer: read by the published .d.ts, never imported at runtime (#1959)
           ],
         },
       ],

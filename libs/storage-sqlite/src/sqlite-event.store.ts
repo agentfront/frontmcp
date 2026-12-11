@@ -5,8 +5,6 @@
  * Stores events in SQLite with TTL-based expiration and max event limits.
  */
 
-import type Database from 'better-sqlite3';
-
 import { decryptValue, deriveEncryptionKey, encryptValue } from './encryption';
 import { withBusyRetry } from './open-database';
 import { acquireConnection, type SqliteConnection } from './sqlite-connection';
@@ -258,8 +256,8 @@ export class SqliteEventStore implements EventStoreInterface {
    * With a driver set by `useSqliteDriver()` it is the driver's database, which has the members of
    * `SqliteDatabase` only.
    */
-  getDatabase(): Database.Database {
-    return this.db as Database.Database;
+  getDatabase(): SqliteDatabase {
+    return this.db;
   }
 
   /**
