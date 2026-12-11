@@ -109,13 +109,22 @@ jobs:
           retention-days: 30
         if: always()
 
+  # Writes the perf section of the CI report comment (scripts/ci-report) and, on main, the baseline later PRs compare with
   report:
     needs: perf
     runs-on: ubuntu-latest
-    if: always()
+    # Also when a perf job failed, but not for a run a newer push cancelled
+    if: ${{ !cancelled() }}
+    # Serializes the PR's CI report publishers across push.yml and perf.yml; a pending one dropped for a newer one republishes on its next run
+    concurrency:
+      group: ci-report-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
-      pull-requests: write
+      actions: read # the baseline artifact of main's latest successful run
+      pull-requests: write # the CI report comment
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
     steps:
       - uses: actions/checkout@v7
@@ -128,6 +137,23 @@ jobs:
           path: perf-results
           pattern: perf-report-chunk-*
           merge-multiple: true
+
+      - name: Download the main baseline
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow perf.yml --branch main --event push --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run_id" ] || ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name ci-report-baseline \
+            --dir dist/ci-report/main-baseline; then
+            echo "::notice::No CI report baseline from main, so the perf section has no comparison"
+          fi
+
+      - name: Render the perf section of the CI report
+        env:
+          PERF_JOB: ${{ needs.perf.result }}
+        run: node scripts/ci-report/cli.mjs perf --reports perf-results --perf-job "$PERF_JOB" --sha "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write full report to workflow summary
         run: |
@@ -153,114 +179,27 @@ jobs:
             fi
           done
 
-      - name: Comment on PR
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v9.0.0
+      - name: Upload the CI report baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-baseline
+          path: dist/ci-report/baseline/
+          retention-days: 30
+
+      # A fork's token cannot write to this repository, so a fork's PR gets the job summary only
+      - name: Update the CI report comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const fs = require('fs');
-
-            // Collect all project results from JSON reports
-            const projects = [];
-            let projectDirs = [];
-
-            try {
-              if (!fs.existsSync('perf-results')) {
-                console.log('No perf-results directory found');
-                return;
-              }
-
-              projectDirs = fs.readdirSync('perf-results').filter(d =>
-                d.startsWith('demo-e2e-') && fs.statSync(`perf-results/${d}`).isDirectory()
-              );
-
-              for (const dir of projectDirs) {
-                const jsonPath = `perf-results/${dir}/report.json`;
-                if (fs.existsSync(jsonPath)) {
-                  const json = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-                  projects.push({ name: dir, json });
-                }
-              }
-            } catch (err) {
-              console.log('Error reading reports:', err.message);
-              return;
-            }
-
-            if (projects.length === 0) {
-              console.log('No performance reports to post');
-              return;
-            }
-
-            // Calculate overall totals
-            const totals = { tests: 0, passed: 0, warnings: 0, failed: 0, leaks: 0 };
-            for (const p of projects) {
-              totals.tests += p.json.summary.totalTests;
-              totals.passed += p.json.summary.passedTests;
-              totals.warnings += p.json.summary.warningTests;
-              totals.failed += p.json.summary.failedTests;
-              totals.leaks += p.json.summary.leakTests;
-            }
-
-            const hasFailures = totals.failed > 0 || totals.leaks > 0;
-            const hasWarnings = totals.warnings > 0;
-            const statusEmoji = hasFailures ? '❌' : hasWarnings ? '⚠️' : '✅';
-            const statusText = hasFailures
-              ? `${totals.failed} failed, ${totals.leaks} leaks`
-              : hasWarnings
-                ? `${totals.warnings} warnings`
-                : 'All tests passed';
-
-            // Unique marker for bot comment detection
-            const BOT_MARKER = '<!-- frontmcp-perf-bot -->';
-
-            // Build compact report
-            let report = `${BOT_MARKER}\n## Performance Test Results\n\n`;
-            report += `**Status:** ${statusEmoji} ${statusText}\n\n`;
-
-            // Summary table
-            report += `### Summary\n\n`;
-            report += `| Project | Tests | Passed | Warnings | Failed | Leaks |\n`;
-            report += `|---------|-------|--------|----------|--------|-------|\n`;
-            for (const p of projects) {
-              const s = p.json.summary;
-              const icon = s.failedTests > 0 || s.leakTests > 0 ? '❌' : s.warningTests > 0 ? '⚠️' : '✅';
-              report += `| ${icon} ${p.name} | ${s.totalTests} | ${s.passedTests} | ${s.warningTests} | ${s.failedTests} | ${s.leakTests} |\n`;
-            }
-            report += `\n**Total:** ${totals.tests} tests across ${projects.length} projects\n\n`;
-
-            // Link to full report in workflow run
-            const workflowUrl = `${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`;
-            report += `📊 [View full report in workflow run](${workflowUrl})\n\n`;
-
-            // Footer
-            const timestamp = new Date().toISOString();
-            report += `---\n`;
-            report += `Generated at: ${timestamp}\n`;
-            report += `Commit: \`${context.sha.substring(0, 8)}\`\n`;
-
-            // Find and update existing comment, or create new one
-            const { data: comments } = await github.rest.issues.listComments({
-              issue_number: context.issue.number,
+            const { loadSections, updateReportComment } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci-report/comment.mjs`);
+            const result = await updateReportComment({
+              github,
               owner: context.repo.owner,
               repo: context.repo.repo,
+              issueNumber: context.issue.number,
+              sha: process.env.HEAD_SHA,
+              sections: loadSections('dist/ci-report'),
             });
-
-            const botComment = comments.find(comment =>
-              comment.body.includes(BOT_MARKER)
-            );
-
-            if (botComment) {
-              await github.rest.issues.updateComment({
-                comment_id: botComment.id,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: report,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                issue_number: context.issue.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: report,
-              });
-            }
+            core.info(`CI report comment: ${result}`);

@@ -1,0 +1,375 @@
+{
+  "timestamp": "2026-12-10T15:12:06.167Z",
+  "commitHash": "3f9c2a1b7d4e8f60a1b2c3d4e5f60718293a4b5c",
+  "branch": "ci/report-dashboard",
+  "summary": {
+    "totalTests": 3,
+    "passedTests": 3,
+    "warningTests": 0,
+    "failedTests": 0,
+    "leakTests": 0
+  },
+  "projects": [
+    {
+      "project": "demo-e2e-skills",
+      "summary": {
+        "totalTests": 3,
+        "passedTests": 3,
+        "warningTests": 0,
+        "failedTests": 0,
+        "leakTests": 0
+      },
+      "measurements": [
+        {
+          "name": "parallel stress: 5000 total tool listings",
+          "project": "demo-e2e-skills",
+          "baseline": {
+            "memory": {
+              "heapUsed": 195801192,
+              "heapTotal": 345870336,
+              "external": 32120745,
+              "rss": 564936704,
+              "arrayBuffers": 21401526
+            },
+            "cpu": {
+              "user": 798,
+              "system": 7,
+              "total": 805
+            },
+            "timestamp": 1796915464996,
+            "label": "baseline"
+          },
+          "measurements": [
+            {
+              "memory": {
+                "heapUsed": 283368928,
+                "heapTotal": 372346880,
+                "external": 35504520,
+                "rss": 573587456,
+                "arrayBuffers": 24785301
+              },
+              "cpu": {
+                "user": 5189582,
+                "system": 289297,
+                "total": 5478879
+              },
+              "timestamp": 1796915470093,
+              "label": "final"
+            }
+          ],
+          "final": {
+            "memory": {
+              "heapUsed": 283368928,
+              "heapTotal": 372346880,
+              "external": 35504520,
+              "rss": 573587456,
+              "arrayBuffers": 24785301
+            },
+            "cpu": {
+              "user": 5189582,
+              "system": 289297,
+              "total": 5478879
+            },
+            "timestamp": 1796915470093,
+            "label": "final"
+          },
+          "timing": {
+            "startTime": 1796915464887,
+            "endTime": 1796915470093,
+            "durationMs": 5206
+          },
+          "memoryDelta": {
+            "heapUsed": 87567736,
+            "heapTotal": 26476544,
+            "rss": 8650752
+          },
+          "issues": [],
+          "leakDetectionResults": [
+            {
+              "hasLeak": false,
+              "leakSizePerIteration": 0,
+              "totalGrowth": 80915152,
+              "growthRate": 1849.198944188116,
+              "rSquared": 0.02076997240305234,
+              "samples": [
+                196692464, 242190824, 207307008, 252326608, 219496688, 264644152, 231328696, 276139352, 243369680,
+                250763392, 215001824, 222907488, 226262464, 234270224, 237995760, 245835016, 249455176, 257949400,
+                262620976, 270362848, 232769832, 240328376, 242502824, 250548792, 254629960, 221732888, 265268216,
+                232198304, 276566544, 205555856, 250817944, 216675008, 223935384, 228018816, 236206376, 239272504,
+                247532520, 251491824, 259928808, 224275440, 232204296, 235259904, 243755968, 247207976, 255670744,
+                258708672, 266520256, 270280624
+              ],
+              "message": "No leak detected: 77.17 MB total, 1.81 KB/iteration\nInterval breakdown:\n  0-199: 46.64 MB\n  200-399: 7.91 MB\n  400-599: 10.10 MB\n  600-799: 8.29 MB\n  800-999: 45.43 MB\n  1000-1199: 8.92 MB\n  1200-1399: 8.52 MB\n  1400-1599: 7.94 MB\n  1600-1799: 8.12 MB\n  1800-1999: 45.74 MB\n  2000-2199: 46.38 MB\n  2200-2399: 44.14 MB\n  2400-2599: 43.81 MB\n  2600-2799: 43.51 MB\n  2800-2999: 43.33 MB\n  3000-3199: 46.45 MB\n  3200-3399: 8.15 MB\n  3400-3599: 10.02 MB\n  3600-3799: 8.70 MB\n  3800-3999: 45.59 MB\n  4000-4199: 7.73 MB\n  4200-4399: 7.98 MB\n  4400-4599: 8.36 MB\n  4600-4799: 8.66 MB\n  4800-4999: 45.59 MB\nPerformance: 5000 iterations in 4.89s (1023.3 req/s)\n\nParallel execution summary:\n  Workers: 5\n  Total iterations: 5000\n  Combined throughput: 1023.3 req/s\n  Duration: 4.89s\nPer-worker throughput:\n  Worker 0: 204.8 req/s\n  Worker 1: 204.7 req/s\n  Worker 2: 205.4 req/s\n  Worker 3: 204.8 req/s\n  Worker 4: 204.8 req/s",
+              "intervals": [
+                {
+                  "startIteration": 0,
+                  "endIteration": 199,
+                  "heapAtStart": 196692464,
+                  "heapAtEnd": 245595296,
+                  "delta": 48902832,
+                  "deltaFormatted": "46.64 MB",
+                  "growthRatePerIteration": 245742.8743718593
+                },
+                {
+                  "startIteration": 200,
+                  "endIteration": 399,
+                  "heapAtStart": 205666272,
+                  "heapAtEnd": 213963768,
+                  "delta": 8297496,
+                  "deltaFormatted": "7.91 MB",
+                  "growthRatePerIteration": 41695.959798994976
+                },
+                {
+                  "startIteration": 400,
+                  "endIteration": 599,
+                  "heapAtStart": 213257576,
+                  "heapAtEnd": 223844128,
+                  "delta": 10586552,
+                  "deltaFormatted": "10.10 MB",
+                  "growthRatePerIteration": 53198.753768844224
+                }
+              ],
+              "durationMs": 4886,
+              "requestsPerSecond": 1023.3319688907081,
+              "workersUsed": 5,
+              "totalRequestsPerSecond": 1023.3319688907081,
+              "perWorkerStats": [
+                {
+                  "workerId": 0,
+                  "samples": [196692464, 251161688, 225484552, 243068768, 256184320, 231328696, 248398256, 261760168],
+                  "durationMs": 4882,
+                  "requestsPerSecond": 204.83408439164276,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 1,
+                  "samples": [196793184, 251505312, 226262464, 243240528, 256443016, 231414848, 249091112, 262620976],
+                  "durationMs": 4886,
+                  "requestsPerSecond": 204.66639377814164,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 2,
+                  "samples": [196881240, 250732008, 225140456, 241864096, 254629960, 229947664, 246489600, 259261208],
+                  "durationMs": 4868,
+                  "requestsPerSecond": 205.42317173377157,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 3,
+                  "samples": [196970048, 250817944, 225914520, 242295664, 255752888, 230637064, 247532520, 260813728],
+                  "durationMs": 4882,
+                  "requestsPerSecond": 204.83408439164276,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 4,
+                  "samples": [197062544, 251849008, 226692536, 243755968, 256529328, 232709352, 248571392, 261588136],
+                  "durationMs": 4884,
+                  "requestsPerSecond": 204.75020475020474,
+                  "iterationsCompleted": 1000
+                }
+              ],
+              "totalIterations": 5000
+            }
+          ]
+        },
+        {
+          "name": "searchSkills should be fast",
+          "project": "demo-e2e-skills",
+          "baseline": {
+            "memory": {
+              "heapUsed": 198050936,
+              "heapTotal": 356356096,
+              "external": 23666888,
+              "rss": 628117504,
+              "arrayBuffers": 12947669
+            },
+            "cpu": {
+              "user": 92,
+              "system": 0,
+              "total": 92
+            },
+            "timestamp": 1796915472104,
+            "label": "baseline"
+          },
+          "measurements": [
+            {
+              "memory": {
+                "heapUsed": 202053408,
+                "heapTotal": 356618240,
+                "external": 23827975,
+                "rss": 628117504,
+                "arrayBuffers": 13108756
+              },
+              "cpu": {
+                "user": 57736,
+                "system": 2393,
+                "total": 60129
+              },
+              "timestamp": 1796915472205,
+              "label": "final"
+            },
+            {
+              "memory": {
+                "heapUsed": 202055544,
+                "heapTotal": 356618240,
+                "external": 23827975,
+                "rss": 628117504,
+                "arrayBuffers": 13108756
+              },
+              "cpu": {
+                "user": 57782,
+                "system": 2393,
+                "total": 60175
+              },
+              "timestamp": 1796915472205,
+              "label": "final"
+            }
+          ],
+          "final": {
+            "memory": {
+              "heapUsed": 202055544,
+              "heapTotal": 356618240,
+              "external": 23827975,
+              "rss": 628117504,
+              "arrayBuffers": 13108756
+            },
+            "cpu": {
+              "user": 57782,
+              "system": 2393,
+              "total": 60175
+            },
+            "timestamp": 1796915472205,
+            "label": "final"
+          },
+          "timing": {
+            "startTime": 1796915471987,
+            "endTime": 1796915472205,
+            "durationMs": 218
+          },
+          "memoryDelta": {
+            "heapUsed": 4004608,
+            "heapTotal": 262144,
+            "rss": 0
+          },
+          "issues": []
+        },
+        {
+          "name": "no memory leak on repeated searchSkills calls",
+          "project": "demo-e2e-skills",
+          "baseline": {
+            "memory": {
+              "heapUsed": 208382048,
+              "heapTotal": 366317568,
+              "external": 23863783,
+              "rss": 647569408,
+              "arrayBuffers": 13144564
+            },
+            "cpu": {
+              "user": 82,
+              "system": 2,
+              "total": 84
+            },
+            "timestamp": 1796915489958,
+            "label": "baseline"
+          },
+          "measurements": [
+            {
+              "memory": {
+                "heapUsed": 209356368,
+                "heapTotal": 366841856,
+                "external": 23865195,
+                "rss": 652943360,
+                "arrayBuffers": 13144577
+              },
+              "cpu": {
+                "user": 50802573,
+                "system": 132454,
+                "total": 50935027
+              },
+              "timestamp": 1796915505594,
+              "label": "final"
+            }
+          ],
+          "final": {
+            "memory": {
+              "heapUsed": 209356368,
+              "heapTotal": 366841856,
+              "external": 23865195,
+              "rss": 652943360,
+              "arrayBuffers": 13144577
+            },
+            "cpu": {
+              "user": 50802573,
+              "system": 132454,
+              "total": 50935027
+            },
+            "timestamp": 1796915505594,
+            "label": "final"
+          },
+          "timing": {
+            "startTime": 1796915489822,
+            "endTime": 1796915505594,
+            "durationMs": 15772
+          },
+          "memoryDelta": {
+            "heapUsed": 974320,
+            "heapTotal": 524288,
+            "rss": 5373952
+          },
+          "issues": [],
+          "leakDetectionResults": [
+            {
+              "hasLeak": false,
+              "leakSizePerIteration": 0,
+              "totalGrowth": 701232,
+              "growthRate": 4862.045509578204,
+              "rSquared": 0.9963731663422302,
+              "samples": [
+                208433128, 208449136, 208456624, 208467896, 208490232, 208518584, 208516992, 208531992, 208543912,
+                208561512, 208590152, 208598432, 208612952, 208624552, 208647880, 208641840, 208675448, 208701680,
+                208697896, 208713784, 208728280, 208747856, 208765792, 208785072, 208815688, 208827024, 208834960,
+                208847872, 208874360, 208879344, 208907408, 208930944, 208940080, 208953096, 208957192, 208971616,
+                209004304, 208998088, 209002216, 209020384, 209044872, 209061712, 209072632, 209072152, 209090424,
+                209103000, 209111520, 209117920
+              ],
+              "message": "No leak detected: 684.80 KB total, 4.75 KB/iteration\nInterval breakdown:\n  0-49: 229.90 KB\n  50-99: 254.90 KB\n  100-149: 189.73 KB\nPerformance: 150 iterations in 15.44s (9.7 req/s)",
+              "intervals": [
+                {
+                  "startIteration": 0,
+                  "endIteration": 49,
+                  "heapAtStart": 208433128,
+                  "heapAtEnd": 208668544,
+                  "delta": 235416,
+                  "deltaFormatted": "229.90 KB",
+                  "growthRatePerIteration": 4804.408163265306
+                },
+                {
+                  "startIteration": 50,
+                  "endIteration": 99,
+                  "heapAtStart": 208675448,
+                  "heapAtEnd": 208936464,
+                  "delta": 261016,
+                  "deltaFormatted": "254.90 KB",
+                  "growthRatePerIteration": 5326.857142857143
+                },
+                {
+                  "startIteration": 100,
+                  "endIteration": 149,
+                  "heapAtStart": 208940080,
+                  "heapAtEnd": 209134360,
+                  "delta": 194280,
+                  "deltaFormatted": "189.73 KB",
+                  "growthRatePerIteration": 3964.8979591836733
+                }
+              ],
+              "durationMs": 15439,
+              "requestsPerSecond": 9.71565515901289
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
