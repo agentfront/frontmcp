@@ -35,18 +35,18 @@
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.4",
+    "@types/node": "*",
     "@upstash/redis": "^1.34.0",
-    "ioredis": "^5.0.0",
-    "@types/node": "*"
+    "ioredis": "^5.0.0"
   },
   "peerDependenciesMeta": {
+    "@types/node": {
+      "optional": true
+    },
     "@upstash/redis": {
       "optional": true
     },
     "ioredis": {
-      "optional": true
-    },
-    "@types/node": {
       "optional": true
     }
   },
