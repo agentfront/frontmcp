@@ -28,6 +28,16 @@ function startServer(name: string, env: Record<string, string> = {}): Promise<Te
   });
 }
 
+/** Starts every server; when one fails, waits for the others, stops those that started, and rethrows. */
+async function startAll(starts: Array<Promise<TestServer>>): Promise<TestServer[]> {
+  const results = await Promise.allSettled(starts);
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  const started = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+  if (!failure) return started;
+  await Promise.allSettled(started.map((server) => server.stop()));
+  throw failure.reason;
+}
+
 /** Signs in on the server's login page as a browser does and returns the access token the code is exchanged for. */
 async function signIn(server: TestServer, clientId: string): Promise<string> {
   const baseUrl = server.info.baseUrl;
@@ -106,7 +116,7 @@ describe('local auth servers sharing JWT_SECRET on a routable bind', () => {
   let hostB: string;
 
   beforeAll(async () => {
-    [serverA, replicaA, serverB, pinned] = await Promise.all([
+    [serverA, replicaA, serverB, pinned] = await startAll([
       startServer('Server A'),
       startServer('Server A'),
       startServer('Server B'),
