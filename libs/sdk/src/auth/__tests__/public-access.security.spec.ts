@@ -7,9 +7,23 @@ import 'reflect-metadata';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, Prompt, PromptContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import {
+  App,
+  LogLevel,
+  LogTransport,
+  LogTransportInterface,
+  Prompt,
+  PromptContext,
+  Tool,
+  ToolContext,
+  ToolKind,
+  type FrontMcpConfigInput,
+  type LogRecord,
+} from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { type Scope } from '../../scope/scope.instance';
 import { markTaskRunContext } from '../../task/helpers/task-run-context';
+import { ToolInstance } from '../../tool/tool.instance';
 
 @Tool({ name: 'search', inputSchema: {} })
 class SearchTool extends ToolContext {
@@ -210,5 +224,150 @@ describe('publicAccess with names two apps share', () => {
     expect(promptNames).toEqual(['billing.summarize']);
     expect(JSON.stringify(toolCall)).toContain('billing results');
     expect(JSON.stringify(promptGet)).toContain('billing summary');
+  });
+});
+
+const warnings: string[] = [];
+
+@LogTransport({ name: 'SharedNameNotices', description: 'Keeps the warnings for assertions' })
+class WarningCapture extends LogTransportInterface {
+  log(record: LogRecord): void {
+    if (record.level === LogLevel.Warn) warnings.push(record.message);
+  }
+}
+
+async function twoAppServer(publicAccess: { tools: string[]; prompts: string[] }): Promise<TestFetchServer> {
+  const server = await createTestFetchServer({
+    info: { name: 'desk', version: '1.0.0' },
+    apps: [DeskApp, BillingApp],
+    auth: { mode: 'public', publicAccess },
+    logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+  });
+  servers.push(server);
+  return server;
+}
+
+const namesOf = (result: Record<string, unknown> | undefined, key: string) =>
+  ((result?.[key] ?? []) as Array<{ name: string }>).map(({ name }) => name).sort();
+
+describe('publicAccess listing a bare name two apps share', () => {
+  beforeEach(() => {
+    warnings.length = 0;
+  });
+
+  it("lists and runs neither app's entry of that name, and still the names only one app has", async () => {
+    const send = await session(await twoAppServer({ tools: ['search', 'delete_ticket'], prompts: ['summarize'] }));
+
+    const tools = await send('tools/list');
+    const prompts = await send('prompts/list');
+    const calls = await Promise.all(
+      ['search', 'desk.search', 'billing.search'].map((name) => send('tools/call', { name, arguments: {} })),
+    );
+    const gets = await Promise.all(
+      ['desk.summarize', 'billing.summarize'].map((name) => send('prompts/get', { name })),
+    );
+    const completion = await send('completion/complete', {
+      ref: { type: 'ref/prompt', name: 'summarize' },
+      argument: { name: 'topic', value: 'b' },
+    });
+    const unique = await send('tools/call', { name: 'delete_ticket', arguments: {} });
+
+    expect(namesOf(tools.result, 'tools')).toEqual(['delete_ticket']);
+    expect(namesOf(prompts.result, 'prompts')).toEqual([]);
+    for (const refused of [...calls, ...gets, completion]) {
+      expect(JSON.stringify(refused)).toContain('not available to anonymous callers');
+    }
+    expect(JSON.stringify(unique.result)).toContain('deleted');
+  });
+
+  it("lists and runs the entry its full name names, and refuses the other app's", async () => {
+    const send = await session(await twoAppServer({ tools: ['desk.search'], prompts: ['desk.summarize'] }));
+
+    const tools = await send('tools/list');
+    const prompts = await send('prompts/list');
+    const deskCall = await send('tools/call', { name: 'desk.search', arguments: {} });
+    const billingCall = await send('tools/call', { name: 'billing.search', arguments: {} });
+    const deskGet = await send('prompts/get', { name: 'desk.summarize' });
+    const billingGet = await send('prompts/get', { name: 'billing.summarize' });
+
+    expect(namesOf(tools.result, 'tools')).toEqual(['desk.search']);
+    expect(namesOf(prompts.result, 'prompts')).toEqual(['desk.summarize']);
+    expect(JSON.stringify(deskCall)).not.toContain('not available');
+    expect(JSON.stringify(deskGet)).toContain('summarize');
+    expect(JSON.stringify(deskGet)).not.toContain('not available');
+    expect(JSON.stringify(billingCall)).toContain('not available to anonymous callers');
+    expect(JSON.stringify(billingGet)).toContain('not available to anonymous callers');
+    expect(warnings.filter((message) => message.startsWith('publicAccess.'))).toEqual([]);
+  });
+
+  it('warns once at startup per shared bare name, naming the full names to list instead', async () => {
+    const server = await twoAppServer({ tools: ['search', 'delete_ticket'], prompts: ['summarize'] });
+    const atStartup = warnings.filter((message) => message.startsWith('publicAccess.'));
+    const send = await session(server);
+    await send('tools/list');
+    await send('tools/call', { name: 'billing.search', arguments: {} });
+
+    const notices = warnings.filter((message) => message.startsWith('publicAccess.'));
+    expect(atStartup).toEqual(notices);
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toContain('publicAccess.tools lists "search"');
+    expect(notices[0]).toContain('"billing.search", "desk.search"');
+    expect(notices[1]).toContain('publicAccess.prompts lists "summarize"');
+    expect(notices[1]).toContain('"billing.summarize", "desk.summarize"');
+  });
+
+  it('counts a hidden tool registered after startup', async () => {
+    const server = await createTestFetchServer({
+      info: { name: 'desk', version: '1.0.0' },
+      apps: [DeskApp],
+      auth: { mode: 'public', publicAccess: { tools: ['search'], prompts: [] } },
+      logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    });
+    servers.push(server);
+    const scope = server.instance.getScopes()[0] as Scope | undefined;
+    if (!scope) throw new Error('the server config produced no scope');
+    const send = await session(server);
+    const before = await send('tools/list');
+
+    const opsSearch = new ToolInstance(
+      {
+        kind: ToolKind.FUNCTION,
+        provide: () => 'ops results',
+        metadata: { name: 'search', inputSchema: {}, visibility: 'hidden' },
+      },
+      scope.providers,
+      { kind: 'app', id: 'ops', ref: Symbol('ops') },
+    );
+    await opsSearch.ready;
+    scope.tools.registerToolInstance(opsSearch);
+    const after = await send('tools/list');
+    const deskCall = await send('tools/call', { name: 'desk.search', arguments: {} });
+    const opsCall = await send('tools/call', { name: 'ops.search', arguments: {} });
+
+    expect(namesOf(before.result, 'tools')).toEqual(['search']);
+    expect(namesOf(after.result, 'tools')).toEqual([]);
+    expect(JSON.stringify(deskCall)).toContain('not available to anonymous callers');
+    expect(JSON.stringify(opsCall)).toContain('not available to anonymous callers');
+    expect(warnings.filter((message) => message.startsWith('publicAccess.tools lists "search"'))).toHaveLength(1);
+  });
+
+  it('leaves a signed-in caller every entry', async () => {
+    const server = await twoAppServer({ tools: ['search'], prompts: [] });
+    const scope = server.instance.getScopes()[0];
+    if (!scope) throw new Error('the server config produced no scope');
+    const ctx = { authInfo: { user: { sub: 'user-1' } } };
+
+    const listed = await scope.runFlowForOutput('tools:list-tools', { request: { method: 'tools/list' }, ctx });
+    const called = await scope.runFlowForOutput('tools:call-tool', {
+      request: { method: 'tools/call', params: { name: 'billing.search', arguments: {} } },
+      ctx,
+    });
+
+    expect(namesOf(listed as Record<string, unknown>, 'tools')).toEqual([
+      'billing.search',
+      'delete_ticket',
+      'desk.search',
+    ]);
+    expect(JSON.stringify(called)).toContain('billing results');
   });
 });

@@ -1,6 +1,7 @@
 import { isAnonymousSubject, publicAccessResourcesOf, type PublicAccessConfig } from '@frontmcp/auth';
 import { type GuardManager, type PartitionKeyContext } from '@frontmcp/guard';
 
+import type { ScopeEntry } from '../common';
 import { PublicAccessDeniedError, RateLimitError } from '../errors';
 
 const PUBLIC_ACCESS_RATE_LIMIT_KEY = '__public_access__';
@@ -14,28 +15,127 @@ export function publicAccessFor(authOptions: unknown, authInfo: unknown): Public
   return isAnonymousSubject(info?.user?.sub ?? info?.extra?.user?.sub) ? publicAccess : undefined;
 }
 
+type PublicAccessKind = 'tools' | 'prompts' | 'resources';
+
 /**
- * Whether `publicAccess` lists an entry, by any of its names: its name or its app-qualified name, and for a resource
- * its URI (a template's URI template). Resources left out of `publicAccess` follow `tools` (`publicAccessResourcesOf`).
+ * The names `publicAccess` may list an entry by: its app-qualified name, its bare name, and for a resource its URI (a
+ * template's URI template).
+ */
+export interface PublicAccessEntryNames {
+  fullName?: string;
+  name: string;
+  uri?: string;
+}
+
+/** Where `publicAccess` reads the entries of a kind from: the scope's registries, and its remote apps. */
+export type PublicAccessScope = Pick<ScopeEntry, 'logger'> &
+  Partial<Pick<ScopeEntry, 'tools' | 'prompts' | 'resources' | 'providers'>>;
+
+/**
+ * Whether `publicAccess` lists an entry: by its app-qualified name or URI, or by its bare name when `isSharedName` says
+ * no other app's entry of that kind has that name. A bare name more than one app has matches none of them. Resources
+ * left out of `publicAccess` follow `tools` (`publicAccessResourcesOf`).
  */
 export function isPubliclyListed(
   publicAccess: Partial<Pick<PublicAccessConfig, 'tools' | 'prompts' | 'resources'>>,
-  kind: 'tools' | 'prompts' | 'resources',
-  names: Array<string | undefined>,
+  kind: PublicAccessKind,
+  entry: PublicAccessEntryNames,
+  isSharedName: (name: string) => boolean,
 ): boolean {
   const allowed = kind === 'resources' ? publicAccessResourcesOf(publicAccess) : (publicAccess[kind] ?? 'all');
-  return allowed === 'all' || names.some((name) => name !== undefined && allowed.includes(name));
+  if (allowed === 'all') return true;
+  if ([entry.fullName, entry.uri].some((name) => name !== undefined && allowed.includes(name))) return true;
+  return allowed.includes(entry.name) && !isSharedName(entry.name);
 }
 
-/** The names `publicAccess.resources` may list a resource or template by: its full name, name, and URI or URI template. */
-export function publicResourceNames(resource: {
+/**
+ * {@link isPubliclyListed} for the entries of `kind` in `scope`, counting the scope's entries as they are on the first
+ * bare-name check (hidden ones and remote apps' included). A shared bare name `publicAccess` lists is warned about once.
+ */
+export function publicAccessMatcher(
+  scope: PublicAccessScope,
+  publicAccess: Partial<Pick<PublicAccessConfig, 'tools' | 'prompts' | 'resources'>>,
+  kind: PublicAccessKind,
+): (entry: PublicAccessEntryNames) => boolean {
+  const isSharedName = sharedNameCheck(scope, kind);
+  return (entry) => isPubliclyListed(publicAccess, kind, entry, isSharedName);
+}
+
+/** One warning per bare name `publicAccess` lists that more than one app's entry of that kind has. */
+export function warnSharedPublicAccessNames(
+  scope: PublicAccessScope,
+  publicAccess: PublicAccessConfig | undefined,
+): void {
+  for (const kind of ['tools', 'prompts', 'resources'] as const) {
+    const allowed = publicAccess?.[kind];
+    if (!Array.isArray(allowed)) continue;
+    const isSharedName = sharedNameCheck(scope, kind);
+    for (const name of allowed) isSharedName(name);
+  }
+}
+
+/** The names `publicAccess.resources` may list a resource or template by. */
+export function publicResourceEntry(resource: {
   fullName?: string;
   name: string;
   uri?: string;
   uriTemplate?: string;
   isTemplate?: boolean;
-}): Array<string | undefined> {
-  return [resource.fullName, resource.name, resource.isTemplate ? resource.uriTemplate : resource.uri];
+}): PublicAccessEntryNames {
+  return {
+    fullName: resource.fullName,
+    name: resource.name,
+    uri: resource.isTemplate ? resource.uriTemplate : resource.uri,
+  };
+}
+
+const warnedSharedNames = new WeakMap<object, Set<string>>();
+
+function sharedNameCheck(scope: PublicAccessScope, kind: PublicAccessKind): (name: string) => boolean {
+  let fullNamesByName: Map<string, Set<unknown>> | undefined;
+  return (name) => {
+    fullNamesByName ??= fullNamesByBareName(entriesOf(scope, kind));
+    const fullNames = fullNamesByName.get(name);
+    if (!fullNames || fullNames.size < 2) return false;
+    warnSharedName(scope, kind, name, fullNames);
+    return true;
+  };
+}
+
+type EntryRegistries = Partial<Pick<ScopeEntry, 'tools' | 'prompts' | 'resources'>>;
+
+function entriesOf(scope: PublicAccessScope, kind: PublicAccessKind): PublicAccessEntryNames[] {
+  const ofRegistry = (registry: EntryRegistries | undefined): PublicAccessEntryNames[] => {
+    if (kind === 'tools') return registry?.tools?.getTools(true) ?? [];
+    if (kind === 'prompts') return registry?.prompts?.getPrompts(true) ?? [];
+    return [...(registry?.resources?.getResources(true) ?? []), ...(registry?.resources?.getResourceTemplates() ?? [])];
+  };
+  const remoteApps = (scope.providers?.getRegistries('AppRegistry') ?? [])
+    .flatMap((registry) => registry.getApps())
+    .filter((app) => app.isRemote);
+  return [...ofRegistry(scope), ...remoteApps.flatMap((app) => ofRegistry(app))];
+}
+
+function fullNamesByBareName(entries: PublicAccessEntryNames[]): Map<string, Set<unknown>> {
+  const byName = new Map<string, Set<unknown>>();
+  for (const entry of entries) {
+    const fullNames = byName.get(entry.name) ?? new Set<unknown>();
+    fullNames.add(entry.fullName ?? entry);
+    byName.set(entry.name, fullNames);
+  }
+  return byName;
+}
+
+function warnSharedName(scope: PublicAccessScope, kind: PublicAccessKind, name: string, fullNames: Set<unknown>): void {
+  const warned = warnedSharedNames.get(scope) ?? new Set<string>();
+  warnedSharedNames.set(scope, warned);
+  if (warned.has(`${kind}:${name}`)) return;
+  warned.add(`${kind}:${name}`);
+  const qualified = [...fullNames].filter((fullName): fullName is string => typeof fullName === 'string').sort();
+  scope.logger.warn(
+    `publicAccess.${kind} lists "${name}", which more than one app has, so it matches none of them. ` +
+      `List the ones anonymous callers may use by their full names instead: ${qualified.map((n) => `"${n}"`).join(', ')}.`,
+  );
 }
 
 const LIST_OF_KIND = { tool: 'tools', prompt: 'prompts', resource: 'resources' } as const;
@@ -47,16 +147,16 @@ const LIST_OF_KIND = { tool: 'tools', prompt: 'prompts', resource: 'resources' }
  */
 export async function enforcePublicAccess(
   publicAccess: PublicAccessConfig,
-  entry: { kind: 'tool' | 'prompt' | 'resource'; names: Array<string | undefined>; label?: string },
-  guard: GuardManager | undefined,
+  entry: { kind: 'tool' | 'prompt' | 'resource'; label?: string } & PublicAccessEntryNames,
+  scope: PublicAccessScope & Pick<ScopeEntry, 'publicAccessGuard'>,
   partition: PartitionKeyContext | undefined,
   options: { count?: boolean } = {},
 ): Promise<void> {
-  if (!isPubliclyListed(publicAccess, LIST_OF_KIND[entry.kind], entry.names)) {
-    throw new PublicAccessDeniedError(entry.kind, entry.label ?? entry.names.find((name) => name !== undefined) ?? '');
+  if (!publicAccessMatcher(scope, publicAccess, LIST_OF_KIND[entry.kind])(entry)) {
+    throw new PublicAccessDeniedError(entry.kind, entry.label ?? (entry.fullName || entry.name));
   }
   if (options.count === false) return;
-  await countPublicAccessCall(publicAccess, guard, partition);
+  await countPublicAccessCall(publicAccess, scope.publicAccessGuard, partition);
 }
 
 /** Counts an anonymous caller's call against `publicAccess.rateLimit` (per IP, per minute), when the server has a guard manager. */

@@ -3,9 +3,10 @@ import { type PartitionKeyContext } from '@frontmcp/guard';
 import {
   countPublicAccessCall,
   enforcePublicAccess,
-  isPubliclyListed,
   publicAccessFor,
-  publicResourceNames,
+  publicAccessMatcher,
+  publicResourceEntry,
+  type PublicAccessScope,
 } from '../auth/public-access.utils';
 import type { ResourceEntry, ScopeEntry } from '../common';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
@@ -25,14 +26,14 @@ interface ResourceCallContext {
  * skill's `SKILL.md` is left to the skills listing rules, as reading it is.
  */
 export function publicResourceFilter(
-  scope: Pick<ScopeEntry, 'auth'>,
+  scope: Pick<ScopeEntry, 'auth'> & PublicAccessScope,
   ctx: ResourceCallContext | undefined,
 ): ((resource: ResourceEntry) => boolean) | undefined {
   const publicAccess = publicAccessFor(scope.auth?.options, ctx?.authInfo);
   if (!publicAccess || ctx?.agentPrivateCall === true) return undefined;
+  const isListed = publicAccessMatcher(scope, publicAccess, 'resources');
   return (resource) =>
-    isSkillUri(resource.isTemplate ? resource.uriTemplate : resource.uri) ||
-    isPubliclyListed(publicAccess, 'resources', publicResourceNames(resource));
+    isSkillUri(resource.isTemplate ? resource.uriTemplate : resource.uri) || isListed(publicResourceEntry(resource));
 }
 
 /**
@@ -65,7 +66,7 @@ export async function enforceResourcePublicAccess(
     const toolName = scope.toolUI?.widgetToolName(uri);
     if (toolName === undefined) return;
     const tool = lookupTool(scope, toolName);
-    if (!isPubliclyListed(publicAccess, 'tools', [tool?.fullName, tool?.name, toolName])) {
+    if (!publicAccessMatcher(scope, publicAccess, 'tools')(tool ?? { name: toolName })) {
       throw new PublicAccessDeniedError('resource', uri);
     }
     if (count) await countPublicAccessCall(publicAccess, guard, partition);
@@ -74,8 +75,8 @@ export async function enforceResourcePublicAccess(
 
   await enforcePublicAccess(
     publicAccess,
-    { kind: 'resource', names: publicResourceNames(resource), label: uri },
-    guard,
+    { kind: 'resource', ...publicResourceEntry(resource), label: uri },
+    scope,
     partition,
     { count },
   );

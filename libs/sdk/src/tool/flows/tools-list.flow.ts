@@ -24,7 +24,7 @@ import type { AdapterPlatformType as AIPlatformType } from '@frontmcp/uipack/ada
 import { isUIType, type UIType } from '@frontmcp/uipack/types';
 
 import { callerClientProfile } from '../../answer';
-import { isPubliclyListed, publicAccessFor } from '../../auth/public-access.utils';
+import { publicAccessFor, publicAccessMatcher } from '../../auth/public-access.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { DEFAULT_TOOL_PAGINATION, type ToolPaginationOptions } from '../../common/types/options/pagination';
 import { encodeOffsetCursor, parseOffsetCursor } from '../../common/utils/offset-cursor.utils';
@@ -394,11 +394,10 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
   async filterByPublicAccess() {
     const publicAccess = publicAccessFor(this.scope.auth?.options, this.state.authInfo);
     if (!publicAccess) return;
+    const isListed = publicAccessMatcher(this.scope, publicAccess, 'tools');
     this.state.set(
       'tools',
-      this.state.required.tools.filter(({ tool }) =>
-        isPubliclyListed(publicAccess, 'tools', [tool.fullName, tool.name]),
-      ),
+      this.state.required.tools.filter(({ tool }) => isListed(tool)),
     );
   }
 
