@@ -7,6 +7,8 @@ import 'reflect-metadata';
 
 import { SignJWT } from 'jose';
 
+import { ISSUING_SERVER_CLAIM } from '@frontmcp/auth';
+
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   authorizePath,
@@ -21,7 +23,7 @@ import {
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, HttpRoute, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { HttpRouteContext } from '../../common/interfaces/http-route.interface';
-import { ISSUING_SERVER_CLAIM, type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {

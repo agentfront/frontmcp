@@ -62,6 +62,16 @@ function runUntilExit(env: Record<string, string>): Promise<{ code: number | nul
   });
 }
 
+/** Starts every server; when one fails, waits for the others, stops those that started, and rethrows. */
+async function startAll(starts: Array<Promise<TestServer>>): Promise<TestServer[]> {
+  const results = await Promise.allSettled(starts);
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  const started = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+  if (!failure) return started;
+  await Promise.allSettled(started.map((server) => server.stop()));
+  throw failure.reason;
+}
+
 /** Signs in on the server's login page as a browser does and returns the access token the code is exchanged for. */
 async function signIn(server: TestServer, clientId: string): Promise<string> {
   const baseUrl = server.info.baseUrl;
@@ -139,7 +149,7 @@ describe('local auth servers sharing JWT_SECRET on a routable bind', () => {
 
   beforeAll(async () => {
     const portC = await freePort();
-    [serverA, replicaA, serverB, serverC] = await Promise.all([
+    [serverA, replicaA, serverB, serverC] = await startAll([
       startServer('Server A', { FRONTMCP_PUBLIC_URL: `http://${A_HOST}` }),
       startServer('Server A', { FRONTMCP_PUBLIC_URL: `http://${A_HOST}` }),
       startServer('Server B', { FRONTMCP_PUBLIC_URL: `http://${B_HOST}` }),

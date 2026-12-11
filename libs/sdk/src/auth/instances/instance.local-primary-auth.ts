@@ -19,10 +19,13 @@ import {
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
+  ISSUING_SERVER_CLAIM,
+  issuingServerClaim,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
+  namesAnotherServer,
   refreshTokenFamilyOfCode,
   requiresSignedInBrowser,
   reservePrincipalClaims,
@@ -208,11 +211,8 @@ const RESERVED_JWT_CLAIMS = new Set<string>([
   'consent',
   'federated',
   'authorized_apps',
-  'frontmcp_server',
+  ISSUING_SERVER_CLAIM,
 ]);
-
-/** The claim naming the server (its `info.name`) that issued a token. */
-export const ISSUING_SERVER_CLAIM = 'frontmcp_server';
 
 /**
  * Extended token response from upstream providers (includes id_token)
@@ -847,15 +847,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return !checkedAllowedHosts(this.scope)?.length;
   }
 
-  /** The claim naming this server (`info.name`) on the tokens it issues. */
-  private issuingServerClaim(): Record<string, string> {
-    return this.serverName ? { [ISSUING_SERVER_CLAIM]: this.serverName } : {};
-  }
-
   /** A token naming another server is not this server's while its address follows the request; one naming none may be. */
   private namesThisServer(payload: Record<string, unknown>): boolean {
-    const server = payload[ISSUING_SERVER_CLAIM];
-    return server === undefined || server === this.serverName || !this.addressFollowsRequest();
+    return !namesAnotherServer(payload, this.serverName) || !this.addressFollowsRequest();
   }
 
   /**
@@ -1254,7 +1248,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       sub: `anon:${randomUUID()}`,
       anonymous: true,
       scope: this.anonymousScopes().join(' '),
-      ...this.issuingServerClaim(),
+      ...issuingServerClaim(this.serverName),
     })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
@@ -1410,7 +1404,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (dpopJkt !== undefined) claims['cnf'] = { jkt: dpopJkt };
 
     const { SignJWT } = await loadJose();
-    const jwt = new SignJWT({ ...claims, ...this.issuingServerClaim() })
+    const jwt = new SignJWT({ ...claims, ...issuingServerClaim(this.serverName) })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
       .setIssuer(issuer ?? this.issuer)
@@ -1926,7 +1920,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       gty: 'client_credentials',
       scope: scopes.join(' '),
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
-      ...this.issuingServerClaim(),
+      ...issuingServerClaim(this.serverName),
     })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
@@ -2045,7 +2039,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       ...(claims.name !== undefined && { name: claims.name }),
       ...(claims.tenant !== undefined && { tenant: claims.tenant }),
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
-      ...this.issuingServerClaim(),
+      ...issuingServerClaim(this.serverName),
     })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
