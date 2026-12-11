@@ -692,6 +692,10 @@ jobs:
     needs: [setup, build, unit-tests, e2e-tests]
     # Also when tests fail, to list them in the report; coverage is merged only when they all pass
     if: ${{ !cancelled() }}
+    # Serializes the PR's CI report publishers across push.yml and perf.yml; a pending one dropped for a newer one republishes on its next run
+    concurrency:
+      group: ci-report-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read

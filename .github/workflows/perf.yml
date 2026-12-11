@@ -115,6 +115,10 @@ jobs:
     runs-on: ubuntu-latest
     # Also when a perf job failed, but not for a run a newer push cancelled
     if: ${{ !cancelled() }}
+    # Serializes the PR's CI report publishers across push.yml and perf.yml; a pending one dropped for a newer one republishes on its next run
+    concurrency:
+      group: ci-report-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read # the baseline artifact of main's latest successful run

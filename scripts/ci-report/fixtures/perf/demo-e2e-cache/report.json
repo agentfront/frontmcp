@@ -1,0 +1,382 @@
+{
+  "timestamp": "2026-12-10T15:12:53.655Z",
+  "commitHash": "3f9c2a1b7d4e8f60a1b2c3d4e5f60718293a4b5c",
+  "branch": "ci/report-dashboard",
+  "summary": {
+    "totalTests": 3,
+    "passedTests": 2,
+    "warningTests": 0,
+    "failedTests": 1,
+    "leakTests": 1
+  },
+  "projects": [
+    {
+      "project": "demo-e2e-cache",
+      "summary": {
+        "totalTests": 3,
+        "passedTests": 2,
+        "warningTests": 0,
+        "failedTests": 1,
+        "leakTests": 1
+      },
+      "measurements": [
+        {
+          "name": "parallel stress: 5000 total cache hits (shared keys)",
+          "project": "demo-e2e-cache",
+          "baseline": {
+            "memory": {
+              "heapUsed": 167051576,
+              "heapTotal": 317636608,
+              "external": 32120745,
+              "rss": 512000000,
+              "arrayBuffers": 21401526
+            },
+            "cpu": {
+              "user": 118,
+              "system": 13,
+              "total": 131
+            },
+            "timestamp": 1796915533673,
+            "label": "baseline"
+          },
+          "measurements": [
+            {
+              "memory": {
+                "heapUsed": 212481008,
+                "heapTotal": 319471616,
+                "external": 32658038,
+                "rss": 513048576,
+                "arrayBuffers": 21938819
+              },
+              "cpu": {
+                "user": 5785222,
+                "system": 321823,
+                "total": 6107045
+              },
+              "timestamp": 1796915540586,
+              "label": "final"
+            }
+          ],
+          "final": {
+            "memory": {
+              "heapUsed": 212481008,
+              "heapTotal": 319471616,
+              "external": 32658038,
+              "rss": 513048576,
+              "arrayBuffers": 21938819
+            },
+            "cpu": {
+              "user": 5785222,
+              "system": 321823,
+              "total": 6107045
+            },
+            "timestamp": 1796915540586,
+            "label": "final"
+          },
+          "timing": {
+            "startTime": 1796915533546,
+            "endTime": 1796915540586,
+            "durationMs": 7040
+          },
+          "memoryDelta": {
+            "heapUsed": 45429432,
+            "heapTotal": 1835008,
+            "rss": 1048576
+          },
+          "issues": [],
+          "leakDetectionResults": [
+            {
+              "hasLeak": false,
+              "leakSizePerIteration": 0,
+              "totalGrowth": 39087728,
+              "growthRate": 402.31917245923097,
+              "rSquared": 0.0016270296421122543,
+              "samples": [
+                167579032, 208461024, 170303824, 211947344, 174217464, 215876768, 178762712, 218790936, 180832616,
+                220766960, 184225376, 185251904, 188235688, 189594472, 191958064, 191637816, 194707768, 195697200,
+                198231032, 197754120, 201249032, 201979240, 204655488, 205410496, 208629824, 171558240, 212838824,
+                175719024, 216634296, 176277336, 218186320, 179975424, 222007240, 183601056, 184584560, 187500968,
+                187538488, 190780624, 191421352, 192527024, 193462968, 196329320, 197757464, 200249552, 200644088,
+                203976296, 204639624, 207453880
+              ],
+              "message": "No leak detected: 37.28 MB total, 402.31917245923097 B/iteration\nInterval breakdown:\n  0-199: 36.12 MB\n  200-399: 35.30 MB\n  400-599: 1.03 MB\n  600-799: 33.68 MB\n  800-999: 31.39 MB\n  1000-1199: 2.59 MB\n  1200-1399: 1.14 MB\n  1400-1599: 35.04 MB\n  1600-1799: 1.73 MB\n  1800-1999: 32.84 MB\n  2000-2199: 2.67 MB\n  2200-2399: 1.86 MB\n  2400-2599: 926.11 KB\n  2600-2799: 1.14 MB\n  2800-2999: 34.16 MB\n  3000-3199: 2.59 MB\n  3200-3399: 965.10 KB\n  3400-3599: 1.05 MB\n  3600-3799: 1015.52 KB\n  3800-3999: 33.69 MB\n  4000-4199: 2.36 MB\n  4200-4399: 1.06 MB\n  4400-4599: 949.59 KB\n  4600-4799: 1.32 MB\n  4800-4999: 34.00 MB\nPerformance: 5000 iterations in 6.62s (755.2 req/s)\n\nParallel execution summary:\n  Workers: 5\n  Total iterations: 5000\n  Combined throughput: 755.2 req/s\n  Duration: 6.62s\nPer-worker throughput:\n  Worker 0: 152.2 req/s\n  Worker 1: 151.9 req/s\n  Worker 2: 151.0 req/s\n  Worker 3: 151.6 req/s\n  Worker 4: 151.2 req/s",
+              "intervals": [
+                {
+                  "startIteration": 0,
+                  "endIteration": 199,
+                  "heapAtStart": 167579032,
+                  "heapAtEnd": 205448936,
+                  "delta": 37869904,
+                  "deltaFormatted": "36.12 MB",
+                  "growthRatePerIteration": 190301.02512562813
+                },
+                {
+                  "startIteration": 200,
+                  "endIteration": 399,
+                  "heapAtStart": 169273672,
+                  "heapAtEnd": 206285416,
+                  "delta": 37011744,
+                  "deltaFormatted": "35.30 MB",
+                  "growthRatePerIteration": 185988.6633165829
+                },
+                {
+                  "startIteration": 400,
+                  "endIteration": 599,
+                  "heapAtStart": 170114848,
+                  "heapAtEnd": 171195480,
+                  "delta": 1080632,
+                  "deltaFormatted": "1.03 MB",
+                  "growthRatePerIteration": 5430.311557788945
+                }
+              ],
+              "durationMs": 6621,
+              "requestsPerSecond": 755.1729346020238,
+              "workersUsed": 5,
+              "totalRequestsPerSecond": 755.1729346020238,
+              "perWorkerStats": [
+                {
+                  "workerId": 0,
+                  "samples": [167579032, 216921104, 187111992, 196621960, 207924872, 178762712, 186202376, 196837544],
+                  "durationMs": 6570,
+                  "requestsPerSecond": 152.20700152207002,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 1,
+                  "samples": [167665480, 217792288, 188235688, 197916696, 208316792, 178295728, 187616656, 198231032],
+                  "durationMs": 6582,
+                  "requestsPerSecond": 151.92950470981464,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 2,
+                  "samples": [167747184, 217949880, 188396104, 197258584, 208629824, 180008296, 189031080, 200629864],
+                  "durationMs": 6621,
+                  "requestsPerSecond": 151.0345869204048,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 3,
+                  "samples": [167910800, 218186320, 188556400, 197836992, 208942848, 180086112, 187538488, 199159680],
+                  "durationMs": 6596,
+                  "requestsPerSecond": 151.60703456640388,
+                  "iterationsCompleted": 1000
+                },
+                {
+                  "workerId": 4,
+                  "samples": [167991368, 217871072, 188315968, 197757464, 208238544, 179696728, 188711720, 199623952],
+                  "durationMs": 6613,
+                  "requestsPerSecond": 151.21729925903523,
+                  "iterationsCompleted": 1000
+                }
+              ],
+              "totalIterations": 5000
+            }
+          ]
+        },
+        {
+          "name": "cached results should not accumulate memory",
+          "project": "demo-e2e-cache",
+          "baseline": {
+            "memory": {
+              "heapUsed": 197277744,
+              "heapTotal": 352686080,
+              "external": 23666888,
+              "rss": 545206272,
+              "arrayBuffers": 12947669
+            },
+            "cpu": {
+              "user": 103,
+              "system": 8,
+              "total": 111
+            },
+            "timestamp": 1796915554783,
+            "label": "baseline"
+          },
+          "measurements": [
+            {
+              "memory": {
+                "heapUsed": 201502672,
+                "heapTotal": 352948224,
+                "external": 23756861,
+                "rss": 545206272,
+                "arrayBuffers": 13037642
+              },
+              "cpu": {
+                "user": 91331,
+                "system": 4146,
+                "total": 95477
+              },
+              "timestamp": 1796915554930,
+              "label": "final"
+            },
+            {
+              "memory": {
+                "heapUsed": 201504272,
+                "heapTotal": 352948224,
+                "external": 23756861,
+                "rss": 545206272,
+                "arrayBuffers": 13037642
+              },
+              "cpu": {
+                "user": 91380,
+                "system": 4149,
+                "total": 95529
+              },
+              "timestamp": 1796915554930,
+              "label": "final"
+            }
+          ],
+          "final": {
+            "memory": {
+              "heapUsed": 201504272,
+              "heapTotal": 352948224,
+              "external": 23756861,
+              "rss": 545206272,
+              "arrayBuffers": 13037642
+            },
+            "cpu": {
+              "user": 91380,
+              "system": 4149,
+              "total": 95529
+            },
+            "timestamp": 1796915554930,
+            "label": "final"
+          },
+          "timing": {
+            "startTime": 1796915554632,
+            "endTime": 1796915554930,
+            "durationMs": 298
+          },
+          "memoryDelta": {
+            "heapUsed": 4226528,
+            "heapTotal": 262144,
+            "rss": 0
+          },
+          "issues": []
+        },
+        {
+          "name": "no memory leak on repeated cache operations",
+          "project": "demo-e2e-cache",
+          "baseline": {
+            "memory": {
+              "heapUsed": 207736056,
+              "heapTotal": 361861120,
+              "external": 23863783,
+              "rss": 550064128,
+              "arrayBuffers": 13144564
+            },
+            "cpu": {
+              "user": 114,
+              "system": 7,
+              "total": 121
+            },
+            "timestamp": 1796915557200,
+            "label": "baseline"
+          },
+          "measurements": [
+            {
+              "memory": {
+                "heapUsed": 208126024,
+                "heapTotal": 361861120,
+                "external": 23864324,
+                "rss": 550064128,
+                "arrayBuffers": 13144564
+              },
+              "cpu": {
+                "user": 13247424,
+                "system": 39830,
+                "total": 13287254
+              },
+              "timestamp": 1796915561213,
+              "label": "final"
+            }
+          ],
+          "final": {
+            "memory": {
+              "heapUsed": 208126024,
+              "heapTotal": 361861120,
+              "external": 23864324,
+              "rss": 550064128,
+              "arrayBuffers": 13144564
+            },
+            "cpu": {
+              "user": 13247424,
+              "system": 39830,
+              "total": 13287254
+            },
+            "timestamp": 1796915561213,
+            "label": "final"
+          },
+          "timing": {
+            "startTime": 1796915557021,
+            "endTime": 1796915561213,
+            "durationMs": 4192
+          },
+          "memoryDelta": {
+            "heapUsed": 1189000,
+            "heapTotal": 0,
+            "rss": 0
+          },
+          "issues": [
+            {
+              "type": "memory-leak",
+              "severity": "error",
+              "message": "Memory leak detected: 1.88 MB growth over 30 iterations (R\u00b2=0.970)",
+              "metric": "heapUsed",
+              "actual": 1189000,
+              "expected": 1048576
+            }
+          ],
+          "leakDetectionResults": [
+            {
+              "hasLeak": true,
+              "leakSizePerIteration": 0,
+              "totalGrowth": 1189000,
+              "growthRate": 5754.01468298109,
+              "rSquared": 0.97,
+              "samples": [
+                207786672, 207827672, 207868672, 207909672, 207950672, 207991672, 208032672, 208073672, 208114672,
+                208155672, 208196672, 208237672, 208278672, 208319672, 208360672, 208401672, 208442672, 208483672,
+                208524672, 208565672, 208606672, 208647672, 208688672, 208729672, 208770672, 208811672, 208852672,
+                208893672, 208934672, 208975672
+              ],
+              "message": "Memory leak detected: 1.88 MB growth over 30 iterations (R\u00b2=0.970)",
+              "intervals": [
+                {
+                  "startIteration": 0,
+                  "endIteration": 9,
+                  "heapAtStart": 207786672,
+                  "heapAtEnd": 207816392,
+                  "delta": 29720,
+                  "deltaFormatted": "29.02 KB",
+                  "growthRatePerIteration": 3302.222222222222
+                },
+                {
+                  "startIteration": 10,
+                  "endIteration": 19,
+                  "heapAtStart": 207812008,
+                  "heapAtEnd": 207850192,
+                  "delta": 38184,
+                  "deltaFormatted": "37.29 KB",
+                  "growthRatePerIteration": 4242.666666666667
+                },
+                {
+                  "startIteration": 20,
+                  "endIteration": 29,
+                  "heapAtStart": 207889184,
+                  "heapAtEnd": 207946184,
+                  "delta": 57000,
+                  "deltaFormatted": "55.66 KB",
+                  "growthRatePerIteration": 6333.333333333333
+                }
+              ],
+              "durationMs": 3762,
+              "requestsPerSecond": 7.974481658692184
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

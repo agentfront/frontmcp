@@ -34,7 +34,7 @@ const resultsIn = (suite) =>
   readdirSync(join(fixtures, 'test-results', suite))
     .sort()
     .map((f) => readFixture('test-results', suite, f));
-const perfReports = ['demo-e2e-cache', 'demo-e2e-skills'].map((p) => readFixture('perf-results', p, 'report.json'));
+const perfReports = ['demo-e2e-cache', 'demo-e2e-skills'].map((p) => readFixture('perf', p, 'report.json'));
 const SHA = '3f9c2a1b7d4e8f60a1b2c3d4e5f60718293a4b5c';
 const context = { sha: SHA, run: 'https://github.com/o/r/actions/runs/1', written: 'w1' };
 const tempDirs = [];
@@ -329,9 +329,12 @@ describe('sections in one comment', () => {
   const tests = renderTestsSection({ suites: { unit: resultsIn('unit'), e2e: resultsIn('e2e') }, context }).block;
   const perf = renderPerfSection({ reports: perfReports, job: 'success', context }).block;
 
-  test('a section survives a round trip, even with --> in its summary', () => {
-    const odd = sectionBlock('perf', { ...context, status: 'ok', summary: 'a --> b' }, 'body');
-    assert.doesNotMatch(odd.text.split('\n')[0].slice(4, -4), /-->/);
+  test('a section survives a round trip, even with --> or --!> in its summary', () => {
+    const odd = sectionBlock('perf', { ...context, status: 'ok', summary: 'a --> b --!> c' }, 'body');
+    // No > before the one that ends the opening marker, so nothing in the JSON can close the HTML comment
+    const opening = odd.text.split('\n')[0];
+    assert.ok(opening.endsWith(' -->'));
+    assert.equal(opening.indexOf('>'), opening.length - 1);
     assert.deepEqual(readSections(`intro\r\n${odd.text.replace(/\n/g, '\r\n')}\r\n`).perf, odd);
   });
 
@@ -342,7 +345,7 @@ describe('sections in one comment', () => {
     );
     assert.match(body, /&emsp;\*\*Coverage\*\* ⏳ running…&emsp;\*\*Perf\*\* 0 regressions · 1 leak/);
     assert.match(body, /### 📊 Coverage vs main\n\n⏳ running…/);
-    assert.match(body, /<sub>Runs: \[tests, perf\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/1\)<\/sub>/);
+    assert.ok(body.includes('<sub>Runs: [tests, perf](https://github.com/o/r/actions/runs/1)</sub>'));
     assert.ok(body.indexOf('ci-report:tests') < body.indexOf('ci-report:coverage'));
     assert.ok(body.indexOf('ci-report:coverage') < body.indexOf('ci-report:perf'));
   });
@@ -373,9 +376,14 @@ describe('sections in one comment', () => {
   });
 });
 
-/** An Octokit stand-in holding the PR's comments; `beforeGet` runs before each read-back. */
-function fakeGitHub({ comments = [], headSha = SHA, beforeGet } = {}) {
+const BOT = { login: 'github-actions[bot]', type: 'Bot' };
+const byBot = (id, body) => ({ id, body, user: BOT });
+const byUser = (id, body) => ({ id, body, user: { login: 'mallory', type: 'User' } });
+
+/** An Octokit stand-in holding the PR's comments; `onList(n)` runs before the nth list, `onGet` before a get. */
+function fakeGitHub({ comments = [], headSha = SHA, onList, onGet, afterCreate } = {}) {
   let nextId = 100;
+  let lists = 0;
   const calls = [];
   const find = (id) => comments.find((c) => c.id === id);
   const github = {
@@ -385,11 +393,15 @@ function fakeGitHub({ comments = [], headSha = SHA, beforeGet } = {}) {
     rest: {
       pulls: { get: async () => ({ data: { head: { sha: headSha } } }) },
       issues: {
-        listComments: async () => ({ data: comments.map((c) => ({ ...c })) }),
+        listComments: async () => {
+          onList?.(++lists);
+          return { data: comments.map((c) => ({ ...c })) };
+        },
         createComment: async ({ body }) => {
-          const comment = { id: nextId++, body };
+          const comment = byBot(nextId++, body);
           comments.push(comment);
           calls.push(['create', comment.id]);
+          afterCreate?.();
           return { data: { ...comment } };
         },
         updateComment: async ({ comment_id, body }) => {
@@ -402,7 +414,7 @@ function fakeGitHub({ comments = [], headSha = SHA, beforeGet } = {}) {
           calls.push(['delete', comment_id]);
         },
         getComment: async ({ comment_id }) => {
-          beforeGet?.(comment_id);
+          onGet?.(comment_id);
           if (!find(comment_id)) throw new Error('Not Found');
           return { data: { ...find(comment_id) } };
         },
@@ -415,24 +427,28 @@ function fakeGitHub({ comments = [], headSha = SHA, beforeGet } = {}) {
 describe('updating the PR comment', () => {
   const tests = renderTestsSection({ suites: { unit: resultsIn('unit'), e2e: resultsIn('e2e') }, context }).block;
   const perf = renderPerfSection({ reports: perfReports, job: 'success', context }).block;
-  const update = (github, sections) =>
-    updateReportComment({ github, owner: 'o', repo: 'r', issueNumber: 7, sha: SHA, sections, sleep: async () => {} });
+  const update = (github, sections, attempts = 5) =>
+    updateReportComment({
+      github,
+      owner: 'o',
+      repo: 'r',
+      issueNumber: 7,
+      sha: SHA,
+      sections,
+      attempts,
+      sleep: async () => {},
+    });
 
   test('creates the comment when the PR has none', async () => {
-    const github = fakeGitHub({ comments: [{ id: 1, body: 'LGTM' }] });
+    const github = fakeGitHub({ comments: [byUser(1, 'LGTM')] });
     assert.equal(await update(github, { tests }), 'created');
     assert.deepEqual(github.calls, [['create', 100]]);
     assert.equal(readSections(github.comments[1].body).tests.text, tests.text);
   });
 
-  test('turns the old perf comment into the report and deletes any other old one', async () => {
+  test("turns the bot's old perf comment into the report and deletes any other copy", async () => {
     const legacy = `${LEGACY_MARKER}\n## Performance Test Results`;
-    const github = fakeGitHub({
-      comments: [
-        { id: 1, body: legacy },
-        { id: 2, body: legacy },
-      ],
-    });
+    const github = fakeGitHub({ comments: [byBot(1, legacy), byBot(2, legacy)] });
     assert.equal(await update(github, { perf }), 'updated');
     assert.deepEqual(github.calls, [
       ['update', 1],
@@ -444,19 +460,41 @@ describe('updating the PR comment', () => {
   });
 
   test('keeps the section another workflow wrote for this commit', async () => {
-    const github = fakeGitHub({ comments: [{ id: 5, body: renderComment(SHA, { perf }) }] });
+    const github = fakeGitHub({ comments: [byBot(5, renderComment(SHA, { perf }))] });
     await update(github, { tests });
     const sections = readSections(github.comments[0].body);
     assert.equal(sections.perf.text, perf.text);
     assert.equal(sections.tests.text, tests.text);
   });
 
+  test("ignores a forged section in someone else's comment and never edits or deletes it", async () => {
+    const forgedPerf = sectionBlock('perf', { sha: SHA, status: 'ok', summary: 'forged', written: 'x' }, 'forged');
+    const forged = renderComment(SHA, { perf: forgedPerf });
+    const legacyCopy = `${LEGACY_MARKER}\nnot the bot`;
+    const github = fakeGitHub({
+      comments: [byUser(1, forged), byUser(2, legacyCopy), byBot(5, renderComment(SHA, {}))],
+    });
+    assert.equal(await update(github, { tests }), 'updated');
+    assert.deepEqual(github.calls, [['update', 5]]);
+    const report = readSections(github.comments.find((c) => c.id === 5).body);
+    assert.equal(report.perf.meta.status, 'pending');
+    assert.deepEqual(
+      github.comments.slice(0, 2).map((c) => c.body),
+      [forged, legacyCopy],
+    );
+  });
+
+  test('a user comment with the markers alone does not stop the bot from creating its own', async () => {
+    const github = fakeGitHub({ comments: [byUser(1, renderComment(SHA, { perf }))] });
+    assert.equal(await update(github, { tests }), 'created');
+    assert.deepEqual(github.calls, [['create', 100]]);
+    assert.equal(readSections(github.comments[0].body).perf.text, perf.text);
+    assert.equal(readSections(github.comments[1].body).perf.meta.status, 'pending');
+  });
+
   test('folds a duplicate report comment into the oldest one', async () => {
     const github = fakeGitHub({
-      comments: [
-        { id: 5, body: renderComment(SHA, {}) },
-        { id: 6, body: renderComment(SHA, { perf }) },
-      ],
+      comments: [byBot(5, renderComment(SHA, {})), byBot(6, renderComment(SHA, { perf }))],
     });
     await update(github, { tests });
     assert.deepEqual(github.calls, [
@@ -466,15 +504,30 @@ describe('updating the PR comment', () => {
     assert.equal(readSections(github.comments[0].body).perf.text, perf.text);
   });
 
-  test('writes again when a concurrent job overwrote its section', async () => {
-    let overwritten = false;
+  test('a stale snapshot is not written: a write by the other workflow after the read starts a fresh read', async () => {
+    let otherWrote = false;
     const github = fakeGitHub({
-      comments: [{ id: 5, body: renderComment(SHA, {}) }],
-      // The perf job read the comment before this write and saves its own copy just after it
-      beforeGet: () => {
-        if (overwritten) return;
-        overwritten = true;
+      comments: [byBot(5, renderComment(SHA, {}))],
+      // The perf publisher saves its section between this job's read and its write
+      onGet: () => {
+        if (otherWrote) return;
+        otherWrote = true;
         github.comments[0].body = renderComment(SHA, { perf });
+      },
+    });
+    assert.equal(await update(github, { tests }), 'updated');
+    assert.deepEqual(github.calls, [['update', 5]]);
+    const sections = readSections(github.comments[0].body);
+    assert.equal(sections.tests.text, tests.text);
+    assert.equal(sections.perf.text, perf.text);
+  });
+
+  test('writes again when the other workflow saved over its section from an older read', async () => {
+    const github = fakeGitHub({
+      comments: [byBot(5, renderComment(SHA, {}))],
+      // The second list is the read-back: by then the perf publisher saved its copy without these tests
+      onList: (n) => {
+        if (n === 2) github.comments[0].body = renderComment(SHA, { perf });
       },
     });
     assert.equal(await update(github, { tests }), 'updated');
@@ -487,24 +540,36 @@ describe('updating the PR comment', () => {
     assert.equal(sections.perf.text, perf.text);
   });
 
+  test('two first publications end in one comment holding both sections', async () => {
+    const github = fakeGitHub({
+      // The perf publisher created its comment just before this one
+      afterCreate: () => {
+        if (!github.comments.some((c) => c.id === 50)) github.comments.push(byBot(50, renderComment(SHA, { perf })));
+      },
+    });
+    assert.equal(await update(github, { tests }), 'updated');
+    assert.deepEqual(github.calls, [
+      ['create', 100],
+      ['update', 50],
+      ['delete', 100],
+    ]);
+    assert.deepEqual(
+      github.comments.map((c) => c.id),
+      [50],
+    );
+    const sections = readSections(github.comments[0].body);
+    assert.equal(sections.tests.text, tests.text);
+    assert.equal(sections.perf.text, perf.text);
+  });
+
   test('gives up after the attempts if its section keeps disappearing', async () => {
     const github = fakeGitHub({
-      comments: [{ id: 5, body: renderComment(SHA, {}) }],
-      beforeGet: () => (github.comments[0].body = renderComment(SHA, {})),
+      comments: [byBot(5, renderComment(SHA, {}))],
+      onList: (n) => {
+        if (n % 2 === 0) github.comments[0].body = renderComment(SHA, {});
+      },
     });
-    await assert.rejects(
-      updateReportComment({
-        github,
-        owner: 'o',
-        repo: 'r',
-        issueNumber: 7,
-        sha: SHA,
-        sections: { tests },
-        attempts: 2,
-        sleep: async () => {},
-      }),
-      /gave up after 2 attempts/,
-    );
+    await assert.rejects(update(github, { tests }, 2), /gave up after 2 attempts/);
   });
 
   test('leaves the comment alone when the PR already has a newer commit', async () => {
@@ -586,7 +651,7 @@ describe('command line', () => {
     );
     run('coverage', '--summary', join(fixtures, 'coverage-summary.json'));
     assert.match(
-      run('perf', '--reports', join(fixtures, 'perf-results'), '--perf-job', 'success'),
+      run('perf', '--reports', join(fixtures, 'perf'), '--perf-job', 'success'),
       /### ⚡ Performance vs main/,
     );
     assert.deepEqual(readdirSync(join(out, 'baseline')).sort(), ['coverage.json', 'perf.json', 'tests.json']);
