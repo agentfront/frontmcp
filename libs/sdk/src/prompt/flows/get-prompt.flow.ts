@@ -313,8 +313,8 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     if (!prompt || !publicAccess || callerCtx?.agentPrivateCall) return;
     await enforcePublicAccess(
       publicAccess,
-      { kind: 'prompt', names: [prompt.fullName || prompt.name, prompt.name] },
-      this.scope.publicAccessGuard,
+      { kind: 'prompt', fullName: prompt.fullName, name: prompt.name },
+      this.scope,
       buildPartitionContext(this.tryGetContext()),
     );
   }

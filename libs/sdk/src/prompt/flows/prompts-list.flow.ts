@@ -15,7 +15,7 @@ import 'reflect-metadata';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { ListPromptsRequestSchema, ListPromptsResultSchema, type Prompt } from '@frontmcp/protocol';
 
-import { isPubliclyListed, publicAccessFor } from '../../auth/public-access.utils';
+import { publicAccessFor, publicAccessMatcher } from '../../auth/public-access.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
@@ -276,11 +276,10 @@ export default class PromptsListFlow extends FlowBase<typeof name> {
     const ctx = (this.rawInput as Record<string, unknown>)['ctx'] as Record<string, unknown> | undefined;
     const publicAccess = publicAccessFor(this.scope.auth?.options, ctx?.['authInfo']);
     if (!publicAccess || ctx?.['agentPrivateCall'] === true) return;
+    const isListed = publicAccessMatcher(this.scope, publicAccess, 'prompts');
     this.state.set(
       'prompts',
-      this.state.required.prompts.filter(({ prompt }) =>
-        isPubliclyListed(publicAccess, 'prompts', [prompt.fullName, prompt.name]),
-      ),
+      this.state.required.prompts.filter(({ prompt }) => isListed(prompt)),
     );
   }
 
