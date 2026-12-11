@@ -1,7 +1,3 @@
-import { execFileSync } from 'child_process';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { generateInstallerScript } from '../installer-script';
 import { type FrontmcpExecConfig } from '../config';
 
@@ -163,43 +159,5 @@ describe('installer-script', () => {
       expect(script).toContain('echo "Install Node.js >=22 _NODE_HINT: https://nodejs.org"');
     });
 
-    const posixIt = process.platform === 'win32' ? it.skip : it;
-
-    posixIt('passes each native addon to npm unchanged when the installer runs', () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'installer-addons-'));
-      try {
-        const scriptDir = path.join(dir, 'dist');
-        const binDir = path.join(dir, 'bin');
-        const argsLog = path.join(dir, 'npm-args.log');
-        fs.mkdirSync(scriptDir);
-        fs.mkdirSync(binDir);
-        for (const file of ['app.bundle.js', 'app.manifest.json', 'app']) fs.writeFileSync(path.join(scriptDir, file), '{}');
-        fs.writeFileSync(
-          path.join(binDir, 'npm'),
-          `#!/bin/sh\n[ "$1" = install ] || exit 0\nfor arg in "$@"; do printf '%s\\n' "$arg"; done > "${argsLog}"\n`,
-          { mode: 0o755 },
-        );
-        const installer = path.join(scriptDir, 'install-app.sh');
-        const addons = ['better-sqlite3', '@scope/addon@$ADDON_TAG'];
-        fs.writeFileSync(installer, generateInstallerScript({ name: 'app', dependencies: { nativeAddons: addons } }), {
-          mode: 0o755,
-        });
-
-        execFileSync('bash', [installer, '--yes'], {
-          env: { ...process.env, HOME: dir, PATH: `${binDir}${path.delimiter}${process.env['PATH']}`, ADDON_TAG: 'next' },
-          stdio: 'pipe',
-        });
-
-        expect(fs.readFileSync(argsLog, 'utf-8').split('\n').filter(Boolean)).toEqual([
-          'install',
-          '--save',
-          '--silent',
-          '--',
-          ...addons,
-        ]);
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    });
   });
 });

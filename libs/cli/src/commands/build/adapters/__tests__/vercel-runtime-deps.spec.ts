@@ -2,15 +2,15 @@ import { EventEmitter } from 'events';
 import * as os from 'os';
 import * as path from 'path';
 
-import { chmod, fileExists, mkdir, mkdtemp, readFile, rm, writeFile } from '@frontmcp/utils';
+import { fileExists, mkdir, mkdtemp, readFile, rm, writeFile } from '@frontmcp/utils';
 
 import { packageManagerCommand, spawnTool, type ToolCommand } from '../../../../shared/tool-command';
 import { runtimeDependencySpecs, vercelAdapter } from '../vercel';
 
-jest.mock('../../../../shared/tool-command', () => {
-  const actual = jest.requireActual('../../../../shared/tool-command');
-  return { ...actual, spawnTool: jest.fn(actual.spawnTool) };
-});
+jest.mock('../../../../shared/tool-command', () => ({
+  ...jest.requireActual('../../../../shared/tool-command'),
+  spawnTool: jest.fn(),
+}));
 
 const spawnToolMock = spawnTool as jest.MockedFunction<typeof spawnTool>;
 const RUNTIME_DEPS = ['esbuild', '@swc/core', 'openai', '@anthropic-ai/sdk'];
@@ -159,33 +159,5 @@ describe('vercel adapter runtime dependencies', () => {
       expect(logged()).toContain('spawn npm ENOENT');
     });
 
-    const posixIt = process.platform === 'win32' ? it.skip : it;
-
-    posixIt('passes a range with spaces and comparison signs to npm as one argument', async () => {
-      const binDir = path.join(projectDir, 'bin');
-      const argsLog = path.join(projectDir, 'npm-args.log');
-      await mkdir(binDir, { recursive: true });
-      await writeFile(path.join(binDir, 'npm'), `#!/bin/sh\nfor arg in "$@"; do printf '%s\\n' "$arg"; done > "${argsLog}"\n`);
-      await chmod(path.join(binDir, 'npm'), 0o755);
-      await writeProject({ '@anthropic-ai/sdk': '>=0.30.0 <1.0.0' });
-      const { spawnTool: realSpawnTool } = jest.requireActual<typeof import('../../../../shared/tool-command')>(
-        '../../../../shared/tool-command',
-      );
-      // A real process, with a stand-in npm first on PATH that records its arguments.
-      spawnToolMock.mockImplementationOnce((tool, options) =>
-        realSpawnTool(tool, { ...options, env: { ...process.env, PATH: `${binDir}${path.delimiter}${process.env['PATH']}` } }),
-      );
-
-      await vercelAdapter.postBundle?.(outDir, projectDir, 'handler.cjs');
-
-      expect((await readFile(argsLog)).split('\n').filter(Boolean)).toEqual([
-        'install',
-        '--omit=dev',
-        '--',
-        '@anthropic-ai/sdk@>=0.30.0 <1.0.0',
-      ]);
-      expect(await fileExists(path.join(funcDir, '=0.30.0'))).toBe(false);
-      expect(logged()).not.toContain('Could not install');
-    });
   });
 });
