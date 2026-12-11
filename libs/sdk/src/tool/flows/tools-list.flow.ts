@@ -380,7 +380,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
   async filterByPublicAccess() {
     const publicAccess = publicAccessFor(this.scope.auth?.options, this.state.authInfo);
     if (!publicAccess) return;
-    const isListed = publicAccessMatcher(this.scope, publicAccess, 'tools');
+    const isListed = await publicAccessMatcher(this.scope, publicAccess, 'tools');
     this.state.set(
       'tools',
       this.state.required.tools.filter(({ tool }) => isListed(tool)),

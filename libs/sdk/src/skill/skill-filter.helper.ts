@@ -186,7 +186,7 @@ export async function skillToolsListedFor<T extends LoadedSkillTools>(
   if (!tools || loaded.availableTools.length === 0 || (!publicAccess && (!engine || !contextBuilder))) return loaded;
   const toolsByName = firstToolsByName(tools.getTools(true));
   const caller = normalizeAuthInfoForAuthorities(authInfo);
-  const isPublic = publicAccess && publicAccessMatcher(scope, publicAccess, 'tools');
+  const isPublic = publicAccess && (await publicAccessMatcher(scope, publicAccess, 'tools'));
   const listed = await Promise.all(
     loaded.availableTools.map(async (name) => {
       const tool = toolsByName.get(name);

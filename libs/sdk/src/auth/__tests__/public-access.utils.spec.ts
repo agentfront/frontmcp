@@ -25,17 +25,21 @@ const entry = (app: string, name: string, hidden = false): FakeEntry => ({ name,
 function fakeScope(
   tools: FakeEntry[],
   prompts: FakeEntry[] = [],
-  remote: { tools?: FakeEntry[]; prompts?: FakeEntry[] } = {},
+  remote: { tools?: FakeEntry[]; prompts?: FakeEntry[]; loadsLater?: boolean } = {},
 ) {
   const registryOf =
     (all: () => FakeEntry[]) =>
     (includeHidden = false) =>
       all().filter((one) => includeHidden || !one.hidden);
   const warn = jest.fn();
+  let remoteLoaded = !remote.loadsLater;
   const remoteApp = {
     isRemote: true,
-    tools: { getTools: registryOf(() => remote.tools ?? []) },
-    prompts: { getPrompts: registryOf(() => remote.prompts ?? []) },
+    tools: { getTools: registryOf(() => (remoteLoaded ? (remote.tools ?? []) : [])) },
+    prompts: { getPrompts: registryOf(() => (remoteLoaded ? (remote.prompts ?? []) : [])) },
+    ensureCapabilitiesLoaded: jest.fn(async () => {
+      remoteLoaded = true;
+    }),
   };
   const localApp = { isRemote: false, tools: { getTools: () => [entry('local', 'search')] } };
   const scope = {
@@ -45,7 +49,7 @@ function fakeScope(
     providers: { getRegistries: () => [{ getApps: () => [localApp, remoteApp] }] },
     publicAccessGuard: undefined,
   };
-  return { scope: scope as unknown as PublicAccessScope, warn, tools, prompts };
+  return { scope: scope as unknown as PublicAccessScope, warn, tools, prompts, remoteApp };
 }
 
 const access = (config: Partial<PublicAccessConfig>) => config as PublicAccessConfig;
@@ -55,16 +59,16 @@ describe('isPubliclyListed', () => {
     throw new Error('read the scope names for a list that does not need them');
   };
 
-  it("allows every entry for 'all' and for a kind left out, without reading the scope's names", () => {
+  it("allows every entry for 'all' and for a kind left out, without reading the scope's names", async () => {
     expect(isPubliclyListed(access({ tools: 'all' }), 'tools', entry('desk', 'search'), never)).toBe(true);
     expect(isPubliclyListed(access({ prompts: [] }), 'tools', entry('desk', 'search'), never)).toBe(true);
   });
 
-  it('allows no entry for an empty list', () => {
+  it('allows no entry for an empty list', async () => {
     expect(isPubliclyListed(access({ tools: [] }), 'tools', entry('desk', 'search'), () => false)).toBe(false);
   });
 
-  it('allows an entry by its full name, whether or not its bare name is shared', () => {
+  it('allows an entry by its full name, whether or not its bare name is shared', async () => {
     expect(isPubliclyListed(access({ tools: ['desk:search'] }), 'tools', entry('desk', 'search'), () => true)).toBe(
       true,
     );
@@ -73,30 +77,30 @@ describe('isPubliclyListed', () => {
     );
   });
 
-  it('allows an entry by its bare name only when no other app has that name', () => {
+  it('allows an entry by its bare name only when no other app has that name', async () => {
     expect(isPubliclyListed(access({ tools: ['search'] }), 'tools', entry('desk', 'search'), () => false)).toBe(true);
     expect(isPubliclyListed(access({ tools: ['search'] }), 'tools', entry('desk', 'search'), () => true)).toBe(false);
   });
 
-  it('does not ask about a bare name the list does not hold', () => {
+  it('does not ask about a bare name the list does not hold', async () => {
     expect(isPubliclyListed(access({ tools: ['other'] }), 'tools', entry('desk', 'search'), never)).toBe(false);
   });
 });
 
 describe('publicAccessMatcher', () => {
-  it('allows the entry of a bare name one app has', () => {
+  it('allows the entry of a bare name one app has', async () => {
     const { scope, warn } = fakeScope([entry('desk', 'search'), entry('billing', 'charge')]);
-    const isListed = publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools');
+    const isListed = await publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools');
 
     expect(isListed(entry('desk', 'search'))).toBe(true);
     expect(isListed(entry('billing', 'charge'))).toBe(false);
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('allows neither entry of a bare name two apps have, and each by its full name', () => {
+  it('allows neither entry of a bare name two apps have, and each by its full name', async () => {
     const { scope } = fakeScope([entry('desk', 'search'), entry('billing', 'search')]);
-    const bare = publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools');
-    const qualified = publicAccessMatcher(scope, access({ tools: ['desk:search'] }), 'tools');
+    const bare = await publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools');
+    const qualified = await publicAccessMatcher(scope, access({ tools: ['desk:search'] }), 'tools');
 
     expect(bare(entry('desk', 'search'))).toBe(false);
     expect(bare(entry('billing', 'search'))).toBe(false);
@@ -104,54 +108,81 @@ describe('publicAccessMatcher', () => {
     expect(qualified(entry('billing', 'search'))).toBe(false);
   });
 
-  it('counts a hidden entry of another app', () => {
+  it('counts a hidden entry of another app', async () => {
     const { scope } = fakeScope([entry('desk', 'search'), entry('billing', 'search', true)]);
 
-    expect(publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools')(entry('desk', 'search'))).toBe(false);
+    expect((await publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools'))(entry('desk', 'search'))).toBe(
+      false,
+    );
   });
 
-  it("counts a remote app's entry that is not in the scope's registry", () => {
+  it("counts a remote app's entry that is not in the scope's registry", async () => {
     const { scope } = fakeScope([entry('desk', 'search')], [], { tools: [entry('crm', 'search', true)] });
 
-    expect(publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools')(entry('desk', 'search'))).toBe(false);
+    expect((await publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools'))(entry('desk', 'search'))).toBe(
+      false,
+    );
   });
 
-  it('counts one entry the scope and a remote app both hold once', () => {
+  it("loads a remote app's entries before deciding on a bare name", async () => {
+    const { scope, remoteApp } = fakeScope([entry('desk', 'search')], [entry('desk', 'summarize')], {
+      tools: [entry('crm', 'search')],
+      prompts: [entry('crm', 'summarize')],
+      loadsLater: true,
+    });
+
+    const tools = await publicAccessMatcher(scope, access({ tools: ['search', 'crm:search'] }), 'tools');
+    const prompts = await publicAccessMatcher(scope, access({ prompts: ['summarize'] }), 'prompts');
+
+    expect(remoteApp.ensureCapabilitiesLoaded).toHaveBeenCalled();
+    expect(tools(entry('desk', 'search'))).toBe(false);
+    expect(tools(entry('crm', 'search'))).toBe(true);
+    expect(prompts(entry('desk', 'summarize'))).toBe(false);
+  });
+
+  it("does not load remote apps for 'all'", async () => {
+    const { scope, remoteApp } = fakeScope([entry('desk', 'search')], [], { loadsLater: true });
+
+    expect((await publicAccessMatcher(scope, access({ tools: 'all' }), 'tools'))(entry('desk', 'search'))).toBe(true);
+    expect(remoteApp.ensureCapabilitiesLoaded).not.toHaveBeenCalled();
+  });
+
+  it('counts one entry the scope and a remote app both hold once', async () => {
     const shared = entry('crm', 'search');
     const { scope } = fakeScope([shared], [], { tools: [shared] });
 
-    expect(publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools')(shared)).toBe(true);
+    expect((await publicAccessMatcher(scope, access({ tools: ['search'] }), 'tools'))(shared)).toBe(true);
   });
 
-  it('reads the entries the scope has when it is made, so one added later counts', () => {
+  it('reads the entries the scope has when it is made, so one added later counts', async () => {
     const { scope, tools } = fakeScope([entry('desk', 'search')]);
     const config = access({ tools: ['search'] });
 
-    expect(publicAccessMatcher(scope, config, 'tools')(entry('desk', 'search'))).toBe(true);
+    expect((await publicAccessMatcher(scope, config, 'tools'))(entry('desk', 'search'))).toBe(true);
     tools.push(entry('billing', 'search'));
-    expect(publicAccessMatcher(scope, config, 'tools')(entry('desk', 'search'))).toBe(false);
+    expect((await publicAccessMatcher(scope, config, 'tools'))(entry('desk', 'search'))).toBe(false);
   });
 
-  it('counts prompts apart from tools', () => {
+  it('counts prompts apart from tools', async () => {
     const { scope } = fakeScope(
       [entry('desk', 'summarize'), entry('billing', 'summarize')],
       [entry('desk', 'summarize'), entry('billing', 'other')],
     );
 
-    expect(publicAccessMatcher(scope, access({ prompts: ['summarize'] }), 'prompts')(entry('desk', 'summarize'))).toBe(
-      true,
-    );
-    expect(publicAccessMatcher(scope, access({ tools: ['summarize'] }), 'tools')(entry('desk', 'summarize'))).toBe(
-      false,
-    );
+    expect(
+      (await publicAccessMatcher(scope, access({ prompts: ['summarize'] }), 'prompts'))(entry('desk', 'summarize')),
+    ).toBe(true);
+    expect(
+      (await publicAccessMatcher(scope, access({ tools: ['summarize'] }), 'tools'))(entry('desk', 'summarize')),
+    ).toBe(false);
   });
 
-  it('warns once about a shared bare name the list holds, naming the full names to list', () => {
+  it('warns once about a shared bare name the list holds, naming the full names to list', async () => {
     const { scope, warn } = fakeScope([entry('desk', 'search'), entry('billing', 'search')]);
     const config = access({ tools: ['search'] });
 
-    publicAccessMatcher(scope, config, 'tools')(entry('desk', 'search'));
-    publicAccessMatcher(scope, config, 'tools')(entry('billing', 'search'));
+    (await publicAccessMatcher(scope, config, 'tools'))(entry('desk', 'search'));
+    (await publicAccessMatcher(scope, config, 'tools'))(entry('billing', 'search'));
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('publicAccess.tools lists "search"');
@@ -160,7 +191,7 @@ describe('publicAccessMatcher', () => {
 });
 
 describe('warnSharedPublicAccessNames', () => {
-  it('warns once per bare name the lists hold that more than one app has', () => {
+  it('warns once per bare name the lists hold that more than one app has', async () => {
     const { scope, warn } = fakeScope(
       [entry('desk', 'search'), entry('billing', 'search'), entry('desk', 'charge')],
       [entry('desk', 'summarize'), entry('billing', 'summarize')],
@@ -169,7 +200,7 @@ describe('warnSharedPublicAccessNames', () => {
 
     warnSharedPublicAccessNames(scope, config);
     warnSharedPublicAccessNames(scope, config);
-    publicAccessMatcher(scope, config, 'tools')(entry('desk', 'search'));
+    (await publicAccessMatcher(scope, config, 'tools'))(entry('desk', 'search'));
 
     expect(warn.mock.calls.map(([message]) => (message as string).split(',')[0])).toEqual([
       'publicAccess.tools lists "search"',
@@ -177,7 +208,7 @@ describe('warnSharedPublicAccessNames', () => {
     ]);
   });
 
-  it("warns about nothing for 'all', a left-out list, or no publicAccess", () => {
+  it("warns about nothing for 'all', a left-out list, or no publicAccess", async () => {
     const { scope, warn } = fakeScope([entry('desk', 'search'), entry('billing', 'search')]);
 
     warnSharedPublicAccessNames(scope, access({ tools: 'all' }));
