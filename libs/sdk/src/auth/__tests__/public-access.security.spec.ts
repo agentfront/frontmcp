@@ -21,7 +21,10 @@ import {
   type LogRecord,
 } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { McpClientService } from '../../remote-mcp/mcp-client.service';
+import type { McpClientConnection, McpRemoteCapabilities } from '../../remote-mcp/mcp-client.types';
 import { type Scope } from '../../scope/scope.instance';
+import { skillToolsListedFor } from '../../skill/skill-filter.helper';
 import { markTaskRunContext } from '../../task/helpers/task-run-context';
 import { ToolInstance } from '../../tool/tool.instance';
 
@@ -369,5 +372,100 @@ describe('publicAccess listing a bare name two apps share', () => {
       'desk.search',
     ]);
     expect(JSON.stringify(called)).toContain('billing results');
+  });
+});
+
+describe('publicAccess and remote apps whose entries load on first use', () => {
+  const upstream: McpRemoteCapabilities = {
+    tools: [{ name: 'search', description: 'Search', inputSchema: { type: 'object', properties: {} } }],
+    resources: [],
+    resourceTemplates: [],
+    prompts: [{ name: 'summarize', description: 'Summarize' }],
+    fetchedAt: new Date(),
+  };
+
+  beforeEach(() => {
+    jest
+      .spyOn(McpClientService.prototype, 'connect')
+      .mockImplementation(async () => ({ status: 'connected' }) as unknown as McpClientConnection);
+    jest.spyOn(McpClientService.prototype, 'discoverCapabilities').mockResolvedValue(upstream);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** Two remote apps under one namespace, so both name their entries `crm.search` and `crm.summarize`; only the first is loaded. */
+  async function withOneLoaded(publicAccess: { tools: string[]; prompts: string[]; resources?: string[] }) {
+    const server = await createTestFetchServer({
+      info: { name: 'desk', version: '1.0.0' },
+      apps: [
+        App.remote('http://localhost:65530/mcp', { name: 'crm-eu', namespace: 'crm' }),
+        App.remote('http://localhost:65531/mcp', { name: 'crm-us', namespace: 'crm' }),
+      ],
+      auth: { mode: 'public', publicAccess },
+    });
+    servers.push(server);
+    const scope = server.instance.getScopes()[0] as Scope | undefined;
+    if (!scope) throw new Error('the server config produced no scope');
+    const [first, second] = scope.providers.getRegistries('AppRegistry').flatMap((registry) => registry.getApps());
+    await (first as unknown as { ensureCapabilitiesLoaded(): Promise<void> }).ensureCapabilitiesLoaded();
+    return { server, scope, unloaded: second };
+  }
+
+  it('loads every remote app before deciding on a bare name in a completion', async () => {
+    const { server, unloaded } = await withOneLoaded({ tools: [], prompts: ['crm.summarize'] });
+    expect(unloaded?.prompts.getPrompts(true)).toEqual([]);
+
+    const completion = await (
+      await session(server)
+    )('completion/complete', {
+      ref: { type: 'ref/prompt', name: 'crm.summarize' },
+      argument: { name: 'topic', value: 'b' },
+    });
+
+    expect(JSON.stringify(completion)).toContain('not available to anonymous callers');
+  });
+
+  it("loads every remote app before deciding on a bare name in a skill's tool listing", async () => {
+    const { scope } = await withOneLoaded({ tools: ['crm.search'], prompts: [] });
+
+    const listed = await skillToolsListedFor(
+      scope,
+      { availableTools: ['crm.search'], missingTools: [], isComplete: true, skill: { name: 'triage' } },
+      {},
+    );
+
+    expect(listed.availableTools).toEqual([]);
+  });
+
+  it('loads every remote app before deciding on a bare resource name in a subscription or a read', async () => {
+    jest.spyOn(McpClientService.prototype, 'discoverCapabilities').mockImplementation(async (appId: string) => ({
+      ...upstream,
+      resources: [{ name: 'status', uri: `${appId}://status`, mimeType: 'text/plain' }],
+    }));
+    const { server, scope } = await withOneLoaded({ tools: [], prompts: [], resources: ['crm.status'] });
+    expect(scope.resources.getResources(true).map(({ uri }) => uri)).toEqual(['crm-eu://status']);
+
+    const subscribe = scope.runFlowForOutput('resources:subscribe', {
+      request: { method: 'resources/subscribe', params: { uri: 'crm-eu://status' } },
+      ctx: { authInfo: {} },
+    });
+    const read = await (await session(server))('resources/read', { uri: 'crm-eu://status' });
+
+    await expect(subscribe).rejects.toThrow('not available to anonymous callers');
+    expect(JSON.stringify(read)).toContain('not available to anonymous callers');
+  });
+
+  it('allows a remote entry by its full name', async () => {
+    const { scope } = await withOneLoaded({ tools: ['crm-eu.crm.search'], prompts: [] });
+
+    const listed = await skillToolsListedFor(
+      scope,
+      { availableTools: ['crm.search'], missingTools: [], isComplete: true, skill: { name: 'triage' } },
+      {},
+    );
+
+    expect(listed.availableTools).toEqual(['crm.search']);
   });
 });

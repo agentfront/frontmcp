@@ -25,13 +25,13 @@ interface ResourceCallContext {
  * caller or a server without `publicAccess`, and for an anonymous caller the ones `publicAccess.resources` lists. A
  * skill's `SKILL.md` is left to the skills listing rules, as reading it is.
  */
-export function publicResourceFilter(
+export async function publicResourceFilter(
   scope: Pick<ScopeEntry, 'auth'> & PublicAccessScope,
   ctx: ResourceCallContext | undefined,
-): ((resource: ResourceEntry) => boolean) | undefined {
+): Promise<((resource: ResourceEntry) => boolean) | undefined> {
   const publicAccess = publicAccessFor(scope.auth?.options, ctx?.authInfo);
   if (!publicAccess || ctx?.agentPrivateCall === true) return undefined;
-  const isListed = publicAccessMatcher(scope, publicAccess, 'resources');
+  const isListed = await publicAccessMatcher(scope, publicAccess, 'resources');
   return (resource) =>
     isSkillUri(resource.isTemplate ? resource.uriTemplate : resource.uri) || isListed(publicResourceEntry(resource));
 }
@@ -66,7 +66,7 @@ export async function enforceResourcePublicAccess(
     const toolName = scope.toolUI?.widgetToolName(uri);
     if (toolName === undefined) return;
     const tool = lookupTool(scope, toolName);
-    if (!publicAccessMatcher(scope, publicAccess, 'tools')(tool ?? { name: toolName })) {
+    if (!(await publicAccessMatcher(scope, publicAccess, 'tools'))(tool ?? { name: toolName })) {
       throw new PublicAccessDeniedError('resource', uri);
     }
     if (count) await countPublicAccessCall(publicAccess, guard, partition);

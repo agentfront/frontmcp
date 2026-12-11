@@ -280,7 +280,7 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
   @Stage('filterByPublicAccess')
   async filterByPublicAccess() {
     const ctx = (this.rawInput as { ctx?: { authInfo?: unknown; agentPrivateCall?: boolean } } | undefined)?.ctx;
-    const isListed = publicResourceFilter(this.scope, ctx);
+    const isListed = await publicResourceFilter(this.scope, ctx);
     if (!isListed) return;
     this.state.set(
       'resources',

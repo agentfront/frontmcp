@@ -1,6 +1,7 @@
 import { isAnonymousSubject, publicAccessResourcesOf, type PublicAccessConfig } from '@frontmcp/auth';
 import { type GuardManager, type PartitionKeyContext } from '@frontmcp/guard';
 
+import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
 import type { ScopeEntry } from '../common';
 import { PublicAccessDeniedError, RateLimitError } from '../errors';
 
@@ -50,13 +51,16 @@ export function isPubliclyListed(
 
 /**
  * {@link isPubliclyListed} for the entries of `kind` in `scope`, counting the scope's entries as they are on the first
- * bare-name check (hidden ones and remote apps' included). A shared bare name `publicAccess` lists is warned about once.
+ * bare-name check (hidden ones and remote apps' included, remote apps loaded first). A shared bare name `publicAccess`
+ * lists is warned about once.
  */
-export function publicAccessMatcher(
+export async function publicAccessMatcher(
   scope: PublicAccessScope,
   publicAccess: Partial<Pick<PublicAccessConfig, 'tools' | 'prompts' | 'resources'>>,
   kind: PublicAccessKind,
-): (entry: PublicAccessEntryNames) => boolean {
+): Promise<(entry: PublicAccessEntryNames) => boolean> {
+  const allowed = kind === 'resources' ? publicAccessResourcesOf(publicAccess) : publicAccess[kind];
+  if (Array.isArray(allowed)) await loadRemoteAppCapabilities(scope);
   const isSharedName = sharedNameCheck(scope, kind);
   return (entry) => isPubliclyListed(publicAccess, kind, entry, isSharedName);
 }
@@ -152,7 +156,7 @@ export async function enforcePublicAccess(
   partition: PartitionKeyContext | undefined,
   options: { count?: boolean } = {},
 ): Promise<void> {
-  if (!publicAccessMatcher(scope, publicAccess, LIST_OF_KIND[entry.kind])(entry)) {
+  if (!(await publicAccessMatcher(scope, publicAccess, LIST_OF_KIND[entry.kind]))(entry)) {
     throw new PublicAccessDeniedError(entry.kind, entry.label ?? (entry.fullName || entry.name));
   }
   if (options.count === false) return;

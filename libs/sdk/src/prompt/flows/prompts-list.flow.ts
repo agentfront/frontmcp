@@ -286,7 +286,7 @@ export default class PromptsListFlow extends FlowBase<typeof name> {
     const ctx = (this.rawInput as Record<string, unknown>)['ctx'] as Record<string, unknown> | undefined;
     const publicAccess = publicAccessFor(this.scope.auth?.options, ctx?.['authInfo']);
     if (!publicAccess || ctx?.['agentPrivateCall'] === true) return;
-    const isListed = publicAccessMatcher(this.scope, publicAccess, 'prompts');
+    const isListed = await publicAccessMatcher(this.scope, publicAccess, 'prompts');
     this.state.set(
       'prompts',
       this.state.required.prompts.filter(({ prompt }) => isListed(prompt)),
