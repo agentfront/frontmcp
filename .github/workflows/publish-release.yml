@@ -405,10 +405,10 @@ jobs:
       NX_DAEMON: "false"
 
     steps:
+      # The dispatched commit, a trusted ref, not release_sha: dist-packages brings release_sha's build
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.release_sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -416,18 +416,19 @@ jobs:
         id: node-version
         run: echo "version=$(cat .nvmrc)" >> "$GITHUB_OUTPUT"
 
+      # No shared cache: this job runs registry code, so it neither restores nor saves one other jobs restore
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
         with:
           node-version: ${{ steps.node-version.outputs.version }}
+          cache: ""
 
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-packages
 
-      # The previous release as finalize picks it: the latest stable tag of this line, else the latest stable tag.
-      # A release without a footprint.json (1.x) leaves nothing to compare.
+      # The latest stable tag of this line, else the latest stable tag, as finalize picks it; 1.x has no footprint.json
       - name: Download the previous release's footprint
         id: previous
         env:
@@ -448,6 +449,8 @@ jobs:
         id: bench
         env:
           PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
+          # The benchmark's npm installs keep their cache in this job's temp folder
+          npm_config_cache: ${{ runner.temp }}/npm-cache
         run: |
           set -euo pipefail
           if [ -n "$PREVIOUS_TAG" ]; then
