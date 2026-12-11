@@ -30,8 +30,8 @@ const REQUIRED_PACKAGES = ['@frontmcp/sdk', 'reflect-metadata'] as const;
 
 /**
  * The optional peers of `@frontmcp/sdk`, `@frontmcp/utils` and `@frontmcp/protocol` (`peerDependenciesMeta` in
- * their package.json — a unit test keeps them in sync). These packages load them lazily,
- * so each is installed when the project declares it, and `frontmcp build` bundles each
+ * their package.json — a unit test keeps them in sync), but `@types/node`, which only their declarations read. These
+ * packages load them lazily, so each is installed when the project declares it, and `frontmcp build` bundles each
  * only when it is installed.
  */
 export const OPTIONAL_RUNTIME_PEERS = [

@@ -138,13 +138,13 @@ describe('resolveRuntimePackageSpecs', () => {
     expect(optional).toEqual(['@frontmcp/storage-sqlite@1.14.0']);
   });
 
-  it('lists every optional peer of @frontmcp/sdk, @frontmcp/utils and @frontmcp/protocol', () => {
+  it('lists every optional runtime peer of @frontmcp/sdk, @frontmcp/utils and @frontmcp/protocol', () => {
     const optionalPeersOf = (packageJsonPath: string): string[] => {
       const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')) as {
         peerDependenciesMeta?: Record<string, { optional?: boolean }>;
       };
       return Object.entries(pkg.peerDependenciesMeta ?? {})
-        .filter(([, meta]) => meta.optional)
+        .filter(([name, meta]) => meta.optional && !name.startsWith('@types/'))
         .map(([name]) => name);
     };
     const optional = [

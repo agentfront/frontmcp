@@ -31,10 +31,14 @@
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.4",
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "*"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@types/node": {
       "optional": true
     }
   },

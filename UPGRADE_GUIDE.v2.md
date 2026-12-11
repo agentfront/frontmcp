@@ -88,6 +88,8 @@ of `@frontmcp/storage-sqlite`, resolve without `ioredis`, `vectoriadb`, `better-
 under `nodenext` and `bundler` resolution with `skipLibCheck: false`. The Redis clients they return are typed
 `FrontMcpRedisClient`, and the SQLite databases `SqliteDatabase`: code that calls an ioredis or better-sqlite3 member
 those types lack narrows first (`adapter.getClient() as Redis | undefined`, `store.getDatabase() as Database.Database`).
+They use Node's types and reference `@types/node`, an optional peer of `@frontmcp/sdk`, `protocol`, `auth` and `utils`,
+so a project whose tsconfig lists no `types` still gets them; with `skipLibCheck: false`, install it (`npm i -D @types/node`).
 
 Steps for packages:
 

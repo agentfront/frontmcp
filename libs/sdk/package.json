@@ -158,7 +158,8 @@
     "croner": "^11.0.0",
     "ioredis": "^5.8.0",
     "openai": "^4.0.0 || ^5.0.0 || ^6.0.0",
-    "vectoriadb": "^2.3.4"
+    "vectoriadb": "^2.3.4",
+    "@types/node": "*"
   },
   "peerDependenciesMeta": {
     "@anthropic-ai/sdk": {
@@ -192,6 +193,9 @@
       "optional": true
     },
     "vectoriadb": {
+      "optional": true
+    },
+    "@types/node": {
       "optional": true
     }
   },

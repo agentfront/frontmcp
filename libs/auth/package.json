@@ -120,13 +120,17 @@
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.4",
     "@frontmcp/storage-sqlite": "1.15.4",
-    "ioredis": "^5.0.0"
+    "ioredis": "^5.0.0",
+    "@types/node": "*"
   },
   "peerDependenciesMeta": {
     "@frontmcp/storage-sqlite": {
       "optional": true
     },
     "ioredis": {
+      "optional": true
+    },
+    "@types/node": {
       "optional": true
     }
   },
