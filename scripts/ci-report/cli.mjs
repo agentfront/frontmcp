@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Renders one CI report section to <out>/<section>.md (also printed) and the baseline main uploads to <out>/baseline/.
+// Writes one CI report section to <out>/<section>.md, its tables to stdout (the job summary) and main's baseline.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -82,4 +82,4 @@ const result = renderers[section]();
 mkdirSync(join(options.out, 'baseline'), { recursive: true });
 writeFileSync(join(options.out, `${section}.md`), `${result.block.text}\n`);
 if (result.baseline) writeFileSync(join(options.out, 'baseline', `${section}.json`), JSON.stringify(result.baseline));
-console.log(`${result.block.text}\n`);
+console.log(`${result.summary}\n`);

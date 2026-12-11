@@ -1,4 +1,4 @@
-// Renders the CI report PR comment: tests, coverage and performance, each compared with the latest successful main run.
+// Renders the CI report: a short PR comment (state, three pills, problems) and full tables for the job summary.
 
 export const COMMENT_MARKER = '<!-- frontmcp-ci-report -->';
 // The perf-only comment this report replaces
@@ -9,18 +9,15 @@ export const REGRESSION_PERCENT = 10;
 export const REGRESSION_MIN_MS = 50;
 // A project's tests share one runner, whose speed varies between runs; fewer tests than this are not adjusted
 export const MIN_ADJUSTED_TESTS = 3;
+// A package, or the whole, whose line coverage drops by more than this many points is a regression
+export const COVERAGE_DROP_POINTS = 1;
+// The comment lists this many problems at most; the job summary has all of them
+export const MAX_PROBLEMS = 5;
 // The change relative to the project is shown next to the raw one when the project's median moved this much
 const SHOWN_SHIFT_PERCENT = 5;
+// Each sparkline level of a project's median shift is this many percent, with no shift in the middle (▄)
+const SHIFT_PER_LEVEL = 8;
 
-const SECTION_LABELS = { tests: 'Tests', coverage: 'Coverage', perf: 'Perf' };
-const COVERAGE_HEADING = '### 📊 Coverage vs main';
-const PERF_HEADING = '### ⚡ Performance vs main';
-const PENDING_BODIES = {
-  tests: '',
-  coverage: `${COVERAGE_HEADING}\n\n⏳ running…`,
-  perf: `${PERF_HEADING}\n\n⏳ running…`,
-};
-const STATUS_ICONS = { fail: '❌', warn: '⚠️', pending: '⏳', ok: '✅' };
 const EIGHTHS = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
 const SPARKS = '▁▂▃▄▅▆▇█';
 const COVERAGE_METRICS = ['lines', 'statements', 'branches', 'functions'];
@@ -28,8 +25,6 @@ const COVERAGE_METRICS = ['lines', 'statements', 'branches', 'functions'];
 const PACKAGE_PATH = /\/(?:libs|plugins)\/([^/]+)\/src\//;
 const PERF_TABLE_HEADER = '| test | time | Δ | heap Δ | |\n|---|---:|---:|---:|---|';
 const MAX_LISTED_FAILURES = 30;
-// Keeps the comment under GitHub's 65,536-character limit
-const MAX_DETAILS_LENGTH = 30000;
 
 const count = (n) => n.toLocaleString('en-US');
 const plural = (n, word) => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
@@ -40,6 +35,8 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 const details = (summary, body) => `<details><summary>${summary}</summary>\n\n${body}\n\n</details>`;
+// 99.99% is not rounded up to a full 100%
+const formatPercent = (pct) => (pct >= 100 ? '100%' : `${(Math.floor(pct * 10) / 10).toFixed(1)}%`);
 
 /** A bar `width` cells wide, filled to `pct` in eighths of a cell. */
 export function percentBar(pct, width = 10) {
@@ -60,6 +57,11 @@ export function sparkline(values, points = 12) {
   const min = Math.min(...series);
   const range = Math.max(...series) - min;
   return series.map((v) => SPARKS[range ? Math.round(((v - min) / range) * 7) : 0]).join('');
+}
+
+/** One character per percentage shift on a fixed scale: ▄ for none, ▁ for 24% faster or more, ▇ for 24% slower. */
+export function shiftSparkline(shifts) {
+  return shifts.map((v) => SPARKS[3 + Math.round(Math.max(-3, Math.min(3, v / SHIFT_PER_LEVEL)))]).join('');
 }
 
 /** `▲0.4`, `▼0.2` or `±0` for a signed change, or `—` when there is nothing to compare with. */
@@ -92,10 +94,10 @@ export function escapeMarkdown(text) {
     .replace(/[\\`*_[\]<>|~#&]/g, '\\$&');
 }
 
-/** A section between its markers; its `meta` (sha, status, summary, run, written) rides in the opening one as JSON. */
-export function sectionBlock(name, meta, body) {
+/** A hidden section of the comment: its `meta` (sha, run, written and its numbers) as JSON between two markers. */
+export function sectionBlock(name, meta) {
   const json = JSON.stringify(meta).replace(/>/g, '\\u003e');
-  return { name, meta, text: `<!-- ci-report:${name} ${json} -->\n${body.trim()}\n<!-- /ci-report:${name} -->` };
+  return { name, meta, text: `<!-- ci-report:${name} ${json} --><!-- /ci-report:${name} -->` };
 }
 
 /** The section blocks in a comment body, by name; a block whose marker no longer parses counts as missing. */
@@ -113,28 +115,74 @@ export function readSections(body) {
       const meta = JSON.parse(text.slice(start + open.length, metaEnd));
       sections[name] = { name, meta, text: text.slice(start, end + close.length) };
     } catch {
-      // Edited by hand: rendered again as running until its job writes it
+      // Edited by hand: shown as running until its job writes it again
     }
   }
   return sections;
 }
 
-/** The comment for commit `sha`: a headline of the sections' summaries, then the sections, missing ones as running. */
+const running = (icon) => `**${icon}** ⏳ running…`;
+
+function testsPill(m) {
+  if (!m.passed && !m.failed) return `**🧪** ${m.failedCount ? 'did not run' : 'no results'}`;
+  const pct = (100 * m.passed) / (m.passed + m.failed);
+  const change = m.change === undefined ? '' : `&emsp;${formatChange(m.change, 0)} tests`;
+  return `**🧪 ${count(m.passed)}** passed&ensp;\`${percentBar(pct)}\` ${formatPercent(pct)}${change}`;
+}
+
+function coveragePill(m) {
+  if (!m.measured) return '**📊** not measured (the tests did not all pass)';
+  const change = m.change === undefined ? '' : `&emsp;${formatChange(m.change)}`;
+  return `**📊 ${m.lines.toFixed(1)}%** coverage&ensp;\`${percentBar(m.lines)}\`${change}`;
+}
+
+function perfPill(m) {
+  if (!m.tests) return `**⚡** ${m.failedCount ? 'did not run' : 'no results'}`;
+  const over = m.overThreshold ? ` · ${count(m.overThreshold)} over threshold` : '';
+  const spark = m.spark ? `&ensp;\`${m.spark}\`` : '';
+  const word = m.regressions === 1 ? 'regression' : 'regressions';
+  return `**⚡ ${count(m.regressions)}** ${word} · ${plural(m.leaks, 'leak')}${over}${spark}&emsp;${plural(m.tests, 'perf test')}`;
+}
+
+/** The comment for commit `sha`: its state, a pill per section, the first problems, and counts and run links. */
 export function renderComment(sha, sections) {
-  const pending = (name) =>
-    sectionBlock(name, { sha, status: 'pending', summary: '⏳ running…' }, PENDING_BODIES[name]);
-  const blocks = SECTION_NAMES.map((name) => (sections[name]?.meta.sha === sha ? sections[name] : pending(name)));
-  const status = ['fail', 'warn', 'pending'].find((s) => blocks.some((b) => b.meta.status === s)) ?? 'ok';
-  const headline = blocks.map((b) => `**${SECTION_LABELS[b.name]}** ${b.meta.summary}`).join('&emsp;');
+  const current = SECTION_NAMES.map((name) => (sections[name]?.meta.sha === sha ? sections[name] : undefined));
+  const [tests, coverage, perf] = current.map((s) => s?.meta);
+  const failed = (tests?.failedCount ?? 0) + (perf?.failedCount ?? 0);
+  const regressions = (perf?.regressions ?? 0) + (perf?.leaks ?? 0) + (coverage?.regressions ?? 0);
+  // A failure is final; regressions are counted only once every section is in
+  const state = failed
+    ? `❌ ${count(failed)} failed`
+    : current.includes(undefined)
+      ? '⏳ Running'
+      : regressions
+        ? `⚠️ ${plural(regressions, 'regression')}`
+        : '✅ All green';
+  const pills = [
+    tests ? testsPill(tests) : running('🧪'),
+    coverage ? coveragePill(coverage) : running('📊'),
+    perf ? perfPill(perf) : running('⚡'),
+  ];
+  const withProblems = [tests, perf, coverage].filter(Boolean);
+  const listed = withProblems.flatMap((m) => m.problems).slice(0, MAX_PROBLEMS);
+  const more = withProblems.reduce((n, m) => n + m.problemCount, 0) - listed.length;
+  const problems = [...listed, ...(more > 0 ? [`+${count(more)} more in the run summary`] : [])];
   const runs = new Map();
-  for (const b of blocks) if (b.meta.run) runs.set(b.meta.run, [...(runs.get(b.meta.run) ?? []), b.name]);
-  const links = [...runs].map(([url, names]) => `[${names.join(', ')}](${url})`).join(' · ');
+  for (const s of current.filter(Boolean)) runs.set(s.meta.run, [...(runs.get(s.meta.run) ?? []), s.name]);
+  const withUrl = [...runs].filter(([url]) => url);
+  const runLabel = (names) => (withUrl.length > 1 ? `${names.includes('perf') ? 'perf' : 'tests'} run` : 'run');
+  const links = withUrl.map(([url, names]) => `[${runLabel(names)}](${url})`);
+  const counts = tests
+    ? [`unit ${count(tests.unit)}`, `e2e ${count(tests.e2e)}`, `${count(tests.skipped)} skipped`]
+    : [];
+  const sub = [...counts, ...links].join(' · ');
   return [
-    COMMENT_MARKER,
-    `## ${STATUS_ICONS[status]} CI report · ${sha.slice(0, 7)}`,
-    headline,
-    ...blocks.map((b) => b.text),
-    links && `<sub>Runs: ${links}</sub>`,
+    `## ${state} · ${sha.slice(0, 7)}`,
+    // A backslash ends each pill line in every Markdown renderer, not only in GitHub comments
+    pills.join('\\\n'),
+    problems.map((p) => `- ${p}`).join('\n'),
+    sub && `<sub>${sub}</sub>`,
+    [COMMENT_MARKER, ...current.filter(Boolean).map((s) => s.text)].join(''),
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -148,49 +196,62 @@ function totalTests(results) {
   return totals;
 }
 
-/** The tests section: totals, failing tests first, each suite against main; `suites`/`jobs` map unit and e2e. */
+/** The tests section: passed, failed and skipped, failing tests first, each suite against main; unit and e2e. */
 export function renderTestsSection({ suites, jobs = {}, baseline, context }) {
   const totals = Object.fromEntries(Object.entries(suites).map(([suite, results]) => [suite, totalTests(results)]));
   const all = totalTests(Object.values(totals));
   const failures = Object.values(suites)
     .flat()
     .flatMap((r) => r.failures.map((f) => ({ project: r.project, ...f })));
-  const listed = failures.slice(0, MAX_LISTED_FAILURES);
-  const lines = [];
+  const brokenJobs = Object.entries(jobs).filter(
+    ([suite, result]) => result && result !== 'success' && !totals[suite]?.failed,
+  );
+  const jobProblem = ([suite, result]) =>
+    result === 'failure'
+      ? `❌ The ${suite} test job failed with no failing test (a crash, a timeout or a coverage threshold)`
+      : `❌ The ${suite} tests did not run (job ${result})`;
+  const problems = [
+    ...failures.map((f) => {
+      const file = f.file
+        .split('/')
+        .pop()
+        .replace(/\.[cm]?[jt]sx?$/, '');
+      const title = f.name.split(' › ').pop();
+      return `❌ ${escapeMarkdown(f.project)} › ${escapeMarkdown(file)} › ${escapeMarkdown(title)}`;
+    }),
+    ...brokenJobs.map(jobProblem),
+  ];
+  const lines = ['### 🧪 Tests', ''];
   if (all.failed) {
     lines.push(`**❌ ${plural(all.failed, 'failing test')}**`, '');
+    const listed = failures.slice(0, MAX_LISTED_FAILURES);
     for (const f of listed) {
       lines.push(`- **${escapeMarkdown(f.project)}** · ${escapeMarkdown(f.name)} · \`${f.file.replace(/`/g, '')}\``);
     }
     if (all.failed > listed.length) lines.push(`- …and ${count(all.failed - listed.length)} more`);
     lines.push('');
   }
-  const brokenJobs = Object.entries(jobs).filter(
-    ([suite, result]) => result && result !== 'success' && !totals[suite]?.failed,
-  );
-  for (const [suite, result] of brokenJobs) {
-    lines.push(
-      result === 'failure'
-        ? `❌ The ${suite} test job failed with no failing test (a crash, a timeout or a coverage threshold).`
-        : `❌ The ${suite} tests did not run (job ${result}).`,
-      '',
-    );
-  }
+  for (const job of brokenJobs) lines.push(`${jobProblem(job)}.`, '');
   const rows = Object.entries(totals).map(([suite, t]) => {
     const base = baseline?.[suite];
     const change = base ? t.passed + t.failed + t.skipped - (base.passed + base.failed + base.skipped) : undefined;
     return `| ${suite} | ${count(t.passed)} | ${count(t.failed)} | ${count(t.skipped)} | ${formatChange(change, 0)} |`;
   });
-  const header = '| suite | passed | failed | skipped | tests vs main |\n|---|---:|---:|---:|---:|';
-  lines.push(details('Tests by suite', [header, ...rows].join('\n')));
-  const hasResults = Object.values(suites).some((results) => results.length);
-  const status = all.failed || brokenJobs.length ? 'fail' : hasResults ? 'ok' : 'warn';
-  const summary = hasResults
-    ? `${count(all.passed)} ✓ · ${count(all.failed)} ✗ · ${count(all.skipped)} skipped`
-    : brokenJobs.length
-      ? 'did not run'
-      : 'no results';
-  return { block: sectionBlock('tests', { ...context, status, summary }, lines.join('\n')), baseline: totals };
+  lines.push('| suite | passed | failed | skipped | tests vs main |\n|---|---:|---:|---:|---:|', ...rows);
+  const base = baseline && Object.values(baseline).reduce((n, b) => n + b.passed + b.failed + b.skipped, 0);
+  const meta = {
+    ...context,
+    passed: all.passed,
+    failed: all.failed,
+    skipped: all.skipped,
+    unit: totals.unit?.passed ?? 0,
+    e2e: totals.e2e?.passed ?? 0,
+    change: base === undefined ? undefined : all.passed + all.failed + all.skipped - base,
+    failedCount: all.failed + brokenJobs.length,
+    problems: problems.slice(0, MAX_PROBLEMS),
+    problemCount: Math.max(problems.length, all.failed + brokenJobs.length),
+  };
+  return { block: sectionBlock('tests', meta), summary: lines.join('\n'), baseline: totals };
 }
 
 /** Coverage (%) of each metric per package of libs/* and plugins/*, and overall, from an nyc json-summary. */
@@ -220,11 +281,11 @@ export function summarizeCoverage(nycSummary) {
   };
 }
 
-/** The coverage section: lines of the packages that changed against main, then every metric of every package. */
+/** The coverage section: lines overall and drops of over a point; every metric of every package in the summary. */
 export function renderCoverageSection({ coverage, baseline, context }) {
   if (!coverage) {
-    const body = `${COVERAGE_HEADING}\n\n⏭️ Not measured: coverage is merged only when all unit and e2e tests pass.`;
-    return { block: sectionBlock('coverage', { ...context, status: 'ok', summary: 'not measured' }, body) };
+    const summary = '### 📊 Coverage\n\nNot measured: coverage is merged only when all unit and e2e tests pass.';
+    return { block: sectionBlock('coverage', { ...context, measured: false, problems: [], problemCount: 0 }), summary };
   }
   const change = (current, base, metric) => (base ? current[metric] - base[metric] : undefined);
   const cell = (current, base, metric) =>
@@ -234,6 +295,13 @@ export function renderCoverageSection({ coverage, baseline, context }) {
     const lines = change(pct, baseline?.packages[name], 'lines');
     return lines === undefined || Number(lines.toFixed(1)) !== 0;
   });
+  const drop = (lines) => (lines !== undefined && lines < -COVERAGE_DROP_POINTS ? -lines : 0);
+  const problems = packages
+    .map(([name, pct]) => [name, drop(change(pct, baseline?.packages[name], 'lines'))])
+    .filter(([, points]) => points)
+    .map(([name, points]) => `▼ ${escapeMarkdown(name)} coverage −${points.toFixed(1)}`);
+  const totalChange = change(coverage.total, baseline?.total, 'lines');
+  if (!problems.length && drop(totalChange)) problems.push(`▼ coverage −${drop(totalChange).toFixed(1)} overall`);
   const linesRow = (label, pct, base) =>
     `| ${label} | ${pct.lines.toFixed(1)}% | ${formatChange(change(pct, base, 'lines'))} | ${percentBar(pct.lines)} |`;
   const table = [
@@ -249,18 +317,22 @@ export function renderCoverageSection({ coverage, baseline, context }) {
     fullRow('**all**', coverage.total, baseline?.total),
     ...packages.map(([name, pct]) => fullRow(escapeMarkdown(name), pct, baseline?.packages[name])),
   ].join('\n');
-  const body = [
-    COVERAGE_HEADING,
+  const summary = [
+    '### 📊 Coverage vs main',
     table,
     changed.length ? '' : 'No package changed its line coverage.',
     details(`All ${packages.length} packages · statements, branches, functions`, full),
   ];
-  const totalChange = baseline ? ` ${formatChange(change(coverage.total, baseline.total, 'lines'))}` : '';
-  const summary = `${coverage.total.lines.toFixed(1)}%${totalChange}`;
-  return {
-    block: sectionBlock('coverage', { ...context, status: 'ok', summary }, body.filter(Boolean).join('\n\n')),
-    baseline: coverage,
+  const meta = {
+    ...context,
+    measured: true,
+    lines: coverage.total.lines,
+    change: totalChange,
+    regressions: problems.length,
+    problems: problems.slice(0, MAX_PROBLEMS),
+    problemCount: problems.length,
   };
+  return { block: sectionBlock('coverage', meta), summary: summary.filter(Boolean).join('\n\n'), baseline: coverage };
 }
 
 /** One entry per measurement of perf report.json files (PerfReport in libs/testing/src/perf/types.ts). */
@@ -293,7 +365,7 @@ export function projectShifts(tests) {
   return new Map([...changes].map(([project, c]) => [project, c.length >= MIN_ADJUSTED_TESTS ? median(c) : undefined]));
 }
 
-/** The perf section: tests that changed beyond their project's shift or have an issue, then every test by project. */
+/** The perf section: regressions beyond each project's shift, leaks and threshold failures; all tests in the summary */
 export function renderPerfSection({ reports, job, baseline, context }) {
   const compared = collectPerfTests(reports).map((t) => {
     const base = baseline?.[t.key];
@@ -317,35 +389,45 @@ export function renderPerfSection({ reports, job, baseline, context }) {
     `| ${escapeMarkdown(label)} | ${formatDuration(t.durationMs)}${t.overThreshold ? ' ❌' : ''} | ` +
     `${changeText(t)}${t.regression ? ' ⚠️' : ''} | ` +
     `${formatBytes(t.heapDelta)}${t.leak ? ' ⚠️ leak' : ''} | ${sparkline(t.heap)} |`;
-  const shown = tests
-    .filter((t) => t.notable || t.leak || t.overThreshold)
-    .sort((a, b) => (b.relative ?? -Infinity) - (a.relative ?? -Infinity));
-  const regressions = tests.filter((t) => t.regression).length;
-  const leaks = tests.filter((t) => t.leak).length;
-  const overThreshold = tests.filter((t) => t.overThreshold).length;
+  const byRelative = (a, b) => (b.relative ?? -Infinity) - (a.relative ?? -Infinity);
+  const shown = tests.filter((t) => t.notable || t.leak || t.overThreshold).sort(byRelative);
+  const label = (t) => `${escapeMarkdown(t.project)} › ${escapeMarkdown(t.name)}`;
   const jobFailed = job !== undefined && job !== 'success';
-  const body = [PERF_HEADING];
-  if (jobFailed) body.push(`❌ A perf test job ended with \`${job}\`: see the run.`);
+  const problems = [
+    ...(jobFailed ? [`❌ A perf test job ended with ${job}`] : []),
+    ...tests.filter((t) => t.overThreshold).map((t) => `❌ ${label(t)} over its threshold`),
+    ...tests
+      .filter((t) => t.regression)
+      .sort(byRelative)
+      .map((t) => {
+        const against = shifts.get(t.project) === undefined ? 'main' : 'project';
+        return `⚠️ ${label(t)} ${formatChange(t.relative, 0, '%')} vs ${against}`;
+      }),
+    ...tests.filter((t) => t.leak).map((t) => `⚠️ ${label(t)} leaks ${formatBytes(t.heapDelta)}`),
+  ];
+  const summary = ['### ⚡ Performance vs main'];
+  if (jobFailed) summary.push(`❌ A perf test job ended with \`${job}\`: see the run.`);
   if (baseline) {
-    body.push(
+    summary.push(
       `Δ is the time against main. A runner's speed varies between runs, so ⚠️ needs a test over ${REGRESSION_PERCENT}% ` +
         `slower than its project's median change ("vs project") and at least ${REGRESSION_MIN_MS} ms slower; a project ` +
-        `with fewer than ${MIN_ADJUSTED_TESTS} tests on main is not adjusted.`,
+        `with fewer than ${MIN_ADJUSTED_TESTS} tests on main is not adjusted. The comment's sparkline has one character ` +
+        `per project, by name: its median change, ▄ for none and one level per ${SHIFT_PER_LEVEL}%.`,
     );
   }
   if (shown.length) {
-    body.push([PERF_TABLE_HEADER, ...shown.map((t) => row(t, `${t.project} › ${t.name}`))].join('\n'));
+    summary.push([PERF_TABLE_HEADER, ...shown.map((t) => row(t, `${t.project} › ${t.name}`))].join('\n'));
   } else if (tests.length) {
-    body.push(
+    summary.push(
       baseline
         ? `No test changed by more than ${REGRESSION_PERCENT}% beyond its project's median, and none has an issue.`
         : 'No baseline from main yet, and no test has an issue.',
     );
   } else {
-    body.push('No perf results.');
+    summary.push('No perf results.');
   }
+  const projects = [...new Set(tests.map((t) => t.project))].sort();
   if (tests.length) {
-    const projects = [...new Set(tests.map((t) => t.project))];
     const tables = projects.map((project) => {
       const projectTests = tests.filter((t) => t.project === project);
       const onMain = projectTests.filter((t) => t.change !== undefined).length;
@@ -358,15 +440,37 @@ export function renderPerfSection({ reports, job, baseline, context }) {
       const rows = projectTests.map((t) => row(t, t.name));
       return `**${escapeMarkdown(project)}**${note}\n\n${[PERF_TABLE_HEADER, ...rows].join('\n')}`;
     });
-    const all = tables.join('\n\n');
-    const summary = `All ${plural(tests.length, 'perf test')} · ${plural(projects.length, 'project')}`;
-    body.push(details(summary, all.length > MAX_DETAILS_LENGTH ? 'Too long for a comment: see the job summary.' : all));
+    summary.push(
+      details(`All ${plural(tests.length, 'perf test')} · ${plural(projects.length, 'project')}`, tables.join('\n\n')),
+    );
   }
-  const status = jobFailed || overThreshold ? 'fail' : regressions || leaks ? 'warn' : 'ok';
-  const overText = overThreshold ? ` · ${count(overThreshold)} over threshold` : '';
-  const summary = `${plural(regressions, 'regression')} · ${plural(leaks, 'leak')}${overText}`;
+  // One character per project: its median time change against main, or its median heap growth without a baseline
+  const projectMedians = (value) =>
+    projects
+      .map((project) => tests.filter((t) => t.project === project && value(t) !== undefined).map(value))
+      .filter((values) => values.length)
+      .map(median);
+  const spark = baseline
+    ? shiftSparkline(projectMedians((t) => t.change))
+    : sparkline(
+        projectMedians((t) => t.heapDelta),
+        projects.length,
+      );
+  const overThreshold = tests.filter((t) => t.overThreshold).length;
+  const meta = {
+    ...context,
+    tests: tests.length,
+    regressions: tests.filter((t) => t.regression).length,
+    leaks: tests.filter((t) => t.leak).length,
+    overThreshold,
+    failedCount: overThreshold + (jobFailed ? 1 : 0),
+    spark,
+    problems: problems.slice(0, MAX_PROBLEMS),
+    problemCount: problems.length,
+  };
   return {
-    block: sectionBlock('perf', { ...context, status, summary }, body.join('\n\n')),
+    block: sectionBlock('perf', meta),
+    summary: summary.join('\n\n'),
     baseline: Object.fromEntries(tests.map((t) => [t.key, { durationMs: t.durationMs, heapDelta: t.heapDelta }])),
   };
 }

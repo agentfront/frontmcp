@@ -23,6 +23,7 @@ import {
   renderPerfSection,
   renderTestsSection,
   sectionBlock,
+  shiftSparkline,
   sparkline,
   summarizeCoverage,
 } from './ci-report/dashboard.mjs';
@@ -85,73 +86,97 @@ describe('bars, sparklines and deltas', () => {
   });
 });
 
+/** A perf report of one project whose tests took `times` ms, and a main baseline where they took `mainTimes` ms. */
+function perfProject(name, times, mainTimes) {
+  const measurements = times.map((durationMs, i) => ({
+    project: name,
+    name: `test ${i}`,
+    timing: { durationMs },
+    memoryDelta: { heapUsed: 1024 },
+    baseline: { memory: { heapUsed: 100 } },
+    measurements: [{ memory: { heapUsed: 200 } }],
+    issues: [],
+  }));
+  const baseline = Object.fromEntries(mainTimes.map((durationMs, i) => [`${name}::test ${i}`, { durationMs }]));
+  return { report: { projects: [{ project: name, measurements }] }, baseline };
+}
+
+/** The perf section of `projects` made by perfProject, against their main baselines. */
+const renderPerfProjects = (...projects) =>
+  renderPerfSection({
+    reports: projects.map((p) => p.report),
+    job: 'success',
+    baseline: Object.assign({}, ...projects.map((p) => p.baseline)),
+    context,
+  });
+
+const sdkFailures = {
+  project: 'sdk',
+  passed: 10,
+  failed: 2,
+  skipped: 0,
+  failures: [
+    { file: 'libs/sdk/src/flows/flow.spec.ts', name: 'FlowRunner › runs hooks in order' },
+    { file: 'libs/sdk/src/broken.spec.ts', name: 'Test suite failed to run' },
+  ],
+};
+
 describe('tests section', () => {
   const suites = { unit: resultsIn('unit'), e2e: resultsIn('e2e') };
 
-  test('totals go to the headline and each suite is compared with main', () => {
-    const { block, baseline } = renderTestsSection({
+  test('passed, failed and skipped go to the comment; each suite against main goes to the job summary', () => {
+    const { block, summary, baseline } = renderTestsSection({
       suites,
       jobs: { unit: 'success', e2e: 'success' },
       baseline: readFixture('main-baseline', 'tests.json'),
       context,
     });
-    assert.equal(block.meta.status, 'ok');
-    assert.equal(block.meta.summary, '1,092 ✓ · 0 ✗ · 2 skipped');
-    assert.match(block.text, /\| unit \| 1,049 \| 0 \| 2 \| ▲13 \|/);
-    assert.match(block.text, /\| e2e \| 43 \| 0 \| 0 \| ▲2 \|/);
+    assert.deepEqual(
+      [block.meta.passed, block.meta.failed, block.meta.skipped, block.meta.unit, block.meta.e2e, block.meta.change],
+      [1092, 0, 2, 1049, 43, 15],
+    );
+    assert.deepEqual([block.meta.failedCount, block.meta.problems, block.meta.problemCount], [0, [], 0]);
+    assert.match(summary, /\| unit \| 1,049 \| 0 \| 2 \| ▲13 \|/);
+    assert.match(summary, /\| e2e \| 43 \| 0 \| 0 \| ▲2 \|/);
     assert.deepEqual(baseline.e2e, { passed: 43, failed: 0, skipped: 0 });
-    assert.doesNotMatch(block.text, /failing/);
   });
 
-  test('without a baseline the change is —', () => {
-    const { block } = renderTestsSection({ suites, context });
-    assert.match(block.text, /\| unit \| 1,049 \| 0 \| 2 \| — \|/);
+  test('without a baseline there is no change', () => {
+    const { block, summary } = renderTestsSection({ suites, context });
+    assert.equal(block.meta.change, undefined);
+    assert.match(summary, /\| unit \| 1,049 \| 0 \| 2 \| — \|/);
   });
 
-  test('failing tests are listed by name before anything else, and the section fails', () => {
-    const failing = {
-      project: 'sdk',
-      passed: 10,
-      failed: 2,
-      skipped: 0,
-      failures: [
-        { file: 'libs/sdk/src/flows/flow.spec.ts', name: 'FlowRunner › runs hooks in order' },
-        { file: 'libs/sdk/src/broken.spec.ts', name: 'Test suite failed to run' },
-      ],
-    };
-    const { block } = renderTestsSection({
-      suites: { unit: [...suites.unit, failing], e2e: suites.e2e },
+  test('a failing test is a short problem line, and listed in full in the job summary', () => {
+    const { block, summary } = renderTestsSection({
+      suites: { unit: [...suites.unit, sdkFailures], e2e: suites.e2e },
       jobs: { unit: 'failure', e2e: 'success' },
       context,
     });
-    assert.equal(block.meta.status, 'fail');
-    assert.equal(block.meta.summary, '1,102 ✓ · 2 ✗ · 2 skipped');
-    const body = block.text.split('\n').slice(1).join('\n');
-    assert.ok(
-      body.startsWith(
-        '**❌ 2 failing tests**\n\n- **sdk** · FlowRunner › runs hooks in order · `libs/sdk/src/flows/flow.spec.ts`',
-      ),
+    assert.equal(block.meta.failedCount, 2);
+    assert.deepEqual(block.meta.problems, [
+      '❌ sdk › flow.spec › runs hooks in order',
+      '❌ sdk › broken.spec › Test suite failed to run',
+    ]);
+    assert.match(summary, /^\*\*❌ 2 failing tests\*\*$/m);
+    assert.match(
+      summary,
+      /^- \*\*sdk\*\* · FlowRunner › runs hooks in order · `libs\/sdk\/src\/flows\/flow.spec.ts`$/m,
     );
-    assert.match(body, /- \*\*sdk\*\* · Test suite failed to run · `libs\/sdk\/src\/broken.spec.ts`/);
-    assert.doesNotMatch(body, /test job failed with no failing test/);
+    assert.doesNotMatch(summary, /test job failed with no failing test/);
   });
 
-  test('a test job that failed, or did not run, without a failing test is called out', () => {
+  test('a test job that failed, or did not run, without a failing test is a failure too', () => {
     const { block } = renderTestsSection({ suites, jobs: { unit: 'failure', e2e: 'skipped' }, context });
-    assert.equal(block.meta.status, 'fail');
-    assert.match(block.text, /❌ The unit test job failed with no failing test/);
-    assert.match(block.text, /❌ The e2e tests did not run \(job skipped\)/);
-  });
-
-  test('no result files at all is a warning, or "did not run" when the jobs did not', () => {
-    assert.equal(renderTestsSection({ suites: { unit: [], e2e: [] }, context }).block.meta.status, 'warn');
-    const { block } = renderTestsSection({ suites: { unit: [], e2e: [] }, jobs: { unit: 'skipped' }, context });
-    assert.deepEqual([block.meta.status, block.meta.summary], ['fail', 'did not run']);
+    assert.equal(block.meta.failedCount, 2);
+    assert.match(block.meta.problems[0], /^❌ The unit test job failed with no failing test/);
+    assert.match(block.meta.problems[1], /^❌ The e2e tests did not run \(job skipped\)/);
   });
 });
 
 describe('coverage section', () => {
   const coverage = summarizeCoverage(readFixture('coverage-summary.json'));
+  const baseline = readFixture('main-baseline', 'coverage.json');
 
   test('the nyc summary is grouped by package of libs/* and plugins/*', () => {
     assert.deepEqual(Object.keys(coverage.packages), ['di', 'guard', 'plugin-remember', 'protocol']);
@@ -159,113 +184,102 @@ describe('coverage section', () => {
     assert.equal(coverage.total.lines, 92.47);
   });
 
-  test('the main table shows packages whose lines changed or are new; every metric is folded', () => {
-    const { block } = renderCoverageSection({
-      coverage,
-      baseline: readFixture('main-baseline', 'coverage.json'),
-      context,
-    });
-    assert.equal(block.meta.summary, '92.5% ▲0.4');
-    const [table, folded] = block.text.split('<details>');
+  test('lines overall go to the comment; the tables go to the job summary', () => {
+    const { block, summary } = renderCoverageSection({ coverage, baseline, context });
+    assert.deepEqual([block.meta.lines, Number(block.meta.change.toFixed(2)), block.meta.regressions], [92.47, 0.4, 0]);
+    const [table, folded] = summary.split('<details>');
     assert.match(table, /\| \*\*all\*\* \| 92\.5% \| ▲0\.4 \| █████████▎ \|/);
     assert.match(table, /\| di \| 81\.0% \| ▲0\.6 \| ████████▏░ \|/);
     assert.match(table, /\| plugin-remember \| 97\.0% \| ▼0\.2 \| █████████▊ \|/);
     assert.match(table, /\| protocol \| 100\.0% \| — \| ██████████ \|/);
     assert.doesNotMatch(table, /\| guard \|/);
     assert.match(folded, /All 4 packages/);
-    assert.match(folded, /\| guard \| 100\.0% ±0 \| 99\.7% ±0 \| 97\.8% ±0 \| 100\.0% ±0 \|/);
     assert.match(folded, /\| di \| 81\.0% ▲0\.6 \| 80\.2% ▲0\.5 \| 71\.0% ▼0\.1 \| 95\.6% ±0 \|/);
   });
 
-  test('without a baseline every package is listed with —', () => {
-    const { block } = renderCoverageSection({ coverage, context });
-    assert.equal(block.meta.summary, '92.5%');
-    assert.match(block.text, /\| guard \| 100\.0% \| — \|/);
+  test('a package down more than a point is a regression; so is the whole when no package is', () => {
+    const dropped = structuredClone(baseline);
+    dropped.packages['plugin-remember'].lines = 98.5;
+    const { block } = renderCoverageSection({ coverage, baseline: dropped, context });
+    assert.deepEqual([block.meta.regressions, block.meta.problems], [1, ['▼ plugin-remember coverage −1.5']]);
+    const lower = structuredClone(baseline);
+    lower.total.lines = 93.8;
+    const overall = renderCoverageSection({ coverage, baseline: lower, context }).block;
+    assert.deepEqual(overall.meta.problems, ['▼ coverage −1.3 overall']);
+  });
+
+  test('without a baseline there is no change, and every package is in the summary with —', () => {
+    const { block, summary } = renderCoverageSection({ coverage, context });
+    assert.equal(block.meta.change, undefined);
+    assert.match(summary, /\| guard \| 100\.0% \| — \|/);
   });
 
   test('a run that merged no coverage says so', () => {
-    const { block, baseline } = renderCoverageSection({ context });
-    assert.equal(block.meta.summary, 'not measured');
-    assert.match(block.text, /Not measured/);
-    assert.equal(baseline, undefined);
+    const { block, summary, baseline: next } = renderCoverageSection({ context });
+    assert.equal(block.meta.measured, false);
+    assert.match(summary, /Not measured/);
+    assert.equal(next, undefined);
   });
 });
 
 describe('perf section', () => {
   const baseline = readFixture('main-baseline', 'perf.json');
 
-  test('a slower test and a leak are flagged; only changed or flagged tests reach the main table', () => {
-    const { block } = renderPerfSection({ reports: perfReports, job: 'success', baseline, context });
-    assert.equal(block.meta.status, 'warn');
-    assert.equal(block.meta.summary, '1 regression · 1 leak');
-    const [table, folded] = block.text.split('<details>');
+  test('a slower test and a leak are problems; the tables go to the job summary', () => {
+    const { block, summary } = renderPerfSection({ reports: perfReports, job: 'success', baseline, context });
+    const { tests, regressions, leaks, failedCount, spark, problems } = block.meta;
+    assert.deepEqual([tests, regressions, leaks, failedCount, spark], [6, 1, 1, 0, '▄▄']);
+    assert.deepEqual(problems, [
+      '⚠️ cache › parallel stress: 5000 total cache hits (shared keys) ▲16% vs project',
+      '⚠️ cache › no memory leak on repeated cache operations leaks +1.1 MB',
+    ]);
+    const [table, folded] = summary.split('<details>');
     assert.match(
       table,
       /\| cache › parallel stress: 5000 total cache hits \(shared keys\) \| 7\.04 s \| ▲14% ⚠️ \| \+43\.3 MB \| [▁-█]{12} \|/,
-    );
-    assert.match(
-      table,
-      /\| cache › no memory leak on repeated cache operations \| 4\.19 s \| ▼2% \| \+1\.1 MB ⚠️ leak \| ▁▂▂▃▄▄▅▅▆▇▇█ \|/,
     );
     assert.match(table, /\| skills › parallel stress: 5000 total tool listings \| 5\.21 s \| ▼20% \| \+83\.5 MB \|/);
     assert.doesNotMatch(table, /searchSkills should be fast/);
     assert.match(table, /^Δ is the time against main\. A runner's speed varies between runs, so ⚠️ needs a test/m);
     assert.match(folded, /All 6 perf tests · 2 projects/);
     assert.match(folded, /\*\*cache\*\* · median ▼2% vs main\n/);
-    assert.match(folded, /\*\*skills\*\* · median ▼2% vs main\n\n\| test \|[^\n]*\n[^\n]*\n\| parallel stress/);
     assert.match(folded, /\| searchSkills should be fast \| 218 ms \| ▼2% \| \+3\.8 MB \| ▁██ \|/);
   });
 
-  test('without a baseline nothing is a regression and the change is —', () => {
+  test("without a baseline nothing is a regression, and the sparkline is each project's heap growth", () => {
     const { block, baseline: next } = renderPerfSection({ reports: perfReports, job: 'success', context });
-    assert.equal(block.meta.summary, '0 regressions · 1 leak');
-    const [table] = block.text.split('<details>');
-    assert.match(table, /\| cache › no memory leak on repeated cache operations \| 4\.19 s \| — \|/);
-    assert.doesNotMatch(table, /cache hits/);
+    assert.deepEqual([block.meta.regressions, block.meta.leaks, block.meta.spark], [0, 1, '█▁']);
     assert.deepEqual(next['demo-e2e-skills::searchSkills should be fast'], { durationMs: 218, heapDelta: 4004608 });
   });
 
-  test('a failed perf job or a threshold failure fails the section', () => {
-    assert.equal(
-      renderPerfSection({ reports: perfReports, job: 'failure', baseline, context }).block.meta.status,
-      'fail',
-    );
+  test('a failed perf job or a threshold failure is a failure', () => {
+    const failedJob = renderPerfSection({ reports: perfReports, job: 'failure', baseline, context }).block.meta;
+    assert.deepEqual([failedJob.failedCount, failedJob.problems[0]], [1, '❌ A perf test job ended with failure']);
     const over = structuredClone(perfReports);
     over[1].projects[0].measurements[0].issues.push({ type: 'threshold-exceeded', severity: 'error', message: 'slow' });
-    const { block } = renderPerfSection({ reports: over, job: 'success', baseline, context });
-    assert.equal(block.meta.status, 'fail');
-    assert.match(block.meta.summary, /· 1 over threshold$/);
-    assert.match(block.text, /\| skills › [^|]+ \| [\d.]+ (ms|s) ❌ \|/);
+    const { block, summary } = renderPerfSection({ reports: over, job: 'success', baseline, context });
+    assert.deepEqual([block.meta.overThreshold, block.meta.failedCount], [1, 1]);
+    assert.match(block.meta.problems[0], /^❌ skills › .+ over its threshold$/);
+    assert.match(summary, /\| skills › [^|]+ \| [\d.]+ (ms|s) ❌ \|/);
   });
 
   test('no reports at all', () => {
-    const { block } = renderPerfSection({ reports: [], job: 'success', context });
-    assert.match(block.text, /No perf results\./);
+    const { block, summary } = renderPerfSection({ reports: [], job: 'success', context });
+    assert.equal(block.meta.tests, 0);
+    assert.match(summary, /No perf results\./);
+  });
+
+  test('the sparkline has one character per project, by name, for its median change on a fixed scale', () => {
+    assert.equal(shiftSparkline([-30, -16, -8, 0, 3, 8, 16, 30]), '▁▂▃▄▄▅▆▇');
+    const { block } = renderPerfProjects(
+      perfProject('demo-e2e-b', [1300, 2600, 5200], [1000, 2000, 4000]),
+      perfProject('demo-e2e-a', [700, 1400, 2800], [1000, 2000, 4000]),
+    );
+    assert.equal(block.meta.spark, '▁▇');
   });
 });
 
 describe('perf flags relative to the project', () => {
-  /** A perf report of one project whose tests took `times` ms, and a main baseline where they took `mainTimes` ms. */
-  const project = (name, times, mainTimes) => {
-    const measurements = times.map((durationMs, i) => ({
-      project: name,
-      name: `test ${i}`,
-      timing: { durationMs },
-      memoryDelta: { heapUsed: 1024 },
-      baseline: { memory: { heapUsed: 100 } },
-      measurements: [{ memory: { heapUsed: 200 } }],
-      issues: [],
-    }));
-    const baseline = Object.fromEntries(mainTimes.map((durationMs, i) => [`${name}::test ${i}`, { durationMs }]));
-    return { report: { projects: [{ project: name, measurements }] }, baseline };
-  };
-  const render = (...projects) =>
-    renderPerfSection({
-      reports: projects.map((p) => p.report),
-      job: 'success',
-      baseline: Object.assign({}, ...projects.map((p) => p.baseline)),
-      context,
-    }).block;
   const main = [1000, 2000, 4000, 8000];
 
   test("a project's shift is the median change of its tests on main, with at least 3 of them", () => {
@@ -292,87 +306,169 @@ describe('perf flags relative to the project', () => {
   });
 
   test('a runner that is faster or slower for a whole project flags nothing, as when main is compared with main', () => {
-    const slower = project('demo-e2e-slow', [1310, 2560, 5180, 10480], main);
-    const faster = project('demo-e2e-fast', [740, 1440, 2960, 5800], main);
-    const block = render(slower, faster);
-    assert.equal(block.meta.summary, '0 regressions · 0 leaks');
-    assert.equal(block.meta.status, 'ok');
-    assert.match(block.text, /No test changed by more than 10% beyond its project's median, and none has an issue\./);
-    assert.match(block.text, /\*\*slow\*\* · median ▲30% vs main/);
-    assert.match(block.text, /\*\*fast\*\* · median ▼27% vs main/);
-    assert.match(block.text, /\| test 0 \| 1\.31 s \| ▲31% \(▲1% vs project\) \|/);
+    const { block, summary } = renderPerfProjects(
+      perfProject('demo-e2e-slow', [1310, 2560, 5180, 10480], main),
+      perfProject('demo-e2e-fast', [740, 1440, 2960, 5800], main),
+    );
+    assert.deepEqual([block.meta.regressions, block.meta.problems], [0, []]);
+    assert.match(summary, /No test changed by more than 10% beyond its project's median, and none has an issue\./);
+    assert.match(summary, /\*\*slow\*\* · median ▲30% vs main/);
+    assert.match(summary, /\*\*fast\*\* · median ▼27% vs main/);
+    assert.match(summary, /\| test 0 \| 1\.31 s \| ▲31% \(▲1% vs project\) \|/);
   });
 
   test('a real outlier inside a shifted project is flagged, with both changes shown', () => {
-    const block = render(project('demo-e2e-slow', [1250, 2500, 5000, 11600], main));
-    assert.equal(block.meta.summary, '1 regression · 0 leaks');
-    const [table] = block.text.split('<details>');
+    const { block, summary } = renderPerfProjects(perfProject('demo-e2e-slow', [1250, 2500, 5000, 11600], main));
+    assert.deepEqual(block.meta.problems, ['⚠️ slow › test 3 ▲20% vs project']);
+    const [table] = summary.split('<details>');
     assert.match(table, /\| slow › test 3 \| 11\.6 s \| ▲45% \(▲20% vs project\) ⚠️ \|/);
     assert.doesNotMatch(table, /test [012]/);
   });
 
   test('a project with fewer than 3 tests on main is not adjusted', () => {
-    const block = render(project('demo-e2e-small', [1300, 2600], [1000, 2000]));
-    assert.equal(block.meta.summary, '2 regressions · 0 leaks');
-    assert.match(block.text, /\| small › test 0 \| 1\.30 s \| ▲30% ⚠️ \|/);
-    assert.match(block.text, /\*\*small\*\* · not adjusted \(2 tests on main\)/);
+    const { block, summary } = renderPerfProjects(perfProject('demo-e2e-small', [1300, 2600], [1000, 2000]));
+    assert.deepEqual(block.meta.problems, ['⚠️ small › test 0 ▲30% vs main', '⚠️ small › test 1 ▲30% vs main']);
+    assert.match(summary, /\| small › test 0 \| 1\.30 s \| ▲30% ⚠️ \|/);
+    assert.match(summary, /\*\*small\*\* · not adjusted \(2 tests on main\)/);
   });
 
   test('a test less than 50 ms slower is not flagged, however large the percentage', () => {
-    const block = render(project('demo-e2e-quick', [100, 100, 140], [100, 100, 100]));
-    assert.equal(block.meta.summary, '0 regressions · 0 leaks');
-    assert.match(block.text, /\| test 2 \| 140 ms \| ▲40% \|/);
+    const { block, summary } = renderPerfProjects(perfProject('demo-e2e-quick', [100, 100, 140], [100, 100, 100]));
+    assert.equal(block.meta.regressions, 0);
+    assert.match(summary, /\| test 2 \| 140 ms \| ▲40% \|/);
   });
 });
 
-describe('sections in one comment', () => {
-  const tests = renderTestsSection({ suites: { unit: resultsIn('unit'), e2e: resultsIn('e2e') }, context }).block;
-  const perf = renderPerfSection({ reports: perfReports, job: 'success', context }).block;
+describe('the comment', () => {
+  const suites = { unit: resultsIn('unit'), e2e: resultsIn('e2e') };
+  const testsBaseline = readFixture('main-baseline', 'tests.json');
+  const tests = renderTestsSection({ suites, baseline: testsBaseline, context }).block;
+  const coverage = renderCoverageSection({
+    coverage: summarizeCoverage(readFixture('coverage-summary.json')),
+    baseline: readFixture('main-baseline', 'coverage.json'),
+    context,
+  }).block;
+  const greenPerf = renderPerfProjects(
+    perfProject('demo-e2e-slow', [1310, 2560, 5180, 10480], [1000, 2000, 4000, 8000]),
+  ).block;
+  const perf = renderPerfSection({
+    reports: perfReports,
+    job: 'success',
+    baseline: readFixture('main-baseline', 'perf.json'),
+    context,
+  }).block;
+  const visible = (body) => body.slice(0, body.indexOf(COMMENT_MARKER));
 
-  test('a section survives a round trip, even with --> or --!> in its summary', () => {
-    const odd = sectionBlock('perf', { ...context, status: 'ok', summary: 'a --> b --!> c' }, 'body');
-    // No > before the one that ends the opening marker, so nothing in the JSON can close the HTML comment
-    const opening = odd.text.split('\n')[0];
-    assert.ok(opening.endsWith(' -->'));
-    assert.equal(opening.indexOf('>'), opening.length - 1);
-    assert.deepEqual(readSections(`intro\r\n${odd.text.replace(/\n/g, '\r\n')}\r\n`).perf, odd);
-  });
-
-  test('the headline sums up the sections, and missing ones show running…', () => {
-    const body = renderComment(SHA, { tests, perf });
-    assert.ok(
-      body.startsWith(`${COMMENT_MARKER}\n\n## ⚠️ CI report · 3f9c2a1\n\n**Tests** 1,092 ✓ · 0 ✗ · 2 skipped&emsp;`),
+  test('all green: a state line, three pills, a line of counts, and nothing else', () => {
+    const body = renderComment(SHA, { tests, coverage, perf: greenPerf });
+    assert.equal(
+      visible(body),
+      [
+        '## ✅ All green · 3f9c2a1',
+        '',
+        '**🧪 1,092** passed&ensp;`██████████` 100%&emsp;▲15 tests\\',
+        '**📊 92.5%** coverage&ensp;`█████████▎`&emsp;▲0.4\\',
+        '**⚡ 0** regressions · 0 leaks&ensp;`▇`&emsp;4 perf tests',
+        '',
+        '<sub>unit 1,049 · e2e 43 · 2 skipped · [run](https://github.com/o/r/actions/runs/1)</sub>',
+        '',
+        '',
+      ].join('\n'),
     );
-    assert.match(body, /&emsp;\*\*Coverage\*\* ⏳ running…&emsp;\*\*Perf\*\* 0 regressions · 1 leak/);
-    assert.match(body, /### 📊 Coverage vs main\n\n⏳ running…/);
-    assert.ok(body.includes('<sub>Runs: [tests, perf](https://github.com/o/r/actions/runs/1)</sub>'));
-    assert.ok(body.indexOf('ci-report:tests') < body.indexOf('ci-report:coverage'));
-    assert.ok(body.indexOf('ci-report:coverage') < body.indexOf('ci-report:perf'));
+    assert.doesNotMatch(body, /^\|/m);
+    assert.doesNotMatch(body, /<details>/);
   });
 
-  test('the worst status wins the headline', () => {
-    const coverage = renderCoverageSection({
+  test('regressions: the state counts perf regressions, leaks and coverage drops, listed under the pills', () => {
+    const dropped = structuredClone(readFixture('main-baseline', 'coverage.json'));
+    dropped.packages['plugin-remember'].lines = 98.5;
+    const coverageDown = renderCoverageSection({
       coverage: summarizeCoverage(readFixture('coverage-summary.json')),
+      baseline: dropped,
       context,
-    });
-    assert.match(renderComment(SHA, { tests, perf, coverage: coverage.block }), /^## ⚠️ CI report/m);
-    const failed = sectionBlock('tests', { ...context, status: 'fail', summary: 'x' }, '');
-    assert.match(renderComment(SHA, { tests: failed, perf, coverage: coverage.block }), /^## ❌ CI report/m);
-    const ok = sectionBlock('perf', { ...context, status: 'ok', summary: 'x' }, '');
-    assert.match(renderComment(SHA, { tests, perf: ok, coverage: coverage.block }), /^## ✅ CI report/m);
+    }).block;
+    const body = visible(renderComment(SHA, { tests, coverage: coverageDown, perf }));
+    assert.match(body, /^## ⚠️ 3 regressions · 3f9c2a1$/m);
+    assert.match(body, /^\*\*⚡ 1\*\* regression · 1 leak&ensp;`▄▄`&emsp;6 perf tests$/m);
+    assert.ok(
+      body.includes(
+        [
+          '- ⚠️ cache › parallel stress: 5000 total cache hits (shared keys) ▲16% vs project',
+          '- ⚠️ cache › no memory leak on repeated cache operations leaks +1.1 MB',
+          '- ▼ plugin-remember coverage −1.5',
+        ].join('\n'),
+      ),
+    );
   });
 
-  test('replacing one section keeps the others; a section of an older commit shows running…', () => {
+  test('failures: the state counts them, the tests pill shows the pass rate, and the problems list them first', () => {
+    const failing = renderTestsSection({
+      suites: { unit: [...suites.unit, sdkFailures], e2e: suites.e2e },
+      jobs: { unit: 'failure', e2e: 'success' },
+      baseline: testsBaseline,
+      context,
+    }).block;
+    const body = visible(renderComment(SHA, { tests: failing, perf }));
+    assert.match(body, /^## ❌ 2 failed · 3f9c2a1$/m);
+    assert.match(body, /^\*\*🧪 1,102\*\* passed&ensp;`██████████` 99\.8%&emsp;▲27 tests\\$/m);
+    assert.match(body, /^\*\*📊\*\* ⏳ running…\\$/m);
+    assert.match(
+      body,
+      /\n- ❌ sdk › flow\.spec › runs hooks in order\n- ❌ sdk › broken\.spec › Test suite failed to run\n- ⚠️/,
+    );
+  });
+
+  test('running: missing sections show running…, and the state waits for them unless something failed', () => {
+    const body = visible(renderComment(SHA, { perf: greenPerf }));
+    assert.match(body, /^## ⏳ Running · 3f9c2a1\n\n\*\*🧪\*\* ⏳ running…\\\n\*\*📊\*\* ⏳ running…\\\n\*\*⚡ 0\*\*/);
+    assert.match(body, /^<sub>\[run\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/1\)<\/sub>$/m);
+    assert.match(visible(renderComment(SHA, { perf })), /^## ⏳ Running/);
+  });
+
+  test('at most 5 problems, then how many more the run summary has', () => {
+    const many = {
+      ...sdkFailures,
+      failed: 60,
+      failures: Array.from({ length: 50 }, (_, i) => ({ file: 'libs/sdk/src/a.spec.ts', name: `case ${i}` })),
+    };
+    const failing = renderTestsSection({ suites: { unit: [many], e2e: [] }, context }).block;
+    const body = visible(renderComment(SHA, { tests: failing, coverage, perf }));
+    const bullets = body.split('\n').filter((line) => line.startsWith('- '));
+    assert.equal(bullets.length, 6);
+    assert.equal(bullets[4], '- ❌ sdk › a.spec › case 4');
+    assert.equal(bullets[5], '- +57 more in the run summary');
+  });
+
+  test('the runs of both workflows are linked', () => {
+    const perfRun = renderPerfProjects(perfProject('demo-e2e-x', [1000], [1000])).block;
+    perfRun.meta.run = 'https://github.com/o/r/actions/runs/2';
+    const body = visible(renderComment(SHA, { tests, coverage, perf: sectionBlock('perf', perfRun.meta) }));
+    assert.match(
+      body,
+      /· \[tests run\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/1\) · \[perf run\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/2\)<\/sub>/,
+    );
+  });
+
+  test('a section survives a round trip, even with --> or --!> in its data', () => {
+    const odd = sectionBlock('perf', { ...context, note: 'a --> b --!> c' });
+    // No > before the one that ends the opening marker, so nothing in the JSON can close the HTML comment
+    const opening = odd.text.slice(0, odd.text.indexOf(' -->') + 4);
+    assert.equal(opening.indexOf('>'), opening.length - 1);
+    assert.deepEqual(readSections(`intro\r\n${odd.text}\r\n`).perf, odd);
+  });
+
+  test('replacing one section keeps the others; a section of an older commit counts as missing', () => {
     const first = renderComment(SHA, { tests, perf });
-    const newerTests = sectionBlock('tests', { ...context, written: 'w2', status: 'ok', summary: 'newer' }, '');
+    const newerTests = sectionBlock('tests', { ...tests.meta, written: 'w2', passed: 7 });
     const second = renderComment(SHA, { ...readSections(first), tests: newerTests });
     assert.equal(readSections(second).perf.text, perf.text);
-    assert.equal(readSections(second).tests.meta.summary, 'newer');
+    assert.equal(readSections(second).tests.meta.passed, 7);
     const nextCommit = renderComment('b'.repeat(40), readSections(second));
     assert.match(
       nextCommit,
-      /\*\*Tests\*\* ⏳ running…&emsp;\*\*Coverage\*\* ⏳ running…&emsp;\*\*Perf\*\* ⏳ running…/,
+      /^## ⏳ Running · bbbbbbb\n\n\*\*🧪\*\* ⏳ running…\\\n\*\*📊\*\* ⏳ running…\\\n\*\*⚡\*\* ⏳ running…\n/,
     );
+    assert.deepEqual(readSections(nextCommit), {});
   });
 });
 
@@ -455,7 +551,7 @@ describe('updating the PR comment', () => {
       ['delete', 2],
     ]);
     assert.equal(github.comments.length, 1);
-    assert.ok(github.comments[0].body.startsWith(COMMENT_MARKER));
+    assert.ok(github.comments[0].body.includes(COMMENT_MARKER));
     assert.ok(!github.comments[0].body.includes(LEGACY_MARKER));
   });
 
@@ -468,7 +564,7 @@ describe('updating the PR comment', () => {
   });
 
   test("ignores a forged section in someone else's comment and never edits or deletes it", async () => {
-    const forgedPerf = sectionBlock('perf', { sha: SHA, status: 'ok', summary: 'forged', written: 'x' }, 'forged');
+    const forgedPerf = sectionBlock('perf', { ...perf.meta, regressions: 0, leaks: 0, problems: [], written: 'x' });
     const forged = renderComment(SHA, { perf: forgedPerf });
     const legacyCopy = `${LEGACY_MARKER}\nnot the bot`;
     const github = fakeGitHub({
@@ -477,7 +573,7 @@ describe('updating the PR comment', () => {
     assert.equal(await update(github, { tests }), 'updated');
     assert.deepEqual(github.calls, [['update', 5]]);
     const report = readSections(github.comments.find((c) => c.id === 5).body);
-    assert.equal(report.perf.meta.status, 'pending');
+    assert.equal(report.perf, undefined);
     assert.deepEqual(
       github.comments.slice(0, 2).map((c) => c.body),
       [forged, legacyCopy],
@@ -489,7 +585,7 @@ describe('updating the PR comment', () => {
     assert.equal(await update(github, { tests }), 'created');
     assert.deepEqual(github.calls, [['create', 100]]);
     assert.equal(readSections(github.comments[0].body).perf.text, perf.text);
-    assert.equal(readSections(github.comments[1].body).perf.meta.status, 'pending');
+    assert.equal(readSections(github.comments[1].body).perf, undefined);
   });
 
   test('folds a duplicate report comment into the oldest one', async () => {
@@ -649,17 +745,28 @@ describe('command line', () => {
       '--unit-job',
       'success',
     );
-    run('coverage', '--summary', join(fixtures, 'coverage-summary.json'));
+    assert.match(
+      run('coverage', '--summary', join(fixtures, 'coverage-summary.json')),
+      /^\| di \| 81\.0% \| ▲0\.6 \|/m,
+    );
     assert.match(
       run('perf', '--reports', join(fixtures, 'perf'), '--perf-job', 'success'),
       /### ⚡ Performance vs main/,
     );
     assert.deepEqual(readdirSync(join(out, 'baseline')).sort(), ['coverage.json', 'perf.json', 'tests.json']);
     const body = renderComment(SHA, loadSections(out));
-    assert.match(
-      body,
-      /^## ⚠️ CI report · 3f9c2a1\n\n\*\*Tests\*\* 1,092 ✓ · 0 ✗ · 2 skipped&emsp;\*\*Coverage\*\* 92\.5% ▲0\.4&emsp;\*\*Perf\*\* 1 regression · 1 leak$/m,
+    assert.ok(
+      body.startsWith(
+        [
+          '## ⚠️ 2 regressions · 3f9c2a1',
+          '',
+          '**🧪 1,092** passed&ensp;`██████████` 100%&emsp;▲15 tests\\',
+          '**📊 92.5%** coverage&ensp;`█████████▎`&emsp;▲0.4\\',
+          '**⚡ 1** regression · 1 leak&ensp;`▄▄`&emsp;6 perf tests',
+        ].join('\n'),
+      ),
     );
+    assert.equal(readdirSync(out).filter((f) => f.endsWith('.md')).length, 3);
     const missing = spawnSync(process.execPath, [join(here, 'ci-report', 'cli.mjs'), 'nope'], { encoding: 'utf8' });
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /^Usage:/);
