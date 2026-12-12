@@ -3,7 +3,7 @@ import { type ParsedArgs } from '../../core/args';
 import { c } from '../../core/colors';
 import { ensureDir, fileExists, readFile, writeJSON } from '@frontmcp/utils';
 import { fsp, resolveEntry } from '../../shared/fs';
-import { runTsc } from '../../shared/tsc';
+import { runTsc, runTscOnFiles } from '../../shared/tsc';
 import { cleanOutDir } from '../../shared/clean-out-dir';
 import { emitServerManifest } from './server-manifest';
 import { REQUIRED_DECORATOR_FIELDS } from '../../core/tsconfig';
@@ -467,7 +467,6 @@ async function runAdapterBuild(
     console.log(c('gray', `[build] tsconfig.json detected — compiling with project settings`));
     args.push('--project', tsconfigPath);
   } else {
-    args.push(entry);
     args.push('--rootDir', path.dirname(entry));
     if (!isTsLike(entry)) {
       args.push('--allowJs');
@@ -489,7 +488,7 @@ async function runAdapterBuild(
   args.push('--outDir', outDir);
   args.push('--skipLibCheck');
 
-  await runTsc(args, { cwd });
+  await (hasTsconfig ? runTsc(args, { cwd }) : runTscOnFiles([entry], args, { cwd }));
 
   // #649 — `.widget.tsx` / `.widget.jsx` FileSource widgets are read from disk when
   // the tool is called, and tsc never emits them. Ship them where each tool's

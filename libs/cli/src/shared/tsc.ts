@@ -4,7 +4,7 @@
 import { existsSync } from 'fs';
 import * as path from 'path';
 
-import { runCmd } from '@frontmcp/utils';
+import { rm, runCmd, writeJSON } from '@frontmcp/utils';
 
 import { packageManagerCommand, runTool, type PackageManagerBinary } from './tool-command';
 
@@ -121,5 +121,26 @@ export async function runTsc(args: string[], opts: { cwd?: string } = {}): Promi
         `(\`${manager} add -D typescript\`) so the build can run it directly.`,
       { cause: err },
     );
+  }
+}
+
+/**
+ * Run the TypeScript compiler on `files` with the command-line options alone, as `tsc file.ts` did up to
+ * TypeScript 5. TypeScript 6 refuses files given on the command line under a folder that has a
+ * tsconfig.json (TS5112), and only it knows `--ignoreConfig`, so the files go through a temporary config
+ * in `cwd`, where `tsc` finds type roots as it does for command-line files. The config keeps `strict` off,
+ * the default up to TypeScript 5 that 6 turns on.
+ */
+export async function runTscOnFiles(files: string[], args: string[], opts: { cwd?: string } = {}): Promise<void> {
+  const cwd = opts.cwd ?? process.cwd();
+  const project = path.join(cwd, `.frontmcp-build-${process.pid}.tsconfig.json`);
+  await writeJSON(project, {
+    compilerOptions: { strict: false },
+    files: files.map((file) => path.resolve(cwd, file)),
+  });
+  try {
+    await runTsc(['--project', project, ...args], { cwd });
+  } finally {
+    await rm(project, { force: true });
   }
 }

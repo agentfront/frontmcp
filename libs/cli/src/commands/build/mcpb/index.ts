@@ -15,7 +15,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ensureDir, fileExists } from '@frontmcp/utils';
 import { resolveEmittedEntry } from '../../../shared/emitted-entry';
-import { runTsc } from '../../../shared/tsc';
+import { runTsc, runTscOnFiles } from '../../../shared/tsc';
 import type { ParsedArgs } from '../../../core/args';
 import { c } from '../../../core/colors';
 import { resolveEntry } from '../../../shared/fs';
@@ -95,13 +95,12 @@ export async function buildMcpb(
   if (hasTsconfig) {
     tscArgs.push('--project', tsconfigPath);
   } else {
-    tscArgs.push(entry);
     tscArgs.push('--rootDir', path.dirname(entry));
     tscArgs.push('--experimentalDecorators', '--emitDecoratorMetadata');
     tscArgs.push('--target', REQUIRED_DECORATOR_FIELDS.target);
   }
   tscArgs.push('--module', 'commonjs', '--outDir', outDir, '--skipLibCheck');
-  await runTsc(tscArgs, { cwd });
+  await (hasTsconfig ? runTsc(tscArgs, { cwd }) : runTscOnFiles([entry], tscArgs, { cwd }));
   console.log(`${c('green', '[build:mcpb]')} TypeScript compiled`);
 
   // 4. esbuild bundle → dist/{name}.bundle.js
