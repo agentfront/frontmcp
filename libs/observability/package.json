@@ -62,7 +62,7 @@
     "@opentelemetry/sdk-node": ">=0.300.0 <0.400.0",
     "@opentelemetry/sdk-trace": "^3.0.0",
     "@opentelemetry/semantic-conventions": "^1.0.0",
-    "pino": "^8.0.0 || ^9.0.0",
+    "pino": "^9.0.0 || ^10.0.0",
     "winston": "^3.0.0"
   },
   "peerDependenciesMeta": {
