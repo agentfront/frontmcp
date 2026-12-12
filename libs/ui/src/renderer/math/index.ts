@@ -13,7 +13,8 @@ import { findMathSpans, hasEscapedPair } from './math-spans';
 // Constants
 // ============================================
 
-const KATEX_CSS_URL = 'https://esm.sh/katex@0.16.11/dist/katex.min.css';
+/** The KaTeX esm.sh loads when the package is not installed. */
+const KATEX_CDN_VERSION = '0.19.1';
 const KATEX_CSS_ID = 'fmcp-katex-css';
 
 // ============================================
@@ -40,14 +41,21 @@ export function isMath(content: string): boolean {
 // ============================================
 
 interface KaTeXModule {
-  default?: { renderToString: (tex: string, opts?: Record<string, unknown>) => string };
+  default?: { renderToString: (tex: string, opts?: Record<string, unknown>) => string; version?: string };
   renderToString?: (tex: string, opts?: Record<string, unknown>) => string;
+  version?: string;
 }
 
 const lazyKatex = createLazyImport<KaTeXModule>('katex', async () => {
-  const mod = await runtimeImportWithFallback('katex', esmShUrl('katex@0.16'));
+  const mod = await runtimeImportWithFallback('katex', esmShUrl(`katex@${KATEX_CDN_VERSION}`));
   return mod as unknown as KaTeXModule;
 });
+
+/** The stylesheet of the KaTeX that renders: its class names change between releases (0.18 prefixed them). */
+function katexStylesheetUrl(mod: KaTeXModule): string {
+  const version = mod.default?.version ?? mod.version ?? KATEX_CDN_VERSION;
+  return `https://esm.sh/katex@${version}/dist/katex.min.css`;
+}
 
 // ============================================
 // Styled Components
@@ -133,11 +141,12 @@ interface MathViewProps {
 }
 
 function MathView({ content, className }: MathViewProps): React.ReactElement {
-  useEffect(() => {
-    injectStylesheet(KATEX_CSS_URL, KATEX_CSS_ID);
-  }, []);
-
   const katexMod = useLazyModule(lazyKatex);
+
+  useEffect(() => {
+    if (katexMod) injectStylesheet(katexStylesheetUrl(katexMod), KATEX_CSS_ID);
+  }, [katexMod]);
+
   const segments = useMemo(() => parseMathContent(content), [content]);
 
   const renderToString = katexMod?.default?.renderToString ?? katexMod?.renderToString;

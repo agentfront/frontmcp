@@ -1,4 +1,5 @@
 import Box from '@mui/material/Box';
+import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import { styled } from '@mui/material/styles';
 import React from 'react';
@@ -17,9 +18,11 @@ const VIDEO_PATTERNS = [
   /^data:video\//,
 ];
 
+const SOUNDCLOUD_PATTERN = /^https?:\/\/(?:www\.)?soundcloud\.com\//i;
+
 const AUDIO_PATTERNS = [
   /^https?:\/\/[^?#\s]+\.(?:mp3|wav|ogg|aac|flac|m4a)(?:\?[^#\s]*)?$/i,
-  /^https?:\/\/(?:www\.)?soundcloud\.com\//i,
+  SOUNDCLOUD_PATTERN,
   /^data:audio\//,
 ];
 
@@ -43,14 +46,14 @@ export function isMedia(content: string): boolean {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface ReactPlayerModule {
-  default: React.ComponentType<any>;
+  default: React.ComponentType<any> & { canPlay?: (url: string) => boolean };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 const lazyReactPlayer = createLazyImport<ReactPlayerModule>('react-player', async () => {
   const mod = await runtimeImportWithFallback(
     'react-player',
-    esmShUrl('react-player@2', { external: ['react', 'react-dom'] }),
+    esmShUrl('react-player@3', { external: ['react', 'react-dom'] }),
   );
   return mod as unknown as ReactPlayerModule;
 });
@@ -126,7 +129,21 @@ function MediaView({ url, isAudioContent, className }: MediaViewProps): React.Re
     );
   }
 
+  // react-player 3 reads the source from `src`, 2 from `url`
   const ReactPlayer = reactPlayerMod.default;
+
+  // react-player 3 has no SoundCloud player: link to the track instead
+  if (SOUNDCLOUD_PATTERN.test(url) && ReactPlayer.canPlay?.(url) === false) {
+    return React.createElement(
+      MediaRoot,
+      { variant: 'outlined', className },
+      React.createElement(
+        AudioWrapper,
+        null,
+        React.createElement(Link, { href: url, target: '_blank', rel: 'noopener noreferrer' }, url),
+      ),
+    );
+  }
 
   if (isAudioContent) {
     return React.createElement(
@@ -136,6 +153,7 @@ function MediaView({ url, isAudioContent, className }: MediaViewProps): React.Re
         AudioWrapper,
         null,
         React.createElement(ReactPlayer, {
+          src: url,
           url,
           controls: true,
           width: '100%',
@@ -152,6 +170,7 @@ function MediaView({ url, isAudioContent, className }: MediaViewProps): React.Re
       VideoWrapper,
       null,
       React.createElement(ReactPlayer, {
+        src: url,
         url,
         controls: true,
         width: '100%',

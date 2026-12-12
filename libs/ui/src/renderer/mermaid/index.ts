@@ -28,7 +28,7 @@ interface MermaidModule {
 }
 
 const lazyMermaid = createLazyImport<MermaidModule>('mermaid', async () => {
-  const mod = await runtimeImportWithFallback('mermaid', esmShUrl('mermaid@11'));
+  const mod = await runtimeImportWithFallback('mermaid', esmShUrl('mermaid@12'));
   const mermaid = (mod['default'] ?? mod) as unknown as MermaidModule;
   return mermaid;
 });
@@ -100,6 +100,9 @@ function MermaidView({ definition, className }: MermaidViewProps): React.ReactEl
           theme: getMermaidTheme(themeValues),
           themeVariables: getMermaidThemeVariables(themeValues),
           securityLevel: 'strict',
+          // Mermaid 12 lays diagrams out with ELK in a new look by default: keep the look of 11
+          look: 'classic',
+          layout: 'dagre',
         });
 
         const result = await mermaid.render(`mermaid-${uniqueId}`, definition);

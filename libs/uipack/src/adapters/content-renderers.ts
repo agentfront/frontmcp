@@ -11,7 +11,7 @@ import { escapeHtml, safeJsonForScript } from '../utils';
 import { detectContentType } from './content-detector';
 
 const CHART_JS_CDN = 'https://esm.sh/chart.js@4/auto';
-const MERMAID_CDN = 'https://esm.sh/mermaid@11/dist/mermaid.esm.min.mjs';
+const MERMAID_CDN = 'https://esm.sh/mermaid@12/dist/mermaid.esm.min.mjs';
 // A PDF page is drawn on at most 16M pixels, as in PDF.js's viewer, and a document on at most 128M
 const PDF_MAX_PAGE_PIXELS = 2 ** 24;
 const PDF_MAX_TOTAL_PIXELS = 2 ** 27;
@@ -52,7 +52,7 @@ export function buildMermaidHtml(mermaidCode: string): string {
 <pre class="mermaid">${escaped}</pre>
 <script type="module">
 import mermaid from '${MERMAID_CDN}';
-mermaid.initialize({ startOnLoad: true, theme: 'default' });
+mermaid.initialize({ startOnLoad: true, theme: 'default', look: 'classic', layout: 'dagre' });
 </script>`;
 
   const result = buildShell(content, {
