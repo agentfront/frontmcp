@@ -326,6 +326,14 @@ export interface StorageAdapter {
   setIfEquals?(key: string, expectedValue: string, value: string, options?: CompareAndSetOptions): Promise<boolean>;
 
   /**
+   * Atomically store `value` only where `key` is absent or expired (insert-if-absent), and say whether this call did.
+   * Only adapters whose insert is one step have it (memory, Redis, Upstash, SQLite, Cloudflare D1, Durable Objects).
+   *
+   * @returns true if this call stored `value`, false if the key already held a live value
+   */
+  setIfAbsent?(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean>;
+
+  /**
    * Atomically add members to the set at `key`, creating it. The set lives at least as long as each member added: with
    * `ttlSeconds` its TTL is raised to that (never lowered, and never added to a set that has no expiry); without, the
    * set keeps no expiry. One key per call, so it runs on a Redis Cluster too (memory, Redis, Upstash, SQLite).
@@ -448,6 +456,9 @@ export interface NamespacedStorage extends StorageAdapter {
 
   /** {@link StorageAdapter.setIfEquals}; throws StorageNotSupportedError when the adapter has none. */
   setIfEquals(key: string, expectedValue: string, value: string, options?: CompareAndSetOptions): Promise<boolean>;
+
+  /** {@link StorageAdapter.setIfAbsent}; throws StorageNotSupportedError when the adapter has none. */
+  setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean>;
 
   /** {@link StorageAdapter.addToSet}; throws StorageNotSupportedError when the adapter has none. */
   addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void>;

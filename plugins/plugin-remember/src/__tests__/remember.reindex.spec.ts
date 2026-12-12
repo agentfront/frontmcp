@@ -5,13 +5,19 @@
  */
 import 'reflect-metadata';
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { DutyRunContext, FrontMcpContext } from '@frontmcp/sdk';
+import { createRootStorage, FileSystemStorageAdapter } from '@frontmcp/utils';
 
 import { RememberAccessor } from '../providers/remember-accessor.provider';
 import { RememberEraser } from '../providers/remember-eraser.provider';
 import { ownerIndex } from '../providers/remember-owner-index';
 import { reindexDuty, RememberReindex } from '../providers/remember-reindex';
 import { RememberRetentionSweep } from '../providers/remember-retention.duty';
+import { RememberStorageProvider } from '../providers/remember-storage.provider';
 import type { RememberStoreInterface } from '../providers/remember-store.interface';
 import { RememberQuotaExceededError } from '../remember.errors';
 import RememberPlugin from '../remember.plugin';
@@ -41,7 +47,7 @@ async function seedValuesOf1x(store: RememberStoreInterface): Promise<void> {
   for (const key of (await store.keys('remember:*')).filter(isIndexKey)) await store.delete(key);
 }
 
-describe.each<StoreKind>(['memory', 'redis', 'upstash'])('Remember reindex (%s store)', (kind) => {
+describe.each<StoreKind>(['memory', 'redis', 'upstash', 'storage'])('Remember reindex (%s store)', (kind) => {
   let store: RememberStoreInterface;
   let now = 1_000_000_000;
   const previousSecret = process.env['REMEMBER_SECRET'];
@@ -200,8 +206,21 @@ describe.each<StoreKind>(['memory', 'redis', 'upstash'])('Remember reindex (%s s
 });
 
 describe('Remember reindex on a store with no atomic insert', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'remember-reindex-'));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('writes no index entry and no marker, and says so, since it could replace an entry a write just set', async () => {
-    const store = await createStore('storage');
+    const storage = createRootStorage(new FileSystemStorageAdapter({ baseDir: dir }));
+    await storage.connect();
+    const store = new RememberStorageProvider({ storageInstance: storage, namespace: '' });
+    await store.initialize();
     await seedValuesOf1x(store);
     const logger = { info: jest.fn(), warn: jest.fn() };
 
@@ -211,7 +230,7 @@ describe('Remember reindex on a store with no atomic insert', () => {
     expect((await store.keys('remember:*')).filter(isIndexKey)).toEqual([]);
     expect(await store.getValue('remember:__reindex__')).toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('setIfAbsent'));
-    await store.close();
+    await storage.disconnect();
   });
 });
 

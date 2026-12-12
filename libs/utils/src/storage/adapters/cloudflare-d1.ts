@@ -340,6 +340,20 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     );
   }
 
+  async setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    this.validateSetOptions(options);
+    const inserted = await this.changed(
+      `INSERT INTO ${this.table} (key, value, expires_at) VALUES (?, ?, ?) ` +
+        'ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at ' +
+        'WHERE expires_at IS NOT NULL AND expires_at <= ?',
+      this.prefixKey(key),
+      value,
+      this.expiresAt(options?.ttlSeconds),
+      Date.now(),
+    );
+    return inserted > 0;
+  }
+
   protected override getPubSubSuggestion(): string {
     return 'Cloudflare D1 has no pub/sub. Use Upstash Redis over HTTP for pub/sub on Workers.';
   }

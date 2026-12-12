@@ -8,6 +8,7 @@ import {
   doubledPrefixScan,
   prefixedStoreKey,
   prefixedStorePattern,
+  REPLACE_IF_READ_EQUALS_SCRIPT,
   SET_IF_NEITHER_KEY_EXISTS_SCRIPT,
 } from './remember-key-prefix';
 import type { RememberStoreInterface } from './remember-store.interface';
@@ -168,6 +169,21 @@ export default class RememberUpstashProvider implements RememberStoreInterface {
     const keys = doubledKey ? [this.prefixKey(key), doubledKey] : [this.prefixKey(key)];
     const kv = await this.kv();
     return Number(await kv.eval(DELETE_IF_READ_EQUALS_SCRIPT, keys, [JSON.stringify(expected)])) === 1;
+  }
+
+  /** Set a key to `value` only while it holds `expected`, compared and written by one Lua script. */
+  async replaceIfEquals(key: string, expected: unknown, value: unknown, ttlSeconds?: number): Promise<boolean> {
+    const doubledKey = doubledPrefixKey(this.keyPrefix, key);
+    const keys = doubledKey ? [this.prefixKey(key), doubledKey] : [this.prefixKey(key)];
+    const ttl = ttlSeconds ?? this.defaultTTL;
+    const ttlArgument = ttl && ttl > 0 ? String(ttl) : '';
+    const kv = await this.kv();
+    const replaced = await kv.eval(REPLACE_IF_READ_EQUALS_SCRIPT, keys, [
+      JSON.stringify(expected),
+      JSON.stringify(value),
+      ttlArgument,
+    ]);
+    return Number(replaced) === 1;
   }
 
   /**

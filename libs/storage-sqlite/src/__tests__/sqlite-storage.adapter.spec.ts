@@ -404,6 +404,16 @@ describe('SqliteStorageAdapter', () => {
       expect(await adapter.ttl('board')).toBe(30);
     });
 
+    it('setIfAbsent stores a value only where the key is absent or expired, and says whether it did', async () => {
+      expect(await adapter.setIfAbsent('board', 'v1', { ttlSeconds: 30 })).toBe(true);
+      expect(await adapter.setIfAbsent('board', 'v1')).toBe(false);
+      expect(await adapter.get('board')).toBe('v1');
+      expect(await adapter.ttl('board')).toBe(30);
+      expireNow('board');
+      expect(await adapter.setIfAbsent('board', 'v2')).toBe(true);
+      expect(await adapter.get('board')).toBe('v2');
+    });
+
     it('setIfEquals returns false for a missing or expired key', async () => {
       expect(await adapter.setIfEquals('missing', 'x', 'y')).toBe(false);
       expect(await adapter.exists('missing')).toBe(false);

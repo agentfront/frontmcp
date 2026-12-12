@@ -196,7 +196,8 @@ export interface BaseRememberPluginOptions {
    * Index the values stored before 2.0 once, so `quota` counts them and the retention sweep removes them: a duty
    * (`remember-reindex`, one process per machine) writes the owner index entries they lack, records when it went over
    * the whole store, and after that reads one key per run. Safe to leave on, and to stop and restart. Off unless set.
-   * Needs a store with `setIfAbsent` (`memory`, `redis`, `upstash`): on `type: 'storage'` it writes nothing and warns.
+   * Needs a store with `setIfAbsent` (`memory`, `redis`, `upstash`, and `storage` on memory, Redis, Upstash, SQLite,
+   * Cloudflare D1 or Durable Objects): on another storage (Cloudflare KV, filesystem) it writes nothing and warns.
    */
   reindex?: boolean | RememberReindexOptions;
 

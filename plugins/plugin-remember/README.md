@@ -171,16 +171,21 @@ conversation-sized state a `ttl`.
   let their TTL expire them. Quotas and the retention sweep likewise count only indexed values: set `reindex: true` to
   index what a store already holds (see below).
 - **Quotas.** With `quota`, a `set()` or `update()` that would take its owner (the signed-in user, else the verified
-  session) past `maxEntries` or `maxBytes` fails with `RememberQuotaExceededError` (`REMEMBER_QUOTA_EXCEEDED`).
-  A refused or failed write takes back only its own index entry: on the memory and Redis stores, which compare and
-  delete (or put the previous entry back) in one step, a write of the same key that another instance finished meanwhile
-  keeps its entry, and a replaced entry is never missing while it is put back. A store with only `deleteIfEquals` and
-  `setIfAbsent`, such as Upstash, deletes its own entry and puts the previous one back only into a free slot. A store
-  with only `deleteIfEquals` (`type: 'storage'` on a store that compares and deletes) deletes its own new entry in one
-  step, and reads and then writes to put a previous one back. Other stores read and then write. A write whose index
-  entry never landed puts nothing back. A write's index entry gets its TTL only once the value is written, so a short
-  `ttl` cannot expire it before a refused write puts the previous entry back. On one instance, the writes of one key run
-  one at a time on every store.
+  session) past `maxEntries` or `maxBytes` fails with `RememberQuotaExceededError` (`REMEMBER_QUOTA_EXCEEDED`). A
+  refused or failed write takes back only its own index entry: on the memory, Redis and Upstash stores, which compare
+  and delete (or put the previous entry back) in one step (Upstash runs one Lua script through its REST API), a write of
+  the same key that another instance finished meanwhile keeps its entry, and a replaced entry is never missing while it
+  is put back. A store without compare-and-replace reads its own entry and writes the previous one over it, so the slot
+  is never free, but a write of the same key that another instance lands between the two can be overwritten.
+  `type: 'storage'` puts it back in one step on memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects. A
+  write whose index entry never landed puts nothing back. A write's index entry gets the value's TTL only once the value
+  is written (until then, that TTL or what the value it replaces has left, plus an hour; none while either has none), so
+  a short `ttl` cannot expire it before a refused write puts the previous entry back, nor can a write that stops before
+  its value lands leave the replaced value unindexed, and only while it still holds that write's entry: in one step on
+  the memory, Redis and Upstash stores and on those storages, so a later write another instance finished keeps its own.
+  When that TTL update fails, the write still succeeds and logs a warning: the value is stored and its entry describes
+  it, and the entry expires at most an hour after the later of the value and the one it replaced. On one instance, the
+  writes of one key run one at a time on every store.
 - **Retention.** With `retention: { session: 3600 }`, a value is read as missing an hour after it was stored, `set()`
   never gives it a longer TTL, and a `@Duty` (`remember-retention`, one process per machine) deletes the expired ones
   every `sweepEvery`. It never deletes a value another writer replaced after the sweep read it.
@@ -216,9 +221,10 @@ records in the store (`<keyPrefix>__reindex__`) once it went over every value, a
 a run that stopped, or failed to list the store's keys, continues on the next start, and a scope added to `retention`
 later is indexed then. Call `this.get(RememberReindexToken).reindex()` to run it yourself; it resolves to
 `{ indexed, complete, alreadyDone }`. A value it cannot decrypt or parse gets no entry.
-It needs a store with an atomic insert (`setIfAbsent`): the `memory`, `redis` and `upstash` types, or a custom store
-that has one. On `type: 'storage'` it writes nothing and logs a warning, as a write could set an entry between its
-check and its insert.
+It needs a store with an atomic insert (`setIfAbsent`): the `memory`, `redis` and `upstash` types, `type: 'storage'` on
+memory, Redis, Upstash, SQLite, Cloudflare D1 or Durable Objects, or a custom store that has one. On another storage
+(Cloudflare KV, the filesystem, browser stores) it writes nothing and logs a warning, as a write could set an entry
+between its check and its insert.
 A session or tool value is indexed under its session (`stateless-user:` sessions under their user): a value a
 signed-in user stored in a session before 2.0 stays out of that user's erasure, as its key names no user; erase it by
 `{ sessionId }`, or let retention remove it. When that user writes the key again, the session's entry goes, so

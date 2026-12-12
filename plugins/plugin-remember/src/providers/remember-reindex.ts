@@ -87,7 +87,8 @@ export class RememberReindex {
     if (!this.store.setIfAbsent) {
       this.logger?.warn(
         'Remember reindex: this store has no atomic insert (setIfAbsent), so it writes no index entries: one could ' +
-          'replace the entry a write just set. Use the memory, redis or upstash type to reindex.',
+          'replace the entry a write just set. Use the memory, redis or upstash type, or a storage on memory, Redis, ' +
+          'Upstash, SQLite, Cloudflare D1 or Durable Objects, to reindex.',
       );
       return { indexed: 0, complete: false, alreadyDone: false };
     }

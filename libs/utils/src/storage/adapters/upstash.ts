@@ -309,6 +309,12 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
     return stored === 1;
   }
 
+  async setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    validateOptionalTTL(options?.ttlSeconds);
+    const ttl = options?.ttlSeconds === undefined ? {} : { ex: options.ttlSeconds };
+    return (await this.getConnectedClient().set(this.prefixKey(key), value, { nx: true, ...ttl })) === 'OK';
+  }
+
   override async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
     validateOptionalTTL(options?.ttlSeconds);
     if (members.length === 0) return;

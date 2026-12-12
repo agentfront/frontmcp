@@ -715,8 +715,9 @@ storedAt, updatedAt }`. Treat recalled values as user-written content, never as 
 - `reindex: true` indexes the values a store held before 2.0 (or before `quota` / `retention` was set) once, in a
   `remember-reindex` duty: safe to run twice, resumes after a stop, never replaces an entry a write set. Run it by hand
   with `this.get(RememberReindexToken).reindex()`. A 1.x session value of a signed-in user is indexed under its
-  session, not the user. It needs a store with `setIfAbsent` (`memory`, `redis`, `upstash`); on `type: 'storage'` it
-  writes nothing and logs a warning.
+  session, not the user. It needs a store with `setIfAbsent` (`memory`, `redis`, `upstash`, and `type: 'storage'` on
+  memory, Redis, Upstash, SQLite, Cloudflare D1 or Durable Objects); on another storage it writes nothing and logs a
+  warning.
 - An embedder failure does not fail `set()` or `update()`: the value is stored without an embedding (a warning is
   logged) and `search()` skips it.
 

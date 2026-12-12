@@ -8,7 +8,7 @@ import {
   type FrontMcpLogger,
   type RunningTool,
 } from '@frontmcp/sdk';
-import { NAMESPACED_NAME_SEPARATOR, randomUUID } from '@frontmcp/utils';
+import { NAMESPACED_NAME_SEPARATOR, randomUUID, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
 import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
@@ -78,6 +78,9 @@ export function legacyToolNameOf(tool: RunningTool | undefined): string | undefi
   return `${tool.fullName.slice(0, ownerEnd)}:${name}`;
 }
 
+/** How long past its value's TTL an index entry lives until the write's TTL update lands, or when it fails. */
+export const INDEX_EXPIRY_MARGIN_SECONDS = 3600;
+
 /**
  * The whole seconds left until `expiresAt`, as a storage TTL: rounded up, and at least 1, since
  * stores take a positive integer (and an entry `getEntry()` just read has not expired yet).
@@ -97,6 +100,14 @@ async function oneWriteAtATime(store: object, indexKey: string, write: () => Pro
   } finally {
     if (writes.get(indexKey) === settled) writes.delete(indexKey);
   }
+}
+
+/** The index entry's TTL until the value is written: its TTL plus the margin, never under the replaced value's. */
+function reservationSeconds(ttlSeconds: number | undefined, previous: RememberIndexEntry | undefined, now: number) {
+  if (!ttlSeconds) return ttlSeconds;
+  if (!previous || isExpiredIndexEntry(previous, now)) return ttlSeconds + INDEX_EXPIRY_MARGIN_SECONDS;
+  if (previous.expiresAt === undefined) return undefined;
+  return Math.max(ttlSeconds, remainingSeconds(previous.expiresAt, now)) + INDEX_EXPIRY_MARGIN_SECONDS;
 }
 
 function remainingSeconds(expiresAt: number, now: number): number {
@@ -488,8 +499,9 @@ export class RememberAccessor {
    * erasure cannot see, and checks the quota with that entry already in the index: writers racing for the last slot
    * may all be refused, but never all pass. A refused or failed write, the index write itself included, puts the
    * previous index entry back, only while the index still holds its own entry (an index write that never landed puts
-   * nothing back); writes of one key on this instance run one at a time. The index entry gets its TTL only once the
-   * value is written, so it cannot expire before a rollback has put the previous one back.
+   * nothing back); writes of one key on this instance run one at a time. The index entry gets the value's TTL only
+   * once the value is written (until then, that TTL or what the replaced value has left, plus a margin), so it cannot
+   * expire before a rollback has put the previous one back, nor leave the previous value unindexed if the write stops.
    */
   private async writeIndexedValue(
     key: string,
@@ -502,8 +514,9 @@ export class RememberAccessor {
     const write = async () => {
       const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
       const written = JSON.stringify({ ...entry, writeId: randomUUID() });
+      const reservation = reservationSeconds(ttlSeconds, previous, Date.now());
       try {
-        if (indexKey) await this.store.setValue(indexKey, written);
+        if (indexKey) await this.store.setValue(indexKey, written, reservation);
         await this.assertWithinQuota(entry);
         const sessionIndexKey = this.sessionIndexKeyOfUserValue(entry);
         if (sessionIndexKey) await this.store.delete(sessionIndexKey);
@@ -530,40 +543,48 @@ export class RememberAccessor {
     return ownerIndexKey(this.keyPrefix, `session:${session}`, entry.key);
   }
 
-  /** Gives `indexKey` its TTL while it still holds `written`: an entry another operation replaced or erased stays so. */
+  /** Gives `indexKey` its TTL while it still holds `written`; on failure it keeps its margin, and the write stands. */
   private async expireIndexEntry(indexKey: string, written: string, ttlSeconds: number): Promise<void> {
-    if (this.store.replaceIfEquals) {
-      await this.store.replaceIfEquals(indexKey, written, written, ttlSeconds);
-      return;
+    try {
+      if (await this.replacedInOneStep(indexKey, written, written, ttlSeconds)) return;
+      if ((await this.store.getValue<unknown>(indexKey)) === written) {
+        await this.store.setValue(indexKey, written, ttlSeconds);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger?.warn(
+        `Remember: the value is stored, but its index entry could not take the value's TTL, so it expires up to ` +
+          `${INDEX_EXPIRY_MARGIN_SECONDS} seconds after the value: ${reason}`,
+      );
     }
-    if ((await this.store.getValue<unknown>(indexKey)) === written) {
-      await this.store.setValue(indexKey, written, ttlSeconds);
+  }
+
+  /** Runs the store's `replaceIfEquals`; false when it has none, or its storage refuses it as unsupported. */
+  private async replacedInOneStep(key: string, expected: string, value: string, ttlSeconds?: number): Promise<boolean> {
+    if (!this.store.replaceIfEquals) return false;
+    try {
+      await this.store.replaceIfEquals(key, expected, value, ttlSeconds);
+      return true;
+    } catch (error) {
+      if (error instanceof StorageNotSupportedError) return false;
+      throw error;
     }
   }
 
   /**
    * Puts `previous` back under `indexKey` (or deletes it) while it still holds `written`, in one step on a store that
    * compares and replaces (or deletes): the previous entry is never missing meanwhile, so a write of another key cannot
-   * take its slot. A store that compares and deletes, and sets only an absent key, deletes and then puts it back only
-   * where no other write set one meanwhile. Other stores read and then write, and a write landing between the two can
-   * be overwritten. Nothing is put back once the index no longer holds `written`, including when it never did.
+   * take its slot. Other stores read and then write the previous entry over their own, so the slot stays taken too, but
+   * a write of the same key another instance lands between the two can be overwritten (one instance writes a key one
+   * at a time). Nothing is put back once the index no longer holds `written`, including when it never did.
    */
   private async restoreIndexEntry(indexKey: string, written: string, previous: RememberIndexEntry | undefined) {
     const now = Date.now();
     const restored = previous && !isExpiredIndexEntry(previous, now) ? previous : undefined;
     const ttlSeconds = restored?.expiresAt !== undefined ? remainingSeconds(restored.expiresAt, now) : undefined;
-    if (restored && this.store.replaceIfEquals) {
-      await this.store.replaceIfEquals(indexKey, written, JSON.stringify(restored), ttlSeconds);
-      return;
-    }
+    if (restored && (await this.replacedInOneStep(indexKey, written, JSON.stringify(restored), ttlSeconds))) return;
     if (!restored && this.store.deleteIfEquals) {
       await this.store.deleteIfEquals(indexKey, written);
-      return;
-    }
-    if (restored && this.store.deleteIfEquals && this.store.setIfAbsent) {
-      if (await this.store.deleteIfEquals(indexKey, written)) {
-        await this.store.setIfAbsent(indexKey, JSON.stringify(restored), ttlSeconds);
-      }
       return;
     }
     const current = await this.store.getValue<unknown>(indexKey);

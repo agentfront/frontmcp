@@ -220,6 +220,14 @@ export class MemoryStorageAdapter extends BaseStorageAdapter {
     return true;
   }
 
+  async setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    this.ensureConnected();
+    validateOptionalTTL(options?.ttlSeconds);
+    if (this.liveEntry(key)) return false;
+    await this.doSet(key, value, options?.ttlSeconds === undefined ? undefined : { ttlSeconds: options.ttlSeconds });
+    return true;
+  }
+
   override async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
     this.ensureConnected();
     validateOptionalTTL(options?.ttlSeconds);

@@ -52,6 +52,16 @@ describe('CloudflareDurableObjectStorageAdapter', () => {
     expect([...namespace.instances.keys()]).toEqual(['frontmcp-store']);
   });
 
+  it('inserts where a key is absent in the instance, and says which call did', async () => {
+    const adapter = new CloudflareDurableObjectStorageAdapter({ namespace: fakeNamespace() });
+
+    const inserted = await Promise.all([adapter.setIfAbsent('lock', 'a'), adapter.setIfAbsent('lock', 'b')]);
+
+    expect(inserted.filter(Boolean)).toHaveLength(1);
+    expect(await adapter.setIfAbsent('lock', 'c', { ttlSeconds: 30 })).toBe(false);
+    expect(await adapter.get('lock')).toBe(inserted[0] ? 'a' : 'b');
+  });
+
   it('keeps stores with other instance names apart', async () => {
     const namespace = fakeNamespace();
     const tasks = new CloudflareDurableObjectStorageAdapter({ namespace, name: 'tasks' });
