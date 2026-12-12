@@ -705,6 +705,121 @@ jobs:
         if: steps.decide.outputs.run == 'true'
         run: scripts/redis-cluster-specs.sh
 
+  # The Playwright suites: every `test:pw` target, one after another (the E2E chunks run `test` targets only, so
+  # these ran nowhere; demo-e2e-browser-bundle's runs there, through its `test` target). Always on a push to main or a
+  # release branch; otherwise only when a change touches what the suites load. The browsers are cached by the
+  # Playwright version; their system packages are installed on every run.
+  playwright-suites:
+    name: "Playwright suites"
+    needs: [setup, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NX_DAEMON: "false"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide whether to run
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT $REF" in
+            "push refs/heads/main" | "push refs/heads/release/"*)
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          # A pull request is checked out as its merge commit, whose first parent is the base branch
+          if [ "$EVENT" = "pull_request" ]; then
+            base="HEAD^1"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The UI libraries, the libraries the suites' pages and servers load, their apps, Playwright configs, manifests
+          pw_paths='^(libs/(ui|uipack|react|sdk|protocol|utils|di|auth|lazy-zod|guard)/|plugins/plugin-(dashboard|webmcp|skilled-openapi)/|apps/e2e/demo-e2e-(renderer-showcase|react|webmcp|esm|guard|skilled-openapi|uipack)/|\.github/workflows/push\.yml$)|playwright|(^|/)package\.json$|^yarn\.lock$'
+          # Read into a variable first: under pipefail, grep -q closing the pipe early would fail the git diff
+          changed_files="$(git diff --name-only "$base" HEAD)"
+          if grep -qE "$pw_paths" <<<"$changed_files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped: nothing this change touches can affect a Playwright suite." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Setup Node + Yarn
+        if: steps.decide.outputs.run == 'true'
+        uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version: ${{ needs.setup.outputs.node-version }}
+
+      - name: Download build artifacts
+        if: steps.decide.outputs.run == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+
+      - name: Restore Nx cache
+        if: steps.decide.outputs.run == 'true'
+        uses: ./.github/actions/nx-cache-restore
+
+      - name: Read the Playwright version
+        if: steps.decide.outputs.run == 'true'
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Playwright browsers
+        if: steps.decide.outputs.run == 'true'
+        id: browsers
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-browsers-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # The runner image's apt package lists can be stale, so they are refreshed first, and a failed install is tried
+      # once more (as for demo-e2e-browser-bundle above). A restored cache needs only the system packages.
+      - name: Install the browsers and their system packages
+        if: steps.decide.outputs.run == 'true'
+        env:
+          CACHED: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          if [ "$CACHED" = "true" ]; then install=(install-deps); else install=(install --with-deps); fi
+          sudo apt-get update
+          npx playwright "${install[@]}" chromium firefox webkit || {
+            echo "::warning::Installing the browsers failed; refreshing the package lists and trying once more"
+            sudo apt-get update
+            npx playwright "${install[@]}" chromium firefox webkit
+          }
+
+      - name: Save the Playwright browsers
+        if: steps.decide.outputs.run == 'true' && steps.browsers.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-browsers-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Run the Playwright suites
+        if: steps.decide.outputs.run == 'true'
+        run: npx nx run-many -t test:pw --exclude=demo-e2e-browser-bundle --parallel=1
+
+      - name: Upload the Playwright results
+        if: steps.decide.outputs.run == 'true' && failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
   # `frontmcp dev` on Windows (#731): spawning npm/npx/tsx/tsc and stopping the
   # child process tree work differently there, and nothing else runs on Windows.
   # Lean on purpose: it reuses the Linux build's dist artifact (plain JS) and runs
