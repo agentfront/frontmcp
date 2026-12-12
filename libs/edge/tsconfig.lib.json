@@ -5,7 +5,7 @@
     "rootDir": "./src",
     "declaration": true,
     "types": ["node"],
-    "paths": { "@frontmcp/sdk": ["libs/sdk/dist/index.d.ts"] }
+    "paths": { "@frontmcp/sdk": ["../../libs/sdk/dist/index.d.ts"] }
   },
   "include": ["src/**/*.ts"],
   "exclude": ["jest.config.ts", "src/**/*.spec.ts", "src/**/__tests__/**", "src/**/__test-utils__/**"]

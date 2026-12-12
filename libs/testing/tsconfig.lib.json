@@ -7,15 +7,15 @@
     "declarationMap": true,
     "types": ["node", "jest"],
     "paths": {
-      "@frontmcp/lazy-zod": ["libs/lazy-zod/dist/index.d.ts"],
-      "@frontmcp/utils": ["libs/utils/dist/index.d.ts"],
-      "@frontmcp/auth/testing": ["libs/auth/dist/testing/index.d.ts"],
-      "@frontmcp/sdk": ["libs/sdk/dist/index.d.ts"],
-      "@frontmcp/sdk/*": ["libs/sdk/dist/*/index.d.ts"],
-      "@frontmcp/ui": ["libs/ui/dist/index.d.ts"],
-      "@frontmcp/ui/*": ["libs/ui/dist/*/index.d.ts"],
-      "@frontmcp/protocol": ["libs/protocol/dist/index.d.ts"],
-      "@frontmcp/protocol/client": ["libs/protocol/dist/clients.d.ts"]
+      "@frontmcp/lazy-zod": ["../../libs/lazy-zod/dist/index.d.ts"],
+      "@frontmcp/utils": ["../../libs/utils/dist/index.d.ts"],
+      "@frontmcp/auth/testing": ["../../libs/auth/dist/testing/index.d.ts"],
+      "@frontmcp/sdk": ["../../libs/sdk/dist/index.d.ts"],
+      "@frontmcp/sdk/*": ["../../libs/sdk/dist/*/index.d.ts"],
+      "@frontmcp/ui": ["../../libs/ui/dist/index.d.ts"],
+      "@frontmcp/ui/*": ["../../libs/ui/dist/*/index.d.ts"],
+      "@frontmcp/protocol": ["../../libs/protocol/dist/index.d.ts"],
+      "@frontmcp/protocol/client": ["../../libs/protocol/dist/clients.d.ts"]
     }
   },
   "include": ["src/**/*.ts"],

@@ -7,7 +7,7 @@
     "rootDir": "../..",
     "declaration": true,
     "noPropertyAccessFromIndexSignature": false,
-    "moduleResolution": "node10"
+    "moduleResolution": "bundler"
   },
   "include": ["jest.config.ts", "src/**/*.spec.ts", "src/**/*.d.ts", "src/**/__tests__/**/*.ts"]
 }

@@ -94,6 +94,6 @@
   "devDependencies": {
     "@opentelemetry/sdk-trace": "^3.1.2",
     "@types/node": "^24.0.0",
-    "typescript": "^5.0.0"
+    "typescript": "^6.0.3"
   }
 }

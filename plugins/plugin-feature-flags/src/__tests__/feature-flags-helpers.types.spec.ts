@@ -19,7 +19,6 @@ function strictCompileErrors(fileName: string): string[] {
     noEmit: true,
     composite: false,
     declaration: false,
-    rootDir: undefined,
   });
   const sourceFile = program.getSourceFile(fileName);
   return [...program.getSyntacticDiagnostics(sourceFile), ...program.getSemanticDiagnostics(sourceFile)].map(
