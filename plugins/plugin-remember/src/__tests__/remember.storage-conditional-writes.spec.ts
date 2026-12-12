@@ -9,7 +9,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createMemoryStorage, createRootStorage, FileSystemStorageAdapter } from '@frontmcp/utils';
+import {
+  CloudflareDurableObjectStorageAdapter,
+  createMemoryStorage,
+  createRootStorage,
+  DurableObjectStorageAdapter,
+  FileSystemStorageAdapter,
+  serveDurableObjectStorageCall,
+  type DurableObjectKeyValueStorage,
+} from '@frontmcp/utils';
 
 import { RememberStorageProvider, SharedRememberStorage } from '../providers/remember-storage.provider';
 
@@ -19,6 +27,22 @@ async function memoryStore(defaultTTLSeconds?: number) {
   const store = new RememberStorageProvider({ storageInstance: storage, namespace: 'remember', defaultTTLSeconds });
   await store.initialize();
   return { storage, store };
+}
+
+/** A Durable Object namespace with one instance, over a map, as the Worker-side adapter reaches it. */
+function durableObjectNamespace() {
+  const rows = new Map<string, unknown>();
+  const storage: DurableObjectKeyValueStorage = {
+    get: async (key) => structuredClone(rows.get(key)),
+    put: async (key, value) => void rows.set(key, structuredClone(value)),
+    delete: async (key) => rows.delete(key),
+    list: async () => new Map([...rows].map(([key, value]) => [key, structuredClone(value)])),
+  };
+  const instance = new DurableObjectStorageAdapter(storage);
+  return {
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: (request: Request) => serveDurableObjectStorageCall(instance, request) }),
+  };
 }
 
 describe('RememberStorageProvider conditional writes', () => {
@@ -31,6 +55,27 @@ describe('RememberStorageProvider conditional writes', () => {
     await expect(store.getValue('marker')).resolves.toEqual({ at: 1 });
     expect(await storage.ttl('remember:marker')).toBeGreaterThan(0);
     await storage.disconnect();
+  });
+
+  it('says no to a second insert of the very same value', async () => {
+    const { storage, store } = await memoryStore();
+
+    await expect(store.setIfAbsent?.('marker', 'same')).resolves.toBe(true);
+    await expect(store.setIfAbsent?.('marker', 'same')).resolves.toBe(false);
+    await storage.disconnect();
+  });
+
+  it('has both on a Durable Object storage, whose adapter inserts in one step', async () => {
+    const adapter = new CloudflareDurableObjectStorageAdapter({ namespace: durableObjectNamespace() });
+    const storage = createRootStorage(adapter);
+    await storage.connect();
+    const store = new RememberStorageProvider({ storageInstance: storage });
+    await store.initialize();
+
+    await expect(store.setIfAbsent?.('marker', 'v', 60)).resolves.toBe(true);
+    await expect(store.setIfAbsent?.('marker', 'v', 60)).resolves.toBe(false);
+    await expect(store.replaceIfEquals?.('marker', 'v', 'w')).resolves.toBe(true);
+    await expect(store.getValue('marker')).resolves.toBe('w');
   });
 
   it('lets exactly one of two racing inserts create the key', async () => {

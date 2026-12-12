@@ -63,6 +63,7 @@ export const DURABLE_OBJECT_STORE_OPERATIONS = [
   'deleteIfEquals',
   'expireIfEquals',
   'setIfEquals',
+  'setIfAbsent',
 ] as const;
 
 type StoreOperation = (typeof DURABLE_OBJECT_STORE_OPERATIONS)[number];
@@ -256,6 +257,15 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     await this.write(key, ttlSeconds === undefined ? { value } : { value, expiresAt: Date.now() + ttlSeconds * 1000 });
     return true;
   }
+
+  async setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    this.ensureConnected();
+    this.validateSetOptions(options);
+    if (await this.liveEntry(key)) return false;
+    const ttlSeconds = options?.ttlSeconds;
+    await this.write(key, ttlSeconds === undefined ? { value } : { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+    return true;
+  }
 }
 
 function errorResponse(status: number, name: string, message: string): Response {
@@ -439,6 +449,10 @@ export class CloudflareDurableObjectStorageAdapter implements StorageAdapter {
     return options === undefined
       ? this.call('setIfEquals', key, expectedValue, value)
       : this.call('setIfEquals', key, expectedValue, value, options);
+  }
+
+  setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    return options === undefined ? this.call('setIfAbsent', key, value) : this.call('setIfAbsent', key, value, options);
   }
 
   supportsPubSub(): boolean {

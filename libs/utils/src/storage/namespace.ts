@@ -234,6 +234,14 @@ export class NamespacedStorageImpl implements NamespacedStorage {
       ? this.adapter.setIfEquals(this.prefixKey(key), expectedValue, value)
       : this.adapter.setIfEquals(this.prefixKey(key), expectedValue, value, options);
   }
+  async setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    if (!this.adapter.setIfAbsent) {
+      throw new StorageNotSupportedError('setIfAbsent', 'this storage adapter');
+    }
+    return options === undefined
+      ? this.adapter.setIfAbsent(this.prefixKey(key), value)
+      : this.adapter.setIfAbsent(this.prefixKey(key), value, options);
+  }
 
   async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
     if (!this.adapter.addToSet) throw new StorageNotSupportedError('addToSet', 'this storage adapter');

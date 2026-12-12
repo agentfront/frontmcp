@@ -175,6 +175,17 @@ export class SqliteStorageAdapter extends BaseStorageAdapter {
     });
   }
 
+  async setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    this.ensureConnected();
+    validateOptionalTTL(options?.ttlSeconds);
+    const ttlMs = options?.ttlSeconds === undefined ? undefined : options.ttlSeconds * 1000;
+    return this.connection.write(() => {
+      if (this.kv.has(key)) return false;
+      this.kv.set(key, value, ttlMs);
+      return true;
+    });
+  }
+
   /** A set kept as a JSON array, read and written in one transaction. */
   override async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
     this.ensureConnected();

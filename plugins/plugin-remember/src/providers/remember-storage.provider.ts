@@ -4,6 +4,7 @@ import {
   StorageNotSupportedError,
   type NamespacedStorage,
   type RootStorage,
+  type StorageAdapter,
   type StorageConfig,
 } from '@frontmcp/utils';
 
@@ -11,16 +12,6 @@ import type { RememberStoreInterface } from './remember-store.interface';
 
 /** Cloudflare KV refuses an `expirationTtl` under 60 seconds. */
 const CLOUDFLARE_KV_MIN_TTL_SECONDS = 60;
-
-/** Storages whose `ifNotExists` set and `setIfEquals` run as one step; others check, then write, or have neither. */
-const ONE_STEP_CONDITIONAL_WRITE_BACKENDS = new Set([
-  'memory',
-  'redis',
-  'upstash',
-  'sqlite',
-  'cloudflare-d1',
-  'cloudflare-durable-object',
-]);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
@@ -142,7 +133,9 @@ export class RememberStorageProvider implements RememberStoreInterface {
     }
     const backend = (this.storage.root as { backendName?: string } | undefined)?.backendName;
     this.minTtlSeconds = backend === 'cloudflare-kv' ? CLOUDFLARE_KV_MIN_TTL_SECONDS : 1;
-    this.hasOneStepConditionalWrites = ONE_STEP_CONDITIONAL_WRITE_BACKENDS.has(backend ?? '');
+    // An adapter with its own insert-if-absent compares and sets in one step too
+    this.hasOneStepConditionalWrites =
+      typeof (this.storage.root as StorageAdapter | undefined)?.setIfAbsent === 'function';
 
     this.initialized = true;
   }
@@ -194,16 +187,15 @@ export class RememberStorageProvider implements RememberStoreInterface {
     await this.storage.set(key, strValue, { ttlSeconds: this.storageTtl(ttlSeconds) });
   }
 
-  /** Inserts only where the key is absent, on a storage that does so in one step; the key is read back to tell. */
+  /** The storage's own insert-if-absent, where its adapter has one (memory, Redis, Upstash, SQLite, D1, DO). */
   get setIfAbsent(): RememberStoreInterface['setIfAbsent'] {
     return this.hasOneStepConditionalWrites ? (key, value, ttl) => this.insertIfAbsent(key, value, ttl) : undefined;
   }
 
   private async insertIfAbsent(key: string, value: unknown, ttlSeconds?: number): Promise<boolean> {
     this.ensureInitialized();
-    const stored = JSON.stringify(value);
-    await this.storage.set(key, stored, { ifNotExists: true, ttlSeconds: this.storageTtl(ttlSeconds) });
-    return (await this.storage.get(key)) === stored;
+    const ttl = this.storageTtl(ttlSeconds);
+    return this.storage.setIfAbsent(key, JSON.stringify(value), ttl === undefined ? undefined : { ttlSeconds: ttl });
   }
 
   /** The storage's own compare-and-set, on the storages `setIfAbsent` names; undefined on others. */

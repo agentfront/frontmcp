@@ -311,6 +311,17 @@ export class RedisStorageAdapter extends BaseStorageAdapter {
     return stored === 1;
   }
 
+  async setIfAbsent(key: string, value: string, options?: CompareAndSetOptions): Promise<boolean> {
+    validateOptionalTTL(options?.ttlSeconds);
+    const client = this.getConnectedClient();
+    const prefixedKey = this.prefixKey(key);
+    const stored =
+      options?.ttlSeconds === undefined
+        ? await client.set(prefixedKey, value, 'NX')
+        : await client.set(prefixedKey, value, 'EX', options.ttlSeconds, 'NX');
+    return stored === 'OK';
+  }
+
   override async addToSet(key: string, members: string[], options?: SetMemberOptions): Promise<void> {
     validateOptionalTTL(options?.ttlSeconds);
     if (members.length === 0) return;

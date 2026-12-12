@@ -103,6 +103,18 @@ describe('CloudflareD1StorageAdapter', () => {
     expect(await adapter.get('task')).toBeNull();
   });
 
+  it('inserts only where the key is absent or expired, and says whether it did', async () => {
+    const { adapter } = await connected();
+
+    expect(await adapter.setIfAbsent('task', 'working', { ttlSeconds: 30 })).toBe(true);
+    expect(await adapter.setIfAbsent('task', 'working')).toBe(false);
+    expect(await adapter.ttl('task')).toBe(30);
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    expect(await adapter.setIfAbsent('task', 'retried')).toBe(true);
+    expect(await adapter.get('task')).toBe('retried');
+    jest.restoreAllMocks();
+  });
+
   it('gives a replaced value the TTL passed with the compare-and-set', async () => {
     const { adapter } = await connected();
     await adapter.set('task', 'working');
