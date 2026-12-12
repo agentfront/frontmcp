@@ -255,10 +255,7 @@ export interface StorageCachePluginOptions extends BaseCachePluginOptions {
 export type RedisCacheOptions = RedisClientCachePluginOptions | RedisCachePluginOptions;
 
 export type CachePluginOptions =
-  | MemoryCachePluginOptions
-  | RedisCacheOptions
-  | StorageCachePluginOptions
-  | GlobalStoreCachePluginOptions;
+  MemoryCachePluginOptions | RedisCacheOptions | StorageCachePluginOptions | GlobalStoreCachePluginOptions;
 
 export interface CacheStoreInterface {
   setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void>;

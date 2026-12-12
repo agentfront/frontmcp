@@ -17,8 +17,7 @@ interface GuardConfig {
   storage?: {
     type?: 'memory' | 'redis' | 'upstash' | 'auto';
     redis?:
-      | { config: { host: string; port?: number; password?: string; db?: number; tls?: boolean } }
-      | { url: string };
+      { config: { host: string; port?: number; password?: string; db?: number; tls?: boolean } } | { url: string };
     upstash?: { url?: string; token?: string };
     // What to do when the backend is unreachable, at startup or while running:
     // 'error' (default in production) -- startup fails, and a limited call is refused, with GuardStorageUnavailableError (rate limits fail closed)

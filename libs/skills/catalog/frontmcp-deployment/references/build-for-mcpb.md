@@ -157,7 +157,7 @@ produces
 | step + `userConfig.KEY`     | same key (entry overrides fields) | `userConfig.KEY.env`, else the step's env name     |
 
 - UPPER*SNAKE_CASE splits camelCase and replaces other characters with `*`:
-`deskApiKey`→`DESK_API_KEY`, `export-folder`→`EXPORT_FOLDER`.
+  `deskApiKey`→`DESK_API_KEY`, `export-folder`→`EXPORT_FOLDER`.
 - `env` must be a valid variable name; it is not copied into `user_config`.
 - Two entries that map to the same variable fail the build. Give one an explicit `env`.
 - The deployment's `env` is merged in first, so a user's answer wins over it.

@@ -25,9 +25,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'frontmcp-daemon', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   sqlite: {
     path: '/var/lib/frontmcp/daemon.sqlite',
     walMode: true,

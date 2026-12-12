@@ -41,8 +41,7 @@ function resolve<T>(flowCtx: RequestLogFlowContext, token: symbol): T | undefine
 /** The open request log of the request `flowCtx` serves; entry flows annotate it. */
 export function currentRequestLog(flowCtx: RequestLogFlowContext): RequestLogCollector | undefined {
   return resolve<RequestContextStore>(flowCtx, FRONTMCP_CONTEXT)?.get(REQUEST_LOG_COLLECTOR) as
-    | RequestLogCollector
-    | undefined;
+    RequestLogCollector | undefined;
 }
 
 /** Opens the request's log, kept on the request context so the entry flows and log entries reach it. */

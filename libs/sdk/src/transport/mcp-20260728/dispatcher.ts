@@ -81,8 +81,7 @@ export interface DispatchOptions {
 }
 
 export type DispatchResult =
-  | { kind: 'result'; result: Record<string, unknown> }
-  | { kind: 'error'; status: number; error: JsonRpcErrorPayload };
+  { kind: 'result'; result: Record<string, unknown> } | { kind: 'error'; status: number; error: JsonRpcErrorPayload };
 
 export { MRTR_CAPABLE_METHODS };
 

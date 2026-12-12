@@ -108,8 +108,7 @@ export default class WellKnownPrmFlow extends FlowBase<typeof name> {
     const resource = computeResource(request, scope.entryPath, scope.routeBase);
     const baseUrl = getRequestBaseUrl(request, scope.entryPath);
     const authOptions = (scope.auth?.options ?? scope.metadata.auth) as
-      | (ResourceScopeOptions & { provider?: string })
-      | undefined;
+      (ResourceScopeOptions & { provider?: string }) | undefined;
     // Transparent mode issues no tokens: the provider is its authorization server (RFC 8414 §3.3).
     const transparentProvider = authOptions?.mode === 'transparent' ? authOptions.provider : undefined;
     // A server that issues its own tokens names the issuer it names everywhere else for this

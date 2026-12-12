@@ -37,11 +37,7 @@ export interface RegisteredClient {
   /** Base64url SHA-256 of the secret of a client read from the token storage, which never keeps the secret itself. */
   client_secret_sha256?: string;
   token_endpoint_auth_method:
-    | 'none'
-    | 'client_secret_basic'
-    | 'client_secret_post'
-    | 'private_key_jwt'
-    | 'tls_client_auth';
+    'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt' | 'tls_client_auth';
   grant_types: string[];
   response_types: string[];
   redirect_uris: string[];

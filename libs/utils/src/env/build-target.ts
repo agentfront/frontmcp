@@ -23,16 +23,7 @@
  */
 
 export type BuildTarget =
-  | 'unknown'
-  | 'node'
-  | 'distributed'
-  | 'cli'
-  | 'vercel'
-  | 'lambda'
-  | 'cloudflare'
-  | 'browser'
-  | 'sdk'
-  | 'mcpb';
+  'unknown' | 'node' | 'distributed' | 'cli' | 'vercel' | 'lambda' | 'cloudflare' | 'browser' | 'sdk' | 'mcpb';
 
 let cached: BuildTarget | undefined;
 

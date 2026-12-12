@@ -206,15 +206,7 @@ export interface WranglerConfig {
 // ============================================
 
 export type DeploymentTargetType =
-  | 'node'
-  | 'distributed'
-  | 'cli'
-  | 'vercel'
-  | 'lambda'
-  | 'cloudflare'
-  | 'browser'
-  | 'sdk'
-  | 'mcpb';
+  'node' | 'distributed' | 'cli' | 'vercel' | 'lambda' | 'cloudflare' | 'browser' | 'sdk' | 'mcpb';
 
 interface DeploymentBase {
   /** Deployment target type. */

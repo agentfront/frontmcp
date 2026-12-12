@@ -125,7 +125,7 @@ describe('frontmcp dev --tunnel E2E', () => {
     const child = spawn(process.execPath, ['--import', 'tsx', entry], { env: launch.childEnv, stdio: 'ignore' });
     try {
       let status: number | undefined;
-      for (const until = Date.now() + 50_000; status === undefined && Date.now() < until; ) {
+      for (const until = Date.now() + 50_000; status === undefined && Date.now() < until;) {
         status = await fetch(`http://127.0.0.1:${launch.port}/`, { method: 'GET' }).then(
           (response) => response.status,
           () => undefined,

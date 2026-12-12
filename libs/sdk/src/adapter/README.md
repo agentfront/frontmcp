@@ -164,9 +164,7 @@ class MyApiAdapter extends DynamicAdapter<MyApiOptions> {
     // ... convert `data` into tool/resource/prompt classes ...
 
     return {
-      tools: [
-        /* ... */
-      ],
+      tools: [/* ... */],
     };
   }
 }

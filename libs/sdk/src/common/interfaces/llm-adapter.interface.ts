@@ -64,8 +64,7 @@ export interface AgentMessage {
  * with the tool results (Anthropic's `thinking` and `redacted_thinking` blocks).
  */
 export type AgentThinkingBlock =
-  | { type: 'thinking'; thinking: string; signature: string }
-  | { type: 'redacted_thinking'; data: string };
+  { type: 'thinking'; thinking: string; signature: string } | { type: 'redacted_thinking'; data: string };
 
 /**
  * Represents a tool call made by the LLM.

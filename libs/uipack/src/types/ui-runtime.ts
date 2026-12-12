@@ -624,9 +624,7 @@ export type ToolResponseMeta = Partial<UIMetaFields> & Record<string, unknown>;
  * - React component: SSR'd with props from context
  */
 export type WidgetTemplate =
-  | string
-  | ((ctx: WidgetTemplateContext) => string)
-  | React.ComponentType<WidgetTemplateContext>;
+  string | ((ctx: WidgetTemplateContext) => string) | React.ComponentType<WidgetTemplateContext>;
 
 /**
  * Context passed to widget templates.

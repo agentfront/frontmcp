@@ -25,12 +25,7 @@ export interface LogSink {
  * Sink configuration — discriminated union for built-in sink types.
  */
 export type SinkConfig =
-  | StdoutSinkConfig
-  | ConsoleSinkConfig
-  | WinstonSinkConfig
-  | PinoSinkConfig
-  | CallbackSinkConfig
-  | OtlpSinkConfig;
+  StdoutSinkConfig | ConsoleSinkConfig | WinstonSinkConfig | PinoSinkConfig | CallbackSinkConfig | OtlpSinkConfig;
 
 export interface StdoutSinkConfig {
   type: 'stdout';

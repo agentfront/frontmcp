@@ -197,8 +197,7 @@ describe('tools/list outputSchema advertisement (E2E)', () => {
   it('advertises a union of objects registered with an id, and an MCP client validates its answer', async () => {
     const { tools } = await server.listTools();
     const out = tools.find((t) => t.name === 'lookup_registered')?.outputSchema as
-      | (JsonSchemaLike & { $defs?: Record<string, JsonSchemaLike> })
-      | undefined;
+      (JsonSchemaLike & { $defs?: Record<string, JsonSchemaLike> }) | undefined;
     expect(out?.type).toBe('object');
     expect(Object.keys(out?.$defs ?? {})).toEqual(['ToolsListE2eDocumentHit', 'ToolsListE2ePersonHit']);
 

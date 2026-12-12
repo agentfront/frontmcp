@@ -17,17 +17,7 @@ export type PathSegment = string | number;
 export type WhereScalar = string | number | boolean | null;
 
 export type WhereOperator =
-  | 'eq'
-  | 'ne'
-  | 'gt'
-  | 'gte'
-  | 'lt'
-  | 'lte'
-  | 'in'
-  | 'contains'
-  | 'startsWith'
-  | 'endsWith'
-  | 'exists';
+  'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'contains' | 'startsWith' | 'endsWith' | 'exists';
 
 /** One comparison of a list item's value at `field` (the item itself when left out) with `value`. */
 export interface WhereCondition {

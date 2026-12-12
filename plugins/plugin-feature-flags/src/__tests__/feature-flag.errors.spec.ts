@@ -14,8 +14,7 @@ import { FeatureFlagAdapterToken } from '../feature-flag.symbols';
 
 async function buildAdapter(providers: unknown[]): Promise<unknown> {
   const adapterProvider = providers.find((p) => (p as { provide?: unknown }).provide === FeatureFlagAdapterToken) as
-    | { useFactory?: (scope: unknown) => Promise<unknown> }
-    | undefined;
+    { useFactory?: (scope: unknown) => Promise<unknown> } | undefined;
   if (!adapterProvider?.useFactory) throw new Error('no adapter factory');
   return adapterProvider.useFactory({ onDispose: jest.fn() });
 }

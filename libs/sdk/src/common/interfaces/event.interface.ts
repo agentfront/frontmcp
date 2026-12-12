@@ -70,8 +70,7 @@ export interface EventTyping<In, Payload> {
 
 /** An event as `publish()` takes it: its `@Event` class, or what `event()` returned. */
 export type EventReference<Payload = Record<string, unknown>> =
-  | (abstract new (...args: never[]) => EventTyping<unknown, Payload>)
-  | EventTyping<unknown, Payload>;
+  (abstract new (...args: never[]) => EventTyping<unknown, Payload>) | EventTyping<unknown, Payload>;
 
 /** Narrows a published event to the subscriptions of some owners, before `match()` runs. */
 export interface EventAudience {

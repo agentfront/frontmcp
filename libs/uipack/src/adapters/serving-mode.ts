@@ -17,15 +17,7 @@ const LEGACY_HYBRID_SERVING_MODE = 'hybrid';
  * Platform types recognized by the serving mode resolver.
  */
 export type AdapterPlatformType =
-  | 'openai'
-  | 'ext-apps'
-  | 'claude'
-  | 'claude-code'
-  | 'codex'
-  | 'gemini'
-  | 'generic-mcp'
-  | 'unknown'
-  | string;
+  'openai' | 'ext-apps' | 'claude' | 'claude-code' | 'codex' | 'gemini' | 'generic-mcp' | 'unknown' | string;
 
 /**
  * Input for serving mode resolution.

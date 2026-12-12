@@ -8,11 +8,7 @@ import { MemoryReplayNonceStore, type ReplayNonceStore } from './replay-nonce-st
 
 /** Why a check refused: also the `reason` label of `frontmcp_skills_replay_rejects_total`. */
 export type ReplayRejectCode =
-  | 'invalid_timestamp'
-  | 'invalid_nonce'
-  | 'outside_window'
-  | 'nonce_replay'
-  | 'store_unavailable';
+  'invalid_timestamp' | 'invalid_nonce' | 'outside_window' | 'nonce_replay' | 'store_unavailable';
 
 export interface ReplayCheckResult {
   ok: boolean;

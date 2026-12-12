@@ -174,7 +174,7 @@ export function createNodeVmRuntime(
           'node-vm',
           entry.sandbox === 'node-vm'
             ? `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it runs on Node.js with node:vm and in a ` +
-              "browser build. Set vm.runtime: 'interpreter' anywhere else."
+                "browser build. Set vm.runtime: 'interpreter' anywhere else."
             : `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it needs @enclave-vm/core 2.21.3 or later.`,
         );
       }

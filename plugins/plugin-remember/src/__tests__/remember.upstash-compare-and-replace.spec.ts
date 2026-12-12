@@ -38,8 +38,7 @@ function beforeIndexRollback(store: RememberUpstashProvider, before: () => Promi
   let ran = false;
   for (const step of ['setIfAbsent', 'replaceIfEquals'] as const) {
     const original = (store as RememberStoreInterface)[step]?.bind(store) as
-      | ((...args: unknown[]) => Promise<boolean>)
-      | undefined;
+      ((...args: unknown[]) => Promise<boolean>) | undefined;
     if (!original) continue;
     Object.defineProperty(instance, step, {
       value: async (...args: unknown[]) => {

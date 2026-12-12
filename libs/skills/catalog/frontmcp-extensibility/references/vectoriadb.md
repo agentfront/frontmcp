@@ -161,16 +161,12 @@ await db.addMany([
   {
     id: 'doc-1',
     text: 'First document content',
-    metadata: {
-      /* ... */
-    },
+    metadata: {/* ... */},
   },
   {
     id: 'doc-2',
     text: 'Second document content',
-    metadata: {
-      /* ... */
-    },
+    metadata: {/* ... */},
   },
 ]);
 ```

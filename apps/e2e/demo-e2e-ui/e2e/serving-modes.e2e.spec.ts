@@ -255,8 +255,7 @@ test.describe('Serving Modes E2E', () => {
 
       const tools = await client.tools.list();
       const uiMeta = tools.find((tool) => tool.name === 'hybrid-status')?._meta?.['ui'] as
-        | Record<string, unknown>
-        | undefined;
+        Record<string, unknown> | undefined;
       expect(uiMeta?.['resourceUri']).toBe('ui://widget/hybrid-status.html');
 
       const resource = await client.resources.read('ui://widget/hybrid-status.html');

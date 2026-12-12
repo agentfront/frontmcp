@@ -14,8 +14,7 @@ export interface ResourceTemplateInterface<In = any, Out = any> {
 }
 
 export type ResourceTemplateType<In = any, Out = any> =
-  | Type<ResourceTemplateInterface<In, Out>>
-  | FuncType<ResourceTemplateInterface<In, Out>>;
+  Type<ResourceTemplateInterface<In, Out>> | FuncType<ResourceTemplateInterface<In, Out>>;
 
 // ============================================================================
 // Indexed Resource (for registry internal use)

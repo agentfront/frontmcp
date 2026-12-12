@@ -39,13 +39,7 @@ export const decisionSchema = z.object({
 });
 
 export type HttpRequestIntent =
-  | 'legacy-sse'
-  | 'sse'
-  | 'streamable-http'
-  | 'stateful-http'
-  | 'stateless-http'
-  | 'delete-session'
-  | 'mcp-20260728';
+  'legacy-sse' | 'sse' | 'streamable-http' | 'stateful-http' | 'stateless-http' | 'delete-session' | 'mcp-20260728';
 
 export type Intent = HttpRequestIntent | 'unknown';
 
@@ -493,9 +487,7 @@ export function decideIntent(req: ServerRequest, cfg: Config): Decision {
  * (cross-session DoS). Kept pure so it is unit-testable without booting a scope.
  */
 export type SessionTerminationDecision =
-  | { kind: 'unauthorized' }
-  | { kind: 'forbidden' }
-  | { kind: 'ok'; sessionId: string };
+  { kind: 'unauthorized' } | { kind: 'forbidden' } | { kind: 'ok'; sessionId: string };
 
 export function authorizeSessionTermination(
   verifyResult: { kind?: string; authorization?: { session?: { id?: string } } } | undefined,

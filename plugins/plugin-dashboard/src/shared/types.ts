@@ -6,16 +6,7 @@
  * Node types in the MCP server graph.
  */
 export type GraphNodeType =
-  | 'server'
-  | 'scope'
-  | 'app'
-  | 'plugin'
-  | 'adapter'
-  | 'tool'
-  | 'resource'
-  | 'resource-template'
-  | 'prompt'
-  | 'auth';
+  'server' | 'scope' | 'app' | 'plugin' | 'adapter' | 'tool' | 'resource' | 'resource-template' | 'prompt' | 'auth';
 
 /**
  * Owner reference for lineage tracking.

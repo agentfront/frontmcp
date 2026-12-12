@@ -436,8 +436,7 @@ export default class AuthVerifyFlow extends FlowBase<typeof name> {
 
       // Extract provider authorization from JWT claims (federated login)
       const federatedClaims = jwtPayload?.['federated'] as
-        | { selectedProviders?: string[]; skippedProviders?: string[] }
-        | undefined;
+        { selectedProviders?: string[]; skippedProviders?: string[] } | undefined;
       const consentClaims = jwtPayload?.['consent'] as { selectedTools?: string[] } | undefined;
       let providerStates: Record<string, OrchestratedProviderState> | undefined;
       let providerIdsFromStore: string[] | undefined;

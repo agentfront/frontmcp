@@ -35,8 +35,7 @@ export interface McpStatelessInputHandlers {
   onSample?: (params: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
   /** Handle a `roots/list` request. */
   onListRoots?: () =>
-    | Promise<{ roots: Array<{ uri: string; name?: string }> }>
-    | { roots: Array<{ uri: string; name?: string }> };
+    Promise<{ roots: Array<{ uri: string; name?: string }> }> | { roots: Array<{ uri: string; name?: string }> };
 }
 
 export interface McpStatelessClientOptions {

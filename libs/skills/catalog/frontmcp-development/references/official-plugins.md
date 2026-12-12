@@ -59,9 +59,7 @@ class MyApp {}
     FeatureFlagPlugin.init({ adapter: 'static', flags: { 'new-tool': true } }),
     // DashboardPlugin.init({ enabled: true }), // Beta — see Dashboard section below
   ],
-  tools: [
-    /* your tools */
-  ],
+  tools: [/* your tools */],
 })
 class MyServer {}
 ```
@@ -1597,9 +1595,7 @@ All official plugins use the static `init()` pattern inherited from `DynamicPlug
     FeatureFlagPlugin.init({ adapter: 'launchdarkly', config: { sdkKey: 'sdk-xxx' } }),
     // DashboardPlugin.init({ enabled: true, auth: { ... } }), // Beta — not recommended for production
   ],
-  tools: [
-    /* ... */
-  ],
+  tools: [/* ... */],
 })
 class ProductionServer {}
 ```

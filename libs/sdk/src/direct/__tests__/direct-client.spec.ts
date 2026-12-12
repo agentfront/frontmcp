@@ -747,8 +747,7 @@ describe('DirectClientImpl', () => {
     it('onElicitation unsubscribe should clear handler so it is not called', async () => {
       // Track the request handler registered via setRequestHandler
       let elicitationRequestHandler:
-        | ((request: { params?: unknown }) => Promise<{ action: string; content?: unknown }>)
-        | undefined;
+        ((request: { params?: unknown }) => Promise<{ action: string; content?: unknown }>) | undefined;
 
       mockMcpClient.setRequestHandler = jest.fn((schema: unknown, handler: unknown) => {
         elicitationRequestHandler = handler as typeof elicitationRequestHandler;
@@ -812,8 +811,7 @@ describe('DirectClientImpl', () => {
     it('should invoke registered elicitation handler on request', async () => {
       // Track the request handler registered via setRequestHandler
       let elicitationRequestHandler:
-        | ((request: { params?: unknown }) => Promise<{ action: string; content?: unknown }>)
-        | undefined;
+        ((request: { params?: unknown }) => Promise<{ action: string; content?: unknown }>) | undefined;
 
       // Mock setRequestHandler to capture the elicitation handler
       mockMcpClient.setRequestHandler = jest.fn((schema: unknown, handler: unknown) => {

@@ -174,8 +174,7 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     if (!resource) return;
 
     const authorities = (resource.metadata as unknown as Record<string, unknown>)['authorities'] as
-      | AuthoritiesMetadata
-      | undefined;
+      AuthoritiesMetadata | undefined;
     if (!authorities) return;
     if (!engine || !ctxBuilder) {
       throw new AuthorityDeniedError({

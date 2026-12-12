@@ -1094,8 +1094,7 @@ type WithPaginationInput<T> = Omit<T, 'pagination'> & { pagination?: PaginationO
  * is parsed and its defaults filled in before the server reads it as `FrontMcpMetadata`.
  */
 export type FrontMcpMetadataInput =
-  | WithPaginationInput<FrontMcpMultiAppMetadata>
-  | WithPaginationInput<FrontMcpSplitByAppMetadata>;
+  WithPaginationInput<FrontMcpMultiAppMetadata> | WithPaginationInput<FrontMcpSplitByAppMetadata>;
 
 /**
  * Type guard for persistence object shape (simplified - no enabled flag)

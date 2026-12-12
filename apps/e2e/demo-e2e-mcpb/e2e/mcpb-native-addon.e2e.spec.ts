@@ -112,8 +112,7 @@ export default class Server {}
       const result = await client.callTool({ name: 'sqlite-version', arguments: {} });
       expect(result.isError).not.toBe(true);
       const text = result.content.find((part: { type: string }) => part.type === 'text') as
-        | { text: string }
-        | undefined;
+        { text: string } | undefined;
       expect(text?.text).toMatch(/sqlite \d+\.\d+\.\d+/);
     } finally {
       await client.close().catch(() => undefined);

@@ -192,15 +192,7 @@ export type ToolOutputOf<Opt> = Opt extends { outputSchema: infer O }
 // This mirrors your `ToolOutputType` definitions for use in constraints.
 
 type __PrimitiveOutputType =
-  | 'string'
-  | 'number'
-  | 'date'
-  | 'boolean'
-  | z.ZodString
-  | z.ZodNumber
-  | z.ZodBoolean
-  | z.ZodBigInt
-  | z.ZodDate;
+  'string' | 'number' | 'date' | 'boolean' | z.ZodString | z.ZodNumber | z.ZodBoolean | z.ZodBigInt | z.ZodDate;
 type __ImageOutputType = 'image';
 type __AudioOutputType = 'audio';
 type __ResourceOutputType = 'resource';

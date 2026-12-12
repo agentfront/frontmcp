@@ -167,8 +167,7 @@ export interface HttpOptionsInterface {
    * `@frontmcp/host-express` uses them. Without it, the server runs on the built-in `node:http` host.
    */
   hostFactory?:
-    | FrontMcpServer
-    | ((config: HttpOptionsInterface, hostOptions: ExpressHostAdapterOptions) => FrontMcpServer);
+    FrontMcpServer | ((config: HttpOptionsInterface, hostOptions: ExpressHostAdapterOptions) => FrontMcpServer);
 
   /**
    * Unix socket path for local-only server mode.

@@ -360,9 +360,7 @@ Nothing else starts the workflow:
   name: 'manual-deploy',
   description: 'Manually triggered deployment',
   trigger: 'manual',
-  steps: [
-    /* ... */
-  ],
+  steps: [/* ... */],
 })
 class ManualDeploy {}
 ```

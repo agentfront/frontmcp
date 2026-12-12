@@ -774,8 +774,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
       // Check required scopes (RFC 6750 §3.1 — insufficient_scope → 403)
       const requiredScopes = (authOptions as Record<string, unknown> | undefined)?.['requiredScopes'] as
-        | string[]
-        | undefined;
+        string[] | undefined;
       if (requiredScopes && requiredScopes.length > 0) {
         const tokenScopes = scopesFromClaims(result.payload);
         const hasAll = requiredScopes.every((s: string) => tokenScopes.includes(s));

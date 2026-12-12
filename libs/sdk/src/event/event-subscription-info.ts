@@ -71,9 +71,7 @@ export interface EventStreamSubscriptionInfo extends EventSubscriptionInfoBase {
  * URL (only its host), and none of the owner's claims.
  */
 export type EventSubscriptionInfo =
-  | EventWebhookSubscriptionInfo
-  | EventPollSubscriptionInfo
-  | EventStreamSubscriptionInfo;
+  EventWebhookSubscriptionInfo | EventPollSubscriptionInfo | EventStreamSubscriptionInfo;
 
 /** The owner as a listing shows it. */
 export function subscriberSummaryOf(subscriber: EventSubscriber): EventSubscriberSummary {

@@ -25,9 +25,7 @@ import type { ResolvedBundle } from './bundle.types';
  */
 
 export type OverlayInput =
-  | { kind: 'yaml'; content: string }
-  | { kind: 'json'; content: string }
-  | { kind: 'object'; content: unknown };
+  { kind: 'yaml'; content: string } | { kind: 'json'; content: string } | { kind: 'object'; content: unknown };
 
 const OVERLAY_BUNDLE_KEY = 'x-frontmcp-bundle';
 

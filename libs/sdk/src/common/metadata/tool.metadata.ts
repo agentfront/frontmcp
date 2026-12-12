@@ -217,15 +217,7 @@ const mcpToolAnnotationsSchema = z
  * Tool response type text: include if outputSchema is zod primitive types
  */
 type PrimitiveOutputType =
-  | 'string'
-  | 'number'
-  | 'date'
-  | 'boolean'
-  | z.ZodString
-  | z.ZodNumber
-  | z.ZodBoolean
-  | z.ZodBigInt
-  | z.ZodDate;
+  'string' | 'number' | 'date' | 'boolean' | z.ZodString | z.ZodNumber | z.ZodBoolean | z.ZodBigInt | z.ZodDate;
 /**
  * Tool response type image, will use the ImageContentSchema from MCP types
  */
@@ -295,8 +287,10 @@ export function resolveToolVisibility(metadata: { visibility?: ToolVisibility })
 /**
  * Declarative metadata describing what an McpTool contributes.
  */
-export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOutputType = ToolOutputType>
-  extends ExtendFrontMcpToolMetadata {
+export interface ToolMetadata<
+  InSchema = ToolInputType,
+  OutSchema extends ToolOutputType = ToolOutputType,
+> extends ExtendFrontMcpToolMetadata {
   /**
    * Optional unique identifier for the tool.
    * If omitted, a consumer may derive an ID from the class or file name.

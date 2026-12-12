@@ -67,8 +67,4 @@ export type ToolRemoteRecord = {
 export type ToolExternalRecord = ToolEsmRecord | ToolEsmTargetRecord | ToolRemoteRecord;
 
 export type ToolRecord =
-  | ToolClassTokenRecord
-  | ToolFunctionTokenRecord
-  | ToolEsmRecord
-  | ToolEsmTargetRecord
-  | ToolRemoteRecord;
+  ToolClassTokenRecord | ToolFunctionTokenRecord | ToolEsmRecord | ToolEsmTargetRecord | ToolRemoteRecord;

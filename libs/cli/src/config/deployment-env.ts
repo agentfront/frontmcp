@@ -13,15 +13,7 @@ import { securityHeadersEnv } from './security-headers-env';
 
 /** Values of `frontmcp build --target`; mirrors `BuildTarget` in `@frontmcp/utils`. */
 export type BuildTargetName =
-  | 'node'
-  | 'distributed'
-  | 'cli'
-  | 'vercel'
-  | 'lambda'
-  | 'cloudflare'
-  | 'browser'
-  | 'sdk'
-  | 'mcpb';
+  'node' | 'distributed' | 'cli' | 'vercel' | 'lambda' | 'cloudflare' | 'browser' | 'sdk' | 'mcpb';
 
 /**
  * Statement recording the build target for `getBuildTarget()` (what

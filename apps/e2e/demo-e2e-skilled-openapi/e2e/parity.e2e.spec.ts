@@ -21,13 +21,11 @@ interface NormalizedResourceTemplate {
 
 function normaliseTools(tools: ReadonlyArray<NormalizedTool>): readonly NormalizedTool[] {
   return tools
-    .map(
-      (tool): NormalizedTool => ({
-        name: tool.name,
-        ...(tool.description !== undefined && { description: tool.description }),
-        ...(tool.inputSchema !== undefined && { inputSchema: tool.inputSchema }),
-      }),
-    )
+    .map((tool): NormalizedTool => ({
+      name: tool.name,
+      ...(tool.description !== undefined && { description: tool.description }),
+      ...(tool.inputSchema !== undefined && { inputSchema: tool.inputSchema }),
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -35,14 +33,12 @@ function normaliseResourceTemplates(
   templates: ReadonlyArray<NormalizedResourceTemplate>,
 ): readonly NormalizedResourceTemplate[] {
   return templates
-    .map(
-      (template): NormalizedResourceTemplate => ({
-        uriTemplate: template.uriTemplate,
-        ...(template.name !== undefined && { name: template.name }),
-        ...(template.description !== undefined && { description: template.description }),
-        ...(template.mimeType !== undefined && { mimeType: template.mimeType }),
-      }),
-    )
+    .map((template): NormalizedResourceTemplate => ({
+      uriTemplate: template.uriTemplate,
+      ...(template.name !== undefined && { name: template.name }),
+      ...(template.description !== undefined && { description: template.description }),
+      ...(template.mimeType !== undefined && { mimeType: template.mimeType }),
+    }))
     .sort((a, b) => a.uriTemplate.localeCompare(b.uriTemplate));
 }
 

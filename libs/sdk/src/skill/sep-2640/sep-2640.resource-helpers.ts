@@ -233,8 +233,7 @@ async function readPublishedSkillMd(skill: SkillEntry, publishedDir: string): Pr
  * encoded bytes that the resource handler emits via `blob`.
  */
 export type SkillFileReadResult =
-  | { kind: 'text'; content: string; mimeType: string }
-  | { kind: 'blob'; blob: string; mimeType: string };
+  { kind: 'text'; content: string; mimeType: string } | { kind: 'blob'; blob: string; mimeType: string };
 
 /**
  * MIME-type prefixes / values we treat as decodable UTF-8 text. Anything

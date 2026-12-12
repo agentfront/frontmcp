@@ -126,15 +126,7 @@ type __Shape = EntrySchema;
 
 // --- output schema constraint types ---
 type __PrimitiveOutputType =
-  | 'string'
-  | 'number'
-  | 'date'
-  | 'boolean'
-  | z.ZodString
-  | z.ZodNumber
-  | z.ZodBoolean
-  | z.ZodBigInt
-  | z.ZodDate;
+  'string' | 'number' | 'date' | 'boolean' | z.ZodString | z.ZodNumber | z.ZodBoolean | z.ZodBigInt | z.ZodDate;
 type __MediaOutputType = 'image' | 'audio' | 'resource' | 'resource_link';
 type __StructuredOutputType =
   | z.ZodRawShape

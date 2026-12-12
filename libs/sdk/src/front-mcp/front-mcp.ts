@@ -722,9 +722,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
       optionsOrClass,
       'createFetchHandler()',
     );
-    const { createDeferredServerBuild, createServerFetchHandler, startupFailureResponse } = await import(
-      '../transport/web-fetch-handler.js'
-    );
+    const { createDeferredServerBuild, createServerFetchHandler, startupFailureResponse } =
+      await import('../transport/web-fetch-handler.js');
     const build = async (deferred: boolean): Promise<WebFetchHandler> => {
       let frontMcp: FrontMcpInstance | undefined;
       let sessionSecretMissing: boolean;

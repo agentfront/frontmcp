@@ -656,9 +656,7 @@ you want a new secret.
 ```typescript
 @FrontMcp({
   authProvidersVault: {
-    providers: [
-      /* … */
-    ],
+    providers: [/* … */],
     keys: [
       { kid: '2026-12', secret: process.env.VAULT_SECRET_2026_12! }, // encrypts
       { kid: '2026-06', secret: process.env.VAULT_SECRET_2026_06! }, // decrypts only

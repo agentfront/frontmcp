@@ -231,35 +231,29 @@ export function formatToolsForPlatform(
   if (platform !== 'raw') tools = tools.map((tool) => ({ ...tool, name: names.toProvider(tool.name) }));
   switch (platform) {
     case 'openai':
-      return tools.map(
-        (tool): OpenAITool => ({
-          type: 'function',
-          function: {
-            name: tool.name,
-            description: tool.description,
-            parameters: sanitizeSchemaForOpenAI(tool.inputSchema as Record<string, unknown>),
-            strict: fitsOpenAIStrictMode(tool.inputSchema),
-          },
-        }),
-      );
-
-    case 'claude':
-      return tools.map(
-        (tool): ClaudeTool => ({
+      return tools.map((tool): OpenAITool => ({
+        type: 'function',
+        function: {
           name: tool.name,
           description: tool.description,
-          input_schema: tool.inputSchema as Record<string, unknown>,
-        }),
-      );
+          parameters: sanitizeSchemaForOpenAI(tool.inputSchema as Record<string, unknown>),
+          strict: fitsOpenAIStrictMode(tool.inputSchema),
+        },
+      }));
+
+    case 'claude':
+      return tools.map((tool): ClaudeTool => ({
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.inputSchema as Record<string, unknown>,
+      }));
 
     case 'langchain':
-      return tools.map(
-        (tool): LangChainTool => ({
-          name: tool.name,
-          description: tool.description ?? `Execute ${tool.name}`,
-          schema: tool.inputSchema as Record<string, unknown>,
-        }),
-      );
+      return tools.map((tool): LangChainTool => ({
+        name: tool.name,
+        description: tool.description ?? `Execute ${tool.name}`,
+        schema: tool.inputSchema as Record<string, unknown>,
+      }));
 
     case 'vercel-ai': {
       // Null prototype: the keys are tool names, so a tool called `__proto__`

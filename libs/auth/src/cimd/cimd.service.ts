@@ -59,8 +59,7 @@ interface CachedKeySet {
 }
 
 type FetchedJson =
-  | { notModified: true; headers: Headers }
-  | { notModified: false; document: unknown; headers: Headers };
+  { notModified: true; headers: Headers } | { notModified: false; document: unknown; headers: Headers };
 
 /**
  * CIMD Service for resolving and validating client metadata documents.

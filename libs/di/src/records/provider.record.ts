@@ -79,8 +79,4 @@ export interface ProviderInjectedRecord {
  * This is the normalized internal representation stored in the registry.
  */
 export type ProviderRecord =
-  | ProviderClassTokenRecord
-  | ProviderClassRecord
-  | ProviderValueRecord
-  | ProviderFactoryRecord
-  | ProviderInjectedRecord;
+  ProviderClassTokenRecord | ProviderClassRecord | ProviderValueRecord | ProviderFactoryRecord | ProviderInjectedRecord;

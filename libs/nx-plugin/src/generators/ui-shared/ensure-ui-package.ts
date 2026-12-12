@@ -123,8 +123,8 @@ export function ensureUiPackage(tree: Tree, options: EnsureUiPackageOptions): Ge
     // (TS5098), so a package that inherits it must inherit the base's `module`/`moduleResolution` too.
     const inheritsModernResolution = Boolean(
       tree.exists('tsconfig.base.json') &&
-        readJson<{ compilerOptions?: { customConditions?: unknown } }>(tree, 'tsconfig.base.json').compilerOptions
-          ?.customConditions,
+      readJson<{ compilerOptions?: { customConditions?: unknown } }>(tree, 'tsconfig.base.json').compilerOptions
+        ?.customConditions,
     );
     writeJson(tree, `${packageRoot}/project.json`, {
       name: projectName,

@@ -96,8 +96,7 @@ export type EventSubscriptionChanges = Partial<
 >;
 
 export type EventSubscriptionPatch =
-  | EventSubscriptionChanges
-  | ((current: EventSubscriptionRecord) => EventSubscriptionChanges);
+  EventSubscriptionChanges | ((current: EventSubscriptionRecord) => EventSubscriptionChanges);
 
 /** Stored subscriptions, shared by every node of a server. Reads leave out a subscription whose lifetime is over. */
 export interface EventSubscriptionStore {

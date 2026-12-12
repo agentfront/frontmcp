@@ -65,8 +65,7 @@ export interface UseDynamicToolJsonSchemaOptions extends UseDynamicToolCommonOpt
 }
 
 export type UseDynamicToolOptions<S extends z.ZodObject<z.ZodRawShape> = z.ZodObject<z.ZodRawShape>> =
-  | UseDynamicToolSchemaOptions<S>
-  | UseDynamicToolJsonSchemaOptions;
+  UseDynamicToolSchemaOptions<S> | UseDynamicToolJsonSchemaOptions;
 
 function stableKey(value: unknown): string {
   try {

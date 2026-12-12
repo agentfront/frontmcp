@@ -3,9 +3,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 type HeadersInput =
-  | Record<string, string | readonly string[] | undefined>
-  | Iterable<readonly [string, string]>
-  | HeadersLike;
+  Record<string, string | readonly string[] | undefined> | Iterable<readonly [string, string]> | HeadersLike;
 
 interface HeadersLike {
   forEach(callback: (value: string, key: string) => void): void;

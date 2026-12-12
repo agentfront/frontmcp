@@ -254,9 +254,7 @@ export type RememberRetentionOptions = Partial<Record<RememberScope, number>> & 
  * `tenant` the user's tokens carry, or the caller's `authInfo` (`this.getAuthInfo()`), else nothing matches.
  */
 export type RememberOwner =
-  | { userId: string; issuer?: string; tenant?: string }
-  | { authInfo: RememberAuthInfo }
-  | { sessionId: string };
+  { userId: string; issuer?: string; tenant?: string } | { authInfo: RememberAuthInfo } | { sessionId: string };
 
 /**
  * In-memory storage options.

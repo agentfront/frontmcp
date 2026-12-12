@@ -171,9 +171,7 @@ class MyApp {}
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MyApp],
   plugins: [AuditLogPlugin],
-  tools: [
-    /* your tools */
-  ],
+  tools: [/* your tools */],
 })
 class MyServer {}
 ```

@@ -302,19 +302,17 @@ const TranslatePrompt = prompt({
     { name: 'from', description: 'Source language', required: true },
     { name: 'to', description: 'Target language', required: true },
   ],
-})(
-  (args): GetPromptResult => ({
-    messages: [
-      {
-        role: 'user',
-        content: {
-          type: 'text',
-          text: `Translate the following text from ${args?.from} to ${args?.to}. Provide only the translation, no explanations.\n\nText: ${args?.text}`,
-        },
+})((args): GetPromptResult => ({
+  messages: [
+    {
+      role: 'user',
+      content: {
+        type: 'text',
+        text: `Translate the following text from ${args?.from} to ${args?.to}. Provide only the translation, no explanations.\n\nText: ${args?.text}`,
       },
-    ],
-  }),
-);
+    },
+  ],
+}));
 ```
 
 Register it the same way as a class prompt: `prompts: [TranslatePrompt]`.
