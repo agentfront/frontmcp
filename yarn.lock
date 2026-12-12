@@ -2741,7 +2741,7 @@ __metadata:
     "@types/node": "npm:^24.0.0"
     reflect-metadata: "npm:^0.2.2"
     typescript: "npm:^5.0.0"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
     reflect-metadata: ^0.2.0
@@ -2772,7 +2772,7 @@ __metadata:
     "@frontmcp/utils": "npm:1.15.5"
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
   languageName: unknown
@@ -2798,7 +2798,7 @@ __metadata:
   dependencies:
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     zod: ^4.0.0
   languageName: unknown
@@ -3384,7 +3384,7 @@ __metadata:
   dependencies:
     entities: "npm:^9.0.0"
     typescript: "npm:^5.9.3"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
     "@mdx-js/mdx": ^3.0.0
