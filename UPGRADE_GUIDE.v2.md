@@ -182,6 +182,12 @@ install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds n
 - `@enclave-vm/ast@^2.21.4`, `@enclave-vm/browser@^2.21.4`, `@enclave-vm/core@^2.21.4` and `undici@^8.14.1` (BC2-173)
 - `ioredis@^6.1.1` (BC2-195)
 - `@enclave-vm/core@^2.21.4` (BC2-196)
+- `openai@^6.0.0` and `@anthropic-ai/sdk@^0.104.0` (BC2-200)
+- `@opentelemetry/core@^3.1.2`, `@opentelemetry/resources@^3.1.2`, `@opentelemetry/sdk-node@^0.302.0` and
+  `@opentelemetry/exporter-trace-otlp-http@^0.302.0` (BC2-201)
+- `pino@^9.0.0` (BC2-202)
+- `@mui/material@^9.0.0`, `recharts@^3.0.0`, `react-markdown@^10.0.0`, `react-pdf@^11.0.0`, `pdfjs-dist@^6.2.108`,
+  `jest@^30.0.0` and `@jest/globals@^30.0.0` (BC2-204)
 
 Without the CLI, move them in the install that moves FrontMCP, naming only the ones your package.json lists, for
 example `npm i @frontmcp/sdk@^2.0.0 ioredis@^6.1.1` (`yarn add` or `pnpm add` with the same specifiers).
@@ -1913,123 +1919,6 @@ npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/plugin-skilled-openapi`, and `npm ls`
 above shows versions in those ranges.
 
-#### BC2-200: The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x
-
-**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-200-the-llm-adapters-take-openai-6-or-7-and-anthropic-aisdk-0104-or-1x)
-
-**Applies when:** the project installs `openai` 4 or 5 or `@anthropic-ai/sdk` 0.x, or sets a `temperature` on `AnthropicAdapter` or an
-`@Agent` whose `llm.provider` is `'anthropic'`:
-
-```bash
-rg -n -g 'package.json' '"(openai|@anthropic-ai/sdk)"\s*:'
-rg -n -A6 "AnthropicAdapter|provider:\s*['\"]anthropic" | rg temperature
-```
-
-**Change:** move `openai` to 6 or 7 and `@anthropic-ai/sdk` to 1.x. `@anthropic-ai/sdk` 1.x uses API version 2026-10-21, which refuses
-`temperature` on every model: the adapter leaves it out (with `keepThinking: false` the call fails), so remove it from the config. Keep
-`@anthropic-ai/sdk` 0.104 where a request needs `temperature`, or calls a Claude 4.6 or older model on Amazon Bedrock. A proxy in front of the
-Anthropic API that reads `X-Api-Key` reads `Authorization` instead.
-
-```bash
-npm i openai@^7 @anthropic-ai/sdk@^1
-```
-
-**Verify:** `npm install` reports no peer conflict for `openai` or `@anthropic-ai/sdk`, and an agent call answers as before.
-
-#### BC2-201: Tracing needs @opentelemetry/sdk-trace 3, not @opentelemetry/sdk-trace-base
-
-**Package:** `@frontmcp/sdk, @frontmcp/observability` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-201-tracing-needs-opentelemetrysdk-trace-3-not-opentelemetrysdk-trace-base)
-
-**Applies when:** the project installs OpenTelemetry JS SDK packages (`@opentelemetry/sdk-trace-base`, `sdk-node`,
-`exporter-trace-otlp-http`, `core`, `resources`) next to `@frontmcp/sdk` or `@frontmcp/observability`, or calls `createTestTracer()`:
-
-```bash
-rg -n -g 'package.json' '"@opentelemetry/(sdk-trace-base|sdk-node|exporter-trace-otlp-http|core|resources)"'
-rg -n 'sdk-trace-base|BasicTracerProvider|createTestTracer'
-```
-
-**Change:** install `@opentelemetry/sdk-trace` 3 in place of `@opentelemetry/sdk-trace-base`, and move the other packages to SDK 3
-(`core` and `resources` 3.x, `sdk-node` and `exporter-trace-otlp-http` 0.300 or later). In your own code, `BasicTracerProvider` becomes
-`TracerProvider`, and `SimpleSpanProcessor` and `BatchSpanProcessor` take `{ exporter }`.
-
-```bash
-npm uninstall @opentelemetry/sdk-trace-base
-npm i @opentelemetry/sdk-trace@^3
-```
-
-```ts
-// 2.0
-import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-
-const provider = new TracerProvider({
-  spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })],
-});
-```
-
-**Verify:** a development server prints its spans without `could not set up development tracing`, and the specs that use
-`createTestTracer()` pass.
-
-#### BC2-202: The pino log sink takes pino 9 or 10
-
-**Package:** `@frontmcp/observability` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-202-the-pino-log-sink-takes-pino-9-or-10)
-
-**Applies when:** the project installs `@frontmcp/observability` and pino 8: `rg -n -g 'package.json' '"pino"\s*:'`.
-
-**Change:** `npm i pino@^10` (or `pino@^9`).
-
-**Verify:** `npm install` reports no peer conflict for `pino`, and the `pino` sink still writes its records.
-
-#### BC2-203: The UI renderers take Mermaid 12, react-player 3 and KaTeX 0.19, and their fallbacks load the latest majors
-
-**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-203-the-ui-renderers-take-mermaid-12-react-player-3-and-katex-019-and-their-fallbacks-load-the-latest-majors)
-
-**Applies when:** the project renders content with `@frontmcp/ui` (diagrams, media, math, charts, Markdown, JSX) or `@frontmcp/uipack`
-(Mermaid and PDF pages), installs `mermaid`, `react-player` or `katex`, or reads uipack's CDN registry:
-`rg -n -g 'package.json' '"(mermaid|react-player|katex)"\s*:'` and `rg -n 'DEFAULT_CDN_REGISTRY|createEsmShResolver|getPackageCDNUrl'`.
-
-**Change:** nothing for the renderers: an installed Mermaid 11, react-player 2 or KaTeX 0.16 to 0.18 still works, and diagrams keep
-Mermaid 11's look. Without the packages, the renderers load Mermaid 12, react-player 3 (which shows a SoundCloud track as a link) and
-KaTeX 0.19, and recharts 3, react-markdown 10, Babel 8 and PDF.js 6. Mermaid 12 needs Safari 17.4 or later. uipack's CDN registry
-serves React 19.3.1 from esm.sh only, as React 19 has no UMD build.
-
-**Verify:** diagrams, players and math render as before.
-
-#### BC2-204: Peers drop the majors FrontMCP does not test
-
-**Package:** `@frontmcp/ui, @frontmcp/testing, @frontmcp/sdk, @frontmcp/observability` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-204-peers-drop-the-majors-frontmcp-does-not-test)
-
-**Applies when:** the project installs a major a peer range dropped:
-
-```bash
-rg -n -g 'package.json' '"(@mui/material|recharts|react-markdown|react-pdf|pdfjs-dist|jest|@jest/globals)"\s*:'
-npm ls @mui/material recharts react-markdown react-pdf pdfjs-dist jest @jest/globals
-```
-
-**Change:** move each package the project has to its minimum version or later:
-
-| Package                                       | Dropped          | Minimum                  |
-| --------------------------------------------- | ---------------- | ------------------------ |
-| `@mui/material` (required by `@frontmcp/ui`)  | 7, 8             | 9.0.0                    |
-| `recharts`                                    | 2                | 3.0.0                    |
-| `react-markdown`                              | 9                | 10.0.0                   |
-| `react-pdf`                                   | 9, 10            | 11.0.0 (React 19)        |
-| `pdfjs-dist`                                  | 4                | 6.2.108                  |
-| `jest`, `@jest/globals` (`@frontmcp/testing`) | 29               | 30.0.0                   |
-| `openai`                                      | 4, 5             | 6.0.0 (BC2-200)          |
-| `@anthropic-ai/sdk`                           | 0.x before 0.104 | 0.104.0 (BC2-200)        |
-| OpenTelemetry JS SDK                          | 1.x, 2.x         | 3.0.0, 0.300.0 (BC2-201) |
-| `pino`                                        | 8                | 9.0.0 (BC2-202)          |
-
-```bash
-npm i @mui/material@^9 recharts@^3 react-markdown@^10 pdfjs-dist@^6
-npm i react-pdf@^11 # on React 18: npm uninstall react-pdf
-npm i -D jest@^30 @jest/globals@^30
-```
-
-Code of your own that uses MUI follows MUI's v8 and v9 migration guides.
-
-**Verify:** `npm install` reports no `ERESOLVE` or peer warning for these packages, and the UI and the tests run as before.
-
 #### BC2-195: Redis connections run on ioredis 6
 
 **Package:** `@frontmcp/sdk, @frontmcp/auth, @frontmcp/utils, @frontmcp/plugin-cache, @frontmcp/plugin-remember, @frontmcp/plugin-approval` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-195-redis-connections-run-on-ioredis-6)
@@ -2081,6 +1970,127 @@ npm i @enclave-vm/core@^2.21.4
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/sdk`, and `npm ls @enclave-vm/core` shows
 2.21.4 or later.
+
+#### BC2-200: The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-200-the-llm-adapters-take-openai-6-or-7-and-anthropic-aisdk-0104-or-1x)
+
+**Applies when:** the project installs `openai` 4 or 5 or `@anthropic-ai/sdk` 0.x, or sets a `temperature` on `AnthropicAdapter` or an
+`@Agent` whose `llm.provider` is `'anthropic'`:
+
+```bash
+rg -n -g 'package.json' '"(openai|@anthropic-ai/sdk)"\s*:'
+rg -n -A6 "AnthropicAdapter|provider:\s*['\"]anthropic" | rg temperature
+```
+
+**Change:** `frontmcp upgrade` (Phase 2) already raised an `openai` 4 or 5 a package.json lists to `^6.0.0`, and an
+`@anthropic-ai/sdk` 0.30 or 0.78 to `^0.104.0`. Move `openai` to 6 or 7 and `@anthropic-ai/sdk` to 1.x. `@anthropic-ai/sdk` 1.x uses API version 2026-10-21, which refuses
+`temperature` on every model: the adapter leaves it out (with `keepThinking: false` the call fails), so remove it from the config. Keep
+`@anthropic-ai/sdk` 0.104 where a request needs `temperature`, or calls a Claude 4.6 or older model on Amazon Bedrock. A proxy in front of the
+Anthropic API that reads `X-Api-Key` reads `Authorization` instead.
+
+```bash
+npm i openai@^7 @anthropic-ai/sdk@^1
+```
+
+**Verify:** `npm install` reports no peer conflict for `openai` or `@anthropic-ai/sdk`, and an agent call answers as before.
+
+#### BC2-201: Tracing needs @opentelemetry/sdk-trace 3, not @opentelemetry/sdk-trace-base
+
+**Package:** `@frontmcp/sdk, @frontmcp/observability` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-201-tracing-needs-opentelemetrysdk-trace-3-not-opentelemetrysdk-trace-base)
+
+**Applies when:** the project installs OpenTelemetry JS SDK packages (`@opentelemetry/sdk-trace-base`, `sdk-node`,
+`exporter-trace-otlp-http`, `core`, `resources`) next to `@frontmcp/sdk` or `@frontmcp/observability`, or calls `createTestTracer()`:
+
+```bash
+rg -n -g 'package.json' '"@opentelemetry/(sdk-trace-base|sdk-node|exporter-trace-otlp-http|core|resources)"'
+rg -n 'sdk-trace-base|BasicTracerProvider|createTestTracer'
+```
+
+**Change:** `frontmcp upgrade` (Phase 2) already raised the `core`, `resources`, `sdk-node` and `exporter-trace-otlp-http` a
+package.json lists to `^3.1.2` and `^0.302.0`. Install `@opentelemetry/sdk-trace` 3 in place of `@opentelemetry/sdk-trace-base`, and move the other packages to SDK 3
+(`core` and `resources` 3.x, `sdk-node` and `exporter-trace-otlp-http` 0.300 or later). In your own code, `BasicTracerProvider` becomes
+`TracerProvider`, and `SimpleSpanProcessor` and `BatchSpanProcessor` take `{ exporter }`.
+
+```bash
+npm uninstall @opentelemetry/sdk-trace-base
+npm i @opentelemetry/sdk-trace@^3
+```
+
+```ts
+// 2.0
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
+
+const provider = new TracerProvider({
+  spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })],
+});
+```
+
+**Verify:** a development server prints its spans without `could not set up development tracing`, and the specs that use
+`createTestTracer()` pass.
+
+#### BC2-202: The pino log sink takes pino 9 or 10
+
+**Package:** `@frontmcp/observability` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-202-the-pino-log-sink-takes-pino-9-or-10)
+
+**Applies when:** the project installs `@frontmcp/observability` and pino 8: `rg -n -g 'package.json' '"pino"\s*:'`.
+
+**Change:** `frontmcp upgrade` (Phase 2) already raised a pino 8 a package.json lists to `^9.0.0`; by hand,
+`npm i pino@^10` (or `pino@^9`).
+
+**Verify:** `npm install` reports no peer conflict for `pino`, and the `pino` sink still writes its records.
+
+#### BC2-203: The UI renderers take Mermaid 12, react-player 3 and KaTeX 0.19, and their fallbacks load the latest majors
+
+**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-203-the-ui-renderers-take-mermaid-12-react-player-3-and-katex-019-and-their-fallbacks-load-the-latest-majors)
+
+**Applies when:** the project renders content with `@frontmcp/ui` (diagrams, media, math, charts, Markdown, JSX) or `@frontmcp/uipack`
+(Mermaid and PDF pages), installs `mermaid`, `react-player` or `katex`, or reads uipack's CDN registry:
+`rg -n -g 'package.json' '"(mermaid|react-player|katex)"\s*:'` and `rg -n 'DEFAULT_CDN_REGISTRY|createEsmShResolver|getPackageCDNUrl'`.
+
+**Change:** nothing for the renderers: an installed Mermaid 11, react-player 2 or KaTeX 0.16 to 0.18 still works, and diagrams keep
+Mermaid 11's look. Without the packages, the renderers load Mermaid 12, react-player 3 (which shows a SoundCloud track as a link) and
+KaTeX 0.19, and recharts 3, react-markdown 10, Babel 8 and PDF.js 6. Mermaid 12 needs Safari 17.4 or later. uipack's CDN registry
+serves React 19.3.1 from esm.sh only, as React 19 has no UMD build.
+
+**Verify:** diagrams, players and math render as before.
+
+#### BC2-204: Peers drop the majors FrontMCP does not test
+
+**Package:** `@frontmcp/ui, @frontmcp/testing, @frontmcp/sdk, @frontmcp/observability` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-204-peers-drop-the-majors-frontmcp-does-not-test)
+
+**Applies when:** the project installs a major a peer range dropped:
+
+```bash
+rg -n -g 'package.json' '"(@mui/material|recharts|react-markdown|react-pdf|pdfjs-dist|jest|@jest/globals)"\s*:'
+npm ls @mui/material recharts react-markdown react-pdf pdfjs-dist jest @jest/globals
+```
+
+**Change:** `frontmcp upgrade` (Phase 2) already raised each package a package.json lists to its minimum; by hand, move
+each package the project has to its minimum version or later:
+
+| Package                                       | Dropped          | Minimum                  |
+| --------------------------------------------- | ---------------- | ------------------------ |
+| `@mui/material` (required by `@frontmcp/ui`)  | 7, 8             | 9.0.0                    |
+| `recharts`                                    | 2                | 3.0.0                    |
+| `react-markdown`                              | 9                | 10.0.0                   |
+| `react-pdf`                                   | 9, 10            | 11.0.0 (React 19)        |
+| `pdfjs-dist`                                  | 4                | 6.2.108                  |
+| `jest`, `@jest/globals` (`@frontmcp/testing`) | 29               | 30.0.0                   |
+| `openai`                                      | 4, 5             | 6.0.0 (BC2-200)          |
+| `@anthropic-ai/sdk`                           | 0.x before 0.104 | 0.104.0 (BC2-200)        |
+| OpenTelemetry JS SDK                          | 1.x, 2.x         | 3.0.0, 0.300.0 (BC2-201) |
+| `pino`                                        | 8                | 9.0.0 (BC2-202)          |
+
+```bash
+npm i @mui/material@^9 recharts@^3 react-markdown@^10 pdfjs-dist@^6
+npm i react-pdf@^11 # on React 18: npm uninstall react-pdf
+npm i -D jest@^30 @jest/globals@^30
+```
+
+Code of your own that uses MUI follows MUI's v8 and v9 migration guides.
+
+**Verify:** `npm install` reports no `ERESOLVE` or peer warning for these packages, and the UI and the tests run as before.
 
 ### Removals
 

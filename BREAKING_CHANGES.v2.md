@@ -2859,11 +2859,55 @@ for (const file of results[0].files)
 
 **Automatic fix:** no
 
+## BC2-195: Redis connections run on ioredis 6
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/sdk`, `@frontmcp/auth` and `@frontmcp/utils` take ioredis 5 as their optional peer (`^5.8.0`, `^5.0.0`), and `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember` and `@frontmcp/plugin-approval` depend on ioredis 5. In 2.0 the peer is `^6.1.1` and the plugins depend on ioredis `^6.1.1`, so every Redis connection FrontMCP opens runs on ioredis 6, and a project `frontmcp create` scaffolds with Redis lists `ioredis: ^6.1.1`. npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that lists ioredis 5; Yarn and pnpm warn and install. What ioredis 6 changes on a connection FrontMCP opens: it sends `HELLO 3` and speaks RESP3, falling back to RESP2 when the server answers `NOPROTO` or an unknown-command error (Redis before 6), so a proxy that refuses `HELLO` with another error fails the connection, where ioredis 5 connected. The replies FrontMCP reads keep their shapes (ioredis's default `replyMapping: 'legacy'`), and sessions, pub/sub, Lua scripts and Redis Cluster work as before. A dropped connection reconnects after a delay that doubles from 50 ms up to 5 s, plus up to 199 ms of jitter, where ioredis 5 added 50 ms each attempt up to 2 s; a command still fails after 3 retries (`maxRetriesPerRequest: 3`). TCP keep-alive probes start after 30 s idle, where ioredis 5 left the delay to the operating system (2 hours on Linux). A client you pass in (`redis.client`) keeps the options you made it with. ioredis 6 needs Node.js 20, and FrontMCP 2.0 needs 24. To prepare: `frontmcp upgrade` raises an `ioredis` your package.json files list to `^6.1.1`, in the same edit as FrontMCP; by hand, move it (`npm i ioredis@^6.1.1`, or `yarn add` / `pnpm add` with the same specifier). Read ioredis's v5 to v6 upgrade notes for your own code that uses it. Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with `protocol: 2` (`redis: { client: new Redis(process.env.REDIS_URL, { protocol: 2 }) }`), which every connection FrontMCP makes from it keeps; for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
+
+**Before:**
+
+```bash
+# 1.x: the SDK's optional ioredis peer is ioredis 5
+npm i ioredis@5.11.1 @frontmcp/sdk
+```
+
+**After:**
+
+```bash
+# 2.0: npm refuses ioredis 5 (ERESOLVE); install ioredis 6
+npm i ioredis@^6.1.1 @frontmcp/sdk
+```
+
+**Automatic fix:** no
+
+## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.4`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.3; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.4`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.4`, or `yarn add` / `pnpm add` with the same specifier).
+
+**Before:**
+
+```bash
+# 1.x: the SDK takes any @enclave-vm/core 2.16 or later
+npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
+```
+
+**After:**
+
+```bash
+# 2.0: npm refuses @enclave-vm/core below 2.21.4 (ERESOLVE); install one in range
+npm i @enclave-vm/core@^2.21.4 @frontmcp/sdk
+```
+
+**Automatic fix:** no
+
 ## BC2-200: The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/sdk` takes `openai` `^4.0.0 || ^5.0.0 || ^6.0.0` and `@anthropic-ai/sdk` `^0.30.0 || ^0.78.0 || ^0.104.0` as optional peers, for `OpenAIAdapter`, `AnthropicAdapter` and `@Agent({ llm: { provider } })`. In 2.0 they are `^6.0.0 || ^7.0.0` and `^0.104.0 || ^1.0.0`, the versions FrontMCP is tested with: next to an installed `openai` 4 or 5, or an `@anthropic-ai/sdk` 0.x other than 0.104, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. openai 7 changes nothing the adapter uses; it needs Node.js 22, which FrontMCP's Node.js 24 meets. `@anthropic-ai/sdk` 1.x sends API version 2026-10-21, which refuses `temperature`, `top_p` and `top_k` with a 400 on every model, and sends the API key as `Authorization: Bearer` instead of `X-Api-Key`. With `keepThinking` on (the default, BC2-049), `AnthropicAdapter` leaves `temperature` out of every request to a 1.x client, the one it builds from `apiKey` or one passed as `client`, instead of sending it and resending after the refusal, so those requests sample at the API's default temperature; with `keepThinking: false` it still sends a configured `temperature`, and a 1.x client gets every such call refused. A reply that stops with `model_context_window_exceeded`, a stop reason of 1.x, finishes with `finishReason: 'length'` instead of `'stop'`. Unchanged: on `@anthropic-ai/sdk` 0.104 a configured `temperature` is sent as before, and the OpenAI adapter sends the same requests on openai 6 and 7. To prepare: move an installed `openai` to 6 or 7 (`npm i openai@^7`) and `@anthropic-ai/sdk` to 1.x (`npm i @anthropic-ai/sdk@^1`); keep 0.104 where a request needs a `temperature` on a model that accepts one, such as Claude Sonnet 4.6, or calls a Claude 4.6 or older model on Amazon Bedrock, where API version 2026-10-21 is not available. On 1.x, remove `temperature` from the `llm` config of an Anthropic agent, and a proxy or gateway in front of the Anthropic API that reads `X-Api-Key` reads `Authorization` instead.
+In 1.x `@frontmcp/sdk` takes `openai` `^4.0.0 || ^5.0.0 || ^6.0.0` and `@anthropic-ai/sdk` `^0.30.0 || ^0.78.0 || ^0.104.0` as optional peers, for `OpenAIAdapter`, `AnthropicAdapter` and `@Agent({ llm: { provider } })`. In 2.0 they are `^6.0.0 || ^7.0.0` and `^0.104.0 || ^1.0.0`, the versions FrontMCP is tested with: next to an installed `openai` 4 or 5, or an `@anthropic-ai/sdk` 0.x other than 0.104, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. openai 7 changes nothing the adapter uses; it needs Node.js 22, which FrontMCP's Node.js 24 meets. `@anthropic-ai/sdk` 1.x sends API version 2026-10-21, which refuses `temperature`, `top_p` and `top_k` with a 400 on every model, and sends the API key as `Authorization: Bearer` instead of `X-Api-Key`. With `keepThinking` on (the default, BC2-049), `AnthropicAdapter` leaves `temperature` out of every request to a 1.x client, the one it builds from `apiKey` or one passed as `client`, instead of sending it and resending after the refusal, so those requests sample at the API's default temperature; with `keepThinking: false` it still sends a configured `temperature`, and a 1.x client gets every such call refused. A reply that stops with `model_context_window_exceeded`, a stop reason of 1.x, finishes with `finishReason: 'length'` instead of `'stop'`. Unchanged: on `@anthropic-ai/sdk` 0.104 a configured `temperature` is sent as before, and the OpenAI adapter sends the same requests on openai 6 and 7. `frontmcp upgrade` (Phase 2) raises an `openai` 4 or 5 a package.json lists to `^6.0.0`, and an `@anthropic-ai/sdk` 0.30 or 0.78 to `^0.104.0`; an `@anthropic-ai/sdk` between 0.105 and 0.137 moves to 1.x by hand. To prepare: move an installed `openai` to 6 or 7 (`npm i openai@^7`) and `@anthropic-ai/sdk` to 1.x (`npm i @anthropic-ai/sdk@^1`); keep 0.104 where a request needs a `temperature` on a model that accepts one, such as Claude Sonnet 4.6, or calls a Claude 4.6 or older model on Amazon Bedrock, where API version 2026-10-21 is not available. On 1.x, remove `temperature` from the `llm` config of an Anthropic agent, and a proxy or gateway in front of the Anthropic API that reads `X-Api-Key` reads `Authorization` instead.
 
 **Before:**
 
@@ -2885,7 +2929,7 @@ In 1.x `@frontmcp/sdk` takes `openai` `^4.0.0 || ^5.0.0 || ^6.0.0` and `@anthrop
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/observability` | **Category:** change | **Severity:** medium
 
-In 1.x `@frontmcp/sdk` and `@frontmcp/observability` take `@opentelemetry/sdk-trace-base` 2.x as an optional peer, and `@frontmcp/observability` takes OpenTelemetry JS SDK 1.x or 2.x for the rest (`@opentelemetry/core` and `@opentelemetry/resources` `^1.0.0 || ^2.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `^0.219.0`). OpenTelemetry JS SDK 3 removed `@opentelemetry/sdk-trace-base` in favour of `@opentelemetry/sdk-trace`, and the 2.x packages ask for an `@opentelemetry/api` below 1.10, the version `@frontmcp/observability` depends on. In 2.0 both packages load `@opentelemetry/sdk-trace` `^3.0.0` where they loaded `@opentelemetry/sdk-trace-base`: to print spans in development, for `setupOTel({ exporter: 'console' })`, for `createTestTracer()` and for the OTLP export `OTEL_EXPORTER_OTLP_ENDPOINT` turns on (BC2-048). The other peers take the SDK 3 generation: `@opentelemetry/core` and `@opentelemetry/resources` `^3.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `>=0.300.0 <0.400.0`. Without `@opentelemetry/sdk-trace`, a development server logs `observability: could not set up development tracing; spans are not recorded`, the OTLP export logs that it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed, and `createTestTracer()` throws `Cannot find module '@opentelemetry/sdk-trace'`; next to SDK 1.x or 2.x packages npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. `createTestTracer().provider` is the SDK 3 `TracerProvider`, where it was a `BasicTracerProvider`. SDK 3 needs Node.js 22.15, which FrontMCP's Node.js 24 meets, and its `NodeSDK` adds `os.*` and `service.instance.id` to the resource `setupOTel()` sends. Unchanged: the spans FrontMCP records, their names and attributes, and a TracerProvider you register yourself. To prepare: replace `@opentelemetry/sdk-trace-base` with `@opentelemetry/sdk-trace` (`npm i @opentelemetry/sdk-trace@^3`), move `@opentelemetry/sdk-node`, `@opentelemetry/exporter-trace-otlp-http`, `@opentelemetry/core` and `@opentelemetry/resources` to their SDK 3 releases, and in code of your own that builds a provider use `TracerProvider` for `BasicTracerProvider` and pass `{ exporter }` to `SimpleSpanProcessor` and `BatchSpanProcessor`, as OpenTelemetry's 3.x migration guide says.
+In 1.x `@frontmcp/sdk` and `@frontmcp/observability` take `@opentelemetry/sdk-trace-base` 2.x as an optional peer, and `@frontmcp/observability` takes OpenTelemetry JS SDK 1.x or 2.x for the rest (`@opentelemetry/core` and `@opentelemetry/resources` `^1.0.0 || ^2.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `^0.219.0`). OpenTelemetry JS SDK 3 removed `@opentelemetry/sdk-trace-base` in favour of `@opentelemetry/sdk-trace`, and the 2.x packages ask for an `@opentelemetry/api` below 1.10, the version `@frontmcp/observability` depends on. In 2.0 both packages load `@opentelemetry/sdk-trace` `^3.0.0` where they loaded `@opentelemetry/sdk-trace-base`: to print spans in development, for `setupOTel({ exporter: 'console' })`, for `createTestTracer()` and for the OTLP export `OTEL_EXPORTER_OTLP_ENDPOINT` turns on (BC2-048). The other peers take the SDK 3 generation: `@opentelemetry/core` and `@opentelemetry/resources` `^3.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `>=0.300.0 <0.400.0`. Without `@opentelemetry/sdk-trace`, a development server logs `observability: could not set up development tracing; spans are not recorded`, the OTLP export logs that it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed, and `createTestTracer()` throws `Cannot find module '@opentelemetry/sdk-trace'`; next to SDK 1.x or 2.x packages npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. `createTestTracer().provider` is the SDK 3 `TracerProvider`, where it was a `BasicTracerProvider`. SDK 3 needs Node.js 22.15, which FrontMCP's Node.js 24 meets, and its `NodeSDK` adds `os.*` and `service.instance.id` to the resource `setupOTel()` sends. Unchanged: the spans FrontMCP records, their names and attributes, and a TracerProvider you register yourself. `frontmcp upgrade` (Phase 2) raises the `@opentelemetry/core`, `@opentelemetry/resources`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` a package.json lists to `^3.1.2` and `^0.302.0`, the releases FrontMCP is tested with; replacing `@opentelemetry/sdk-trace-base` stays for you. To prepare: replace `@opentelemetry/sdk-trace-base` with `@opentelemetry/sdk-trace` (`npm i @opentelemetry/sdk-trace@^3`), move `@opentelemetry/sdk-node`, `@opentelemetry/exporter-trace-otlp-http`, `@opentelemetry/core` and `@opentelemetry/resources` to their SDK 3 releases, and in code of your own that builds a provider use `TracerProvider` for `BasicTracerProvider` and pass `{ exporter }` to `SimpleSpanProcessor` and `BatchSpanProcessor`, as OpenTelemetry's 3.x migration guide says.
 
 **Before:**
 
@@ -2913,7 +2957,7 @@ const provider = new TracerProvider({
 
 **Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/observability` takes `pino` `^8.0.0 || ^9.0.0` as an optional peer, for the `pino` log sink (`{ type: 'pino', logger }`), which writes to a logger you create. In 2.0 the peer is `^9.0.0 || ^10.0.0`: next to an installed pino 8, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. The sink writes the same records on pino 9 and 10; pino 10 only drops Node.js 18. To prepare: move an installed pino 8 to 9 or 10 (`npm i pino@^10`).
+In 1.x `@frontmcp/observability` takes `pino` `^8.0.0 || ^9.0.0` as an optional peer, for the `pino` log sink (`{ type: 'pino', logger }`), which writes to a logger you create. In 2.0 the peer is `^9.0.0 || ^10.0.0`: next to an installed pino 8, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. The sink writes the same records on pino 9 and 10; pino 10 only drops Node.js 18. `frontmcp upgrade` (Phase 2) raises a pino 8 a package.json lists to `^9.0.0`. To prepare: move an installed pino 8 to 9 or 10 (`npm i pino@^10`).
 
 **Before:**
 
@@ -2957,7 +3001,7 @@ In 1.x `@frontmcp/ui` takes `mermaid` `^11.0.0`, `react-player` `^2.16.0` and `k
 
 **Package:** `@frontmcp/ui`, `@frontmcp/testing`, `@frontmcp/sdk`, `@frontmcp/observability` | **Category:** change | **Severity:** medium
 
-In 1.x the peer ranges of FrontMCP's packages admit majors its tests never run on. 2.0 takes only the majors they run on, so a project with one of these installed gets a peer conflict from npm (`ERESOLVE`), and a warning from yarn and pnpm, until it moves to the minimum version given here. `@frontmcp/ui`: `@mui/material` 7 and 8 (9.0.0; a required peer), `recharts` 2 (3.0.0), `react-markdown` 9 (10.0.0), `react-pdf` 9 and 10 (11.0.0, which needs React 19; BC2-160) and `pdfjs-dist` 4 (6.2.108). `@frontmcp/testing`: `jest` and `@jest/globals` 29 (30.0.0). `@frontmcp/sdk`: `openai` 4 and 5 (6.0.0) and `@anthropic-ai/sdk` 0.x before 0.104 (0.104.0; BC2-200). `@frontmcp/observability`: OpenTelemetry JS SDK 1.x and 2.x (`@opentelemetry/sdk-trace`, `core` and `resources` 3.0.0, `sdk-node` and `exporter-trace-otlp-http` 0.300.0; BC2-201) and `pino` 8 (9.0.0; BC2-202). The Nx UI generators add `@mui/material` `^9.0.0` to a new UI package, where they added `^7.0.0`. Kept, because FrontMCP's tests pass on them: React 18 and 19, `@nestjs/common` and `@nestjs/core` 11 and 12, `unleash-client` 5 and 6, `@splitsoftware/splitio` 10 and 11, and the older majors of `mermaid`, `react-player` and `katex` (BC2-203). The renderers render as before on the new majors, which are the ones FrontMCP's own UI tests use. To prepare: move each of these packages you install to its minimum version or later: `npm i @mui/material@^9 recharts@^3 react-markdown@^10 pdfjs-dist@^6` (only the packages you have), `npm i react-pdf@^11` on React 19 (on React 18, `npm uninstall react-pdf`: the renderer loads react-pdf 9 from esm.sh), and `npm i -D jest@^30 @jest/globals@^30`. Code of your own that uses MUI follows MUI's migration guides to v8 and v9, and code that uses recharts or react-markdown their 3.0 and 10.0 release notes.
+In 1.x the peer ranges of FrontMCP's packages admit majors its tests never run on. 2.0 takes only the majors they run on, so a project with one of these installed gets a peer conflict from npm (`ERESOLVE`), and a warning from yarn and pnpm, until it moves to the minimum version given here. `@frontmcp/ui`: `@mui/material` 7 and 8 (9.0.0; a required peer), `recharts` 2 (3.0.0), `react-markdown` 9 (10.0.0), `react-pdf` 9 and 10 (11.0.0, which needs React 19; BC2-160) and `pdfjs-dist` 4 (6.2.108). `@frontmcp/testing`: `jest` and `@jest/globals` 29 (30.0.0). `@frontmcp/sdk`: `openai` 4 and 5 (6.0.0) and `@anthropic-ai/sdk` 0.x before 0.104 (0.104.0; BC2-200). `@frontmcp/observability`: OpenTelemetry JS SDK 1.x and 2.x (`@opentelemetry/sdk-trace`, `core` and `resources` 3.0.0, `sdk-node` and `exporter-trace-otlp-http` 0.300.0; BC2-201) and `pino` 8 (9.0.0; BC2-202). The Nx UI generators add `@mui/material` `^9.0.0` to a new UI package, where they added `^7.0.0`. Kept, because FrontMCP's tests pass on them: React 18 and 19, `@nestjs/common` and `@nestjs/core` 11 and 12, `unleash-client` 5 and 6, `@splitsoftware/splitio` 10 and 11, and the older majors of `mermaid`, `react-player` and `katex` (BC2-203). The renderers render as before on the new majors, which are the ones FrontMCP's own UI tests use. `frontmcp upgrade` (Phase 2) raises each of these packages a package.json lists below its minimum to it (`^9.0.0`, `^3.0.0`, `^10.0.0`, `^11.0.0`, `^6.2.108`, `^30.0.0`); BC2-200 to BC2-202 raise theirs. To prepare: move each of these packages you install to its minimum version or later: `npm i @mui/material@^9 recharts@^3 react-markdown@^10 pdfjs-dist@^6` (only the packages you have), `npm i react-pdf@^11` on React 19 (on React 18, `npm uninstall react-pdf`: the renderer loads react-pdf 9 from esm.sh), and `npm i -D jest@^30 @jest/globals@^30`. Code of your own that uses MUI follows MUI's migration guides to v8 and v9, and code that uses recharts or react-markdown their 3.0 and 10.0 release notes.
 
 **Before:**
 
@@ -2987,50 +3031,6 @@ In 1.x the peer ranges of FrontMCP's packages admit majors its tests never run o
   },
   "devDependencies": { "@frontmcp/testing": "^2.0.0", "jest": "^30.5.2" }
 }
-```
-
-**Automatic fix:** no
-
-## BC2-195: Redis connections run on ioredis 6
-
-**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium
-
-In 1.x `@frontmcp/sdk`, `@frontmcp/auth` and `@frontmcp/utils` take ioredis 5 as their optional peer (`^5.8.0`, `^5.0.0`), and `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember` and `@frontmcp/plugin-approval` depend on ioredis 5. In 2.0 the peer is `^6.1.1` and the plugins depend on ioredis `^6.1.1`, so every Redis connection FrontMCP opens runs on ioredis 6, and a project `frontmcp create` scaffolds with Redis lists `ioredis: ^6.1.1`. npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that lists ioredis 5; Yarn and pnpm warn and install. What ioredis 6 changes on a connection FrontMCP opens: it sends `HELLO 3` and speaks RESP3, falling back to RESP2 when the server answers `NOPROTO` or an unknown-command error (Redis before 6), so a proxy that refuses `HELLO` with another error fails the connection, where ioredis 5 connected. The replies FrontMCP reads keep their shapes (ioredis's default `replyMapping: 'legacy'`), and sessions, pub/sub, Lua scripts and Redis Cluster work as before. A dropped connection reconnects after a delay that doubles from 50 ms up to 5 s, plus up to 199 ms of jitter, where ioredis 5 added 50 ms each attempt up to 2 s; a command still fails after 3 retries (`maxRetriesPerRequest: 3`). TCP keep-alive probes start after 30 s idle, where ioredis 5 left the delay to the operating system (2 hours on Linux). A client you pass in (`redis.client`) keeps the options you made it with. ioredis 6 needs Node.js 20, and FrontMCP 2.0 needs 24. To prepare: `frontmcp upgrade` raises an `ioredis` your package.json files list to `^6.1.1`, in the same edit as FrontMCP; by hand, move it (`npm i ioredis@^6.1.1`, or `yarn add` / `pnpm add` with the same specifier). Read ioredis's v5 to v6 upgrade notes for your own code that uses it. Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with `protocol: 2` (`redis: { client: new Redis(process.env.REDIS_URL, { protocol: 2 }) }`), which every connection FrontMCP makes from it keeps; for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
-
-**Before:**
-
-```bash
-# 1.x: the SDK's optional ioredis peer is ioredis 5
-npm i ioredis@5.11.1 @frontmcp/sdk
-```
-
-**After:**
-
-```bash
-# 2.0: npm refuses ioredis 5 (ERESOLVE); install ioredis 6
-npm i ioredis@^6.1.1 @frontmcp/sdk
-```
-
-**Automatic fix:** no
-
-## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
-
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
-
-In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.4`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.3; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.4`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.4`, or `yarn add` / `pnpm add` with the same specifier).
-
-**Before:**
-
-```bash
-# 1.x: the SDK takes any @enclave-vm/core 2.16 or later
-npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
-```
-
-**After:**
-
-```bash
-# 2.0: npm refuses @enclave-vm/core below 2.21.4 (ERESOLVE); install one in range
-npm i @enclave-vm/core@^2.21.4 @frontmcp/sdk
 ```
 
 **Automatic fix:** no
