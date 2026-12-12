@@ -1,212 +1,79 @@
-# Release Workflow Documentation
-
-This document describes the release workflow for FrontMCP: package versioning and publishing. FrontMCP's documentation
-lives on [frontmcp.dev](https://frontmcp.dev); see [Documentation](#documentation).
-
-## Overview
-
-The release workflow consists of 2 main workflows that handle different stages of the release process:
-
-1. **create-release-branch** - Creates release branch with version bumps
-2. **publish-on-next-close** - Publishes packages when release branch merges to main
-
-## Package Versioning Strategy
-
-### Synchronized Packages
-
-Packages tagged with `versioning:synchronized` in `project.json`:
-
-- Always versioned together
-- Share the same version number
-- All bumped during release branch creation
-
-### Independent Packages
-
-Packages tagged with `versioning:independent` in `project.json`:
-
-- Versioned independently
-- Only bumped when affected by changes
-- Analyzed by Codex to determine appropriate version bump (major/minor/patch)
-
-## Workflow Details
-
-### 1. Create Release Branch Workflow
-
-**File:** `.github/workflows/create-release-branch.yml`
-
-**Triggers:**
-
-- Manual workflow dispatch with version bump type (patch/minor/major)
-
-**Purpose:**
-Creates a new release branch with all version bumps and documentation archival.
-
-**Process:**
-
-#### Step 1: Version Determination
-
-- Computes next version from root `package.json` + bump input
-- Gets last release version from git tags
-- Determines minor versions for comparison
-
-#### Step 2: Identify Affected Libraries
-
-- Finds all independent libraries
-- Determines which are affected since last release
-- Prepares context for Codex analysis
-
-#### Step 3: Codex Analysis (Independent Libs)
-
-- Analyzes changes for each affected independent library
-- Determines appropriate version bump (major/minor/patch)
-- Generates changelog entries
-
-#### Step 4: Version Bumping
-
-- Bumps all synchronized libraries to new version
-- Bumps affected independent libraries based on Codex analysis
-- Updates CHANGELOGs for independent libraries
-
-#### Step 5: Commit and Push
-
-- Commits all changes with detailed message
-- Pushes release branch (no tags yet)
-- Opens PR to main
-
-**Creates:**
-
-- Branch: `next/{version}`
-- PR: `v{version}` → `main`
-
-### 2. Publish on Release Merge Workflow
-
-**File:** `.github/workflows/publish-on-next-close.yml`
-
-**Triggers:**
-
-- PR closed (merged) from `next/*` to `main`
-
-**Purpose:**
-Publishes packages and creates GitHub release when release PR merges.
-
-**Process:**
-
-#### Step 1: Determine Release Version
-
-- Extracts version from branch name (`next/0.4.0` → `0.4.0`)
-- Falls back to `package.json` if needed
-
-#### Step 2: Identify Packages to Publish
-
-- Finds all synchronized libraries
-- Finds affected independent libraries
-- Combines both lists
-
-#### Step 3: Build Packages
-
-- Builds all packages to publish
-
-#### Step 4: Publish to npm
-
-- Publishes each package via npm trusted publishing
-- Uses OIDC authentication
-
-#### Step 5: Create Git Tag
-
-- Creates tag `v{version}` at merge commit
-- Pushes tag to remote
-
-#### Step 6: Create GitHub Release
-
-- Creates GitHub release with auto-generated notes
-
-## Release Process (Step-by-Step)
-
-### For Maintainers
-
-1. **Develop on main branch**
-   - Make changes to code
-   - Describe what users see change in each PR's "User-facing change" section
-
-2. **Create release branch**
-   - Go to Actions → "Create release branch"
-   - Select version bump type (patch/minor/major)
-   - Workflow creates `next/{version}` branch
-   - Automatically:
-     - Bumps synchronized package versions
-     - Analyzes and bumps affected independent packages
-     - Opens PR to main
-
-3. **Review and update release branch**
-   - Review the auto-generated PR
-   - Make any additional changes to `next/{version}` branch
-
-4. **Merge release PR**
-   - When ready, merge the PR to main
-   - Automatically:
-     - Publishes all packages to npm
-     - Creates git tag
-     - Creates GitHub release, with the release highlights frontmcp.dev reads
-
-5. **Continue development**
-   - Cycle repeats
-
-## Configuration
-
-### Package Tags
-
-Add to `project.json`:
-
-```json
-{
-  "tags": ["versioning:synchronized"]
-}
-```
-
-or
-
-```json
-{
-  "tags": ["versioning:independent"]
-}
-```
-
-### Environment Secrets
-
-Required in GitHub repository settings:
-
-- `CODEX_OPENAI_KEY` - OpenAI API key for Codex (environment: release)
-- npm trusted publishing (OIDC); no npm token
-- `DOCS_SYNC_TOKEN` (organization secret) - also starts frontmcp.dev's release pass, so it needs Contents: read and write
-  on `agentfront/frontmcp.dev`
-
-### Node Version
-
-Specified in `.nvmrc` file at repository root.
-
-## Troubleshooting
-
-### Release branch creation fails
-
-- Verify all synchronized packages have `version` field
-- Check for uncommitted changes
-- Verify git tags are accessible
-
-### Publish fails
-
-- Verify npm trusted publishing is configured
-- Check package `package.json` files are valid
-- Verify `tag:versioning:synchronized` or `tag:versioning:independent` tags exist
-
-## Best Practices
-
-1. **Always review Codex-generated PRs** before merging
-2. **Test changes locally** before pushing to release branches
-3. **Use semantic versioning** correctly:
-   - MAJOR: Breaking changes
-   - MINOR: New features (backwards compatible)
-   - PATCH: Bug fixes (backwards compatible)
-4. **Update draft release notes** manually if Codex misses important changes
+# Release Workflow
+
+FrontMCP releases from long-lived `release/X.Y.x` branches, one per release line. `main` holds the next line. Every
+published library and plugin carries the `versioning:synchronized` tag in its `project.json`, so all packages share one
+version. FrontMCP's documentation lives on [frontmcp.dev](https://frontmcp.dev); see [Documentation](#documentation).
+
+| Workflow                    | Started by                                 | Does                                                     |
+| --------------------------- | ------------------------------------------ | -------------------------------------------------------- |
+| `create-release-branch.yml` | Actions, by hand                           | Creates `release/X.Y.x` at `X.Y.0`                       |
+| `publish-release.yml`       | Actions, by hand, on a `release/X.Y.x`     | Publishes a stable, rc or beta release                   |
+| `cherry-pick-prompt.yml`    | A PR or stack merged into a release branch | Cherry-picks it to `main` as a PR                        |
+| `perf-release.yml`          | A published GitHub release                 | Runs the performance tests and stores the baseline in it |
+
+## 1. Create Release Branch
+
+Inputs: major, minor, and the base branch (default `main`). It creates `release/X.Y.x` from the base, sets every
+synchronized package to `X.Y.0` with exact internal `@frontmcp/*` pins (`scripts/normalize-internal-versions.mjs`),
+refreshes `yarn.lock`, dates the `## [Unreleased]` CHANGELOG headings, and writes the commit through the GitHub API, which
+signs it. Nothing is tagged or published.
+
+## 2. Publish Release
+
+Run it on the release branch. Inputs: `release_type` (`stable`, `rc`, `beta`), `pre_release_number` (empty for the
+next one), `run_e2e` (default on), `dry_run`, and `footprint_gate` (default on).
+
+1. **prepare**: the version comes from the line's tags (`scripts/compute-next-patch.mjs`): stable `X.Y.<next patch>`,
+   rc `X.Y.<next patch>-rc.N`, beta `-beta.N`. Its npm dist-tag comes from `scripts/release-dist-tag.mjs` (below). It
+   bumps the packages, generates a CycloneDX SBOM per package, writes the signed
+   `chore(release): bump version to <version>` commit on the release branch, and builds.
+2. **Pre-release gates** (rc and beta, with `run_e2e`): every `demo-e2e-*` project's tests and the Cloudflare deploy
+   gate, which is skipped when the Cloudflare secrets are not set. Stable releases skip the gates.
+3. **footprint**: measures the packages and compares them with the previous release's `footprint.json`. A size more
+   than 10% larger fails the release, unless `footprint_gate` is off.
+4. **publish**: one job per package: `npm pack`, build provenance and SBOM attestations, then
+   `npm publish --tag <dist-tag>`. A version already on npm with the same tarball is skipped.
+5. **finalize**: release notes (`scripts/release-notes.mjs`, stable only), the signed `vX.Y.Z` tag, the GitHub release
+   (a pre-release for rc and beta), the `frontmcp-release` dispatch to frontmcp.dev (stable and rc), and the SBOMs and
+   footprint attached to the release.
+6. **cherry-pick-version-to-main**: after a stable release that is the highest stable tag, opens a
+   `chore: sync version to vX.Y.Z` PR that brings `main`'s package versions to it.
+
+`dry_run` skips publish and finalize; prepare still writes the bump commit. A re-run of a failed job keeps the run's
+revision: after a fix on the branch, dispatch a new run.
+
+### npm dist-tags and the GitHub Latest release
+
+`scripts/release-dist-tag.mjs` decides both from the repository's `vX.Y.Z` tags; pre-release tags do not count.
+
+| Release                                                           | npm dist-tag | GitHub Latest |
+| ----------------------------------------------------------------- | ------------ | ------------- |
+| rc or beta                                                        | `rc`, `beta` | no            |
+| The highest stable version                                        | `latest`     | yes           |
+| The highest stable version of an older major (1.15.6 after 2.0.0) | `latest-1`   | no            |
+| An older line of its major (2.0.6 after 2.1.0)                    | `latest-2.0` | no            |
+
+So a patch on an older line never moves `latest`, which `npm install` and `frontmcp upgrade` use by default. npm
+refuses dist-tags that are semver ranges, so `1` and `1.x` cannot be tags, but they work as ranges:
+`npm install @frontmcp/sdk@1` and `frontmcp upgrade --to 1` stay on 1.x.
+
+## 3. Cherry-pick to main
+
+A PR merged into a `release/*` branch is cherry-picked onto `main` as a PR, with the internal versions re-pinned to
+`main`'s line. A native stack is cherry-picked as one PR when its top PR merges; run the workflow by hand with the stack
+number when it does not. A conflict opens an issue. The workflow's token cannot push changes to `.github/workflows/`, so
+such a cherry-pick is handed to a maintainer with the command that finishes it (`scripts/cherry-pick-stack.mjs local-pr`).
+
+## Secrets
+
+- `DOCS_SYNC_TOKEN` (organization secret): writes the bump commit, the tag and the GitHub release, and sends the
+  frontmcp.dev dispatch, so it needs Contents: read and write on `agentfront/frontmcp` and `agentfront/frontmcp.dev`.
+  It is set only in the steps that use it; checkouts keep no credentials in `.git/config`.
+- `OPENAI_API_KEY`: the release notes.
+- `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare deploy gate (see `cloudflare-deploy-gate.yml`).
+- No npm token: the publish job uses npm trusted publishing (OIDC, npm 11.5.1 or later). Each `@frontmcp/*` package on
+  npmjs.com has a trusted publisher: GitHub Actions, `agentfront/frontmcp`, workflow `publish-release.yml`, environment
+  `release`. A new package is published by hand once before its trusted publisher can be added.
 
 ## Documentation
 
@@ -217,8 +84,8 @@ This repository has no docs site. It connects to the docs in four places:
   `frontmcp-release` (`{ version, tag, previousTag }`) to `agentfront/frontmcp.dev`. There, Codex drafts the docs
   changes from this release's diff and pull request descriptions, and a "Move to FrontMCP X.Y.Z" pull request opens for
   review (frontmcp.dev's `docs/release-pass.md`). An rc (`1.15.0-rc.1`) opens it as a draft, checked against the rc, and
-  the stable release bumps it and marks it ready, so the docs work is done before release day. A beta sends nothing.
-
+  the stable release bumps it and marks it ready, so the docs work is done before release day. A beta sends nothing, and
+  frontmcp.dev skips a version that is not newer than the one it documents, such as a patch on an older line.
 - **Release highlights:** the publish workflow writes them into the GitHub Release body as a hidden
   `CARD_MDX_START … CARD_MDX_END` block, and frontmcp.dev's releases page reads them from there.
 - **What changed for users:** each PR's "User-facing change" section. The release pass gives these to Codex as its main
