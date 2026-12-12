@@ -42,7 +42,7 @@ import {
   parseCredentialName,
 } from './credential-connection';
 import { credentialFailureOf, credentialStoreFailureOf, logCredentialError } from './credential-failure';
-import { extractCredentialExpiry, isLiveCredential } from './credential-helpers';
+import { extractCredentialExpiry, isLiveCredential, sameCredential } from './credential-helpers';
 import { CredentialKeyRing } from './credential-key-ring';
 
 /** Session id prefix of a caller without a verified session, whose session credentials are never stored. */
@@ -122,6 +122,8 @@ export interface CredentialOutsideVault {
   get(slot: { provider: string; connection?: string; scope: CredentialScope }): Promise<Credential | null>;
   /** The named connections kept there for the caller with a provider that has `connections: true`. */
   connections?(provider: string, scope: CredentialScope): Promise<string[]>;
+  /** It rotates its own credentials: its credential is revoked upstream too when it differs from the vault's copy. */
+  rotates?: boolean;
 }
 
 /**
@@ -797,15 +799,19 @@ export class AuthProvidersVault {
         const raw = kept.get(slot.key) ?? null;
         seen.set(slot.key, raw);
         const credential = raw === null ? await this.outsideCredential(slot, outside) : await this.revocable(slot, raw);
-        if (!credential) return;
-        await revoker.revoke({
-          provider: slot.provider,
-          ...(slot.connection !== undefined && { connection: slot.connection }),
-          scope: slot.scope,
-          credential,
-          caller,
-          reason,
-        });
+        const rotated = raw !== null && outside?.rotates ? await this.outsideCredential(slot, outside) : null;
+        const credentials = rotated && !sameCredential(rotated, credential) ? [credential, rotated] : [credential];
+        for (const each of credentials) {
+          if (!each) continue;
+          await revoker.revoke({
+            provider: slot.provider,
+            ...(slot.connection !== undefined && { connection: slot.connection }),
+            scope: slot.scope,
+            credential: each,
+            caller,
+            reason,
+          });
+        }
       }),
     );
     const failures = outcomes.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason] : []));

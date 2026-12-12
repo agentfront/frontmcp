@@ -300,6 +300,11 @@ export async function registerAuthProvidersVault(
   if (options.source !== undefined && typeof options.source?.get !== 'function') {
     throw new AuthInvalidInputError('authProvidersVault.source must implement CredentialSource: get(request) at least');
   }
+  if (options.source?.deleteIf && !options.source.delete) {
+    throw new AuthInvalidInputError(
+      'authProvidersVault.source has deleteIf() without delete(): it deletes the credentials deleteIf() is not used for',
+    );
+  }
   noteUnappliedProviderOptions(options, logger);
   const { close, ...store } = await vaultStoreOf(options, tokenStorage, logger);
   try {

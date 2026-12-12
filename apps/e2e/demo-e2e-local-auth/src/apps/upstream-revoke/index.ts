@@ -9,6 +9,10 @@ export const WIKI_TOKEN = 'wiki-e2e-failing-placeholder';
 export const NOTES_SOURCE_TOKEN = 'notes-e2e-source-placeholder';
 /** The `work` connection of `mail`, kept only by the credential source, which lists it. */
 export const MAIL_WORK_SOURCE_TOKEN = 'mail-work-e2e-source-placeholder';
+/** The credential of `drive` the credential source keeps, until it rotates it while FrontMCP revokes it. */
+export const DRIVE_SOURCE_TOKEN = 'drive-e2e-source-placeholder';
+/** What the credential source rotates `drive` to. */
+export const DRIVE_ROTATED_TOKEN = 'drive-e2e-rotated-placeholder';
 /** The refresh token of an expired `billing` credential only a read-only credential source keeps. */
 export const BILLING_SOURCE_REFRESH_TOKEN = 'billing-e2e-source-refresh-placeholder';
 

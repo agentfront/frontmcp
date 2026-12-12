@@ -423,3 +423,111 @@ describe('onRevoke', () => {
     expect(await env.accessor.has('crm')).toBe(false);
   });
 });
+
+describe('a credential source with deleteIf(), which rotates its own credentials', () => {
+  const DRIVE_FIRST = 'drive-placeholder-first';
+  const DRIVE_ROTATED = 'drive-placeholder-rotated';
+
+  /** A source keeping bearer tokens by provider, deleting one only while it keeps the token expected. */
+  function rotatingSource(kept: Map<string, string>, steps: string[] = []): CredentialSource {
+    const tokenOf = (credential: Credential | null) => (credential?.type === 'bearer' ? credential.token : undefined);
+    return {
+      get: async ({ provider: name }) => {
+        const token = kept.get(name);
+        return token ? { type: 'bearer', token } : null;
+      },
+      delete: async ({ provider: name }) => {
+        steps.push(`source.delete ${name}`);
+        kept.delete(name);
+      },
+      deleteIf: async ({ provider: name }, expected) => {
+        steps.push(`source.deleteIf ${name}`);
+        if (kept.get(name) !== tokenOf(expected)) return false;
+        kept.delete(name);
+        return true;
+      },
+    };
+  }
+
+  it('keeps a credential the source rotated in while it was revoked upstream, and revokes it on the next call', async () => {
+    const revoked: Revoked[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const record = recording(revoked);
+    const env = await setUp(
+      [
+        provider('drive', {
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            // The source rotates its credential after FrontMCP read it, before FrontMCP deletes it
+            if (kept.get('drive') === DRIVE_FIRST) kept.set('drive', DRIVE_ROTATED);
+          },
+        }),
+      ],
+      rotatingSource(kept),
+    );
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialStorageError);
+    expect(kept.get('drive')).toBe(DRIVE_ROTATED);
+
+    await env.accessor.revoke('drive');
+
+    expect(revoked.map(({ token }) => token)).toEqual([DRIVE_FIRST, DRIVE_ROTATED]);
+    expect(kept.has('drive')).toBe(false);
+    expect(await env.accessor.has('drive')).toBe(false);
+  });
+
+  it("gives onRevoke the source's credential too when it rotated past the vault's copy", async () => {
+    const revoked: Revoked[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const env = await setUp([provider('drive', { onRevoke: recording(revoked) })], rotatingSource(kept));
+    // The vault keeps the credential the source gave; the source rotates it later
+    expect(await env.accessor.get('drive')).toMatchObject({ credential: { token: DRIVE_FIRST } });
+    kept.set('drive', DRIVE_ROTATED);
+
+    await env.accessor.revoke('drive');
+
+    expect(revoked.map(({ token }) => token)).toEqual([DRIVE_FIRST, DRIVE_ROTATED]);
+    expect(kept.has('drive')).toBe(false);
+    expect(await env.accessor.has('drive')).toBe(false);
+  });
+
+  it('on revokeAll(), keeps only the credential the source rotated in, and deletes the others', async () => {
+    const revoked: Revoked[] = [];
+    const kept = new Map([
+      ['drive', DRIVE_FIRST],
+      ['notes', 'notes-placeholder'],
+    ]);
+    const record = recording(revoked);
+    const env = await setUp(
+      [
+        provider('drive', {
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            if (kept.get('drive') === DRIVE_FIRST) kept.set('drive', DRIVE_ROTATED);
+          },
+        }),
+        provider('notes', { onRevoke: record }),
+      ],
+      rotatingSource(kept),
+    );
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialStorageError);
+    expect([...kept]).toEqual([['drive', DRIVE_ROTATED]]);
+
+    await env.accessor.revokeAll();
+
+    expect(revoked.map(({ token }) => token).sort()).toEqual([DRIVE_FIRST, DRIVE_ROTATED, 'notes-placeholder']);
+    expect(kept.size).toBe(0);
+  });
+
+  it('deletes with delete(), as before, the credential of a provider without onRevoke', async () => {
+    const steps: string[] = [];
+    const kept = new Map([['jira', 'jira-placeholder']]);
+    const env = await setUp([provider('jira')], rotatingSource(kept, steps));
+
+    await env.accessor.revoke('jira');
+
+    expect(steps).toEqual(['source.delete jira']);
+    expect(kept.size).toBe(0);
+  });
+});

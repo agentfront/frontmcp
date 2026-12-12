@@ -588,6 +588,13 @@ const nangoSource: CredentialSource = {
   of a provider with `onRevoke` (an expired one may still hold a refresh token): `onRevoke` gets no credential only the
   source keeps, which the source would keep after it was revoked upstream. When `delete()` fails for some
   providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
+- `deleteIf(request, expected)` (optional, beside `delete()`) is for a source that rotates its own credentials. For a
+  provider with `onRevoke`, `revoke()` and `revokeAll()` call it in place of `delete()`, once per connection, with the
+  credential `onRevoke` was given from the source (null when it kept none). It deletes only while the source still
+  keeps `expected` and answers whether it did. A credential the source rotated in since is kept, and the call throws
+  `CredentialStorageError`: calling again revokes the new one upstream too. With `deleteIf()`, `onRevoke` is also
+  given the source's credential when it differs from the copy the vault keeps. A source with `deleteIf()` and no
+  `delete()` is refused at startup.
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes,
   and with `listConnections()` the vault's `deleteUser()` is refused with `CredentialChangeRefusedError`, before any
   `onRevoke` runs, while the source lists a connection of the user whose credential is live, or one `onRevoke` would

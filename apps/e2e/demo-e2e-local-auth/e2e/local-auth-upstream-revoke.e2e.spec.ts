@@ -3,7 +3,8 @@
  * `deleteUser()` call a fake RFC 7009 revocation endpoint before the vault deletes its copy, a failure is reported and
  * the copy deleted unless `strictRevoke` is set, `revokeAll()` finds a credential only the vault's index lists, and a
  * credential only the credential source keeps (a named connection it lists included) is revoked upstream too, when the
- * source can delete it; a source that cannot delete one it keeps refuses the revocation or the user deletion.
+ * source can delete it; a source that cannot delete one it keeps refuses the revocation or the user deletion. A source
+ * that rotates its own credentials deletes one only while it keeps the credential revoked upstream (`deleteIf()`).
  */
 import * as fs from 'fs';
 import { createServer, type Server } from 'http';
@@ -15,6 +16,8 @@ import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 
 import {
   CRM_REFRESH_TOKEN,
+  DRIVE_ROTATED_TOKEN,
+  DRIVE_SOURCE_TOKEN,
   LEDGER_TOKEN,
   MAIL_WORK_SOURCE_TOKEN,
   NOTES_SOURCE_TOKEN,
@@ -99,6 +102,21 @@ describe('onRevoke and the vault index on a real server', () => {
 
   beforeEach(() => {
     endpoint.received.length = 0;
+  });
+
+  it('keeps a credential the source rotated while it was revoked, and revokes it upstream on the next call', async () => {
+    const first = await client.tools.call('revoke-one', { provider: 'drive' });
+
+    expect(first).toBeError();
+    expect(JSON.stringify(first.raw)).not.toContain(DRIVE_ROTATED_TOKEN);
+
+    const second = await client.tools.call('revoke-one', { provider: 'drive' });
+
+    expect(structured(second)).toEqual({ revoked: 'drive', stillKept: false });
+    expect(endpoint.received.map(({ token, provider }) => [provider, token])).toEqual([
+      ['drive', DRIVE_SOURCE_TOKEN],
+      ['drive', DRIVE_ROTATED_TOKEN],
+    ]);
   });
 
   it('revokes upstream a credential only the credential source keeps', async () => {
