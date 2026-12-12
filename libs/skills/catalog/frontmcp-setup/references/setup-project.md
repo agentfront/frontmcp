@@ -96,8 +96,8 @@ Create `package.json`:
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "typescript": "^5.5.3",
-    "@types/node": "^22.0.0"
+    "typescript": "^6.0.3",
+    "@types/node": "^24.0.0"
   }
 }
 ```
