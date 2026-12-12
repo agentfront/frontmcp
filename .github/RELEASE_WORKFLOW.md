@@ -57,6 +57,11 @@ So a patch on an older line never moves `latest`, which `npm install` and `front
 refuses dist-tags that are semver ranges, so `1` and `1.x` cannot be tags, but they work as ranges:
 `npm install @frontmcp/sdk@1` and `frontmcp upgrade --to 1` stay on 1.x.
 
+Stable runs share one concurrency group (`publish-release-stable`) across all release branches, so a stable run starts
+only after the one before it has finished, and its tag check sees that release. rc and beta runs keep one group per
+branch. GitHub keeps one waiting run per group: a third stable dispatch, while one runs and one waits, cancels the
+waiting one.
+
 ## 3. Cherry-pick to main
 
 A PR merged into a `release/*` branch is cherry-picked onto `main` as a PR, with the internal versions re-pinned to

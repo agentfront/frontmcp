@@ -6,10 +6,13 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { parse } from 'yaml';
+
 import { releaseDistTag } from './release-dist-tag.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const scriptPath = path.join(__dirname, 'release-dist-tag.mjs');
+const workflowPath = path.join(__dirname, '..', '.github/workflows/publish-release.yml');
 const tempDirs = [];
 
 after(async () => {
@@ -99,6 +102,34 @@ test('reads the stable versions from the git tags and prints GITHUB_OUTPUT lines
 
   const newest = run(repo, '2.0.1');
   assert.equal(newest.stdout, 'is_prerelease=false\nnpm_tag=latest\nmake_latest=true\n');
+});
+
+test('stable runs of publish-release.yml share one concurrency group across release branches', async () => {
+  const { concurrency } = parse(await fs.readFile(workflowPath, 'utf8'));
+  const expression = /^\$\{\{(.*)\}\}$/s.exec(concurrency.group)?.[1];
+  assert.ok(expression, `expected an expression, got ${concurrency.group}`);
+  // This GitHub expression is also valid JavaScript once format() is defined
+  const group = new Function('inputs', 'github', 'format', `return ${expression}`);
+  const format = (text, ...args) => text.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]);
+  const groupOf = (releaseType, ref) => group({ release_type: releaseType }, { ref }, format);
+
+  assert.equal(groupOf('stable', 'refs/heads/release/1.15.x'), 'publish-release-stable');
+  assert.equal(groupOf('stable', 'refs/heads/release/2.0.x'), 'publish-release-stable');
+  assert.equal(groupOf('rc', 'refs/heads/release/2.0.x'), 'publish-release-refs/heads/release/2.0.x');
+  assert.equal(groupOf('beta', 'refs/heads/release/1.15.x'), 'publish-release-refs/heads/release/1.15.x');
+  assert.equal(concurrency['cancel-in-progress'], false);
+});
+
+test('runs as a CLI from a checkout whose path contains #', async () => {
+  const repo = await repoWithTags(['v1.15.5', 'v2.0.0']);
+  const checkout = await fs.mkdtemp(path.join(os.tmpdir(), 'release-dist-tag-#-'));
+  tempDirs.push(checkout);
+  const copy = path.join(checkout, 'release-dist-tag.mjs');
+  await fs.copyFile(scriptPath, copy);
+
+  const res = spawnSync(process.execPath, [copy, '1.15.6'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, 'is_prerelease=false\nnpm_tag=latest-1\nmake_latest=false\n');
 });
 
 test('exits non-zero without a version or with an invalid one', async () => {
