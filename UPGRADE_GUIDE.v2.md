@@ -189,7 +189,7 @@ example `npm i @frontmcp/sdk@^2.0.0 ioredis@^6.1.1` (`yarn add` or `pnpm add` wi
 **3. What the automatic fixes change.** Each fix edits TypeScript and JavaScript source (not Markdown, JSON or YAML),
 and only code it can read as a literal; what it can't read, it lists.
 
-| Fix                         | Entry   | What it changes                                                                                                                                                      | What stays for you                                                                            |
+| Fix                         |         | What it changes                                                                                                                                                      | What stays for you                                                                            |
 | --------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `serving-mode-hybrid`       | BC2-043 | `servingMode: 'hybrid'` becomes `'static'`, in the same quotes                                                                                                       | JSON and YAML configs; tests that read `ui/component` or expect `hasToolUI()` to be false     |
 | `esm-app-namespace`         | BC2-044 | each `App.esm()` without `namespace` or `name` gets `namespace: '<full package name>'`, which keeps its 1.x tool names and app id                                    | the calls it lists: a specifier or options built at runtime, and standalone apps (their path) |
@@ -212,7 +212,8 @@ manager installs only when your project lists them. Phase 3 says which ones your
 and `@frontmcp/host-express` (BC2-002), `croner`, `ioredis` and `vectoriadb` (BC2-051), `@upstash/redis`
 (BC2-052), `@modelcontextprotocol/client` (BC2-163), `@frontmcp/plugin-skilled-openapi` in a managed
 Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), ioredis 6 for Redis
-(BC2-195), and the `@enclave-vm/core` range of the SDK (BC2-196). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
+(BC2-195), the `@enclave-vm/core` range of the SDK (BC2-196), and `@opentelemetry/sdk-trace` 3 in place of
+`@opentelemetry/sdk-trace-base` for tracing (BC2-201). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
 imports it.
 
@@ -224,28 +225,28 @@ what is left for you.
 
 Find the entries of an area:
 
-| Area                                                           | Entries                                                                                                                                                 |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196 |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                  |
-| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                        |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                      |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                              |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                             |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186                                              |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                         |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                               |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                              |
-| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163                                                                                                             |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                             |
-| Skills                                                         | BC2-008                                                                                                                                                 |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189                                                                                                             |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                       |
-| Observability                                                  | BC2-048, BC2-187                                                                                                                                        |
-| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                        |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188                                                                                                    |
-| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                        |
-| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189 |
+| Area                                                           |                                                                                                                                                                                             |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203 |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                      |
+| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                            |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                          |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                  |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                 |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186                                                                                  |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                             |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                                                                   |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                  |
+| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                        |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                 |
+| Skills                                                         | BC2-008                                                                                                                                                                                     |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203                                                                                                                                        |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                                                           |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                          |
+| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                            |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188                                                                                                                                        |
+| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                            |
+| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                     |
 
 ### Changes
 
@@ -1141,7 +1142,7 @@ scopes is a hit.
 `rg -n 'tracing|setupOTel'` and `rg -n -uu -g '!node_modules' 'OTEL_EXPORTER_OTLP_(TRACES_)?ENDPOINT'`.
 
 **Change:** the variable alone now exports spans over OTLP/HTTP. Install the exporter
-(`npm i @opentelemetry/exporter-trace-otlp-http @opentelemetry/sdk-trace-base`), or, if this server must not export,
+(`npm i @opentelemetry/exporter-trace-otlp-http @opentelemetry/sdk-trace`, BC2-201), or, if this server must not export,
 keep 1.x:
 
 ```ts
@@ -1910,6 +1911,85 @@ npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/plugin-skilled-openapi`, and `npm ls`
 above shows versions in those ranges.
+
+#### BC2-200: The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-200-the-llm-adapters-take-openai-6-or-7-and-anthropic-aisdk-0104-or-1x)
+
+**Applies when:** the project installs `openai` 4 or 5 or `@anthropic-ai/sdk` 0.x, or sets a `temperature` on `AnthropicAdapter` or an
+`@Agent` whose `llm.provider` is `'anthropic'`:
+
+```bash
+rg -n -g 'package.json' '"(openai|@anthropic-ai/sdk)"\s*:'
+rg -n -A6 "AnthropicAdapter|provider:\s*['\"]anthropic" | rg temperature
+```
+
+**Change:** move `openai` to 6 or 7 and `@anthropic-ai/sdk` to 1.x. `@anthropic-ai/sdk` 1.x uses API version 2026-10-21, which refuses
+`temperature` on every model: the adapter leaves it out (with `keepThinking: false` the call fails), so remove it from the config. Keep
+`@anthropic-ai/sdk` 0.104 where a request needs `temperature`, or calls a Claude 4.6 or older model on Amazon Bedrock. A proxy in front of the
+Anthropic API that reads `X-Api-Key` reads `Authorization` instead.
+
+```bash
+npm i openai@^7 @anthropic-ai/sdk@^1
+```
+
+**Verify:** `npm install` reports no peer conflict for `openai` or `@anthropic-ai/sdk`, and an agent call answers as before.
+
+#### BC2-201: Tracing needs @opentelemetry/sdk-trace 3, not @opentelemetry/sdk-trace-base
+
+**Package:** `@frontmcp/sdk, @frontmcp/observability` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-201-tracing-needs-opentelemetrysdk-trace-3-not-opentelemetrysdk-trace-base)
+
+**Applies when:** the project installs OpenTelemetry JS SDK packages (`@opentelemetry/sdk-trace-base`, `sdk-node`,
+`exporter-trace-otlp-http`, `core`, `resources`) next to `@frontmcp/sdk` or `@frontmcp/observability`, or calls `createTestTracer()`:
+
+```bash
+rg -n -g 'package.json' '"@opentelemetry/(sdk-trace-base|sdk-node|exporter-trace-otlp-http|core|resources)"'
+rg -n 'sdk-trace-base|BasicTracerProvider|createTestTracer'
+```
+
+**Change:** install `@opentelemetry/sdk-trace` 3 in place of `@opentelemetry/sdk-trace-base`, and move the other packages to SDK 3
+(`core` and `resources` 3.x, `sdk-node` and `exporter-trace-otlp-http` 0.300 or later). In your own code, `BasicTracerProvider` becomes
+`TracerProvider`, and `SimpleSpanProcessor` and `BatchSpanProcessor` take `{ exporter }`.
+
+```bash
+npm uninstall @opentelemetry/sdk-trace-base
+npm i @opentelemetry/sdk-trace@^3
+```
+
+```ts
+// 2.0
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
+
+const provider = new TracerProvider({
+  spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })],
+});
+```
+
+**Verify:** a development server prints its spans without `could not set up development tracing`, and the specs that use
+`createTestTracer()` pass.
+
+#### BC2-202: The pino log sink takes pino 9 or 10
+
+**Package:** `@frontmcp/observability` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-202-the-pino-log-sink-takes-pino-9-or-10)
+
+**Applies when:** the project installs `@frontmcp/observability` and pino 8: `rg -n -g 'package.json' '"pino"\s*:'`.
+
+**Change:** `npm i pino@^10` (or `pino@^9`).
+
+**Verify:** `npm install` reports no peer conflict for `pino`, and the `pino` sink still writes its records.
+
+#### BC2-203: The UI renderers take Mermaid 12, react-player 3 and KaTeX 0.19
+
+**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-203-the-ui-renderers-take-mermaid-12-react-player-3-and-katex-019)
+
+**Applies when:** the project renders Mermaid diagrams, video or audio, or math with `@frontmcp/ui`, or Mermaid with
+`@frontmcp/uipack`, or installs `mermaid`, `react-player` or `katex`: `rg -n -g 'package.json' '"(mermaid|react-player|katex)"\s*:'`.
+
+**Change:** nothing for the renderers: an installed Mermaid 11, react-player 2 or KaTeX 0.16 to 0.18 still works, and diagrams keep
+Mermaid 11's look. Without the packages, the renderers load Mermaid 12, react-player 3 (which shows a SoundCloud track as a link) and
+KaTeX 0.19. Mermaid 12 needs Safari 17.4 or later.
+
+**Verify:** diagrams, players and math render as before.
 
 #### BC2-195: Redis connections run on ioredis 6
 

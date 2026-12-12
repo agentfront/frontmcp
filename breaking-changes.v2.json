@@ -527,7 +527,7 @@
     "since": "2.0.0",
     "old": "// 1.x: OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 exports nothing, with a one-time warning\nobservability: { tracing: true }",
     "new": "// 2.0: the same config sends each span to http://collector:4318/v1/traces\nobservability: { tracing: true } // tracing: { exportFromEnv: false } keeps the 1.x behaviour",
-    "migration": "In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace-base` installed; without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`."
+    "migration": "In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed (BC2-201); without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`."
   },
   {
     "id": "BC2-049",
@@ -1187,5 +1187,49 @@
     "peerRanges": {
       "@enclave-vm/core": "^2.21.4"
     }
+  },
+  {
+    "id": "BC2-200",
+    "title": "The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/sdk\": \"^1.15.0\", \"openai\": \"^5.23.0\", \"@anthropic-ai/sdk\": \"^0.78.0\" } }",
+    "new": "// 2.0: openai 6 or 7, @anthropic-ai/sdk 0.104 or 1.x\n{ \"dependencies\": { \"@frontmcp/sdk\": \"^2.0.0\", \"openai\": \"^7.74.0\", \"@anthropic-ai/sdk\": \"^1.20.0\" } }",
+    "migration": "In 1.x `@frontmcp/sdk` takes `openai` `^4.0.0 || ^5.0.0 || ^6.0.0` and `@anthropic-ai/sdk` `^0.30.0 || ^0.78.0 || ^0.104.0` as optional peers, for `OpenAIAdapter`, `AnthropicAdapter` and `@Agent({ llm: { provider } })`. In 2.0 they are `^6.0.0 || ^7.0.0` and `^0.104.0 || ^1.0.0`, the versions FrontMCP is tested with: next to an installed `openai` 4 or 5, or an `@anthropic-ai/sdk` 0.x other than 0.104, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. openai 7 changes nothing the adapter uses; it needs Node.js 22, which FrontMCP's Node.js 24 meets. `@anthropic-ai/sdk` 1.x sends API version 2026-10-21, which refuses `temperature`, `top_p` and `top_k` with a 400 on every model, and sends the API key as `Authorization: Bearer` instead of `X-Api-Key`. With `keepThinking` on (the default, BC2-049), `AnthropicAdapter` leaves `temperature` out of every request to a 1.x client, the one it builds from `apiKey` or one passed as `client`, instead of sending it and resending after the refusal, so those requests sample at the API's default temperature; with `keepThinking: false` it still sends a configured `temperature`, and a 1.x client gets every such call refused. A reply that stops with `model_context_window_exceeded`, a stop reason of 1.x, finishes with `finishReason: 'length'` instead of `'stop'`. Unchanged: on `@anthropic-ai/sdk` 0.104 a configured `temperature` is sent as before, and the OpenAI adapter sends the same requests on openai 6 and 7. To prepare: move an installed `openai` to 6 or 7 (`npm i openai@^7`) and `@anthropic-ai/sdk` to 1.x (`npm i @anthropic-ai/sdk@^1`); keep 0.104 where a request needs a `temperature` on a model that accepts one, such as Claude Sonnet 4.6, or calls a Claude 4.6 or older model on Amazon Bedrock, where API version 2026-10-21 is not available. On 1.x, remove `temperature` from the `llm` config of an Anthropic agent, and a proxy or gateway in front of the Anthropic API that reads `X-Api-Key` reads `Authorization` instead."
+  },
+  {
+    "id": "BC2-201",
+    "title": "Tracing needs @opentelemetry/sdk-trace 3, not @opentelemetry/sdk-trace-base",
+    "package": "@frontmcp/sdk, @frontmcp/observability",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: @opentelemetry/sdk-trace-base 2.x\nimport { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';\nconst provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(new InMemorySpanExporter())] });",
+    "new": "// 2.0: @opentelemetry/sdk-trace 3 (npm i @opentelemetry/sdk-trace@^3)\nimport { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';\nconst provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })] });",
+    "migration": "In 1.x `@frontmcp/sdk` and `@frontmcp/observability` take `@opentelemetry/sdk-trace-base` 2.x as an optional peer, and `@frontmcp/observability` takes OpenTelemetry JS SDK 1.x or 2.x for the rest (`@opentelemetry/core` and `@opentelemetry/resources` `^1.0.0 || ^2.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `^0.219.0`). OpenTelemetry JS SDK 3 removed `@opentelemetry/sdk-trace-base` in favour of `@opentelemetry/sdk-trace`, and the 2.x packages ask for an `@opentelemetry/api` below 1.10, the version `@frontmcp/observability` depends on. In 2.0 both packages load `@opentelemetry/sdk-trace` `^3.0.0` where they loaded `@opentelemetry/sdk-trace-base`: to print spans in development, for `setupOTel({ exporter: 'console' })`, for `createTestTracer()` and for the OTLP export `OTEL_EXPORTER_OTLP_ENDPOINT` turns on (BC2-048). The other peers take the SDK 3 generation: `@opentelemetry/core` and `@opentelemetry/resources` `^3.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `>=0.300.0 <0.400.0`. Without `@opentelemetry/sdk-trace`, a development server logs `observability: could not set up development tracing; spans are not recorded`, the OTLP export logs that it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed, and `createTestTracer()` throws `Cannot find module '@opentelemetry/sdk-trace'`; next to SDK 1.x or 2.x packages npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. `createTestTracer().provider` is the SDK 3 `TracerProvider`, where it was a `BasicTracerProvider`. SDK 3 needs Node.js 22.15, which FrontMCP's Node.js 24 meets, and its `NodeSDK` adds `os.*` and `service.instance.id` to the resource `setupOTel()` sends. Unchanged: the spans FrontMCP records, their names and attributes, and a TracerProvider you register yourself. To prepare: replace `@opentelemetry/sdk-trace-base` with `@opentelemetry/sdk-trace` (`npm i @opentelemetry/sdk-trace@^3`), move `@opentelemetry/sdk-node`, `@opentelemetry/exporter-trace-otlp-http`, `@opentelemetry/core` and `@opentelemetry/resources` to their SDK 3 releases, and in code of your own that builds a provider use `TracerProvider` for `BasicTracerProvider` and pass `{ exporter }` to `SimpleSpanProcessor` and `BatchSpanProcessor`, as OpenTelemetry's 3.x migration guide says."
+  },
+  {
+    "id": "BC2-202",
+    "title": "The pino log sink takes pino 9 or 10",
+    "package": "@frontmcp/observability",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/observability\": \"^1.15.0\", \"pino\": \"^8.21.0\" } }",
+    "new": "// 2.0: pino 9 or 10\n{ \"dependencies\": { \"@frontmcp/observability\": \"^2.0.0\", \"pino\": \"^10.4.0\" } }",
+    "migration": "In 1.x `@frontmcp/observability` takes `pino` `^8.0.0 || ^9.0.0` as an optional peer, for the `pino` log sink (`{ type: 'pino', logger }`), which writes to a logger you create. In 2.0 the peer is `^9.0.0 || ^10.0.0`: next to an installed pino 8, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. The sink writes the same records on pino 9 and 10; pino 10 only drops Node.js 18. To prepare: move an installed pino 8 to 9 or 10 (`npm i pino@^10`)."
+  },
+  {
+    "id": "BC2-203",
+    "title": "The UI renderers take Mermaid 12, react-player 3 and KaTeX 0.19",
+    "package": "@frontmcp/ui, @frontmcp/uipack",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/ui\": \"^1.15.0\", \"mermaid\": \"^11.12.0\", \"react-player\": \"^2.16.0\", \"katex\": \"^0.16.11\" } }",
+    "new": "// 2.0: Mermaid 12, react-player 3, KaTeX 0.19 (the older ones still work)\n{ \"dependencies\": { \"@frontmcp/ui\": \"^2.0.0\", \"mermaid\": \"^12.4.1\", \"react-player\": \"^3.4.0\", \"katex\": \"^0.19.1\" } }",
+    "migration": "In 1.x `@frontmcp/ui` takes `mermaid` `^11.0.0`, `react-player` `^2.16.0` and `katex` `^0.16.0 || ^0.17.0 || ^0.18.0` as optional peers, and when one is not installed its renderer loads `mermaid@11`, `react-player@2` or `katex@0.16` from esm.sh; the math renderer always adds the KaTeX 0.16.11 stylesheet. In 2.0 the peers are `^11.0.0 || ^12.0.0`, `^2.16.0 || ^3.0.0` and `^0.16.0 || ^0.17.0 || ^0.18.0 || ^0.19.0`, and the fallbacks load `mermaid@12`, `react-player@3` and `katex@0.19.1`; `@frontmcp/uipack`'s Mermaid page (`buildMermaidHtml()`, and a tool result detected as a diagram) loads Mermaid 12 too. Diagrams look as before: both set `look: 'classic'` and `layout: 'dagre'`, Mermaid 11's look, where 12 lays diagrams out with ELK in a new look. Mermaid 12 needs a browser with ES2024 (Safari 17.4 or later). The media renderer passes the URL as `src`, which react-player 3 reads, as well as `url` for react-player 2 (in 1.x react-player 3 got no source). react-player 3 has no SoundCloud player, so on it a SoundCloud link shows as a link to the track; with react-player 2 it plays as before. The math renderer adds the stylesheet of the KaTeX version that loaded: KaTeX 0.18 prefixed its class names (`base` is `katex-base`), so in 1.x math from KaTeX 0.18 or later lost its layout. Unchanged: an installed Mermaid 11, react-player 2 or KaTeX 0.16 to 0.18 is used as before. To prepare: nothing for the renderers. To move the packages: `npm i mermaid@^12 react-player@^3 katex@^0.19`; code of your own that uses them follows their release notes (react-player 3 names `url` `src`, Mermaid 12 changes the default look and layout)."
   }
 ]
