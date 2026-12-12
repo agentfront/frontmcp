@@ -20,7 +20,9 @@ import {
   findManifests,
   listSourceFiles,
   planBumps,
+  planPeerBumps,
   type BumpPlan,
+  type PeerPlan,
 } from './project';
 import { compareVersions, npmViewVersion, resolveTargetVersion, UpgradeError, type VersionLookup } from './versions';
 
@@ -48,6 +50,8 @@ export interface UpgradeResult {
   toVersion: string;
   packageManager: DetectedPackageManager;
   plan: BumpPlan;
+  /** Peers the project lists below the range the crossed entries take, raised in the same edit. */
+  peers: PeerPlan;
   autoFixes: AppliedAutoFix[];
   /** Entries no automatic fix covered: those without one, and all of them when TypeScript is missing. */
   manualEntries: BreakingChangeEntry[];
@@ -114,6 +118,8 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
 
   const entries = entriesBetween(services.catalog, plan.currentVersion, toVersion);
   applyBumps(plan.bumps, overlay);
+  const peers = planPeerBumps(manifests, overlay, entries);
+  applyBumps(peers.bumps, overlay);
   const ts = loadTypeScript(root);
   const autoFixes: AppliedAutoFix[] = [];
   if (ts) {
@@ -129,6 +135,7 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
     toVersion,
     packageManager: detectPackageManager(root),
     plan,
+    peers,
     autoFixes,
     manualEntries: entries.filter(
       (entry) => !autoFixes.some((applied) => applied.entry === entry && applied.changedFiles.length > 0),
@@ -176,6 +183,22 @@ export function formatUpgradeSummary(result: UpgradeResult, root: string): strin
     lines.push(`  ${relative(bump.manifest)}  ${bump.name} ${bump.from} -> ${bump.to}`);
   }
   lines.push(...skippedLines);
+
+  const { peers } = result;
+  if (peers.bumps.length + peers.skipped.length > 0) {
+    lines.push('', c('bold', `Peers raised to the range ${result.toVersion} takes (${peers.bumps.length})`));
+  }
+  for (const bump of peers.bumps) {
+    lines.push(`  ${relative(bump.manifest)}  ${bump.name} ${bump.from} -> ${bump.to}  (${bump.entries.join(', ')})`);
+  }
+  for (const skipped of peers.skipped) {
+    lines.push(
+      c(
+        'gray',
+        `  left as is: ${relative(skipped.manifest)}  ${skipped.name} ${skipped.spec}  (${skipped.entries.join(', ')})`,
+      ),
+    );
+  }
 
   if (result.autoFixes.length > 0) {
     const changingFixes = result.autoFixes.filter((applied) => applied.changedFiles.length > 0);

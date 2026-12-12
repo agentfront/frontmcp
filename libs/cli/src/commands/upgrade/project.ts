@@ -3,6 +3,7 @@ import * as path from 'path';
 
 import { loadYaml, trimTrailing } from '@frontmcp/utils';
 
+import type { BreakingChangeEntry } from './breaking-changes';
 import { compareVersions, parseRange, UpgradeError } from './versions';
 
 export const DEPENDENCY_FIELDS = [
@@ -226,6 +227,53 @@ export function planBumps(dependencies: FrontMcpDependency[], target: string): B
     const order = compareVersions(range.version, target);
     if (order > 0) plan.newer.push(dependency);
     if (order < 0) plan.bumps.push({ ...dependency, from: dependency.spec, to: `${range.prefix}${target}` });
+  }
+  return plan;
+}
+
+/** A peer a project lists below the range the crossed entries take for it. */
+export interface PeerBump extends PackageBump {
+  /** The entries that take the peer at a higher range. */
+  entries: string[];
+}
+
+export interface PeerPlan {
+  bumps: PeerBump[];
+  /** Specs this command does not rewrite (`5.x`, `>=5.0.0`), left as they are. */
+  skipped: Array<FrontMcpDependency & { entries: string[] }>;
+}
+
+/**
+ * The peers of `entries` (`peerRanges`) the manifests list below the version their range starts at, raised to it in
+ * the spec's own form: `^5.4.0` to `^6.1.1`, `5.11.1` to `6.1.1`. A package the project doesn't list is not added.
+ */
+export function planPeerBumps(manifests: string[], overlay: FileOverlay, entries: BreakingChangeEntry[]): PeerPlan {
+  const minimums = new Map<string, { version: string; entries: string[] }>();
+  for (const entry of entries) {
+    for (const [name, range] of Object.entries(entry.peerRanges ?? {})) {
+      const version = parseRange(range)?.version;
+      if (!version) continue;
+      const known = minimums.get(name) ?? { version, entries: [] };
+      if (compareVersions(version, known.version) > 0) known.version = version;
+      known.entries.push(entry.id);
+      minimums.set(name, known);
+    }
+  }
+  const plan: PeerPlan = { bumps: [], skipped: [] };
+  for (const manifest of manifests) {
+    const json = readManifest(manifest, overlay.read(manifest));
+    for (const field of DEPENDENCY_FIELDS) {
+      for (const [name, spec] of Object.entries(json[field] ?? {})) {
+        const minimum = minimums.get(name);
+        if (!minimum) continue;
+        const range = parseRange(spec);
+        if (!range) plan.skipped.push({ manifest, field, name, spec, entries: minimum.entries });
+        else if (compareVersions(range.version, minimum.version) < 0) {
+          const to = `${range.prefix}${minimum.version}`;
+          plan.bumps.push({ manifest, field, name, spec, from: spec, to, entries: minimum.entries });
+        }
+      }
+    }
   }
   return plan;
 }

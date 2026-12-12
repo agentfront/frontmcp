@@ -18,6 +18,8 @@ export interface BreakingChangeEntry {
   autoFix?: string;
   /** `planned`: a stub of a 2.0 entry, written in full by the change's own pull request. */
   status?: 'planned';
+  /** Peers the change takes at a higher range, by package name: `frontmcp upgrade` raises those a project lists. */
+  peerRanges?: Record<string, string>;
 }
 
 /** One catalog per major, oldest first: 1.x then 2.x entries, so a move across majors applies the fixes in release order. */

@@ -158,6 +158,9 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
   itWithShellStub("moves a 1.x project to 2.0: the 1.x fixes, then 'hybrid', App.esm() and Vercel KV rewritten", () => {
     const projectDir = createProject('1.13.2');
     projects.push(projectDir);
+    const manifest = JSON.parse(read(projectDir, 'package.json'));
+    manifest.dependencies.ioredis = '^5.4.0';
+    fs.writeFileSync(path.join(projectDir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     const binDir = path.join(projectDir, '.stub-bin');
     const installLog = path.join(projectDir, '.install-ran');
     fs.mkdirSync(binDir);
@@ -190,10 +193,13 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
       "redis: { provider: 'upstash', url: process.env['KV_REST_API_URL'], token: process.env['KV_REST_API_TOKEN'] }",
     );
     expect(read(projectDir, 'test/auth.spec.ts')).toContain("{ pkce: 'lenient', resourceIndicators: false }");
-    expect(JSON.parse(read(projectDir, 'package.json'))).toMatchObject({
-      dependencies: { '@frontmcp/sdk': '^2.0.0' },
+    expect(JSON.parse(read(projectDir, 'package.json'))).toEqual({
+      ...manifest,
+      dependencies: { '@frontmcp/sdk': '^2.0.0', ioredis: '^6.1.1' },
       devDependencies: { frontmcp: '2.0.0' },
     });
+    expect(stdout).toContain('Peers raised to the range 2.0.0 takes (1)');
+    expect(stdout).toContain('package.json  ioredis ^5.4.0 -> ^6.1.1  (BC2-195)');
     expect(read(projectDir, '.install-ran').trim()).toBe('npm install');
   });
 

@@ -175,6 +175,17 @@ each spec it left as it is, to the same version, and install again. The automati
 project; without it the CLI says `No automatic fix ran` and lists every entry for you. A 2.0 pre-release project gets
 the fixes again, and they leave code they already changed as it is.
 
+In the same edit as the FrontMCP packages, it raises each package below that a package.json lists at a lower version
+to the range 2.0 takes for it, keeping the spec's `^`, `~` or exact form, and prints them under `Peers raised`: npm's
+install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds none the project doesn't list.
+
+- `@enclave-vm/ast@^2.21.4`, `@enclave-vm/browser@^2.21.4`, `@enclave-vm/core@^2.21.4` and `undici@^8.14.1` (BC2-173)
+- `ioredis@^6.1.1` (BC2-195)
+- `@enclave-vm/core@^2.21.4` (BC2-196)
+
+Without the CLI, move them in the install that moves FrontMCP, naming only the ones your package.json lists, for
+example `npm i @frontmcp/sdk@^2.0.0 ioredis@^6.1.1` (`yarn add` or `pnpm add` with the same specifiers).
+
 **3. What the automatic fixes change.** Each fix edits TypeScript and JavaScript source (not Markdown, JSON or YAML),
 and only code it can read as a literal; what it can't read, it lists.
 
@@ -1890,8 +1901,8 @@ npm ls @enclave-vm/core @enclave-vm/ast @enclave-vm/browser undici
 ```
 
 **Change:** the plugin's optional peers now have ranges, `^2.21.4` and `^8.14.1`, and npm refuses (`ERESOLVE`) a project
-that has one outside them (yarn and pnpm warn). Move the copies you have into the ranges, listing only the packages the
-project has. A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
+that has one outside them (yarn and pnpm warn). `frontmcp upgrade` (Phase 2) already raised the copies a package.json
+lists; by hand, move the ones the project has. A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
 
 ```bash
 npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
@@ -1912,9 +1923,9 @@ rg -n -g 'package.json' '"ioredis"\s*:'
 npm ls ioredis
 ```
 
-**Change:** move ioredis to 6, and check your own ioredis code against ioredis's v5 to v6 upgrade notes. FrontMCP's
-connections now speak RESP3 (`HELLO 3`), falling back to RESP2 on Redis before 6, and reconnect with a backoff of up
-to 5 s (2 s in 1.x). Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with
+**Change:** `frontmcp upgrade` (Phase 2) already raised an `ioredis` a package.json lists to `^6.1.1`; by hand, move it
+to 6. Check your own ioredis code against ioredis's v5 to v6 upgrade notes. FrontMCP's connections now speak RESP3
+(`HELLO 3`), falling back to RESP2 on Redis before 6, and reconnect with a backoff of up to 5 s (2 s in 1.x). Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with
 `protocol: 2`, or, for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
 
 ```bash
@@ -1942,7 +1953,8 @@ where you kept RESP2).
 npm ls @enclave-vm/core
 ```
 
-**Change:** move `@enclave-vm/core` into the SDK's range; npm refuses (`ERESOLVE`) one below it (yarn and pnpm warn).
+**Change:** `frontmcp upgrade` (Phase 2) already raised an `@enclave-vm/core` a package.json lists into the SDK's range;
+by hand, move it there. npm refuses (`ERESOLVE`) one below it (yarn and pnpm warn).
 
 ```bash
 npm i @enclave-vm/core@^2.21.4
