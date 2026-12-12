@@ -16,7 +16,9 @@ type LookupCallback = (error: Error | null, address: string | LookupAddress[], f
 
 interface UndiciParts {
   Agent: new (options: { connect: Connector }) => object;
+  Dispatcher1Wrapper: new (dispatcher: object) => object;
   buildConnector(options: {
+    allowH2: false;
     lookup?: (hostname: string, options: { all?: boolean }, callback: LookupCallback) => void;
   }): Connector;
 }
@@ -99,15 +101,18 @@ function nodePinningAgent(policy: EgressPolicy): object | null {
   const undici = loadUndici();
   if (!undici) return null;
   const dns: typeof import('node:dns') = require('node:dns');
-  const connect = undici.buildConnector({});
+  // HTTP/1.1, as for Node's fetch: a connector of its own would otherwise offer HTTP/2 (undici 8)
+  const connect = undici.buildConnector({ allowH2: false });
   const connectTo = (addresses: LookupAddress[]) =>
     undici.buildConnector({
+      allowH2: false,
       lookup: (_hostname, options, callback) => {
         if (options.all) return callback(null, addresses);
         callback(null, addresses[0].address, addresses[0].family);
       },
     });
-  return new undici.Agent({
+  // Node's fetch dispatches with the handlers undici 8's Agent takes only through Dispatcher1Wrapper
+  const agent = new undici.Agent({
     connect: (options, callback) => {
       const verdict = policy.hostVerdict(options.hostname);
       if (verdict.kind === 'refused') return callback(refused(options.hostname, verdict.reason), null);
@@ -120,14 +125,20 @@ function nodePinningAgent(policy: EgressPolicy): object | null {
       });
     },
   });
+  return new undici.Dispatcher1Wrapper(agent);
 }
 
 /** undici's agent and connector, without its entry point, which installs a global dispatcher when loaded. */
 function loadUndici(): UndiciParts | undefined {
   const agentModule = 'undici/lib/dispatcher/agent.js';
+  const wrapperModule = 'undici/lib/dispatcher/dispatcher1-wrapper.js';
   const connectorModule = 'undici/lib/core/connect.js';
   try {
-    return { Agent: require(agentModule), buildConnector: require(connectorModule) };
+    return {
+      Agent: require(agentModule),
+      Dispatcher1Wrapper: require(wrapperModule),
+      buildConnector: require(connectorModule),
+    };
   } catch {
     return undefined;
   }

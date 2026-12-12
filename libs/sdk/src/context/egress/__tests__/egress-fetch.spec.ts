@@ -3,9 +3,15 @@
  * holds, on every redirect hop, and connects to the addresses it checked. Where fetch goes through a dispatcher of its
  * own (a proxy), each hop is checked before it is sent instead.
  */
+import { execFileSync } from 'node:child_process';
 import type * as Dns from 'node:dns';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createSecureServer, type Http2SecureServer } from 'node:http2';
+import type { AddressInfo, Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as tls from 'node:tls';
 
 import { EgressDeniedError } from '../../../errors';
 import { egressSendFor } from '../egress-fetch';
@@ -252,5 +258,58 @@ describe('fetch.egress.strict (#1843)', () => {
     const response = await egressSendFor({ allowPrivate: true })(`http://internal.test:${port}/`, {});
 
     expect(await response.text()).toBe(`ok GET internal.test:${port}`);
+  });
+});
+
+/** A certificate for `hostname` and its key, made with the openssl CLI. */
+function selfSignedCertificate(hostname: string): { key: string; cert: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'egress-tls-'));
+  try {
+    const [keyFile, certFile] = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
+    execFileSync(
+      'openssl',
+      ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1']
+        .concat(['-subj', `/CN=${hostname}`, '-addext', `subjectAltName=DNS:${hostname}`])
+        .concat(['-keyout', keyFile, '-out', certFile]),
+      { stdio: 'ignore' },
+    );
+    return { key: readFileSync(keyFile, 'utf8'), cert: readFileSync(certFile, 'utf8') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('an HTTPS upstream that offers HTTP/2', () => {
+  let secureUpstream: Http2SecureServer;
+  let securePort: number;
+  let defaultCertificates: string[];
+  const sockets = new Set<Socket>();
+
+  beforeAll(async () => {
+    const { key, cert } = selfSignedCertificate('internal.test');
+    defaultCertificates = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...defaultCertificates, cert]);
+    secureUpstream = createSecureServer({ key, cert, allowHTTP1: true }, (request, response) =>
+      response.end(`HTTP/${request.httpVersion}`),
+    );
+    secureUpstream.on('secureConnection', (socket: Socket) => sockets.add(socket));
+    await new Promise<void>((resolve) => secureUpstream.listen(0, '127.0.0.1', resolve));
+    securePort = (secureUpstream.address() as AddressInfo).port;
+  });
+
+  beforeEach(() => {
+    ownDispatcher = false;
+  });
+
+  afterAll(async () => {
+    tls.setDefaultCACertificates(defaultCertificates);
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => secureUpstream.close(resolve));
+  });
+
+  it('is reached over HTTP/1.1 on a pinned connection, as fetch reaches it', async () => {
+    const response = await egressSendFor({ allowPrivate: true })(`https://internal.test:${securePort}/`, {});
+
+    expect(await response.text()).toBe('HTTP/1.1');
   });
 });

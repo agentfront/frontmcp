@@ -287,12 +287,15 @@ export function fetchPinnedTo(addresses: readonly LookupAddress[] | undefined): 
 /**
  * Whether `fetch` sends requests through a dispatcher other than the plain `Agent` Node creates for it: one installed
  * with `setGlobalDispatcher` (a proxy, or an `Agent` with options such as a SOCKS connector or a CA), or the one
- * `NODE_USE_ENV_PROXY` installs when a proxy is set in the environment.
+ * `NODE_USE_ENV_PROXY` installs when a proxy is set in the environment. undici 8 installs its dispatcher for Node's
+ * `fetch` behind a `Dispatcher1Wrapper`, and the dispatcher itself under a second symbol, which is the one judged.
  */
 export function fetchHasOwnDispatcher(): boolean {
-  const dispatcher = (globalThis as Record<symbol, Record<symbol, unknown> | undefined>)[
-    Symbol.for('undici.globalDispatcher.1')
-  ];
+  const globals = globalThis as Record<symbol, Record<symbol, unknown> | undefined>;
+  const forFetch = globals[Symbol.for('undici.globalDispatcher.1')];
+  const unwrapped =
+    forFetch?.constructor.name === 'Dispatcher1Wrapper' ? globals[Symbol.for('undici.globalDispatcher.2')] : undefined;
+  const dispatcher = unwrapped ?? forFetch;
   if (dispatcher === undefined) return false;
   const dispatcherName = dispatcher.constructor.name;
   if (dispatcherName === 'EnvHttpProxyAgent') {

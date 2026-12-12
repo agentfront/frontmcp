@@ -124,4 +124,18 @@ describe('fetch.egress.strict', () => {
       await server.stop();
     }
   }, 120_000);
+
+  it("still pins with undici 8 loaded before the server, whose Agent it installs for Node's fetch", async () => {
+    const { server, mcp } = await startServer({ EGRESS_STRICT: 'true', NODE_OPTIONS: '--require undici' });
+    try {
+      const { result } = await fetchThroughTool(mcp);
+
+      expect(result).toBeSuccessful();
+      expect(result.json()).toEqual({ status: 200, body: 'internal answer' });
+      expect(proxied).toEqual([]);
+    } finally {
+      await mcp.disconnect();
+      await server.stop();
+    }
+  }, 120_000);
 });
