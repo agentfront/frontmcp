@@ -9,6 +9,7 @@ import * as path from 'node:path';
 
 import {
   bytesToHex,
+  chmod,
   cp,
   fileExists,
   mkdir,
@@ -95,7 +96,11 @@ interface VercelBuild {
 }
 
 /** Builds a fresh project for --target vercel whose package.json declares `openai` at `version`. */
-async function buildVercel(label: string, version: string): Promise<VercelBuild> {
+async function buildVercel(
+  label: string,
+  version: string,
+  extraEnv: Record<string, string> = {},
+): Promise<VercelBuild> {
   const projectDir = await mkdtemp(path.join(scratch, `${label}-`));
   await cp(path.join(getFixtureDir(), 'src'), path.join(projectDir, 'src'), { recursive: true });
   await writeFile(
@@ -120,6 +125,7 @@ async function buildVercel(label: string, version: string): Promise<VercelBuild>
     npm_config_audit: 'false',
     npm_config_fund: 'false',
     npm_config_update_notifier: 'false',
+    ...extraEnv,
   });
   return {
     result,
@@ -154,6 +160,33 @@ describe('build --target vercel runtime dependencies', () => {
       expect(await installedVersion(funcDir)).toBe('5.1.0');
       expect(await fileExists(path.join(funcDir, '.vc-config.json'))).toBe(true);
       expect(output).not.toContain('Could not install');
+    },
+    TIMEOUT,
+  );
+
+  (process.platform === 'win32' ? it.skip : it)(
+    'passes a range with spaces and comparison signs to npm as one argument',
+    async () => {
+      // A stand-in npm first on PATH records the arguments of each run, one run per line.
+      const binDir = await mkdtemp(path.join(scratch, 'npm-bin-'));
+      const argsLog = path.join(binDir, 'npm-args.log');
+      await writeFile(
+        path.join(binDir, 'npm'),
+        `#!/bin/sh\n{ for arg in "$@"; do printf '%s\\037' "$arg"; done; printf '\\n'; } >> "${argsLog}"\n`,
+      );
+      await chmod(path.join(binDir, 'npm'), 0o755);
+
+      const { result, funcDir } = await buildVercel('argv', '>=5.0.0 <6.0.0', {
+        PATH: `${binDir}${path.delimiter}${process.env['PATH'] ?? ''}`,
+      });
+
+      expect(result.exitCode).toBe(0);
+      const installs = (await readFile(argsLog))
+        .split('\n')
+        .map((line) => line.split('\x1f').slice(0, -1))
+        .filter((args) => args[0] === 'install');
+      expect(installs).toEqual([['install', '--omit=dev', '--', `${PACKAGE}@>=5.0.0 <6.0.0`]]);
+      expect(await fileExists(path.join(funcDir, '=5.0.0'))).toBe(false);
     },
     TIMEOUT,
   );

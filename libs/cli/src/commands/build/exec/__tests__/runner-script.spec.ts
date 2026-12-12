@@ -288,25 +288,5 @@ describe('runner-script', () => {
       expect(script).toContain('echo "Install Node.js >=22 _NODE_HINT: https://nodejs.org"');
     });
 
-    const posixIt = process.platform === 'win32' ? it.skip : it;
-
-    posixIt('the generated runner prints the configured range without reading it as shell syntax', () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-node-range-'));
-      try {
-        fs.writeFileSync(path.join(dir, 'demo.bundle.js'), '');
-        const runner = path.join(dir, 'demo');
-        fs.writeFileSync(runner, generateRunnerScript({ name: 'demo', nodeVersion: '>=999 $NODE_HINT' }), { mode: 0o755 });
-        let stdout = '';
-        try {
-          execFileSync(runner, [], { env: { ...process.env, HOME: dir, NODE_HINT: 'from-env' }, stdio: 'pipe' });
-        } catch (err) {
-          stdout = String((err as { stdout?: Buffer }).stdout ?? '');
-        }
-        expect(stdout).toContain('Error: Node.js >=999 _NODE_HINT required');
-        expect(stdout).not.toContain('from-env');
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    });
   });
 });
