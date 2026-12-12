@@ -30,18 +30,23 @@ export function getFrontmcpVersion(): string {
   return readPluginVersion();
 }
 
+/** The range generated projects take each FrontMCP package at: the upgrade guide's `^`, from this plugin's version. */
+export function getFrontmcpRange(): string {
+  return `^${getFrontmcpVersion()}`;
+}
+
 export function getFrontmcpDependencies(): Record<string, string> {
-  const range = `~${getFrontmcpVersion()}`;
+  const range = getFrontmcpRange();
   return {
     '@frontmcp/sdk': range,
     frontmcp: range,
     'reflect-metadata': '^0.2.2',
-    zod: '^4.0.0',
+    zod: '^4.6.7',
   };
 }
 
 export function getFrontmcpDevDependencies(): Record<string, string> {
-  const range = `~${getFrontmcpVersion()}`;
+  const range = getFrontmcpRange();
   return {
     '@frontmcp/testing': range,
   };
@@ -50,12 +55,12 @@ export function getFrontmcpDevDependencies(): Record<string, string> {
 /** What `frontmcp test` and the generated `jest.config.cjs` need in the workspace. */
 export function getJestDevDependencies(): Record<string, string> {
   return {
-    '@swc/core': '~1.15.8',
-    '@swc/helpers': '~0.5.18',
+    '@swc/core': '~1.16.30',
+    '@swc/helpers': '~0.5.24',
     '@swc/jest': '~0.2.39',
     '@types/jest': '^30.0.0',
-    '@types/node': '^24.0.0',
-    jest: '^30.0.2',
+    '@types/node': '^24.19.5',
+    jest: '^30.5.2',
   };
 }
 
@@ -108,15 +113,15 @@ export function getNxDependencies(): Record<string, string> {
 export function getNxDevDependencies(): Record<string, string> {
   return {
     '@nx/workspace': NX_VERSION,
-    '@swc-node/register': '~1.11.1',
-    '@swc/core': '~1.15.8',
-    '@swc/helpers': '~0.5.18',
+    '@swc-node/register': '~1.12.1',
+    '@swc/core': '~1.16.30',
+    '@swc/helpers': '~0.5.24',
     '@swc/jest': '~0.2.39',
     '@types/jest': '^30.0.0',
-    '@types/node': '^24.0.0',
-    jest: '^30.0.2',
-    typescript: '~5.9.2',
-    tslib: '^2.3.0',
-    prettier: '~3.6.2',
+    '@types/node': '^24.19.5',
+    jest: '^30.5.2',
+    typescript: '~6.0.3',
+    tslib: '^2.9.1',
+    prettier: '~3.10.2',
   };
 }

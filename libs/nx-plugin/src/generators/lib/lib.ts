@@ -4,7 +4,7 @@ import { formatFiles, generateFiles, readJson, writeJson, type GeneratorCallback
 
 import { jestTransformIgnorePatterns } from '../../utils/jest-config.js';
 import { addTsPathAlias } from '../../utils/project-paths.js';
-import { getFrontmcpVersion } from '../../utils/versions.js';
+import { getFrontmcpRange } from '../../utils/versions.js';
 import { normalizeOptions, type NormalizedLibOptions } from './lib/index.js';
 import type { LibGeneratorSchema } from './schema.js';
 
@@ -42,9 +42,9 @@ function writePublishablePackageJson(tree: Tree, options: NormalizedLibOptions):
     files: ['dist'],
     dependencies: {
       ...(options.libType !== 'generic' && {
-        '@frontmcp/sdk': workspaceRange('@frontmcp/sdk') ?? `~${getFrontmcpVersion()}`,
+        '@frontmcp/sdk': workspaceRange('@frontmcp/sdk') ?? getFrontmcpRange(),
       }),
-      tslib: workspaceRange('tslib') ?? '^2.3.0',
+      tslib: workspaceRange('tslib') ?? '^2.9.1',
     },
   });
 }

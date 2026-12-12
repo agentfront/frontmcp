@@ -88,7 +88,7 @@ describe('vercel-kv-to-upstash automatic fix (BC2-052)', () => {
 
     expect(JSON.parse(manifest)).toEqual({
       name: 'server',
-      dependencies: { '@frontmcp/sdk': '^1.15.0', '@vercel/kv': '^3.0.0', '@upstash/redis': '^1.34.0' },
+      dependencies: { '@frontmcp/sdk': '^1.15.0', '@vercel/kv': '^3.0.0', '@upstash/redis': '^1.41.1' },
     });
   });
 
@@ -167,7 +167,7 @@ describe('vercel-kv-to-upstash automatic fix (BC2-052)', () => {
       { name: 'server', dependencies: { '@vercel/kv': '^3.0.0' } },
     );
 
-    expect(JSON.parse(manifest).dependencies).toEqual({ '@vercel/kv': '^3.0.0', '@upstash/redis': '^1.34.0' });
+    expect(JSON.parse(manifest).dependencies).toEqual({ '@vercel/kv': '^3.0.0', '@upstash/redis': '^1.41.1' });
     expect(report.changedFiles).toEqual([MANIFEST]);
   });
 

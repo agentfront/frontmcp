@@ -250,7 +250,7 @@ Find the entries of an area:
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                                                                    |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                     |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-204                                                                                                                      |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204                                                                                                             |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                     |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                              |
 
@@ -1949,6 +1949,20 @@ description. Check each such app's `.env` in `~/.frontmcp/apps/<name>/` for a va
 answer that step again.
 
 **Verify:** `frontmcp install <app>`, with Enter on an empty text step, writes the step's default to the app's `.env`.
+
+#### BC2-192: A scaffolded project takes ^ FrontMCP ranges and the latest toolchain
+
+**Package:** `frontmcp, @frontmcp/nx` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-192-a-scaffolded-project-takes--frontmcp-ranges-and-the-latest-toolchain)
+
+**Applies when:** never for an existing project: `frontmcp create` and the `@frontmcp/nx` generators write `^` FrontMCP
+ranges and the latest toolchain into new projects only. Apply it to an existing project only when the owner asks to
+match a new one.
+
+**Change:** nothing. To match a new project: install the versions the full entry lists (`npm i -D typescript@^6.0.3
+@types/node@^24.19.5`, ...), run `npx frontmcp init` to set `moduleResolution` for TypeScript 6, and delete `baseUrl`
+from an Nx `tsconfig.base.json` whose `paths` start with `./`.
+
+**Verify:** `npx tsc --noEmit` reports no TS5101 or TS5107, and `npx frontmcp build` passes.
 
 #### BC2-195: Redis connections run on ioredis 6
 

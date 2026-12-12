@@ -59,7 +59,7 @@ export async function initGenerator(tree: Tree, schema: InitGeneratorSchema = {}
     ? () => undefined
     : addFrontmcpDependencies(
         tree,
-        { ...getFrontmcpDependencies(), tslib: '^2.3.0' },
+        { ...getFrontmcpDependencies(), tslib: '^2.9.1' },
         { ...getFrontmcpDevDependencies(), ...getJestDevDependencies() },
         { keepExistingVersions: true },
       );

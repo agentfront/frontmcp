@@ -581,7 +581,7 @@ function generateDockerComposeWithRedis(): string {
   return `
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     # Loopback only: the app reaches Redis over the compose network, and a
     # Redis without a password must not listen on the host's public interfaces.
     ports:
@@ -763,10 +763,10 @@ function generatePmSetupSteps(pm: PackageManager): string {
   if (pm === 'pnpm') {
     return `
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: '${cfg.ghCache}'
@@ -776,7 +776,7 @@ function generatePmSetupSteps(pm: PackageManager): string {
   }
   return `
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: '${cfg.ghCache}'
@@ -801,7 +801,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 ${generatePmSetupSteps(pm)}
 
       - name: Type check
@@ -828,7 +828,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 ${generatePmSetupSteps(pm)}
 
       - name: Build
@@ -859,10 +859,10 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: \${{ env.REGISTRY }}
           username: \${{ github.actor }}
@@ -870,12 +870,12 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}
 
       - name: Build and push
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./ci/Dockerfile
@@ -898,14 +898,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 ${generatePmSetupSteps(pm)}
 
       - name: Build
         run: ${cfg.run} build
 
       - name: Deploy to Vercel
-        uses: amondnet/vercel-action@v25
+        uses: amondnet/vercel-action@v42
         with:
           vercel-token: \${{ secrets.VERCEL_TOKEN }}
           vercel-org-id: \${{ secrets.VERCEL_ORG_ID }}
@@ -928,21 +928,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 ${generatePmSetupSteps(pm)}
 
       - name: Build
         run: ${cfg.run} build
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: \${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: \${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: \${{ secrets.AWS_REGION }}
 
       - name: Setup SAM
-        uses: aws-actions/setup-sam@v2
+        uses: aws-actions/setup-sam@v3
 
       - name: Deploy with SAM
         run: |
@@ -966,14 +966,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 ${generatePmSetupSteps(pm)}
 
       - name: Build
         run: ${cfg.run} build
 
       - name: Deploy to Cloudflare
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: \${{ secrets.CLOUDFLARE_API_TOKEN }}
 `;
@@ -1336,7 +1336,7 @@ async function scaffoldNxWorkspace(projectName: string, flags?: CreateFlags): Pr
       devDependencies: {
         nx: '24.1.1',
         '@nx/devkit': '24.1.1',
-        '@frontmcp/nx': selfVersion,
+        '@frontmcp/nx': `^${selfVersion}`,
       },
     });
 
@@ -1929,7 +1929,7 @@ function printNextSteps(
  * not by the CLI version (issue #542). An exact pin here would only hand every
  * scaffolded project an immediately-stale toolchain to bump by hand.
  */
-const WRANGLER_VERSION_RANGE = '^4.0.0';
+const WRANGLER_VERSION_RANGE = '^4.173.1';
 
 /**
  * The Lambda entry wraps the server with `@codegenie/serverless-express`;
@@ -1953,7 +1953,7 @@ async function upsertPackageJsonWithTarget(
   const usesRedis = deploymentTarget === 'node' && redisSetup !== 'none';
   const existing = await readJSON<PackageJson>(pkgPath);
 
-  const frontmcpLibRange = selfVersion;
+  const frontmcpLibRange = `^${selfVersion}`;
 
   const baseScripts: Record<string, string> = {
     dev: 'frontmcp dev',
@@ -1995,8 +1995,8 @@ async function upsertPackageJsonWithTarget(
     engines: PM_CONFIG[pm].engines,
     dependencies: {
       '@frontmcp/sdk': frontmcpLibRange,
-      tslib: '^2.5.0',
-      zod: '^4.0.0',
+      tslib: '^2.9.1',
+      zod: '^4.6.7',
       'reflect-metadata': '^0.2.2',
       ...(deploymentTarget === 'lambda' ? { '@codegenie/serverless-express': SERVERLESS_EXPRESS_VERSION_RANGE } : {}),
       ...(usesRedis ? { ioredis: IOREDIS_VERSION_RANGE } : {}),
@@ -2004,25 +2004,25 @@ async function upsertPackageJsonWithTarget(
     },
     devDependencies: {
       // The CLI only builds, runs and tests the app; no deployment loads it at runtime
-      frontmcp: selfVersion,
+      frontmcp: frontmcpLibRange,
       ...(deploymentTarget === 'cloudflare' ? { wrangler: WRANGLER_VERSION_RANGE } : {}),
       '@frontmcp/testing': frontmcpLibRange,
       '@frontmcp/plugin-cache': frontmcpLibRange,
       '@frontmcp/plugin-remember': frontmcpLibRange,
-      '@swc/core': '^1.11.29',
-      '@swc/helpers': '^0.5.20',
-      '@swc/jest': '^0.2.37',
-      jest: '^30.0.0',
+      '@swc/core': '^1.16.30',
+      '@swc/helpers': '^0.5.24',
+      '@swc/jest': '^0.2.39',
+      jest: '^30.5.2',
       '@types/jest': '^30.0.0',
-      tsx: '^4.20.6',
-      '@types/node': '^24.0.0',
-      typescript: '^5.5.3',
+      tsx: '^4.23.16',
+      '@types/node': '^24.19.5',
+      typescript: '^6.0.3',
     },
   };
 
   if (!existing) {
     await writeJSON(pkgPath, base);
-    console.log(c('green', '✅ Created package.json (synced @frontmcp libs to CLI version + exact frontmcp)'));
+    console.log(c('green', '✅ Created package.json (@frontmcp libs and frontmcp at the CLI version)'));
     return;
   }
 

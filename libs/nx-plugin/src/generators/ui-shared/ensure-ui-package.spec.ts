@@ -257,7 +257,7 @@ describe('UI generators install what the generated code imports', () => {
   it('ui-shell adds @frontmcp/uipack at the plugin version', async () => {
     await uiShellGenerator(tree, { name: 'admin', skipFormat: true });
 
-    expect(readJson(tree, 'package.json').dependencies['@frontmcp/uipack']).toBe(`~${getFrontmcpVersion()}`);
+    expect(readJson(tree, 'package.json').dependencies['@frontmcp/uipack']).toBe(`^${getFrontmcpVersion()}`);
   });
 
   it('generates a shell spec that reads the html of the ShellResult', async () => {

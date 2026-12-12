@@ -12,7 +12,7 @@ import { addFrontmcpDependencies } from '../../utils/add-dependencies.js';
 import { jestTransformIgnorePatterns } from '../../utils/jest-config.js';
 import { getModuleResolution } from '../../utils/project-paths.js';
 import {
-  getFrontmcpVersion,
+  getFrontmcpRange,
   getJestDevDependencies,
   getNxVersion,
   getUiBuildDevDependencies,
@@ -28,19 +28,19 @@ export interface EnsureUiPackageOptions {
 }
 
 const REACT_DEPENDENCIES: Record<string, string> = {
-  react: '^19.0.0',
-  'react-dom': '^19.0.0',
-  '@mui/material': '^9.0.0',
+  react: '^19.3.1',
+  'react-dom': '^19.3.1',
+  '@mui/material': '^9.6.0',
   '@emotion/react': '^11.14.0',
-  '@emotion/styled': '^11.14.0',
+  '@emotion/styled': '^11.14.1',
 };
 
 const REACT_DEV_DEPENDENCIES: Record<string, string> = {
-  '@types/react': '^19.0.0',
-  '@types/react-dom': '^19.0.0',
-  '@testing-library/dom': '^10.4.0',
-  '@testing-library/react': '^16.0.0',
-  'jest-environment-jsdom': '^30.0.2',
+  '@types/react': '^19.3.3',
+  '@types/react-dom': '^19.3.0',
+  '@testing-library/dom': '^10.4.2',
+  '@testing-library/react': '^16.3.3',
+  'jest-environment-jsdom': '^30.5.2',
 };
 
 function jestPluginInfersTestTarget(tree: Tree): boolean {
@@ -174,7 +174,7 @@ export function ensureUiPackage(tree: Tree, options: EnsureUiPackageOptions): Ge
     }
   }
 
-  const range = `~${getFrontmcpVersion()}`;
+  const range = getFrontmcpRange();
   const { esbuild, ...uiBuildDevDependencies } = getUiBuildDevDependencies();
   const buildDevDependencies = {
     ...uiBuildDevDependencies,

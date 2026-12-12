@@ -19,8 +19,8 @@
   "dependencies": {
     "@frontmcp/sdk": "<%= frontmcpVersion %>",
     "reflect-metadata": "^0.2.2",
-    "zod": "^4.0.0",
-    "tslib": "^2.3.0"
+    "zod": "^4.6.7",
+    "tslib": "^2.9.1"
   },
   "devDependencies": {
     "@frontmcp/nx": "<%= frontmcpVersion %>",
@@ -33,14 +33,14 @@
     "@nx/jest": "<%= nxVersion %>",
     "@nx/esbuild": "<%= nxVersion %>",
     "@nx/workspace": "<%= nxVersion %>",
-    "@swc-node/register": "~1.11.1",
-    "@swc/core": "~1.15.8",
-    "@swc/helpers": "~0.5.18",
-    "@swc/jest": "~0.2.38",
+    "@swc-node/register": "~1.12.1",
+    "@swc/core": "~1.16.30",
+    "@swc/helpers": "~0.5.24",
+    "@swc/jest": "~0.2.39",
     "@types/jest": "^30.0.0",
-    "@types/node": "^24.0.0",
-    "jest": "^30.0.2",
-    "typescript": "~5.9.2",
-    "prettier": "~3.6.2"
+    "@types/node": "^24.19.5",
+    "jest": "^30.5.2",
+    "typescript": "~6.0.3",
+    "prettier": "~3.10.2"
   }
 }

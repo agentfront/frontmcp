@@ -18,7 +18,7 @@ services:
         condition: service_healthy
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     # Loopback only: the app reaches Redis over the compose network, and a
     # Redis without a password must not listen on the host's public interfaces.
     ports:
