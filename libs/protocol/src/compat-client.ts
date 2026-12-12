@@ -6,7 +6,8 @@
  * - `callTool(params, resultSchema?, options?)` keeps v1's three arguments. v2 takes `(params, options)` and
  *   validates the result itself, so a result schema passed as the second argument is dropped.
  * - An error a server answered with `-32002` keeps that code. v2 turns a `-32002` whose data names a `uri` into its
- *   `ResourceNotFoundError`, whose code is `-32602`; v1 kept the server's code.
+ *   `ResourceNotFoundError`, whose code is `-32602`; v1 kept the server's code. Upstream:
+ *   modelcontextprotocol/typescript-sdk#3266.
  * - A `resources/read` leaves nothing behind once it is answered. v2 records an eviction counter for every URI it
  *   reads, cached or not, and never drops it, so a client that reads URIs its callers choose (a remote app, the
  *   direct client) grew with each one. The counter is kept while a read of its URI is in flight, which is all v2
@@ -101,7 +102,8 @@ export class Client extends V2Client {
 
   /**
    * Accepts a transport typed by `@modelcontextprotocol/server` too (such as `InMemoryTransport`): each v2 package
-   * declares its own copy of the `Transport` type, and FrontMCP widens the server's `AuthInfo`.
+   * declares its own copy of the `Transport` type, and FrontMCP widens the server's `AuthInfo`. Upstream:
+   * modelcontextprotocol/typescript-sdk#3268.
    */
   override connect(transport: ClientTransport | ServerTransport, options?: ConnectOptions): Promise<void> {
     return super.connect(transport as ClientTransport, options);

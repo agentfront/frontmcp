@@ -63,6 +63,8 @@ const BUNDLE_OF = {
   '@modelcontextprotocol/client/stdio': ['client', 'client-stdio'],
 };
 
+// The SDK's shims load Ajv with the server or client; these load it on the first read of the default validator
+// (modelcontextprotocol/typescript-sdk#3269)
 const SHIMS = {
   '@modelcontextprotocol/server/_shims': `exports.process=require("node:process");
 Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,

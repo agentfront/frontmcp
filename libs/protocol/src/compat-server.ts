@@ -9,9 +9,11 @@
  * - `tools/call` keeps v1's checks: the request against `CallToolRequestSchema`, and the result against
  *   `CreateTaskResultSchema` for a task-augmented call and `CallToolResultSchema` otherwise. v2 checks every result
  *   as a `CallToolResult`, which would turn FrontMCP's task results into empty tool results.
+ *   Upstream: modelcontextprotocol/typescript-sdk#3267.
  * - A missing resource answers `-32002` on 2025-era sessions, as on v1 and in the 2025-11-25 spec. v2 rewrites a
  *   handler's `-32002` to `-32602` on every revision (the 2026-07-28 code); this server puts `-32002` back on the
  *   error responses of requests whose handler threw it, unless the session speaks 2026-07-28.
+ *   Upstream: modelcontextprotocol/typescript-sdk#3266.
  */
 import { CallToolRequestSchema, CreateTaskResultSchema } from '@modelcontextprotocol/core';
 import {

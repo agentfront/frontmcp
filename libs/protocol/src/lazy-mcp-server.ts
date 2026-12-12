@@ -1,4 +1,5 @@
 // The `require` variant of `#mcp-server`: the MCP SDK's Ajv validator loads with the first one built, not with the server (#948).
+// Upstream, the SDK loads Ajv with the server even when it is given a validator: modelcontextprotocol/typescript-sdk#3269.
 import type { AjvJsonSchemaValidator as AjvValidator } from '@modelcontextprotocol/server/validators/ajv';
 
 export { Server, type ServerOptions } from './compat-server';
