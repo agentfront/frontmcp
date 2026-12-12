@@ -225,28 +225,28 @@ what is left for you.
 
 Find the entries of an area:
 
-| Area                                                           |                                                                                                                                                                                             |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203 |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                      |
-| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                            |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                          |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                  |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                 |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186                                                                                  |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                             |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                                                                   |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                  |
-| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                        |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                 |
-| Skills                                                         | BC2-008                                                                                                                                                                                     |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203                                                                                                                                        |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                                                           |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                          |
-| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                            |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188                                                                                                                                        |
-| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                            |
-| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                     |
+| Area                                                           |                                                                                                                                                                                                      |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204 |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                               |
+| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                     |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                   |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                           |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                          |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186                                                                                           |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                      |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                                                                            |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                           |
+| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                 |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                          |
+| Skills                                                         | BC2-008                                                                                                                                                                                              |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                        |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                                                                    |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                   |
+| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                     |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-204                                                                                                                                        |
+| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                     |
+| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                              |
 
 ### Changes
 
@@ -1681,9 +1681,10 @@ module.exports = {
 
 **Package:** `@frontmcp/ui` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-160-the-pdf-renderer-takes-react-pdf-11-on-react-19)
 
-**Applies when:** the project installs `react-pdf` and wants 11: `rg -n -g 'package.json' '"react-pdf"'`.
+**Applies when:** the project installs `react-pdf`: `rg -n -g 'package.json' '"react-pdf"'`.
 
-**Change:** nothing: an installed `react-pdf` 9, 10 or 11 works. Move to 11 (`npm i react-pdf@^11`) only on React 19.
+**Change:** the peer is `^11.0.0` (BC2-204). On React 19, `npm i react-pdf@^11`; on React 18, `npm uninstall react-pdf`, and the
+renderer loads react-pdf 9 from esm.sh.
 
 **Verify:** a PDF renders as before.
 
@@ -1978,18 +1979,56 @@ const provider = new TracerProvider({
 
 **Verify:** `npm install` reports no peer conflict for `pino`, and the `pino` sink still writes its records.
 
-#### BC2-203: The UI renderers take Mermaid 12, react-player 3 and KaTeX 0.19
+#### BC2-203: The UI renderers take Mermaid 12, react-player 3 and KaTeX 0.19, and their fallbacks load the latest majors
 
-**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-203-the-ui-renderers-take-mermaid-12-react-player-3-and-katex-019)
+**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-203-the-ui-renderers-take-mermaid-12-react-player-3-and-katex-019-and-their-fallbacks-load-the-latest-majors)
 
-**Applies when:** the project renders Mermaid diagrams, video or audio, or math with `@frontmcp/ui`, or Mermaid with
-`@frontmcp/uipack`, or installs `mermaid`, `react-player` or `katex`: `rg -n -g 'package.json' '"(mermaid|react-player|katex)"\s*:'`.
+**Applies when:** the project renders content with `@frontmcp/ui` (diagrams, media, math, charts, Markdown, JSX) or `@frontmcp/uipack`
+(Mermaid and PDF pages), installs `mermaid`, `react-player` or `katex`, or reads uipack's CDN registry:
+`rg -n -g 'package.json' '"(mermaid|react-player|katex)"\s*:'` and `rg -n 'DEFAULT_CDN_REGISTRY|createEsmShResolver|getPackageCDNUrl'`.
 
 **Change:** nothing for the renderers: an installed Mermaid 11, react-player 2 or KaTeX 0.16 to 0.18 still works, and diagrams keep
 Mermaid 11's look. Without the packages, the renderers load Mermaid 12, react-player 3 (which shows a SoundCloud track as a link) and
-KaTeX 0.19. Mermaid 12 needs Safari 17.4 or later.
+KaTeX 0.19, and recharts 3, react-markdown 10, Babel 8 and PDF.js 6. Mermaid 12 needs Safari 17.4 or later. uipack's CDN registry
+serves React 19.3.1 from esm.sh only, as React 19 has no UMD build.
 
 **Verify:** diagrams, players and math render as before.
+
+#### BC2-204: Peers drop the majors FrontMCP does not test
+
+**Package:** `@frontmcp/ui, @frontmcp/testing, @frontmcp/sdk, @frontmcp/observability` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-204-peers-drop-the-majors-frontmcp-does-not-test)
+
+**Applies when:** the project installs a major a peer range dropped:
+
+```bash
+rg -n -g 'package.json' '"(@mui/material|recharts|react-markdown|react-pdf|pdfjs-dist|jest|@jest/globals)"\s*:'
+npm ls @mui/material recharts react-markdown react-pdf pdfjs-dist jest @jest/globals
+```
+
+**Change:** move each package the project has to its minimum version or later:
+
+| Package                                       | Dropped          | Minimum                  |
+| --------------------------------------------- | ---------------- | ------------------------ |
+| `@mui/material` (required by `@frontmcp/ui`)  | 7, 8             | 9.0.0                    |
+| `recharts`                                    | 2                | 3.0.0                    |
+| `react-markdown`                              | 9                | 10.0.0                   |
+| `react-pdf`                                   | 9, 10            | 11.0.0 (React 19)        |
+| `pdfjs-dist`                                  | 4                | 6.2.108                  |
+| `jest`, `@jest/globals` (`@frontmcp/testing`) | 29               | 30.0.0                   |
+| `openai`                                      | 4, 5             | 6.0.0 (BC2-200)          |
+| `@anthropic-ai/sdk`                           | 0.x before 0.104 | 0.104.0 (BC2-200)        |
+| OpenTelemetry JS SDK                          | 1.x, 2.x         | 3.0.0, 0.300.0 (BC2-201) |
+| `pino`                                        | 8                | 9.0.0 (BC2-202)          |
+
+```bash
+npm i @mui/material@^9 recharts@^3 react-markdown@^10 pdfjs-dist@^6
+npm i react-pdf@^11 # on React 18: npm uninstall react-pdf
+npm i -D jest@^30 @jest/globals@^30
+```
+
+Code of your own that uses MUI follows MUI's v8 and v9 migration guides.
+
+**Verify:** `npm install` reports no `ERESOLVE` or peer warning for these packages, and the UI and the tests run as before.
 
 #### BC2-195: Redis connections run on ioredis 6
 
