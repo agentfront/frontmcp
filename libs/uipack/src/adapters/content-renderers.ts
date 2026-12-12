@@ -74,8 +74,8 @@ export function buildPdfHtml(base64: string): string {
   const content = `
 <div id="pdf-container" style="width:100%;overflow:auto;text-align:center;"></div>
 <script type="module">
-import * as pdfjsLib from 'https://esm.sh/pdfjs-dist@4/build/pdf.min.mjs';
-pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@4/build/pdf.worker.min.mjs';
+import * as pdfjsLib from 'https://esm.sh/pdfjs-dist@6/build/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@6/build/pdf.worker.min.mjs';
 
 const base64 = ${safeJsonForScript(base64)};
 const binaryStr = atob(base64);
@@ -102,7 +102,7 @@ for (let i = 1; i <= pdf.numPages; i++) {
   canvas.height = viewport.height;
   canvas.style.marginBottom = '8px';
   container.appendChild(canvas);
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  await page.render({ canvas, viewport }).promise;
 }
 </script>`;
 

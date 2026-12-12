@@ -16,30 +16,16 @@ import type { CDNProvider, CDNRegistry, CDNRegistryEntry } from './types';
 export const DEFAULT_CDN_REGISTRY: CDNRegistry = {
   react: {
     packageName: 'react',
-    defaultVersion: '19.2.4',
+    defaultVersion: '19.3.1',
+    // React 19 ships no UMD build, so only esm.sh serves it
     providers: {
-      cloudflare: {
-        url: 'https://cdnjs.cloudflare.com/ajax/libs/react/19.2.4/umd/react.production.min.js',
-        global: 'React',
-        crossorigin: 'anonymous',
-      },
-      jsdelivr: {
-        url: 'https://cdn.jsdelivr.net/npm/react@19.2.4/umd/react.production.min.js',
-        global: 'React',
-        crossorigin: 'anonymous',
-      },
-      unpkg: {
-        url: 'https://unpkg.com/react@19.2.4/umd/react.production.min.js',
-        global: 'React',
-        crossorigin: 'anonymous',
-      },
       'esm.sh': {
-        url: 'https://esm.sh/react@19.2.4',
+        url: 'https://esm.sh/react@19.3.1',
         esm: true,
         crossorigin: 'anonymous',
       },
     },
-    preferredProviders: ['esm.sh', 'cloudflare', 'jsdelivr', 'unpkg'],
+    preferredProviders: ['esm.sh'],
     metadata: {
       description: 'A JavaScript library for building user interfaces',
       homepage: 'https://react.dev',
@@ -49,34 +35,17 @@ export const DEFAULT_CDN_REGISTRY: CDNRegistry = {
 
   'react-dom': {
     packageName: 'react-dom',
-    defaultVersion: '19.2.4',
+    defaultVersion: '19.3.1',
+    // React 19 ships no UMD build, so only esm.sh serves it
     providers: {
-      cloudflare: {
-        url: 'https://cdnjs.cloudflare.com/ajax/libs/react-dom/19.2.4/umd/react-dom.production.min.js',
-        global: 'ReactDOM',
-        crossorigin: 'anonymous',
-        peerDependencies: ['react'],
-      },
-      jsdelivr: {
-        url: 'https://cdn.jsdelivr.net/npm/react-dom@19.2.4/umd/react-dom.production.min.js',
-        global: 'ReactDOM',
-        crossorigin: 'anonymous',
-        peerDependencies: ['react'],
-      },
-      unpkg: {
-        url: 'https://unpkg.com/react-dom@19.2.4/umd/react-dom.production.min.js',
-        global: 'ReactDOM',
-        crossorigin: 'anonymous',
-        peerDependencies: ['react'],
-      },
       'esm.sh': {
-        url: 'https://esm.sh/react-dom@19.2.4',
+        url: 'https://esm.sh/react-dom@19.3.1',
         esm: true,
         crossorigin: 'anonymous',
         peerDependencies: ['react'],
       },
     },
-    preferredProviders: ['esm.sh', 'cloudflare', 'jsdelivr', 'unpkg'],
+    preferredProviders: ['esm.sh'],
     metadata: {
       description: 'React package for working with the DOM',
       homepage: 'https://react.dev',
@@ -86,20 +55,20 @@ export const DEFAULT_CDN_REGISTRY: CDNRegistry = {
 
   'chart.js': {
     packageName: 'chart.js',
-    defaultVersion: '4.5.1',
+    defaultVersion: '4.6.3',
     providers: {
       cloudflare: {
-        url: 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js',
+        url: 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.6.3/chart.umd.min.js',
         global: 'Chart',
         crossorigin: 'anonymous',
       },
       jsdelivr: {
-        url: 'https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js',
+        url: 'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js',
         global: 'Chart',
         crossorigin: 'anonymous',
       },
       unpkg: {
-        url: 'https://unpkg.com/chart.js@4.5.1/dist/chart.umd.min.js',
+        url: 'https://unpkg.com/chart.js@4.6.3/dist/chart.umd.min.js',
         global: 'Chart',
         crossorigin: 'anonymous',
       },
@@ -114,21 +83,21 @@ export const DEFAULT_CDN_REGISTRY: CDNRegistry = {
 
   d3: {
     packageName: 'd3',
-    defaultVersion: '7.9.0',
+    defaultVersion: '7.9.2',
     providers: {
       cloudflare: {
-        url: 'https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js',
-        integrity: 'sha512-vc58qvvBdrDR4etbxMdlTt4GBQk1qjvyORR2nrsPsFPyrs+/u5c3+1Ct6upOgdZoIl7eq6k3a1UPDSNAQi/32A==',
+        url: 'https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.2/d3.min.js',
+        integrity: 'sha512-YjIZebu2Da42ahpFnphuC1sqi+UEcWP1UNOVKosYGeqPnXK9GqNBpKS7BMctZQ6fgmQk+I+gi9EqMv95OiO1DA==',
         global: 'd3',
         crossorigin: 'anonymous',
       },
       jsdelivr: {
-        url: 'https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js',
+        url: 'https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js',
         global: 'd3',
         crossorigin: 'anonymous',
       },
       unpkg: {
-        url: 'https://unpkg.com/d3@7.9.0/dist/d3.min.js',
+        url: 'https://unpkg.com/d3@7.9.2/dist/d3.min.js',
         global: 'd3',
         crossorigin: 'anonymous',
       },
@@ -143,21 +112,21 @@ export const DEFAULT_CDN_REGISTRY: CDNRegistry = {
 
   lodash: {
     packageName: 'lodash',
-    defaultVersion: '4.17.21',
+    defaultVersion: '4.18.1',
     providers: {
       cloudflare: {
-        url: 'https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js',
-        integrity: 'sha512-WFN04846sdKMIP5LKNphMaWzU7YpMyCU245etK3g/2ARYbPK9Ub18eG+ljU96qKRCWh+quCY7yefSmlkQw1ANQ==',
+        url: 'https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.18.1/lodash.min.js',
+        integrity: 'sha512-vkoZU4gpW5I+HkdiePbMF6yiogsbpTAjCq8nC2RfE/mnlWRz5Iyz9eMh5ZPTno/G5FKown4vMi2Ng+rjfpMX0A==',
         global: '_',
         crossorigin: 'anonymous',
       },
       jsdelivr: {
-        url: 'https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js',
+        url: 'https://cdn.jsdelivr.net/npm/lodash@4.18.1/lodash.min.js',
         global: '_',
         crossorigin: 'anonymous',
       },
       unpkg: {
-        url: 'https://unpkg.com/lodash@4.17.21/lodash.min.js',
+        url: 'https://unpkg.com/lodash@4.18.1/lodash.min.js',
         global: '_',
         crossorigin: 'anonymous',
       },
