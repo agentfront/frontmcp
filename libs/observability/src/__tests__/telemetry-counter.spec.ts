@@ -80,7 +80,7 @@ describe('TelemetryCounter', () => {
     expect(snap2.find((e) => e.name === 'fake')).toBeUndefined();
   });
 
-  it('resetTelemetrySnapshotForTesting() clears recorded counts; its old name resetMetricSnapshot is removed (BC2-187)', () => {
+  it('clears recorded counts with resetTelemetrySnapshotForTesting(), not the removed resetMetricSnapshot()', () => {
     expect(observability).not.toHaveProperty('resetMetricSnapshot');
     const counter = createCounter('frontmcp_reset_total');
     counter.inc(3);

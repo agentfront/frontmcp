@@ -15,7 +15,7 @@ import {
 
 const MODULE = '@frontmcp/plugin-codecall';
 
-/** BC2-184: CodeCall's `vm.maxSteps`, the old name of `vm.maxToolCalls`, is removed; `CodeCallPlugin.init()` renames it. */
+/** BC2-184: CodeCall's `vm.maxSteps`, the old name of `vm.maxToolCalls`, is renamed in `CodeCallPlugin.init()`. */
 export const codecallMaxSteps: AutoFix = {
   id: 'codecall-max-steps',
   run(context: AutoFixContext): void {

@@ -122,7 +122,7 @@ class OnceAgent extends AgentContext {
   }
 }
 
-/** Hidden from discovery: its tool gets `visibility: 'hidden'`, a tool's own `hideFromDiscovery` being removed (BC2-181). */
+/** Hidden from discovery: its tool gets `visibility: 'hidden'` (BC2-181). */
 @Agent({
   name: 'backstage',
   description: 'Not listed, still callable',

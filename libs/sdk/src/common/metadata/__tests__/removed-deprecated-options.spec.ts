@@ -1,7 +1,4 @@
-/**
- * Options removed in 2.0 fail with a message naming their entry and replacement: a tool's `hideFromDiscovery`
- * (BC2-181), a provider scope of `'session'` or `'request'` (BC2-180) and `availableWhen.platform` (BC2-182).
- */
+/** Options removed in 2.0 fail naming their entry: hideFromDiscovery (BC2-181), scope (BC2-180), platform (BC2-182). */
 import 'reflect-metadata';
 
 import { Tool } from '../../decorators';

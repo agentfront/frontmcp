@@ -88,7 +88,7 @@ export interface ApiClientOptions {
   headers?: Record<string, string> | (() => Record<string, string>);
   /** Tool name prefix (default: 'api'). */
   prefix?: string;
-  /** Inject any HTTP client (axios, ky, custom); `createFetchClient(fetch)` wraps a fetch function. Default: `globalThis.fetch`. */
+  /** Any HTTP client (axios, ky, custom); `createFetchClient(fetch)` wraps a fetch. Default: `globalThis.fetch`. */
   client?: HttpClient;
   /** Target a specific named server. */
   server?: string;

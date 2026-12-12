@@ -198,13 +198,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
     }
   }
 
-  /**
-   * The auth info of the transport the call came on: the caller and, on a session transport, `sessionId`,
-   * `sessionIdPayload` and `transport`, which `this.context.authInfo` leaves out.
-   *
-   * @deprecated Read the caller from `this.auth` and the request from `this.context`. Kept in 2.0: the session
-   * fields have no other accessor on a context yet, and FrontMCP's own tools read them here.
-   */
+  /** @deprecated Read the caller from `this.auth`. Kept in 2.0 for its session fields, which no other accessor has. */
   get authInfo(): Partial<AuthInfo> {
     return this._authInfo;
   }

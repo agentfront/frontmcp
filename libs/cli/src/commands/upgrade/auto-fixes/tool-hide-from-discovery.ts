@@ -15,10 +15,7 @@ import {
 
 const BUILDERS = ['Tool', 'tool', 'FrontMcpTool', 'frontMcpTool'];
 
-/**
- * BC2-181: a tool's `hideFromDiscovery` is removed. In `@Tool({...})` and `tool({...})`, `hideFromDiscovery: true`
- * becomes `visibility: 'hidden'`, and `false`, or one beside a `visibility`, is deleted; any other value is noted.
- */
+/** BC2-181: a tool's `hideFromDiscovery: true` becomes `visibility: 'hidden'`, and `false` is deleted. */
 export const toolHideFromDiscovery: AutoFix = {
   id: 'tool-hide-from-discovery',
   run(context: AutoFixContext): void {

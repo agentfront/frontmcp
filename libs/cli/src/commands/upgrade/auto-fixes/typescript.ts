@@ -185,10 +185,7 @@ export function propertyNamed(
   );
 }
 
-/**
- * The edit that deletes a property with its leading comments and line, and the comma after it; the last property on a
- * line takes the comma before it instead, so `{ a, b }` becomes `{ a }`.
- */
+/** The edit that deletes a property, its leading comments and one comma, so `{ a, b }` becomes `{ a }`. */
 export function propertyRemoval(
   ts: TypeScript,
   text: string,

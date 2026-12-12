@@ -125,7 +125,7 @@ describe('useApiClient', () => {
     });
   });
 
-  // ─── A fetch function through createFetchClient ──────────────────────
+  // ─── A fetch function through createFetchClient ───────────────────────
 
   describe('a fetch function', () => {
     it('is called through createFetchClient, which replaces the removed fetch option (BC2-185)', async () => {

@@ -12,11 +12,7 @@ import {
   type TypeScript,
 } from './typescript';
 
-/**
- * BC2-182: `platform`, the old name of `os`, is removed from `availableWhen` and `RuntimeContext`. Each `platform` in an
- * `availableWhen: {...}` literal becomes `os` (one beside an `os` is noted), and `.platform` read off
- * `getRuntimeContext()` or a `runtimeContext` becomes `.os`.
- */
+/** BC2-182: `platform` in an `availableWhen: {...}` literal or read off the runtime context becomes `os`. */
 export const availabilityPlatformOs: AutoFix = {
   id: 'availability-platform-os',
   run(context: AutoFixContext): void {
