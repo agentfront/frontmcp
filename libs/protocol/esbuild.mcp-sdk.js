@@ -75,7 +75,12 @@ Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:
 Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,
 };
 
-const literal = (value) => JSON.stringify(value);
+// A JS string literal of value, with the characters JSON.stringify leaves that can end a script or a line escaped
+const literal = (value) =>
+  JSON.stringify(value).replace(
+    /[<>/\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
 
 function entrySource({ from, lazy = {} }) {
   const lazyExports = Object.entries(lazy).map(
