@@ -22,13 +22,15 @@ test.describe('remote mode dcr in production', () => {
   });
 
   test('advertises registration, and applies the token, the allowlist and the rate limit', async ({ server }) => {
-    const metadata = await fetch(`${server.info.baseUrl}/.well-known/oauth-authorization-server`);
+    // The limit counts per client IP: `localhost` can reach the server over ::1 or 127.0.0.1, two separate callers.
+    const baseUrl = server.info.baseUrl.replace('//localhost:', '//127.0.0.1:');
+    const metadata = await fetch(`${baseUrl}/.well-known/oauth-authorization-server`);
     expect(((await metadata.json()) as { registration_endpoint?: string }).registration_endpoint).toMatch(
       /\/oauth\/register$/,
     );
 
     const register = (redirectUri: string, token?: string) =>
-      fetch(`${server.info.baseUrl}/oauth/register`, {
+      fetch(`${baseUrl}/oauth/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
         body: JSON.stringify({ redirect_uris: [redirectUri], token_endpoint_auth_method: 'none' }),
