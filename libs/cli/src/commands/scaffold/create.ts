@@ -1938,7 +1938,7 @@ const WRANGLER_VERSION_RANGE = '^4.0.0';
  * to get past its first build.
  */
 const SERVERLESS_EXPRESS_VERSION_RANGE = '^5.0.0';
-const IOREDIS_VERSION_RANGE = '^5.8.0';
+const IOREDIS_VERSION_RANGE = '^6.1.1';
 
 async function upsertPackageJsonWithTarget(
   cwd: string,

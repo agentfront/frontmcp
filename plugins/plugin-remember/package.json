@@ -54,7 +54,7 @@
   },
   "dependencies": {
     "@frontmcp/utils": "1.15.5",
-    "ioredis": "^5.8.0"
+    "ioredis": "^6.1.1"
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.5",

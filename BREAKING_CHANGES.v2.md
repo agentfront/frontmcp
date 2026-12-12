@@ -2858,3 +2858,25 @@ for (const file of results[0].files)
 ```
 
 **Automatic fix:** no
+
+## BC2-195: Redis connections run on ioredis 6
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/sdk`, `@frontmcp/auth` and `@frontmcp/utils` take ioredis 5 as their optional peer (`^5.8.0`, `^5.0.0`), and `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember` and `@frontmcp/plugin-approval` depend on ioredis 5. In 2.0 the peer is `^6.1.1` and the plugins depend on ioredis `^6.1.1`, so every Redis connection FrontMCP opens runs on ioredis 6, and a project `frontmcp create` scaffolds with Redis lists `ioredis: ^6.1.1`. npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that lists ioredis 5; Yarn and pnpm warn and install. What ioredis 6 changes on a connection FrontMCP opens: it sends `HELLO 3` and speaks RESP3, falling back to RESP2 when the server answers `NOPROTO` or an unknown-command error (Redis before 6), so a proxy that refuses `HELLO` with another error fails the connection, where ioredis 5 connected. The replies FrontMCP reads keep their shapes (ioredis's default `replyMapping: 'legacy'`), and sessions, pub/sub, Lua scripts and Redis Cluster work as before. A dropped connection reconnects after a delay that doubles from 50 ms up to 5 s, plus up to 199 ms of jitter, where ioredis 5 added 50 ms each attempt up to 2 s; a command still fails after 3 retries (`maxRetriesPerRequest: 3`). TCP keep-alive probes start after 30 s idle, where ioredis 5 left the delay to the operating system (2 hours on Linux). A client you pass in (`redis.client`) keeps the options you made it with. ioredis 6 needs Node.js 20, and FrontMCP 2.0 needs 24. To prepare: move ioredis to 6 (`npm i ioredis@^6.1.1`, or `yarn add` / `pnpm add` with the same specifier) and read ioredis's v5 to v6 upgrade notes for your own code that uses it. Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with `protocol: 2` (`redis: { client: new Redis(process.env.REDIS_URL, { protocol: 2 }) }`), which every connection FrontMCP makes from it keeps; for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
+
+**Before:**
+
+```bash
+# 1.x: the SDK's optional ioredis peer is ioredis 5
+npm i ioredis@5.11.1 @frontmcp/sdk
+```
+
+**After:**
+
+```bash
+# 2.0: npm refuses ioredis 5 (ERESOLVE); install ioredis 6
+npm i ioredis@^6.1.1 @frontmcp/sdk
+```
+
+**Automatic fix:** no

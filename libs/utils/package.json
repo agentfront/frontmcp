@@ -37,7 +37,7 @@
     "@frontmcp/lazy-zod": "1.15.5",
     "@types/node": "*",
     "@upstash/redis": "^1.34.0",
-    "ioredis": "^5.0.0"
+    "ioredis": "^6.1.1"
   },
   "peerDependenciesMeta": {
     "@types/node": {

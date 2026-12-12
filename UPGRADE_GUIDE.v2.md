@@ -200,7 +200,8 @@ checks (install, type-check, tests) and commit. Type errors and failing tests he
 manager installs only when your project lists them. Phase 3 says which ones your project needs: `express`, `cors`
 and `@frontmcp/host-express` (BC2-002), `croner`, `ioredis` and `vectoriadb` (BC2-051), `@upstash/redis`
 (BC2-052), `@modelcontextprotocol/client` (BC2-163), `@frontmcp/plugin-skilled-openapi` in a managed
-Worker (BC2-165), and the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
+Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), and ioredis 6 for Redis
+(BC2-195). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
 imports it.
 
@@ -214,7 +215,7 @@ Find the entries of an area:
 
 | Area                                                           | Entries                                                                                                                                                 |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173                   |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195          |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                  |
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                        |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                      |
@@ -228,7 +229,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                             |
 | Skills                                                         | BC2-008                                                                                                                                                 |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189                                                                                                             |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184                                                                |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                       |
 | Observability                                                  | BC2-048, BC2-187                                                                                                                                        |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                        |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188                                                                                                    |
@@ -1898,6 +1899,38 @@ npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/plugin-skilled-openapi`, and `npm ls`
 above shows versions in those ranges.
+
+#### BC2-195: Redis connections run on ioredis 6
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth, @frontmcp/utils, @frontmcp/plugin-cache, @frontmcp/plugin-remember, @frontmcp/plugin-approval` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-195-redis-connections-run-on-ioredis-6)
+
+**Applies when:** the project lists `ioredis`, or FrontMCP connects to Redis (`redis`, `redis.cluster`, or a Redis
+store of the cache, Remember or approval plugin):
+
+```bash
+rg -n -g 'package.json' '"ioredis"\s*:'
+npm ls ioredis
+```
+
+**Change:** move ioredis to 6, and check your own ioredis code against ioredis's v5 to v6 upgrade notes. FrontMCP's
+connections now speak RESP3 (`HELLO 3`), falling back to RESP2 on Redis before 6, and reconnect with a backoff of up
+to 5 s (2 s in 1.x). Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with
+`protocol: 2`, or, for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
+
+```bash
+npm i ioredis@^6.1.1
+```
+
+```ts
+// only behind a proxy that refuses HELLO: @FrontMcp({ redis }) with a client that keeps RESP2
+import { Redis } from 'ioredis';
+
+const redis = { client: new Redis(process.env.REDIS_URL!, { protocol: 2 }) };
+```
+
+**Verify:** `npm ls ioredis` shows 6.x only, the server starts with no Redis connection error, and
+`redis-cli CLIENT LIST` shows FrontMCP's connections with `lib-name=ioredis`, `lib-ver=6.x` and `resp=3` (`resp=2`
+where you kept RESP2).
 
 ### Removals
 

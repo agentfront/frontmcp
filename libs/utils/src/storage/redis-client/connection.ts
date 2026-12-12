@@ -96,7 +96,7 @@ const CLUSTER_LEVEL_OPTIONS = new Set([
 ]);
 
 /** The connection fields a URL leaves out, as ioredis options. */
-function toFillInOptions({ port, password, db, tls }: RedisUrlMerge['fillIns']): IoredisOptions {
+function toFillInOptions({ port, password, db, tls }: RedisUrlMerge['fillIns']): RedisUrlOptions {
   return {
     ...(port !== undefined ? { port } : {}),
     ...(password !== undefined ? { password } : {}),
