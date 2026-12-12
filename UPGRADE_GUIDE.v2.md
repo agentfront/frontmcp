@@ -725,9 +725,10 @@ and the retention sweep never removes them.
   next start. Later runs read one key; leave the option on, or remove it once the log says the reindex is done. To run
   it yourself, call `this.get(RememberReindexToken).reindex()`. Adding a scope to `retention` later runs it again for
   that scope.
-- Limit: it runs on the `memory`, `redis` and `upstash` types (and custom stores with `setIfAbsent`). On
-  `type: 'storage'` it writes nothing and logs a warning: that store has no atomic insert, so the reindex could replace
-  an entry a write just set.
+- Limit: it runs on the `memory`, `redis` and `upstash` types, on `type: 'storage'` over memory, Redis, Upstash, SQLite,
+  Cloudflare D1 or Durable Objects, and on custom stores with `setIfAbsent`. On another storage (Cloudflare KV, the
+  filesystem, browser stores) it writes nothing and logs a warning: that storage has no atomic insert, so the reindex
+  could replace an entry a write just set.
 - Limit: a value a signed-in user stored in a session is indexed under that session, as its key names no user. Erase
   it with `eraseOwner({ sessionId })`, or let retention remove it. When that user writes the key again, the session's
   entry is removed, so retention counts the new value from its own write.

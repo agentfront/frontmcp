@@ -1,8 +1,8 @@
 /**
  * E2E: the one-time reindex (#1846). A server keeps Remember values the way a server before 2.0 left them, with no owner
- * index; the upgraded server, with a quota, retention and `reindex`, indexes them in its `remember-reindex` duty on
- * Redis, so the quota counts them, and erasure removes them with their index entries. On the generic store over SQLite,
- * which has no atomic insert, it indexes nothing. The Redis run needs Docker, and is skipped with SKIP_REDIS_TESTS=1.
+ * index; the upgraded server, with a quota, retention and `reindex`, indexes them in its `remember-reindex` duty, on
+ * Redis and on the generic store over SQLite, which inserts in one step (#1870), so the quota counts them, and erasure
+ * removes them with their index entries. The Redis run needs Docker, and is skipped with SKIP_REDIS_TESTS=1.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -105,15 +105,18 @@ describe('Remember reindex E2E', () => {
     120000,
   );
 
-  it('indexes nothing on the generic store, which has no atomic insert', async () => {
+  it('indexes values stored before 2.0 on the generic store over SQLite, so the quota counts them', async () => {
     const seeding = await start('seed');
     expect(await seeding.tools.call('seed-values', { sessionId: SESSION, userId: USER })).toBeSuccessful();
 
     const upgraded = await start('upgraded');
-    await new Promise((resolve) => setTimeout(resolve, 3000));
 
+    expect(await waitForIndexed(upgraded, `session:${SESSION}`, 2)).toBe(2);
+    expect(await waitForIndexed(upgraded, `user:${USER}`, 1)).toBe(1);
+    const third = await upgraded.tools.call('remember-as', { sessionId: SESSION, key: 'third', value: 'x' });
+    expect(third).toBeError('REMEMBER_QUOTA_EXCEEDED');
+    const erased = await upgraded.tools.call('erase-owner', { sessionId: SESSION });
+    expect(erased.json<{ erased: number }>().erased).toBe(2);
     expect(await indexed(upgraded, `session:${SESSION}`)).toBe(0);
-    expect(await indexed(upgraded, `user:${USER}`)).toBe(0);
-    expect(await upgraded.tools.call('remember-as', { sessionId: SESSION, key: 'third', value: 'x' })).toBeSuccessful();
   }, 120000);
 });

@@ -12,6 +12,16 @@ import type { RememberStoreInterface } from './remember-store.interface';
 /** Cloudflare KV refuses an `expirationTtl` under 60 seconds. */
 const CLOUDFLARE_KV_MIN_TTL_SECONDS = 60;
 
+/** Storages whose `ifNotExists` set and `setIfEquals` run as one step; others check, then write, or have neither. */
+const ONE_STEP_CONDITIONAL_WRITE_BACKENDS = new Set([
+  'memory',
+  'redis',
+  'upstash',
+  'sqlite',
+  'cloudflare-d1',
+  'cloudflare-durable-object',
+]);
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration
 // ─────────────────────────────────────────────────────────────────────────────
@@ -99,6 +109,7 @@ export class RememberStorageProvider implements RememberStoreInterface {
   private ownedStorage = false;
   private minTtlSeconds = 1;
   private hasCompareAndDelete = true;
+  private hasOneStepConditionalWrites = false;
 
   constructor(options: RememberStorageProviderOptions = {}) {
     this.options = {
@@ -131,6 +142,7 @@ export class RememberStorageProvider implements RememberStoreInterface {
     }
     const backend = (this.storage.root as { backendName?: string } | undefined)?.backendName;
     this.minTtlSeconds = backend === 'cloudflare-kv' ? CLOUDFLARE_KV_MIN_TTL_SECONDS : 1;
+    this.hasOneStepConditionalWrites = ONE_STEP_CONDITIONAL_WRITE_BACKENDS.has(backend ?? '');
 
     this.initialized = true;
   }
@@ -179,13 +191,43 @@ export class RememberStorageProvider implements RememberStoreInterface {
     // JSON serialize the value
     const strValue = JSON.stringify(value);
 
-    // Use provided TTL, or default, or none; Cloudflare KV keeps a shorter one for its 60-second minimum, and the
-    // accessor still answers the entry as gone at the deadline it recorded
-    const effectiveTTL = ttlSeconds ?? this.options.defaultTTLSeconds;
+    await this.storage.set(key, strValue, { ttlSeconds: this.storageTtl(ttlSeconds) });
+  }
 
-    await this.storage.set(key, strValue, {
-      ttlSeconds: effectiveTTL === undefined ? undefined : Math.max(effectiveTTL, this.minTtlSeconds),
-    });
+  /** Inserts only where the key is absent, on a storage that does so in one step; the key is read back to tell. */
+  get setIfAbsent(): RememberStoreInterface['setIfAbsent'] {
+    return this.hasOneStepConditionalWrites ? (key, value, ttl) => this.insertIfAbsent(key, value, ttl) : undefined;
+  }
+
+  private async insertIfAbsent(key: string, value: unknown, ttlSeconds?: number): Promise<boolean> {
+    this.ensureInitialized();
+    const stored = JSON.stringify(value);
+    await this.storage.set(key, stored, { ifNotExists: true, ttlSeconds: this.storageTtl(ttlSeconds) });
+    return (await this.storage.get(key)) === stored;
+  }
+
+  /** The storage's own compare-and-set, on the storages `setIfAbsent` names; undefined on others. */
+  get replaceIfEquals(): RememberStoreInterface['replaceIfEquals'] {
+    return this.hasOneStepConditionalWrites
+      ? (key, expected, value, ttl) => this.replaceIfStillEquals(key, expected, value, ttl)
+      : undefined;
+  }
+
+  private async replaceIfStillEquals(key: string, expected: unknown, value: unknown, ttlSeconds?: number) {
+    this.ensureInitialized();
+    const ttl = this.storageTtl(ttlSeconds);
+    return this.storage.setIfEquals(
+      key,
+      JSON.stringify(expected),
+      JSON.stringify(value),
+      ttl === undefined ? undefined : { ttlSeconds: ttl },
+    );
+  }
+
+  /** The TTL given, else the default; Cloudflare KV keeps 60 seconds or more, the accessor its own deadline. */
+  private storageTtl(ttlSeconds: number | undefined): number | undefined {
+    const effectiveTTL = ttlSeconds ?? this.options.defaultTTLSeconds;
+    return effectiveTTL === undefined ? undefined : Math.max(effectiveTTL, this.minTtlSeconds);
   }
 
   /**
@@ -352,6 +394,14 @@ export class RememberStorageLease implements RememberStoreInterface {
 
   get deleteIfEquals(): RememberStoreInterface['deleteIfEquals'] {
     return this.provider.deleteIfEquals;
+  }
+
+  get setIfAbsent(): RememberStoreInterface['setIfAbsent'] {
+    return this.provider.setIfAbsent;
+  }
+
+  get replaceIfEquals(): RememberStoreInterface['replaceIfEquals'] {
+    return this.provider.replaceIfEquals;
   }
 
   exists(key: string): Promise<boolean> {

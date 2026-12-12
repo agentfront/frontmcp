@@ -46,10 +46,12 @@ function failingAfterValueWrite(store: RememberStoreInterface): RememberStoreInt
     return store.getValue<T>(key, defaultValue);
   };
   if (replace) {
-    instance.replaceIfEquals = async (key: string, expected: unknown, value: unknown, ttlSeconds?: number) => {
-      failOnIndex(key);
-      return replace(key, expected, value, ttlSeconds);
-    };
+    Object.defineProperty(instance, 'replaceIfEquals', {
+      value: async (key: string, expected: unknown, value: unknown, ttlSeconds?: number) => {
+        failOnIndex(key);
+        return replace(key, expected, value, ttlSeconds);
+      },
+    });
   }
   return instance;
 }
