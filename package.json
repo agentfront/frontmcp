@@ -152,7 +152,7 @@
     "rxjs": "^7.8.1",
     "smol-toml": "1.9.1",
     "tailwindcss": "^4.3.5",
-    "testcontainers": "^11.14.0",
+    "testcontainers": "^12.2.2",
     "ts-jest": "^29.4.15",
     "ts-node": "10.9.2",
     "tslib": "^2.9.1",
