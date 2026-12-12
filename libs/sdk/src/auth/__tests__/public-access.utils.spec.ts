@@ -171,9 +171,10 @@ describe('publicAccessMatcher', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('counts the entries of two apps with one full name apart, and refuses that full name', async () => {
-    const euSearch = { ...entry('crm', 'crm:search'), owner: { ref: Symbol('crm-eu') } };
-    const usSearch = { ...entry('crm', 'crm:search'), owner: { ref: Symbol('crm-us') } };
+  it('counts two registrations of one owner with one full name apart, and refuses that full name', async () => {
+    const pluginClass = Symbol('ops-plugin');
+    const euSearch = { ...entry('crm', 'crm:search'), owner: { ref: pluginClass } };
+    const usSearch = { ...entry('crm', 'crm:search'), owner: { ref: pluginClass } };
     const { scope, warn } = fakeScope([euSearch, usSearch]);
 
     const isListed = await publicAccessMatcher(scope, access({ tools: ['crm:search', 'crm:crm:search'] }), 'tools');
@@ -181,8 +182,12 @@ describe('publicAccessMatcher', () => {
     expect(isListed({ ...euSearch, fullName: undefined })).toBe(false);
     expect(isListed(euSearch)).toBe(false);
     expect(warn.mock.calls.map(([message]) => message as string)).toEqual([
-      expect.stringContaining('lists "crm:search", which more than one app has as its full name'),
-      expect.stringContaining('lists "crm:crm:search", which more than one app has as its full name'),
+      expect.stringContaining(
+        'lists "crm:search", which more than one app\'s entry has, and no full name tells them apart',
+      ),
+      expect.stringContaining(
+        'lists "crm:crm:search", which more than one app\'s entry has, and no full name tells them apart',
+      ),
     ]);
   });
 

@@ -12,6 +12,7 @@ import {
   LogLevel,
   LogTransport,
   LogTransportInterface,
+  Plugin,
   Prompt,
   PromptContext,
   Tool,
@@ -489,5 +490,58 @@ describe('publicAccess and remote apps whose entries load on first use', () => {
     );
 
     expect(listed.availableTools).toEqual(['crm:search']);
+  });
+});
+
+@Tool({ name: 'reindex', inputSchema: {} })
+class ReindexTool extends ToolContext {
+  async execute() {
+    return 'reindexed';
+  }
+}
+
+@Plugin({ name: 'ops', tools: [ReindexTool] })
+class OpsPlugin {}
+
+@App({ id: 'desk', name: 'Desk', tools: [SearchTool], plugins: [OpsPlugin] })
+class DeskWithOps {}
+
+@App({ id: 'billing', name: 'Billing', tools: [BillingSearchTool], plugins: [OpsPlugin] })
+class BillingWithOps {}
+
+describe('publicAccess and one plugin installed in two apps', () => {
+  beforeEach(() => {
+    warnings.length = 0;
+  });
+
+  async function withOps(publicAccess: { tools: string[]; prompts: string[] }) {
+    const server = await createTestFetchServer({
+      info: { name: 'desk', version: '1.0.0' },
+      apps: [DeskWithOps, BillingWithOps],
+      auth: { mode: 'public', publicAccess },
+      logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    });
+    servers.push(server);
+    return server;
+  }
+
+  it("counts each app's copy of the plugin's tool, so neither matches the tool's name", async () => {
+    const server = await withOps({ tools: ['reindex', 'ops:reindex', 'desk:search'], prompts: [] });
+    const notices = warnings.filter((message) => message.startsWith('publicAccess.'));
+    const send = await session(server);
+
+    const tools = await send('tools/list');
+    const bare = await send('tools/call', { name: 'reindex', arguments: {} });
+    const full = await send('tools/call', { name: 'ops:reindex', arguments: {} });
+    const desk = await send('tools/call', { name: 'desk:search', arguments: {} });
+
+    expect(namesOf(tools.result, 'tools')).toEqual(['desk:search']);
+    expect(JSON.stringify(bare)).toContain('not available to anonymous callers');
+    expect(JSON.stringify(full)).toContain('not available to anonymous callers');
+    expect(JSON.stringify(desk)).not.toContain('not available');
+    expect(notices).toEqual([
+      expect.stringContaining('publicAccess.tools lists "reindex", which more than one app\'s entry has'),
+      expect.stringContaining('publicAccess.tools lists "ops:reindex", which more than one app\'s entry has'),
+    ]);
   });
 });

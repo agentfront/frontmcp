@@ -105,8 +105,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // app's entries with remote apps loaded first, and one startup warning per bare name more than one app has
   // Then +598 and +598: a bare publicAccess name in the namespace of a remote app that did not load counts as shared,
   // and entries are told apart by owner, so a full name two owners share matches neither
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_795 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_405_978 },
+  // Then -28 and -28: entries counted one by one, not by owner
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_767 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_405_950 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
