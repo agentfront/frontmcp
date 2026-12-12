@@ -591,7 +591,8 @@ const nangoSource: CredentialSource = {
 - `deleteIf(request, expected)` (optional, beside `delete()`) is for a source that rotates its own credentials. For a
   provider with `onRevoke`, `revoke()` and `revokeAll()` call it in place of `delete()`, once per connection, with the
   credential `onRevoke` was given from the source (null when it kept none). It deletes only while the source still
-  keeps `expected` and answers whether it did. A credential the source rotated in since, or one `get()` failed to read
+  keeps `expected` and answers whether it did. `expected` is a copy taken when FrontMCP read it, so compare it by value
+  (the token, or a version the source keeps in the credential), never by reference. A credential the source rotated in since, or one `get()` failed to read
   so `onRevoke` never saw it, is kept; every other connection is still tried, then the call throws
   `CredentialStorageError`, and calling again revokes the kept ones upstream too. With `deleteIf()`, `onRevoke` is
   also given the source's credential when it differs from the copy the vault keeps, and both are tried even when one

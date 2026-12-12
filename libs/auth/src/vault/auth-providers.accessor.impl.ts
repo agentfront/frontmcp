@@ -675,8 +675,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
           const credential = await this.askSource(this.sourceRequest({ provider, connection }, scope), (request) =>
             source.get(request),
           );
-          readFromSource.set(name, credential);
-          return credential;
+          // Copies: a source that changes the object it returned in place never changes what onRevoke and deleteIf() see
+          const seen = credential && copyOf(credential);
+          readFromSource.set(name, seen);
+          return seen && copyOf(seen);
         } catch (error) {
           readFromSource.set(name, UNREAD_IN_SOURCE);
           throw error;

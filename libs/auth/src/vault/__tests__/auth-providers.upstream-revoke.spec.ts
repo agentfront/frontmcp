@@ -623,6 +623,43 @@ describe('a credential source with deleteIf(), which rotates its own credentials
     expect(await env.accessor.has('drive')).toBe(true);
   });
 
+  it('gives deleteIf() the value onRevoke revoked, though the source changed the object it returned in place', async () => {
+    const revoked: Revoked[] = [];
+    const record = recording(revoked);
+    // The source hands out the object it keeps, and rotates by changing it in place
+    let stored: { type: 'bearer'; token: string } | null = { type: 'bearer', token: DRIVE_FIRST };
+    const source: CredentialSource = {
+      get: async () => stored,
+      delete: async () => {
+        stored = null;
+      },
+      deleteIf: async (_request, expected) => {
+        if (stored?.token !== (expected?.type === 'bearer' ? expected.token : undefined)) return false;
+        stored = null;
+        return true;
+      },
+    };
+    const env = await setUp(
+      [
+        provider('drive', {
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            if (stored?.token === DRIVE_FIRST) stored.token = DRIVE_ROTATED;
+          },
+        }),
+      ],
+      source,
+    );
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialStorageError);
+    expect(stored).toEqual({ type: 'bearer', token: DRIVE_ROTATED });
+
+    await env.accessor.revoke('drive');
+
+    expect(revoked.map(({ token }) => token)).toEqual([DRIVE_FIRST, DRIVE_ROTATED]);
+    expect(stored).toBeNull();
+  });
+
   it('deletes with delete(), as before, the credential of a provider without onRevoke', async () => {
     const steps: string[] = [];
     const kept = new Map([['jira', 'jira-placeholder']]);
