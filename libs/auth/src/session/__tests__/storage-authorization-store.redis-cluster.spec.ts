@@ -1,7 +1,8 @@
 /**
- * The authorization store on a real Redis Cluster (#1504): no key names a code or refresh token, a row stored under
- * its old name moves when used, a code or refresh token is redeemed once across two instances, each command on one
- * key, and the name of a row does not stand in for the token it holds.
+ * The authorization store on a real Redis Cluster (#1504): no key names a code or refresh token, a code or refresh
+ * token is redeemed once across two instances, each command on one key, and the name of a row does not stand in for
+ * the token it holds. Rows named by their value up to 1.13 are not read since 1.14
+ * (storage-authorization-store.legacy-rows.spec.ts).
  *
  * Runs when REDIS_CLUSTER_NODES lists the cluster's nodes (`host:port,host:port,...`), as
  * `scripts/redis-cluster-docker.sh up` prints; skipped otherwise.
@@ -75,9 +76,9 @@ describeCluster('StorageAuthorizationStore on a Redis Cluster', () => {
     expect(kept).not.toHaveProperty('previousToken');
   });
 
-  it('rotates a refresh token stored under its old name once across two instances, and moves it', async () => {
+  it('rotates a refresh token once across two instances', async () => {
     const refresh = refreshRecord();
-    await instances[0].set(`oauth:refresh:${refresh.token}`, JSON.stringify(refresh), { ttlSeconds: 60 });
+    await stores[0].storeRefreshToken(refresh);
     const successors = Array.from({ length: 6 }, () => refreshRecord());
 
     const results = await Promise.allSettled(
@@ -87,13 +88,12 @@ describeCluster('StorageAuthorizationStore on a Redis Cluster', () => {
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     expect(live.filter((record) => record !== null)).toHaveLength(1);
-    expect(await instances[1].exists(`oauth:refresh:${refresh.token}`)).toBe(false);
-    expect(await stores[1].getRefreshToken(refresh.token)).toBeNull();
+    await expect(stores[1].rotateRefreshToken(refresh.token, refreshRecord())).rejects.toThrow('already rotated');
   });
 
-  it('redeems a code stored under its old name once across two instances', async () => {
+  it('redeems a code once across two instances', async () => {
     const code = codeRecord();
-    await instances[1].set(`oauth:code:${code.code}`, JSON.stringify(code), { ttlSeconds: 60 });
+    await stores[1].storeAuthorizationCode(code);
 
     const results = await Promise.allSettled(
       Array.from({ length: 6 }, (_, i) => stores[i % 2].markCodeUsed(code.code)),
