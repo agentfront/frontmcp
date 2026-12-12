@@ -123,6 +123,7 @@
     "test": {
       "outputs": ["{workspaceRoot}/coverage/libs/uipack", "{workspaceRoot}/coverage/unit/uipack"],
       "options": {
+        "command": "node --experimental-vm-modules --disable-warning=ExperimentalWarning ../../node_modules/jest/bin/jest.js",
         "passWithNoTests": true
       }
     }
