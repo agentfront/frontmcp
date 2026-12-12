@@ -72,6 +72,11 @@ describe('ImageRenderer', () => {
   });
 
   describe('render()', () => {
+    it('remounts the view for a new image, so no reset can hide one that already loaded', () => {
+      const element = renderer.render(' data:image/svg+xml;base64,PHN2Zy8+ ');
+      expect(element.key).toBe('data:image/svg+xml;base64,PHN2Zy8+');
+    });
+
     it('should return a React element', () => {
       const element = renderer.render('https://example.com/photo.jpg');
       expect(element).toBeTruthy();
