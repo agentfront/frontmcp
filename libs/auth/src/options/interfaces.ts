@@ -28,20 +28,23 @@ import type { PrincipalResolver } from '../session/utils/principal';
  */
 export interface PublicAccessConfig {
   /**
-   * Allow all tools or explicit whitelist
+   * Allow all tools or explicit whitelist, by name or app-qualified name (`desk.search`). A name more than one
+   * app's tool has matches none of them: list those by their app-qualified names. `'all'` admits them all.
    * @default 'all'
    */
   tools?: 'all' | string[];
 
   /**
-   * Allow all prompts or explicit whitelist
+   * Allow all prompts or explicit whitelist, by name or app-qualified name. A name more than one app's prompt has
+   * matches none of them: list those by their app-qualified names. `'all'` admits them all.
    * @default 'all'
    */
   prompts?: 'all' | string[];
 
   /**
-   * Allow all resources or explicit whitelist: a resource by its URI or name, a template by its URI template
-   * or name. Reads count against `rateLimit`, as tool calls and prompt gets do.
+   * Allow all resources or explicit whitelist: a resource by its URI, name or app-qualified name, a template by its
+   * URI template, name or app-qualified name. A name more than one app's resource or template has matches none of
+   * them; `'all'` admits them all. Reads count against `rateLimit`, as tool calls and prompt gets do.
    * @default `'all'` when `tools` is `'all'`; none when `tools` is a list
    */
   resources?: 'all' | string[];

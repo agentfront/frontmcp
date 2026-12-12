@@ -271,8 +271,8 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     if (prompt) {
       await enforcePublicAccess(
         publicAccess,
-        { kind: 'prompt', names: [prompt.fullName || prompt.name, prompt.name] },
-        this.scope.publicAccessGuard,
+        { kind: 'prompt', fullName: prompt.fullName, name: prompt.name },
+        this.scope,
         partition,
       );
     } else if (resource && ref?.type === 'ref/resource') {

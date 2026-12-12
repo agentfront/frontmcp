@@ -195,8 +195,13 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -4 and -4: this.elicit() asks inside the request turn, and only the in-memory wait steps aside (#1869)
   // Then -313 and -313: the browser build loads @frontmcp/observability only from registerOptionalModule() (#1944)
   // Then +1,450 and +1,450: idempotent takeover of a stopped server's call, output snapshots, input counts, job hand-off (#1942)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_454_782 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_461_983 },
+  // Then +1,366 and +1,365: a publicAccess bare name matches an entry only when one app has it, counted over every
+  // app's tools, prompts and resources with remote apps loaded first, and one startup warning per shared bare name
+  // Then +626 and +626: a bare publicAccess name in the namespace of a remote app that did not load counts as shared,
+  // and entries are told apart by owner, so a full name two owners share matches neither
+  // Then -28 and -28: entries counted one by one, not by owner
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_456_746 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_463_946 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

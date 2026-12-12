@@ -887,8 +887,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (this.isTaskRun()) return;
     await enforcePublicAccess(
       publicAccess,
-      { kind: 'tool', names: [tool.fullName || tool.name, tool.name] },
-      this.scope.publicAccessGuard,
+      { kind: 'tool', fullName: tool.fullName, name: tool.name },
+      this.scope,
       buildPartitionContext(this.tryGetContext()),
     );
   }

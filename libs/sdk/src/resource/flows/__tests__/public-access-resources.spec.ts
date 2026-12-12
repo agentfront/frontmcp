@@ -8,7 +8,7 @@ import 'reflect-metadata';
 
 import { createTestFetchServer, type TestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../../__test-utils__/helpers/oauth-flow.helpers';
-import { isPubliclyListed, publicResourceNames } from '../../../auth/public-access.utils';
+import { isPubliclyListed, publicResourceEntry } from '../../../auth/public-access.utils';
 import {
   App,
   Resource,
@@ -276,17 +276,119 @@ describe('publicAccess.resources and an agent reading its own resources', () => 
 describe('isPubliclyListed for resources', () => {
   const resource = { fullName: 'desk.readme', name: 'readme', uri: 'docs://readme', isTemplate: false };
   const template = { fullName: 'desk.ticket', name: 'ticket', uriTemplate: 'tickets://{id}', isTemplate: true };
+  const unshared = () => false;
 
   it('matches a resource by its full name, name or URI, and a template by its URI template', () => {
     for (const name of ['desk.readme', 'readme', 'docs://readme']) {
-      expect(isPubliclyListed({ resources: [name] }, 'resources', publicResourceNames(resource))).toBe(true);
+      expect(isPubliclyListed({ resources: [name] }, 'resources', publicResourceEntry(resource), unshared)).toBe(true);
     }
-    expect(isPubliclyListed({ resources: ['tickets://{id}'] }, 'resources', publicResourceNames(template))).toBe(true);
-    expect(isPubliclyListed({ resources: ['tickets://1'] }, 'resources', publicResourceNames(template))).toBe(false);
+    expect(
+      isPubliclyListed({ resources: ['tickets://{id}'] }, 'resources', publicResourceEntry(template), unshared),
+    ).toBe(true);
+    expect(isPubliclyListed({ resources: ['tickets://1'] }, 'resources', publicResourceEntry(template), unshared)).toBe(
+      false,
+    );
+  });
+
+  it('matches a resource by its full name or URI, and not by a name another app shares', () => {
+    const shared = (_: string, as: 'name' | 'fullName') => as === 'name';
+    for (const name of ['desk.readme', 'docs://readme']) {
+      expect(isPubliclyListed({ resources: [name] }, 'resources', publicResourceEntry(resource), shared)).toBe(true);
+    }
+    expect(isPubliclyListed({ resources: ['readme'] }, 'resources', publicResourceEntry(resource), shared)).toBe(false);
   });
 
   it('follows tools when resources is left out', () => {
-    expect(isPubliclyListed({ tools: 'all' }, 'resources', publicResourceNames(resource))).toBe(true);
-    expect(isPubliclyListed({ tools: ['search'] }, 'resources', publicResourceNames(resource))).toBe(false);
+    expect(isPubliclyListed({ tools: 'all' }, 'resources', publicResourceEntry(resource), unshared)).toBe(true);
+    expect(isPubliclyListed({ tools: ['search'] }, 'resources', publicResourceEntry(resource), unshared)).toBe(false);
+  });
+});
+
+@Resource({ name: 'readme', uri: 'wiki://readme', mimeType: 'text/plain' })
+class WikiReadmeResource extends ResourceContext {
+  async execute(uri: string) {
+    reads.push('wiki readme');
+    return { contents: [{ uri, text: 'wiki readme' }] };
+  }
+}
+
+@ResourceTemplate({ name: 'ticket', uriTemplate: 'wiki-tickets://{id}', mimeType: 'text/plain' })
+class WikiTicketTemplate extends ResourceContext<{ id: string }> {
+  async execute(uri: string) {
+    reads.push('wiki ticket');
+    return { contents: [{ uri, text: 'wiki ticket' }] };
+  }
+}
+
+@App({ id: 'wiki', name: 'Wiki', resources: [WikiReadmeResource, WikiTicketTemplate] })
+class WikiApp {}
+
+async function twoAppSession(resources: string[]) {
+  const server = await createTestFetchServer({
+    info: { name: 'desk', version: '1.0.0' },
+    apps: [DeskApp, WikiApp],
+    auth: { mode: 'public', publicAccess: { tools: [], prompts: [], resources } },
+  });
+  servers.push(server);
+  return session(server);
+}
+
+const urisOf = (result: Record<string, unknown> | undefined) =>
+  ((result?.['resources'] ?? []) as Array<{ uri: string }>).map(({ uri }) => uri).sort();
+const templatesOf = (result: Record<string, unknown> | undefined) =>
+  ((result?.['resourceTemplates'] ?? []) as Array<{ uriTemplate: string }>)
+    .map(({ uriTemplate }) => uriTemplate)
+    .sort();
+
+describe('publicAccess.resources listing a name two apps share', () => {
+  it("lists and reads neither app's resource or template of that name", async () => {
+    const send = await twoAppSession(['readme', 'ticket']);
+
+    const resources = await send('resources/list');
+    const templates = await send('resources/templates/list');
+    const readResults = await Promise.all(
+      ['docs://readme', 'wiki://readme', 'tickets://1', 'wiki-tickets://1'].map((uri) =>
+        send('resources/read', { uri }),
+      ),
+    );
+    const completion = await send('completion/complete', {
+      ref: { type: 'ref/resource', uri: 'wiki-tickets://{id}' },
+      argument: { name: 'id', value: '4' },
+    });
+
+    expect(urisOf(resources.result)).toEqual([]);
+    expect(templatesOf(templates.result)).toEqual([]);
+    for (const refused of [...readResults, completion]) {
+      expect(refused.error?.message).toContain('not available to anonymous callers');
+    }
+    expect(reads).toEqual([]);
+  });
+
+  it("lists and reads the one its full name or URI names, and refuses the other app's", async () => {
+    const send = await twoAppSession(['desk.readme', 'wiki-tickets://{id}']);
+
+    const resources = await send('resources/list');
+    const templates = await send('resources/templates/list');
+    const deskReadme = await send('resources/read', { uri: 'docs://readme' });
+    const wikiReadme = await send('resources/read', { uri: 'wiki://readme' });
+    const wikiTicket = await send('resources/read', { uri: 'wiki-tickets://2' });
+    const deskTicket = await send('resources/read', { uri: 'tickets://2' });
+
+    expect(urisOf(resources.result)).toEqual(['docs://readme']);
+    expect(templatesOf(templates.result)).toEqual(['wiki-tickets://{id}']);
+    expect(deskReadme.error).toBeUndefined();
+    expect(wikiTicket.error).toBeUndefined();
+    expect(wikiReadme.error?.message).toContain('not available to anonymous callers');
+    expect(deskTicket.error?.message).toContain('not available to anonymous callers');
+    expect(reads).toEqual(['readme', 'wiki ticket']);
+  });
+
+  it('keeps a resource name only one app has', async () => {
+    const send = await twoAppSession(['payroll']);
+
+    const payroll = await send('resources/read', { uri: 'hr://payroll' });
+
+    expect(payroll.error).toBeUndefined();
+    expect(reads).toEqual(['payroll']);
   });
 });
