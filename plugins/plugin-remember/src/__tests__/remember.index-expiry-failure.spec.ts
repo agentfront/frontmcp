@@ -99,4 +99,61 @@ describe('Remember index expiry failure (upstash store)', () => {
     const [indexKey] = (await ownerIndex(store, 'remember:', 'user:alice')).keys();
     expect(server.ttls.get(indexKey)).toBe(30 + INDEX_EXPIRY_MARGIN_SECONDS);
   });
+
+  it('keeps a value stored with defaultTTL 0 and its index entry both without expiry', async () => {
+    const server = new InMemoryUpstash();
+    const store = upstashStoreOn(server);
+    const noExpiry = { ...config, defaultTTL: 0 } as RememberPluginOptions;
+
+    await new RememberAccessor(failingAfterValueWrite(store), alice, noExpiry).set('draft', 'kept');
+
+    const [indexKey] = (await ownerIndex(store, 'remember:', 'user:alice')).keys();
+    const [valueKey] = [...server.entries.keys()].filter((key) => key.endsWith(':draft'));
+    expect(server.ttls.has(valueKey)).toBe(true);
+    expect(server.ttls.get(valueKey)).toBeUndefined();
+    expect(server.ttls.has(indexKey)).toBe(true);
+    expect(server.ttls.get(indexKey)).toBeUndefined();
+  });
+});
+
+describe('Remember index entry of a write that stops before its value is written', () => {
+  let now = 1_000_000;
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** Starts a write of `key` on `store` that stops, as a process would, once its index entry is written. */
+  async function stoppedWrite(store: RememberStoreInterface, key: string, ttl: number): Promise<void> {
+    const stopping = Object.create(store) as RememberStoreInterface;
+    let reachedValueWrite: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => (reachedValueWrite = resolve));
+    stopping.setValue = async (storageKey: string, value: unknown, ttlSeconds?: number) => {
+      if (isIndexKey(storageKey)) return store.setValue(storageKey, value, ttlSeconds);
+      reachedValueWrite();
+      return new Promise<void>(() => undefined);
+    };
+    void new RememberAccessor(stopping, alice, config).set(key, 'replacement', { ttl });
+    await reached;
+  }
+
+  it.each([
+    ['no expiry', undefined, 4 * 3600],
+    ['a day left', 86_400, 86_400 - 60],
+  ])('keeps the replaced value indexed while it lives (%s)', async (_left, previousTtl, laterSeconds) => {
+    const store = await createStore('memory');
+    const reader = new RememberAccessor(store, alice, config);
+    await reader.set('draft', 'previous', previousTtl === undefined ? {} : { ttl: previousTtl });
+
+    await stoppedWrite(store, 'draft', 60);
+    now += laterSeconds * 1000;
+
+    await expect(reader.get('draft')).resolves.toBe('previous');
+    expect((await ownerIndex(store, 'remember:', 'user:alice')).size).toBe(1);
+    await store.close();
+  });
 });

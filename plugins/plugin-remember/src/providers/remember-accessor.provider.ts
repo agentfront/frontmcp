@@ -102,9 +102,12 @@ async function oneWriteAtATime(store: object, indexKey: string, write: () => Pro
   }
 }
 
-/** The TTL an index entry is written with before its value is: the value's, plus the margin. */
-function withExpiryMargin(ttlSeconds: number | undefined): number | undefined {
-  return ttlSeconds === undefined ? undefined : ttlSeconds + INDEX_EXPIRY_MARGIN_SECONDS;
+/** The index entry's TTL until the value is written: its TTL plus the margin, never under the replaced value's. */
+function reservationSeconds(ttlSeconds: number | undefined, previous: RememberIndexEntry | undefined, now: number) {
+  if (!ttlSeconds) return ttlSeconds;
+  if (!previous || isExpiredIndexEntry(previous, now)) return ttlSeconds + INDEX_EXPIRY_MARGIN_SECONDS;
+  if (previous.expiresAt === undefined) return undefined;
+  return Math.max(ttlSeconds, remainingSeconds(previous.expiresAt, now)) + INDEX_EXPIRY_MARGIN_SECONDS;
 }
 
 function remainingSeconds(expiresAt: number, now: number): number {
@@ -497,8 +500,8 @@ export class RememberAccessor {
    * may all be refused, but never all pass. A refused or failed write, the index write itself included, puts the
    * previous index entry back, only while the index still holds its own entry (an index write that never landed puts
    * nothing back); writes of one key on this instance run one at a time. The index entry gets the value's TTL only
-   * once the value is written (until then, that TTL plus a margin), so it cannot expire before a rollback has put the
-   * previous one back.
+   * once the value is written (until then, that TTL or what the replaced value has left, plus a margin), so it cannot
+   * expire before a rollback has put the previous one back, nor leave the previous value unindexed if the write stops.
    */
   private async writeIndexedValue(
     key: string,
@@ -511,8 +514,9 @@ export class RememberAccessor {
     const write = async () => {
       const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
       const written = JSON.stringify({ ...entry, writeId: randomUUID() });
+      const reservation = reservationSeconds(ttlSeconds, previous, Date.now());
       try {
-        if (indexKey) await this.store.setValue(indexKey, written, withExpiryMargin(ttlSeconds));
+        if (indexKey) await this.store.setValue(indexKey, written, reservation);
         await this.assertWithinQuota(entry);
         const sessionIndexKey = this.sessionIndexKeyOfUserValue(entry);
         if (sessionIndexKey) await this.store.delete(sessionIndexKey);

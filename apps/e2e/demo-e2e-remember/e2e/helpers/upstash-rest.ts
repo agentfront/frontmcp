@@ -1,7 +1,8 @@
 /**
  * The Upstash REST API in front of a real Redis, enough for `@upstash/redis`: a command is a JSON array POSTed to `/`,
  * and a batch to `/pipeline`. Scripts run in Redis, so the Remember store's Lua runs as Upstash would run it. Every
- * command is recorded, and `failWhen` makes the commands it matches fail as Upstash reports an error.
+ * command is recorded, `failWhen` makes the commands it matches fail as Upstash reports an error, and `holdWhen` keeps
+ * the first command it matches unanswered, as a server that stopped mid-write would.
  */
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -18,6 +19,8 @@ export interface UpstashRest {
   commands: string[][];
   /** Fails each later command `matches` returns true for. */
   failWhen(matches: (command: string[]) => boolean): void;
+  /** Leaves the next command `matches` returns true for unrun until `release()`; `held` resolves once it arrived. */
+  holdWhen(matches: (command: string[]) => boolean): { held: Promise<void>; release: () => void };
   /** Reads Redis directly. */
   redis: Redis;
   stop(): Promise<void>;
@@ -28,12 +31,14 @@ export async function startUpstashRest(redisUrl: string): Promise<UpstashRest> {
   const token = 'e2e-upstash-token';
   const commands: string[][] = [];
   let fails: (command: string[]) => boolean = () => false;
+  let hold: ((command: string[]) => Promise<void> | undefined) | undefined;
 
   const run = async (raw: Command): Promise<Reply> => {
     const command = raw.map(String);
     command[0] = command[0].toLowerCase();
     commands.push(command);
     if (fails(command)) return { error: `ERR injected failure of ${command[0]}` };
+    await hold?.(command);
     try {
       return { result: await redis.call(command[0], ...command.slice(1)) };
     } catch (error) {
@@ -67,6 +72,19 @@ export async function startUpstashRest(redisUrl: string): Promise<UpstashRest> {
     commands,
     failWhen: (matches) => {
       fails = matches;
+    },
+    holdWhen: (matches) => {
+      let arrived: () => void = () => undefined;
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (arrived = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      hold = (command) => {
+        if (!matches(command)) return undefined;
+        hold = undefined;
+        arrived();
+        return released;
+      };
+      return { held, release };
     },
     redis,
     stop: async () => {

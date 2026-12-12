@@ -2,7 +2,8 @@
  * E2E: Remember on Upstash (#1870), through a local Upstash REST endpoint in front of a testcontainers Redis, so the
  * store's Lua scripts run in Redis. A write the quota refuses puts the previous owner index entry back with one script,
  * and a write gives its index entry the value's TTL with one script, only while that entry is still its own. A write
- * whose TTL update fails is kept, and its entry still expires, at most an hour after its value.
+ * whose TTL update fails is kept, and its entry still expires, at most an hour after its value; a value stored with
+ * `ttl: 0` keeps an entry with no expiry. A write that stops before its value lands leaves the replaced value indexed.
  * Needs Docker, and is skipped with SKIP_REDIS_TESTS=1.
  */
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
@@ -106,5 +107,37 @@ const touches = (key: string) => (command: string[]) => command.slice(1).include
     const ttl = await upstash.redis.ttl(await indexKeyOf('flaky'));
     expect(ttl).toBeGreaterThan(120);
     expect(ttl).toBeLessThanOrEqual(120 + 3600);
+  });
+
+  it('keeps the index entry of a value stored with ttl 0 without expiry when its TTL update fails', async () => {
+    let valueWritten = false;
+    upstash.failWhen((command) => {
+      if (command[0] === 'set' && command[1].endsWith(':forever')) valueWritten = true;
+      return valueWritten && command.some((part) => part.includes(':v2:owner:'));
+    });
+    try {
+      expect(await client.tools.call('remember-value', { key: 'forever', value: 'kept', ttl: 0 })).toBeSuccessful();
+    } finally {
+      upstash.failWhen(() => false);
+    }
+
+    expect(await upstash.redis.ttl(await indexKeyOf('forever'))).toBe(-1);
+  });
+
+  it('leaves the replaced value indexed for as long as it lives when a write stops before its value lands', async () => {
+    expect(await client.tools.call('remember-value', { key: 'lasting', value: 'old' })).toBeSuccessful();
+    const indexKey = await indexKeyOf('lasting');
+    const stopped = upstash.holdWhen(([name, key]) => name === 'set' && key.endsWith(':lasting'));
+
+    const replacing = client.tools.call('remember-value', { key: 'lasting', value: 'new', ttl: 60 });
+    await stopped.held;
+
+    expect(await upstash.redis.get(indexKey)).not.toBeNull();
+    expect(await upstash.redis.ttl(indexKey)).toBe(-1);
+    stopped.release();
+    expect(await replacing).toBeSuccessful();
+    const ttl = await upstash.redis.ttl(indexKey);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(60);
   });
 });
