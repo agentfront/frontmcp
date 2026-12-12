@@ -1,13 +1,26 @@
 // A local-mode server whose providers revoke upstream with onRevoke, on a SQLite vault and a credential source that
 // keeps one credential (e2e/local-auth-upstream-revoke.e2e.spec.ts). REVOCATION_URL is the spec's fake RFC 7009 endpoint.
 // READ_ONLY_SOURCE=1 gives the credential source no delete(), and an expired `billing` credential with a refresh token.
-import type { Credential, CredentialRevokeContext, CredentialSource, CredentialSourceRequest } from '@frontmcp/auth';
+// Else the source deletes conditionally (deleteIf()), and rotates `drive` once while its first revocation runs.
+// UNLISTED_SOURCE=1 gives that source no listConnections().
+import type {
+  Credential,
+  CredentialRevokeContext,
+  CredentialSource,
+  CredentialSourceListRequest,
+  CredentialSourceRequest,
+} from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 import {
+  ARCHIVE_SOURCE_TOKEN,
   BILLING_SOURCE_REFRESH_TOKEN,
+  DRIVE_ROTATED_TOKEN,
+  DRIVE_SOURCE_TOKEN,
+  failingSourceReads,
   MAIL_WORK_SOURCE_TOKEN,
   NOTES_SOURCE_TOKEN,
+  SHEETS_SOURCE_TOKEN,
   UpstreamRevokeApp,
 } from './apps/upstream-revoke';
 
@@ -36,9 +49,13 @@ async function revokeAt(credential: Credential, { provider, reason, signal }: Cr
 const keptBySource = new Map([
   ['notes', NOTES_SOURCE_TOKEN],
   ['mail:work', MAIL_WORK_SOURCE_TOKEN],
+  ['drive', DRIVE_SOURCE_TOKEN],
+  ['sheets', SHEETS_SOURCE_TOKEN],
+  ['archive', ARCHIVE_SOURCE_TOKEN],
 ]);
 const nameOf = (name: string, connection?: string) => (connection ? `${name}:${connection}` : name);
 const readOnly = process.env['READ_ONLY_SOURCE'] === '1';
+const unlisted = process.env['UNLISTED_SOURCE'] === '1';
 const expiredBilling: Credential = {
   type: 'oauth',
   accessToken: 'billing-e2e-source-access-placeholder',
@@ -49,6 +66,7 @@ const expiredBilling: Credential = {
 };
 const source: CredentialSource = {
   get: async ({ provider: name, connection }) => {
+    if (failingSourceReads.has(name)) throw new Error('the credential source is unavailable');
     if (readOnly && name === 'billing' && !connection) return expiredBilling;
     const token = keptBySource.get(nameOf(name, connection));
     return token ? { type: 'bearer', token } : null;
@@ -61,9 +79,17 @@ const source: CredentialSource = {
         }
       }
     },
+    deleteIf: async ({ provider: name, connection }: CredentialSourceRequest, expected: Credential | null) => {
+      const token = expected?.type === 'bearer' ? expected.token : undefined;
+      if (keptBySource.get(nameOf(name, connection)) !== token) return false;
+      keptBySource.delete(nameOf(name, connection));
+      return true;
+    },
   }),
-  listConnections: async ({ provider: name }) =>
-    [...keptBySource.keys()].filter((kept) => kept.startsWith(`${name}:`)).map((kept) => kept.slice(name.length + 1)),
+  ...(!unlisted && {
+    listConnections: async ({ provider: name }: CredentialSourceListRequest) =>
+      [...keptBySource.keys()].filter((kept) => kept.startsWith(`${name}:`)).map((kept) => kept.slice(name.length + 1)),
+  }),
 };
 
 const provider = (name: string) => ({
@@ -104,6 +130,16 @@ const provider = (name: string) => ({
       { ...provider('notes'), onRevoke: revokeAt },
       { ...provider('billing'), onRevoke: revokeAt },
       { ...provider('mail'), connections: true, onRevoke: revokeAt },
+      { ...provider('sheets'), onRevoke: revokeAt },
+      { ...provider('archive'), onRevoke: revokeAt, strictRevoke: true },
+      {
+        ...provider('drive'),
+        // The source rotates its credential after FrontMCP read it, before FrontMCP deletes it
+        onRevoke: async (credential: Credential, context: CredentialRevokeContext) => {
+          await revokeAt(credential, context);
+          if (keptBySource.get('drive') === DRIVE_SOURCE_TOKEN) keptBySource.set('drive', DRIVE_ROTATED_TOKEN);
+        },
+      },
     ],
   },
   transport: {

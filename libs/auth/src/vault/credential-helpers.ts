@@ -4,6 +4,8 @@
  * Shared utilities for credential handling.
  */
 
+import { canonicalJson } from '@frontmcp/utils';
+
 import type { Credential } from '../session';
 import type { CredentialFactoryContext, CredentialScope } from './auth-providers.types';
 
@@ -12,6 +14,16 @@ export function isLiveCredential(credential: Credential | null | undefined): cre
   if (!credential) return false;
   const expiresAt = extractCredentialExpiry(credential);
   return expiresAt === undefined || Date.now() < expiresAt;
+}
+
+/** Whether two credentials are the same, whatever the order of their members. */
+export function sameCredential(a: Credential | null | undefined, b: Credential | null | undefined): boolean {
+  if (!a || !b) return (a ?? undefined) === (b ?? undefined);
+  try {
+    return canonicalJson(a) === canonicalJson(b);
+  } catch {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
 }
 
 /**

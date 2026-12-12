@@ -376,4 +376,18 @@ describe('authProvidersVault.source', () => {
       } as unknown as Parameters<typeof FrontMcpInstance.createDirect>[0]),
     ).rejects.toThrow(/authProvidersVault.source must implement CredentialSource/);
   });
+
+  it('refuses a source with deleteIf() but no delete() at startup', async () => {
+    await expect(
+      FrontMcpInstance.createDirect({
+        info: { name: 'vault-source', version: '1.0.0' },
+        apps: [DeskApp],
+        logging: { level: LogLevel.Off },
+        authProvidersVault: {
+          providers: [crm],
+          source: { get: async () => null, deleteIf: async () => true },
+        },
+      }),
+    ).rejects.toThrow(/deleteIf\(\) without delete\(\)/);
+  });
 });

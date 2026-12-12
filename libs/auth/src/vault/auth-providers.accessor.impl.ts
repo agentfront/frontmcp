@@ -5,7 +5,7 @@
  * Handles caching, vault storage, lazy loading, and credential refresh.
  */
 
-import { base64Encode, canonicalJson } from '@frontmcp/utils';
+import { base64Encode } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import {
@@ -46,7 +46,7 @@ import {
   parseCredentialName,
 } from './credential-connection';
 import { credentialFailureOf, logCredentialError } from './credential-failure';
-import { extractCredentialExpiry, isLiveCredential as isLive } from './credential-helpers';
+import { extractCredentialExpiry, isLiveCredential as isLive, sameCredential } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
 import { withRedactedSerialization } from './credential-secrets';
 
@@ -60,6 +60,12 @@ interface CredentialTarget {
 function connectionField(connection: string | undefined): { connection?: string } {
   return connection === undefined ? {} : { connection };
 }
+
+/** A credential the source could not be read for during a revocation, so `onRevoke` was not given it. */
+const UNREAD_IN_SOURCE = Symbol('unread in the credential source');
+
+/** What the credential source gave a revocation's `onRevoke`, by credential name: what `deleteIf()` expects. */
+type ReadFromSource = Map<string, Credential | null | typeof UNREAD_IN_SOURCE>;
 
 /** A credential the source deleting failed for, with the error. */
 interface SourceDeleteFailure {
@@ -96,14 +102,23 @@ function noteUnappliedGetOptions(logger: AuthLogger | undefined): void {
   );
 }
 
-/** Whether two credentials are the same, whatever the order of their members. */
-function sameCredential(a: Credential | undefined, b: Credential | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b;
+/** A copy of what a source handed out, member by member; a member that can't be copied (a function, a Map holding one) is kept as is. */
+function snapshotOf<T>(value: T): T {
   try {
-    return canonicalJson(a) === canonicalJson(b);
+    return structuredClone(value);
   } catch {
-    return JSON.stringify(a) === JSON.stringify(b);
+    if (Array.isArray(value)) return value.map((item: unknown) => snapshotOf(item)) as T;
+    if (isPlainObject(value)) {
+      return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, snapshotOf(member)])) as T;
+    }
+    return value;
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 /** A copy the refresh function can't change, so the credential it was given is still known after it ran. */
@@ -349,15 +364,16 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     await this.oneChangeAtATime(async () => {
       const sourceRequest = this.sourceRequest(target, config.scope);
       await this.refuseWhereSourceKeeps([sourceRequest], 'revoke');
+      const readFromSource: ReadFromSource = new Map();
       const revokedUpstream = await this.vault.revokeUpstream(
         this.context.sessionId,
         target.name,
         config.scope,
         this.userId,
         this.caller,
-        this.outsideVault(),
+        this.outsideVault(readFromSource),
       );
-      await this.deleteFromSource([sourceRequest]);
+      await this.deleteFromSource([sourceRequest], readFromSource);
       this.cache.invalidate(target.name);
       await this.vault.revokeCredential(
         this.context.sessionId,
@@ -382,10 +398,17 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     const inVault = this.userId !== undefined || !this.context.sessionId.startsWith(UNIDENTIFIED_SESSION_PREFIX);
     return this.oneChangeAtATime(async () => {
       await this.refuseWhereSourceKeeps(requests, 'revoke');
+      this.refuseUnlistedConnections(requests);
+      const readFromSource: ReadFromSource = new Map();
       const revokedUpstream = inVault
-        ? await this.vault.revokeAllUpstream(this.context.sessionId, this.userId, this.caller, this.outsideVault())
+        ? await this.vault.revokeAllUpstream(
+            this.context.sessionId,
+            this.userId,
+            this.caller,
+            this.outsideVault(readFromSource),
+          )
         : undefined;
-      const failures = await this.deleteFromSource(requests);
+      const failures = await this.deleteFromSource(requests, inVault ? readFromSource : undefined);
       // No change mark is written for such a caller, so this request's own loads still running are dropped here
       if (!inVault) this.revocations++;
       if (failures.length > 0) {
@@ -658,16 +681,33 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
   /**
    * The credential source as the vault asks it for a credential to revoke upstream, expired or not, by the provider's
    * own scope, and for the named connections it keeps (`listConnections()`). A source without `delete()` gives none:
-   * it would keep a credential revoked upstream.
+   * it would keep a credential revoked upstream. What it gives is noted in `readFromSource`, by credential name.
    */
-  private outsideVault(): CredentialOutsideVault | undefined {
+  private outsideVault(readFromSource: ReadFromSource): CredentialOutsideVault | undefined {
     const source = this.source;
     if (!source?.delete) return undefined;
     return {
       get: async ({ provider, connection, scope }) => {
         if (this.registry.get(provider)?.scope !== scope) return null;
-        return this.askSource(this.sourceRequest({ provider, connection }, scope), (request) => source.get(request));
+        const name = credentialNameOf(provider, connection);
+        try {
+          const credential = await this.askSource(this.sourceRequest({ provider, connection }, scope), (request) =>
+            source.get(request),
+          );
+          if (!source.deleteIf) {
+            readFromSource.set(name, credential);
+            return credential;
+          }
+          // Copies: a source that changes the object it returned in place never changes what onRevoke and deleteIf() see
+          const seen = credential && snapshotOf(credential);
+          readFromSource.set(name, seen);
+          return seen && snapshotOf(seen);
+        } catch (error) {
+          readFromSource.set(name, UNREAD_IN_SOURCE);
+          throw error;
+        }
       },
+      ...(source.deleteIf && { rotates: true }),
       ...(source.listConnections && {
         connections: (provider: string, scope: CredentialScope) => this.connectionsInSource(provider, scope),
       }),
@@ -840,21 +880,79 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     }
   }
 
-  /** Delete the caller's credentials from a credential source that can, and answer the ones it could not delete. */
-  private async deleteFromSource(requests: CredentialSourceRequest[]): Promise<SourceDeleteFailure[]> {
+  /**
+   * Refuse, before anything changes, a `revokeAll()` a source with `deleteIf()` and no `listConnections()` can't follow
+   * for a provider with `connections: true` and `onRevoke`: `onRevoke` would never see the named connections only the
+   * source keeps, and `delete()` of them all would also take one rotated after its conditional delete.
+   */
+  private refuseUnlistedConnections(requests: CredentialSourceRequest[]): void {
+    if (!this.source?.deleteIf || this.source.listConnections) return;
+    const refused = requests.find(
+      ({ provider, allConnections }) => allConnections && this.vault.revokesUpstream(provider),
+    );
+    if (refused) {
+      throw new CredentialChangeRefusedError(
+        refused.provider,
+        'revoke',
+        'authProvidersVault.source has deleteIf() but no listConnections(), so its named connections could not be revoked upstream',
+      );
+    }
+  }
+
+  /**
+   * Delete the caller's credentials from a credential source that can, and answer the ones it could not delete.
+   * `readFromSource` is undefined when no upstream revocation ran.
+   */
+  private async deleteFromSource(
+    requests: CredentialSourceRequest[],
+    readFromSource: ReadFromSource | undefined,
+  ): Promise<SourceDeleteFailure[]> {
     const sourceDelete = this.source?.delete?.bind(this.source);
     if (!sourceDelete) return [];
+    const deleteOne = (request: CredentialSourceRequest) =>
+      this.deleteAsRevoked(request, readFromSource, (asked) => this.askSource(asked, sourceDelete));
     if (requests.length === 1) {
-      await this.askSource(requests[0], sourceDelete);
+      await deleteOne(requests[0]);
       return [];
     }
     const failures: SourceDeleteFailure[] = [];
     for (const request of requests) {
-      await this.askSource(request, sourceDelete).catch((error: unknown) =>
-        failures.push({ provider: request.provider, error }),
-      );
+      await deleteOne(request).catch((error: unknown) => failures.push({ provider: request.provider, error }));
     }
     return failures;
+  }
+
+  /**
+   * Delete a request's credentials from the source. With `deleteIf()`, a provider with `onRevoke` is deleted only as
+   * `onRevoke` saw it: each credential it was given while the source still keeps it. One the source rotated in since,
+   * or could not be read, is kept, and the call throws once every other one was tried, so calling again revokes it.
+   */
+  private async deleteAsRevoked(
+    request: CredentialSourceRequest,
+    readFromSource: ReadFromSource | undefined,
+    sourceDelete: (request: CredentialSourceRequest) => Promise<void>,
+  ): Promise<void> {
+    const deleteIf = this.source?.deleteIf?.bind(this.source);
+    if (!deleteIf || !readFromSource || !this.vault.revokesUpstream(request.provider)) return sourceDelete(request);
+    const ownName = credentialNameOf(request.provider, request.connection);
+    const revoked = [...readFromSource].filter(([name]) => {
+      const { provider, connection } = parseCredentialName(name);
+      return provider === request.provider && (request.allConnections || connection === request.connection);
+    });
+    if (!readFromSource.has(ownName)) revoked.push([ownName, UNREAD_IN_SOURCE]);
+    const kept: string[] = [];
+    for (const [name, expected] of revoked) {
+      const asked = this.sourceRequest(parseCredentialName(name), request.scope);
+      if (expected === UNREAD_IN_SOURCE || !(await this.askSource(asked, (each) => deleteIf(each, expected)))) {
+        kept.push(name);
+      }
+    }
+    if (kept.length > 0) {
+      throw new CredentialStorageError(
+        `authProvidersVault.source keeps the credentials of ${kept.map((name) => `"${name}"`).join(', ')}: they could ` +
+          'not be read, or changed while they were revoked upstream; calling again revokes them',
+      );
+    }
   }
 
   /**

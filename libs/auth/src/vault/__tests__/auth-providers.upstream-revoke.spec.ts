@@ -44,6 +44,11 @@ async function setUp(providers: CredentialProviderConfig[], source?: CredentialS
     pepper: 'upstream-revoke-spec',
     source,
     knownProviders: () => registry.getNames(),
+    connectionProviders: (scope) =>
+      registry.getNames().filter((name) => {
+        const config = registry.get(name);
+        return config?.connections === true && config.scope === scope;
+      }),
     upstreamRevoker: createUpstreamRevoker(registry, logger as unknown as AuthLogger, (use) => void uses.push(use)),
   });
   jest.spyOn(storage, 'delete').mockImplementation(async (key) => {
@@ -330,6 +335,27 @@ describe('onRevoke', () => {
     },
   );
 
+  it('hands onRevoke the very credential a source without deleteIf() gave, a function in it included', async () => {
+    const credential: Credential = {
+      type: 'custom',
+      customType: 'signer',
+      data: { key: CRM_TOKEN, sign: () => 'signature' },
+    };
+    const given: Credential[] = [];
+    const deleted: string[] = [];
+    const source: CredentialSource = {
+      get: async () => credential,
+      delete: async ({ provider: name }) => void deleted.push(name),
+    };
+    const env = await setUp([provider('crm', { onRevoke: async (each) => void given.push(each) })], source);
+
+    await env.accessor.revoke('crm');
+
+    expect(given).toHaveLength(1);
+    expect(given[0]).toBe(credential);
+    expect(deleted).toEqual(['crm']);
+  });
+
   it('revokes a credential when a source without delete() keeps only an expired one of a provider without onRevoke', async () => {
     const expired: Credential = { type: 'bearer', token: CRM_TOKEN, expiresAt: Date.now() - 1000 };
     const env = await setUp([provider('crm')], { get: async () => expired });
@@ -421,5 +447,308 @@ describe('onRevoke', () => {
     await env.accessor.revoke('crm');
     expect(revoked.map(({ token }) => token)).toEqual([CRM_TOKEN, 'crm-replacement']);
     expect(await env.accessor.has('crm')).toBe(false);
+  });
+});
+
+describe('a credential source with deleteIf(), which rotates its own credentials', () => {
+  const DRIVE_FIRST = 'drive-placeholder-first';
+  const DRIVE_ROTATED = 'drive-placeholder-rotated';
+
+  /** A source keeping bearer tokens by provider, deleting one only while it keeps the token expected. */
+  function rotatingSource(kept: Map<string, string>, steps: string[] = []): CredentialSource {
+    const tokenOf = (credential: Credential | null) => (credential?.type === 'bearer' ? credential.token : undefined);
+    return {
+      get: async ({ provider: name }) => {
+        const token = kept.get(name);
+        return token ? { type: 'bearer', token } : null;
+      },
+      delete: async ({ provider: name }) => {
+        steps.push(`source.delete ${name}`);
+        kept.delete(name);
+      },
+      deleteIf: async ({ provider: name }, expected) => {
+        steps.push(`source.deleteIf ${name}`);
+        if (kept.get(name) !== tokenOf(expected)) return false;
+        kept.delete(name);
+        return true;
+      },
+    };
+  }
+
+  it('keeps a credential the source rotated in while it was revoked upstream, and revokes it on the next call', async () => {
+    const revoked: Revoked[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const record = recording(revoked);
+    const env = await setUp(
+      [
+        provider('drive', {
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            // The source rotates its credential after FrontMCP read it, before FrontMCP deletes it
+            if (kept.get('drive') === DRIVE_FIRST) kept.set('drive', DRIVE_ROTATED);
+          },
+        }),
+      ],
+      rotatingSource(kept),
+    );
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialStorageError);
+    expect(kept.get('drive')).toBe(DRIVE_ROTATED);
+
+    await env.accessor.revoke('drive');
+
+    expect(revoked.map(({ token }) => token)).toEqual([DRIVE_FIRST, DRIVE_ROTATED]);
+    expect(kept.has('drive')).toBe(false);
+    expect(await env.accessor.has('drive')).toBe(false);
+  });
+
+  it("gives onRevoke the source's credential too when it rotated past the vault's copy", async () => {
+    const revoked: Revoked[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const env = await setUp([provider('drive', { onRevoke: recording(revoked) })], rotatingSource(kept));
+    // The vault keeps the credential the source gave; the source rotates it later
+    expect(await env.accessor.get('drive')).toMatchObject({ credential: { token: DRIVE_FIRST } });
+    kept.set('drive', DRIVE_ROTATED);
+
+    await env.accessor.revoke('drive');
+
+    expect(revoked.map(({ token }) => token)).toEqual([DRIVE_FIRST, DRIVE_ROTATED]);
+    expect(kept.has('drive')).toBe(false);
+    expect(await env.accessor.has('drive')).toBe(false);
+  });
+
+  it('on revokeAll(), keeps only the credential the source rotated in, and deletes the others', async () => {
+    const revoked: Revoked[] = [];
+    const kept = new Map([
+      ['drive', DRIVE_FIRST],
+      ['notes', 'notes-placeholder'],
+    ]);
+    const record = recording(revoked);
+    const env = await setUp(
+      [
+        provider('drive', {
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            if (kept.get('drive') === DRIVE_FIRST) kept.set('drive', DRIVE_ROTATED);
+          },
+        }),
+        provider('notes', { onRevoke: record }),
+      ],
+      rotatingSource(kept),
+    );
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialStorageError);
+    expect([...kept]).toEqual([['drive', DRIVE_ROTATED]]);
+
+    await env.accessor.revokeAll();
+
+    expect(revoked.map(({ token }) => token).sort()).toEqual([DRIVE_FIRST, DRIVE_ROTATED, 'notes-placeholder']);
+    expect(kept.size).toBe(0);
+  });
+
+  it('keeps a credential the source could not be read for, as onRevoke was never given it', async () => {
+    const steps: string[] = [];
+    const revoked: Revoked[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const source = rotatingSource(kept, steps);
+    source.get = async () => {
+      throw new Error('source unavailable');
+    };
+    const env = await setUp([provider('drive', { onRevoke: recording(revoked) })], source);
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialStorageError);
+
+    expect(revoked).toEqual([]);
+    expect(steps).toEqual([]);
+    expect(kept.get('drive')).toBe(DRIVE_FIRST);
+  });
+
+  it('offers every connection to deleteIf() before throwing for the ones the source rotated', async () => {
+    const kept = new Map([
+      ['mail:work', 'mail-work-placeholder'],
+      ['mail:home', 'mail-home-placeholder'],
+    ]);
+    const nameOf = (name: string, connection?: string) => (connection ? `${name}:${connection}` : name);
+    const record = recording([]);
+    const source: CredentialSource = {
+      get: async ({ provider: name, connection }) => {
+        const token = kept.get(nameOf(name, connection));
+        return token ? { type: 'bearer', token } : null;
+      },
+      delete: async () => undefined,
+      deleteIf: async ({ provider: name, connection }, expected) => {
+        const key = nameOf(name, connection);
+        if (kept.get(key) !== (expected?.type === 'bearer' ? expected.token : undefined)) return false;
+        kept.delete(key);
+        return true;
+      },
+      listConnections: async () => ['work', 'home'],
+    };
+    const env = await setUp(
+      [
+        provider('mail', {
+          connections: true,
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            if (context.connection === 'work') kept.set('mail:work', 'mail-work-rotated');
+          },
+        }),
+      ],
+      source,
+    );
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(/"mail:work"/);
+
+    expect([...kept]).toEqual([['mail:work', 'mail-work-rotated']]);
+  });
+
+  it('refuses revokeAll() of a provider with connections when the source has deleteIf() but no listConnections()', async () => {
+    const steps: string[] = [];
+    const revoked: Revoked[] = [];
+    const kept = new Map([['mail', 'mail-placeholder']]);
+    const env = await setUp(
+      [provider('mail', { connections: true, onRevoke: recording(revoked) })],
+      rotatingSource(kept, steps),
+    );
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialChangeRefusedError);
+
+    expect(revoked).toEqual([]);
+    expect(steps).toEqual([]);
+    expect(kept.get('mail')).toBe('mail-placeholder');
+  });
+
+  it("with strictRevoke, still gives onRevoke the source's credential when the vault's copy fails, and deletes neither", async () => {
+    const tried: string[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const env = await setUp(
+      [
+        provider('drive', {
+          strictRevoke: true,
+          onRevoke: async (credential) => {
+            const token = credential.type === 'bearer' ? credential.token : '';
+            tried.push(token);
+            if (token === DRIVE_FIRST) throw new Error('revocation endpoint refused the vault copy');
+          },
+        }),
+      ],
+      rotatingSource(kept),
+    );
+    await env.accessor.get('drive');
+    kept.set('drive', DRIVE_ROTATED);
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialProviderFailedError);
+
+    expect(tried.sort()).toEqual([DRIVE_FIRST, DRIVE_ROTATED].sort());
+    expect(kept.get('drive')).toBe(DRIVE_ROTATED);
+    expect(await env.accessor.has('drive')).toBe(true);
+  });
+
+  it('gives deleteIf() the value onRevoke revoked, though the source changed the object it returned in place', async () => {
+    const revoked: Revoked[] = [];
+    const record = recording(revoked);
+    // The source hands out the object it keeps, and rotates by changing it in place
+    let stored: { type: 'bearer'; token: string } | null = { type: 'bearer', token: DRIVE_FIRST };
+    const source: CredentialSource = {
+      get: async () => stored,
+      delete: async () => {
+        stored = null;
+      },
+      deleteIf: async (_request, expected) => {
+        if (stored?.token !== (expected?.type === 'bearer' ? expected.token : undefined)) return false;
+        stored = null;
+        return true;
+      },
+    };
+    const env = await setUp(
+      [
+        provider('drive', {
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            if (stored?.token === DRIVE_FIRST) stored.token = DRIVE_ROTATED;
+          },
+        }),
+      ],
+      source,
+    );
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialStorageError);
+    expect(stored).toEqual({ type: 'bearer', token: DRIVE_ROTATED });
+
+    await env.accessor.revoke('drive');
+
+    expect(revoked.map(({ token }) => token)).toEqual([DRIVE_FIRST, DRIVE_ROTATED]);
+    expect(stored).toBeNull();
+  });
+
+  it('hands onRevoke a credential holding a function, and deletes it as the source answers', async () => {
+    const sign = () => 'signature';
+    let stored: Credential | null = { type: 'custom', customType: 'signer', data: { key: DRIVE_FIRST, sign } };
+    const given: Credential[] = [];
+    const expectedValues: Array<Credential | null> = [];
+    const source: CredentialSource = {
+      get: async () => stored,
+      delete: async () => {
+        stored = null;
+      },
+      deleteIf: async (_request, expected) => {
+        expectedValues.push(expected);
+        const keyOf = (credential: Credential | null) =>
+          credential?.type === 'custom' ? credential.data['key'] : undefined;
+        if (keyOf(stored) !== keyOf(expected)) return false;
+        stored = null;
+        return true;
+      },
+    };
+    const env = await setUp(
+      [provider('drive', { onRevoke: async (credential) => void given.push(credential) })],
+      source,
+    );
+
+    await env.accessor.revoke('drive');
+
+    expect(given).toEqual([{ type: 'custom', customType: 'signer', data: { key: DRIVE_FIRST, sign } }]);
+    expect(expectedValues).toEqual(given);
+    expect(stored).toBeNull();
+  });
+
+  it('keeps a Map in a credential it cannot copy as the source gave it', async () => {
+    const signers = new Map([['main', () => 'signature']]);
+    let stored: Credential | null = { type: 'custom', customType: 'signer', data: { key: DRIVE_FIRST, signers } };
+    const given: Credential[] = [];
+    const expectedValues: Array<Credential | null> = [];
+    const source: CredentialSource = {
+      get: async () => stored,
+      delete: async () => {
+        stored = null;
+      },
+      deleteIf: async (_request, expected) => {
+        expectedValues.push(expected);
+        stored = null;
+        return true;
+      },
+    };
+    const env = await setUp(
+      [provider('drive', { onRevoke: async (credential) => void given.push(credential) })],
+      source,
+    );
+
+    await env.accessor.revoke('drive');
+
+    const signersOf = (credential: Credential | null | undefined) =>
+      credential?.type === 'custom' ? credential.data['signers'] : undefined;
+    expect(signersOf(given[0])).toBe(signers);
+    expect(signersOf(expectedValues[0])).toBe(signers);
+  });
+
+  it('deletes with delete(), as before, the credential of a provider without onRevoke', async () => {
+    const steps: string[] = [];
+    const kept = new Map([['jira', 'jira-placeholder']]);
+    const env = await setUp([provider('jira')], rotatingSource(kept, steps));
+
+    await env.accessor.revoke('jira');
+
+    expect(steps).toEqual(['source.delete jira']);
+    expect(kept.size).toBe(0);
   });
 });

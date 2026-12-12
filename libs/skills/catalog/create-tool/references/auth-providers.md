@@ -588,6 +588,18 @@ const nangoSource: CredentialSource = {
   of a provider with `onRevoke` (an expired one may still hold a refresh token): `onRevoke` gets no credential only the
   source keeps, which the source would keep after it was revoked upstream. When `delete()` fails for some
   providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
+- `deleteIf(request, expected)` (optional, beside `delete()`) is for a source that rotates its own credentials. For a
+  provider with `onRevoke`, `revoke()` and `revokeAll()` call it in place of `delete()`, once per connection, with the
+  credential `onRevoke` was given from the source (null when it kept none). It deletes only while the source still
+  keeps `expected` and answers whether it did. `expected` is a copy taken when FrontMCP read it, and `onRevoke` gets another
+  copy of the same value, so compare it by value (the token, or a version the source keeps in the credential), never
+  by reference. A member that can't be copied, such as a function, is in both as the source handed it out. A credential the source rotated in since, or one `get()` failed to read
+  so `onRevoke` never saw it, is kept; every other connection is still tried, then the call throws
+  `CredentialStorageError`, and calling again revokes the kept ones upstream too. With `deleteIf()`, `onRevoke` is
+  also given the source's credential when it differs from the copy the vault keeps, and both are tried even when one
+  fails. `revokeAll()` of a provider with `connections: true` and `onRevoke` needs `listConnections()` too: without
+  it the call is refused with `CredentialChangeRefusedError` before anything changes. A source with `deleteIf()` and no
+  `delete()` is refused at startup.
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes,
   and with `listConnections()` the vault's `deleteUser()` is refused with `CredentialChangeRefusedError`, before any
   `onRevoke` runs, while the source lists a connection of the user whose credential is live, or one `onRevoke` would
