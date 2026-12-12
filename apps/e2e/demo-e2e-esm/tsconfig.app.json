@@ -9,6 +9,6 @@
     "experimentalDecorators": true,
     "declaration": true
   },
-  "exclude": ["jest.config.ts", "jest.e2e.config.ts", "src/**/*.spec.ts", "e2e/**/*.ts"],
-  "include": ["src/**/*.ts"]
+  "exclude": ["jest.config.ts", "jest.e2e.config.ts", "src/**/*.spec.ts", "e2e/**/*.ts", "browser-app/vite.config.ts"],
+  "include": ["src/**/*.ts", "browser-app/**/*.ts"]
 }

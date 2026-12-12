@@ -247,6 +247,13 @@ packages.set('@test/esm-full', {
 // ═══════════════════════════════════════════════════════════════════
 
 function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+  // The browser E2E loads packages from a page on another port, as a browser loads them from esm.sh
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, { 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST' });
+    res.end();
+    return;
+  }
   const url = req.url ?? '/';
   const urlObj = new URL(url, `http://127.0.0.1:${port}`);
   let pathname: string;

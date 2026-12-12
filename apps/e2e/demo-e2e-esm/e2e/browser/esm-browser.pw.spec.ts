@@ -80,6 +80,8 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     const results = await page.evaluate(() => (window as unknown as { __ESM_RESULTS__: unknown }).__ESM_RESULTS__);
     const r = results as { success: boolean; error?: string; toolNames: string[] };
 
+    // The error the app caught, so a failure says why
+    expect(r.error).toBeUndefined();
     expect(r.success).toBe(true);
     expect(r.toolNames).toContain('esm.echo');
     expect(r.toolNames).toContain('esm.add');
@@ -93,8 +95,10 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     });
 
     const results = await page.evaluate(() => (window as unknown as { __ESM_RESULTS__: unknown }).__ESM_RESULTS__);
-    const r = results as { success: boolean; echoResult: { content: Array<{ text: string }> } };
+    const r = results as { success: boolean; error?: string; echoResult: { content: Array<{ text: string }> } };
 
+    // The error the app caught, so a failure says why
+    expect(r.error).toBeUndefined();
     expect(r.success).toBe(true);
     expect(r.echoResult.content[0].text).toContain('browser-hello');
   });
@@ -106,8 +110,10 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     });
 
     const results = await page.evaluate(() => (window as unknown as { __ESM_RESULTS__: unknown }).__ESM_RESULTS__);
-    const r = results as { success: boolean; addResult: { content: Array<{ text: string }> } };
+    const r = results as { success: boolean; error?: string; addResult: { content: Array<{ text: string }> } };
 
+    // The error the app caught, so a failure says why
+    expect(r.error).toBeUndefined();
     expect(r.success).toBe(true);
     expect(r.addResult.content[0].text).toBe('12'); // 5 + 7
   });
@@ -119,8 +125,10 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     });
 
     const results = await page.evaluate(() => (window as unknown as { __ESM_RESULTS__: unknown }).__ESM_RESULTS__);
-    const r = results as { success: boolean; greetResult: { content: Array<{ text: string }> } };
+    const r = results as { success: boolean; error?: string; greetResult: { content: Array<{ text: string }> } };
 
+    // The error the app caught, so a failure says why
+    expect(r.error).toBeUndefined();
     expect(r.success).toBe(true);
     expect(r.greetResult.content[0].text).toContain('Browser');
   });
@@ -132,8 +140,10 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     });
 
     const results = await page.evaluate(() => (window as unknown as { __ESM_RESULTS__: unknown }).__ESM_RESULTS__);
-    const r = results as { success: boolean; resourceUris: string[] };
+    const r = results as { success: boolean; error?: string; resourceUris: string[] };
 
+    // The error the app caught, so a failure says why
+    expect(r.error).toBeUndefined();
     expect(r.success).toBe(true);
     expect(r.resourceUris).toContain('esm://status');
   });
@@ -145,8 +155,10 @@ test.describe('Full FrontMCP in Browser with ESM Loading', () => {
     });
 
     const results = await page.evaluate(() => (window as unknown as { __ESM_RESULTS__: unknown }).__ESM_RESULTS__);
-    const r = results as { success: boolean; promptNames: string[] };
+    const r = results as { success: boolean; error?: string; promptNames: string[] };
 
+    // The error the app caught, so a failure says why
+    expect(r.error).toBeUndefined();
     expect(r.success).toBe(true);
     expect(r.promptNames).toContain('multi.greeting-prompt');
   });
