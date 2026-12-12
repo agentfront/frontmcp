@@ -1,4 +1,5 @@
 import {
+  acceptsIssuingServer,
   anonymousScopesOf,
   clientAuthMethodToRecord,
   createSecureStore,
@@ -25,7 +26,6 @@ import {
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
-  namesAnotherServer,
   refreshTokenFamilyOfCode,
   requiresSignedInBrowser,
   reservePrincipalClaims,
@@ -835,8 +835,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Whether nothing configures this server's address, so the issuer and resource of its tokens follow each request: no `issuer` (`local.issuer`), `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `expectedAudience`
-   * (local and remote mode) or allowed hosts.
+   * Whether nothing configures this server's address, so the issuer and resource of its tokens follow each request:
+   * no `issuer` (`local.issuer`), `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `expectedAudience` (local and remote
+   * mode) or allowed hosts.
    */
   addressFollowsRequest(): boolean {
     const options = this.options;
@@ -845,11 +846,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
     if (isOrchestratedMode(options) && options.expectedAudience !== undefined) return false;
     return !checkedAllowedHosts(this.scope)?.length;
-  }
-
-  /** A token naming another server is not this server's while its address follows the request; one naming none may be. */
-  private namesThisServer(payload: Record<string, unknown>): boolean {
-    return !namesAnotherServer(payload, this.serverName) || !this.addressFollowsRequest();
   }
 
   /**
@@ -1307,7 +1303,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (expectedAudience !== undefined && !audienceMatchesResource(payload.aud, expectedAudience)) {
         return { ok: false, error: 'Token audience does not match this resource', failure: 'wrong_audience' };
       }
-      if (!this.namesThisServer(payload)) {
+      if (
+        !acceptsIssuingServer(payload, {
+          serverName: this.serverName,
+          addressConfigured: !this.addressFollowsRequest(),
+        })
+      ) {
         return { ok: false, error: 'Token was issued by another server' };
       }
       return {

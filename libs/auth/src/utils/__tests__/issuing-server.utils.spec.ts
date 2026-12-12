@@ -1,4 +1,4 @@
-import { ISSUING_SERVER_CLAIM, issuingServerClaim, namesAnotherServer } from '../issuing-server.utils';
+import { acceptsIssuingServer, ISSUING_SERVER_CLAIM, issuingServerClaim } from '../issuing-server.utils';
 
 describe('issuing server claim', () => {
   it('is frontmcp_server, set to the server name', () => {
@@ -12,22 +12,33 @@ describe('issuing server claim', () => {
   });
 });
 
-describe('namesAnotherServer', () => {
-  it('is false for claims that name this server or name none', () => {
-    expect(namesAnotherServer({ frontmcp_server: 'desk' }, 'desk')).toBe(false);
-    expect(namesAnotherServer({ sub: 'user-1' }, 'desk')).toBe(false);
-    expect(namesAnotherServer({}, undefined)).toBe(false);
+describe('acceptsIssuingServer', () => {
+  const unconfigured = { serverName: 'desk', addressConfigured: false };
+  const configured = { serverName: 'desk', addressConfigured: true };
+
+  it('accepts a token that names this server, with or without a configured address', () => {
+    expect(acceptsIssuingServer({ frontmcp_server: 'desk' }, unconfigured)).toBe(true);
+    expect(acceptsIssuingServer({ frontmcp_server: 'desk' }, configured)).toBe(true);
   });
 
-  it('is true for claims that name another server, or any server when this one has no name', () => {
-    expect(namesAnotherServer({ frontmcp_server: 'billing' }, 'desk')).toBe(true);
-    expect(namesAnotherServer({ frontmcp_server: 'desk' }, undefined)).toBe(true);
-    expect(namesAnotherServer({ frontmcp_server: '' }, 'desk')).toBe(true);
+  it('accepts a token that names no server, with or without a configured address', () => {
+    expect(acceptsIssuingServer({ sub: 'user-1' }, unconfigured)).toBe(true);
+    expect(acceptsIssuingServer({ sub: 'user-1' }, configured)).toBe(true);
   });
 
-  it('compares the value exactly, whatever its type', () => {
-    expect(namesAnotherServer({ frontmcp_server: 'Desk' }, 'desk')).toBe(true);
-    expect(namesAnotherServer({ frontmcp_server: ['desk'] }, 'desk')).toBe(true);
-    expect(namesAnotherServer({ frontmcp_server: null }, 'desk')).toBe(true);
+  it('accepts a token that names another server only with a configured address', () => {
+    expect(acceptsIssuingServer({ frontmcp_server: 'billing' }, unconfigured)).toBe(false);
+    expect(acceptsIssuingServer({ frontmcp_server: 'billing' }, configured)).toBe(true);
+  });
+
+  it('without a configured address, compares the value exactly, and a server with no name accepts none named', () => {
+    expect(acceptsIssuingServer({ frontmcp_server: 'Desk' }, unconfigured)).toBe(false);
+    expect(acceptsIssuingServer({ frontmcp_server: ['desk'] }, unconfigured)).toBe(false);
+    expect(acceptsIssuingServer({ frontmcp_server: null }, unconfigured)).toBe(false);
+    expect(acceptsIssuingServer({ frontmcp_server: '' }, unconfigured)).toBe(false);
+    expect(acceptsIssuingServer({ frontmcp_server: 'desk' }, { serverName: undefined, addressConfigured: false })).toBe(
+      false,
+    );
+    expect(acceptsIssuingServer({}, { serverName: undefined, addressConfigured: false })).toBe(true);
   });
 });

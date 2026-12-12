@@ -42,7 +42,7 @@ function createProviders() {
 async function makeAuth(options: Record<string, unknown>) {
   const providers = createProviders();
   const auth = new LocalPrimaryAuth(
-    { fullPath: '', onDispose: jest.fn() } as never,
+    { fullPath: '', metadata: {}, onDispose: jest.fn() } as never,
     providers.registry,
     options as never,
   );
