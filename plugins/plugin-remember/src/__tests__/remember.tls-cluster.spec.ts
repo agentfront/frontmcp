@@ -15,6 +15,10 @@ import RememberPlugin from '../remember.plugin';
 const SEED = process.env['REDIS_CLUSTER_TLS_SEED'];
 const PASSWORD = process.env['REDIS_CLUSTER_TLS_PASSWORD'] ?? '';
 const describeTls = SEED && process.env['NODE_EXTRA_CA_CERTS'] ? describe : describe.skip;
+// scripts/redis-cluster-specs.sh sets REDIS_CLUSTER_REQUIRED: there a missing cluster fails instead of skipping
+if (!(SEED && process.env['NODE_EXTRA_CA_CERTS']) && process.env['REDIS_CLUSTER_REQUIRED']) {
+  throw new Error('REDIS_CLUSTER_REQUIRED is set, but REDIS_CLUSTER_TLS_SEED or NODE_EXTRA_CA_CERTS is not');
+}
 
 describeTls('RememberPlugin global-store on a TLS cluster named by a rediss:// seed', () => {
   it('stores and reads over the TLS the seed asks for', async () => {

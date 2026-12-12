@@ -22,6 +22,10 @@ const NODES = (process.env['REDIS_CLUSTER_NODES'] ?? '')
   });
 
 const describeCluster = NODES.length > 0 ? describe : describe.skip;
+// scripts/redis-cluster-specs.sh sets REDIS_CLUSTER_REQUIRED: there a missing cluster fails instead of skipping
+if (NODES.length === 0 && process.env['REDIS_CLUSTER_REQUIRED']) {
+  throw new Error('REDIS_CLUSTER_REQUIRED is set, but REDIS_CLUSTER_NODES lists no node');
+}
 
 const SECRET = 'a-stable-secret-of-at-least-32-bytes';
 

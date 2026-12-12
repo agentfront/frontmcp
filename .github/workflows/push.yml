@@ -637,6 +637,74 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # The specs that need a Redis Cluster skip without one, so nothing else in CI runs them. This job starts a plain
+  # and a TLS cluster in Docker and runs them all with scripts/redis-cluster-specs.sh, where a spec that finds no
+  # cluster fails. It runs on every push to main and release/**, and otherwise when the change can affect Redis.
+  redis-cluster-specs:
+    name: "Redis Cluster specs"
+    needs: [setup, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NX_DAEMON: "false"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide whether to run
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT $REF" in
+            "push refs/heads/main" | "push refs/heads/release/"*)
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          # A pull request is checked out as its merge commit, whose first parent is the base branch
+          if [ "$EVENT" = "pull_request" ]; then
+            base="HEAD^1"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          redis_paths='^(libs/utils/src/storage/|libs/auth/src/session/|libs/sdk/src/(job|ha|transport/bus|transport/event-stores)/|plugins/plugin-(remember|cache|approval)/|libs/testing/src/(containers|server)/|apps/e2e/demo-e2e-(distributed|local-auth)/|scripts/redis-cluster-|\.github/workflows/push\.yml$)|redis|cluster'
+          # Read into variables first: under pipefail, grep -q closing the pipe early would fail the git diff
+          changed_files="$(git diff --name-only "$base" HEAD)"
+          manifest_diff="$(git diff "$base" HEAD -- package.json '*/package.json' '*/*/package.json' yarn.lock)"
+          if grep -qiE "$redis_paths" <<<"$changed_files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^[-+].*ioredis' <<<"$manifest_diff"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped: nothing this change touches can affect Redis." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Setup Node + Yarn
+        if: steps.decide.outputs.run == 'true'
+        uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version: ${{ needs.setup.outputs.node-version }}
+
+      - name: Download build artifacts
+        if: steps.decide.outputs.run == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+
+      - name: Run the Redis Cluster specs
+        if: steps.decide.outputs.run == 'true'
+        run: scripts/redis-cluster-specs.sh
+
   # `frontmcp dev` on Windows (#731): spawning npm/npx/tsx/tsc and stopping the
   # child process tree work differently there, and nothing else runs on Windows.
   # Lean on purpose: it reuses the Linux build's dist artifact (plain JS) and runs

@@ -22,6 +22,10 @@ const NODES = (process.env['REDIS_CLUSTER_NODES'] ?? '')
   });
 
 const describeCluster = NODES.length > 0 ? describe : describe.skip;
+// scripts/redis-cluster-specs.sh sets REDIS_CLUSTER_REQUIRED: there a missing cluster fails instead of skipping
+if (NODES.length === 0 && process.env['REDIS_CLUSTER_REQUIRED']) {
+  throw new Error('REDIS_CLUSTER_REQUIRED is set, but REDIS_CLUSTER_NODES lists no node');
+}
 
 /** Keys that land on all three masters of a 3-master cluster (slots 0-5460, 5461-10922, 10923-16383). */
 const SPREAD_KEYS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'user:1', 'user:2', 'session:x', 'session:y'];
@@ -178,6 +182,12 @@ describeCluster('RedisStorageAdapter on a Redis Cluster', () => {
 const TLS_SEED = process.env['REDIS_CLUSTER_TLS_SEED'];
 const TLS_CA = process.env['REDIS_CLUSTER_TLS_CA'];
 const describeTls = TLS_SEED && TLS_CA ? describe : describe.skip;
+// scripts/redis-cluster-specs.sh sets REDIS_CLUSTER_REQUIRED: there a missing cluster fails instead of skipping
+if (!(TLS_SEED && TLS_CA && process.env['NODE_EXTRA_CA_CERTS']) && process.env['REDIS_CLUSTER_REQUIRED']) {
+  throw new Error(
+    'REDIS_CLUSTER_REQUIRED is set, but REDIS_CLUSTER_TLS_SEED, REDIS_CLUSTER_TLS_CA or NODE_EXTRA_CA_CERTS is not',
+  );
+}
 
 describeTls('RedisStorageAdapter on a TLS cluster that announces hostnames (ElastiCache)', () => {
   const [host, port] = (TLS_SEED ?? 'localhost:7111').split(':');
