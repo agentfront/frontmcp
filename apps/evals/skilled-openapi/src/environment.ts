@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 
+import type { ResolvedBundle } from '@frontmcp/adapters/skills';
 import type { CallToolResult } from '@frontmcp/protocol';
 import { McpTestClient, TestServer, TestTokenFactory } from '@frontmcp/testing';
+import { writeFile } from '@frontmcp/utils';
 
 import type { MockBillingApi, MockInvoice } from '../../../e2e/demo-e2e-skilled-openapi/e2e/helpers/mock-billing-api';
 import { ProductionEnvironment } from '../../../e2e/demo-e2e-skilled-openapi/e2e/helpers/production-environment';
@@ -52,21 +54,33 @@ async function openSession(client: McpTestClient): Promise<McpSession> {
   };
 }
 
+/** The e2e bundle without the 250 ms timeout the e2e specs assert on getRevenueReport, which a busy runner can outlast. */
+function withoutReportTimeout(bundle: ResolvedBundle): ResolvedBundle {
+  const { timeoutMs: _e2eTimeout, ...getRevenueReport } = bundle.operations['getRevenueReport'];
+  return { ...bundle, operations: { ...bundle.operations, getRevenueReport } };
+}
+
 /**
  * Starts the Skilled OpenAPI e2e server in its production settings (a signed bundle, `unprotectedOps: 'deny'`, an
- * HTTPS billing API) with `seedInvoices` in the billing API and its reports answering at once.
+ * HTTPS billing API) with `seedInvoices` in the billing API and its reports answering at once, or after
+ * `revenueReportDelayMs`.
  */
-export async function startEvalEnvironment(seedInvoices: readonly MockInvoice[]): Promise<EvalEnvironment> {
-  const production = new ProductionEnvironment({ seedInvoices, revenueReportDelayMs: 0, exportDelayMs: 0 });
+export async function startEvalEnvironment(
+  seedInvoices: readonly MockInvoice[],
+  { revenueReportDelayMs = 0 }: { revenueReportDelayMs?: number } = {},
+): Promise<EvalEnvironment> {
+  const production = new ProductionEnvironment({ seedInvoices, revenueReportDelayMs, exportDelayMs: 0 });
   await production.start();
   let server: TestServer;
   try {
+    const bundlePath = join(await production.makeDirectory('eval-bundle-'), 'billing-bundle.signed.json');
+    await writeFile(bundlePath, JSON.stringify(production.sign(withoutReportTimeout(production.unsignedBundle))));
     server = await TestServer.start({
       project: 'evals-skilled-openapi',
       cwd: WORKSPACE_ROOT,
       command: `npx tsx ${SKILLED_SERVER.server}`,
       // The server never needs the model's API key.
-      env: { ...production.env, ANTHROPIC_API_KEY: '' },
+      env: { ...production.env, SKILLED_BUNDLE_PATH: bundlePath, ANTHROPIC_API_KEY: '' },
     });
   } catch (error) {
     await production.stop();

@@ -25,6 +25,9 @@ class ReadTokenTool extends ToolContext {
 @App({ id: 'desk', name: 'Desk', tools: [ReadTokenTool] })
 class DeskApp {}
 
+// Each test starts up to three servers, and the first in a run loads the SDK cold under coverage
+jest.setTimeout(30_000);
+
 const AUDIENCE = 'desk-vault';
 const acquired: string[] = [];
 
