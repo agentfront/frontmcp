@@ -77,13 +77,19 @@ export class FileLogTransportInstance extends LogTransportInterface {
     const rawAppName = process.env['FRONTMCP_APP_NAME'] || 'frontmcp';
     const sanitized = rawAppName.replace(/[^a-zA-Z0-9._-]/g, '_');
     this.appName = sanitized.length > 0 ? sanitized : 'frontmcp';
-    this.logDir =
-      process.env['FRONTMCP_LOG_DIR'] ||
-      getPath().join(process.env['FRONTMCP_HOME'] || getPath().join(getOs().homedir(), '.frontmcp'), 'logs');
+    let logDir = '';
+    try {
+      logDir =
+        process.env['FRONTMCP_LOG_DIR'] ||
+        getPath().join(process.env['FRONTMCP_HOME'] || getPath().join(getOs().homedir(), '.frontmcp'), 'logs');
+    } catch {
+      // A browser or a Worker has no home directory: no file log
+    }
+    this.logDir = logDir;
 
     const logsMax = parseInt(process.env['FRONTMCP_LOGS_MAX'] || '', 10);
-    if (logsMax === 0) {
-      // File logging explicitly disabled
+    if (logsMax === 0 || !logDir) {
+      // File logging explicitly disabled, or no directory to log to
       this.fd = undefined;
       return;
     }
