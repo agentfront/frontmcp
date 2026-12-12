@@ -209,7 +209,7 @@ describe('EnclaveService run spec', () => {
     return spec;
   }
 
-  it('gives the interpreter its budgets and the tool-call budget from vm.maxSteps', async () => {
+  it('gives the interpreter its budgets and the tool-call budget from vm.maxToolCalls', async () => {
     const spec = await specFor(
       {
         runtime: 'interpreter',
@@ -218,7 +218,7 @@ describe('EnclaveService run spec', () => {
         maxPendingCalls: 16,
         memoryLimitBytes: 512,
       },
-      { vm: { preset: 'secure', timeoutMs: 1234, maxSteps: 9, rapidEnumerationThreshold: 4 } },
+      { vm: { preset: 'secure', timeoutMs: 1234, maxToolCalls: 9, rapidEnumerationThreshold: 4 } },
     );
 
     expect(spec).toMatchObject({

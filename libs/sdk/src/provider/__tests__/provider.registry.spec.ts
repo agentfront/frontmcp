@@ -358,7 +358,7 @@ describe('ProviderRegistry', () => {
       expect(instance).toEqual({ name: 'global' });
     });
 
-    it('should not allow GLOBAL provider to depend on SESSION provider', () => {
+    it('should not allow GLOBAL provider to depend on CONTEXT provider', () => {
       function Injectable() {
         return function (target: any) {};
       }
@@ -375,7 +375,7 @@ describe('ProviderRegistry', () => {
 
       const SessionServiceAnnotated = createClassProvider(SessionService, {
         name: 'SessionService',
-        scope: ProviderScope.SESSION,
+        scope: ProviderScope.CONTEXT,
       });
 
       const GlobalServiceAnnotated = createClassProvider(GlobalService, {
@@ -385,36 +385,6 @@ describe('ProviderRegistry', () => {
 
       expect(() => {
         new ProviderRegistry([SessionServiceAnnotated, GlobalServiceAnnotated]);
-      }).toThrow(/cannot depend on scoped provider/i);
-    });
-
-    it('should not allow GLOBAL provider to depend on REQUEST provider', () => {
-      function Injectable() {
-        return function (target: any) {};
-      }
-
-      @Injectable()
-      class RequestService {
-        constructor() {}
-      }
-
-      @Injectable()
-      class GlobalService {
-        constructor(public request: RequestService) {}
-      }
-
-      const RequestServiceAnnotated = createClassProvider(RequestService, {
-        name: 'RequestService',
-        scope: ProviderScope.REQUEST,
-      });
-
-      const GlobalServiceAnnotated = createClassProvider(GlobalService, {
-        name: 'GlobalService',
-        scope: ProviderScope.GLOBAL,
-      });
-
-      expect(() => {
-        new ProviderRegistry([RequestServiceAnnotated, GlobalServiceAnnotated]);
       }).toThrow(/cannot depend on scoped provider/i);
     });
   });

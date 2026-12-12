@@ -376,7 +376,7 @@
           "name": "25-tool-handing-off-to-job",
           "description": "Thin tool that validates input and enqueues a `@Job` to do the heavy lifting — the right pattern for any operation that takes more than a few seconds.",
           "level": "advanced",
-          "tags": ["composition", "jobs", "job-handoff", "hideFromDiscovery"],
+          "tags": ["composition", "jobs", "job-handoff", "visibility"],
           "features": [
             "Splitting a long-running operation into a thin tool (validates, enqueues, returns a tracking handle) plus a `@Job` (does the work)",
             "Returning the job ID + status URL from the tool so the client can poll or stream updates",

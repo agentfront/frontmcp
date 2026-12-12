@@ -13,7 +13,7 @@ const inputSchema = { msg: z.string().default('ping') };
   description: 'Tool with platform + runtime + deployment constraints',
   inputSchema,
   availableWhen: {
-    platform: [process.platform],
+    os: [process.platform],
     runtime: ['node'],
     deployment: ['standalone'],
   },

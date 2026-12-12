@@ -217,7 +217,7 @@ describe('CodeCall tool policy subject (GHSA-6w3j-82v5-6qrr)', () => {
   );
 
   it.each(['hidden', 'internal'] as const)(
-    'treats visibility "%s" like hideFromDiscovery, in search and in execution',
+    'withholds a tool with visibility "%s", in search and in execution',
     async (visibility) => {
       const entries = [appEntry('users:purge', { visibility }), appEntry('users:list')];
 
@@ -261,7 +261,7 @@ describe('CodeCall tool policy subject (GHSA-6w3j-82v5-6qrr)', () => {
       name: 'users:list',
       fullName: 'crm:users:list',
       owner: { kind: 'app', id: 'crm', ref: class CrmApp {} },
-      metadata: { name: 'users:list', inputSchema: {}, hideFromDiscovery: true },
+      metadata: { name: 'users:list', inputSchema: {}, visibility: 'hidden' },
     };
 
     expect(toCodeCallPolicyTool(entry, 'users:list')).toMatchObject({

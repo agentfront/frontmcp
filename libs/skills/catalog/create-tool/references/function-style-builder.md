@@ -93,7 +93,7 @@ tool({ … })(async (input, ctx) => { /* … */ });          // async
 
 ## All the decorator options work
 
-`rateLimit`, `concurrency`, `timeout`, `annotations`, `authProviders`, `availableWhen`, `examples`, `visibility` (and the deprecated `hideFromDiscovery` alias) are all valid on the function builder:
+`rateLimit`, `concurrency`, `timeout`, `annotations`, `authProviders`, `availableWhen`, `examples`, `visibility` are all valid on the function builder:
 
 ```typescript
 const SendEmail = tool({

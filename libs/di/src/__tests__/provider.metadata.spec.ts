@@ -14,18 +14,8 @@ describe('ProviderScope', () => {
     expect(ProviderScope.CONTEXT).toBe('context');
   });
 
-  it('should have SESSION value (deprecated)', () => {
-    expect(ProviderScope.SESSION).toBe('session');
-  });
-
-  it('should have REQUEST value (deprecated)', () => {
-    expect(ProviderScope.REQUEST).toBe('request');
-  });
-
-  it('should have 4 scope values (including deprecated)', () => {
-    const values = Object.values(ProviderScope);
-    expect(values).toHaveLength(4);
-    expect(values).toEqual(expect.arrayContaining(['global', 'context', 'session', 'request']));
+  it('has only GLOBAL and CONTEXT: SESSION and REQUEST are removed (BC2-180)', () => {
+    expect(Object.values(ProviderScope)).toEqual(['global', 'context']);
   });
 });
 
@@ -122,29 +112,19 @@ describe('providerMetadataSchema', () => {
     });
   });
 
-  describe('deprecated scope handling', () => {
-    it('should accept SESSION as a valid scope value', () => {
-      // SESSION is accepted by the schema; transformation happens at container runtime
-      const result = providerMetadataSchema.safeParse({
-        name: 'SessionProvider',
-        scope: ProviderScope.SESSION,
-      });
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data.scope).toBe(ProviderScope.SESSION);
-      }
+  describe('removed scopes (BC2-180)', () => {
+    it.each(['session', 'request'])('refuses %s, naming the entry and ProviderScope.CONTEXT', (scope) => {
+      const result = providerMetadataSchema.safeParse({ name: 'OldProvider', scope });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]?.message).toBe(
+        "scope is 'global' or 'context'; 'session' and 'request' are removed (BC2-180): use ProviderScope.CONTEXT",
+      );
     });
 
-    it('should accept REQUEST as a valid scope value', () => {
-      // REQUEST is accepted by the schema; transformation happens at container runtime
-      const result = providerMetadataSchema.safeParse({
-        name: 'RequestProvider',
-        scope: ProviderScope.REQUEST,
-      });
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data.scope).toBe(ProviderScope.REQUEST);
-      }
+    it('accepts CONTEXT, which replaces them', () => {
+      expect(providerMetadataSchema.parse({ name: 'ContextProvider', scope: ProviderScope.CONTEXT }).scope).toBe(
+        ProviderScope.CONTEXT,
+      );
     });
   });
 });

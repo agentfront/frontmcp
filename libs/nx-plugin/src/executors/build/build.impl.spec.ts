@@ -53,17 +53,17 @@ describe('build executor', () => {
     ]);
   });
 
-  it('never passes --adapter, which the CLI does not know', async () => {
-    await buildExecutor({ adapter: 'vercel' }, ws.context);
+  it.each([{ adapter: 'vercel' }, { target: 'lambda', adapter: 'vercel' }])(
+    'fails without building when project.json still sets adapter, removed in 2.0: %j',
+    async (options) => {
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    expect(lastArgs()).not.toContain('--adapter');
-    expect(lastArgs()).toEqual([ws.binPath, 'build', '--target', 'vercel']);
-  });
-
-  it('prefers target over the deprecated adapter alias', async () => {
-    await buildExecutor({ target: 'lambda', adapter: 'vercel' }, ws.context);
-    expect(lastArgs()).toEqual([ws.binPath, 'build', '--target', 'lambda']);
-  });
+      expect(await buildExecutor(options as never, ws.context)).toEqual({ success: false });
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('The adapter option is removed (BC2-188)'));
+      expect(mockExecFileSync).not.toHaveBeenCalled();
+      error.mockRestore();
+    },
+  );
 
   it('reports failure when the CLI fails', async () => {
     mockExecFileSync.mockImplementation(() => {

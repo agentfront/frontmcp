@@ -21,7 +21,7 @@ import { registrantOf } from '../job-run-access';
     success: z.boolean(),
     jobId: z.string(),
   },
-  hideFromDiscovery: true,
+  visibility: 'hidden',
 })
 export default class RegisterJobTool extends ToolContext {
   async execute(input: {

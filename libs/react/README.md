@@ -172,7 +172,6 @@ export const OrderTable = mcpComponent(null, {
 | `OutputDisplay`                        | Shows a tool or prompt result as text or indented JSON.                                        |
 | `DynamicRenderer`, `ComponentRegistry` | Render a tree of `{ type, props?, children? }` nodes with components registered by URI.        |
 | `readDomById`, `readDomBySelector`     | Read the page as a resource result, for a resource template.                                   |
-| `AgentContent`, `AgentSearch`          | Deprecated: use `mcpComponent()`.                                                              |
 
 ### Exposing app state
 

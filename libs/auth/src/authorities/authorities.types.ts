@@ -349,7 +349,7 @@ export interface AuthoritiesEvaluationContext {
 
 /**
  * Interface for custom authority evaluators.
- * Register via `AuthoritiesPlugin.init({ evaluators: { ... } })`.
+ * Register via `@FrontMcp({ authorities: { evaluators: { ... } } })`.
  *
  * @example
  * ```typescript

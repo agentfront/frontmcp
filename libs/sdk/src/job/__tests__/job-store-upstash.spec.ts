@@ -8,11 +8,11 @@ import 'reflect-metadata';
 import { App, LogLevel, type FrontMcpConfigInput } from '../../common';
 import { connect } from '../../direct/connect';
 
-const createRedisClient = jest.fn();
+const createRedisConnection = jest.fn();
 
 jest.mock('@frontmcp/utils', () => ({
   ...jest.requireActual('@frontmcp/utils'),
-  createRedisClient: (options: unknown) => createRedisClient(options),
+  createRedisConnection: (options: unknown) => createRedisConnection(options),
 }));
 
 @App({ id: 'empty', name: 'Empty' })
@@ -27,7 +27,7 @@ const configOf = (options: Record<string, unknown>) =>
   }) as FrontMcpConfigInput;
 
 describe('a server whose jobs would use Upstash', () => {
-  beforeEach(() => createRedisClient.mockReset());
+  beforeEach(() => createRedisConnection.mockReset());
 
   it.each([
     ['server', undefined],
@@ -38,7 +38,7 @@ describe('a server whose jobs would use Upstash', () => {
     await expect(connect(config, { mode })).rejects.toThrow(
       expect.objectContaining({ name: 'JobStoreNotSupportedError' }),
     );
-    expect(createRedisClient).not.toHaveBeenCalled();
+    expect(createRedisConnection).not.toHaveBeenCalled();
   });
 
   it('keeps the runs in memory beside a top-level Upstash', async () => {
@@ -47,6 +47,6 @@ describe('a server whose jobs would use Upstash', () => {
     const client = await connect(config, { mode: 'cli' });
     await client.close();
 
-    expect(createRedisClient).not.toHaveBeenCalled();
+    expect(createRedisConnection).not.toHaveBeenCalled();
   });
 });

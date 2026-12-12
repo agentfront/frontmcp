@@ -2126,7 +2126,7 @@ export class Scope extends ScopeEntry {
 
   /**
    * Authorities engine for evaluating RBAC/ABAC/ReBAC policies.
-   * Returns undefined if AuthoritiesPlugin is not configured.
+   * Returns undefined when `@FrontMcp({ authorities })` is not set.
    * Used by flow `checkEntryAuthorities` stages.
    */
   get authoritiesEngine(): import('@frontmcp/auth').AuthoritiesEngine | undefined {
@@ -2135,7 +2135,7 @@ export class Scope extends ScopeEntry {
 
   /**
    * Authorities context builder for creating evaluation contexts from AuthInfo.
-   * Returns undefined if AuthoritiesPlugin is not configured.
+   * Returns undefined when `@FrontMcp({ authorities })` is not set.
    */
   get authoritiesContextBuilder(): import('@frontmcp/auth').AuthoritiesContextBuilder | undefined {
     return this._authoritiesContextBuilder;
@@ -2188,19 +2188,6 @@ export class Scope extends ScopeEntry {
     }
 
     return [...scopes].sort();
-  }
-
-  /**
-   * Register the authorities engine and context builder.
-   * Called by AuthoritiesPlugin during plugin initialization.
-   * @internal
-   */
-  registerAuthoritiesEngine(
-    engine: import('@frontmcp/auth').AuthoritiesEngine,
-    contextBuilder: import('@frontmcp/auth').AuthoritiesContextBuilder,
-  ): void {
-    this._authoritiesEngine = engine;
-    this._authoritiesContextBuilder = contextBuilder;
   }
 
   /**

@@ -56,7 +56,7 @@ describe('describeToolNameCollisions', () => {
     expect(
       describeToolNameCollisions([
         tool('billing', 'refund'),
-        tool('legacy', 'billing.refund', { availableWhen: { platform: [elsewhere] } }),
+        tool('legacy', 'billing.refund', { availableWhen: { os: [elsewhere] } }),
       ]),
     ).toEqual([]);
     expect(

@@ -87,8 +87,8 @@ describe('runtimeSettingsOf', () => {
     }
   });
 
-  it('keeps vm.maxSteps as the tool-call budget, never an interpreter budget', () => {
-    const vm = new CodeCallConfig({ vm: { preset: 'secure', maxSteps: 12 } }).getAll().resolvedVm;
+  it('keeps vm.maxToolCalls as the tool-call budget, never an interpreter budget', () => {
+    const vm = new CodeCallConfig({ vm: { preset: 'secure', maxToolCalls: 12 } }).getAll().resolvedVm;
     const settings = runtimeSettingsOf({ ...vm, runtime: 'interpreter' } as ResolvedCodeCallVmOptions);
     expect(settings.maxToolCalls).toBe(12);
     expect(settings.maxInterpreterSteps).not.toBe(12);

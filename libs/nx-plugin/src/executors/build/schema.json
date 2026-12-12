@@ -12,16 +12,6 @@
       "type": "string",
       "description": "Output directory path"
     },
-    "adapter": {
-      "type": "string",
-      "description": "Deprecated alias of `target`",
-      "enum": [
-        "node",
-        "vercel",
-        "lambda",
-        "cloudflare"
-      ]
-    },
     "target": {
       "type": "string",
       "description": "Build target passed to `frontmcp build --target`",

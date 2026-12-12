@@ -64,7 +64,7 @@ sequenceDiagram
     Src->>CH: Event payload
     CH->>CTX: onEvent(payload)
     CTX-->>CH: { content, meta }
-    CH->>CNS: sendToAllCapableSessions(content, meta)
+    CH->>CNS: sendToSubscribedSessions(content, meta)
     CNS->>NS: sendCustomNotification("notifications/claude/channel", ...)
     NS->>NS: Filter channel capable sessions
     NS->>CC: JSON-RPC notification

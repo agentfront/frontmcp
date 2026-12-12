@@ -512,11 +512,13 @@ export const mcpbDeploymentSchema = deploymentBaseSchema
       .strict()
       .optional()
       .describe('Single executable application binaries (not allowed with native addons).'),
-    includeNodeModules: z.boolean().optional().meta({
-      deprecated: true,
-      description:
-        'No effect: server/index.js inlines its dependencies, and native addons listed in build.dependencies.nativeAddons ship in server/node_modules/.',
-    }),
+    includeNodeModules: z
+      .never({
+        error:
+          'includeNodeModules is removed (BC2-188): delete it; server/index.js inlines its dependencies, and native addons listed in build.dependencies.nativeAddons ship in server/node_modules/',
+      })
+      .describe('Removed in 2.0 (BC2-188): delete it. It had no effect.')
+      .optional(),
     deterministic: z.boolean().optional().describe('Produce byte-identical archives across builds (default true).'),
   })
   .strict();

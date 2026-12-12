@@ -247,22 +247,8 @@ describe('buildMcpb integration', () => {
     });
   });
 
-  it('warns that includeNodeModules has no effect and ships no node_modules', async () => {
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    try {
-      await buildMcpb(
-        { _: [], outDir: 'dist/mcpb' },
-        { name: 'demo-app', deployments: [{ target: 'mcpb', includeNodeModules: true }] },
-      );
-      const loggedLines = logSpy.mock.calls.map((call) => String(call[0]));
-      expect(loggedLines).toContainEqual(
-        expect.stringContaining(
-          'includeNodeModules is deprecated and has no effect: server/index.js inlines its dependencies, and native addons listed in build.dependencies.nativeAddons ship in server/node_modules/',
-        ),
-      );
-    } finally {
-      logSpy.mockRestore();
-    }
+  it('ships no node_modules', async () => {
+    await buildMcpb({ _: [], outDir: 'dist/mcpb' }, { name: 'demo-app', deployments: [{ target: 'mcpb' }] });
     const validation = await validateMcpb(path.join(projectRoot, 'dist', 'mcpb', 'demo-app-1.2.3.mcpb'));
     expect(validation.errors).toEqual([]);
     expect(validation.entries?.some((entry) => entry.includes('node_modules'))).toBe(false);

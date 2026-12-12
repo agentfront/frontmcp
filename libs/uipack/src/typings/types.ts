@@ -88,19 +88,8 @@ export interface TypeFetchResult {
   version: string;
 
   /**
-   * Combined .d.ts content for this import.
-   * Includes all resolved dependencies combined into a single string.
-   *
-   * @deprecated Use `files` array for better browser editor compatibility.
-   * Combined content may not work correctly for complex packages like Zod.
-   */
-  content: string;
-
-  /**
    * Individual .d.ts files with virtual paths for browser editors.
    * Each file contains its own content and path, preserving the original structure.
-   *
-   * Use this instead of `content` for browser editor integration.
    *
    * @example
    * ```typescript

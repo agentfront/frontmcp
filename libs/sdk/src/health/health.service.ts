@@ -148,7 +148,7 @@ export class HealthService {
         version: this.serverInfo.version ?? 'unknown',
       },
       runtime: {
-        platform: ctx.platform,
+        platform: ctx.os,
         runtime: ctx.runtime,
         deployment: ctx.deployment,
         env: ctx.env,

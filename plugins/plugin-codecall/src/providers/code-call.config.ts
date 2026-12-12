@@ -112,7 +112,7 @@ export class CodeCallVmRuntimeUnavailableError extends Error {
 /** Iterations the sandbox allows each loop of a script; not configurable. */
 export const MAX_ITERATIONS_PER_LOOP = 10000;
 
-/** Tool calls a script may make: `vm.maxToolCalls`, else its deprecated alias `vm.maxSteps`, else the preset's. */
+/** Tool calls a script may make: `vm.maxToolCalls`, else the preset's. */
 export function maxToolCallsOf(vmOptions: ResolvedCodeCallVmOptions): number {
   return vmOptions.maxToolCalls;
 }
@@ -143,7 +143,7 @@ type PresetDefaults = Omit<
 
 /**
  * The `vm` options with every default applied. Expects options the schema has parsed, which refuses the
- * contradictions (a `maxSteps` unlike `maxToolCalls`, an interpreter budget with `'node-vm'`).
+ * contradictions (an interpreter budget with `'node-vm'`).
  */
 export function resolveVmOptions(vmOptions?: CodeCallVmOptions): ResolvedCodeCallVmOptions {
   const preset: CodeCallVmPreset = vmOptions?.preset ?? 'secure';
@@ -155,8 +155,7 @@ export function resolveVmOptions(vmOptions?: CodeCallVmOptions): ResolvedCodeCal
     runtime: vmOptions?.runtime ?? DEFAULT_VM_RUNTIME,
     timeoutMs: vmOptions?.timeoutMs ?? base.timeoutMs,
     allowLoops: vmOptions?.allowLoops ?? base.allowLoops,
-    // `maxSteps` is the deprecated name of `maxToolCalls`: a tool-call budget, never interpreter steps.
-    maxToolCalls: vmOptions?.maxToolCalls ?? vmOptions?.maxSteps ?? base.maxToolCalls,
+    maxToolCalls: vmOptions?.maxToolCalls ?? base.maxToolCalls,
     maxInterpreterSteps: vmOptions?.maxInterpreterSteps ?? INTERPRETER_BUDGET_LIMITS.maxInterpreterSteps.default,
     memoryLimitBytes: vmOptions?.memoryLimitBytes ?? INTERPRETER_BUDGET_LIMITS.memoryLimitBytes.default,
     maxCallDepth: vmOptions?.maxCallDepth ?? INTERPRETER_BUDGET_LIMITS.maxCallDepth.default,

@@ -2029,7 +2029,7 @@ describe('EnclaveService', () => {
     });
 
     it('counts namespace calls against maxToolCalls like callTool', async () => {
-      const limited = new EnclaveService(new CodeCallConfig({ vm: { preset: 'secure', maxSteps: 1 } }));
+      const limited = new EnclaveService(new CodeCallConfig({ vm: { preset: 'secure', maxToolCalls: 1 } }));
       const env: CodeCallVmEnvironment = {
         ...mockEnvironment,
         callTool: jest.fn().mockResolvedValue({ ok: true }),

@@ -860,36 +860,6 @@ describe('DiContainer', () => {
     });
   });
 
-  describe('scope normalization', () => {
-    it('should normalize SESSION to CONTEXT', async () => {
-      class SessionService {
-        static metadata = { name: 'SessionService', scope: ProviderScope.SESSION };
-      }
-
-      const container = createContainer([SessionService]);
-      await container.ready;
-
-      // Should be treated as CONTEXT scope (not directly gettable)
-      expect(() => container.get(SessionService)).toThrow(/scoped/);
-
-      // But buildViews should work
-      const views = await container.buildViews('session-1');
-      expect(views.context.has(SessionService)).toBe(true);
-    });
-
-    it('should normalize REQUEST to CONTEXT', async () => {
-      class RequestService {
-        static metadata = { name: 'RequestService', scope: ProviderScope.REQUEST };
-      }
-
-      const container = createContainer([RequestService]);
-      await container.ready;
-
-      const views = await container.buildViews('req-1');
-      expect(views.context.has(RequestService)).toBe(true);
-    });
-  });
-
   describe('AsyncWith with useClass', () => {
     it('should use AsyncWith with CLASS provider', async () => {
       class DepA {

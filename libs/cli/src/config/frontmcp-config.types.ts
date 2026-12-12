@@ -419,8 +419,8 @@ export interface McpbDeployment extends DeploymentBase {
     /** Directory of pre-built cross-platform SEA binaries to merge. */
     mergeFrom?: string;
   };
-  /** @deprecated No effect: server/index.js inlines its dependencies, and native addons listed in build.dependencies.nativeAddons ship in server/node_modules/. */
-  includeNodeModules?: boolean;
+  /** Removed in 2.0 (BC2-188): server/index.js inlines its dependencies, and native addons ship in server/node_modules/. */
+  includeNodeModules?: never;
   /** Deterministic archive output. @default true */
   deterministic?: boolean;
 }

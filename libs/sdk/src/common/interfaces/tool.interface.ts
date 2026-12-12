@@ -1,6 +1,7 @@
 import { type FrontMcpFetchInit } from '@frontmcp/auth';
 import { type FuncType, type Type } from '@frontmcp/di';
 import { type ZodType } from '@frontmcp/lazy-zod';
+import { type LoggingLevel } from '@frontmcp/protocol';
 
 import { type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
 import {
@@ -15,7 +16,7 @@ import {
 } from '../../elicitation/helpers';
 import { NO_FILES } from '../../files/no-files';
 import type { ToolFiles } from '../../files/tool-files.types';
-import type { AIPlatformType, ClientInfo, McpLoggingLevel } from '../../notification';
+import type { AIPlatformType, ClientInfo } from '../../notification';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type ToolInputType, type ToolMetadata, type ToolOutputType } from '../metadata';
 import { type ToolEsmTargetRecord, type ToolRemoteRecord } from '../records/tool.record';
@@ -224,7 +225,7 @@ export abstract class ToolContext<
    * }
    * ```
    */
-  async notify(message: string | Record<string, unknown>, level: McpLoggingLevel = 'info'): Promise<boolean> {
+  async notify(message: string | Record<string, unknown>, level: LoggingLevel = 'info'): Promise<boolean> {
     const data = typeof message === 'string' ? { message } : message;
 
     // Protocol 2026-07-28: log messages ride this request's own response

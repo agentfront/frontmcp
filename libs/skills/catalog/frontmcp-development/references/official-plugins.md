@@ -164,9 +164,8 @@ ignored). Every loop that runs more than 10,000 times ends with `Maximum iterati
 prevents infinite loops.`
 
 `vm.maxToolCalls` caps the tool calls of one script (`callTool()`, namespace methods and `parallel()` calls alike), an
-integer from 1 to 100,000. `vm.maxSteps` is its deprecated old name: it still counts tool calls, never interpreter
-steps, and a `maxSteps` different from `maxToolCalls` is refused when the plugin starts (up to 1.12.2 a fraction or a
-larger number was accepted).
+integer from 1 to 100,000. Its old name `vm.maxSteps` is removed in 2.0 (BC2-184): a config that sets it is refused
+when the plugin starts, and `frontmcp upgrade` renames it.
 
 #### Runtime, security level and process boundary
 
@@ -412,7 +411,7 @@ CodeCallPlugin.init({
 });
 ```
 
-- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'` / `hideFromDiscovery`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system.`, `internal.` (or their 1.x `system:`, `internal:`) or `__`.
+- Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system.`, `internal.` (or their 1.x `system:`, `internal:`) or `__`.
 - An app tool named with `codecall.` is never called by CodeCall, and in `codecall_only` it is hidden like any other tool: set `codecall: { visibleInListTools: true }` on it to keep it listed and directly callable.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.
 - `codecall.searchSkills` and `codecall.searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.

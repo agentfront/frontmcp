@@ -48,7 +48,7 @@ import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
     success: z.boolean(),
     workflowId: z.string(),
   },
-  hideFromDiscovery: true,
+  visibility: 'hidden',
 })
 export default class UpdateWorkflowTool extends ToolContext {
   async execute(input: {

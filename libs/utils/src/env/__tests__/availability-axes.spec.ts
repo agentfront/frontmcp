@@ -2,7 +2,7 @@
  * EntryAvailability matcher tests for the new axes (issue #417).
  *
  * Covers `os` / `provider` / `target` / `surface` axes added to the
- * EntryAvailability schema, plus the back-compat `platform` alias.
+ * EntryAvailability schema. The `platform` alias of `os` is removed in 2.0 (BC2-182).
  */
 
 import {
@@ -15,7 +15,6 @@ import {
 function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   return {
     os: 'linux',
-    platform: 'linux',
     runtime: 'node',
     deployment: 'standalone',
     provider: 'bare',
@@ -32,21 +31,9 @@ describe('EntryAvailability with #417 axes', () => {
     });
 
     it('matches on the new `os` axis', () => {
-      const ctx = makeCtx({ os: 'darwin', platform: 'darwin' });
+      const ctx = makeCtx({ os: 'darwin' });
       expect(isEntryAvailable({ os: ['darwin'] }, ctx)).toBe(true);
       expect(isEntryAvailable({ os: ['linux'] }, ctx)).toBe(false);
-    });
-
-    it('treats `platform` as a back-compat alias matching the same value', () => {
-      const ctx = makeCtx({ os: 'darwin', platform: 'darwin' });
-      expect(isEntryAvailable({ platform: ['darwin'] }, ctx)).toBe(true);
-      expect(isEntryAvailable({ platform: ['linux'] }, ctx)).toBe(false);
-    });
-
-    it('AND across os + platform (both must match — same value)', () => {
-      const ctx = makeCtx({ os: 'linux', platform: 'linux' });
-      expect(isEntryAvailable({ os: ['linux'], platform: ['linux'] }, ctx)).toBe(true);
-      expect(isEntryAvailable({ os: ['linux'], platform: ['darwin'] }, ctx)).toBe(false);
     });
 
     it('matches on `provider`', () => {
@@ -108,7 +95,7 @@ describe('EntryAvailability with #417 axes', () => {
     });
 
     it('returns the failing axis name when one constraint fails', () => {
-      const result = checkEntryAvailability({ os: ['darwin'] }, makeCtx({ os: 'linux', platform: 'linux' }));
+      const result = checkEntryAvailability({ os: ['darwin'] }, makeCtx({ os: 'linux' }));
       expect(result.available).toBe(false);
       expect(result.missingAxes).toEqual(['os']);
     });

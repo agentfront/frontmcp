@@ -17,8 +17,6 @@ import { getNodeEnv } from './browser-env';
 export interface RuntimeContext {
   /** Issue #417: renamed from `platform`. */
   os: string;
-  /** @deprecated Use `os`. */
-  platform: string;
   runtime: string;
   deployment: string;
   /** Issue #417 — deploy provider. Always `'bare'` in browser. */
@@ -37,8 +35,8 @@ export interface CallContext {
 export interface EntryAvailability {
   /** Issue #417: renamed from `platform`. */
   os?: string[];
-  /** @deprecated Use `os`. */
-  platform?: string[];
+  /** Removed in 2.0 (BC2-182): use `os`. */
+  platform?: never;
   runtime?: string[];
   deployment?: string[];
   provider?: string[];
@@ -54,7 +52,7 @@ export interface EntryAvailability {
 export const entryAvailabilitySchema = z
   .object({
     os: z.array(z.string().min(1)).optional(),
-    platform: z.array(z.string().min(1)).optional(),
+    platform: z.never({ error: 'availableWhen.platform is removed (BC2-182): use availableWhen.os' }).optional(),
     runtime: z.array(z.string().min(1)).optional(),
     deployment: z.array(z.string().min(1)).optional(),
     provider: z.array(z.string().min(1)).optional(),
@@ -70,7 +68,6 @@ export const entryAvailabilitySchema = z
 
 const PROCESS_AXES: Array<{ key: keyof EntryAvailability; ctxKey: keyof RuntimeContext }> = [
   { key: 'os', ctxKey: 'os' },
-  { key: 'platform', ctxKey: 'platform' },
   { key: 'runtime', ctxKey: 'runtime' },
   { key: 'deployment', ctxKey: 'deployment' },
   { key: 'provider', ctxKey: 'provider' },
@@ -123,7 +120,6 @@ export function checkEntryAvailability(
 export function detectRuntimeContext(): RuntimeContext {
   return {
     os: 'browser',
-    platform: 'browser',
     runtime: 'browser',
     deployment: 'standalone',
     provider: 'bare',

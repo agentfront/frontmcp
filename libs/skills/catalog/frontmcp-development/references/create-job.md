@@ -666,7 +666,7 @@ Once jobs are registered, the SDK exposes these MCP tools (snake_case per ecosys
 | `cancel_job`     | Cancel a run by `runId`; its `cleanup` runs (see above)                  |
 | `register_job`   | Register a dynamic job at runtime — **opt-in**, see below                |
 | `update_job`     | Update a dynamic job's script, schemas, description or tags — **opt-in** |
-| `remove_job`     | Remove a dynamic job by name (`hideFromDiscovery: true`)                 |
+| `remove_job`     | Remove a dynamic job by name (`visibility: 'hidden'`)                    |
 
 Workflows expose a parallel set: `list_workflows`, `execute_workflow`, `get_workflow_status`, `register_workflow`, `update_workflow`, `remove_workflow`. `register_workflow` and `update_workflow` take `startStepsWhenReady` as `@Workflow` does: each step starts as soon as the steps it depends on are done (the default), and `false` runs the ready steps as a batch, as 1.x did (BC2-050).
 

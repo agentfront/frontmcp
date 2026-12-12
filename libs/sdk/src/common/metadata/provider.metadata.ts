@@ -25,7 +25,13 @@ export const frontMcpProviderMetadataSchema = z
     id: z.string().optional(),
     name: z.string().min(1).optional(),
     description: z.string().optional(),
-    scope: z.nativeEnum(ProviderScope).optional().default(ProviderScope.GLOBAL),
+    scope: z
+      .nativeEnum(ProviderScope, {
+        error:
+          "scope is 'global' or 'context'; 'session' and 'request' are removed (BC2-180): use ProviderScope.CONTEXT",
+      })
+      .optional()
+      .default(ProviderScope.GLOBAL),
     perEndpoint: z.boolean().optional(),
   } satisfies RawZodShape<ProviderMetadata>)
   .strict();

@@ -66,9 +66,7 @@ export interface ToolCallRoute {
 export abstract class ExecutionContextBase<Out = unknown> {
   private providers: ProviderRegistryInterface;
 
-  /**
-   * @deprecated Use `context.authInfo` instead. Will be removed in v2.0.
-   */
+  /** The auth info the flow that created this context passed; `authInfo` returns it. */
   private readonly _authInfo: Partial<AuthInfo>;
 
   /** Unique identifier for this execution run: a job's is the id of its stored run (and a workflow step's, its workflow run's). */
@@ -201,9 +199,11 @@ export abstract class ExecutionContextBase<Out = unknown> {
   }
 
   /**
-   * @deprecated Use `context.authInfo` instead. Will be removed in v2.0.
+   * The auth info of the transport the call came on: the caller and, on a session transport, `sessionId`,
+   * `sessionIdPayload` and `transport`, which `this.context.authInfo` leaves out.
    *
-   * Get authentication information for the current request.
+   * @deprecated Read the caller from `this.auth` and the request from `this.context`. Kept in 2.0: the session
+   * fields have no other accessor on a context yet, and FrontMCP's own tools read them here.
    */
   get authInfo(): Partial<AuthInfo> {
     return this._authInfo;
@@ -564,8 +564,8 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * Check if running on a specific OS platform.
    * @param platform - 'darwin' (macOS), 'linux', 'win32' (Windows), etc.
    */
-  isPlatform(platform: RuntimeContext['platform']): boolean {
-    return this.runtimeContext.platform === platform;
+  isPlatform(platform: RuntimeContext['os']): boolean {
+    return this.runtimeContext.os === platform;
   }
 
   /**

@@ -693,6 +693,7 @@ function generatePromptCommands(prompts: ExtractedPrompt[]): string {
     .map((kebab) => `  .option(${JSON.stringify(`--${kebab} <value>`)}, '')`)
     .join('\n');
 
+  // Kept in 2.0 beside `prompt get`: each alias's --help lists its own prompt's arguments, which `prompt get` cannot.
   const subcommands = prompts.map((prompt) => {
     const cmdName = camelToKebab(prompt.name).replace(/_/g, '-');
     const argOptions = (prompt.arguments || [])

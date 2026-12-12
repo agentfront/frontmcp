@@ -7,6 +7,8 @@
 
 import type { FrontMcpExtensionData, McpOpenAPITool } from 'mcp-from-openapi';
 
+import { FrontMcpToolTokens } from '@frontmcp/sdk';
+
 import { createOpenApiTool } from '../openapi.tool';
 import { createMockLogger } from './fixtures';
 
@@ -436,7 +438,7 @@ describe('OpenapiAdapter - x-frontmcp Extension Support', () => {
   });
 
   describe('Hide From Discovery', () => {
-    it('should apply hideFromDiscovery true from x-frontmcp', () => {
+    it("gives a tool x-frontmcp hides from discovery visibility: 'hidden'", () => {
       const tool = createMockTool('hiddenTool', {
         hideFromDiscovery: true,
       });
@@ -453,10 +455,10 @@ describe('OpenapiAdapter - x-frontmcp Extension Support', () => {
         mockLogger,
       );
 
-      expect(result).toBeDefined();
+      expect((result as any)[FrontMcpToolTokens.metadata].visibility).toBe('hidden');
     });
 
-    it('should apply hideFromDiscovery false from x-frontmcp', () => {
+    it("gives a tool x-frontmcp shows visibility: 'public'", () => {
       const tool = createMockTool('visibleTool', {
         hideFromDiscovery: false,
       });
@@ -473,7 +475,7 @@ describe('OpenapiAdapter - x-frontmcp Extension Support', () => {
         mockLogger,
       );
 
-      expect(result).toBeDefined();
+      expect((result as any)[FrontMcpToolTokens.metadata].visibility).toBe('public');
     });
   });
 
@@ -690,7 +692,7 @@ describe('OpenapiAdapter - x-frontmcp Extension Support', () => {
         mockLogger,
       );
 
-      expect(result).toBeDefined();
+      expect((result as any)[FrontMcpToolTokens.metadata].visibility).toBe('hidden');
     });
 
     it('should merge toolTransforms examples with x-frontmcp examples', () => {

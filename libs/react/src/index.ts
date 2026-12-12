@@ -163,8 +163,6 @@ export {
   PromptForm,
   ResourceViewer,
   OutputDisplay,
-  AgentContent,
-  AgentSearch,
   mcpComponent,
   mcpLazy,
 } from './components';
@@ -177,9 +175,6 @@ export type {
   ResourceViewerProps,
   ResourceContent,
   OutputDisplayProps,
-  AgentContentProps,
-  AgentSearchProps,
-  SearchInputRenderProps,
   McpComponentOptions,
   McpComponentInstance,
 } from './components';

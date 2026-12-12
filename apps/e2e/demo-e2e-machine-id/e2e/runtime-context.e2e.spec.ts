@@ -26,7 +26,7 @@ describe('RuntimeContext E2E', () => {
     expect(result.isError).not.toBe(true);
 
     const ctx = JSON.parse((result.content[0] as { text: string }).text);
-    expect(ctx.platform).toBe(process.platform);
+    expect(ctx.os).toBe(process.platform);
     expect(ctx.runtime).toBe('node');
     expect(typeof ctx.deployment).toBe('string');
     expect(typeof ctx.env).toBe('string');
@@ -47,7 +47,7 @@ describe('RuntimeContext E2E', () => {
     const ctx = getRuntimeContext();
     expect(ctx.deployment).toBe('standalone');
     expect(ctx.runtime).toBe('node');
-    expect(ctx.platform).toBe(process.platform);
+    expect(ctx.os).toBe(process.platform);
   });
 
   it('should detect distributed when FRONTMCP_DEPLOYMENT_MODE is set', () => {
@@ -88,7 +88,8 @@ describe('RuntimeContext E2E', () => {
 
   it('should include all required fields', () => {
     const ctx = getRuntimeContext();
-    expect(ctx).toHaveProperty('platform');
+    expect(ctx).toHaveProperty('os');
+    expect(ctx).not.toHaveProperty('platform');
     expect(ctx).toHaveProperty('runtime');
     expect(ctx).toHaveProperty('deployment');
     expect(ctx).toHaveProperty('env');

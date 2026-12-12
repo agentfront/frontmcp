@@ -48,7 +48,7 @@ type SendElicitationResultInput = z.infer<z.ZodObject<typeof inputSchema>>;
     'Actions: "accept" (user submitted response), "cancel" (user cancelled), "decline" (user declined to answer).',
   inputSchema,
   // Hidden by default, only shown to clients that don't support elicitation
-  hideFromDiscovery: true,
+  visibility: 'hidden',
 })
 export class SendElicitationResultTool extends ToolContext {
   async execute(input: SendElicitationResultInput): Promise<CallToolResult> {

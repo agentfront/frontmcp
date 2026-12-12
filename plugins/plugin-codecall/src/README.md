@@ -350,8 +350,6 @@ export interface CodeCallOptions {
 
     /** Tool calls one script may make: an integer from 1 to 100,000. Defaults vary by preset (secure: 5000). */
     maxToolCalls?: number;
-    /** @deprecated The old name of `maxToolCalls` (tool calls, not interpreter steps); a different value from it is refused. */
-    maxSteps?: number;
 
     /**
      * The interpreter's budgets: integers from 1 to the maximum, refused with 'node-vm'.
@@ -629,9 +627,8 @@ No preset gives scripts `console`: only an explicit `vm.allowConsole: true` does
 
 2. **VM configuration**
    - Start from preset defaults.
-   - Apply `vm` overrides; the options schema refuses contradictions (a `maxSteps` unlike `maxToolCalls`, an
-     interpreter budget with `'node-vm'`) and values out of range, and the plugin refuses a `vm.runtime` the
-     deployment can't run when it starts.
+   - Apply `vm` overrides; the options schema refuses contradictions (an interpreter budget with `'node-vm'`) and
+     values out of range, and the plugin refuses a `vm.runtime` the deployment can't run when it starts.
    - Construct the Enclave options with:
      - Globals `callTool`, `getTool`, `codecallContext`, `console` with `vm.allowConsole: true`, optional `mcpLog` / `mcpNotify`.
      - No `require` or other Node internals.

@@ -2,12 +2,12 @@
  * useApiClient — registers OpenAPI operations as MCP tools.
  *
  * Each operation becomes a dynamic tool that makes an HTTP request
- * using an injected HttpClient, a custom fetch, or globalThis.fetch.
+ * using an injected HttpClient, or globalThis.fetch.
  *
  * Options may be written inline: the tools are registered again only when the
  * `prefix`, the target server, or what an operation declares (its id, description,
  * method, path, input schema or parameters) changes. `baseUrl`, `headers`,
- * `client` and `fetch` are read when a tool runs, from the latest committed render.
+ * and `client` are read when a tool runs, from the latest committed render.
  */
 
 import { useContext, useEffect, useRef } from 'react';
@@ -113,22 +113,22 @@ function registrationKey(operations: ApiOperation[]): string {
 }
 
 export function useApiClient(options: ApiClientOptions): void {
-  const { baseUrl, operations, headers, prefix = 'api', client, fetch: customFetch } = options;
+  const { baseUrl, operations, headers, prefix = 'api', client } = options;
   const { getDynamicRegistry } = useContext(FrontMcpContext);
   const dynamicRegistry = getDynamicRegistry(options.server);
 
   const baseUrlRef = useRef(baseUrl);
   const headersRef = useRef(headers);
   const operationsRef = useRef(operations);
-  const clientRef = useRef<HttpClient>(client ?? createFetchClient(customFetch));
+  const clientRef = useRef<HttpClient>(client ?? createFetchClient());
 
   // Set at commit, before passive effects and never during render: a render React discards must not reach a running tool
   useIsomorphicLayoutEffect(() => {
     baseUrlRef.current = baseUrl;
     headersRef.current = headers;
     operationsRef.current = operations;
-    clientRef.current = client ?? createFetchClient(customFetch);
-  }, [baseUrl, headers, operations, client, customFetch]);
+    clientRef.current = client ?? createFetchClient();
+  }, [baseUrl, headers, operations, client]);
 
   const key = registrationKey(operations);
 

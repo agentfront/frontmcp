@@ -39,7 +39,7 @@ export interface ResolvedCodeCallVmOptions {
   runtime: CodeCallVmRuntime;
   timeoutMs: number;
   allowLoops: boolean;
-  /** Tool calls one script may make: `vm.maxToolCalls`, else its deprecated alias `vm.maxSteps`, else the preset's. */
+  /** Tool calls one script may make: `vm.maxToolCalls`, else the preset's. */
   maxToolCalls: number;
   // The interpreter's budgets, with defaults applied whatever the runtime: only `runtime: 'interpreter'` enforces
   // them, and the options refuse setting one with `'node-vm'`.

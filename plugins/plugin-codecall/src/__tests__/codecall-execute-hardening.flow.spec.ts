@@ -126,9 +126,9 @@ function useCodeCallServer(codecallOptions: CodeCallPluginOptionsInput): () => C
 }
 
 describe('CodeCall namespace functions go through the sandbox limits', () => {
-  const server = useCodeCallServer({ mode: 'codecall_only', vm: { preset: 'secure', maxSteps: 2 } });
+  const server = useCodeCallServer({ mode: 'codecall_only', vm: { preset: 'secure', maxToolCalls: 2 } });
 
-  it('counts namespace calls against vm.maxSteps', async () => {
+  it('counts namespace calls against vm.maxToolCalls', async () => {
     const outcome = await runScript(
       server(),
       'await mail.list({});\nawait mail.list({});\nawait mail.list({});\nawait mail.list({});\nreturn 4;',
@@ -195,7 +195,7 @@ describe('CodeCall namespace functions go through the sandbox limits', () => {
 });
 
 describe('CodeCall namespace functions and the rapid-enumeration check', () => {
-  const server = useCodeCallServer({ mode: 'codecall_only', vm: { preset: 'secure', maxSteps: 100 } });
+  const server = useCodeCallServer({ mode: 'codecall_only', vm: { preset: 'secure', maxToolCalls: 100 } });
 
   it('blocks rapid enumeration through a namespace function', async () => {
     const outcome = await runScript(

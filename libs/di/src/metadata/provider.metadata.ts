@@ -7,22 +7,14 @@
  *
  * - GLOBAL: Singleton, shared across all requests
  * - CONTEXT: Per-context instance (combines session + request data)
- * - SESSION: deprecated Use CONTEXT instead
- * - REQUEST: deprecated Use CONTEXT instead
+ *
+ * `SESSION` and `REQUEST`, aliases of `CONTEXT`, are removed in 2.0 (BC2-180).
  */
 export enum ProviderScope {
   /** Singleton, shared across all requests */
   GLOBAL = 'global',
   /** Per-context instance (unified session + request scope) */
   CONTEXT = 'context',
-  /**
-   * @deprecated Use CONTEXT instead. Maps to CONTEXT internally.
-   */
-  SESSION = 'session',
-  /**
-   * @deprecated Use CONTEXT instead. Maps to CONTEXT internally.
-   */
-  REQUEST = 'request',
 }
 
 /**

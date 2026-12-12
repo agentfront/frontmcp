@@ -336,11 +336,11 @@ describe('CodeCallConfig vm runtime', () => {
     );
   });
 
-  it("carries vm.maxSteps through as the tool-call budget the execute tool's limits read", () => {
-    const config = new CodeCallConfig({ vm: { preset: 'secure', maxSteps: 7 } });
+  it("carries vm.maxToolCalls through as the tool-call budget the execute tool's limits read", () => {
+    const config = new CodeCallConfig({ vm: { preset: 'secure', maxToolCalls: 7 } });
 
     expect(maxToolCallsOf(config.getAll().resolvedVm)).toBe(7);
-    expect(config.get('vm.maxSteps')).toBe(7);
+    expect(config.get('vm.maxToolCalls')).toBe(7);
   });
 
   it('accepts the interpreter and applies its finite budgets', () => {
@@ -351,11 +351,14 @@ describe('CodeCallConfig vm runtime', () => {
     expect(resolved.memoryLimitBytes).toBe(1024 * 1024);
   });
 
-  it('refuses conflicting tool-call budgets when the plugin starts', () => {
-    expect(() => new CodeCallConfig({ vm: { preset: 'secure', maxSteps: 3, maxToolCalls: 4 } })).toThrow(
-      'vm.maxSteps is the deprecated name of vm.maxToolCalls',
-    );
-  });
+  it.each([{ maxSteps: 3 }, { maxSteps: 3, maxToolCalls: 3 }])(
+    'refuses vm.maxSteps, removed in 2.0, naming vm.maxToolCalls: %j',
+    (budget) => {
+      expect(() => new CodeCallConfig({ vm: { preset: 'secure', ...budget } as never })).toThrow(
+        'vm.maxSteps is removed (BC2-184): use vm.maxToolCalls',
+      );
+    },
+  );
 
   it('runs every script at the fixed Enclave security level', () => {
     expect(CODECALL_ENCLAVE_SECURITY_LEVEL).toBe('STANDARD');

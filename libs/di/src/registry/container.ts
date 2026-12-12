@@ -583,24 +583,10 @@ export class DiContainer<ParentType extends DiContainer<any> | undefined = undef
   }
 
   /**
-   * Normalize deprecated scopes to their modern equivalents.
-   */
-  private normalizeScope(scope: ProviderScope): ProviderScope {
-    switch (scope) {
-      case ProviderScope.SESSION:
-      case ProviderScope.REQUEST:
-        return ProviderScope.CONTEXT;
-      default:
-        return scope;
-    }
-  }
-
-  /**
    * Get the scope of a provider record.
    */
   getProviderScope(rec: ProviderRecord): ProviderScope {
-    const rawScope = rec.metadata?.scope ?? ProviderScope.GLOBAL;
-    return this.normalizeScope(rawScope);
+    return rec.metadata?.scope ?? ProviderScope.GLOBAL;
   }
 
   /**

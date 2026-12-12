@@ -590,16 +590,16 @@ Body.`;
 
     it('should map availableWhen via either camelCase or kebab-case key', () => {
       const camel = skillMdFrontmatterToMetadata(
-        { name: 'mac-skill', description: 'Test', availableWhen: { platform: ['darwin'] } },
+        { name: 'mac-skill', description: 'Test', availableWhen: { os: ['darwin'] } },
         'Body',
       );
       const kebab = skillMdFrontmatterToMetadata(
-        { name: 'mac-skill', description: 'Test', 'available-when': { platform: ['darwin'] } },
+        { name: 'mac-skill', description: 'Test', 'available-when': { os: ['darwin'] } },
         'Body',
       );
 
-      expect(camel.availableWhen).toEqual({ platform: ['darwin'] });
-      expect(kebab.availableWhen).toEqual({ platform: ['darwin'] });
+      expect(camel.availableWhen).toEqual({ os: ['darwin'] });
+      expect(kebab.availableWhen).toEqual({ os: ['darwin'] });
     });
 
     it('should not pass id/category/rating/skillPath/resources/availableWhen through specMetadata', () => {
@@ -615,7 +615,7 @@ Body.`;
           rating: 3.2,
           skillPath: ['leak-test'],
           resources: { references: 'references' },
-          availableWhen: { platform: ['linux'] },
+          availableWhen: { os: ['linux'] },
         },
         'Body',
       );

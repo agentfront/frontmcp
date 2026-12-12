@@ -28,7 +28,7 @@ import { mayChangeRuntimeEntry } from '../job-run-access';
     success: z.boolean(),
     jobId: z.string(),
   },
-  hideFromDiscovery: true,
+  visibility: 'hidden',
 })
 export default class UpdateJobTool extends ToolContext {
   async execute(input: {

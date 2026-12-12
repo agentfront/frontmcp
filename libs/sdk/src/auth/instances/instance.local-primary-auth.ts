@@ -1472,8 +1472,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         await this.authorizationStore.revokeRefreshTokenFamily(refreshTokenFamilyOfCode(code));
         if (codeRecord.refreshTokenFamilyId) {
           await this.authorizationStore.revokeRefreshTokenFamily(codeRecord.refreshTokenFamilyId);
-        } else if (codeRecord.issuedRefreshToken) {
-          await this.authorizationStore.revokeRefreshToken(codeRecord.issuedRefreshToken);
         }
       } catch (err) {
         this.logger.warn(`Failed to revoke refresh token on authorization-code replay: ${err}`);

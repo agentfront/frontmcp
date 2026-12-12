@@ -14,8 +14,6 @@ describe('JwksService', () => {
 
     it('should create service with custom options', () => {
       const service = new JwksService({
-        orchestratorAlg: 'ES256',
-        rotateDays: 7,
         providerJwksTtlMs: 1000,
         networkTimeoutMs: 3000,
       });
@@ -25,7 +23,7 @@ describe('JwksService', () => {
 
   describe('getPublicJwks', () => {
     it('serves no keys until the server sets the keys its tokens verify with', async () => {
-      const service = new JwksService({ orchestratorAlg: 'RS256' });
+      const service = new JwksService();
 
       expect(await service.getPublicJwks()).toEqual({ keys: [] });
     });
@@ -38,43 +36,11 @@ describe('JwksService', () => {
       expect(await service.getPublicJwks()).toEqual({ keys: [key] });
     });
 
-    it('does not generate or persist a key of its own', async () => {
-      const service = new JwksService();
-      const generated = jest.spyOn(service as unknown as { generateKey: () => unknown }, 'generateKey');
+    it('has no key of its own: the orchestrator key methods are removed (BC2-186)', () => {
+      const service = new JwksService() as unknown as Record<string, unknown>;
 
-      await service.getPublicJwks();
-
-      expect(generated).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('getOrchestratorSigningKey', () => {
-    it('should return signing key with RS256', async () => {
-      const service = new JwksService({ orchestratorAlg: 'RS256' });
-      const { kid, key, alg } = await service.getOrchestratorSigningKey();
-
-      expect(kid).toBeDefined();
-      expect(typeof kid).toBe('string');
-      expect(key).toBeDefined();
-      expect(alg).toBe('RS256');
-    });
-
-    it('should return signing key with ES256', async () => {
-      const service = new JwksService({ orchestratorAlg: 'ES256' });
-      const { kid, key, alg } = await service.getOrchestratorSigningKey();
-
-      expect(kid).toBeDefined();
-      expect(typeof kid).toBe('string');
-      expect(key).toBeDefined();
-      expect(alg).toBe('ES256');
-    });
-
-    it('should return consistent kid between getOrchestratorJwks and getOrchestratorSigningKey', async () => {
-      const service = new JwksService();
-      const jwks = await service.getOrchestratorJwks();
-      const { kid } = await service.getOrchestratorSigningKey();
-
-      expect(jwks.keys[0].kid).toBe(kid);
+      expect(service['getOrchestratorJwks']).toBeUndefined();
+      expect(service['getOrchestratorSigningKey']).toBeUndefined();
     });
   });
 
@@ -239,26 +205,6 @@ describe('JwksService', () => {
 
       expect(result.ok).toBe(false);
       expect(result.error).toContain('no_provider_verified');
-    });
-  });
-
-  describe('concurrent key initialization', () => {
-    it('should handle concurrent calls to getOrchestratorJwks', async () => {
-      const service = new JwksService();
-
-      const results = await Promise.all([
-        service.getOrchestratorJwks(),
-        service.getOrchestratorJwks(),
-        service.getOrchestratorJwks(),
-        service.getOrchestratorJwks(),
-        service.getOrchestratorJwks(),
-      ]);
-
-      // All should return the same JWKS with the same kid
-      const firstKid = results[0].keys[0].kid;
-      for (const jwks of results) {
-        expect(jwks.keys[0].kid).toBe(firstKid);
-      }
     });
   });
 });

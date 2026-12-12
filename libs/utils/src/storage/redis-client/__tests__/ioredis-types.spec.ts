@@ -4,8 +4,8 @@
  */
 import IORedis, { type Cluster, type Redis, type RedisOptions } from 'ioredis';
 
-import { RedisStorageAdapter, type createRedisClient } from '../../adapters/redis';
-import { type RedisUrlOptions } from '../connection';
+import { RedisStorageAdapter } from '../../adapters/redis';
+import { type createRedisConnection, type RedisUrlOptions } from '../connection';
 import { detectRedisClientKind, missingRedisClientMethods } from '../detect';
 import type { FrontMcpRedisClient, RedisClientInput } from '../types';
 
@@ -18,7 +18,7 @@ type _UrlOptionsAreIoredisOptions = AssertTrue<Assignable<RedisUrlOptions, Redis
 type _AdapterClient = AssertTrue<
   Assignable<ReturnType<RedisStorageAdapter['getClient']>, FrontMcpRedisClient | undefined>
 >;
-type _CreatedClient = AssertTrue<Assignable<ReturnType<typeof createRedisClient>, FrontMcpRedisClient>>;
+type _CreatedClient = AssertTrue<Assignable<ReturnType<typeof createRedisConnection>['client'], FrontMcpRedisClient>>;
 
 describe('the client of a RedisStorageAdapter', () => {
   it('is the ioredis Redis it was given, which a cast narrows back to', async () => {

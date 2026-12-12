@@ -115,7 +115,6 @@ const KNOWN_OS = [
 /** The values each process-wide axis can take; `env` is whatever NODE_ENV is set to, so it is not checked. */
 const KNOWN_AVAILABILITY_VALUES: Readonly<Partial<Record<keyof EntryAvailability, readonly string[]>>> = {
   os: KNOWN_OS,
-  platform: KNOWN_OS,
   runtime: ['node', 'bun', 'deno', 'edge', 'browser'],
   deployment: ['distributed', 'serverless', 'standalone', 'browser'],
   provider: ['bare', 'docker', 'vercel', 'lambda', 'cloudflare', 'netlify', 'azure', 'gcp', 'fly', 'render', 'railway'],
@@ -265,7 +264,7 @@ export function logAvailabilityFiltering<T extends { name: string; metadata: { a
   const constrained: T[] = [];
   const filtered: T[] = [];
   const emptyConstraints: T[] = [];
-  const fields: (keyof EntryAvailability)[] = ['platform', 'runtime', 'deployment', 'env'];
+  const fields: (keyof EntryAvailability)[] = ['os', 'runtime', 'deployment', 'env'];
 
   for (const entry of entries) {
     const aw = entry.metadata.availableWhen;
@@ -296,7 +295,7 @@ export function logAvailabilityFiltering<T extends { name: string; metadata: { a
     `[${registryKind}] availability: ${entries.length} total, ` +
       `${constrained.length} with availableWhen constraint, ` +
       `${available} available, ${filtered.length} filtered ` +
-      `[ctx: platform=${ctx.platform}, runtime=${ctx.runtime}, deployment=${ctx.deployment}, env=${ctx.env}]`,
+      `[ctx: os=${ctx.os}, runtime=${ctx.runtime}, deployment=${ctx.deployment}, env=${ctx.env}]`,
   );
 
   // Log each filtered entry at verbose level
@@ -327,7 +326,7 @@ export function logAvailabilityFiltering<T extends { name: string; metadata: { a
  */
 function formatContextForConstraint(aw: EntryAvailability, ctx: RuntimeContext): string {
   const parts: string[] = [];
-  if (aw.platform) parts.push(`platform=${ctx.platform}`);
+  if (aw.os) parts.push(`os=${ctx.os}`);
   if (aw.runtime) parts.push(`runtime=${ctx.runtime}`);
   if (aw.deployment) parts.push(`deployment=${ctx.deployment}`);
   if (aw.env) parts.push(`env=${ctx.env}`);

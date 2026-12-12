@@ -9,7 +9,7 @@
  * - `checkEntryAvailability()` — structured matcher returning `{available, missingAxes}`
  *
  * Issue #417 adds:
- *   - `os` as the new name for `platform` (alias preserved for back-compat)
+ *   - `os` as the new name for `platform` (the alias is removed in 2.0, BC2-182)
  *   - `provider` (vercel / lambda / cloudflare / netlify / docker / bare / …)
  *   - `target` (the build output produced by `frontmcp build --target <x>`)
  *   - `surface` (per-call axis: mcp / cli / agent / job / http-trigger / webmcp)
@@ -33,8 +33,6 @@ import { detectProvider } from './provider';
 export interface RuntimeContext {
   /** OS platform: 'darwin', 'linux', 'win32', etc. (issue #417: renamed from platform) */
   os: string;
-  /** @deprecated Use `os` instead. Legacy alias preserved for back-compat. */
-  platform: string;
   /** JavaScript runtime: 'node', 'bun', 'deno', 'edge', 'browser' */
   runtime: string;
   /** Deployment mode: 'distributed', 'serverless', 'standalone', or 'browser' */
@@ -87,8 +85,8 @@ export interface CallContext {
 export interface EntryAvailability {
   /** OS constraint (issue #417: renamed from `platform`). */
   os?: string[];
-  /** @deprecated Use `os` instead. Legacy alias preserved for back-compat. */
-  platform?: string[];
+  /** Removed in 2.0 (BC2-182): use `os`. */
+  platform?: never;
   /** Runtime constraint: 'node', 'browser', 'edge', 'bun', 'deno' */
   runtime?: string[];
   /** Deployment constraint: 'distributed', 'serverless', 'standalone', 'browser' */
@@ -113,7 +111,7 @@ export interface EntryAvailability {
 export const entryAvailabilitySchema = z
   .object({
     os: z.array(z.string().min(1)).optional(),
-    platform: z.array(z.string().min(1)).optional(),
+    platform: z.never({ error: 'availableWhen.platform is removed (BC2-182): use availableWhen.os' }).optional(),
     runtime: z.array(z.string().min(1)).optional(),
     deployment: z.array(z.string().min(1)).optional(),
     provider: z.array(z.string().min(1)).optional(),
@@ -129,11 +127,7 @@ export const entryAvailabilitySchema = z
 
 /** Process-global axes that read directly off `RuntimeContext`. */
 const PROCESS_AXES: Array<{ key: keyof EntryAvailability; ctxKey: keyof RuntimeContext }> = [
-  // `os` and `platform` both compare against the same RuntimeContext value
-  // — keeping `platform` as a deprecated alias lets pre-#417 metadata
-  // continue to match without any code change.
   { key: 'os', ctxKey: 'os' },
-  { key: 'platform', ctxKey: 'platform' },
   { key: 'runtime', ctxKey: 'runtime' },
   { key: 'deployment', ctxKey: 'deployment' },
   { key: 'provider', ctxKey: 'provider' },
@@ -250,7 +244,6 @@ export function detectRuntimeContext(): RuntimeContext {
   const os = process.platform;
   return {
     os,
-    platform: os,
     runtime,
     deployment: detectDeployment(runtime),
     provider: detectProvider(),

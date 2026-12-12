@@ -43,7 +43,6 @@ export interface CodeCallPolicyEntry {
     aliases?: readonly string[];
     description?: string;
     tags?: string[];
-    hideFromDiscovery?: boolean;
     visibility?: string;
     codecall?: CodeCallToolMetadata;
     annotations?: CodeCallFilterToolAnnotations;
@@ -150,8 +149,7 @@ export function toCodeCallPolicyTool(
     description: metadata?.description,
     tags: metadata?.tags,
     // `internal` tools refuse every external tools/call, CodeCall's included, so no surface may offer them.
-    hidden:
-      metadata?.hideFromDiscovery === true || metadata?.visibility === 'hidden' || metadata?.visibility === 'internal',
+    hidden: metadata?.visibility === 'hidden' || metadata?.visibility === 'internal',
     codecall: metadata?.codecall,
     annotations: metadata?.annotations,
     metadata: metadata as CodeCallFilterToolMetadata | undefined,

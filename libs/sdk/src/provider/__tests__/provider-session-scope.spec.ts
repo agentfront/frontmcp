@@ -104,54 +104,6 @@ describe('ProviderRegistry - Context Scope', () => {
       expect(callCount.count).toBe(2); // Now 2 for different session
     });
 
-    it('should normalize SESSION scope to CONTEXT (deprecated scope)', async () => {
-      const callCount = { count: 0 };
-
-      @Injectable()
-      class OldSessionService {
-        constructor() {
-          callCount.count++;
-        }
-      }
-
-      const registry = new ProviderRegistry([
-        createClassProvider(OldSessionService, {
-          name: 'OldSessionService',
-          scope: ProviderScope.SESSION, // Deprecated, normalized to CONTEXT
-        }),
-      ]);
-      await registry.ready;
-
-      // Should build provider (normalized to CONTEXT)
-      const views = await registry.buildViews('session-1', verifiedSession('session-1'));
-      expect(callCount.count).toBe(1);
-      expect(views.context.has(OldSessionService)).toBe(true);
-    });
-
-    it('should normalize REQUEST scope to CONTEXT (deprecated scope)', async () => {
-      const callCount = { count: 0 };
-
-      @Injectable()
-      class OldRequestService {
-        constructor() {
-          callCount.count++;
-        }
-      }
-
-      const registry = new ProviderRegistry([
-        createClassProvider(OldRequestService, {
-          name: 'OldRequestService',
-          scope: ProviderScope.REQUEST, // Deprecated, normalized to CONTEXT
-        }),
-      ]);
-      await registry.ready;
-
-      // Should build provider (normalized to CONTEXT)
-      const views = await registry.buildViews('session-1', verifiedSession('session-1'));
-      expect(callCount.count).toBe(1);
-      expect(views.context.has(OldRequestService)).toBe(true);
-    });
-
     it('should return global providers in views', async () => {
       const registry = new ProviderRegistry([createValueProvider(TEST_TOKEN, { name: 'global-value' })]);
       await registry.ready;
@@ -327,38 +279,6 @@ describe('ProviderRegistry - Context Scope', () => {
 
       expect(consumer).toBeDefined();
       expect(consumer.data.getValue()).toBe('data-value');
-    });
-
-    it('should allow legacy SESSION provider to depend on legacy REQUEST provider (both normalized to CONTEXT)', async () => {
-      @Injectable()
-      class OldRequestService {
-        getValue() {
-          return 'request-value';
-        }
-      }
-
-      @Injectable()
-      class OldSessionService {
-        constructor(public request: OldRequestService) {}
-      }
-
-      const registry = new ProviderRegistry([
-        createClassProvider(OldRequestService, {
-          name: 'OldRequestService',
-          scope: ProviderScope.REQUEST, // Normalized to CONTEXT
-        }),
-        createClassProvider(OldSessionService, {
-          name: 'OldSessionService',
-          scope: ProviderScope.SESSION, // Normalized to CONTEXT
-        }),
-      ]);
-      await registry.ready;
-
-      const views = await registry.buildViews('session-1', verifiedSession('session-1'));
-      const sessionService = views.context.get(OldSessionService) as OldSessionService;
-
-      expect(sessionService).toBeDefined();
-      expect(sessionService.request.getValue()).toBe('request-value');
     });
   });
 

@@ -18,7 +18,7 @@ describe('runtime-context', () => {
 
   describe('isEntryAvailable', () => {
     const ctx = {
-      platform: 'darwin',
+      os: 'darwin',
       runtime: 'node',
       deployment: 'standalone',
       env: 'production',
@@ -32,28 +32,28 @@ describe('runtime-context', () => {
       expect(isEntryAvailable({}, ctx)).toBe(true);
     });
 
-    it('matches a single platform value', () => {
-      expect(isEntryAvailable({ platform: ['darwin'] }, ctx)).toBe(true);
+    it('matches a single os value', () => {
+      expect(isEntryAvailable({ os: ['darwin'] }, ctx)).toBe(true);
     });
 
-    it('rejects a non-matching platform', () => {
-      expect(isEntryAvailable({ platform: ['linux'] }, ctx)).toBe(false);
+    it('rejects a non-matching os', () => {
+      expect(isEntryAvailable({ os: ['linux'] }, ctx)).toBe(false);
     });
 
     it('matches with OR within a field (any value matches)', () => {
-      expect(isEntryAvailable({ platform: ['linux', 'darwin'] }, ctx)).toBe(true);
+      expect(isEntryAvailable({ os: ['linux', 'darwin'] }, ctx)).toBe(true);
     });
 
     it('matches with AND across fields (all must match)', () => {
-      expect(isEntryAvailable({ platform: ['darwin'], runtime: ['node'] }, ctx)).toBe(true);
+      expect(isEntryAvailable({ os: ['darwin'], runtime: ['node'] }, ctx)).toBe(true);
     });
 
     it('rejects when one field matches but another does not (AND)', () => {
-      expect(isEntryAvailable({ platform: ['darwin'], runtime: ['browser'] }, ctx)).toBe(false);
+      expect(isEntryAvailable({ os: ['darwin'], runtime: ['browser'] }, ctx)).toBe(false);
     });
 
     it('returns false when a field has an empty array', () => {
-      expect(isEntryAvailable({ platform: [] }, ctx)).toBe(false);
+      expect(isEntryAvailable({ os: [] }, ctx)).toBe(false);
     });
 
     it('matches runtime field', () => {
@@ -73,7 +73,7 @@ describe('runtime-context', () => {
 
     it('handles all four fields at once', () => {
       const full: EntryAvailability = {
-        platform: ['darwin', 'linux'],
+        os: ['darwin', 'linux'],
         runtime: ['node', 'bun'],
         deployment: ['standalone'],
         env: ['production'],
@@ -83,7 +83,7 @@ describe('runtime-context', () => {
 
     it('rejects when all four fields are specified but one fails', () => {
       const fail: EntryAvailability = {
-        platform: ['darwin'],
+        os: ['darwin'],
         runtime: ['node'],
         deployment: ['standalone'],
         env: ['development'], // mismatch
@@ -97,15 +97,16 @@ describe('runtime-context', () => {
   describe('detectRuntimeContext', () => {
     it('returns an object with all required fields', () => {
       const ctx = detectRuntimeContext();
-      expect(ctx).toHaveProperty('platform');
+      expect(ctx).toHaveProperty('os');
+      expect(ctx).not.toHaveProperty('platform');
       expect(ctx).toHaveProperty('runtime');
       expect(ctx).toHaveProperty('deployment');
       expect(ctx).toHaveProperty('env');
     });
 
-    it('platform matches process.platform', () => {
+    it('os matches process.platform', () => {
       const ctx = detectRuntimeContext();
-      expect(ctx.platform).toBe(process.platform);
+      expect(ctx.os).toBe(process.platform);
     });
 
     it('runtime is "node" by default', () => {
@@ -162,7 +163,7 @@ describe('runtime-context', () => {
       const b = getRuntimeContext();
       expect(a).not.toBe(b);
       // Values should still be equivalent
-      expect(a.platform).toBe(b.platform);
+      expect(a.os).toBe(b.os);
     });
 
     it('sees a NODE_ENV that is set after the context was first cached (#646, Workers [vars] bridge)', () => {
@@ -188,7 +189,7 @@ describe('runtime-context', () => {
 
   describe('entryAvailabilitySchema', () => {
     it('parses a valid object', () => {
-      const input = { platform: ['darwin'], runtime: ['node'] };
+      const input = { os: ['darwin'], runtime: ['node'] };
       const result = entryAvailabilitySchema.parse(input);
       expect(result).toEqual(input);
     });
@@ -204,16 +205,22 @@ describe('runtime-context', () => {
     });
 
     it('rejects non-string array values', () => {
-      expect(() => entryAvailabilitySchema.parse({ platform: 'darwin' })).toThrow();
-      expect(() => entryAvailabilitySchema.parse({ platform: [123] })).toThrow();
+      expect(() => entryAvailabilitySchema.parse({ os: 'darwin' })).toThrow();
+      expect(() => entryAvailabilitySchema.parse({ os: [123] })).toThrow();
     });
 
     it('rejects empty strings in arrays', () => {
-      expect(() => entryAvailabilitySchema.parse({ platform: [''] })).toThrow();
+      expect(() => entryAvailabilitySchema.parse({ os: [''] })).toThrow();
+    });
+
+    it('refuses platform, removed in 2.0 (BC2-182), naming os', () => {
+      expect(entryAvailabilitySchema.safeParse({ platform: ['darwin'] }).error?.issues[0]?.message).toBe(
+        'availableWhen.platform is removed (BC2-182): use availableWhen.os',
+      );
     });
 
     it('rejects unknown fields (strict mode)', () => {
-      expect(() => entryAvailabilitySchema.parse({ platform: ['darwin'], unknown: true })).toThrow();
+      expect(() => entryAvailabilitySchema.parse({ os: ['darwin'], unknown: true })).toThrow();
     });
   });
 });

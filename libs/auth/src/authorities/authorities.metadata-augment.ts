@@ -5,7 +5,7 @@
  * Entry-level Zod schemas use `.passthrough()` so the field is accepted at runtime.
  *
  * Server/app-level configuration (claimsMapping, profiles) is passed via
- * `AuthoritiesPlugin.init({ claimsMapping, profiles })`.
+ * `@FrontMcp({ authorities: { claimsMapping, profiles } })`.
  *
  * Import this file (or anything from '@frontmcp/auth/authorities') to
  * activate the augmentation.

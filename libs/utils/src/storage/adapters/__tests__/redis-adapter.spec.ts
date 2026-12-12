@@ -7,7 +7,8 @@
 import type { RedisOptions } from 'ioredis';
 
 import { StorageConfigError, StorageConnectionError } from '../../errors';
-import { createRedisClient, RedisStorageAdapter } from '../redis';
+import { createRedisConnection } from '../../redis-client/connection';
+import { RedisStorageAdapter } from '../redis';
 
 // Mock Redis client
 const createMockRedisClient = () => ({
@@ -1108,14 +1109,14 @@ describe('RedisStorageAdapter', () => {
   });
 });
 
-describe('createRedisClient', () => {
+describe('createRedisConnection, which replaces createRedisClient (BC2-183)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     Object.assign(mockRedisInstance, createMockRedisClient());
   });
 
   it('builds a client from host options and attaches an error listener', () => {
-    const client = createRedisClient({ host: 'redis.local', port: 6380, password: 'x', db: 2, tls: true });
+    const { client } = createRedisConnection({ host: 'redis.local', port: 6380, password: 'x', db: 2, tls: true });
 
     expect(client).toBe(mockRedisInstance);
     expect(MockRedisClass).toHaveBeenCalledWith(
@@ -1125,18 +1126,18 @@ describe('createRedisClient', () => {
   });
 
   it('reads a url, passes a socket path through and defaults host and port otherwise', () => {
-    createRedisClient({ url: 'redis://h:1' });
+    createRedisConnection({ url: 'redis://h:1' });
     expect(MockRedisClass).toHaveBeenLastCalledWith(expect.objectContaining({ host: 'h', port: 1 }));
 
-    createRedisClient({ url: '/tmp/redis.sock' });
+    createRedisConnection({ url: '/tmp/redis.sock' });
     expect(MockRedisClass).toHaveBeenLastCalledWith('/tmp/redis.sock', expect.any(Object));
 
-    createRedisClient({});
+    createRedisConnection({});
     expect(MockRedisClass).toHaveBeenLastCalledWith(expect.objectContaining({ host: 'localhost', port: 6379 }));
   });
 
   it('fills in from the fields beside a url only what the url leaves out', () => {
-    createRedisClient({ url: 'redis://cache.internal:6380', password: 'secret', db: 2, tls: true });
+    createRedisConnection({ url: 'redis://cache.internal:6380', password: 'secret', db: 2, tls: true });
 
     expect(optionsIoredisReads()).toMatchObject({
       host: 'cache.internal',
@@ -1148,13 +1149,13 @@ describe('createRedisClient', () => {
   });
 
   it('gives the client the password beside a url that names only the user', () => {
-    createRedisClient({ url: 'redis://default@cache.internal', password: 'secret' });
+    createRedisConnection({ url: 'redis://default@cache.internal', password: 'secret' });
 
     expect(optionsIoredisReads()).toMatchObject({ host: 'cache.internal', username: 'default', password: 'secret' });
   });
 
   it('keeps what the url states, its query options included', () => {
-    createRedisClient({ url: 'rediss://:pw@cache.internal:6380/2?family=0&connectTimeout=500' });
+    createRedisConnection({ url: 'rediss://:pw@cache.internal:6380/2?family=0&connectTimeout=500' });
 
     expect(optionsIoredisReads()).toMatchObject({
       host: 'cache.internal',
@@ -1168,7 +1169,7 @@ describe('createRedisClient', () => {
   });
 
   it('refuses a password that contradicts the ?password= of the url', () => {
-    expect(() => createRedisClient({ url: 'redis://cache.internal?password=first', password: 'second' })).toThrow(
+    expect(() => createRedisConnection({ url: 'redis://cache.internal?password=first', password: 'second' })).toThrow(
       'redis password contradicts redis.url',
     );
   });
@@ -1176,7 +1177,7 @@ describe('createRedisClient', () => {
   it('refuses a field that contradicts the url, before connecting', () => {
     MockRedisClass.mockClear();
 
-    expect(() => createRedisClient({ url: 'redis://cache.internal:6380', port: 6379 })).toThrow(StorageConfigError);
+    expect(() => createRedisConnection({ url: 'redis://cache.internal:6380', port: 6379 })).toThrow(StorageConfigError);
     expect(MockRedisClass).not.toHaveBeenCalled();
   });
 });

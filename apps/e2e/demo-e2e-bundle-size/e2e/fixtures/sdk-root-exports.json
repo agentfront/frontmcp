@@ -380,7 +380,6 @@
   "JobPermissionGuard": "class",
   "JobRegistry": "class",
   "JobRunFinishedError": "class",
-  "JobRunNotCancellableError": "class",
   "JobRunNotFoundError": "class",
   "JobRunResource": "class",
   "JobRunnerBootError": "class",

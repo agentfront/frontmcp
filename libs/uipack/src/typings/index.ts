@@ -23,8 +23,8 @@
  *   ],
  * });
  *
- * // result.results[0].content = combined .d.ts for @frontmcp/ui
- * // result.results[1].content = combined .d.ts for react
+ * // result.results[0].files = the .d.ts files of @frontmcp/ui
+ * // result.results[1].files = the .d.ts files of react
  * ```
  *
  * @example With custom cache

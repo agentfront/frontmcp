@@ -459,7 +459,7 @@ describe('OpenapiAdapter - Tool Transforms', () => {
     expect(meta.description).toBe('Get all users (get_users)');
   });
 
-  it('should handle hideFromDiscovery in per-tool transforms', async () => {
+  it("gives a tool a per-tool transform hides from discovery visibility: 'hidden'", async () => {
     const { OpenAPIToolGenerator } = require('mcp-from-openapi');
 
     const mockTool = createMockTool();
@@ -485,7 +485,8 @@ describe('OpenapiAdapter - Tool Transforms', () => {
     const result = await adapter.fetch();
 
     const meta = getToolMeta(getFirstTool(result));
-    expect(meta.hideFromDiscovery).toBe(true);
+    expect(meta.visibility).toBe('hidden');
+    expect(meta).not.toHaveProperty('hideFromDiscovery');
   });
 
   it('should handle examples in transforms', async () => {

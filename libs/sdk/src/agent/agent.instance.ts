@@ -606,7 +606,7 @@ export class AgentInstance<
         readOnlyHint: false,
         openWorldHint: true,
       },
-      hideFromDiscovery: agentMeta.hideFromDiscovery,
+      ...(agentMeta.hideFromDiscovery && { visibility: 'hidden' }),
     };
 
     // Copy everything else the agent declares. The tools:list-tools and tools:call-tool flows, and

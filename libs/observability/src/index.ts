@@ -107,7 +107,6 @@ export {
   getMetricSnapshot,
   getCounterHelp,
   getCounterTotal,
-  resetMetricSnapshot,
   resetTelemetrySnapshotForTesting,
   resetCounterCacheForTesting,
   normalizeBundleSource,

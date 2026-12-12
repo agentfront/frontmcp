@@ -62,7 +62,7 @@ export default class FetchTypesTool extends ToolContext {
         specifier: r.specifier,
         resolvedPackage: r.resolvedPackage,
         version: r.version,
-        contentLength: r.content.length,
+        contentLength: r.files.reduce((total, file) => total + file.content.length, 0),
         fileCount: r.files.length,
       })),
       errors: batchResult.errors.map((e) => ({

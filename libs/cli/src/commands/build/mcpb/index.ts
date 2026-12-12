@@ -82,11 +82,6 @@ export async function buildMcpb(
   if (seaRequested || mergeFrom) {
     assertNoNativeAddonsInSea(nativeAddons, 'Build the mcpb without --sea, sea.enabled and sea.mergeFrom.');
   }
-  if (mcpbDeployment?.includeNodeModules) {
-    console.log(
-      `${c('yellow', '[build:mcpb]')} includeNodeModules is deprecated and has no effect: server/index.js inlines its dependencies, and native addons listed in build.dependencies.nativeAddons ship in server/node_modules/`,
-    );
-  }
 
   // 2. Resolve entry
   const entry = await resolveEntry(cwd, opts.entry || execConfig.entry);

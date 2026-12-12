@@ -90,7 +90,7 @@ export const codeCallVmRuntimeSchema = z.enum(['node-vm', 'interpreter']);
 /** The runtime when `vm.runtime` is unset. */
 export const DEFAULT_VM_RUNTIME: CodeCallVmRuntime = 'node-vm';
 
-/** The most tool calls `vm.maxToolCalls` (or `vm.maxSteps`) may allow one script. */
+/** The most tool calls `vm.maxToolCalls` may allow one script. */
 export const MAX_TOOL_CALLS = 100_000;
 
 /**
@@ -164,11 +164,8 @@ export const codeCallVmOptionsSchema = z
      */
     maxToolCalls: toolCallBudgetSchema,
 
-    /**
-     * @deprecated The old name of `maxToolCalls`, with the same meaning: tool calls, not interpreter steps. Setting
-     * both to different values is refused.
-     */
-    maxSteps: toolCallBudgetSchema,
+    /** Removed in 2.0 (BC2-184): the old name of `maxToolCalls`. */
+    maxSteps: z.never({ error: 'vm.maxSteps is removed (BC2-184): use vm.maxToolCalls' }).optional(),
 
     /**
      * Interpreter instructions one script may run (`runtime: 'interpreter'` only). An integer from 1 to 5,000,000.
@@ -248,13 +245,6 @@ export const codeCallVmOptionsSchema = z
     rapidEnumerationOverrides: z.record(z.string(), z.number().int().positive()).optional(),
   })
   .superRefine((vm, ctx) => {
-    if (vm.maxSteps !== undefined && vm.maxToolCalls !== undefined && vm.maxSteps !== vm.maxToolCalls) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['maxSteps'],
-        message: `vm.maxSteps is the deprecated name of vm.maxToolCalls, and they differ (${vm.maxSteps} and ${vm.maxToolCalls}): set only vm.maxToolCalls`,
-      });
-    }
     const runtime = vm.runtime ?? DEFAULT_VM_RUNTIME;
     if (runtime === 'interpreter') return;
     for (const budget of INTERPRETER_BUDGETS) {

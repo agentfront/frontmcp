@@ -1,5 +1,4 @@
 export { c, COLORS } from './colors';
-export { parseArgs } from './args';
 export type { Command, ParsedArgs, DeploymentAdapter, RedisSetupOption, PackageManagerOption } from './args';
 export { getSelfVersion } from './version';
 export { createProgram } from './program';

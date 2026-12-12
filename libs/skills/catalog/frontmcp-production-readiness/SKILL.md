@@ -109,7 +109,7 @@ After the common checklist, run the checklist for your deployment target.
 | Cold-start latency above SLA                  | Heavy provider construction at request time      | Build shared clients once, in a GLOBAL provider; see `production-vercel` / `production-lambda`        |
 | Rate-limit exceeded under normal load         | Global throttle too tight, no per-tool overrides | Tune `throttle.requestsPerSecond`; add per-tool overrides; see `configure-throttle`                   |
 | `frontmcp doctor` flags missing observability | Observability disabled or not wired              | Set `observability: true` in `@FrontMcp` and configure a sink; see `frontmcp-observability`           |
-| Browser build exceeds bundle budget           | Server-only deps imported into the browser entry | Split entries; gate Node-only imports behind `availableWhen.platform`; see `production-browser`       |
+| Browser build exceeds bundle budget           | Server-only deps imported into the browser entry | Split entries; gate Node-only imports behind `availableWhen.os`; see `production-browser`             |
 
 ## Verification Checklist
 

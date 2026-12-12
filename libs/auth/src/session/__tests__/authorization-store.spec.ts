@@ -205,7 +205,7 @@ describe('InMemoryAuthorizationStore', () => {
 
       const used = await store.getAuthorizationCode(record.code);
       expect(used?.refreshTokenFamilyId).toBe(issued.familyId);
-      expect(used?.issuedRefreshToken).toBeUndefined();
+      expect(used).not.toHaveProperty('issuedRefreshToken');
     });
 
     it('should delete a code record', async () => {
@@ -310,7 +310,7 @@ describe('InMemoryAuthorizationStore', () => {
       const newRetrieved = await store.getRefreshToken(newRecord.token);
       assertDefined(newRetrieved);
       expect(newRetrieved.familyId).toBe(oldRecord.familyId);
-      expect(newRetrieved.previousToken).toBeUndefined();
+      expect(newRetrieved).not.toHaveProperty('previousToken');
     });
 
     it('should refuse the token that replaced a rotated one once the rotated one is revoked', async () => {
@@ -1111,7 +1111,7 @@ describe('RedisAuthorizationStore', () => {
       // Should have called set twice: once for revoke, once for new
       expect(mockRedis.set).toHaveBeenCalledTimes(2);
       expect(newRecord.familyId).toBe('family-1');
-      expect(newRecord.previousToken).toBeUndefined();
+      expect(newRecord).not.toHaveProperty('previousToken');
     });
   });
 

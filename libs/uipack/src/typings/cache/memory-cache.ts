@@ -44,7 +44,7 @@ interface InternalEntry {
  * // Retrieve it later
  * const entry = await cache.get('types:react@18.2.0');
  * if (entry) {
- *   console.log('Cache hit!', entry.result.content);
+ *   console.log('Cache hit!', entry.result.files.length);
  * }
  * ```
  */

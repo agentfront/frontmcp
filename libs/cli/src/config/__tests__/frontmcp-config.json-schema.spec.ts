@@ -74,13 +74,15 @@ describe('libs/cli/frontmcp.schema.json', () => {
     ]);
   });
 
-  it('carries descriptions, the userConfig env name, and the includeNodeModules deprecation', () => {
+  it('carries descriptions, the userConfig env name, and the includeNodeModules removal', () => {
     expect(committed.properties?.['name']?.['description']).toBe('Server name (alphanumeric with .-_ only).');
     const mcpb = deploymentVariant(committed, 'mcpb');
     const userConfigEntry = mcpb.properties?.['userConfig']?.additionalProperties as JsonSchemaNode;
     expect(userConfigEntry.properties?.['env']?.['description']).toMatch(/UPPER_SNAKE_CASE/);
-    expect(mcpb.properties?.['includeNodeModules']?.['deprecated']).toBe(true);
-    expect(mcpb.properties?.['includeNodeModules']?.['description']).toContain('native addons');
+    expect(mcpb.properties?.['includeNodeModules']).toEqual({
+      not: {},
+      description: 'Removed in 2.0 (BC2-188): delete it. It had no effect.',
+    });
     expect(committed.properties?.['setup']?.properties?.['steps']).toBeDefined();
   });
 

@@ -12,7 +12,7 @@ const readFile = jest.fn();
 
 jest.mock('@frontmcp/utils', () => ({
   ...jest.requireActual('@frontmcp/utils'),
-  getRuntimeContext: () => ({ runtime: 'browser', platform: 'browser', os: 'browser' }),
+  getRuntimeContext: () => ({ runtime: 'browser', os: 'browser' }),
   pathResolve: () => {
     throw new Error('path.resolve() is not available in browser environments');
   },
