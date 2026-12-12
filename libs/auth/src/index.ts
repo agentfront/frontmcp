@@ -588,9 +588,10 @@ export {
   deriveExpectedAudience,
   AudienceValidator,
   // Issuing server
+  acceptsIssuingServer,
   ISSUING_SERVER_CLAIM,
   issuingServerClaim,
-  namesAnotherServer,
+  type IssuingServerCheck,
   // Authorization ID
   deriveAuthorizationId,
   // Scope grants

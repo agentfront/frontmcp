@@ -43,4 +43,5 @@ export {
 export { isLoopbackRedirectUri } from './redirect-uri.utils';
 export { scopesFromClaims } from './token-scopes.utils';
 export { issuerSubjectKey, issuerTenantSubjectKey } from './issuer-subject-key';
-export { ISSUING_SERVER_CLAIM, issuingServerClaim, namesAnotherServer } from './issuing-server.utils';
+export { acceptsIssuingServer, ISSUING_SERVER_CLAIM, issuingServerClaim } from './issuing-server.utils';
+export type { IssuingServerCheck } from './issuing-server.utils';

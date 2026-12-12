@@ -6,8 +6,19 @@ export function issuingServerClaim(serverName: string | undefined): Record<strin
   return serverName ? { [ISSUING_SERVER_CLAIM]: serverName } : {};
 }
 
-/** Whether a token's claims name a server other than `serverName` as the one that issued it; one naming none does not. */
-export function namesAnotherServer(claims: Record<string, unknown>, serverName: string | undefined): boolean {
+/** What a server knows about itself when it checks the issuing server a token names. */
+export interface IssuingServerCheck {
+  /** This server's `info.name`. */
+  serverName: string | undefined;
+  /** Whether a server address is configured (`FRONTMCP_PUBLIC_URL`, `local.issuer`, `expectedAudience`, allowed hosts). */
+  addressConfigured: boolean;
+}
+
+/**
+ * Whether a server accepts a token by the issuing server it names: always with a configured address; otherwise when
+ * the token names no server or names this one.
+ */
+export function acceptsIssuingServer(claims: Record<string, unknown>, check: IssuingServerCheck): boolean {
   const server = claims[ISSUING_SERVER_CLAIM];
-  return server !== undefined && server !== serverName;
+  return check.addressConfigured || server === undefined || server === check.serverName;
 }
