@@ -95,3 +95,13 @@ end
 if KEYS[2] and redis.call('GET', KEYS[2]) == ARGV[1] then return redis.call('DEL', KEYS[2]) end
 return 0
 `;
+
+/** Sets KEYS[1] to ARGV[2] (TTL ARGV[3]) while a read of KEYS[1], else KEYS[2], is ARGV[1]; drops KEYS[2]. */
+export const REPLACE_IF_READ_EQUALS_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if not current and KEYS[2] then current = redis.call('GET', KEYS[2]) end
+if current ~= ARGV[1] then return 0 end
+if ARGV[3] ~= '' then redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) else redis.call('SET', KEYS[1], ARGV[2]) end
+if KEYS[2] then redis.call('DEL', KEYS[2]) end
+return 1
+`;

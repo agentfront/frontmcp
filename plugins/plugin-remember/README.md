@@ -172,10 +172,11 @@ conversation-sized state a `ttl`.
   index what a store already holds (see below).
 - **Quotas.** With `quota`, a `set()` or `update()` that would take its owner (the signed-in user, else the verified
   session) past `maxEntries` or `maxBytes` fails with `RememberQuotaExceededError` (`REMEMBER_QUOTA_EXCEEDED`).
-  A refused or failed write takes back only its own index entry: on the memory and Redis stores, which compare and
-  delete (or put the previous entry back) in one step, a write of the same key that another instance finished meanwhile
-  keeps its entry, and a replaced entry is never missing while it is put back. A store with only `deleteIfEquals` and
-  `setIfAbsent`, such as Upstash, deletes its own entry and puts the previous one back only into a free slot. A store
+  A refused or failed write takes back only its own index entry: on the memory, Redis and Upstash stores, which compare
+  and delete (or put the previous entry back) in one step (Upstash runs one Lua script through its REST API), a write of
+  the same key that another instance finished meanwhile keeps its entry, and a replaced entry is never missing while it
+  is put back. A store with only `deleteIfEquals` and `setIfAbsent` deletes its own entry and puts the previous one back
+  only into a free slot. A store
   with only `deleteIfEquals` (`type: 'storage'` on a store that compares and deletes) deletes its own new entry in one
   step, and reads and then writes to put a previous one back. Other stores read and then write. A write whose index
   entry never landed puts nothing back. A write's index entry gets its TTL only once the value is written, so a short

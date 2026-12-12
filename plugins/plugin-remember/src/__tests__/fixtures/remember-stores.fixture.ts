@@ -1,6 +1,10 @@
 import type { Redis as RedisClient } from 'ioredis';
 
-import { DELETE_IF_READ_EQUALS_SCRIPT, SET_IF_NEITHER_KEY_EXISTS_SCRIPT } from '../../providers/remember-key-prefix';
+import {
+  DELETE_IF_READ_EQUALS_SCRIPT,
+  REPLACE_IF_READ_EQUALS_SCRIPT,
+  SET_IF_NEITHER_KEY_EXISTS_SCRIPT,
+} from '../../providers/remember-key-prefix';
 import RememberMemoryProvider from '../../providers/remember-memory.provider';
 import RememberRedisProvider from '../../providers/remember-redis.provider';
 import { RememberStorageProvider } from '../../providers/remember-storage.provider';
@@ -70,11 +74,12 @@ export class ExpiringRedisServer {
 }
 
 /**
- * The Upstash REST API in memory, as `@upstash/redis` calls it: `eval(script, keys, args)` runs the two scripts the
- * Upstash store sends, each as one step, as Upstash runs a script.
+ * The Upstash REST API in memory, as `@upstash/redis` calls it: `eval(script, keys, args)` runs the scripts the
+ * Upstash store sends, each as one step, as Upstash runs a script. `ttls` records the TTL each key was last set with.
  */
 export class InMemoryUpstash {
   readonly entries = new Map<string, string>();
+  readonly ttls = new Map<string, number | undefined>();
   readonly scripts: Array<{ script: string; keys: string[]; args: string[] }> = [];
 
   async get(key: string): Promise<string | null> {
@@ -84,10 +89,12 @@ export class InMemoryUpstash {
   async set(key: string, value: string, options?: { ex?: number; nx?: boolean }): Promise<string | null> {
     if (options?.nx && this.entries.has(key)) return null;
     this.entries.set(key, value);
+    this.ttls.set(key, options?.ex);
     return 'OK';
   }
 
   async del(...keys: string[]): Promise<number> {
+    for (const key of keys) this.ttls.delete(key);
     return keys.filter((key) => this.entries.delete(key)).length;
   }
 
@@ -118,7 +125,14 @@ export class InMemoryUpstash {
     }
     if (script === SET_IF_NEITHER_KEY_EXISTS_SCRIPT) {
       if (this.entries.has(key) || this.entries.has(doubled)) return 0;
-      this.entries.set(key, args[0]);
+      await this.set(key, args[0], { ex: args[1] ? Number(args[1]) : undefined });
+      return 1;
+    }
+    if (script === REPLACE_IF_READ_EQUALS_SCRIPT) {
+      const [expected, value, ttl] = args;
+      if ((this.entries.get(key) ?? this.entries.get(doubled)) !== expected) return 0;
+      await this.set(key, value, { ex: ttl ? Number(ttl) : undefined });
+      if (doubled !== undefined) await this.del(doubled);
       return 1;
     }
     throw new Error(`InMemoryUpstash cannot run: ${script}`);
