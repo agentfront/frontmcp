@@ -68,6 +68,7 @@ What `npm i @frontmcp/sdk` installs, and what a server adds itself.
 - [BC2-167](BREAKING_CHANGES.v2.md#bc2-167-the-redis-clients-frontmcputils-and-frontmcpauth-return-are-typed-frontmcpredisclient-not-iorediss-redis): The Redis clients @frontmcp/utils and @frontmcp/auth return are typed FrontMcpRedisClient, not ioredis's Redis
 - [BC2-168](BREAKING_CHANGES.v2.md#bc2-168-frontmcpstorage-sqlites-databases-are-typed-sqlitedatabase-not-better-sqlite3s-database): @frontmcp/storage-sqlite's databases are typed SqliteDatabase, not better-sqlite3's Database
 - [BC2-169](BREAKING_CHANGES.v2.md#bc2-169-a-worker-gets-the-browser-incomingmessage-and-httpserverresponse-classes): A Worker gets the browser IncomingMessage and HttpServerResponse classes
+- [BC2-173](BREAKING_CHANGES.v2.md#bc2-173-frontmcpplugin-skilled-openapis-optional-enclave-and-undici-peers-have-version-ranges): @frontmcp/plugin-skilled-openapi's optional Enclave and undici peers have version ranges
 
 **Vercel KV (BC2-052).** `@vercel/kv` is no longer a peer of any FrontMCP package. A server that used it installs
 `@upstash/redis` instead (`npm i @upstash/redis`); see "Removed options and APIs" for the config.
@@ -94,6 +95,12 @@ so a project whose tsconfig lists no `types` still gets them; with `skipLibCheck
 
 **Cloudflare Workers (BC2-169).** Nothing to change, unless your own Worker code uses `IncomingMessage` or
 `HttpServerResponse` from `@frontmcp/protocol` as `node:http`'s classes: import `node:http` there yourself.
+
+**Skilled OpenAPI peers (BC2-173).** `@frontmcp/plugin-skilled-openapi` takes `@enclave-vm/*` `^2.21.4` and `undici`
+`^7.24.5` as optional peers, where 1.x took any version. npm refuses (`ERESOLVE`) a project that has one of them installed
+outside its range; Yarn and pnpm warn. Move the copies you have into the ranges:
+`npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^7.24.5` (`yarn add` or `pnpm add` with the same
+specifiers, only the packages you have).
 
 Steps for packages:
 
