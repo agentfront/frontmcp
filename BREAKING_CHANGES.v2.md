@@ -2859,6 +2859,28 @@ for (const file of results[0].files)
 
 **Automatic fix:** no
 
+## BC2-190: The frontmcp CLI parses its command line with commander 15
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x the `frontmcp` CLI parses its command line with commander 13, and the CLI that `frontmcp build --target cli` generates inlines it. In 2.0 both use commander 15. The built-in commands keep their flags, defaults and help, with three differences: a negative number is a value after an option that takes an optional or variadic value, and among variadic arguments (`frontmcp test a -3`, a generated CLI's `--ids 1 -2`), where 1.x failed with `unknown option '-3'`; a project command in `cli.commands` of `frontmcp.config` that declares `--no-<name>` before `--<name>` no longer defaults the option to `true`, so it is unset, as it already was with `--<name>` first (a lone `--no-<name>` still defaults to `true`); and the `too many arguments` error lists the extra arguments. `createProgram()` returns a commander 15 `Command`. commander 15 ships ES modules only, which Node 24 loads with `require()`; importing `frontmcp` for `defineConfig` or `loadFrontMcpConfig` does not load it, only `createProgram()` does, so a Jest spec that calls `createProgram()` in process needs Jest to compile `commander`, as for `entities` (BC2-158). To prepare: give a `--no-<name>` option declared before its `--<name>` `"default": true` to keep its 1.x default.
+
+**Before:**
+
+```json
+// 1.x: frontmcp.config.json; color defaulted to true because --no-color comes first
+{ "options": [{ "flags": "--no-color" }, { "flags": "--color" }] }
+```
+
+**After:**
+
+```json
+// 2.0: the default is set where it is meant
+{ "options": [{ "flags": "--no-color", "default": true }, { "flags": "--color" }] }
+```
+
+**Automatic fix:** no
+
 ## BC2-195: Redis connections run on ioredis 6
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium

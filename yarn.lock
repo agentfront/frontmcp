@@ -10432,14 +10432,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"commander@npm:^13.0.0":
-  version: 13.1.0
-  resolution: "commander@npm:13.1.0"
-  checksum: 10c0/7b8c5544bba704fbe84b7cab2e043df8586d5c114a4c5b607f83ae5060708940ed0b5bd5838cf8ce27539cde265c1cbd59ce3c8c6b017ed3eec8943e3a415164
-  languageName: node
-  linkType: hard
-
-"commander@npm:^15.0.0":
+"commander@npm:^15.0.0, commander@npm:^15.1.0":
   version: 15.1.0
   resolution: "commander@npm:15.1.0"
   checksum: 10c0/dd1013291d3e8779c726313616fa23174abc962182d0894ac73017c55d8b1ffe4a72401d91a1173974050536576896dc5279db07d37f929dbad469a16a12c54e
@@ -13256,7 +13249,7 @@ __metadata:
     "@types/node": "npm:^24.0.0"
     "@types/yauzl": "npm:^3.4.0"
     "@types/yazl": "npm:^3.3.1"
-    commander: "npm:^13.0.0"
+    commander: "npm:^15.1.0"
     esbuild: "npm:^0.28.2"
     jsonc-parser: "npm:^3.2.0"
     tslib: "npm:^2.9.1"
