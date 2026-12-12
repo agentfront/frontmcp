@@ -25,5 +25,6 @@ export * from './errors/auth-internal.error';
 export * from './errors/auth-internal.errors';
 export * from './jwks/jwks.utils';
 export * from './utils/token-scopes.utils';
+export * from './utils/issuing-server.utils';
 export * from './authorization/orchestrated.accessor';
 export * from './detection/auth-provider-detection';

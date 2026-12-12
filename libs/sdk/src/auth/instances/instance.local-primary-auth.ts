@@ -1,5 +1,4 @@
 import {
-  acceptsIssuingServer,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -14,8 +13,6 @@ import {
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
-  ISSUING_SERVER_CLAIM,
-  issuingServerClaim,
   JwksService,
   LocalTokenKeys,
   meetsRecordedClientAuth,
@@ -46,7 +43,12 @@ import {
   type OrchestratedTokenStore as TokenStore,
   type VerifyResult,
 } from '@frontmcp/auth';
-import { TokenNotAvailableError } from '@frontmcp/auth/schemas';
+import {
+  acceptsIssuingServer,
+  ISSUING_SERVER_CLAIM,
+  issuingServerClaim,
+  TokenNotAvailableError,
+} from '@frontmcp/auth/schemas';
 import {
   getEnv,
   isProduction,

@@ -106,8 +106,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +598 and +598: a bare publicAccess name in the namespace of a remote app that did not load counts as shared,
   // and entries are told apart by owner, so a full name two owners share matches neither
   // Then -28 and -28: entries counted one by one, not by owner
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_767 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_405_950 },
+  // Then +150 and +150: start() loads the server-address check when a listener starts, so the bundle leaves it out
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_917 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_406_100 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
