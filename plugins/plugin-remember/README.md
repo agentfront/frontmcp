@@ -175,16 +175,17 @@ conversation-sized state a `ttl`.
   refused or failed write takes back only its own index entry: on the memory, Redis and Upstash stores, which compare
   and delete (or put the previous entry back) in one step (Upstash runs one Lua script through its REST API), a write of
   the same key that another instance finished meanwhile keeps its entry, and a replaced entry is never missing while it
-  is put back. A store with only `deleteIfEquals` and `setIfAbsent` deletes its own entry and puts the previous one back
-  only into a free slot. `type: 'storage'` puts it back in one step on memory, Redis, Upstash, SQLite, Cloudflare D1 and
-  Durable Objects. Other stores read and then write. A write whose index entry never landed puts nothing back. A write's
-  index entry gets the value's TTL only once the value is written (until then, that TTL or what the value it replaces
-  has left, plus an hour; none while either has none), so a short `ttl` cannot expire it before a refused write puts the
-  previous entry back, nor can a write that stops before its value lands leave the replaced value unindexed, and only
-  while it still holds that write's entry: in one step on the memory, Redis and Upstash stores and on those storages, so
-  a later write another instance finished keeps its own. When that TTL update fails, the write still succeeds and logs a
-  warning: the value is stored and its entry describes it, and the entry expires at most an hour after the later of the
-  value and the one it replaced. On one instance, the writes of one key run one at a time on every store.
+  is put back. A store without compare-and-replace reads its own entry and writes the previous one over it, so the slot
+  is never free, but a write of the same key that another instance lands between the two can be overwritten.
+  `type: 'storage'` puts it back in one step on memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects. A
+  write whose index entry never landed puts nothing back. A write's index entry gets the value's TTL only once the value
+  is written (until then, that TTL or what the value it replaces has left, plus an hour; none while either has none), so
+  a short `ttl` cannot expire it before a refused write puts the previous entry back, nor can a write that stops before
+  its value lands leave the replaced value unindexed, and only while it still holds that write's entry: in one step on
+  the memory, Redis and Upstash stores and on those storages, so a later write another instance finished keeps its own.
+  When that TTL update fails, the write still succeeds and logs a warning: the value is stored and its entry describes
+  it, and the entry expires at most an hour after the later of the value and the one it replaced. On one instance, the
+  writes of one key run one at a time on every store.
 - **Retention.** With `retention: { session: 3600 }`, a value is read as missing an hour after it was stored, `set()`
   never gives it a longer TTL, and a `@Duty` (`remember-retention`, one process per machine) deletes the expired ones
   every `sweepEvery`. It never deletes a value another writer replaced after the sweep read it.

@@ -574,9 +574,9 @@ export class RememberAccessor {
   /**
    * Puts `previous` back under `indexKey` (or deletes it) while it still holds `written`, in one step on a store that
    * compares and replaces (or deletes): the previous entry is never missing meanwhile, so a write of another key cannot
-   * take its slot. A store that compares and deletes, and sets only an absent key, deletes and then puts it back only
-   * where no other write set one meanwhile. Other stores read and then write, and a write landing between the two can
-   * be overwritten. Nothing is put back once the index no longer holds `written`, including when it never did.
+   * take its slot. Other stores read and then write the previous entry over their own, so the slot stays taken too, but
+   * a write of the same key another instance lands between the two can be overwritten (one instance writes a key one
+   * at a time). Nothing is put back once the index no longer holds `written`, including when it never did.
    */
   private async restoreIndexEntry(indexKey: string, written: string, previous: RememberIndexEntry | undefined) {
     const now = Date.now();
@@ -585,12 +585,6 @@ export class RememberAccessor {
     if (restored && (await this.replacedInOneStep(indexKey, written, JSON.stringify(restored), ttlSeconds))) return;
     if (!restored && this.store.deleteIfEquals) {
       await this.store.deleteIfEquals(indexKey, written);
-      return;
-    }
-    if (restored && this.store.deleteIfEquals && this.store.setIfAbsent) {
-      if (await this.store.deleteIfEquals(indexKey, written)) {
-        await this.store.setIfAbsent(indexKey, JSON.stringify(restored), ttlSeconds);
-      }
       return;
     }
     const current = await this.store.getValue<unknown>(indexKey);

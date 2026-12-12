@@ -117,37 +117,38 @@ describe('Remember index rollback', () => {
     await store.close();
   });
 
-  it('keeps the entry of a write another instance finished on a store that compares and deletes but cannot replace', async () => {
+  it('keeps the slot taken while it puts the previous entry back on a store that compares and deletes but cannot replace', async () => {
     const store = new RememberMemoryProvider();
-    const accessor = new RememberAccessor(store, alice, config);
-    await accessor.set('draft', 'first');
+    const limits = { ...config, quota: { maxEntries: 1, maxBytes: 400 } } as RememberPluginOptions;
+    const other = new RememberAccessor(store, alice, limits);
+    await other.set('x', 'first');
     const [before] = (await ownerIndex(store, 'remember:', 'user:alice')).values();
     const noReplace = Object.create(store) as RememberMemoryProvider;
     Object.assign(noReplace, { replaceIfEquals: undefined });
     let indexWrites = 0;
     let raced = false;
-    const race = async (key: string) => {
+    const otherKeyLands = async (key: string) => {
       if (raced || !isIndexKey(key)) return;
       raced = true;
-      await accessor.set('draft', 'smaller');
+      await other.set('y', 'second').catch(() => undefined);
     };
     noReplace.setValue = async (key: string, value: unknown, ttlSeconds?: number) => {
-      if (isIndexKey(key) && ++indexWrites > 1) await race(key);
+      if (isIndexKey(key) && ++indexWrites > 1) await otherKeyLands(key);
       return store.setValue(key, value, ttlSeconds);
     };
-    noReplace.deleteIfEquals = async (key: string, expected: unknown) => {
-      await race(key);
-      return store.deleteIfEquals(key, expected);
+    noReplace.setIfAbsent = async (key: string, value: unknown, ttlSeconds?: number) => {
+      await otherKeyLands(key);
+      return store.setIfAbsent(key, value, ttlSeconds);
     };
 
-    await expect(new RememberAccessor(noReplace, alice, config).set('draft', 'x'.repeat(1000))).rejects.toBeInstanceOf(
+    await expect(new RememberAccessor(noReplace, alice, limits).set('x', 'x'.repeat(1000))).rejects.toBeInstanceOf(
       RememberQuotaExceededError,
     );
 
-    await expect(accessor.get('draft')).resolves.toBe('smaller');
-    const index = [...(await ownerIndex(store, 'remember:', 'user:alice')).values()];
-    expect(index).toHaveLength(1);
-    expect(index[0]).not.toEqual(before);
+    expect(raced).toBe(true);
+    await expect(other.get('y')).resolves.toBeUndefined();
+    await expect(other.get('x')).resolves.toBe('first');
+    expect([...(await ownerIndex(store, 'remember:', 'user:alice')).values()]).toEqual([before]);
     await store.close();
   });
 

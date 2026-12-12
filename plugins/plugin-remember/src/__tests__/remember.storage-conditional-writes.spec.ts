@@ -120,6 +120,61 @@ describe('RememberStorageProvider conditional writes', () => {
     await storage.disconnect();
   });
 
+  it('keeps the slot taken while it puts the previous entry back, on an adapter that refuses compare-and-set', async () => {
+    class InsertOnlyAdapter extends MemoryStorageAdapter {
+      override async setIfEquals(): Promise<boolean> {
+        throw new StorageNotSupportedError('setIfEquals', 'insert-only');
+      }
+    }
+    const storage = createRootStorage(new InsertOnlyAdapter({ enableSweeper: false }));
+    await storage.connect();
+    const store = new RememberStorageProvider({ storageInstance: storage, namespace: '' });
+    await store.initialize();
+    const limits = {
+      type: 'storage',
+      keyPrefix: 'remember:',
+      encryption: { enabled: false },
+      skipLegacyPurge: true,
+      quota: { maxEntries: 1, maxBytes: 400 },
+    } as RememberPluginOptions;
+    const alice = {
+      sessionId: 'session-a',
+      authInfo: { sessionId: 'session-a', clientId: 'alice', extra: { sub: 'alice' } },
+    } as unknown as FrontMcpContext;
+    const other = new RememberAccessor(store, alice, limits);
+    await other.set('x', 'first');
+    const [before] = (await ownerIndex(store, 'remember:', 'user:alice')).values();
+    const isIndexKey = (key: string) => key.includes(':v2:owner:');
+    let indexWrites = 0;
+    let raced = false;
+    const otherKeyLands = async (key: string) => {
+      if (raced || !isIndexKey(key)) return;
+      raced = true;
+      await other.set('y', 'second').catch(() => undefined);
+    };
+    const racing = Object.create(store) as RememberStorageProvider;
+    racing.setValue = async (key: string, value: unknown, ttlSeconds?: number) => {
+      if (isIndexKey(key) && ++indexWrites > 1) await otherKeyLands(key);
+      return store.setValue(key, value, ttlSeconds);
+    };
+    Object.defineProperty(racing, 'setIfAbsent', {
+      value: async (key: string, value: unknown, ttlSeconds?: number) => {
+        await otherKeyLands(key);
+        return store.setIfAbsent?.(key, value, ttlSeconds);
+      },
+    });
+
+    await expect(new RememberAccessor(racing, alice, limits).set('x', 'x'.repeat(1000))).rejects.toBeInstanceOf(
+      RememberQuotaExceededError,
+    );
+
+    expect(raced).toBe(true);
+    await expect(other.get('y')).resolves.toBeUndefined();
+    await expect(other.get('x')).resolves.toBe('first');
+    expect([...(await ownerIndex(store, 'remember:', 'user:alice')).values()]).toEqual([before]);
+    await storage.disconnect();
+  });
+
   it('lets exactly one of two racing inserts create the key', async () => {
     const { storage, store } = await memoryStore();
 
