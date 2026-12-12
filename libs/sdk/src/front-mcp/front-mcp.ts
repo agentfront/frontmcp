@@ -50,7 +50,6 @@ import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
-import { checkServerAddress } from './server-address.check';
 import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
@@ -271,7 +270,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // Wire metrics service when configured (issue #397). Off by default.
     await this.wireMetricsService(server);
 
-    checkServerAddress(server, this.getScopes());
+    // Loaded when a listener starts, so a server that never listens (a page) does not bundle it.
+    (await import('./server-address.check.js')).checkServerAddress(server, this.getScopes());
     await server.start();
 
     // Emit server-started lifecycle event to all scopes

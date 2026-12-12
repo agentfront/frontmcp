@@ -1,5 +1,4 @@
 import {
-  acceptsIssuingServer,
   anonymousScopesOf,
   clientAuthMethodToRecord,
   createSecureStore,
@@ -20,8 +19,6 @@ import {
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
-  ISSUING_SERVER_CLAIM,
-  issuingServerClaim,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
@@ -58,7 +55,12 @@ import {
   type OrchestratedTokenStore as TokenStore,
   type VerifyResult,
 } from '@frontmcp/auth';
-import { TokenNotAvailableError } from '@frontmcp/auth/schemas';
+import {
+  acceptsIssuingServer,
+  ISSUING_SERVER_CLAIM,
+  issuingServerClaim,
+  TokenNotAvailableError,
+} from '@frontmcp/auth/schemas';
 import { createGuardManager, type GuardManager, type RateLimitResult } from '@frontmcp/guard';
 import {
   getEnv,
