@@ -1518,7 +1518,7 @@ In 1.x the pre-1.0 `@FrontMcp({ session })` option (`session.sessionMode`, `sess
 
 **Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
 
-In 1.x `@frontmcp/sdk` exports eight error classes that nothing in FrontMCP throws, each `@deprecated`: `InvalidResourceUriError` (`INVALID_RESOURCE_URI`), `SessionMissingError` (`SESSION_MISSING`), `RemoteDisconnectError`, `RemoteAuthorizationError`, `RemoteTransportError`, `RemoteUnsupportedTransportError`, `RemoteCapabilityNotSupportedError` and `RemoteConfigurationError`. 2.0 removes them. Every error class FrontMCP throws or answers with stays, the other remote errors included (`RemoteConnectionError`, `RemoteTimeoutError`, `RemoteToolNotFoundError`, `RemoteAuthError`, ...), so no answer a client gets changes. To change: drop imports and `instanceof` checks of the removed classes, or check the class FrontMCP throws instead (`UnauthorizedError` for a missing session, `InvalidInputError` or `ResourceNotFoundError` for a bad resource URI); a server that threw one of them itself throws `ToolError` or its own `PublicMcpError` subclass.
+In 1.x `@frontmcp/sdk` exports nine error classes that nothing in FrontMCP throws, each `@deprecated`: `InvalidResourceUriError` (`INVALID_RESOURCE_URI`), `SessionMissingError` (`SESSION_MISSING`), `RemoteDisconnectError`, `RemoteAuthorizationError`, `RemoteTransportError`, `RemoteUnsupportedTransportError`, `RemoteCapabilityNotSupportedError`, `RemoteConfigurationError` and `JobRunNotCancellableError` (`JOB_RUN_NOT_CANCELLABLE`), which `cancel_job` answered a workflow run with up to 1.13. 2.0 removes them. Every error class FrontMCP throws or answers with stays, the other remote errors included (`RemoteConnectionError`, `RemoteTimeoutError`, `RemoteToolNotFoundError`, `RemoteAuthError`, ...), so no answer a client gets changes. To change: drop imports and `instanceof` checks of the removed classes, or check the class FrontMCP throws instead (`UnauthorizedError` for a missing session, `InvalidInputError` or `ResourceNotFoundError` for a bad resource URI); a server that threw one of them itself throws `ToolError` or its own `PublicMcpError` subclass. Code that checked `JOB_RUN_NOT_CANCELLABLE` reads the run's state instead: `cancel_job` cancels workflow runs since 1.14.
 
 **Before:**
 
@@ -2486,7 +2486,7 @@ frontmcp install @acme/image-app --yes
 
 **Package:** `@frontmcp/utils`, `@frontmcp/auth` | **Category:** change | **Severity:** low
 
-In 1.x `RedisStorageAdapter.getClient()` and `createRedisClient()` from `@frontmcp/utils`, and `RedisSessionStore.getRedisClient()` from `@frontmcp/auth`, were typed with ioredis's `Redis`, so the declarations of `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/sdk` imported `ioredis`, an optional peer: a project that type-checks its dependencies (`skipLibCheck: false`, the TypeScript default) and has no `ioredis` failed with `TS2307: Cannot find module 'ioredis'`, Redis or not. In 2.0 they are typed `FrontMcpRedisClient`, the commands FrontMCP runs on a Redis connection, and those declarations need no `ioredis` (#1959). The objects are the same: the ioredis `Redis` or `Cluster` FrontMCP opened or you passed, or a node-redis client behind its adapter. `RedisSessionStore`'s `redis` option is typed `RedisClientInput`, which takes an ioredis client as before. To prepare: code that calls an ioredis command `FrontMcpRedisClient` does not have (`hset`, `multi`, ...) on these clients narrows them first: `adapter.getClient() as Redis | undefined` and `store.getRedisClient() as Redis | undefined` (`import type { Redis } from 'ioredis'`). For `createRedisClient()`, deprecated since 1.14, open the client with ioredis's own `new Redis()`, or narrow it with `as unknown as Redis`.
+In 1.x `RedisStorageAdapter.getClient()` and `createRedisClient()` from `@frontmcp/utils`, and `RedisSessionStore.getRedisClient()` from `@frontmcp/auth`, were typed with ioredis's `Redis`, so the declarations of `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/sdk` imported `ioredis`, an optional peer: a project that type-checks its dependencies (`skipLibCheck: false`, the TypeScript default) and has no `ioredis` failed with `TS2307: Cannot find module 'ioredis'`, Redis or not. In 2.0 they are typed `FrontMcpRedisClient`, the commands FrontMCP runs on a Redis connection, and those declarations need no `ioredis` (#1959). The objects are the same: the ioredis `Redis` or `Cluster` FrontMCP opened or you passed, or a node-redis client behind its adapter. `RedisSessionStore`'s `redis` option is typed `RedisClientInput`, which takes an ioredis client as before. To prepare: code that calls an ioredis command `FrontMcpRedisClient` does not have (`hset`, `multi`, ...) on these clients narrows them first: `adapter.getClient() as Redis | undefined` and `store.getRedisClient() as Redis | undefined` (`import type { Redis } from 'ioredis'`). `createRedisClient()` is removed in 2.0 (BC2-183): narrow `createRedisConnection().client` the same way, or open the client with ioredis's own `new Redis()`.
 
 **Before:**
 
@@ -2616,6 +2616,245 @@ npm i undici@6.29.2 @frontmcp/plugin-skilled-openapi
 ```bash
 # 2.0: npm refuses undici outside ^7.24.5 (ERESOLVE); install one in range
 npm i undici@^7.24.5 @frontmcp/plugin-skilled-openapi
+```
+
+**Automatic fix:** no
+
+## BC2-180: ProviderScope.SESSION and ProviderScope.REQUEST are removed
+
+**Package:** `@frontmcp/di` | **Category:** removal | **Severity:** low
+
+In 1.x `ProviderScope` from `@frontmcp/di` and `@frontmcp/sdk` has `SESSION` and `REQUEST` beside `GLOBAL` and `CONTEXT`. BC-023 announced their removal in 1.0, but both stayed as `@deprecated` aliases the provider registries read as `CONTEXT`: one instance per request context. 2.0 removes them: `ProviderScope` is `GLOBAL` and `CONTEXT`, and a JavaScript `@Provider({ scope: 'session' })` or `'request'` fails with `scope is 'global' or 'context'; 'session' and 'request' are removed (BC2-180): use ProviderScope.CONTEXT`. Unchanged: a `CONTEXT` provider is built once per request context, as a `SESSION` or `REQUEST` one was, and the Nx provider generator's `scope: 'request'` still writes `ProviderScope.CONTEXT`. To change: use `ProviderScope.CONTEXT`. `frontmcp upgrade` rewrites `ProviderScope.SESSION` and `ProviderScope.REQUEST` where `ProviderScope` is imported from `@frontmcp/di` or `@frontmcp/sdk`.
+
+**Before:**
+
+```typescript
+// 1.x: deprecated aliases of CONTEXT
+@Provider({ name: 'cart', scope: ProviderScope.SESSION })
+```
+
+**After:**
+
+```typescript
+// 2.0: one instance per request context, as before
+@Provider({ name: 'cart', scope: ProviderScope.CONTEXT })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
+
+## BC2-181: A tool's hideFromDiscovery is removed
+
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
+
+In 1.x a tool's `hideFromDiscovery: true` is a `@deprecated` alias of `visibility: 'hidden'`: the tool is left out of `tools/list` and still answers `tools/call` by name, and a `visibility` beside it wins. In 2.0 a tool has `visibility` alone: `@Tool({ hideFromDiscovery })` and `tool({ hideFromDiscovery })` do not compile, and in JavaScript the tool fails to load with `A tool's hideFromDiscovery is removed (BC2-181): use visibility: 'hidden'` instead of being listed. FrontMCP's own hidden tools (`sendElicitationResult`, `register_job`, `update_job`, `remove_job`, `register_workflow`, `update_workflow`, `remove_workflow`) and the tool of an agent declared with `hideFromDiscovery` set `visibility: 'hidden'`, so they answer as before. Unchanged: `hideFromDiscovery` on skills, jobs, workflows, agents and events; the OpenAPI adapter's `hideFromDiscovery` in `x-frontmcp` and `toolTransforms`, which now sets the tool's `visibility`; and what `'hidden'` and `'internal'` do. To change: replace `hideFromDiscovery: true` with `visibility: 'hidden'` and delete `hideFromDiscovery: false`. `frontmcp upgrade` does both in `@Tool({...})` and `tool({...})` literals, and lists a value it cannot read.
+
+**Before:**
+
+```typescript
+// 1.x: deprecated alias of visibility: 'hidden'
+@Tool({ name: 'admin_reset', inputSchema: {}, hideFromDiscovery: true })
+```
+
+**After:**
+
+```typescript
+// 2.0: not listed, still callable by name
+@Tool({ name: 'admin_reset', inputSchema: {}, visibility: 'hidden' })
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
+
+## BC2-182: availableWhen.platform and RuntimeContext.platform are removed
+
+**Package:** `@frontmcp/utils`, `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
+
+In 1.x `os` has an older name, `platform` (#417): `availableWhen: { platform: [...] }` matches `process.platform` as `os` does, and `getRuntimeContext()` and `this.runtimeContext` carry `platform` beside `os`, with the same value. 2.0 removes `platform`: the `EntryAvailability` and `RuntimeContext` types no longer have it, and an `availableWhen.platform` fails at startup with `availableWhen.platform is removed (BC2-182): use availableWhen.os` instead of matching. Unchanged: `os` and its values, `this.isPlatform(os)`, and `runtime.platform` in the `/healthz` answer; the availability log names the axis `os=`. To change: rename `platform` to `os` in `availableWhen`, a SKILL.md's frontmatter included, and read `.os` off the runtime context. `frontmcp upgrade` renames `platform` in `availableWhen: {...}` literals (a `platform` beside an `os` is listed for you to merge) and `.platform` read off `getRuntimeContext()` or a `runtimeContext`.
+
+**Before:**
+
+```typescript
+// 1.x: deprecated alias of os
+@Tool({ name: 'notes', inputSchema: {}, availableWhen: { platform: ['darwin'] } })
+const onMac = getRuntimeContext().platform === 'darwin';
+```
+
+**After:**
+
+```typescript
+// 2.0
+@Tool({ name: 'notes', inputSchema: {}, availableWhen: { os: ['darwin'] } })
+const onMac = getRuntimeContext().os === 'darwin';
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
+
+## BC2-183: createRedisClient() is removed
+
+**Package:** `@frontmcp/utils` | **Category:** removal | **Severity:** low
+
+In 1.x `@frontmcp/utils` exports `createRedisClient(options)` and `CreateRedisClientOptions`, `@deprecated` since 1.14: it opens a single-node ioredis client through `createRedisConnection()`, which also takes `cluster` and `client` and says who owns the client. 2.0 removes `createRedisClient` and `CreateRedisClientOptions`. To change: call `createRedisConnection(options).client`. It takes the same `url`, `host`, `port`, `password`, `db`, `tls`, `label` and `logger`, refuses the same contradictions between a `url` and the fields beside it, and returns `{ client, owned, kind, isCluster }`; `client` is typed `FrontMcpRedisClient`, as `createRedisClient()`'s was (BC2-167).
+
+**Before:**
+
+```typescript
+// 1.x: deprecated since 1.14
+import { createRedisClient } from '@frontmcp/utils';
+
+const redis = createRedisClient({ url: process.env['REDIS_URL'] });
+```
+
+**After:**
+
+```typescript
+// 2.0: the same client, from createRedisConnection()
+import { createRedisConnection } from '@frontmcp/utils';
+
+const redis = createRedisConnection({ url: process.env['REDIS_URL'] }).client;
+```
+
+**Automatic fix:** no
+
+## BC2-184: CodeCall's vm.maxSteps and the error fields it never sets are removed
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** removal | **Severity:** low
+
+In 1.x CodeCall's `vm.maxSteps` is the `@deprecated` old name of `vm.maxToolCalls`, the tool calls one script may make, renamed so it is not read as the interpreter's steps (`vm.maxInterpreterSteps`). And the result schema of `codecall.execute` lists `error.stack` on a script error and `error.toolInput` and `error.details` on a tool error, which no result carries. 2.0 removes them: `CodeCallPlugin.init({ vm: { maxSteps } })` fails when the plugin starts with `vm.maxSteps is removed (BC2-184): use vm.maxToolCalls`, rather than leaving scripts on the preset's budget, and the three fields leave the output schema `tools/list` shows and the TypeScript type of a result. To change: rename `vm.maxSteps` to `vm.maxToolCalls`, which takes the same integer from 1 to 100,000; `frontmcp upgrade` renames it in `CodeCallPlugin.init({...})` literals. Drop reads of the three error fields, which were always undefined.
+
+**Before:**
+
+```typescript
+// 1.x: deprecated old name of maxToolCalls
+CodeCallPlugin.init({ vm: { preset: 'secure', maxSteps: 50 } });
+```
+
+**After:**
+
+```typescript
+// 2.0
+CodeCallPlugin.init({ vm: { preset: 'secure', maxToolCalls: 50 } });
+```
+
+**Automatic fix:** yes (`frontmcp upgrade`)
+
+## BC2-185: AgentContent, AgentSearch and useApiClient's fetch option are removed
+
+**Package:** `@frontmcp/react` | **Category:** removal | **Severity:** low
+
+In 1.x `@frontmcp/react` exports `AgentContent` and `AgentSearch` (and `AgentContentProps`, `AgentSearchProps` and `SearchInputRenderProps`), `@deprecated` for `mcpComponent()`, and `useApiClient()` from `@frontmcp/react/api` takes `fetch`, a `@deprecated` fetch function it calls when `client` is not set. 2.0 removes them. To change: wrap the component an `AgentContent` rendered with `mcpComponent(Component, { name, description, schema })`: while it is mounted it registers the tool, the tool's input, checked against `schema`, becomes its props, and `fallback` shows before the first call. For `AgentSearch`'s results, use `mcpComponent(null, { name, schema, columns })`, whose tool takes `{ rows }` and renders a table, and register the search input as a resource with `useDynamicResource()` if the model should read it. For `fetch`, pass `client: createFetchClient(fetch)`, from `@frontmcp/react/api`.
+
+**Before:**
+
+```tsx
+// 1.x: deprecated
+<AgentContent name="show_weather" description="Show the weather" render={(data) => <WeatherCard {...data} />} />;
+useApiClient({ baseUrl, operations, fetch: authedFetch });
+```
+
+**After:**
+
+```tsx
+// 2.0
+const Weather = mcpComponent(WeatherCard, {
+  name: 'show_weather',
+  description: 'Show the weather',
+  schema: z.object({ city: z.string() }),
+});
+useApiClient({ baseUrl, operations, client: createFetchClient(authedFetch) });
+```
+
+**Automatic fix:** no
+
+## BC2-186: The JWKS orchestrator key and the 1.13 authorization record fields are removed
+
+**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low
+
+In 1.x `JwksService` from `@frontmcp/auth` has `getOrchestratorJwks()` and `getOrchestratorSigningKey()`, with the options `orchestratorAlg` and `rotateDays` that shape their key: an in-memory key pair FrontMCP never signs a token with, all `@deprecated`. And `AuthorizationCodeRecord.issuedRefreshToken` and `RefreshTokenRecord.previousToken` are `@deprecated` fields no store has written since 1.14. 2.0 removes all six. A code presented twice still revokes the refresh tokens issued from it, whose family is known from the code. Unchanged: `getPublicJwks()`, the keys this server's tokens verify with (`/.well-known/jwks.json`), the `signKey` auth option, and the stores, which still leave both fields out of a row they rewrite. To change: publish `getPublicJwks()` instead of `getOrchestratorJwks()`, sign with your own key through `signKey` instead of `getOrchestratorSigningKey()`, and drop `orchestratorAlg` and `rotateDays` from `new JwksService({...})`. An `AuthorizationStore` of your own drops the two fields and records `refreshTokenFamilyId` in `markCodeUsed()`.
+
+**Before:**
+
+```typescript
+// 1.x: a key FrontMCP never signs with
+const jwks = await new JwksService({ orchestratorAlg: 'ES256' }).getOrchestratorJwks();
+```
+
+**After:**
+
+```typescript
+// 2.0: the keys this server's tokens verify with
+const jwks = await jwksService.getPublicJwks();
+```
+
+**Automatic fix:** no
+
+## BC2-187: The old names of sendToSubscribedSessions() and resetTelemetrySnapshotForTesting() are removed
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/observability` | **Category:** removal | **Severity:** low
+
+In 1.x `ChannelNotificationService.sendToAllCapableSessions()` from `@frontmcp/sdk` is the `@deprecated` old name of `sendToSubscribedSessions()`, and `resetMetricSnapshot()` from `@frontmcp/observability` is the `@deprecated` old name of `resetTelemetrySnapshotForTesting()`. 2.0 removes the old names. To change: call the new names, which do what the old ones did.
+
+**Before:**
+
+```typescript
+// 1.x: deprecated names
+channelNotifications.sendToAllCapableSessions(content, meta);
+resetMetricSnapshot();
+```
+
+**After:**
+
+```typescript
+// 2.0
+channelNotifications.sendToSubscribedSessions(content, meta);
+resetTelemetrySnapshotForTesting();
+```
+
+**Automatic fix:** no
+
+## BC2-188: parseArgs(), the Nx build executor's adapter and mcpb includeNodeModules are removed
+
+**Package:** `frontmcp`, `@frontmcp/nx` | **Category:** removal | **Severity:** low
+
+In 1.x the `frontmcp` package exports `parseArgs()`, the argument parser the CLI used before `createProgram()`, `@deprecated`; the `@frontmcp/nx:build` executor takes `adapter`, the `@deprecated` old name of `target` that the server generator once wrote to project.json; and an `mcpb` deployment in `frontmcp.config` takes `includeNodeModules`, which has no effect and says so at build time. 2.0 removes them: `parseArgs` is no longer exported, a build whose project.json still sets `adapter` fails with `The adapter option is removed (BC2-188): rename it to target in project.json.` rather than building for Node, and a config that sets `includeNodeModules` fails validation with `includeNodeModules is removed (BC2-188)`. Unchanged: the CLI's commands and flags, the executor's `target`, and the mcpb archive, which ships no node_modules beyond the native addons listed in `build.dependencies.nativeAddons`. To change: build a program with `createProgram()` instead of `parseArgs()`, rename `adapter` to `target` in project.json, and delete `includeNodeModules`.
+
+**Before:**
+
+```jsonc
+// 1.x project.json and frontmcp.config: deprecated options
+{ "executor": "@frontmcp/nx:build", "options": { "adapter": "vercel" } }
+{ "target": "mcpb", "includeNodeModules": true }
+```
+
+**After:**
+
+```jsonc
+// 2.0
+{ "executor": "@frontmcp/nx:build", "options": { "target": "vercel" } }
+{ "target": "mcpb" }
+```
+
+**Automatic fix:** no
+
+## BC2-189: OpenAIMetaFields, BuildManifestResult.size and TypeFetchResult.content are removed
+
+**Package:** `@frontmcp/uipack` | **Category:** removal | **Severity:** low
+
+In 1.x `@frontmcp/uipack` keeps three `@deprecated` names: `OpenAIMetaFields`, an empty type since OpenAI hosts read the standard `ui/*` keys; `BuildManifestResult.size`, the old name of `htmlSize`; and `TypeFetchResult.content`, every `.d.ts` the type fetcher fetched joined into one string beside `files`, which does not load correctly for packages like Zod. 2.0 removes them: the type fetcher returns `files` alone, `typeFetchResultSchema` refuses a `content`, and a cache entry's `size` is the length of its files. To change: use `UIMetaFields`, `htmlSize`, and `files` (each `{ path, url, content }`, ready for a browser editor's `addExtraLib`); for one string, join the files' `content`.
+
+**Before:**
+
+```typescript
+// 1.x: one string of every .d.ts
+const { results } = await fetcher.fetchBatch({ imports });
+monaco.languages.typescript.typescriptDefaults.addExtraLib(results[0].content);
+```
+
+**After:**
+
+```typescript
+// 2.0: each file at its own path
+const { results } = await fetcher.fetchBatch({ imports });
+for (const file of results[0].files)
+  monaco.languages.typescript.typescriptDefaults.addExtraLib(file.content, file.path);
 ```
 
 **Automatic fix:** no

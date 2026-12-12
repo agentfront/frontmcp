@@ -841,6 +841,16 @@ What no longer exists, and its replacement. The 1.15 `future` flags are gone too
 - [BC2-054](BREAKING_CHANGES.v2.md#bc2-054-error-classes-nothing-throws-are-removed): Error classes nothing throws are removed
 - [BC2-055](BREAKING_CHANGES.v2.md#bc2-055-the-orchestrated-auth-option-aliases-are-removed): The Orchestrated auth option aliases are removed
 - [BC2-157](BREAKING_CHANGES.v2.md#bc2-157-authreopenendedsessions-is-removed): auth.reopenEndedSessions is removed. `frontmcp upgrade` deletes it from `auth`; a JS or JSON config that still sets it does not start, with `auth.reopenEndedSessions is removed (BC2-157)`.
+- [BC2-180](BREAKING_CHANGES.v2.md#bc2-180-providerscopesession-and-providerscoperequest-are-removed): ProviderScope.SESSION and ProviderScope.REQUEST are removed
+- [BC2-181](BREAKING_CHANGES.v2.md#bc2-181-a-tools-hidefromdiscovery-is-removed): A tool's hideFromDiscovery is removed
+- [BC2-182](BREAKING_CHANGES.v2.md#bc2-182-availablewhenplatform-and-runtimecontextplatform-are-removed): availableWhen.platform and RuntimeContext.platform are removed
+- [BC2-183](BREAKING_CHANGES.v2.md#bc2-183-createredisclient-is-removed): createRedisClient() is removed
+- [BC2-184](BREAKING_CHANGES.v2.md#bc2-184-codecalls-vmmaxsteps-and-the-error-fields-it-never-sets-are-removed): CodeCall's vm.maxSteps and the error fields it never sets are removed
+- [BC2-185](BREAKING_CHANGES.v2.md#bc2-185-agentcontent-agentsearch-and-useapiclients-fetch-option-are-removed): AgentContent, AgentSearch and useApiClient's fetch option are removed
+- [BC2-186](BREAKING_CHANGES.v2.md#bc2-186-the-jwks-orchestrator-key-and-the-113-authorization-record-fields-are-removed): The JWKS orchestrator key and the 1.13 authorization record fields are removed
+- [BC2-187](BREAKING_CHANGES.v2.md#bc2-187-the-old-names-of-sendtosubscribedsessions-and-resettelemetrysnapshotfortesting-are-removed): The old names of sendToSubscribedSessions() and resetTelemetrySnapshotForTesting() are removed
+- [BC2-188](BREAKING_CHANGES.v2.md#bc2-188-parseargs-the-nx-build-executors-adapter-and-mcpb-includenodemodules-are-removed): parseArgs(), the Nx build executor's adapter and mcpb includeNodeModules are removed
+- [BC2-189](BREAKING_CHANGES.v2.md#bc2-189-openaimetafields-buildmanifestresultsize-and-typefetchresultcontent-are-removed): OpenAIMetaFields, BuildManifestResult.size and TypeFetchResult.content are removed
 
 - The 1.15 `future` flags `reservedClaims`, `finalizeHookAnswers`, `uniqueFlowNames`, `finalizeAfterStream`,
   `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`: delete them. A JS or JSON config that still
@@ -884,8 +894,125 @@ read as before. A server that reaches Redis over TCP can use `redis: { url: proc
 <!-- TODO: what to check, what to change, how to verify -->
 
 - **BC2-053:** run `frontmcp upgrade`, or delete `session` and `transport.sessionMode` from `@FrontMcp({...})` by hand; nothing changes at runtime. Serve without sessions with `transport.protocol: 'stateless-api'`. Verify: the server starts; a leftover key fails validation naming BC2-053.
-- **BC2-054:** search for `InvalidResourceUriError`, `SessionMissingError` and the six removed `Remote*Error` classes; drop the checks or use the class FrontMCP throws (`UnauthorizedError`, `InvalidInputError`, `ResourceNotFoundError`). Verify: the project compiles.
+- **BC2-054:** search for `InvalidResourceUriError`, `SessionMissingError`, `JobRunNotCancellableError` and the six removed `Remote*Error` classes; drop the checks or use the class FrontMCP throws (`UnauthorizedError`, `InvalidInputError`, `ResourceNotFoundError`), and read a run's state where you checked `JOB_RUN_NOT_CANCELLABLE`. Verify: the project compiles.
 - **BC2-055:** run `frontmcp upgrade`, or import `localAuthSchema`, `remoteAuthSchema`, `LocalAuthOptions`, `RemoteAuthOptions` and `LocalOrRemoteAuthOptions` instead of the `Orchestrated*` names. Verify: the project compiles.
+
+- **BC2-180:** run `frontmcp upgrade`, or replace `ProviderScope.SESSION` and `ProviderScope.REQUEST` with `ProviderScope.CONTEXT`; nothing changes at runtime. Verify: the project compiles, and a JavaScript provider with `scope: 'session'` fails naming BC2-180.
+
+  ```typescript
+  // 1.x: deprecated aliases of CONTEXT
+  @Provider({ name: 'cart', scope: ProviderScope.SESSION })
+
+  // 2.0: one instance per request context, as before
+  @Provider({ name: 'cart', scope: ProviderScope.CONTEXT })
+  ```
+
+- **BC2-181:** run `frontmcp upgrade`, or replace a tool's `hideFromDiscovery: true` with `visibility: 'hidden'` and delete `hideFromDiscovery: false`. Leave it on skills, jobs, workflows, agents and events, where it stays. Verify: the server starts, and `tools/list` leaves out the same tools as before.
+
+  ```typescript
+  // 1.x: deprecated alias of visibility: 'hidden'
+  @Tool({ name: 'admin_reset', inputSchema: {}, hideFromDiscovery: true })
+
+  // 2.0: not listed, still callable by name
+  @Tool({ name: 'admin_reset', inputSchema: {}, visibility: 'hidden' })
+  ```
+
+- **BC2-182:** run `frontmcp upgrade`, or rename `platform` to `os` in `availableWhen`, and read `.os` instead of `.platform` off `getRuntimeContext()` and `this.runtimeContext`. Rename it by hand in a SKILL.md's `availableWhen` frontmatter, which the fix does not edit. Verify: the server starts, and `tools/list` lists the same tools as before.
+
+  ```typescript
+  // 1.x: deprecated alias of os
+  @Tool({ name: 'notes', inputSchema: {}, availableWhen: { platform: ['darwin'] } })
+  const onMac = getRuntimeContext().platform === 'darwin';
+
+  // 2.0
+  @Tool({ name: 'notes', inputSchema: {}, availableWhen: { os: ['darwin'] } })
+  const onMac = getRuntimeContext().os === 'darwin';
+  ```
+
+- **BC2-183:** replace `createRedisClient(options)` with `createRedisConnection(options).client` (both from `@frontmcp/utils`), and `CreateRedisClientOptions` with `CreateRedisConnectionOptions`. Verify: the project compiles.
+
+  ```typescript
+  // 1.x: deprecated since 1.14
+  // 2.0: the same client, from createRedisConnection()
+  import { createRedisClient, createRedisConnection } from '@frontmcp/utils';
+
+  const redis = createRedisClient({ url: process.env['REDIS_URL'] });
+
+  const redis = createRedisConnection({ url: process.env['REDIS_URL'] }).client;
+  ```
+
+- **BC2-184:** run `frontmcp upgrade`, or rename CodeCall's `vm.maxSteps` to `vm.maxToolCalls`, and drop reads of `error.stack`, `error.toolInput` and `error.details` in `codecall.execute` results. Verify: the server starts; a `maxSteps` left fails naming BC2-184.
+
+  ```typescript
+  // 1.x: deprecated old name of maxToolCalls
+  CodeCallPlugin.init({ vm: { preset: 'secure', maxSteps: 50 } });
+
+  // 2.0
+  CodeCallPlugin.init({ vm: { preset: 'secure', maxToolCalls: 50 } });
+  ```
+
+- **BC2-185:** wrap the components an `AgentContent` rendered with `mcpComponent()`, show `AgentSearch` results with `mcpComponent(null, { columns })`, and pass `client: createFetchClient(fetch)` to `useApiClient()` instead of `fetch`. Verify: the app compiles, and the model still lists the component tools.
+
+  ```tsx
+  // 1.x: deprecated
+  <AgentContent name="show_weather" description="Show the weather" render={(data) => <WeatherCard {...data} />} />;
+  useApiClient({ baseUrl, operations, fetch: authedFetch });
+
+  // 2.0
+  const Weather = mcpComponent(WeatherCard, {
+    name: 'show_weather',
+    description: 'Show the weather',
+    schema: z.object({ city: z.string() }),
+  });
+  useApiClient({ baseUrl, operations, client: createFetchClient(authedFetch) });
+  ```
+
+- **BC2-186:** publish `getPublicJwks()` and sign with `signKey` instead of the orchestrator key methods; drop `orchestratorAlg` and `rotateDays`; a store of your own drops `issuedRefreshToken` and `previousToken`. Verify: the project compiles.
+
+  ```typescript
+  // 1.x: a key FrontMCP never signs with
+  const jwks = await new JwksService({ orchestratorAlg: 'ES256' }).getOrchestratorJwks();
+
+  // 2.0: the keys this server's tokens verify with
+  const jwks = await jwksService.getPublicJwks();
+  ```
+
+- **BC2-187:** call `sendToSubscribedSessions()` and `resetTelemetrySnapshotForTesting()` instead of `sendToAllCapableSessions()` and `resetMetricSnapshot()`. Verify: the project compiles.
+
+  ```typescript
+  // 1.x: deprecated names
+  channelNotifications.sendToAllCapableSessions(content, meta);
+  resetMetricSnapshot();
+
+  // 2.0
+  channelNotifications.sendToSubscribedSessions(content, meta);
+  resetTelemetrySnapshotForTesting();
+  ```
+
+- **BC2-188:** rename `adapter` to `target` in each `@frontmcp/nx:build` target of project.json, delete `includeNodeModules` from an `mcpb` deployment, and build programs with `createProgram()` instead of `parseArgs()`. Verify: `nx build` and `frontmcp build --target mcpb` pass.
+
+  ```jsonc
+  // 1.x project.json and frontmcp.config: deprecated options
+  { "executor": "@frontmcp/nx:build", "options": { "adapter": "vercel" } }
+  { "target": "mcpb", "includeNodeModules": true }
+
+  // 2.0
+  { "executor": "@frontmcp/nx:build", "options": { "target": "vercel" } }
+  { "target": "mcpb" }
+  ```
+
+- **BC2-189:** use `UIMetaFields` instead of `OpenAIMetaFields`, `htmlSize` instead of `size`, and a type fetch result's `files` instead of `content`. Verify: the project compiles, and the browser editor resolves the fetched types.
+
+  ```typescript
+  // 1.x: one string of every .d.ts
+  const { results } = await fetcher.fetchBatch({ imports });
+  monaco.languages.typescript.typescriptDefaults.addExtraLib(results[0].content);
+
+  // 2.0: each file at its own path
+  const { results } = await fetcher.fetchBatch({ imports });
+  for (const file of results[0].files)
+    monaco.languages.typescript.typescriptDefaults.addExtraLib(file.content, file.path);
+  ```
 
 ## New in 2.0, nothing to change
 
