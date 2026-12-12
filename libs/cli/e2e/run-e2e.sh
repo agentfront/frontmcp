@@ -580,6 +580,42 @@ else
   echo "  ⚠️  No tool subcommands found in --help output (app may have no tools)"
 fi
 
+# Test 16b: mcpb and the single-binary CLI inline the SDK, so an optional peer the project
+# lacks (@frontmcp/host-express) has to stay a runtime require()
+echo ""
+echo "Test 16b: Build the mcpb bundle and the single-binary CLI"
+cd "$TEST_DIR/test-docker-app"
+rm -rf dist
+
+if npx --registry "$VERDACCIO_URL" frontmcp build --target mcpb 2>&1; then
+  echo "  ✅ frontmcp build --target mcpb succeeded"
+else
+  echo "  ❌ frontmcp build --target mcpb failed"
+  exit 1
+fi
+
+if ls dist/mcpb/*.mcpb > /dev/null 2>&1; then
+  echo "  ✅ MCPB archive exists: $(ls dist/mcpb/*.mcpb)"
+else
+  echo "  ❌ MCPB archive not found in dist/mcpb/"
+  exit 1
+fi
+
+rm -rf dist
+if npx --registry "$VERDACCIO_URL" frontmcp build --target cli 2>&1; then
+  echo "  ✅ frontmcp build --target cli succeeded"
+else
+  echo "  ❌ frontmcp build --target cli failed"
+  exit 1
+fi
+
+if "dist/cli/${APP_NAME}" --help > /dev/null 2>&1; then
+  echo "  ✅ Single-binary CLI --help exited successfully"
+else
+  echo "  ❌ Single-binary CLI --help failed: dist/cli/${APP_NAME}"
+  exit 1
+fi
+
 cd "$TEST_DIR"
 
 # Test 17: Nx workspace whose sample app registers its files by discovery (#1845)

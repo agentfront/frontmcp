@@ -10,7 +10,7 @@ jest.mock('esbuild', () => ({
 // Mock fs.statSync for bundle size
 const mockStatSync = jest.fn().mockReturnValue({ size: 12345 });
 jest.mock('fs', () => ({
-  statSync: mockStatSync,
+  statSync: (...args: unknown[]) => mockStatSync(...args),
 }));
 
 import { bundleCliWithEsbuild } from '../cli-runtime/cli-bundler';

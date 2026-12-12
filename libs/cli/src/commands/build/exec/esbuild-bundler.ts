@@ -4,6 +4,7 @@
  */
 
 import * as path from 'path';
+import { OPTIONAL_RUNTIME_PEERS } from '../../package/runtime-packages';
 import { type FrontmcpExecConfig } from './config';
 
 // Default packages that must be kept external:
@@ -43,11 +44,11 @@ export const RUNTIME_PACKAGE_EXTERNALS = [
   'reflect-metadata',
 ];
 
-// Optional peers the SDK `require()`s lazily. A fresh project does not have them
-// installed, and inlining the SDK (SEA / mcpb) made esbuild fail with
-// `Could not resolve "@frontmcp/observability"`. They are bundled when installed
-// and left as a guarded runtime `require()` when they are not.
-export const OPTIONAL_PEER_PACKAGES = ['@frontmcp/observability', '@opentelemetry/sdk-trace'];
+// Optional peers the SDK `require()`s lazily: every optional peer of the SDK, utils and protocol,
+// as the rspack bundler uses. A fresh project does not have them installed, and inlining the SDK
+// (SEA / mcpb) made esbuild fail with `Could not resolve "@frontmcp/host-express"`. They are
+// bundled when installed and left as a guarded runtime `require()` when they are not.
+export const OPTIONAL_PEER_PACKAGES: readonly string[] = OPTIONAL_RUNTIME_PEERS;
 
 export function missingOptionalPeers(
   cwd: string = process.cwd(),

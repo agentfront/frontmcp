@@ -5,8 +5,9 @@ const mockBuild = jest.fn().mockResolvedValue({});
 jest.mock('esbuild', () => ({ build: mockBuild }), { virtual: true });
 
 const mockStatSync = jest.fn().mockReturnValue({ size: 12345 });
-jest.mock('fs', () => ({ statSync: mockStatSync }));
+jest.mock('fs', () => ({ statSync: (...args: unknown[]) => mockStatSync(...args) }));
 
+import { OPTIONAL_RUNTIME_PEERS } from '../../../package/runtime-packages';
 import { bundleWithEsbuild, formatSize, missingOptionalPeers } from '../esbuild-bundler';
 
 beforeEach(() => {
@@ -134,12 +135,14 @@ describe('bundleWithEsbuild', () => {
       if (request === '@opentelemetry/sdk-trace') return request;
       throw new Error('Cannot find module');
     };
-    expect(missingOptionalPeers('/project', installed)).toEqual(['@frontmcp/observability']);
+    expect(missingOptionalPeers('/project', installed)).toEqual(
+      OPTIONAL_RUNTIME_PEERS.filter((name) => name !== '@opentelemetry/sdk-trace-base'),
+    );
     expect(
       missingOptionalPeers('/project', () => {
         throw new Error('nope');
       }),
-    ).toEqual(['@frontmcp/observability', '@opentelemetry/sdk-trace']);
+    ).toEqual([...OPTIONAL_RUNTIME_PEERS]);
     expect(missingOptionalPeers('/project', (request) => request)).toEqual([]);
   });
 
