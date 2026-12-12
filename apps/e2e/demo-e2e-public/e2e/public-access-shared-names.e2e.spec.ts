@@ -4,13 +4,29 @@
  *
  * A bare name both apps have lists neither app's entry for an anonymous caller, and one startup warning per such name
  * names the full names to list instead. A full name (`Notes.list-notes`) or a resource's URI lists that app's entry
- * only. A name one app has keeps working by its bare name.
+ * only. A name one app has keeps working by its bare name. `completion/complete` resolves a full name as `prompts/get`
+ * does, so it completes the listed app's prompt and refuses the other's with the same error.
  */
 import { expect, test } from '@frontmcp/testing';
 
 const JWT_SECRET = 'public-e2e-shared-secret-0123456789abc';
 const SERVER = { server: 'apps/e2e/demo-e2e-public/src/main.ts', project: 'demo-e2e-public' } as const;
 const NOT_PUBLIC = 'not available to anonymous callers';
+
+/** A `completion/complete` of the `format` argument of the prompt `name` names. */
+const completeFormat = (name: string) => ({
+  jsonrpc: '2.0' as const,
+  id: `complete-${name}`,
+  method: 'completion/complete',
+  params: { ref: { type: 'ref/prompt', name }, argument: { name: 'format', value: 'b' } },
+});
+
+/** What a client acts on in an error: its JSON-RPC code, its message and its FrontMCP code. */
+const contractOf = (error: { code?: number; message?: string; data?: unknown } | undefined) => ({
+  code: error?.code,
+  message: error?.message,
+  frontmcpCode: (error?.data as { code?: string } | undefined)?.code,
+});
 
 test.describe('publicAccess listing bare names both apps have', () => {
   test.use({
@@ -101,6 +117,25 @@ test.describe('publicAccess listing full names', () => {
       expect(archiveRead).toBeSuccessful();
       expect(notesRead.error?.message).toContain(NOT_PUBLIC);
       expect(server.getLogs().filter((line) => line.includes('publicAccess.'))).toEqual([]);
+    } finally {
+      await client.disconnect();
+    }
+  });
+
+  test("completes the prompt its full name names, and refuses the other app's as prompts/get does", async ({
+    server,
+  }) => {
+    const client = await server.createClient();
+    try {
+      const notesCompletion = await client.raw.request(completeFormat('Notes.summarize-notes'));
+      const archiveCompletion = await client.raw.request(completeFormat('archive.summarize-notes'));
+      const archiveGet = await client.prompts.get('archive.summarize-notes');
+
+      expect(notesCompletion.error).toBeUndefined();
+      expect(notesCompletion.result).toMatchObject({ completion: { values: ['brief'] } });
+      expect(archiveGet.error?.message).toContain(NOT_PUBLIC);
+      expect(archiveCompletion.result).toBeUndefined();
+      expect(contractOf(archiveCompletion.error)).toEqual(contractOf(archiveGet.error));
     } finally {
       await client.disconnect();
     }
