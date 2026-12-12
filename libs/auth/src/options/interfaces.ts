@@ -27,14 +27,14 @@ import type { PrincipalResolver } from '../session/utils/principal';
 export interface PublicAccessConfig {
   /**
    * Allow all tools or explicit whitelist, by name or app-qualified name (`desk:search`). A name more than one
-   * app's tool has matches none of them: list those by their app-qualified names.
+   * app's tool has matches none of them: list those by their app-qualified names. `'all'` admits them all.
    * @default 'all'
    */
   tools?: 'all' | string[];
 
   /**
    * Allow all prompts or explicit whitelist, by name or app-qualified name. A name more than one app's prompt has
-   * matches none of them: list those by their app-qualified names.
+   * matches none of them: list those by their app-qualified names. `'all'` admits them all.
    * @default 'all'
    */
   prompts?: 'all' | string[];

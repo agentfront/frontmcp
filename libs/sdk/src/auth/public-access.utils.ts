@@ -28,26 +28,30 @@ export interface PublicAccessEntryNames {
 export type PublicAccessScope = Pick<ScopeEntry, 'logger'> &
   Partial<Pick<ScopeEntry, 'tools' | 'prompts' | 'providers'>>;
 
+/** Whether more than one app's entry of a kind has `name`, as its bare name or as its full name. */
+export type IsSharedName = (name: string, as: 'name' | 'fullName') => boolean;
+
 /**
- * Whether `publicAccess` lists an entry: by its app-qualified name, or by its bare name when `isSharedName` says no
- * other app's entry of that kind has that name. A bare name more than one app has matches none of them.
+ * Whether `publicAccess` lists an entry: by its app-qualified name or by its bare name, each only when `isSharedName`
+ * says no other app's entry of that kind has it. A name more than one app has matches none of them.
  */
 export function isPubliclyListed(
   publicAccess: PublicAccessConfig,
   kind: PublicAccessKind,
   entry: PublicAccessEntryNames,
-  isSharedName: (name: string) => boolean,
+  isSharedName: IsSharedName,
 ): boolean {
   const allowed = publicAccess[kind] ?? 'all';
   if (allowed === 'all') return true;
-  if (entry.fullName !== undefined && allowed.includes(entry.fullName)) return true;
-  return allowed.includes(entry.name) && !isSharedName(entry.name);
+  const { fullName } = entry;
+  if (fullName !== undefined && allowed.includes(fullName) && !isSharedName(fullName, 'fullName')) return true;
+  return allowed.includes(entry.name) && !isSharedName(entry.name, 'name');
 }
 
 /**
- * {@link isPubliclyListed} for the entries of `kind` in `scope`, counting the scope's entries as they are on the first
- * bare-name check (hidden ones and remote apps' included, remote apps loaded first). A shared bare name `publicAccess`
- * lists is warned about once.
+ * {@link isPubliclyListed} for the entries of `kind` in `scope`, counting each app's entries as they are on the first
+ * check (hidden ones and remote apps' included, remote apps loaded first). A bare name in the namespace of a remote app
+ * that did not load counts as shared. A shared name `publicAccess` lists is warned about once.
  */
 export async function publicAccessMatcher(
   scope: PublicAccessScope,
@@ -59,7 +63,7 @@ export async function publicAccessMatcher(
   return (entry) => isPubliclyListed(publicAccess, kind, entry, isSharedName);
 }
 
-/** One warning per bare name `publicAccess` lists that more than one app's entry of that kind has. */
+/** One warning per name `publicAccess` lists that more than one app's entry of that kind has. */
 export function warnSharedPublicAccessNames(
   scope: PublicAccessScope,
   publicAccess: PublicAccessConfig | undefined,
@@ -68,51 +72,80 @@ export function warnSharedPublicAccessNames(
     const allowed = publicAccess?.[kind];
     if (!Array.isArray(allowed)) continue;
     const isSharedName = sharedNameCheck(scope, kind);
-    for (const name of allowed) isSharedName(name);
+    for (const name of allowed) if (!isSharedName(name, 'name')) isSharedName(name, 'fullName');
   }
 }
 
 const warnedSharedNames = new WeakMap<object, Set<string>>();
 
-function sharedNameCheck(scope: PublicAccessScope, kind: PublicAccessKind): (name: string) => boolean {
-  let fullNamesByName: Map<string, Set<unknown>> | undefined;
-  return (name) => {
-    fullNamesByName ??= fullNamesByBareName(entriesOf(scope, kind));
-    const fullNames = fullNamesByName.get(name);
-    if (!fullNames || fullNames.size < 2) return false;
-    warnSharedName(scope, kind, name, fullNames);
+interface NameIndex {
+  /** The owners of the entries with each name, as bare name or as full name, with their full names. */
+  owners: Record<'name' | 'fullName', Map<string, Map<unknown, string | undefined>>>;
+  /** The name prefixes of remote apps whose entries did not load (`undefined` when one has no namespace). */
+  unloadedPrefixes: Array<string | undefined>;
+}
+
+function sharedNameCheck(scope: PublicAccessScope, kind: PublicAccessKind): IsSharedName {
+  let index: NameIndex | undefined;
+  return (name, as) => {
+    index ??= indexNames(scope, kind);
+    if (as === 'name' && index.unloadedPrefixes.some((prefix) => prefix === undefined || name.startsWith(prefix))) {
+      return true;
+    }
+    const owners = index.owners[as].get(name);
+    if (!owners || owners.size < 2) return false;
+    warnSharedName(scope, kind, name, as, owners);
     return true;
   };
 }
 
-function entriesOf(scope: PublicAccessScope, kind: PublicAccessKind): PublicAccessEntryNames[] {
-  const ofRegistry = (registry: Partial<Pick<ScopeEntry, 'tools' | 'prompts'>> | undefined): PublicAccessEntryNames[] =>
+type EntryWithOwner = PublicAccessEntryNames & { owner?: { ref?: unknown } };
+
+function indexNames(scope: PublicAccessScope, kind: PublicAccessKind): NameIndex {
+  const ofRegistry = (registry: Partial<Pick<ScopeEntry, 'tools' | 'prompts'>> | undefined): EntryWithOwner[] =>
     (kind === 'tools' ? registry?.tools?.getTools(true) : registry?.prompts?.getPrompts(true)) ?? [];
   const remoteApps = (scope.providers?.getRegistries('AppRegistry') ?? [])
     .flatMap((registry) => registry.getApps())
     .filter((app) => app.isRemote);
-  return [...ofRegistry(scope), ...remoteApps.flatMap((app) => ofRegistry(app))];
-}
-
-function fullNamesByBareName(entries: PublicAccessEntryNames[]): Map<string, Set<unknown>> {
-  const byName = new Map<string, Set<unknown>>();
-  for (const entry of entries) {
-    const fullNames = byName.get(entry.name) ?? new Set<unknown>();
-    fullNames.add(entry.fullName ?? entry);
-    byName.set(entry.name, fullNames);
+  const index: NameIndex = { owners: { name: new Map(), fullName: new Map() }, unloadedPrefixes: [] };
+  for (const entry of new Set([...ofRegistry(scope), ...remoteApps.flatMap((app) => ofRegistry(app))])) {
+    // One app's entry seen through the scope and through its remote app counts once
+    const owner = entry.owner?.ref ?? entry;
+    for (const as of ['name', 'fullName'] as const) {
+      const key = entry[as];
+      if (key === undefined) continue;
+      const owners = index.owners[as].get(key) ?? new Map<unknown, string | undefined>();
+      owners.set(owner, entry.fullName);
+      index.owners[as].set(key, owners);
+    }
   }
-  return byName;
+  for (const app of remoteApps) {
+    if ((app as { getCapabilitiesLoaded?: () => boolean }).getCapabilitiesLoaded?.() !== false) continue;
+    const { namespace, name } = app.metadata as { namespace?: string; name?: string };
+    const prefix = namespace || name;
+    index.unloadedPrefixes.push(prefix ? `${prefix}:` : undefined);
+  }
+  return index;
 }
 
-function warnSharedName(scope: PublicAccessScope, kind: PublicAccessKind, name: string, fullNames: Set<unknown>): void {
+function warnSharedName(
+  scope: PublicAccessScope,
+  kind: PublicAccessKind,
+  name: string,
+  as: 'name' | 'fullName',
+  owners: Map<unknown, string | undefined>,
+): void {
   const warned = warnedSharedNames.get(scope) ?? new Set<string>();
   warnedSharedNames.set(scope, warned);
   if (warned.has(`${kind}:${name}`)) return;
   warned.add(`${kind}:${name}`);
-  const qualified = [...fullNames].filter((fullName): fullName is string => typeof fullName === 'string').sort();
+  const fullNames = [...new Set(owners.values())].filter((fullName): fullName is string => !!fullName).sort();
   scope.logger.warn(
-    `publicAccess.${kind} lists "${name}", which more than one app has, so it matches none of them. ` +
-      `List the ones anonymous callers may use by their full names instead: ${qualified.map((n) => `"${n}"`).join(', ')}.`,
+    as === 'fullName' || fullNames.length < 2
+      ? `publicAccess.${kind} lists "${name}", which more than one app has as its full name, so it matches none of ` +
+          'them. Give those apps distinct ids.'
+      : `publicAccess.${kind} lists "${name}", which more than one app has, so it matches none of them. ` +
+          `List the ones anonymous callers may use by their full names instead: ${fullNames.map((n) => `"${n}"`).join(', ')}.`,
   );
 }
 

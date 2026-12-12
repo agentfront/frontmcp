@@ -17,6 +17,7 @@ interface FakeEntry {
   name: string;
   fullName: string;
   hidden?: boolean;
+  owner?: { ref: unknown };
 }
 
 const entry = (app: string, name: string, hidden = false): FakeEntry => ({ name, fullName: `${app}:${name}`, hidden });
@@ -25,7 +26,7 @@ const entry = (app: string, name: string, hidden = false): FakeEntry => ({ name,
 function fakeScope(
   tools: FakeEntry[],
   prompts: FakeEntry[] = [],
-  remote: { tools?: FakeEntry[]; prompts?: FakeEntry[]; loadsLater?: boolean } = {},
+  remote: { tools?: FakeEntry[]; prompts?: FakeEntry[]; loadsLater?: boolean; loadFails?: boolean } = {},
 ) {
   const registryOf =
     (all: () => FakeEntry[]) =>
@@ -37,7 +38,10 @@ function fakeScope(
     isRemote: true,
     tools: { getTools: registryOf(() => (remoteLoaded ? (remote.tools ?? []) : [])) },
     prompts: { getPrompts: registryOf(() => (remoteLoaded ? (remote.prompts ?? []) : [])) },
+    metadata: { name: 'crm-us', namespace: 'crm' },
+    getCapabilitiesLoaded: () => remoteLoaded,
     ensureCapabilitiesLoaded: jest.fn(async () => {
+      if (remote.loadFails) throw new Error('unreachable');
       remoteLoaded = true;
     }),
   };
@@ -68,11 +72,19 @@ describe('isPubliclyListed', () => {
     expect(isPubliclyListed(access({ tools: [] }), 'tools', entry('desk', 'search'), () => false)).toBe(false);
   });
 
-  it('allows an entry by its full name, whether or not its bare name is shared', async () => {
-    expect(isPubliclyListed(access({ tools: ['desk:search'] }), 'tools', entry('desk', 'search'), () => true)).toBe(
+  it('allows an entry by its full name, whether or not its bare name is shared', () => {
+    const bareShared = (_: string, as: 'name' | 'fullName') => as === 'name';
+    expect(isPubliclyListed(access({ tools: ['desk:search'] }), 'tools', entry('desk', 'search'), bareShared)).toBe(
       true,
     );
-    expect(isPubliclyListed(access({ tools: ['desk:search'] }), 'tools', entry('billing', 'search'), () => true)).toBe(
+    expect(isPubliclyListed(access({ tools: ['desk:search'] }), 'tools', entry('billing', 'search'), bareShared)).toBe(
+      false,
+    );
+  });
+
+  it('allows no entry by a full name more than one app has', () => {
+    const fullShared = (_: string, as: 'name' | 'fullName') => as === 'fullName';
+    expect(isPubliclyListed(access({ tools: ['desk:search'] }), 'tools', entry('desk', 'search'), fullShared)).toBe(
       false,
     );
   });
@@ -138,6 +150,40 @@ describe('publicAccessMatcher', () => {
     expect(tools(entry('desk', 'search'))).toBe(false);
     expect(tools(entry('crm', 'search'))).toBe(true);
     expect(prompts(entry('desk', 'summarize'))).toBe(false);
+  });
+
+  it('counts a bare name in the namespace of a remote app that did not load as shared', async () => {
+    const { scope, warn } = fakeScope([entry('crm-eu', 'crm:search'), entry('desk', 'search')], [], {
+      tools: [entry('crm-us', 'crm:search')],
+      loadsLater: true,
+      loadFails: true,
+    });
+
+    const isListed = await publicAccessMatcher(
+      scope,
+      access({ tools: ['crm:search', 'search', 'crm-eu:crm:search'] }),
+      'tools',
+    );
+
+    expect(isListed({ ...entry('crm-eu', 'crm:search'), fullName: undefined })).toBe(false);
+    expect(isListed(entry('crm-eu', 'crm:search'))).toBe(true);
+    expect(isListed(entry('desk', 'search'))).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('counts the entries of two apps with one full name apart, and refuses that full name', async () => {
+    const euSearch = { ...entry('crm', 'crm:search'), owner: { ref: Symbol('crm-eu') } };
+    const usSearch = { ...entry('crm', 'crm:search'), owner: { ref: Symbol('crm-us') } };
+    const { scope, warn } = fakeScope([euSearch, usSearch]);
+
+    const isListed = await publicAccessMatcher(scope, access({ tools: ['crm:search', 'crm:crm:search'] }), 'tools');
+
+    expect(isListed({ ...euSearch, fullName: undefined })).toBe(false);
+    expect(isListed(euSearch)).toBe(false);
+    expect(warn.mock.calls.map(([message]) => message as string)).toEqual([
+      expect.stringContaining('lists "crm:search", which more than one app has as its full name'),
+      expect.stringContaining('lists "crm:crm:search", which more than one app has as its full name'),
+    ]);
   });
 
   it("does not load remote apps for 'all'", async () => {

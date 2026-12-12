@@ -354,6 +354,28 @@ describe('publicAccess listing a bare name two apps share', () => {
     expect(warnings.filter((message) => message.startsWith('publicAccess.tools lists "search"'))).toHaveLength(1);
   });
 
+  it('counts two owners of one full name apart, and matches neither by that full name', async () => {
+    const server = await twoAppServer({ tools: ['reindex', 'ops:reindex'], prompts: [] });
+    const scope = server.instance.getScopes()[0] as Scope | undefined;
+    if (!scope) throw new Error('the server config produced no scope');
+    for (const ref of [Symbol('ops-eu'), Symbol('ops-us')]) {
+      const reindex = new ToolInstance(
+        { kind: ToolKind.FUNCTION, provide: () => 'reindexed', metadata: { name: 'reindex', inputSchema: {} } },
+        scope.providers,
+        { kind: 'plugin', id: 'ops', ref },
+      );
+      await reindex.ready;
+      scope.tools.registerToolInstance(reindex);
+    }
+    const send = await session(server);
+
+    const tools = await send('tools/list');
+    const called = await send('tools/call', { name: 'ops:reindex', arguments: {} });
+
+    expect(namesOf(tools.result, 'tools')).toEqual([]);
+    expect(JSON.stringify(called)).toContain('not available to anonymous callers');
+  });
+
   it('leaves a signed-in caller every entry', async () => {
     const server = await twoAppServer({ tools: ['search'], prompts: [] });
     const scope = server.instance.getScopes()[0];
@@ -437,6 +459,24 @@ describe('publicAccess and remote apps whose entries load on first use', () => {
     );
 
     expect(listed.availableTools).toEqual([]);
+  });
+
+  it("counts a bare name in a remote app's namespace as shared while that app's entries fail to load", async () => {
+    jest.spyOn(McpClientService.prototype, 'discoverCapabilities').mockImplementation(async (appId: string) => {
+      if (appId === 'crm-us') throw new Error('unreachable');
+      return upstream;
+    });
+    const bare = await withOneLoaded({ tools: ['crm:search'], prompts: [] });
+    const qualified = await withOneLoaded({ tools: ['crm-eu:crm:search'], prompts: [] });
+
+    const bareSend = await session(bare.server);
+    const bareList = await bareSend('tools/list');
+    const bareCall = await bareSend('tools/call', { name: 'crm-eu:crm:search', arguments: {} });
+    const qualifiedList = await (await session(qualified.server))('tools/list');
+
+    expect(namesOf(bareList.result, 'tools')).toEqual([]);
+    expect(JSON.stringify(bareCall)).toContain('not available to anonymous callers');
+    expect(namesOf(qualifiedList.result, 'tools')).toEqual(['crm:search']);
   });
 
   it('allows a remote entry by its full name', async () => {

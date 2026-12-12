@@ -103,8 +103,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +992 and +989: the dev machine-id file checked (lstat, owner, mode) and created with O_EXCL
   // Then +1,205 and +1,200: a publicAccess bare name matches an entry only when one app has it, counted over every
   // app's entries with remote apps loaded first, and one startup warning per bare name more than one app has
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_197 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_405_380 },
+  // Then +598 and +598: a bare publicAccess name in the namespace of a remote app that did not load counts as shared,
+  // and entries are told apart by owner, so a full name two owners share matches neither
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_795 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_405_978 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
