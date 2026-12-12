@@ -35,7 +35,7 @@ frontmcp build --target cli --js
   },
   "files": ["dist/"],
   "dependencies": {
-    "@frontmcp/sdk": "^1.0.0"
+    "@frontmcp/sdk": "^2.0.0"
   }
 }
 ```

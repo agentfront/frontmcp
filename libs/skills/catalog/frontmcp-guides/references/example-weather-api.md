@@ -25,11 +25,11 @@ A complete beginner MCP server that exposes a weather lookup tool and a static r
     "test": "jest --coverage",
   },
   "dependencies": {
-    "@frontmcp/sdk": "^1.0.0",
-    "zod": "^3.23.0",
+    "@frontmcp/sdk": "^2.0.0",
+    "zod": "^4.0.0",
   },
   "devDependencies": {
-    "@frontmcp/testing": "^1.0.0",
+    "@frontmcp/testing": "^2.0.0",
     "jest": "^30.0.0",
     "ts-jest": "^29.4.0",
     "typescript": "^5.4.0",
