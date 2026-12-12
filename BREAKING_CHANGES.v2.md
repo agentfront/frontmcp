@@ -2602,20 +2602,20 @@ npx frontmcp build --target vercel
 
 **Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/plugin-skilled-openapi` declares its optional peers `@enclave-vm/ast`, `@enclave-vm/browser` and `@enclave-vm/core` as `*` and `undici` as `>=6`. In 2.0 they are `^2.21.4` and `^7.24.5`: the Enclave release the plugin is built and tested with, and the undici range `@frontmcp/sdk` itself depends on (the plugin's tests run on undici 7.30). The old ranges also admitted versions no FrontMCP release was tested with: undici 6, undici before 7.10 (which has no `proxyTunnel` option, the one the egress proxy passes; its `ProxyAgent` tunnels anyway) and every later major. npm checks an optional peer that is installed, so `npm install` now refuses (`ERESOLVE`) a project that has one of these packages outside its range: an `@enclave-vm` package below 2.21.4, or `undici` 6.x, 7.0 to 7.24.4 or 8.x. Yarn and pnpm report the mismatch as a warning and install. A project without these packages, or with them in range, is not affected: the plugin still loads Enclave only for `run_workflow` and undici only for `outbound.egressProxy`. To prepare: move the copies you have into the ranges (`npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^7.24.5`, `yarn add ...` or `pnpm add ...` with the same specifiers, listing only the packages you have). A project that keeps undici 8 for its own code installs with `npm install --legacy-peer-deps`.
+In 1.x `@frontmcp/plugin-skilled-openapi` declares its optional peers `@enclave-vm/ast`, `@enclave-vm/browser` and `@enclave-vm/core` as `*` and `undici` as `>=6`. In 2.0 they are `^2.21.4` and `^8.14.1`: the Enclave release the plugin is built and tested with, and the undici range `@frontmcp/sdk` itself depends on in 2.0, undici's current major (the plugin's tests run on undici 8.14; undici 8 needs Node.js 22.19, and FrontMCP 2.0 needs 24). The old ranges also admitted versions no FrontMCP release was tested with: undici 6, undici before 7.10 (which has no `proxyTunnel` option, the one the egress proxy passes; its `ProxyAgent` tunnels anyway) and every later major. npm checks an optional peer that is installed, so `npm install` now refuses (`ERESOLVE`) a project that has one of these packages outside its range: an `@enclave-vm` package below 2.21.4, or `undici` 6.x, 7.x or 8.0 to 8.14.0. Yarn and pnpm report the mismatch as a warning and install. A project without these packages, or with them in range, is not affected: the plugin still loads Enclave only for `run_workflow` and undici only for `outbound.egressProxy`, whose requests to the API stay on HTTP/1.1, as without a proxy, where undici 8 would offer HTTP/2. To prepare: move the copies you have into the ranges (`npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1`, `yarn add ...` or `pnpm add ...` with the same specifiers, listing only the packages you have). A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
 
 **Before:**
 
 ```bash
 # 1.x: npm installs the plugin next to any undici or @enclave-vm version
-npm i undici@6.29.2 @frontmcp/plugin-skilled-openapi
+npm i undici@7.30.5 @frontmcp/plugin-skilled-openapi
 ```
 
 **After:**
 
 ```bash
-# 2.0: npm refuses undici outside ^7.24.5 (ERESOLVE); install one in range
-npm i undici@^7.24.5 @frontmcp/plugin-skilled-openapi
+# 2.0: npm refuses undici outside ^8.14.1 (ERESOLVE); install one in range
+npm i undici@^8.14.1 @frontmcp/plugin-skilled-openapi
 ```
 
 **Automatic fix:** no

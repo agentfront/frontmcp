@@ -2993,7 +2993,7 @@ __metadata:
     "@enclave-vm/core": ^2.21.4
     "@frontmcp/lazy-zod": 1.15.5
     "@frontmcp/sdk": 1.15.5
-    undici: ^7.24.5
+    undici: ^8.14.1
   peerDependenciesMeta:
     "@enclave-vm/ast":
       optional: true

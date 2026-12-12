@@ -15,6 +15,7 @@ interface PoolOptions {
 interface ProxyAgentOptions {
   uri: string;
   proxyTunnel: true;
+  allowH2: false;
   factory?: (origin: string, options: PoolOptions) => { origin: string; options: PoolOptions };
 }
 
@@ -100,7 +101,7 @@ describe('proxiedFetch', () => {
     expect(sentRequests).toEqual([
       expect.objectContaining({
         url: 'https://203.0.113.7/v1/items',
-        agent: { uri: 'http://proxy-b.internal:3128', proxyTunnel: true },
+        agent: { uri: 'http://proxy-b.internal:3128', proxyTunnel: true, allowH2: false },
       }),
     ]);
   });

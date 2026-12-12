@@ -1881,19 +1881,19 @@ registry has, registry access for the build machine (`.npmrc`), or remove a depe
 **Package:** `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-173-frontmcpplugin-skilled-openapis-optional-enclave-and-undici-peers-have-version-ranges)
 
 **Applies when:** the project installs `@frontmcp/plugin-skilled-openapi` and has `@enclave-vm/ast`,
-`@enclave-vm/browser` or `@enclave-vm/core` below 2.21.4, or `undici` outside `^7.24.5` (6.x, 7.0 to 7.24.4, 8.x):
+`@enclave-vm/browser` or `@enclave-vm/core` below 2.21.4, or `undici` outside `^8.14.1` (6.x, 7.x, 8.0 to 8.14.0):
 
 ```bash
 rg -n -g 'package.json' '"(@frontmcp/plugin-skilled-openapi|@enclave-vm/[^"]+|undici)"\s*:'
 npm ls @enclave-vm/core @enclave-vm/ast @enclave-vm/browser undici
 ```
 
-**Change:** the plugin's optional peers now have ranges, `^2.21.4` and `^7.24.5`, and npm refuses (`ERESOLVE`) a project
+**Change:** the plugin's optional peers now have ranges, `^2.21.4` and `^8.14.1`, and npm refuses (`ERESOLVE`) a project
 that has one outside them (yarn and pnpm warn). Move the copies you have into the ranges, listing only the packages the
-project has. A project that keeps undici 8 for its own code installs with `npm install --legacy-peer-deps`.
+project has. A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
 
 ```bash
-npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^7.24.5
+npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
 ```
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/plugin-skilled-openapi`, and `npm ls`
