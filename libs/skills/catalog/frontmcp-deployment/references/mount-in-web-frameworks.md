@@ -31,7 +31,7 @@ The sample apps in `apps/e2e/demo-e2e-web-frameworks` mount the same server in a
 ## Prerequisites
 
 - `@frontmcp/sdk` installed in the app
-- Next.js 15 or later, Hono 4, Nuxt 3 or 4 (Nitro 2, h3 1.x) or SvelteKit 2 or later. The recipes were checked against Next.js 16.4, Hono 4.13, Nuxt 4.7 (h3 1.15) and SvelteKit 3.4
+- Next.js 15 or later, Hono 4 or 5, Nuxt 3 or 4 (Nitro 2, h3 1.x), Nitro 3 (h3 2.x) or SvelteKit 2 or later. The recipes were checked against Next.js 16.4, Hono 5.0, Nuxt 4.7 (h3 1.15), h3 2.1 and SvelteKit 3.4
 
 ## Step 1: The server module
 
@@ -135,7 +135,7 @@ app.all('/.well-known/oauth-protected-resource/mcp', (c) => handleMcpRequest(c.r
 
 - `/mcp/*` also matches `/mcp`. `c.req.raw` is the web `Request` Hono wraps.
 - Serve it with `serve(app)` from `@hono/node-server`, `export default app` on Bun or Workers, or call `app.request()` in tests.
-- Do not use `app.mount()`: it strips the mount path from the URL by default (so the path no longer matches `entryPath`) and is deprecated.
+- Do not use `app.mount()` (deprecated in Hono 4, removed in 5): it strips the mount path from the URL by default, so the path no longer matches `entryPath`.
 - On Cloudflare Workers, pass the execution context so a streamed response outlives the `fetch` call: `handle(c.req.raw, c.executionCtx)` with the handler from `createFetchHandler()`. `c.executionCtx` throws on Node.
 
 ### Nuxt (Nitro server route)
@@ -158,6 +158,22 @@ export { mcpEventHandler as default } from '../../utils/mcp-handler'; // adjust 
 - Nitro turns `server/routes/mcp/[...].ts` into `/mcp/**`, which does **not** match `/mcp` itself, so `server/routes/mcp/index.ts` serves the endpoint.
 - An h3 1.x handler may return a web `Response`; `toWebRequest(event)` gives FrontMCP the request with its full URL and body stream.
 - Nitro scans `server/routes` including dot directories, so `.well-known` is routed.
+
+### Nitro 3 (h3 2)
+
+Nitro 3, and Nuxt on its Nitro 3 server, run h3 2, where the event carries the web `Request` itself:
+
+```typescript
+// server/utils/mcp-handler.ts
+import { defineHandler } from 'h3';
+
+import { handleMcpRequest } from './mcp';
+
+export const mcpHandler = defineHandler((event) => handleMcpRequest(event.req));
+```
+
+- The route files are the three above, exporting `mcpHandler`; `nitro` exports the same `defineHandler`.
+- h3 2 removes `toWebRequest()`: `event.req` is the request with its full URL and body stream.
 
 ### SvelteKit (`+server.ts`)
 
