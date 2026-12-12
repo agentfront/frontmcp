@@ -101,8 +101,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -1,067 and -1,064: one copy each of @noble/ciphers and @noble/hashes (2.2.0)
   // Then +933 and +933: session end listeners, so Remember clears an ended session's memory, and auth.reopenEndedSessions
   // Then +992 and +989: the dev machine-id file checked (lstat, owner, mode) and created with O_EXCL
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_396_992 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_404_180 },
+  // Then +1,205 and +1,200: a publicAccess bare name matches an entry only when one app has it, counted over every
+  // app's entries with remote apps loaded first, and one startup warning per bare name more than one app has
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_197 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_405_380 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
