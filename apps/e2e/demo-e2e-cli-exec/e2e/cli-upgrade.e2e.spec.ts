@@ -291,3 +291,19 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     expect(stdout.trim()).toBe('Every FrontMCP package is already at 2.0.0; nothing to upgrade.');
   });
 });
+
+describe('frontmcp upgrade --guide', () => {
+  it('prints the upgrade guide the built CLI ships, in a folder with no project', () => {
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-upgrade-guide-'));
+    try {
+      expect(fs.readdirSync(BUILT_CLI)).toContain('UPGRADE_GUIDE.v2.md');
+
+      const { stdout, stderr, exitCode } = runCli(BUILT_CLI, ['upgrade', '--guide'], emptyDir);
+
+      expect({ stderr, exitCode }).toEqual({ stderr: '', exitCode: 0 });
+      expect(stdout).toBe(fs.readFileSync(path.join(REPO_ROOT, 'UPGRADE_GUIDE.v2.md'), 'utf8'));
+    } finally {
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+    }
+  });
+});

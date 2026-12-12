@@ -15,6 +15,7 @@
         "{workspaceRoot}/BREAKING_CHANGES.v1.md",
         "{workspaceRoot}/breaking-changes.v2.json",
         "{workspaceRoot}/BREAKING_CHANGES.v2.md",
+        "{workspaceRoot}/UPGRADE_GUIDE.v2.md",
         "{workspaceRoot}/libs/sdk/src/server/adapters/host-notices.ts",
         "{workspaceRoot}/libs/auth/src/session/utils/reserved-claims.ts",
         "{workspaceRoot}/libs/sdk/src/skill/sep-2640/sep-2640.deprecations.ts"
@@ -35,7 +36,8 @@
         "production",
         "^production",
         "{workspaceRoot}/breaking-changes.v1.json",
-        "{workspaceRoot}/breaking-changes.v2.json"
+        "{workspaceRoot}/breaking-changes.v2.json",
+        "{workspaceRoot}/UPGRADE_GUIDE.v2.md"
       ],
       "options": {
         "outputPath": "libs/cli/dist",
@@ -46,7 +48,8 @@
           "LICENSE",
           "libs/cli/frontmcp.schema.json",
           "breaking-changes.v1.json",
-          "breaking-changes.v2.json"
+          "breaking-changes.v2.json",
+          "UPGRADE_GUIDE.v2.md"
         ]
       }
     },

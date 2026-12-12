@@ -1,10 +1,13 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import { Writable } from 'stream';
 
-import { entryLink, loadBreakingChanges } from '../breaking-changes';
+import { entryLink, findUpgradeGuide, loadBreakingChanges, UPGRADE_GUIDE_FILE } from '../breaking-changes';
+import { printUpgradeGuide, runUpgradeCommand } from '../upgrade';
+import { UpgradeError } from '../versions';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
-const UPGRADE_GUIDE_FILE = 'UPGRADE_GUIDE.v2.md';
 const PARTS = ['**Applies when:**', '**Change:**', '**Verify:**'];
 
 /** Each `#### <id>: <title>` section of the guide, up to the next heading; `#` lines in code blocks are no headings. */
@@ -73,6 +76,69 @@ describe(UPGRADE_GUIDE_FILE, () => {
 
   it('has no TODO left', () => {
     expect(guide.split('\n').filter((line) => /\bTODO\b/.test(line))).toEqual([]);
+  });
+});
+
+describe('frontmcp upgrade --guide', () => {
+  let packageRoot: string;
+
+  beforeEach(() => {
+    packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-guide-'));
+    fs.mkdirSync(path.join(packageRoot, 'src', 'commands', 'upgrade'), { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(packageRoot, { recursive: true, force: true });
+    jest.restoreAllMocks();
+  });
+
+  it('ships the guide with the CLI package', () => {
+    const project = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'libs/cli/project.json'), 'utf8'));
+    expect(project.targets['build-tsc'].options.assets).toContain(UPGRADE_GUIDE_FILE);
+    expect(project.targets['build-tsc'].inputs).toContain(`{workspaceRoot}/${UPGRADE_GUIDE_FILE}`);
+  });
+
+  it('finds the guide at the repository root, and next to the package.json of a published package', () => {
+    expect(findUpgradeGuide()).toBe(path.join(REPO_ROOT, UPGRADE_GUIDE_FILE));
+    fs.writeFileSync(path.join(packageRoot, UPGRADE_GUIDE_FILE), '# guide\n');
+    expect(findUpgradeGuide(path.join(packageRoot, 'src', 'commands', 'upgrade'))).toBe(
+      path.join(packageRoot, UPGRADE_GUIDE_FILE),
+    );
+  });
+
+  it('fails with the name of the guide when the install lacks it', () => {
+    const start = path.join(packageRoot, 'src', 'commands', 'upgrade');
+    expect(() => findUpgradeGuide(start)).toThrow(UpgradeError);
+    expect(() => findUpgradeGuide(start)).toThrow(`${UPGRADE_GUIDE_FILE} is missing from this frontmcp install.`);
+  });
+
+  it('prints the guide as it is, and resolves once it is written', async () => {
+    const written: string[] = [];
+    const output = new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        setImmediate(() => {
+          written.push(chunk.toString());
+          done();
+        });
+      },
+    });
+
+    await printUpgradeGuide(output);
+
+    expect(written).toEqual([fs.readFileSync(path.join(REPO_ROOT, UPGRADE_GUIDE_FILE), 'utf8')]);
+  });
+
+  it('prints the guide and looks up no version', async () => {
+    const write = jest.spyOn(process.stdout, 'write').mockImplementation((...args: unknown[]) => {
+      (args.find((arg) => typeof arg === 'function') as (() => void) | undefined)?.();
+      return true;
+    });
+    await runUpgradeCommand({ guide: true, to: 'not-a-version' });
+    expect(write).toHaveBeenCalledWith(
+      fs.readFileSync(path.join(REPO_ROOT, UPGRADE_GUIDE_FILE), 'utf8'),
+      expect.any(Function),
+    );
+    expect(process.exitCode).not.toBe(1);
   });
 });
 
