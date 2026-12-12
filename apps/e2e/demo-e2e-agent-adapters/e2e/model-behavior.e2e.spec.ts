@@ -6,7 +6,8 @@
  * - A final reply cut off at the token limit is still the answer, and the server logs a warning.
  * - A model that thinks (BC2-049): by default its `thinking` blocks go back with the tool results, and a request
  *   refused because of `temperature` is sent again without it. With `keepThinking: false` the blocks are dropped
- *   and the refusal fails the call, as in 1.x, with no warning.
+ *   and the refusal fails the call, as in 1.x, with no warning. On the client the adapter builds from
+ *   `@anthropic-ai/sdk` 1.x, whose API version refuses `temperature` on every model, it is never sent.
  *
  * The mock clients count their requests (the `model-calls` tool reads the counts); no real API is called.
  */
@@ -88,6 +89,14 @@ test.describe('Model behavior E2E', () => {
       const second = await mcp.tools.call('invoke_temperature-default-agent', { query: 'again' });
       expect(second).toBeSuccessful();
       expect((await calls(mcp))['temperature-default']).toBe(3);
+    });
+
+    test('leaves temperature out of every request of the @anthropic-ai/sdk 1.x client it builds', async ({ mcp }) => {
+      const result = await mcp.tools.call('invoke_anthropic-sdk-agent', { query: 'hello' });
+
+      expect(result).toBeSuccessful();
+      expect(result.text()).toContain('answered on API 2026-10-21 with the key in authorization');
+      expect((await calls(mcp))['anthropic-sdk']).toBe(1);
     });
 
     test('with keepThinking: false fails a call whose temperature the model refuses, after one request', async ({

@@ -882,6 +882,7 @@ describe('LLM Adapters', () => {
         { input: 'end_turn', expected: 'stop' },
         { input: 'stop_sequence', expected: 'stop' },
         { input: 'max_tokens', expected: 'length' },
+        { input: 'model_context_window_exceeded', expected: 'length' },
         { input: 'tool_use', expected: 'tool_calls' },
       ];
 

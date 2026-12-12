@@ -2,6 +2,8 @@
  * Mock model clients for the model-behavior agents: each counts its requests, so a test can tell how many times
  * the adapter sent one. No real API is ever called.
  */
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 /** Requests each mock received, by mock name. */
 export const modelCalls: Record<string, number> = {};
@@ -130,4 +132,55 @@ export function createTemperatureRefusingAnthropicMock(name: string) {
       },
     },
   };
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+}
+
+let messagesApiUrl: Promise<string> | undefined;
+
+/**
+ * A local Messages API that behaves as API version 2026-10-21, which `@anthropic-ai/sdk` 1.x sends: a request with
+ * `temperature`, `top_p` or `top_k` gets a 400. The reply names the API version and credential header it got.
+ */
+export function startMessagesApiMock(name: string): Promise<string> {
+  messagesApiUrl ??= new Promise((resolve) => {
+    const server = createServer(async (req, res) => {
+      count(name);
+      const body = await readJsonBody(req);
+      res.setHeader('content-type', 'application/json');
+      const sampling = ['temperature', 'top_p', 'top_k'].find((key) => key in body);
+      if (sampling) {
+        res.statusCode = 400;
+        res.end(
+          JSON.stringify({
+            type: 'error',
+            error: { type: 'invalid_request_error', message: `${sampling}: Extra inputs are not permitted` },
+          }),
+        );
+        return;
+      }
+      const credential = req.headers['authorization'] ? 'authorization' : 'x-api-key';
+      res.end(
+        JSON.stringify({
+          id: 'msg-api-1',
+          type: 'message',
+          role: 'assistant',
+          model: body['model'],
+          content: [
+            { type: 'text', text: `answered on API ${req.headers['anthropic-version']} with the key in ${credential}` },
+          ],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage,
+        }),
+      );
+    });
+    server.unref();
+    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`));
+  });
+  return messagesApiUrl;
 }

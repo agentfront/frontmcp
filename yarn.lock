@@ -47,12 +47,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@anthropic-ai/sdk@npm:^0.104.1":
-  version: 0.104.1
-  resolution: "@anthropic-ai/sdk@npm:0.104.1"
+"@anthropic-ai/sdk@npm:^1.20.0":
+  version: 1.20.0
+  resolution: "@anthropic-ai/sdk@npm:1.20.0"
   dependencies:
+    "@opentelemetry/api": "npm:^1.4.1"
     json-schema-to-ts: "npm:^3.1.1"
-    standardwebhooks: "npm:^1.0.0"
+    standardwebhooks: "npm:>=1.0.0 <1.4.0"
   peerDependencies:
     zod: ^3.25.0 || ^4.0.0
   peerDependenciesMeta:
@@ -60,7 +61,7 @@ __metadata:
       optional: true
   bin:
     anthropic-ai-sdk: bin/cli
-  checksum: 10c0/6c7320b6a8cda1d0338e641d47e9ecf7fe385e14b3805a5a506feb4d995bc6727b61104ae6358a98fb72eb7be8229f62b0fd131471a6ed63c516bf25c5eb4e65
+  checksum: 10c0/db1cd2687ad5bd35ecbf1ece9295b21d91b683208d30c32e4305d08597a4aee6ee4eea4f178b8d4a2ebd3b31bf2051076dc8054ba4c7defae5c2ab2ff876fb62
   languageName: node
   linkType: hard
 
@@ -3096,7 +3097,7 @@ __metadata:
     undici: "npm:^8.14.1"
     vectoriadb: "npm:^2.3.4"
   peerDependencies:
-    "@anthropic-ai/sdk": ^0.30.0 || ^0.78.0 || ^0.104.0
+    "@anthropic-ai/sdk": ^0.104.0 || ^1.0.0
     "@enclave-vm/core": ^2.21.4
     "@frontmcp/host-express": 1.15.5
     "@frontmcp/observability": 1.15.5
@@ -3106,7 +3107,7 @@ __metadata:
     "@types/node": "*"
     croner: ^11.0.0
     ioredis: ^6.1.1
-    openai: ^4.0.0 || ^5.0.0 || ^6.0.0
+    openai: ^6.0.0 || ^7.0.0
     vectoriadb: ^2.3.4
   peerDependenciesMeta:
     "@anthropic-ai/sdk":
@@ -3148,7 +3149,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/source@workspace:."
   dependencies:
-    "@anthropic-ai/sdk": "npm:^0.104.1"
+    "@anthropic-ai/sdk": "npm:^1.20.0"
     "@emotion/react": "npm:^11.14.0"
     "@emotion/styled": "npm:^11.14.1"
     "@enclave-vm/browser": "npm:^2.21.4"
@@ -3224,7 +3225,7 @@ __metadata:
     mermaid: "npm:^11.15.0"
     nx: "npm:24.1.1"
     nyc: "npm:^18.0.0"
-    openai: "npm:^6.42.0"
+    openai: "npm:^7.74.0"
     openapi-types: "npm:^12.1.3"
     pdfjs-dist: "npm:^6.2.108"
     postcss: "npm:^8.5.15"
@@ -5582,7 +5583,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/api@npm:^1.10.0":
+"@opentelemetry/api@npm:^1.10.0, @opentelemetry/api@npm:^1.4.1":
   version: 1.10.0
   resolution: "@opentelemetry/api@npm:1.10.0"
   checksum: 10c0/c666f89d882e2e3ea3780b4e419de3ba7e00a80bf334269c3c8507a5e2b4e453e2bc8368f6230f894d789b206c14dde313ea6f51fa7bc629f0eff8480b5d356b
@@ -17802,18 +17803,33 @@ __metadata:
   languageName: node
   linkType: hard
 
-"openai@npm:^6.42.0":
-  version: 6.42.0
-  resolution: "openai@npm:6.42.0"
+"openai@npm:^7.74.0":
+  version: 7.74.0
+  resolution: "openai@npm:7.74.0"
   peerDependencies:
-    ws: ^8.18.0
+    "@aws-sdk/credential-provider-node": ">=3.972.0 <4"
+    "@smithy/hash-node": ">=4.3.0 <5"
+    "@smithy/signature-v4": ">=5.4.0 <6"
+    google-auth-library: ">=9.15.1 <12"
+    undici: ">=5 <9"
+    ws: ^8.21.0
     zod: ^3.25 || ^4.0
   peerDependenciesMeta:
+    "@aws-sdk/credential-provider-node":
+      optional: true
+    "@smithy/hash-node":
+      optional: true
+    "@smithy/signature-v4":
+      optional: true
+    google-auth-library:
+      optional: true
+    undici:
+      optional: true
     ws:
       optional: true
     zod:
       optional: true
-  checksum: 10c0/df30024c14c758ad159885016a3d6ed7f6596b2b3de3cc7b7c625bebe032fd676f9b324fd2b9f4b5061e7ce64b0f7ae7e52060decc5b0c6cce9029cba3afd3fc
+  checksum: 10c0/18318a6c87ed8803f72dddc05bd098410f5b62c43895e260e59c93075fd0629b361d16cc53d575c425d5e608f18a8cae2a87837d1f464408da8e4d84befd785e
   languageName: node
   linkType: hard
 
@@ -21003,13 +21019,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"standardwebhooks@npm:^1.0.0":
-  version: 1.0.0
-  resolution: "standardwebhooks@npm:1.0.0"
+"standardwebhooks@npm:>=1.0.0 <1.4.0":
+  version: 1.3.0
+  resolution: "standardwebhooks@npm:1.3.0"
   dependencies:
     "@stablelib/base64": "npm:^1.0.0"
     fast-sha256: "npm:^1.3.0"
-  checksum: 10c0/aee097d0f3c05172c19b80df1ed9596a2ce92f8956957650d0bbe47c2ca6d36515796b51d523333cb4a48c889b2ab130d789e7879e14975c4381bc7a61274327
+  checksum: 10c0/46d3239465fb3f7dfb6c90a28334e3ca1867aa16837b8a12e2f6f6d9cef387b32f7475ea04f08f553fce014d4c98387ddd6c38c6fa7b618024414a6148ef16af
   languageName: node
   linkType: hard
 

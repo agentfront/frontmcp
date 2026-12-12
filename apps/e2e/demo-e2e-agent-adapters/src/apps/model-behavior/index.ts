@@ -18,6 +18,7 @@ import {
   createTruncatingOpenAIMock,
   createUnauthorizedOpenAIMock,
   modelCalls,
+  startMessagesApiMock,
 } from './mocks';
 
 const query = { query: z.string().describe('The query to process') };
@@ -122,6 +123,28 @@ export class TemperatureDefaultAgent extends AgentContext {}
 })
 export class TemperatureOffAgent extends AgentContext {}
 
+/** The Anthropic adapter with an API key: it builds its own `@anthropic-ai/sdk` client, pointed at a local API. */
+@Provider({ name: 'anthropic-sdk-model' })
+export class AnthropicSdkModel implements AgentLlmAdapter {
+  private adapter: AnthropicAdapter | undefined;
+
+  async completion(...args: Parameters<AgentLlmAdapter['completion']>) {
+    const baseUrl = await startMessagesApiMock('anthropic-sdk');
+    this.adapter ??= new AnthropicAdapter({ model: 'claude-mock', apiKey: 'sk-ant-e2e', baseUrl, temperature: 0.2 });
+    return this.adapter.completion(...args);
+  }
+}
+
+@Agent({
+  id: 'anthropic-sdk-agent',
+  name: 'anthropic-sdk-agent',
+  description: 'Agent that sets temperature, on the client the adapter builds from the installed @anthropic-ai/sdk',
+  inputSchema: query,
+  llm: AnthropicSdkModel,
+  providers: [AnthropicSdkModel],
+})
+export class AnthropicSdkAgent extends AgentContext {}
+
 @Tool({
   name: 'model-calls',
   description: 'How many requests each mock model received',
@@ -145,6 +168,7 @@ export class ModelCallsTool extends ToolContext {
     ThinkingOffAgent,
     TemperatureDefaultAgent,
     TemperatureOffAgent,
+    AnthropicSdkAgent,
   ],
   tools: [ModelCallsTool],
 })
