@@ -38,3 +38,10 @@ log:
   type: stdout
   format: pretty
   level: warn
+
+# Signed JWT tokens make Verdaccio 7 treat the placeholder token run-e2e.sh publishes with as anonymous
+security:
+  api:
+    jwt:
+      sign:
+        expiresIn: 7d
