@@ -8,7 +8,7 @@ import {
   type FrontMcpLogger,
   type RunningTool,
 } from '@frontmcp/sdk';
-import { NAMESPACED_NAME_SEPARATOR, randomUUID } from '@frontmcp/utils';
+import { NAMESPACED_NAME_SEPARATOR, randomUUID, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
 import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
@@ -546,9 +546,8 @@ export class RememberAccessor {
   /** Gives `indexKey` its TTL while it still holds `written`; on failure it keeps its margin, and the write stands. */
   private async expireIndexEntry(indexKey: string, written: string, ttlSeconds: number): Promise<void> {
     try {
-      if (this.store.replaceIfEquals) {
-        await this.store.replaceIfEquals(indexKey, written, written, ttlSeconds);
-      } else if ((await this.store.getValue<unknown>(indexKey)) === written) {
+      if (await this.replacedInOneStep(indexKey, written, written, ttlSeconds)) return;
+      if ((await this.store.getValue<unknown>(indexKey)) === written) {
         await this.store.setValue(indexKey, written, ttlSeconds);
       }
     } catch (error) {
@@ -557,6 +556,18 @@ export class RememberAccessor {
         `Remember: the value is stored, but its index entry could not take the value's TTL, so it expires up to ` +
           `${INDEX_EXPIRY_MARGIN_SECONDS} seconds after the value: ${reason}`,
       );
+    }
+  }
+
+  /** Runs the store's `replaceIfEquals`; false when it has none, or its storage refuses it as unsupported. */
+  private async replacedInOneStep(key: string, expected: string, value: string, ttlSeconds?: number): Promise<boolean> {
+    if (!this.store.replaceIfEquals) return false;
+    try {
+      await this.store.replaceIfEquals(key, expected, value, ttlSeconds);
+      return true;
+    } catch (error) {
+      if (error instanceof StorageNotSupportedError) return false;
+      throw error;
     }
   }
 
@@ -571,10 +582,7 @@ export class RememberAccessor {
     const now = Date.now();
     const restored = previous && !isExpiredIndexEntry(previous, now) ? previous : undefined;
     const ttlSeconds = restored?.expiresAt !== undefined ? remainingSeconds(restored.expiresAt, now) : undefined;
-    if (restored && this.store.replaceIfEquals) {
-      await this.store.replaceIfEquals(indexKey, written, JSON.stringify(restored), ttlSeconds);
-      return;
-    }
+    if (restored && (await this.replacedInOneStep(indexKey, written, JSON.stringify(restored), ttlSeconds))) return;
     if (!restored && this.store.deleteIfEquals) {
       await this.store.deleteIfEquals(indexKey, written);
       return;

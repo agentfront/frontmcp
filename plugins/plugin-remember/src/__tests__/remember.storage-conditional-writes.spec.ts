@@ -9,17 +9,24 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { FrontMcpContext } from '@frontmcp/sdk';
 import {
   CloudflareDurableObjectStorageAdapter,
   createMemoryStorage,
   createRootStorage,
   DurableObjectStorageAdapter,
   FileSystemStorageAdapter,
+  MemoryStorageAdapter,
   serveDurableObjectStorageCall,
+  StorageNotSupportedError,
   type DurableObjectKeyValueStorage,
 } from '@frontmcp/utils';
 
+import { RememberAccessor } from '../providers/remember-accessor.provider';
+import { ownerIndex } from '../providers/remember-owner-index';
 import { RememberStorageProvider, SharedRememberStorage } from '../providers/remember-storage.provider';
+import { RememberQuotaExceededError } from '../remember.errors';
+import type { RememberPluginOptions } from '../remember.types';
 
 async function memoryStore(defaultTTLSeconds?: number) {
   const storage = createMemoryStorage();
@@ -76,6 +83,41 @@ describe('RememberStorageProvider conditional writes', () => {
     await expect(store.setIfAbsent?.('marker', 'v', 60)).resolves.toBe(false);
     await expect(store.replaceIfEquals?.('marker', 'v', 'w')).resolves.toBe(true);
     await expect(store.getValue('marker')).resolves.toBe('w');
+  });
+
+  it('puts the previous index entry back when the adapter inserts in one step but refuses compare-and-set', async () => {
+    class InsertOnlyAdapter extends MemoryStorageAdapter {
+      override async setIfEquals(): Promise<boolean> {
+        throw new StorageNotSupportedError('setIfEquals', 'insert-only');
+      }
+    }
+    const storage = createRootStorage(new InsertOnlyAdapter({ enableSweeper: false }));
+    await storage.connect();
+    const store = new RememberStorageProvider({ storageInstance: storage, namespace: '' });
+    await store.initialize();
+    const options = {
+      type: 'storage',
+      keyPrefix: 'remember:',
+      encryption: { enabled: false },
+      skipLegacyPurge: true,
+      quota: { maxBytes: 400 },
+    } as RememberPluginOptions;
+    const alice = {
+      sessionId: 'session-a',
+      authInfo: { sessionId: 'session-a', clientId: 'alice', extra: { sub: 'alice' } },
+    } as unknown as FrontMcpContext;
+    const accessor = new RememberAccessor(store, alice, options);
+    await accessor.set('draft', 'first', { ttl: 60 });
+    const [[indexKey, before]] = await ownerIndex(store, 'remember:', 'user:alice');
+
+    await expect(accessor.set('draft', 'x'.repeat(1000))).rejects.toBeInstanceOf(RememberQuotaExceededError);
+
+    expect([...(await ownerIndex(store, 'remember:', 'user:alice')).values()]).toEqual([before]);
+    await expect(accessor.get('draft')).resolves.toBe('first');
+    const ttl = await storage.ttl(indexKey);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(60);
+    await storage.disconnect();
   });
 
   it('lets exactly one of two racing inserts create the key', async () => {
