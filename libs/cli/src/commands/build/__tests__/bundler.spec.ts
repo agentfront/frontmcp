@@ -193,3 +193,47 @@ exports.handler = serverlessExpress({ app: {} });
     expect(mod.providers()).toEqual(agentProviders);
   }, 60000);
 });
+
+describe('bundleForServerless on rspack 2', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-rspack2-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('builds an ES module that imports a missing export, warning as rspack 1 did', async () => {
+    await writeFile(path.join(dir, 'dep.js'), 'export const present = 1;\n');
+    const entry = path.join(dir, 'index.js');
+    await writeFile(entry, "import { present, missing } from './dep.js';\nexport const value = { present, missing };\n");
+    const printed: unknown[] = [];
+    const log = jest.spyOn(console, 'log').mockImplementation((...args) => printed.push(...args));
+
+    try {
+      await bundleForServerless(entry, dir, 'handler.cjs');
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(printed.join('\n')).toContain("export 'missing' (imported as 'missing') was not found");
+    const mod = require(path.join(dir, 'handler.cjs')) as { value: { present: number; missing?: unknown } };
+    expect(mod.value).toEqual({ present: 1 });
+  }, 60000);
+
+  it('bundles a file loaded through a renamed require, so the handler runs without it beside', async () => {
+    await writeFile(path.join(dir, 'helper.js'), "module.exports = 'helper';\n");
+    const entry = path.join(dir, 'index.js');
+    await writeFile(entry, "const load = require;\nmodule.exports = { helper: load('./helper.js') };\n");
+    const out = path.join(dir, 'dist');
+    await ensureDir(out);
+
+    await bundleForServerless(entry, out, 'handler.cjs');
+
+    await rm(path.join(dir, 'helper.js'));
+    const mod = require(path.join(out, 'handler.cjs')) as { helper: string };
+    expect(mod.helper).toBe('helper');
+  }, 60000);
+});

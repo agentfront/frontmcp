@@ -2,6 +2,8 @@ module.exports = {
   displayName: 'lazy-zod',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  // @rspack/core 2 is ESM-only
+  transformIgnorePatterns: ['node_modules/(?!@rspack/core/)'],
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',

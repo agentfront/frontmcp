@@ -40,7 +40,7 @@
     "@frontmcp/lazy-zod": "1.15.5",
     "@frontmcp/skills": "1.15.5",
     "@frontmcp/utils": "1.15.5",
-    "@rspack/core": "^1.7.6",
+    "@rspack/core": "^2.3.7",
     "commander": "^15.1.0",
     "esbuild": "^0.28.2",
     "jsonc-parser": "^3.2.0",
