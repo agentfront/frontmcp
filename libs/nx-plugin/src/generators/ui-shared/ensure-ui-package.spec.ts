@@ -246,7 +246,7 @@ describe('UI generators install what the generated code imports', () => {
     expect(pkg.dependencies['react']).toBeDefined();
     expect(pkg.dependencies['react-dom']).toBeDefined();
     // The MUI major @frontmcp/ui takes as its peer
-    expect(pkg.dependencies['@mui/material']).toBe('^9.0.0');
+    expect(pkg.dependencies['@mui/material']).toBe('^9.6.0');
     expect(pkg.dependencies['@emotion/react']).toBeDefined();
     expect(pkg.dependencies['@emotion/styled']).toBeDefined();
     expect(pkg.devDependencies['@types/react']).toBeDefined();
