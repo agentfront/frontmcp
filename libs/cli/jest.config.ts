@@ -5,8 +5,10 @@ module.exports = {
   roots: require('../../jest.security-specs')(__dirname, 'cli'),
   testMatch: ['**/__tests__/**/*.spec.ts'],
   testPathIgnorePatterns: ['/node_modules/', '/dist/'],
-  // ESM-only packages: commander 15
-  transformIgnorePatterns: ['node_modules/(?!(jose|entities|commander)/)'],
+  // ESM-only packages: commander 15, @clack/prompts 1 and its deps
+  transformIgnorePatterns: [
+    'node_modules/(?!(jose|entities|commander|@clack|sisteransi|fast-wrap-ansi|fast-string-width|fast-string-truncated-width)/)',
+  ],
   transform: {
     '^.+\\.[tj]s$': [
       '@swc/jest',

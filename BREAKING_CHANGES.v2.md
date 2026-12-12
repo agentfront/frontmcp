@@ -2881,6 +2881,28 @@ In 1.x the `frontmcp` CLI parses its command line with commander 13, and the CLI
 
 **Automatic fix:** no
 
+## BC2-191: frontmcp install takes a setup step's default on an empty answer
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x the `frontmcp` CLI asks its questions with `@clack/prompts` 0.10. In the setup questions of `frontmcp install`, Enter on an empty text answer submitted the step's description, which the prompt shows as a placeholder: the description was written to the app's `.env` (in `~/.frontmcp/apps/<name>/`) in place of the step's default, and a required step without a default accepted it. In 2.0 the CLI uses `@clack/prompts` 1: Enter on an empty answer takes the step's default (`jsonSchema.default`), and a required step without one asks again with `This field is required.`. Unchanged: `frontmcp install --yes`, which takes every default without asking, and the questions and answers of `frontmcp create`; select prompts now show a line of key hints under the options. To prepare: nothing in code. Check the `.env` of an app installed interactively on 1.x for a value that is its step's description, and type the value you want, or press Enter for the default, when you install it again.
+
+**Before:**
+
+```bash
+# 1.x: Enter on an empty "Region" step (description "Cloud region to deploy to", default us-east-1)
+REGION='Cloud region to deploy to'
+```
+
+**After:**
+
+```bash
+# 2.0: the same keys
+REGION=us-east-1
+```
+
+**Automatic fix:** no
+
 ## BC2-195: Redis connections run on ioredis 6
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium

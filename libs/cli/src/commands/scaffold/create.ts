@@ -1406,7 +1406,7 @@ async function collectOptions(projectArg?: string, flags?: CreateFlags): Promise
     const result = await p.text({
       message: 'Project name',
       validate: (val) => {
-        if (!val.trim()) return 'Project name is required';
+        if (!val?.trim()) return 'Project name is required';
         return undefined;
       },
     });

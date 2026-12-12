@@ -178,8 +178,9 @@ async function promptText(step: ManifestSetupStep, defaultValue: string | undefi
   const schema = step.jsonSchema;
   const isOptional = schema.default !== undefined || (schema as Record<string, unknown>).nullable === true;
 
-  const validate = (val: string): string | undefined => {
-    const trimmed = val.trim();
+  // An empty answer reaches the validator as undefined.
+  const validate = (val: string | undefined): string | undefined => {
+    const trimmed = (val ?? '').trim();
     if (!trimmed && !defaultValue && !isOptional) {
       return 'This field is required.';
     }

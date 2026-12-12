@@ -1172,6 +1172,17 @@
     "migration": "In 1.x the `frontmcp` CLI parses its command line with commander 13, and the CLI that `frontmcp build --target cli` generates inlines it. In 2.0 both use commander 15. The built-in commands keep their flags, defaults and help, with three differences: a negative number is a value after an option that takes an optional or variadic value, and among variadic arguments (`frontmcp test a -3`, a generated CLI's `--ids 1 -2`), where 1.x failed with `unknown option '-3'`; a project command in `cli.commands` of `frontmcp.config` that declares `--no-<name>` before `--<name>` no longer defaults the option to `true`, so it is unset, as it already was with `--<name>` first (a lone `--no-<name>` still defaults to `true`); and the `too many arguments` error lists the extra arguments. `createProgram()` returns a commander 15 `Command`. commander 15 ships ES modules only, which Node 24 loads with `require()`; importing `frontmcp` for `defineConfig` or `loadFrontMcpConfig` does not load it, only `createProgram()` does, so a Jest spec that calls `createProgram()` in process needs Jest to compile `commander`, as for `entities` (BC2-158). To prepare: give a `--no-<name>` option declared before its `--<name>` `\"default\": true` to keep its 1.x default."
   },
   {
+    "id": "BC2-191",
+    "title": "frontmcp install takes a setup step's default on an empty answer",
+    "package": "frontmcp",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "# 1.x: Enter on an empty \"Region\" step (description \"Cloud region to deploy to\", default us-east-1)\nREGION='Cloud region to deploy to'",
+    "new": "# 2.0: the same keys\nREGION=us-east-1",
+    "migration": "In 1.x the `frontmcp` CLI asks its questions with `@clack/prompts` 0.10. In the setup questions of `frontmcp install`, Enter on an empty text answer submitted the step's description, which the prompt shows as a placeholder: the description was written to the app's `.env` (in `~/.frontmcp/apps/<name>/`) in place of the step's default, and a required step without a default accepted it. In 2.0 the CLI uses `@clack/prompts` 1: Enter on an empty answer takes the step's default (`jsonSchema.default`), and a required step without one asks again with `This field is required.`. Unchanged: `frontmcp install --yes`, which takes every default without asking, and the questions and answers of `frontmcp create`; select prompts now show a line of key hints under the options. To prepare: nothing in code. Check the `.env` of an app installed interactively on 1.x for a value that is its step's description, and type the value you want, or press Enter for the default, when you install it again."
+  },
+  {
     "id": "BC2-195",
     "title": "Redis connections run on ioredis 6",
     "package": "@frontmcp/sdk, @frontmcp/auth, @frontmcp/utils, @frontmcp/plugin-cache, @frontmcp/plugin-remember, @frontmcp/plugin-approval",
