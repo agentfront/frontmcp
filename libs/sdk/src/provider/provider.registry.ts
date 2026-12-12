@@ -63,7 +63,12 @@ import {
   type SharedLifecycle,
 } from './provider.lifecycle';
 import { type ProviderViews } from './provider.types';
-import { normalizeProvider, providerDiscoveryDeps, providerInvocationTokens } from './provider.utils';
+import {
+  assertProviderScope,
+  normalizeProvider,
+  providerDiscoveryDeps,
+  providerInvocationTokens,
+} from './provider.utils';
 import { opensStore, storeNotOpened } from './store.provider';
 
 /**
@@ -1013,6 +1018,7 @@ export default class ProviderRegistry
       ...injected,
       kind: ProviderKind.INJECTED,
     };
+    assertProviderScope(rec);
     this.tokens.add(rec.provide);
     this.defs.set(rec.provide, rec);
     this.graph.set(rec.provide, new Set());

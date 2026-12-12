@@ -7,7 +7,7 @@
 
 import type { Token, Type } from '../interfaces/base.interface.js';
 import type { ProviderType } from '../interfaces/provider.interface.js';
-import type { ProviderMetadata } from '../metadata/provider.metadata.js';
+import { isProviderScope, PROVIDER_SCOPE_REFUSAL, type ProviderMetadata } from '../metadata/provider.metadata.js';
 import {
   ProviderKind,
   type ProviderClassRecord,
@@ -17,7 +17,7 @@ import {
   type ProviderValueRecord,
 } from '../records/provider.record.js';
 import { getMetadata } from './metadata.utils.js';
-import { isClass } from './token.utils.js';
+import { isClass, tokenName } from './token.utils.js';
 
 /**
  * Token set for reading provider metadata from classes.
@@ -44,6 +44,14 @@ export interface ProviderNormalizerOptions {
    * Metadata tokens for reading provider information from decorated classes.
    */
   tokens: ProviderTokens;
+}
+
+/** Refuses a record whose scope is not `GLOBAL` or `CONTEXT`, such as the removed `'session'` and `'request'`. */
+export function assertProviderScope(record: ProviderRecord): ProviderRecord {
+  if (!isProviderScope(record.metadata?.scope)) {
+    throw new Error(`Provider ${tokenName(record.provide)}: ${PROVIDER_SCOPE_REFUSAL}`);
+  }
+  return record;
 }
 
 /**
@@ -74,7 +82,9 @@ export interface ProviderNormalizerOptions {
 export function createProviderNormalizer(options: ProviderNormalizerOptions) {
   const { tokens } = options;
 
-  return function normalizeProvider(item: ProviderType): ProviderRecord {
+  return (item: ProviderType): ProviderRecord => assertProviderScope(normalizeProvider(item));
+
+  function normalizeProvider(item: ProviderType): ProviderRecord {
     // Check if it's a decorated provider class (CLASS_TOKEN)
     if (isClass(item)) {
       const isProviderClass = getMetadata(tokens.type, item);
@@ -152,7 +162,7 @@ export function createProviderNormalizer(options: ProviderNormalizerOptions) {
       itemStr = String(item);
     }
     throw new Error(`Cannot normalize provider: unrecognized format ${itemStr}`);
-  };
+  }
 }
 
 /**

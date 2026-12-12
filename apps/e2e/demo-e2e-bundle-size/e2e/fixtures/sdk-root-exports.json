@@ -342,6 +342,7 @@
   "InvalidOutputError": "class",
   "InvalidPeopleAuthOptionsError": "class",
   "InvalidPluginScopeError": "class",
+  "InvalidProviderScopeError": "class",
   "InvalidQuestionStoreError": "class",
   "InvalidRegistryKindError": "class",
   "InvalidResourceStoreError": "class",

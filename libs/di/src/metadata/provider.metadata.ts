@@ -17,6 +17,15 @@ export enum ProviderScope {
   CONTEXT = 'context',
 }
 
+/** What a provider scope other than `GLOBAL` or `CONTEXT` is refused with (BC2-180). */
+export const PROVIDER_SCOPE_REFUSAL =
+  "scope is 'global' or 'context'; 'session' and 'request' are removed (BC2-180): use ProviderScope.CONTEXT";
+
+/** Whether `scope` is one the registries build: `GLOBAL`, `CONTEXT`, or unset (`GLOBAL`). */
+export function isProviderScope(scope: unknown): boolean {
+  return scope == null || scope === ProviderScope.GLOBAL || scope === ProviderScope.CONTEXT;
+}
+
 /**
  * Declarative metadata describing a provider.
  */
