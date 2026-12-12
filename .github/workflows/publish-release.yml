@@ -54,6 +54,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       npm_tag: ${{ steps.version.outputs.npm_tag }}
+      make_latest: ${{ steps.version.outputs.make_latest }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       release_type: ${{ steps.version.outputs.release_type }}
       branch: ${{ steps.context.outputs.branch }}
@@ -141,32 +142,24 @@ jobs:
             VERSION=$(node scripts/compute-next-patch.mjs "$RELEASE_LINE" "$RELEASE_TYPE")
           fi
 
-          # Determine if this is a pre-release
-          IS_PRERELEASE="false"
-          NPM_TAG="latest"
-          if [[ "$VERSION" == *"-rc."* ]]; then
-            IS_PRERELEASE="true"
-            NPM_TAG="rc"
-          elif [[ "$VERSION" == *"-beta."* ]]; then
-            IS_PRERELEASE="true"
-            NPM_TAG="beta"
-          fi
-
           # Check if tag already exists
           if git rev-parse "v$VERSION" >/dev/null 2>&1; then
             echo "::error::Tag v$VERSION already exists!"
             exit 1
           fi
 
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release_type=$RELEASE_TYPE" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "npm_tag=$NPM_TAG" >> "$GITHUB_OUTPUT"
+          # is_prerelease, npm_tag and make_latest: only the highest stable version takes latest
+          DIST_TAG=$(node scripts/release-dist-tag.mjs "$VERSION")
+
+          {
+            echo "version=$VERSION"
+            echo "release_type=$RELEASE_TYPE"
+            echo "$DIST_TAG"
+          } >> "$GITHUB_OUTPUT"
 
           echo "Version: $VERSION"
           echo "Release type: $RELEASE_TYPE"
-          echo "Is prerelease: $IS_PRERELEASE"
-          echo "NPM tag: $NPM_TAG"
+          echo "$DIST_TAG"
 
       - name: Resolve projects and build matrix
         id: matrix
@@ -670,6 +663,8 @@ jobs:
           tag_name: v${{ needs.prepare.outputs.version }}
           name: v${{ needs.prepare.outputs.version }}
           prerelease: ${{ needs.prepare.outputs.is_prerelease }}
+          # Only the highest stable version becomes the repository's Latest release, as with npm's latest tag
+          make_latest: ${{ needs.prepare.outputs.make_latest }}
           # Notes (with the correct previous tag) are appended to the body in the step
           # above; only fall back to GitHub's auto-pick for the very first release.
           generate_release_notes: ${{ steps.prev_version.outputs.prev_tag == '' }}
