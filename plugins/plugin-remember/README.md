@@ -178,10 +178,12 @@ conversation-sized state a `ttl`.
   is put back. A store with only `deleteIfEquals` and `setIfAbsent` deletes its own entry and puts the previous one back
   only into a free slot. A store with only `deleteIfEquals` (`type: 'storage'` on a store that compares and deletes)
   deletes its own new entry in one step, and reads and then writes to put a previous one back. Other stores read and
-  then write. A write whose index entry never landed puts nothing back. A write's index entry gets its TTL only once the
-  value is written, so a short `ttl` cannot expire it before a refused write puts the previous entry back, and only
-  while it still holds that write's entry: in one step on the memory, Redis and Upstash stores, so a later write another
-  instance finished keeps its own. On one instance, the writes of one key run one at a time on every store.
+  then write. A write whose index entry never landed puts nothing back. A write's index entry gets the value's TTL only
+  once the value is written (until then, that TTL plus an hour), so a short `ttl` cannot expire it before a refused
+  write puts the previous entry back, and only while it still holds that write's entry: in one step on the memory, Redis
+  and Upstash stores, so a later write another instance finished keeps its own. When that TTL update fails, the write
+  still succeeds and logs a warning: the value is stored and its entry describes it, and the entry expires at most an
+  hour after the value. On one instance, the writes of one key run one at a time on every store.
 - **Retention.** With `retention: { session: 3600 }`, a value is read as missing an hour after it was stored, `set()`
   never gives it a longer TTL, and a `@Duty` (`remember-retention`, one process per machine) deletes the expired ones
   every `sweepEvery`. It never deletes a value another writer replaced after the sweep read it.

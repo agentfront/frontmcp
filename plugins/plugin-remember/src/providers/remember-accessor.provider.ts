@@ -78,6 +78,9 @@ export function legacyToolNameOf(tool: RunningTool | undefined): string | undefi
   return `${tool.fullName.slice(0, ownerEnd)}:${name}`;
 }
 
+/** How long past its value's TTL an index entry lives until the write's TTL update lands, or when it fails. */
+export const INDEX_EXPIRY_MARGIN_SECONDS = 3600;
+
 /**
  * The whole seconds left until `expiresAt`, as a storage TTL: rounded up, and at least 1, since
  * stores take a positive integer (and an entry `getEntry()` just read has not expired yet).
@@ -97,6 +100,11 @@ async function oneWriteAtATime(store: object, indexKey: string, write: () => Pro
   } finally {
     if (writes.get(indexKey) === settled) writes.delete(indexKey);
   }
+}
+
+/** The TTL an index entry is written with before its value is: the value's, plus the margin. */
+function withExpiryMargin(ttlSeconds: number | undefined): number | undefined {
+  return ttlSeconds === undefined ? undefined : ttlSeconds + INDEX_EXPIRY_MARGIN_SECONDS;
 }
 
 function remainingSeconds(expiresAt: number, now: number): number {
@@ -488,8 +496,9 @@ export class RememberAccessor {
    * erasure cannot see, and checks the quota with that entry already in the index: writers racing for the last slot
    * may all be refused, but never all pass. A refused or failed write, the index write itself included, puts the
    * previous index entry back, only while the index still holds its own entry (an index write that never landed puts
-   * nothing back); writes of one key on this instance run one at a time. The index entry gets its TTL only once the
-   * value is written, so it cannot expire before a rollback has put the previous one back.
+   * nothing back); writes of one key on this instance run one at a time. The index entry gets the value's TTL only
+   * once the value is written (until then, that TTL plus a margin), so it cannot expire before a rollback has put the
+   * previous one back.
    */
   private async writeIndexedValue(
     key: string,
@@ -503,7 +512,7 @@ export class RememberAccessor {
       const previous = indexKey ? await readIndexEntry(this.store, indexKey) : undefined;
       const written = JSON.stringify({ ...entry, writeId: randomUUID() });
       try {
-        if (indexKey) await this.store.setValue(indexKey, written);
+        if (indexKey) await this.store.setValue(indexKey, written, withExpiryMargin(ttlSeconds));
         await this.assertWithinQuota(entry);
         const sessionIndexKey = this.sessionIndexKeyOfUserValue(entry);
         if (sessionIndexKey) await this.store.delete(sessionIndexKey);
@@ -530,14 +539,20 @@ export class RememberAccessor {
     return ownerIndexKey(this.keyPrefix, `session:${session}`, entry.key);
   }
 
-  /** Gives `indexKey` its TTL while it still holds `written`: an entry another operation replaced or erased stays so. */
+  /** Gives `indexKey` its TTL while it still holds `written`; on failure it keeps its margin, and the write stands. */
   private async expireIndexEntry(indexKey: string, written: string, ttlSeconds: number): Promise<void> {
-    if (this.store.replaceIfEquals) {
-      await this.store.replaceIfEquals(indexKey, written, written, ttlSeconds);
-      return;
-    }
-    if ((await this.store.getValue<unknown>(indexKey)) === written) {
-      await this.store.setValue(indexKey, written, ttlSeconds);
+    try {
+      if (this.store.replaceIfEquals) {
+        await this.store.replaceIfEquals(indexKey, written, written, ttlSeconds);
+      } else if ((await this.store.getValue<unknown>(indexKey)) === written) {
+        await this.store.setValue(indexKey, written, ttlSeconds);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger?.warn(
+        `Remember: the value is stored, but its index entry could not take the value's TTL, so it expires up to ` +
+          `${INDEX_EXPIRY_MARGIN_SECONDS} seconds after the value: ${reason}`,
+      );
     }
   }
 

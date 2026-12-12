@@ -4,7 +4,7 @@
  */
 import type { FrontMcpContext } from '@frontmcp/sdk';
 
-import { RememberAccessor } from '../providers/remember-accessor.provider';
+import { INDEX_EXPIRY_MARGIN_SECONDS, RememberAccessor } from '../providers/remember-accessor.provider';
 import RememberMemoryProvider from '../providers/remember-memory.provider';
 import { ownerIndex } from '../providers/remember-owner-index';
 import type { RememberStoreInterface } from '../providers/remember-store.interface';
@@ -182,7 +182,7 @@ describe('Remember index rollback', () => {
     const instantExpiry = Object.create(store) as RememberMemoryProvider;
     instantExpiry.setValue = async (key: string, value: unknown, ttlSeconds?: number) => {
       await store.setValue(key, value, ttlSeconds);
-      if (isIndexKey(key) && ttlSeconds !== undefined) await store.delete(key);
+      if (isIndexKey(key) && ttlSeconds !== undefined && ttlSeconds <= 1) await store.delete(key);
     };
 
     await expect(
@@ -194,7 +194,7 @@ describe('Remember index rollback', () => {
     await store.close();
   });
 
-  it('gives the index entry the TTL of its value once the value is written', async () => {
+  it('gives the index entry the TTL of its value plus a margin, and the TTL of its value once the value is written', async () => {
     for (const compares of [true, false]) {
       const store = new RememberMemoryProvider();
       const recording = Object.create(store) as RememberMemoryProvider;
@@ -213,7 +213,7 @@ describe('Remember index rollback', () => {
 
       await new RememberAccessor(recording, alice, config).set('draft', 'small', { ttl: 30 });
 
-      expect(indexTtls).toEqual([undefined, 30]);
+      expect(indexTtls).toEqual([30 + INDEX_EXPIRY_MARGIN_SECONDS, 30]);
       expect((await ownerIndex(store, 'remember:', 'user:alice')).size).toBe(1);
       await store.close();
     }
