@@ -8,6 +8,8 @@
  * An rc or beta keeps `rc` or `beta`.
  */
 import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const STABLE = /^(\d+)\.(\d+)\.(\d+)$/;
 const PRERELEASE = /^\d+\.\d+\.\d+-(rc|beta)\.\d+$/;
@@ -43,7 +45,7 @@ export function releaseDistTag(version, tags) {
   return { isPrerelease: false, npmTag: `latest-${major}.${minor}`, makeLatest: false };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const version = process.argv[2];
   if (!version) {
     console.error('Usage: node scripts/release-dist-tag.mjs <version>');

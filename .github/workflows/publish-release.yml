@@ -33,8 +33,9 @@ permissions:
   id-token: write
   attestations: write
 
+# Stable runs queue in one group across release branches, so each sees the stable tags before it (release-dist-tag.mjs)
 concurrency:
-  group: publish-release-${{ github.ref }}
+  group: ${{ (inputs.release_type || 'stable') == 'stable' && 'publish-release-stable' || format('publish-release-{0}', github.ref) }}
   cancel-in-progress: false
 
 # =============================================================================
