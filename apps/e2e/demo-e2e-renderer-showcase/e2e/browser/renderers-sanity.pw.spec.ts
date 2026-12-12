@@ -53,8 +53,9 @@ test.describe('Sanity: Mermaid', () => {
     await assertNoErrorAlert(w);
     const svg = w.locator('svg');
     await expect(svg).toBeVisible({ timeout: 15_000 });
-    await expect(w.getByText('Start')).toBeVisible();
-    await expect(w.getByText('Debug')).toBeVisible();
+    // Whole labels: the diagram's <style> holds "start" too
+    await expect(svg.getByText('Start', { exact: true })).toBeVisible();
+    await expect(svg.getByText('Debug', { exact: true })).toBeVisible();
   });
 
   test('mermaid: fixture 1 - Sequence Diagram', async ({ page }) => {
@@ -62,8 +63,9 @@ test.describe('Sanity: Mermaid', () => {
     await assertNotLoading(w);
     await assertNoErrorAlert(w);
     await expect(w.locator('svg')).toBeVisible({ timeout: 15_000 });
-    await expect(w.getByText('Client')).toBeVisible();
-    await expect(w.getByText('Server')).toBeVisible();
+    // Each actor is drawn at the top and the bottom of the diagram
+    await expect(w.locator('svg').getByText('Client', { exact: true }).first()).toBeVisible();
+    await expect(w.locator('svg').getByText('Server', { exact: true }).first()).toBeVisible();
   });
 
   test('mermaid: fixture 2 - Class Diagram', async ({ page }) => {
@@ -80,8 +82,9 @@ test.describe('Sanity: Mermaid', () => {
     await assertNotLoading(w);
     await assertNoErrorAlert(w);
     await expect(w.locator('svg')).toBeVisible({ timeout: 15_000 });
-    await expect(w.getByText('USER')).toBeVisible();
-    await expect(w.getByText('ORDER')).toBeVisible();
+    // Whole labels: the relation "ordered in" holds "order" too
+    await expect(w.locator('svg').getByText('USER', { exact: true })).toBeVisible();
+    await expect(w.locator('svg').getByText('ORDER', { exact: true })).toBeVisible();
   });
 });
 
@@ -176,7 +179,7 @@ test.describe('Sanity: Images', () => {
     await assertNoErrorAlert(w);
     const img = w.locator('img');
     await expect(img).toBeVisible({ timeout: 10_000 });
-    await expect(img).toHaveAttribute('src', /picsum\.photos/);
+    await expect(img).toHaveAttribute('src', /\/fixtures\/landscape\.png$/);
   });
 
   test('image: fixture 1 - SVG Data URI', async ({ page }) => {
@@ -253,9 +256,10 @@ test.describe('Sanity: MDX', () => {
     const w = await renderAndWaitForContent(page, 'mdx', 0);
     await assertNotLoading(w);
     await assertNoErrorAlert(w);
-    await expect(w.getByText('Getting Started')).toBeVisible({ timeout: 10_000 });
-    await expect(w.getByText('npm')).toBeVisible();
-    await expect(w.getByText('yarn')).toBeVisible();
+    // MUI renders a Markdown h1 as an h4 (Typography variant h4)
+    await expect(w.locator('h4', { hasText: 'Getting Started' })).toBeVisible({ timeout: 10_000 });
+    await expect(w.locator('strong', { hasText: /^npm$/ })).toBeVisible();
+    await expect(w.locator('strong', { hasText: /^yarn$/ })).toBeVisible();
   });
 
   test('mdx: fixture 1 - Code Blocks', async ({ page }) => {
@@ -323,7 +327,8 @@ test.describe('Sanity: React/JSX', () => {
     await assertNotLoading(w, 20_000);
     await assertNoErrorAlert(w);
     await expect(w.locator('.fmcp-jsx-content')).toBeVisible({ timeout: 20_000 });
-    await expect(w.getByText('Active Users')).toBeVisible();
+    // The stat's name heads the card and labels its button
+    await expect(w.getByRole('button', { name: /Active Users/ })).toBeVisible();
     await expect(w.getByText('$48.2K')).toBeVisible();
   });
 

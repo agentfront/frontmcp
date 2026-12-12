@@ -210,8 +210,8 @@ test.describe('Renderer Showcase - Render-Only Mode', () => {
     await navigateToPreview(page, 'mdx', 0);
     const wrapper = page.locator('[data-testid="preview-content"]');
     await expect(wrapper).toBeVisible();
-    // Markdown renders headings
-    await expect(wrapper.locator('h1, h2, .fmcp-mdx').first()).toBeVisible({ timeout: 10_000 });
+    // A Markdown h1 and h2 render as MUI Typography h4 and h5
+    await expect(wrapper.locator('h4, h5').first()).toBeVisible({ timeout: 10_000 });
   });
 
   test('html: should render HTML', async ({ page }) => {
