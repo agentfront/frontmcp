@@ -131,3 +131,27 @@ describe('the harness against the server', () => {
     }
   });
 });
+
+describe('the harness against a billing API that answers the revenue report late', () => {
+  let environment: EvalEnvironment;
+
+  beforeAll(async () => {
+    environment = await startEvalEnvironment([INVOICE], { revenueReportDelayMs: 400 });
+  });
+
+  afterAll(() => environment.stop());
+
+  it("still exports last month's report: the e2e specs' 250 ms report timeout doesn't apply to the eval", async () => {
+    const task = taskById('export-revenue-report');
+
+    const report = await runSuite({
+      model: scriptedModel([task]),
+      environment,
+      tasks: [task],
+      maxTurns: 5,
+      today: new Date(),
+    });
+
+    expect(report.tasks[0]?.check).toEqual({ passed: true, failed: [] });
+  });
+});
