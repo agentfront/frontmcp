@@ -1,6 +1,7 @@
 /**
  * Compare-and-replace on the Upstash store (#1870): one Lua script, sent through the REST API, sets a key only while it
- * holds what was read, so a refused write puts the previous owner index entry back in one step.
+ * holds what was read, so a refused write puts the previous owner index entry back in one step, and a write gives its
+ * index entry the value's TTL only while that entry is still its own.
  */
 import 'reflect-metadata';
 
@@ -127,5 +128,45 @@ describe('Upstash compare-and-replace', () => {
     await expect(other.get('y')).resolves.toBeUndefined();
     await expect(other.get('x')).resolves.toBe('first');
     expect([...(await ownerIndex(store, 'remember:', 'user:alice')).values()]).toEqual([before]);
+  });
+
+  it("gives the index entry its TTL only while it holds this write's entry, so another instance's later write keeps its own", async () => {
+    const server = new InMemoryUpstash();
+    const store = upstashStoreOn(server);
+    const options = config({ quota: { maxBytes: 400 } });
+    const other = new RememberAccessor(store, alice, options);
+    const instance = Object.create(store) as RememberStoreInterface;
+    const replace = (store as RememberStoreInterface).replaceIfEquals?.bind(store);
+    let valueWritten = false;
+    let raced = false;
+    const otherWriteLands = async (key: string) => {
+      if (!valueWritten || raced || !isIndexKey(key)) return;
+      raced = true;
+      await other.set('draft', 'the later write', { ttl: 3600 });
+    };
+    instance.setValue = async (key: string, value: unknown, ttlSeconds?: number) => {
+      await store.setValue(key, value, ttlSeconds);
+      if (!isIndexKey(key)) valueWritten = true;
+    };
+    instance.getValue = async <T>(key: string, defaultValue?: T) => {
+      const read = await store.getValue<T>(key, defaultValue);
+      await otherWriteLands(key);
+      return read;
+    };
+    if (replace) {
+      instance.replaceIfEquals = async (key: string, expected: unknown, value: unknown, ttlSeconds?: number) => {
+        await otherWriteLands(key);
+        return replace(key, expected, value, ttlSeconds);
+      };
+    }
+
+    await new RememberAccessor(instance, alice, options).set('draft', 'first', { ttl: 30 });
+
+    expect(raced).toBe(true);
+    await expect(other.get('draft')).resolves.toBe('the later write');
+    const [[indexKey, entry], ...rest] = await ownerIndex(store, 'remember:', 'user:alice');
+    expect(rest).toEqual([]);
+    expect(entry.expiresAt).toBeGreaterThan(Date.now() + 60_000);
+    expect(server.ttls.get(indexKey)).toBe(3600);
   });
 });

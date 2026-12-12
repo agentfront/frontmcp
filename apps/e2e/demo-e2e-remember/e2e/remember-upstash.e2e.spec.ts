@@ -1,6 +1,7 @@
 /**
  * E2E: Remember on Upstash (#1870), through a local Upstash REST endpoint in front of a testcontainers Redis, so the
- * store's Lua scripts run in Redis. A write the quota refuses puts the previous owner index entry back with one script.
+ * store's Lua scripts run in Redis. A write the quota refuses puts the previous owner index entry back with one script,
+ * and a write gives its index entry the value's TTL with one script, only while that entry is still its own.
  * Needs Docker, and is skipped with SKIP_REDIS_TESTS=1.
  */
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
@@ -70,5 +71,21 @@ const touches = (key: string) => (command: string[]) => command.slice(1).include
     expect(writes.map(([name]) => name)).toEqual(['set', 'eval']);
     expect(writes[1][1]).toContain("redis.call('SET', KEYS[1], ARGV[2]");
     expect((await client.tools.call('recall-value', { key: 'draft' })).json()).toMatchObject({ value: 'first' });
+  });
+
+  it("gives the index entry the value's TTL with one script once the value is written", async () => {
+    const from = upstash.commands.length;
+
+    expect(await client.tools.call('remember-value', { key: 'note', value: 'n', ttl: 120 })).toBeSuccessful();
+
+    const indexKey = await indexKeyOf('note');
+    const write = upstash.commands.slice(from);
+    const valueWrite = write.findIndex(([name, key]) => name === 'set' && key.endsWith(':note'));
+    const afterValue = write.slice(valueWrite + 1).filter(touches(indexKey));
+    expect(afterValue.map(([name]) => name)).toEqual(['eval']);
+    expect(afterValue[0][1]).toContain("redis.call('SET', KEYS[1], ARGV[2]");
+    const ttl = await upstash.redis.ttl(indexKey);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(120);
   });
 });
