@@ -1,3 +1,4 @@
+import { ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -143,6 +144,39 @@ describe('the harness against a billing API that answers the revenue report late
 
   it("still exports last month's report: the e2e specs' 250 ms report timeout doesn't apply to the eval", async () => {
     const task = taskById('export-revenue-report');
+
+    const report = await runSuite({
+      model: scriptedModel([task]),
+      environment,
+      tasks: [task],
+      maxTurns: 5,
+      today: new Date(),
+    });
+
+    expect(report.tasks[0]?.check).toEqual({ passed: true, failed: [] });
+  });
+});
+
+describe("the harness when the billing API's writes complete late", () => {
+  let environment: EvalEnvironment;
+
+  beforeAll(async () => {
+    environment = await startEvalEnvironment([INVOICE]);
+  });
+
+  afterAll(() => environment.stop());
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("counts the export the API answered, even when the task ends before the answer's write completes", async () => {
+    const task = taskById('export-revenue-report');
+    // As on a busy runner: the caller reads the export's answer, and the task ends, before the mock's 'finish' fires.
+    const emit = ServerResponse.prototype.emit;
+    jest.spyOn(ServerResponse.prototype, 'emit').mockImplementation(function (this: ServerResponse, event, ...args) {
+      if (event !== 'finish' || this.req.url !== '/v1/reports/exports') return emit.call(this, event, ...args);
+      setTimeout(() => emit.call(this, event, ...args), 1_000);
+      return true;
+    });
 
     const report = await runSuite({
       model: scriptedModel([task]),

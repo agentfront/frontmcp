@@ -16,7 +16,7 @@ export interface RecordedRequest {
   authorization: string | undefined;
   /** The JSON body the API read, on the routes that read one. */
   body?: unknown;
-  /** The status the API answered with, once it has. */
+  /** The status the API answered with, once it has: recorded as it answers, not once the write completes. */
   status?: number;
 }
 
@@ -79,7 +79,12 @@ async function readRecordedBody(
   return body;
 }
 
+/** The record of the request each response answers, so `reply` records the status as it answers. */
+const recordsByResponse = new WeakMap<ServerResponse, RecordedRequest>();
+
 function reply(res: ServerResponse, status: number, body?: unknown): void {
+  const record = recordsByResponse.get(res);
+  if (record) record.status = status;
   res.statusCode = status;
   if (body === undefined) {
     res.end();
@@ -208,9 +213,8 @@ export async function startMockBillingApi(options: MockBillingApiOptions): Promi
       authorization,
     };
     requests.push(record);
-    res.on('finish', () => {
-      record.status = res.statusCode;
-    });
+    // Not on 'finish': that can fire after the caller has read the answer and the test has checked the record.
+    recordsByResponse.set(res, record);
 
     if (!options.bearerTokens.some((token) => authorization === `Bearer ${token}`)) {
       return reply(res, 401, { error: 'invalid bearer token' });
