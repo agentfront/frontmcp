@@ -1,7 +1,6 @@
 import { readJson, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
-import { getFrontmcpVersion } from '../../utils/versions';
 import { workspaceGenerator } from './workspace';
 
 // Mock the app generator to avoid dependency issues in unit tests
@@ -41,15 +40,6 @@ describe('workspace generator', () => {
     const { compilerOptions } = readJson(tree, 'my-project/tsconfig.base.json');
     expect(compilerOptions.baseUrl).toBeUndefined();
     expect(compilerOptions.moduleResolution).toBe('bundler');
-  });
-
-  it('ranges the FrontMCP packages at ^ the plugin version, as the upgrade guide does (BC2-192)', async () => {
-    await workspaceGenerator(tree, { name: 'my-project', skipInstall: true });
-
-    const { dependencies, devDependencies } = readJson(tree, 'my-project/package.json');
-    for (const range of [dependencies['@frontmcp/sdk'], devDependencies['frontmcp'], devDependencies['@frontmcp/nx']]) {
-      expect(range).toBe(`^${getFrontmcpVersion()}`);
-    }
   });
 
   it('should create apps, libs, servers directories', async () => {

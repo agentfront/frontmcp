@@ -324,7 +324,7 @@ describe('lib generator', () => {
       await libGenerator(tree, { name: 'shared', libType: 'plugin', publishable: true, skipFormat: true });
 
       expect(readJson(tree, 'libs/shared/package.json').dependencies['@frontmcp/sdk']).toBe(
-        `^${getFrontmcpVersion()}`,
+        `~${getFrontmcpVersion()}`,
       );
     });
 
@@ -333,7 +333,7 @@ describe('lib generator', () => {
       await libGenerator(tree, { name: 'shared', libType: 'plugin', publishable: true, skipFormat: true });
 
       expect(readJson(tree, 'libs/shared/package.json').dependencies).toEqual({
-        '@frontmcp/sdk': `^${getFrontmcpVersion()}`,
+        '@frontmcp/sdk': `~${getFrontmcpVersion()}`,
         tslib: '^2.9.1',
       });
     });

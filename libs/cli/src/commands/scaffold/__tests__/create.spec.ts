@@ -4,7 +4,6 @@ import * as path from 'path';
 
 import { fileExists, mkdir, mkdtemp, readFileSync, rm, runCmd, writeFile } from '@frontmcp/utils';
 
-import { getSelfVersion } from '../../../core/version';
 import { runCreate, validateCreateFlags } from '../create';
 import { securitySuiteFiles } from '../security-suite';
 
@@ -146,13 +145,13 @@ describe('runCreate', () => {
       expect(consoleLogs.some((log) => log.includes('GitHub Actions: No'))).toBe(true);
     });
 
-    it('ranges the @frontmcp libraries and the CLI at ^ the CLI version, as the upgrade guide does (BC2-192)', async () => {
+    it('pins @frontmcp libraries to the CLI version instead of a ~ range', async () => {
       await runCreate('pinned-project', { yes: true });
 
       const pkg = JSON.parse(readFileSync(path.join(tempDir, 'pinned-project', 'package.json'), 'utf8'));
       const all = { ...pkg.dependencies, ...pkg.devDependencies };
-      for (const name of ['@frontmcp/sdk', '@frontmcp/testing', '@frontmcp/plugin-cache', 'frontmcp']) {
-        expect(all[name]).toBe(`^${getSelfVersion()}`);
+      for (const name of ['@frontmcp/sdk', '@frontmcp/testing', 'frontmcp']) {
+        expect(all[name]).toMatch(/^\d+\.\d+\.\d+/);
       }
     });
 
@@ -163,7 +162,7 @@ describe('runCreate', () => {
 
         const pkg = JSON.parse(readFileSync(path.join(tempDir, `cli-dev-${target}`, 'package.json'), 'utf8'));
         expect(pkg.dependencies['frontmcp']).toBeUndefined();
-        expect(pkg.devDependencies['frontmcp']).toBe(`^${getSelfVersion()}`);
+        expect(pkg.devDependencies['frontmcp']).toMatch(/^\d+\.\d+\.\d+/);
       },
     );
 

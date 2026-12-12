@@ -31,8 +31,8 @@ describe('versions', () => {
   describe('getFrontmcpDependencies', () => {
     it('should return frontmcp dependencies with version range', () => {
       const deps = getFrontmcpDependencies();
-      expect(deps['@frontmcp/sdk']).toBe('^0.11.1');
-      expect(deps['frontmcp']).toBe('^0.11.1');
+      expect(deps['@frontmcp/sdk']).toBe('~0.11.1');
+      expect(deps['frontmcp']).toBe('~0.11.1');
       expect(deps['reflect-metadata']).toBe('^0.2.2');
       expect(deps['zod']).toBe('^4.6.7');
     });
@@ -41,7 +41,7 @@ describe('versions', () => {
   describe('getFrontmcpDevDependencies', () => {
     it('should return frontmcp dev dependencies', () => {
       const deps = getFrontmcpDevDependencies();
-      expect(deps['@frontmcp/testing']).toBe('^0.11.1');
+      expect(deps['@frontmcp/testing']).toBe('~0.11.1');
     });
   });
 

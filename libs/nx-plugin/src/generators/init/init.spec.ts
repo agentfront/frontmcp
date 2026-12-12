@@ -15,7 +15,7 @@ describe('init generator', () => {
     await initGenerator(tree, { skipFormat: true });
 
     const pkg = readJson(tree, 'package.json');
-    const range = `^${getFrontmcpVersion()}`;
+    const range = `~${getFrontmcpVersion()}`;
     expect(pkg.dependencies['@frontmcp/sdk']).toBe(range);
     expect(pkg.dependencies['frontmcp']).toBe(range);
     expect(pkg.dependencies['reflect-metadata']).toBeDefined();

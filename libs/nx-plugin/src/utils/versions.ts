@@ -30,9 +30,9 @@ export function getFrontmcpVersion(): string {
   return readPluginVersion();
 }
 
-/** The range generated projects take each FrontMCP package at: the upgrade guide's `^`, from this plugin's version. */
+/** The range generated projects take each FrontMCP package at: `~` this plugin's version. */
 export function getFrontmcpRange(): string {
-  return `^${getFrontmcpVersion()}`;
+  return `~${getFrontmcpVersion()}`;
 }
 
 export function getFrontmcpDependencies(): Record<string, string> {

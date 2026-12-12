@@ -1336,7 +1336,7 @@ async function scaffoldNxWorkspace(projectName: string, flags?: CreateFlags): Pr
       devDependencies: {
         nx: '24.1.1',
         '@nx/devkit': '24.1.1',
-        '@frontmcp/nx': `^${selfVersion}`,
+        '@frontmcp/nx': selfVersion,
       },
     });
 
@@ -1953,7 +1953,7 @@ async function upsertPackageJsonWithTarget(
   const usesRedis = deploymentTarget === 'node' && redisSetup !== 'none';
   const existing = await readJSON<PackageJson>(pkgPath);
 
-  const frontmcpLibRange = `^${selfVersion}`;
+  const frontmcpLibRange = selfVersion;
 
   const baseScripts: Record<string, string> = {
     dev: 'frontmcp dev',
@@ -2004,7 +2004,7 @@ async function upsertPackageJsonWithTarget(
     },
     devDependencies: {
       // The CLI only builds, runs and tests the app; no deployment loads it at runtime
-      frontmcp: frontmcpLibRange,
+      frontmcp: selfVersion,
       ...(deploymentTarget === 'cloudflare' ? { wrangler: WRANGLER_VERSION_RANGE } : {}),
       '@frontmcp/testing': frontmcpLibRange,
       '@frontmcp/plugin-cache': frontmcpLibRange,
@@ -2022,7 +2022,7 @@ async function upsertPackageJsonWithTarget(
 
   if (!existing) {
     await writeJSON(pkgPath, base);
-    console.log(c('green', '✅ Created package.json (@frontmcp libs and frontmcp at the CLI version)'));
+    console.log(c('green', '✅ Created package.json (synced @frontmcp libs to CLI version + exact frontmcp)'));
     return;
   }
 

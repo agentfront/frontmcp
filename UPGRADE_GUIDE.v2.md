@@ -1950,13 +1950,12 @@ answer that step again.
 
 **Verify:** `frontmcp install <app>`, with Enter on an empty text step, writes the step's default to the app's `.env`.
 
-#### BC2-192: A scaffolded project takes ^ FrontMCP ranges and the latest toolchain
+#### BC2-192: A scaffolded project takes the latest toolchain
 
-**Package:** `frontmcp, @frontmcp/nx` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-192-a-scaffolded-project-takes--frontmcp-ranges-and-the-latest-toolchain)
+**Package:** `frontmcp, @frontmcp/nx` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-192-a-scaffolded-project-takes-the-latest-toolchain)
 
-**Applies when:** never for an existing project: `frontmcp create` and the `@frontmcp/nx` generators write `^` FrontMCP
-ranges and the latest toolchain into new projects only. Apply it to an existing project only when the owner asks to
-match a new one.
+**Applies when:** never for an existing project: `frontmcp create` and the `@frontmcp/nx` generators write the latest
+toolchain into new projects only. Apply it to an existing project only when the owner asks to match a new one.
 
 **Change:** nothing. To match a new project: install the versions the full entry lists (`npm i -D typescript@^6.0.3
 @types/node@^24.19.5`, ...), run `npx frontmcp init` to set `moduleResolution` for TypeScript 6, and delete `baseUrl`

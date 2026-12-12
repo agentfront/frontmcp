@@ -2368,7 +2368,7 @@ In 1.x `frontmcp create` (every `--target`) and the `@frontmcp/nx` `workspace` g
 
 ```json
 // 2.0: the CLI builds, runs and tests the app; no deployment loads it
-{ "dependencies": { "@frontmcp/sdk": "^2.0.0" }, "devDependencies": { "frontmcp": "^2.0.0" } }
+{ "dependencies": { "@frontmcp/sdk": "2.0.0" }, "devDependencies": { "frontmcp": "2.0.0" } }
 ```
 
 **Automatic fix:** no
@@ -2417,7 +2417,7 @@ In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `depe
 
 ```json
 // 2.0: add @frontmcp/adapters when an app uses an adapter
-{ "dependencies": { "@frontmcp/sdk": "^2.0.0" } }
+{ "dependencies": { "@frontmcp/sdk": "2.0.0" } }
 ```
 
 **Automatic fix:** no
@@ -2903,11 +2903,11 @@ REGION=us-east-1
 
 **Automatic fix:** no
 
-## BC2-192: A scaffolded project takes ^ FrontMCP ranges and the latest toolchain
+## BC2-192: A scaffolded project takes the latest toolchain
 
 **Package:** `frontmcp`, `@frontmcp/nx` | **Category:** change | **Severity:** low
 
-In 1.x `frontmcp create` pins each FrontMCP package (`@frontmcp/sdk`, `frontmcp`, `@frontmcp/testing`, the plugins) at the CLI's own version, and the `@frontmcp/nx` generators (`workspace`, `init`, `lib`, the UI generators) at `~<version>`. They write TypeScript `^5.5.3` (`~5.9.2` in Nx workspaces), `@types/node` `^24.0.0`, swc 1.15, Prettier 3.6, `@mui/material` 7 in UI packages, an Nx `tsconfig.base.json` with `baseUrl` and `moduleResolution: node`, Redis 7 in `ci/docker-compose.yml`, and older majors of the GitHub Actions in their workflows. In 2.0 a new project takes every FrontMCP package at `^<version>`, the range `frontmcp upgrade` keeps and the examples of this catalog use: FrontMCP releases all its packages together, so a later install takes the newest 2.x of each. Everything else is the latest release: TypeScript 6 (`^6.0.3`, `~6.0.3` in Nx workspaces; not 7, which Nx 24 does not accept), `@types/node` `^24.19.5` (Node.js 24 stays the minimum, and `engines` stay `>=24`), jest 30.5, swc 1.16, `@swc-node/register` 1.12, Prettier 3.10, tsx 4.23, wrangler 4.173, zod 4.6, tslib 2.9, React 19.3 and `@mui/material` 9 in UI packages, Redis 8 in `ci/docker-compose.yml`, and the latest major of each GitHub Action (`actions/checkout` and `actions/setup-node` v7, `pnpm/action-setup` v6, `docker/login-action` v4, `docker/metadata-action` v6, `docker/build-push-action` v7, `aws-actions/configure-aws-credentials` v6, `aws-actions/setup-sam` v3, `cloudflare/wrangler-action` v4, `amondnet/vercel-action` v42). `ioredis` stays `^5.11.1`, the range the SDK takes as an optional peer. On TypeScript 6 the scaffolded `tsconfig.json` resolves modules as `bundler` (TypeScript 6 deprecates `node10`, TS5107), and the Nx `tsconfig.base.json` drops `baseUrl` (TS5101) and resolves as `bundler`; `frontmcp build` compiles with either. The `vercel-kv-to-upstash` fix of `frontmcp upgrade` (BC2-052) adds `@upstash/redis` `^1.41.1`. Existing projects are not changed. To prepare: nothing. To move an existing project to the same toolchain, install those versions, then run `npx frontmcp init`, which sets `moduleResolution` for the TypeScript installed, and delete `baseUrl` from an Nx `tsconfig.base.json` whose `paths` start with `./`.
+In 1.x `frontmcp create` and the `@frontmcp/nx` generators write TypeScript `^5.5.3` (`~5.9.2` in Nx workspaces), `@types/node` `^24.0.0`, swc 1.15, Prettier 3.6, `@mui/material` 7 in UI packages, an Nx `tsconfig.base.json` with `baseUrl` and `moduleResolution: node`, Redis 7 in `ci/docker-compose.yml`, and older majors of the GitHub Actions in their workflows. In 2.0 they write the latest release of each: TypeScript 6 (`^6.0.3`, `~6.0.3` in Nx workspaces; not 7, which Nx 24 does not accept), `@types/node` `^24.19.5` (Node.js 24 stays the minimum, and `engines` stay `>=24`), jest 30.5, swc 1.16, `@swc-node/register` 1.12, Prettier 3.10, tsx 4.23, wrangler 4.173, zod 4.6, tslib 2.9, React 19.3 and `@mui/material` 9 in UI packages, Redis 8 in `ci/docker-compose.yml`, and the latest major of each GitHub Action (`actions/checkout` and `actions/setup-node` v7, `pnpm/action-setup` v6, `docker/login-action` v4, `docker/metadata-action` v6, `docker/build-push-action` v7, `aws-actions/configure-aws-credentials` v6, `aws-actions/setup-sam` v3, `cloudflare/wrangler-action` v4, `amondnet/vercel-action` v42). `ioredis` stays `^5.11.1`, the range the SDK takes as an optional peer. The FrontMCP packages keep their pins: `frontmcp create` writes the CLI's exact version, so a project gets exactly the FrontMCP that made it, and the Nx generators write `~<version>`. On TypeScript 6 the scaffolded `tsconfig.json` resolves modules as `bundler` (TypeScript 6 deprecates `node10`, TS5107), and the Nx `tsconfig.base.json` drops `baseUrl` (TS5101) and resolves as `bundler`; `frontmcp build` compiles with either. The `vercel-kv-to-upstash` fix of `frontmcp upgrade` (BC2-052) adds `@upstash/redis` `^1.41.1`. Existing projects are not changed. To prepare: nothing. To move an existing project to the same toolchain, install those versions, then run `npx frontmcp init`, which sets `moduleResolution` for the TypeScript installed, and delete `baseUrl` from an Nx `tsconfig.base.json` whose `paths` start with `./`.
 
 **Before:**
 
@@ -2919,8 +2919,8 @@ In 1.x `frontmcp create` pins each FrontMCP package (`@frontmcp/sdk`, `frontmcp`
 **After:**
 
 ```json
-// 2.0: ^ ranges, TypeScript 6 and @types/node 24
-{ "devDependencies": { "frontmcp": "^2.0.0", "typescript": "^6.0.3", "@types/node": "^24.19.5" } }
+// 2.0: TypeScript 6 and @types/node 24; frontmcp stays pinned to the CLI's version
+{ "devDependencies": { "frontmcp": "2.0.0", "typescript": "^6.0.3", "@types/node": "^24.19.5" } }
 ```
 
 **Automatic fix:** no
