@@ -25,7 +25,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npx nx serve demo-e2e-react',
+    // Vite itself, not `nx serve`, whose server outlives the run and holds the port
+    command: 'npx vite --port 4402 --strictPort',
     port: 4402,
     timeout: 60_000,
     reuseExistingServer: !process.env['CI'],
