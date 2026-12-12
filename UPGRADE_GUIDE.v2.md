@@ -781,10 +781,11 @@ The Anthropic adapter, step scheduling and run errors.
 
 ### CLI
 
-`frontmcp dev`, `frontmcp install` and the CLI config.
+`frontmcp dev`, `frontmcp install`, `frontmcp build` and the CLI config.
 
 - [BC2-022](BREAKING_CHANGES.v2.md#bc2-022-one-port-precedence-with-the-process-environment-first): One port precedence, with the process environment first
 - [BC2-166](BREAKING_CHANGES.v2.md#bc2-166-frontmcp-install-skips-unconfirmed-native-addons-without-a-terminal): frontmcp install skips unconfirmed native addons without a terminal
+- [BC2-172](BREAKING_CHANGES.v2.md#bc2-172-a---target-vercel-build-fails-when-its-runtime-dependencies-do-not-install): A --target vercel build fails when its runtime dependencies do not install
 
 - **BC2-022:** `frontmcp dev` passes `--port`, or the `PORT` it found, to the server as `PORT`, and
   `transport.http.port` as `FRONTMCP_HTTP_PORT`, which a hard-coded `http.port` wins over. A port `--auto-port` picked
@@ -798,6 +799,10 @@ The Anthropic adapter, step scheduling and run errors.
 - **BC2-166:** without a terminal, `frontmcp install` skips the app's native addons other than `better-sqlite3`
   unless `--yes` is passed, and prints the `npm install -- …` command that adds them. CI that installs an app with
   such addons, and needs them, passes `--yes`. Remove `--confirm-addons`: it has no effect and prints a notice.
+- **BC2-172:** `frontmcp build --target vercel` fails when npm cannot install a runtime dependency the project
+  declares (`esbuild`, `@swc/core`, `openai`, `@anthropic-ai/sdk`), instead of deploying the function without it. Build
+  on 1.15.5 first: a `Could not install` warning there names what to fix (the version, the registry access, or a
+  dependency the server does not use).
 
 ### Servers in the browser
 

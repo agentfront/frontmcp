@@ -2575,3 +2575,25 @@ FRONTMCP_BIND_ADDRESS=all FRONTMCP_PUBLIC_URL=https://mcp.example.com JWT_SECRET
 ```
 
 **Automatic fix:** no
+
+## BC2-172: A --target vercel build fails when its runtime dependencies do not install
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x `frontmcp build --target vercel` installs the runtime dependencies it ships in the Vercel function (`esbuild`, `@swc/core`, `openai` and `@anthropic-ai/sdk`, each one the project's package.json declares) with `npm install`, and goes on without them when that fails: silently up to 1.15.4, and from 1.15.5 with a warning that carries npm's error. The function is then deployed without the package, and the feature that loads it fails when it runs. In 2.0 a failed install fails the build: `frontmcp build` exits non-zero with `Could not install <name>@<version> in the Vercel function (BC2-172):` and npm's error. Unchanged: a dependency the project does not declare is not installed, and one whose version is not a registry version, range or tag (a path, URL, git, workspace or catalog spec) is left out with a warning, as in 1.15.5. To prepare: build on 1.15.5 or later and look for the `Could not install` warning. Where it appears, declare a version the registry has, give the build machine access to that registry (its `.npmrc`), or remove the dependency from package.json if the server does not use it.
+
+**Before:**
+
+```bash
+# 1.15.5: npm cannot install openai@9.9.9; the build warns and exits 0
+npx frontmcp build --target vercel
+```
+
+**After:**
+
+```bash
+# 2.0: the same build exits non-zero: Could not install openai@9.9.9 in the Vercel function (BC2-172)
+npx frontmcp build --target vercel
+```
+
+**Automatic fix:** no

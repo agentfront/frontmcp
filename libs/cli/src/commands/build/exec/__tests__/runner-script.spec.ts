@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { generateRunnerScript, sanitizeHttpPath } from '../runner-script';
+import { generateRunnerScript, sanitizeHttpPath, sanitizeVersionRange } from '../runner-script';
 import { type FrontmcpExecConfig } from '../config';
 
 const { engines } = jest.requireActual<{ engines: { node: string } }>('../../../../../package.json');
@@ -262,5 +262,31 @@ describe('runner-script', () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
+  });
+  describe('values from the config', () => {
+    it('writes the app name into the runner as a plain word', () => {
+      for (const [cliMode, seaMode] of [[false, false], [true, false], [false, true], [true, true]]) {
+        const script = generateRunnerScript({ name: 'demo app "v2"', version: '1.0.0' }, cliMode, seaMode);
+        expect(script).toContain('demo_app__v2_');
+        expect(script).not.toContain('demo app');
+      }
+    });
+
+    it('keeps a valid app name unchanged', () => {
+      expect(generateRunnerScript({ name: 'my-app_1.2' })).toContain('BUNDLE="${SCRIPT_DIR}/my-app_1.2.bundle.js"');
+    });
+
+    it('prints the Node.js range from the config as written', () => {
+      const script = generateRunnerScript({ name: 'app', nodeVersion: '>=22.0.0 || ^24' });
+      expect(script).toContain('echo "Install Node.js >=22.0.0 || ^24: https://nodejs.org"');
+      expect(script).toContain('echo "Error: Node.js >=22.0.0 || ^24 required, found v$(node -v)"');
+    });
+
+    it('prints only range characters of the Node.js range', () => {
+      expect(sanitizeVersionRange('>=22 <25 || ^26.1.0-rc.1')).toBe('>=22 <25 || ^26.1.0-rc.1');
+      const script = generateRunnerScript({ name: 'app', nodeVersion: '>=22 $NODE_HINT' });
+      expect(script).toContain('echo "Install Node.js >=22 _NODE_HINT: https://nodejs.org"');
+    });
+
   });
 });
