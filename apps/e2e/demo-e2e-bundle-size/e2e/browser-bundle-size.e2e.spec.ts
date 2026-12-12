@@ -201,8 +201,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // and entries are told apart by owner, so a full name two owners share matches neither
   // Then -28 and -28: entries counted one by one, not by owner
   // Then +84 and +84: start() loads the server-address check when a listener starts, so the bundle leaves it out
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_456_830 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_464_030 },
+  // Then +394 and +394: setIfAbsent on the memory store and namespaced storage, which Remember's reindex uses
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_457_224 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_464_424 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
