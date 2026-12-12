@@ -30,8 +30,8 @@
  */
 
 import { ProxyTracerProvider, trace, type Tracer } from '@opentelemetry/api';
-import type * as SdkTraceBase from '@opentelemetry/sdk-trace-base';
-import type { BasicTracerProvider, InMemorySpanExporter, ReadableSpan } from '@opentelemetry/sdk-trace-base';
+import type * as SdkTrace from '@opentelemetry/sdk-trace';
+import type { InMemorySpanExporter, ReadableSpan, TracerProvider } from '@opentelemetry/sdk-trace';
 
 /**
  * Result from createTestTracer().
@@ -44,14 +44,14 @@ export interface TestTracer {
   exporter: InMemorySpanExporter;
 
   /** The test TracerProvider */
-  provider: BasicTracerProvider;
+  provider: TracerProvider;
 
   /** Cleanup function — call in afterAll/afterEach to shutdown the provider (and unregister it, if it was registered) */
   cleanup: () => Promise<void>;
 }
 
 /** The provider the last `createTestTracer()` registered globally, until its `cleanup()`. */
-let registeredTestProvider: BasicTracerProvider | undefined;
+let registeredTestProvider: TracerProvider | undefined;
 
 /** Whether a provider other than a test tracer's is registered: the global one has a delegate once registered. */
 function otherProviderRegistered(): boolean {
@@ -71,11 +71,11 @@ function otherProviderRegistered(): boolean {
  * @param name - Tracer name (default: 'test')
  */
 export function createTestTracer(name = 'test'): TestTracer {
-  // Loaded here, not at import: `@opentelemetry/sdk-trace-base` is an optional peer.
-  const sdkTraceBase = require('@opentelemetry/sdk-trace-base') as typeof SdkTraceBase;
-  const exporter = new sdkTraceBase.InMemorySpanExporter();
-  const provider = new sdkTraceBase.BasicTracerProvider({
-    spanProcessors: [new sdkTraceBase.SimpleSpanProcessor(exporter)],
+  // Loaded here, not at import: `@opentelemetry/sdk-trace` is an optional peer.
+  const sdkTrace = require('@opentelemetry/sdk-trace') as typeof SdkTrace;
+  const exporter = new sdkTrace.InMemorySpanExporter();
+  const provider = new sdkTrace.TracerProvider({
+    spanProcessors: [new sdkTrace.SimpleSpanProcessor({ exporter })],
   });
   const tracer = provider.getTracer(name);
 

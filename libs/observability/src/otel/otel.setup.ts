@@ -51,7 +51,7 @@ export function setupOTel(options?: OTelSetupOptions): () => Promise<void> {
       );
     }
   } else if (exporterType === 'console') {
-    const { ConsoleSpanExporter } = require('@opentelemetry/sdk-trace-base');
+    const { ConsoleSpanExporter } = require('@opentelemetry/sdk-trace');
     traceExporter = new ConsoleSpanExporter();
   }
 
@@ -85,7 +85,7 @@ export function setupOTel(options?: OTelSetupOptions): () => Promise<void> {
 
 /** Optional peers `registerOtlpTracerProviderFromEnv()` loads at run time. */
 const OTLP_TRACE_EXPORTER_PACKAGE = '@opentelemetry/exporter-trace-otlp-http';
-const SDK_TRACE_BASE_PACKAGE = '@opentelemetry/sdk-trace-base';
+const SDK_TRACE_PACKAGE = '@opentelemetry/sdk-trace';
 
 /**
  * Register a global TracerProvider that sends each span, as it ends, to the OTLP/HTTP endpoint the standard
@@ -93,7 +93,7 @@ const SDK_TRACE_BASE_PACKAGE = '@opentelemetry/sdk-trace-base';
  * plus `/v1/traces`, with their headers and timeout). The server calls it at startup when one of them is set, unless
  * `observability.tracing.exportFromEnv` is false; for batching or other settings, use `setupOTel()` instead.
  *
- * @throws when `@opentelemetry/exporter-trace-otlp-http` or `@opentelemetry/sdk-trace-base` is not installed
+ * @throws when `@opentelemetry/exporter-trace-otlp-http` or `@opentelemetry/sdk-trace` is not installed
  */
 export function registerOtlpTracerProviderFromEnv(): void {
   // Loaded here, not at import: both are optional peers. The names go through constants so a bundler that bundles
@@ -101,11 +101,11 @@ export function registerOtlpTracerProviderFromEnv(): void {
   const { OTLPTraceExporter } = require(OTLP_TRACE_EXPORTER_PACKAGE) as {
     OTLPTraceExporter: new () => unknown;
   };
-  const sdkTraceBase = require(SDK_TRACE_BASE_PACKAGE) as typeof import('@opentelemetry/sdk-trace-base');
+  const sdkTrace = require(SDK_TRACE_PACKAGE) as typeof import('@opentelemetry/sdk-trace');
   const { trace } = require('@opentelemetry/api') as typeof import('@opentelemetry/api');
   trace.setGlobalTracerProvider(
-    new sdkTraceBase.BasicTracerProvider({
-      spanProcessors: [new sdkTraceBase.SimpleSpanProcessor(new OTLPTraceExporter() as never)],
+    new sdkTrace.TracerProvider({
+      spanProcessors: [new sdkTrace.SimpleSpanProcessor({ exporter: new OTLPTraceExporter() as never })],
     }),
   );
 }

@@ -2,14 +2,14 @@
 import 'reflect-metadata';
 
 import { diag, DiagLogLevel, SpanStatusCode, trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import { App, event, FrontMcpInstance, LogLevel, Tool, ToolContext, z } from '@frontmcp/sdk';
 
 import ObservabilityPlugin from '../plugin/observability.plugin';
 
 const exporter = new InMemorySpanExporter();
-const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })] });
 diag.setLogger({ debug() {}, info() {}, warn() {}, error() {}, verbose() {} }, DiagLogLevel.NONE);
 trace.setGlobalTracerProvider(provider);
 

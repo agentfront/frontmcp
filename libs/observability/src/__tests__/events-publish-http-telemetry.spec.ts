@@ -2,12 +2,7 @@
 import 'reflect-metadata';
 
 import { diag, DiagLogLevel, SpanStatusCode, trace } from '@opentelemetry/api';
-import {
-  BasicTracerProvider,
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-  type ReadableSpan,
-} from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider, type ReadableSpan } from '@opentelemetry/sdk-trace';
 
 import { App, event, FrontMcpInstance, LogLevel, z } from '@frontmcp/sdk';
 import { bytesToHex, hmacSha256 } from '@frontmcp/utils';
@@ -15,7 +10,7 @@ import { bytesToHex, hmacSha256 } from '@frontmcp/utils';
 import ObservabilityPlugin from '../plugin/observability.plugin';
 
 const exporter = new InMemorySpanExporter();
-const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })] });
 diag.setLogger({ debug() {}, info() {}, warn() {}, error() {}, verbose() {} }, DiagLogLevel.NONE);
 trace.setGlobalTracerProvider(provider);
 

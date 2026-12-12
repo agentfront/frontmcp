@@ -131,7 +131,7 @@ describe('bundleWithEsbuild', () => {
 
   it('reports only the optional peers that cannot be resolved (#642)', () => {
     const installed = (request: string): string => {
-      if (request === '@opentelemetry/sdk-trace-base') return request;
+      if (request === '@opentelemetry/sdk-trace') return request;
       throw new Error('Cannot find module');
     };
     expect(missingOptionalPeers('/project', installed)).toEqual(['@frontmcp/observability']);
@@ -139,7 +139,7 @@ describe('bundleWithEsbuild', () => {
       missingOptionalPeers('/project', () => {
         throw new Error('nope');
       }),
-    ).toEqual(['@frontmcp/observability', '@opentelemetry/sdk-trace-base']);
+    ).toEqual(['@frontmcp/observability', '@opentelemetry/sdk-trace']);
     expect(missingOptionalPeers('/project', (request) => request)).toEqual([]);
   });
 

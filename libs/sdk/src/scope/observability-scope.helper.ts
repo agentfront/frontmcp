@@ -55,7 +55,7 @@ function registerOtlpTracerProvider(observability: unknown, endpoint: string, lo
   } catch (e) {
     logger.warn(
       'observability: tracing.exportFromEnv is set, but the OTLP exporter could not be set up, so no traces are ' +
-        'exported. It needs @opentelemetry/exporter-trace-otlp-http and @opentelemetry/sdk-trace-base installed.',
+        'exported. It needs @opentelemetry/exporter-trace-otlp-http and @opentelemetry/sdk-trace installed.',
       { error: e instanceof Error ? e.message : String(e) },
     );
     return;
@@ -191,10 +191,10 @@ export function observabilityPlugins({
               registerOtlpTracerProvider(ObservabilityPluginModule, otlpEndpoint, logger);
             } else {
               if (checkDev()) {
-                const sdkTraceBase = require('@opentelemetry/sdk-trace-base');
+                const sdkTrace = require('@opentelemetry/sdk-trace');
                 const { PrettySpanExporter } = ObservabilityPluginModule;
-                const exporter = PrettySpanExporter ? new PrettySpanExporter() : new sdkTraceBase.ConsoleSpanExporter();
-                registerExportingTracerProvider(require('@opentelemetry/api'), sdkTraceBase, exporter);
+                const exporter = PrettySpanExporter ? new PrettySpanExporter() : new sdkTrace.ConsoleSpanExporter();
+                registerExportingTracerProvider(require('@opentelemetry/api'), sdkTrace, exporter);
                 logger.info('observability: auto-configured tracing (development mode)');
               } else {
                 logger.warn(

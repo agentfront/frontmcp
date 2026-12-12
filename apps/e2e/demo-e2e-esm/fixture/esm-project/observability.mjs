@@ -8,14 +8,16 @@
 import 'reflect-metadata';
 
 import { trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { z } from 'zod';
 
 import { App, FrontMcpInstance, LogLevel, PublicMcpError, Tool, ToolContext } from '@frontmcp/sdk';
 import { writeFile } from '@frontmcp/utils';
 
 const exporter = new InMemorySpanExporter();
-trace.setGlobalTracerProvider(new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] }));
+trace.setGlobalTracerProvider(
+  new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })] }),
+);
 
 class CloseTicket extends ToolContext {
   async execute() {

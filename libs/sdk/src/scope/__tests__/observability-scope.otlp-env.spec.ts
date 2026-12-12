@@ -5,7 +5,7 @@
 import 'reflect-metadata';
 
 import { trace } from '@opentelemetry/api';
-import { BasicTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import type { ObservabilityOptionsInterface } from '../../common/types/options/observability';
 import { observabilityPlugins } from '../observability-scope.helper';
@@ -20,7 +20,9 @@ function registerOtlpTracerProviderFromEnv(): void {
     shutdown: () => Promise.resolve(),
   };
   exporters.push(exporter);
-  trace.setGlobalTracerProvider(new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] }));
+  trace.setGlobalTracerProvider(
+    new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })] }),
+  );
 }
 
 jest.mock('../optional-dependency.util', () => ({

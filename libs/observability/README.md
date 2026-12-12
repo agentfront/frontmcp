@@ -16,7 +16,7 @@ The optional peers each enable one thing:
 
 | Package                                   | Enables                                                                                                                       |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `@opentelemetry/sdk-trace-base`           | Printing spans in development, `setupOTel({ exporter: 'console' })` and `createTestTracer()`                                  |
+| `@opentelemetry/sdk-trace`                | Printing spans in development, `setupOTel({ exporter: 'console' })` and `createTestTracer()`                                  |
 | `@opentelemetry/sdk-node`                 | `setupOTel()`, which also needs `@opentelemetry/resources` and `@opentelemetry/semantic-conventions`                          |
 | `@opentelemetry/exporter-trace-otlp-http` | Sending spans to an OpenTelemetry collector over OTLP (the OpenTelemetry protocol), such as `setupOTel({ exporter: 'otlp' })` |
 | `pino`, `winston`                         | The `pino` and `winston` log sinks, which write to a logger you create                                                        |

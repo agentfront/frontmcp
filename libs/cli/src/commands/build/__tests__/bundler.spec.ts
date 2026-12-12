@@ -70,7 +70,7 @@ function kv() {
   try { return require('@upstash/redis'); } catch { return undefined; }
 }
 function obs() {
-  try { return require('@frontmcp/observability') && require('@opentelemetry/sdk-trace-base'); } catch { return undefined; }
+  try { return require('@frontmcp/observability') && require('@opentelemetry/sdk-trace'); } catch { return undefined; }
 }
 function sqlite() {
   try { return require('better-sqlite3'); } catch { return undefined; }

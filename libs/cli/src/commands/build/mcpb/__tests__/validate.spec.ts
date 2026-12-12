@@ -195,7 +195,7 @@ describe('validateMcpb', () => {
         'server/index.js': [
           'function requireOptionalModule(name, load) { try { return load(); } catch { return undefined; } }',
           'const observability = requireOptionalModule("@frontmcp/observability", () => require("@frontmcp/observability"));',
-          'function consoleExporter() { return require("@opentelemetry/sdk-trace-base").ConsoleSpanExporter; }',
+          'function consoleExporter() { return require("@opentelemetry/sdk-trace").ConsoleSpanExporter; }',
           'try { require("@opentelemetry/exporter-trace-otlp-http"); } catch { throw new Error("install it"); }',
           'try { require("@opentelemetry/sdk-node"); } catch {}',
         ].join('\n'),

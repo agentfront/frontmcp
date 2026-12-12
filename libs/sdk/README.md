@@ -53,16 +53,16 @@ FrontMCP needs Node.js 24 or later. `frontmcp init` turns on `experimentalDecora
 The SDK has no required peer dependencies: its built-in host serves HTTP, CORS included, on `node:http`. The optional
 ones turn on features, and a feature used without its package fails with an error naming the package to install:
 
-| Install                                                                          | To                                            |
-| -------------------------------------------------------------------------------- | --------------------------------------------- |
-| `@frontmcp/storage-sqlite`                                                       | Keep sessions, tasks and events in SQLite     |
-| `@frontmcp/observability`, `@opentelemetry/api`, `@opentelemetry/sdk-trace-base` | Trace and log requests with OpenTelemetry     |
-| `openai` or `@anthropic-ai/sdk`                                                  | Run an `@Agent` on OpenAI or Anthropic models |
-| `@enclave-vm/core`                                                               | Run dynamic jobs (scripts) in a sandbox       |
-| `@frontmcp/host-express`, `express`, `cors`                                      | Serve on Express, or serve `http.userContent` |
-| `ioredis`                                                                        | Keep sessions, tasks and events in Redis      |
-| `croner`                                                                         | Run a duty or a workflow on a cron schedule   |
-| `vectoriadb`                                                                     | Search skills (`skills/search`)               |
+| Install                                                                     | To                                            |
+| --------------------------------------------------------------------------- | --------------------------------------------- |
+| `@frontmcp/storage-sqlite`                                                  | Keep sessions, tasks and events in SQLite     |
+| `@frontmcp/observability`, `@opentelemetry/api`, `@opentelemetry/sdk-trace` | Trace and log requests with OpenTelemetry     |
+| `openai` or `@anthropic-ai/sdk`                                             | Run an `@Agent` on OpenAI or Anthropic models |
+| `@enclave-vm/core`                                                          | Run dynamic jobs (scripts) in a sandbox       |
+| `@frontmcp/host-express`, `express`, `cors`                                 | Serve on Express, or serve `http.userContent` |
+| `ioredis`                                                                   | Keep sessions, tasks and events in Redis      |
+| `croner`                                                                    | Run a duty or a workflow on a cron schedule   |
+| `vectoriadb`                                                                | Search skills (`skills/search`)               |
 
 ## A server in one file
 
