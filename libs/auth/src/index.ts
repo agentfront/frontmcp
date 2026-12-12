@@ -622,6 +622,11 @@ export {
   createAudienceValidator,
   deriveExpectedAudience,
   AudienceValidator,
+  // Issuing server
+  acceptsIssuingServer,
+  ISSUING_SERVER_CLAIM,
+  issuingServerClaim,
+  type IssuingServerCheck,
   // Authorization ID
   deriveAuthorizationId,
   // Scope grants

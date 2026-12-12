@@ -296,6 +296,7 @@ Public, remote and local modes.
 - [BC2-026](BREAKING_CHANGES.v2.md#bc2-026-a-production-server-sets-auth-explicitly): A production server sets auth explicitly
 - [BC2-153](BREAKING_CHANGES.v2.md#bc2-153-a-session-store-with-enablesigning-requires-a-signing-secret-in-every-environment): A session store with enableSigning requires a signing secret in every environment. Check each `RedisSessionStore` or `UpstashSessionStore` you build with `security.enableSigning`, tests included, and set `MCP_SESSION_SECRET` or `security.signingSecret` there.
 - [BC2-155](BREAKING_CHANGES.v2.md#bc2-155-publicaccess-covers-resources): publicAccess covers resources
+- [BC2-170](BREAKING_CHANGES.v2.md#bc2-170-local-and-remote-mode-on-a-routable-bind-need-a-configured-server-address): Local and remote mode on a routable bind need a configured server address
 
 - **BC2-007:** a local `authenticate()` verifier's `gty`, `idtyp`, `client_id`, `azp`, `cid` and `appid` claims are
   dropped. Check: your 1.15 server logs `auth.authenticate returned the claim ...` once when a verifier returns one.
@@ -312,6 +313,13 @@ Public, remote and local modes.
   list, on a server whose anonymous callers read resources. Change: add `resources: [...]` with the URIs, URI
   templates or names they may read, or `resources: 'all'` for every resource. Verify: an anonymous `resources/read` of
   a listed resource answers, and an unlisted one answers -32003 `PUBLIC_ACCESS_DENIED`.
+- **BC2-170:** local and remote mode on a listener that accepts any Host from the network refuse to start
+  (`SERVER_ADDRESS_REQUIRED`) until a server address is configured. Check: your 1.15 server logs
+  `no server address is configured` at startup (it listens with `FRONTMCP_BIND_ADDRESS=all`, `security.bindAddress`
+  or a distributed build, and sets no allowed hosts). Change: set `FRONTMCP_PUBLIC_URL` to the URL clients use, the
+  same value on every replica (`http://localhost:3000` for a container you reach on your machine), or
+  `auth.local.issuer` to it, or list the names clients use in `http.security.dnsRebindingProtection.allowedHosts` /
+  `FRONTMCP_ALLOWED_HOSTS`. Verify: the server starts, and a sign-in's access token has that URL as its `iss`.
 
 <!-- TODO: what to check, what to change, how to verify -->
 

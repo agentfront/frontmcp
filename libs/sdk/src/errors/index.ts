@@ -332,6 +332,7 @@ export {
   SocketPermissionError,
   UserContentConfigurationError,
   HttpHostFeatureError,
+  ServerAddressRequiredError,
 } from './transport.errors';
 
 // Export auth internal errors

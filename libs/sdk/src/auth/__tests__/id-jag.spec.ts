@@ -132,6 +132,7 @@ describe('ID-JAG grant (SEP-990)', () => {
       email: 'dana@acme.example',
       iss: ISSUER,
       aud: ISSUER,
+      frontmcp_server: 'id-jag',
     });
     const { message } = await rpc20260728(
       server.handler,

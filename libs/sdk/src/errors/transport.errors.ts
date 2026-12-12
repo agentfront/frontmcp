@@ -301,3 +301,16 @@ export class HttpHostFeatureError extends InternalMcpError {
     super(`${feature} is not available on the built-in HTTP host: ${remedy}`, 'HTTP_HOST_FEATURE_UNAVAILABLE');
   }
 }
+
+/** Local or remote mode on a listener that accepts any Host from the network, with no configured server address. */
+export class ServerAddressRequiredError extends InternalMcpError {
+  constructor() {
+    super(
+      'auth issues tokens on a listener that accepts any Host from the network, and no server address is ' +
+        'configured, so its address would be taken from each request. Set ' +
+        'FRONTMCP_PUBLIC_URL to the URL clients use (or auth.local.issuer, auth.expectedAudience, or ' +
+        'security.dnsRebindingProtection.allowedHosts / FRONTMCP_ALLOWED_HOSTS), or listen on loopback (BC2-170)',
+      'SERVER_ADDRESS_REQUIRED',
+    );
+  }
+}

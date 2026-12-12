@@ -29,7 +29,7 @@ async function makeAuth(options: Record<string, unknown>) {
   const injectProvider = jest.fn();
   const disposers: Array<() => Promise<void> | void> = [];
   const auth = new LocalPrimaryAuth(
-    { fullPath: '', onDispose: (dispose: () => Promise<void>) => disposers.push(dispose) } as never,
+    { fullPath: '', metadata: {}, onDispose: (dispose: () => Promise<void>) => disposers.push(dispose) } as never,
     { getActiveScope: () => activeScope, injectProvider, addDynamicProviders: jest.fn() } as never,
     options as never,
   );
