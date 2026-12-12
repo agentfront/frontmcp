@@ -207,8 +207,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then -132 and -132: the deprecated aliases removed in 2.0 (hideFromDiscovery, platform, SESSION and REQUEST scopes)
   // Then +342 and +345: a provider scope other than GLOBAL or CONTEXT refused on every registration path (BC2-180)
   // Then +9,184 and +9,187: @noble/hashes and @noble/ciphers 2.4 to 2.5, whose hot loops are unrolled
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_482_751 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_489_955 },
+  // Then +2 and +3: the two changes above measured together, as CI builds them
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_482_753 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_489_958 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
