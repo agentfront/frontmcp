@@ -111,10 +111,11 @@ export class Client extends V2Client {
 
   protected override _onresponse(response: JSONRPCResponse | JSONRPCErrorResponse): void {
     if (isJSONRPCErrorResponse(response) && response.error.code === ProtocolErrorCode.ResourceNotFound) {
-      const handlers = (this as unknown as { _responseHandlers: ResponseHandlers })._responseHandlers;
+      // Read optionally: a later 2.x client may rename this private map, and then keeps v2's own code
+      const handlers = (this as unknown as { _responseHandlers?: ResponseHandlers })._responseHandlers;
       const id = Number(response.id);
-      const handler = handlers.get(id);
-      if (handler) {
+      const handler = handlers?.get(id);
+      if (handlers && handler) {
         // v2 settles an error response with a ProtocolError built from it; give it back the server's code
         handlers.set(id, (error) =>
           handler(

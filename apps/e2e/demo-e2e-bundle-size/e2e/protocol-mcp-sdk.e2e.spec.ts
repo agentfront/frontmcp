@@ -30,6 +30,13 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
     }
   });
 
+  it("keep one copy of the interop helpers in the server bundle, so the SDK's are the ones rewritten in place", () => {
+    const server = readFileSync(join(MCP_SDK_BUNDLES, 'server.js'), 'latin1').replace(/\\?\n/g, '');
+
+    expect(server.match(/var __toESM\d*=/g)).toEqual(['var __toESM=']);
+    expect(server).toContain('var __esmViews=new WeakMap;');
+  });
+
   it('serve the server under require(), without Ajv or the SDK packages', () => {
     const result = run([
       `const protocol = require('@frontmcp/protocol');`,
@@ -47,6 +54,33 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
       withoutValidator: ['server-ajv.js'],
       zod: { bundled: ['zod.js'], packageFiles: 0 },
     });
+  });
+
+  it('load @opentelemetry/api only for a server built with openTelemetry: true, which still answers', () => {
+    const result = run([
+      `const protocol = require('@frontmcp/protocol');`,
+      `const { Client } = require('@frontmcp/protocol/client');`,
+      `const otel = () => loaded(/[\\\\/]@opentelemetry[\\\\/]api[\\\\/]/).length > 0;`,
+      `const validator = { getValidator: () => (value) => ({ valid: true, data: value }) };`,
+      `async function listTools(openTelemetry) {`,
+      `  const server = new protocol.McpServer({ name: 'otel', version: '1.0.0' }, { capabilities: { tools: {} }, openTelemetry, jsonSchemaValidator: validator });`,
+      `  server.setRequestHandler('tools/list', async () => ({ tools: [] }));`,
+      `  const [clientSide, serverSide] = protocol.InMemoryTransport.createLinkedPair();`,
+      `  await server.connect(serverSide);`,
+      `  const client = new Client({ name: 'c', version: '1' }, { jsonSchemaValidator: validator });`,
+      `  await client.connect(clientSide);`,
+      `  const { tools } = await client.listTools();`,
+      `  await client.close();`,
+      `  return tools.length;`,
+      `}`,
+      `(async () => {`,
+      `  const off = { tools: await listTools(false), otel: otel() };`,
+      `  const on = { tools: await listTools(true), otel: otel() };`,
+      `  process.stdout.write(JSON.stringify({ off, on }));`,
+      `})();`,
+    ]);
+
+    expect(result).toEqual({ off: { tools: 0, otel: false }, on: { tools: 0, otel: true } });
   });
 
   it('build the SDK validator the first time FrontMCP builds one, and it checks values', () => {

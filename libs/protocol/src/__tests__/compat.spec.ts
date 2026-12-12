@@ -288,6 +288,22 @@ describe('resource not found', () => {
     expect(failure.code).toBe(-32002);
   });
 
+  it('keeps the error as v2 settles it when the client has no _responseHandlers map', () => {
+    const client = new Client({ name: 'c', version: '1' });
+    const v2OnResponse = jest
+      .spyOn(Object.getPrototypeOf(Client.prototype) as { _onresponse: (response: unknown) => void }, '_onresponse')
+      .mockImplementation(() => undefined);
+    (client as unknown as { _responseHandlers?: unknown })._responseHandlers = undefined;
+    const response = { jsonrpc: '2.0' as const, id: 1, error: { code: -32002, message: 'gone' } };
+
+    try {
+      expect(() => (client as unknown as { _onresponse: (r: unknown) => void })._onresponse(response)).not.toThrow();
+      expect(v2OnResponse).toHaveBeenCalledWith(response);
+    } finally {
+      v2OnResponse.mockRestore();
+    }
+  });
+
   it('leaves -32602 on a 2026-07-28 session, and other invalid params alone', async () => {
     expect((await readWith(-32002, '2026-07-28')).wire[0]?.error?.code).toBe(-32602);
     const invalid = await readWith(-32602);
