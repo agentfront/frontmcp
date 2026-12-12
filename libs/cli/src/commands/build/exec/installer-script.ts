@@ -5,7 +5,8 @@
 
 import { getSelfNodeRange, minNodeMajorOf } from '../../../core/version';
 import { type FrontmcpExecConfig } from './config';
-import { sanitizeShellLiteral } from './runner-script';
+import { shellQuoted } from './cli-runtime/skilled-commands';
+import { sanitizeShellLiteral, sanitizeVersionRange } from './runner-script';
 
 export interface InstallerScriptContext {
   /** Build target this installer was generated for. Drives binary copying and Node version checks. */
@@ -18,12 +19,12 @@ export function generateInstallerScript(
   config: FrontmcpExecConfig,
   context: InstallerScriptContext = { target: 'node', seaEnabled: false },
 ): string {
-  const name = config.name;
+  const name = sanitizeShellLiteral(config.name);
   const nativeAddons = config.dependencies?.nativeAddons || [];
   const storageType = config.storage?.type || 'none';
   // Sanitize before interpolating into bash echo / error messages — the
   // user-controlled `nodeVersion` ends up in command lines verbatim.
-  const nodeVersion = sanitizeShellLiteral(config.nodeVersion || getSelfNodeRange());
+  const nodeVersion = sanitizeVersionRange(config.nodeVersion || getSelfNodeRange());
   const minNodeMajor = minNodeMajorOf(nodeVersion);
 
   // CLI/SEA installs ship a self-contained binary — no Node runtime required
@@ -110,10 +111,10 @@ echo ""
 }
 
 function generateNativeAddonInstall(addons: string[]): string {
-  const addonList = addons.map((a) => `"${a}"`).join(' ');
+  const addonList = addons.map(shellQuoted).join(' ');
   return `# Install native addons
 echo "Installing native dependencies..."
-(cd "\${INSTALL_DIR}" && npm init -y --silent 2>/dev/null && npm install ${addonList} --save --silent)
+(cd "\${INSTALL_DIR}" && npm init -y --silent 2>/dev/null && npm install --save --silent -- ${addonList})
 `;
 }
 

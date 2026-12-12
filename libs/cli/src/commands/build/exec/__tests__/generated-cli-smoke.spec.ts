@@ -172,6 +172,15 @@ describe('generated CLI smoke tests', () => {
       expect(() => new Function(stripShebang(source))).not.toThrow();
     });
 
+    it('should produce valid JavaScript when a native dep name has a quote', () => {
+      const source = generateCliEntry(makeOptions({
+        nativeDeps: { brew: ["it's"], apt: ['say "hi"'], npm: ['sharp', "o'neil"] },
+      }));
+
+      expect(() => new Function(stripShebang(source))).not.toThrow();
+      expect(source).toContain('"sharp"');
+    });
+
     it('should produce valid JavaScript with all features combined', () => {
       const source = generateCliEntry(makeOptions({
         appName: 'full-app',

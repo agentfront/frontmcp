@@ -1524,27 +1524,32 @@ function generateServeCommand(serverBundleFilename: string, selfContained?: bool
   });`;
 }
 
+/** A system or npm package name, with an optional version, that a shell reads as one word. */
+const NATIVE_DEP_NAME = /^[A-Za-z0-9@][\w@./+=:~^-]*$/;
+
+/** Whether the generated `doctor` and `install` commands can check and install `pkg` from `cli.nativeDeps`. */
+export function isNativeDepName(pkg: unknown): pkg is string {
+  return typeof pkg === 'string' && NATIVE_DEP_NAME.test(pkg);
+}
+
+function nativeDepNames(pkgs: readonly unknown[] | undefined): string[] {
+  return (pkgs ?? []).filter(isNativeDepName);
+}
+
 function generateDoctorCommand(
   appName: string,
   nativeDeps: NonNullable<CliConfig['nativeDeps']>,
   minNodeMajor: number,
 ): string {
   const checks: string[] = [];
-
-  if (nativeDeps.brew?.length) {
-    for (const pkg of nativeDeps.brew) {
-      checks.push(`  { name: ${JSON.stringify(pkg)}, type: 'brew', check: 'brew list ${pkg}' }`);
-    }
+  for (const pkg of nativeDepNames(nativeDeps.brew)) {
+    checks.push(`  { name: ${JSON.stringify(pkg)}, type: 'brew', check: ${JSON.stringify(`brew list ${pkg}`)} }`);
   }
-  if (nativeDeps.apt?.length) {
-    for (const pkg of nativeDeps.apt) {
-      checks.push(`  { name: ${JSON.stringify(pkg)}, type: 'apt', check: 'dpkg -l ${pkg}' }`);
-    }
+  for (const pkg of nativeDepNames(nativeDeps.apt)) {
+    checks.push(`  { name: ${JSON.stringify(pkg)}, type: 'apt', check: ${JSON.stringify(`dpkg -l ${pkg}`)} }`);
   }
-  if (nativeDeps.npm?.length) {
-    for (const pkg of nativeDeps.npm) {
-      checks.push(`  { name: ${JSON.stringify(pkg)}, type: 'npm', check: 'npm ls ${pkg}' }`);
-    }
+  for (const pkg of nativeDepNames(nativeDeps.npm)) {
+    checks.push(`  { name: ${JSON.stringify(pkg)}, type: 'npm', check: ${JSON.stringify(`npm ls ${pkg}`)} }`);
   }
 
   return `program
@@ -1626,15 +1631,11 @@ function generateInstallCommand(
   skilled?: SkilledInstall,
 ): string {
   const depEntries: string[] = [];
-  if (nativeDeps.brew?.length) {
-    for (const pkg of nativeDeps.brew) {
-      depEntries.push(`  { name: ${JSON.stringify(pkg)}, type: 'brew', install: 'brew install ${pkg}', check: 'brew list ${pkg}' }`);
-    }
+  for (const pkg of nativeDepNames(nativeDeps.brew)) {
+    depEntries.push(`  { name: ${JSON.stringify(pkg)}, type: 'brew', install: ${JSON.stringify(`brew install ${pkg}`)}, check: ${JSON.stringify(`brew list ${pkg}`)} }`);
   }
-  if (nativeDeps.npm?.length) {
-    for (const pkg of nativeDeps.npm) {
-      depEntries.push(`  { name: ${JSON.stringify(pkg)}, type: 'npm', install: 'npm install ${pkg}', check: 'npm ls ${pkg}' }`);
-    }
+  for (const pkg of nativeDepNames(nativeDeps.npm)) {
+    depEntries.push(`  { name: ${JSON.stringify(pkg)}, type: 'npm', install: ${JSON.stringify(`npm install ${pkg}`)}, check: ${JSON.stringify(`npm ls ${pkg}`)} }`);
   }
 
   return `function _frontmcpCollectArg(value, acc) { return Array.isArray(acc) ? acc.concat(value) : [value]; }

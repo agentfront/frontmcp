@@ -18,13 +18,18 @@ export function sanitizeShellLiteral(value: string): string {
   return value.replace(/[^A-Za-z0-9._+-]/g, '_');
 }
 
+/** Keep a version range (`>=24`, `^22 || ^24`) safe to interpolate into a double-quoted bash string. */
+export function sanitizeVersionRange(value: string): string {
+  return value.replace(/[^A-Za-z0-9._+<>=^~|* -]/g, '_');
+}
+
 /** Keep a URL path safe to interpolate into bash: only path characters survive. */
 export function sanitizeHttpPath(value: string): string {
   return value.replace(/[^A-Za-z0-9._~/+-]/g, '_');
 }
 
 export function generateRunnerScript(config: FrontmcpExecConfig, cliMode?: boolean, seaMode?: boolean): string {
-  const name = config.name;
+  const name = sanitizeShellLiteral(config.name);
   const version = sanitizeShellLiteral(config.version || '0.0.0');
 
   // #642 — `transport.http.path` reaches the bundle through the same env seam
@@ -129,7 +134,7 @@ exec "\${BINARY}" "$@"
 `;
   }
 
-  const nodeVersion = config.nodeVersion || getSelfNodeRange();
+  const nodeVersion = sanitizeVersionRange(config.nodeVersion || getSelfNodeRange());
   const minNodeMajor = minNodeMajorOf(nodeVersion);
 
   const bundle = cliMode

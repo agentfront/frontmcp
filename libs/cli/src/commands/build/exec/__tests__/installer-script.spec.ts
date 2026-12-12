@@ -123,4 +123,41 @@ describe('installer-script', () => {
       });
     });
   });
+  describe('values from the config', () => {
+    it('writes the app name into every line as a plain word', () => {
+      const script = generateInstallerScript({ name: 'demo app "v2"', storage: { type: 'sqlite' } });
+
+      expect(script).toContain('APP_NAME="demo_app__v2_"');
+      expect(script).toContain('cp "${SCRIPT_DIR}/demo_app__v2_.bundle.js" "${INSTALL_DIR}/"');
+      expect(script).toContain('DATA_DIR="${HOME}/.frontmcp/data/demo_app__v2_"');
+      expect(script).toContain("require('${INSTALL_DIR}/demo_app__v2_.manifest.json')");
+      expect(script).not.toContain('demo app');
+    });
+
+    it('keeps a valid app name unchanged', () => {
+      const script = generateInstallerScript({ name: 'my-app_1.2' });
+      expect(script).toContain('APP_NAME="my-app_1.2"');
+      expect(script).toContain("require('${INSTALL_DIR}/my-app_1.2.manifest.json')");
+    });
+
+    it('quotes each native addon as one literal argument after --', () => {
+      const script = generateInstallerScript({
+        name: 'app',
+        dependencies: { nativeAddons: ['better-sqlite3', '@scope/addon@^1.2.0', "it's"] },
+      });
+      expect(script).toContain(`npm install --save --silent -- 'better-sqlite3' '@scope/addon@^1.2.0' 'it'\\''s'`);
+    });
+
+    it('prints the Node.js range from the config as written', () => {
+      const script = generateInstallerScript({ name: 'app', nodeVersion: '>=22.0.0 || ^24' });
+      expect(script).toContain('echo "Install Node.js >=22.0.0 || ^24: https://nodejs.org"');
+      expect(script).toContain('-lt "22"');
+    });
+
+    it('prints only range characters of the Node.js range', () => {
+      const script = generateInstallerScript({ name: 'app', nodeVersion: '>=22 $NODE_HINT' });
+      expect(script).toContain('echo "Install Node.js >=22 _NODE_HINT: https://nodejs.org"');
+    });
+
+  });
 });
