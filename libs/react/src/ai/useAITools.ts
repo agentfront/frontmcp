@@ -13,7 +13,7 @@
  * Supports multi-server via `options.server`.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useReducer, useState } from 'react';
 
 import {
   formatToolsForPlatform,
@@ -86,7 +86,9 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
     () => catalogFor(client, connected, toolInfos, platform, history),
     [client, connected, toolInfos, platform, history],
   );
-  const [callError, setCallError] = useState<{ catalog: ToolCatalog<P>; error: Error } | null>(null);
+  // A call's failure belongs to the catalog it ran on, so one still running after a switch never replaces another's
+  const [callErrors] = useState(() => new WeakMap<ToolCatalog<LLMPlatform>, Error>());
+  const [, noteCallError] = useReducer((count: number) => count + 1, 0);
 
   const callTool = useCallback(
     async (name: string, args?: Record<string, unknown>): Promise<FormattedToolResult> => {
@@ -100,17 +102,18 @@ export function useAITools<P extends LLMPlatform>(platform: P, options?: AITools
         return formatToolCallResult(mcpName, rawResult as CallToolResult, platform);
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setCallError({ catalog, error });
+        callErrors.set(catalog, error);
+        noteCallError();
         throw error;
       }
     },
-    [catalog, platform],
+    [catalog, platform, callErrors],
   );
 
   return {
     tools: catalog.tools,
     callTool,
     loading: status !== 'connected' && status !== 'error',
-    error: catalog.error ?? (callError?.catalog === catalog ? callError.error : null),
+    error: catalog.error ?? callErrors.get(catalog) ?? null,
   };
 }
