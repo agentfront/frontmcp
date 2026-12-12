@@ -2880,3 +2880,25 @@ npm i ioredis@^6.1.1 @frontmcp/sdk
 ```
 
 **Automatic fix:** no
+
+## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.4`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.3; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: move it into the range (`npm i @enclave-vm/core@^2.21.4`, or `yarn add` / `pnpm add` with the same specifier).
+
+**Before:**
+
+```bash
+# 1.x: the SDK takes any @enclave-vm/core 2.16 or later
+npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
+```
+
+**After:**
+
+```bash
+# 2.0: npm refuses @enclave-vm/core below 2.21.4 (ERESOLVE); install one in range
+npm i @enclave-vm/core@^2.21.4 @frontmcp/sdk
+```
+
+**Automatic fix:** no

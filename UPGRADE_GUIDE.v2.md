@@ -200,8 +200,8 @@ checks (install, type-check, tests) and commit. Type errors and failing tests he
 manager installs only when your project lists them. Phase 3 says which ones your project needs: `express`, `cors`
 and `@frontmcp/host-express` (BC2-002), `croner`, `ioredis` and `vectoriadb` (BC2-051), `@upstash/redis`
 (BC2-052), `@modelcontextprotocol/client` (BC2-163), `@frontmcp/plugin-skilled-openapi` in a managed
-Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), and ioredis 6 for Redis
-(BC2-195). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
+Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), ioredis 6 for Redis
+(BC2-195), and the `@enclave-vm/core` range of the SDK (BC2-196). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
 imports it.
 
@@ -215,7 +215,7 @@ Find the entries of an area:
 
 | Area                                                           | Entries                                                                                                                                                 |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195          |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196 |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                  |
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                        |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                      |
@@ -1931,6 +1931,25 @@ const redis = { client: new Redis(process.env.REDIS_URL!, { protocol: 2 }) };
 **Verify:** `npm ls ioredis` shows 6.x only, the server starts with no Redis connection error, and
 `redis-cli CLIENT LIST` shows FrontMCP's connections with `lib-name=ioredis`, `lib-ver=6.x` and `resp=3` (`resp=2`
 where you kept RESP2).
+
+#### BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-196-frontmcpsdks-optional-enclave-vmcore-peer-is-2214)
+
+**Applies when:** the project has `@enclave-vm/core` below 2.21.4:
+
+```bash
+npm ls @enclave-vm/core
+```
+
+**Change:** move `@enclave-vm/core` into the SDK's range; npm refuses (`ERESOLVE`) one below it (yarn and pnpm warn).
+
+```bash
+npm i @enclave-vm/core@^2.21.4
+```
+
+**Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/sdk`, and `npm ls @enclave-vm/core` shows
+2.21.4 or later.
 
 ### Removals
 
