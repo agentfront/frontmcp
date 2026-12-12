@@ -102,17 +102,23 @@ function noteUnappliedGetOptions(logger: AuthLogger | undefined): void {
   );
 }
 
-/** A copy of what a source handed out, member by member; a member that can't be copied (a function) is kept as is. */
+/** A copy of what a source handed out, member by member; a member that can't be copied (a function, a Map holding one) is kept as is. */
 function snapshotOf<T>(value: T): T {
   try {
     return structuredClone(value);
   } catch {
     if (Array.isArray(value)) return value.map((item: unknown) => snapshotOf(item)) as T;
-    if (value !== null && typeof value === 'object') {
+    if (isPlainObject(value)) {
       return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, snapshotOf(member)])) as T;
     }
     return value;
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 /** A copy the refresh function can't change, so the credential it was given is still known after it ran. */

@@ -712,6 +712,35 @@ describe('a credential source with deleteIf(), which rotates its own credentials
     expect(stored).toBeNull();
   });
 
+  it('keeps a Map in a credential it cannot copy as the source gave it', async () => {
+    const signers = new Map([['main', () => 'signature']]);
+    let stored: Credential | null = { type: 'custom', customType: 'signer', data: { key: DRIVE_FIRST, signers } };
+    const given: Credential[] = [];
+    const expectedValues: Array<Credential | null> = [];
+    const source: CredentialSource = {
+      get: async () => stored,
+      delete: async () => {
+        stored = null;
+      },
+      deleteIf: async (_request, expected) => {
+        expectedValues.push(expected);
+        stored = null;
+        return true;
+      },
+    };
+    const env = await setUp(
+      [provider('drive', { onRevoke: async (credential) => void given.push(credential) })],
+      source,
+    );
+
+    await env.accessor.revoke('drive');
+
+    const signersOf = (credential: Credential | null | undefined) =>
+      credential?.type === 'custom' ? credential.data['signers'] : undefined;
+    expect(signersOf(given[0])).toBe(signers);
+    expect(signersOf(expectedValues[0])).toBe(signers);
+  });
+
   it('deletes with delete(), as before, the credential of a provider without onRevoke', async () => {
     const steps: string[] = [];
     const kept = new Map([['jira', 'jira-placeholder']]);
