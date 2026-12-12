@@ -801,20 +801,29 @@ export class AuthProvidersVault {
         const credential = raw === null ? await this.outsideCredential(slot, outside) : await this.revocable(slot, raw);
         const rotated = raw !== null && outside?.rotates ? await this.outsideCredential(slot, outside) : null;
         const credentials = rotated && !sameCredential(rotated, credential) ? [credential, rotated] : [credential];
-        for (const each of credentials) {
-          if (!each) continue;
-          await revoker.revoke({
-            provider: slot.provider,
-            ...(slot.connection !== undefined && { connection: slot.connection }),
-            scope: slot.scope,
-            credential: each,
-            caller,
-            reason,
-          });
-        }
+        // Both are tried: a vault copy that fails never keeps the source's live one from onRevoke
+        const revoked = await Promise.allSettled(
+          credentials.flatMap((each) =>
+            each
+              ? [
+                  revoker.revoke({
+                    provider: slot.provider,
+                    ...(slot.connection !== undefined && { connection: slot.connection }),
+                    scope: slot.scope,
+                    credential: each,
+                    caller,
+                    reason,
+                  }),
+                ]
+              : [],
+          ),
+        );
+        return revoked.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason as unknown] : []));
       }),
     );
-    const failures = outcomes.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason] : []));
+    const failures = outcomes.flatMap((outcome) =>
+      outcome.status === 'rejected' ? [outcome.reason as unknown] : (outcome.value ?? []),
+    );
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
       throw new AggregateError(

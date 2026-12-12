@@ -15,12 +15,15 @@ import * as path from 'path';
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 
 import {
+  ARCHIVE_SOURCE_TOKEN,
+  ARCHIVE_VAULT_TOKEN,
   CRM_REFRESH_TOKEN,
   DRIVE_ROTATED_TOKEN,
   DRIVE_SOURCE_TOKEN,
   LEDGER_TOKEN,
   MAIL_WORK_SOURCE_TOKEN,
   NOTES_SOURCE_TOKEN,
+  SHEETS_SOURCE_TOKEN,
   WIKI_TOKEN,
 } from '../src/apps/upstream-revoke';
 import { signInWithApiKey } from './sign-in';
@@ -117,6 +120,36 @@ describe('onRevoke and the vault index on a real server', () => {
       ['drive', DRIVE_SOURCE_TOKEN],
       ['drive', DRIVE_ROTATED_TOKEN],
     ]);
+  });
+
+  it('keeps a credential the source could not read while it was revoked, and revokes it once the source answers', async () => {
+    expect(await client.tools.call('fail-source-reads', { providers: ['sheets'] })).toBeSuccessful();
+
+    expect(await client.tools.call('revoke-one', { provider: 'sheets' })).toBeError();
+    expect(endpoint.received).toEqual([]);
+
+    expect(await client.tools.call('fail-source-reads', { providers: [] })).toBeSuccessful();
+    const second = await client.tools.call('revoke-one', { provider: 'sheets' });
+
+    expect(structured(second)).toEqual({ revoked: 'sheets', stillKept: false });
+    expect(endpoint.received.map(({ token, provider }) => [provider, token])).toEqual([
+      ['sheets', SHEETS_SOURCE_TOKEN],
+    ]);
+  });
+
+  it("revokes the source's credential upstream even when the vault's older copy is refused (strictRevoke)", async () => {
+    refused.add(ARCHIVE_VAULT_TOKEN);
+    expect(await client.tools.call('connect-archive', {})).toBeSuccessful();
+
+    expect(await client.tools.call('revoke-one', { provider: 'archive' })).toBeError();
+    expect(endpoint.received.map(({ token }) => token).sort()).toEqual(
+      [ARCHIVE_SOURCE_TOKEN, ARCHIVE_VAULT_TOKEN].sort(),
+    );
+
+    refused.delete(ARCHIVE_VAULT_TOKEN);
+    const second = await client.tools.call('revoke-one', { provider: 'archive' });
+
+    expect(structured(second)).toEqual({ revoked: 'archive', stillKept: false });
   });
 
   it('revokes upstream a credential only the credential source keeps', async () => {
@@ -261,6 +294,52 @@ describe('onRevoke with a credential source that has no delete()', () => {
 
   it('refuses deleteUser() while a source without deleteUser() keeps a connection it lists', async () => {
     const result = await client.tools.call('delete-me', {});
+
+    expect(result).toBeError();
+    expect((result.raw._meta as { code?: string }).code).toBe('CREDENTIAL_CHANGE_REFUSED');
+    expect(endpoint.received).toEqual([]);
+  });
+});
+
+describe('onRevoke with a credential source that has deleteIf() and no listConnections()', () => {
+  let endpoint: Awaited<ReturnType<typeof startRevocationEndpoint>>;
+  let server: TestServer;
+  let client: McpTestClient;
+  let dir: string;
+
+  beforeAll(async () => {
+    endpoint = await startRevocationEndpoint(new Set());
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upstream-revoke-unlisted-e2e-'));
+    server = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-local-auth',
+      startupTimeout: 60000,
+      debug: process.env['DEBUG'] === '1',
+      env: {
+        REVOCATION_URL: endpoint.url,
+        VAULT_SQLITE_PATH: path.join(dir, 'vault.sqlite'),
+        VAULT_SECRET: 'upstream-revoke-e2e-vault-secret',
+        UNLISTED_SOURCE: '1',
+      },
+    });
+    const baseUrl = server.info.baseUrl;
+    const token = await signInWithApiKey(baseUrl, {
+      clientId: 'local-upstream-revoke-client',
+      redirectUri: 'http://127.0.0.1:9884/callback',
+      apiKey: 'sk-test-alice',
+    });
+    client = await McpTestClient.create({ baseUrl, transport: 'streamable-http', auth: { token } }).buildAndConnect();
+  }, 120000);
+
+  afterAll(async () => {
+    await client?.disconnect();
+    await server?.stop();
+    await endpoint?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('refuses revokeAll() of a provider with connections before revoking anything upstream', async () => {
+    const result = await client.tools.call('revoke-all', {});
 
     expect(result).toBeError();
     expect((result.raw._meta as { code?: string }).code).toBe('CREDENTIAL_CHANGE_REFUSED');

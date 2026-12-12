@@ -13,6 +13,14 @@ export const MAIL_WORK_SOURCE_TOKEN = 'mail-work-e2e-source-placeholder';
 export const DRIVE_SOURCE_TOKEN = 'drive-e2e-source-placeholder';
 /** What the credential source rotates `drive` to. */
 export const DRIVE_ROTATED_TOKEN = 'drive-e2e-rotated-placeholder';
+/** The credential of `sheets` the credential source keeps; reading it fails while `sheets` is in `failingSourceReads`. */
+export const SHEETS_SOURCE_TOKEN = 'sheets-e2e-source-placeholder';
+/** The copy of `archive` the vault keeps, older than the one the credential source keeps. */
+export const ARCHIVE_VAULT_TOKEN = 'archive-e2e-vault-placeholder';
+/** The credential of `archive` the credential source keeps. */
+export const ARCHIVE_SOURCE_TOKEN = 'archive-e2e-source-placeholder';
+/** The providers whose credential the credential source fails to read. */
+export const failingSourceReads = new Set<string>();
 /** The refresh token of an expired `billing` credential only a read-only credential source keeps. */
 export const BILLING_SOURCE_REFRESH_TOKEN = 'billing-e2e-source-refresh-placeholder';
 
@@ -72,9 +80,38 @@ class KeptTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'fail-source-reads',
+  description: 'Makes the credential source fail to read the providers given',
+  inputSchema: { providers: z.array(z.string()) },
+})
+class FailSourceReadsTool extends ToolContext {
+  async execute({ providers }: { providers: string[] }) {
+    failingSourceReads.clear();
+    for (const name of providers) failingSourceReads.add(name);
+    return 'ok';
+  }
+}
+
+@Tool({ name: 'connect-archive', description: 'Keeps an older archive credential in the vault', inputSchema: {} })
+class ConnectArchiveTool extends ToolContext {
+  async execute() {
+    await this.authProviders.set('archive', { type: 'bearer', token: ARCHIVE_VAULT_TOKEN });
+    return 'connected';
+  }
+}
+
 @App({
   name: 'UpstreamRevoke',
   description: 'Revokes credentials upstream with onRevoke, and finds them through the vault index (#1674)',
-  tools: [ConnectAllTool, RevokeOneTool, RevokeAllTool, DeleteMeTool, KeptTool],
+  tools: [
+    ConnectAllTool,
+    RevokeOneTool,
+    RevokeAllTool,
+    DeleteMeTool,
+    KeptTool,
+    FailSourceReadsTool,
+    ConnectArchiveTool,
+  ],
 })
 export class UpstreamRevokeApp {}

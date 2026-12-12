@@ -44,6 +44,11 @@ async function setUp(providers: CredentialProviderConfig[], source?: CredentialS
     pepper: 'upstream-revoke-spec',
     source,
     knownProviders: () => registry.getNames(),
+    connectionProviders: (scope) =>
+      registry.getNames().filter((name) => {
+        const config = registry.get(name);
+        return config?.connections === true && config.scope === scope;
+      }),
     upstreamRevoker: createUpstreamRevoker(registry, logger as unknown as AuthLogger, (use) => void uses.push(use)),
   });
   jest.spyOn(storage, 'delete').mockImplementation(async (key) => {
@@ -518,6 +523,104 @@ describe('a credential source with deleteIf(), which rotates its own credentials
 
     expect(revoked.map(({ token }) => token).sort()).toEqual([DRIVE_FIRST, DRIVE_ROTATED, 'notes-placeholder']);
     expect(kept.size).toBe(0);
+  });
+
+  it('keeps a credential the source could not be read for, as onRevoke was never given it', async () => {
+    const steps: string[] = [];
+    const revoked: Revoked[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const source = rotatingSource(kept, steps);
+    source.get = async () => {
+      throw new Error('source unavailable');
+    };
+    const env = await setUp([provider('drive', { onRevoke: recording(revoked) })], source);
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialStorageError);
+
+    expect(revoked).toEqual([]);
+    expect(steps).toEqual([]);
+    expect(kept.get('drive')).toBe(DRIVE_FIRST);
+  });
+
+  it('offers every connection to deleteIf() before throwing for the ones the source rotated', async () => {
+    const kept = new Map([
+      ['mail:work', 'mail-work-placeholder'],
+      ['mail:home', 'mail-home-placeholder'],
+    ]);
+    const nameOf = (name: string, connection?: string) => (connection ? `${name}:${connection}` : name);
+    const record = recording([]);
+    const source: CredentialSource = {
+      get: async ({ provider: name, connection }) => {
+        const token = kept.get(nameOf(name, connection));
+        return token ? { type: 'bearer', token } : null;
+      },
+      delete: async () => undefined,
+      deleteIf: async ({ provider: name, connection }, expected) => {
+        const key = nameOf(name, connection);
+        if (kept.get(key) !== (expected?.type === 'bearer' ? expected.token : undefined)) return false;
+        kept.delete(key);
+        return true;
+      },
+      listConnections: async () => ['work', 'home'],
+    };
+    const env = await setUp(
+      [
+        provider('mail', {
+          connections: true,
+          onRevoke: async (credential, context) => {
+            await record(credential, context);
+            if (context.connection === 'work') kept.set('mail:work', 'mail-work-rotated');
+          },
+        }),
+      ],
+      source,
+    );
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(/"mail:work"/);
+
+    expect([...kept]).toEqual([['mail:work', 'mail-work-rotated']]);
+  });
+
+  it('refuses revokeAll() of a provider with connections when the source has deleteIf() but no listConnections()', async () => {
+    const steps: string[] = [];
+    const revoked: Revoked[] = [];
+    const kept = new Map([['mail', 'mail-placeholder']]);
+    const env = await setUp(
+      [provider('mail', { connections: true, onRevoke: recording(revoked) })],
+      rotatingSource(kept, steps),
+    );
+
+    await expect(env.accessor.revokeAll()).rejects.toThrow(CredentialChangeRefusedError);
+
+    expect(revoked).toEqual([]);
+    expect(steps).toEqual([]);
+    expect(kept.get('mail')).toBe('mail-placeholder');
+  });
+
+  it("with strictRevoke, still gives onRevoke the source's credential when the vault's copy fails, and deletes neither", async () => {
+    const tried: string[] = [];
+    const kept = new Map([['drive', DRIVE_FIRST]]);
+    const env = await setUp(
+      [
+        provider('drive', {
+          strictRevoke: true,
+          onRevoke: async (credential) => {
+            const token = credential.type === 'bearer' ? credential.token : '';
+            tried.push(token);
+            if (token === DRIVE_FIRST) throw new Error('revocation endpoint refused the vault copy');
+          },
+        }),
+      ],
+      rotatingSource(kept),
+    );
+    await env.accessor.get('drive');
+    kept.set('drive', DRIVE_ROTATED);
+
+    await expect(env.accessor.revoke('drive')).rejects.toThrow(CredentialProviderFailedError);
+
+    expect(tried.sort()).toEqual([DRIVE_FIRST, DRIVE_ROTATED].sort());
+    expect(kept.get('drive')).toBe(DRIVE_ROTATED);
+    expect(await env.accessor.has('drive')).toBe(true);
   });
 
   it('deletes with delete(), as before, the credential of a provider without onRevoke', async () => {

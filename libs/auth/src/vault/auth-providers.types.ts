@@ -483,10 +483,11 @@ export interface CredentialSource {
   /**
    * For a source that rotates its own credentials: delete the caller's credential for one connection only while the
    * source still keeps `expected`, the credential FrontMCP read from it and gave the provider's `onRevoke` (null when
-   * it kept none), and answer whether it deleted. A credential the source rotated in since is kept: `revoke()` and
-   * `revokeAll()` then throw, and calling again revokes that one upstream too. With it, `onRevoke` is also given the
-   * source's credential when it differs from the vault's copy. Used in place of `delete()` for a provider with
-   * `onRevoke`, so `delete()` is still required.
+   * it kept none), and answer whether it deleted. A credential the source rotated in since, or failed to read, is kept:
+   * `revoke()` and `revokeAll()` then throw, and calling again revokes it upstream too. With it, `onRevoke` is also
+   * given the source's credential when it differs from the vault's copy. Used in place of `delete()` for a provider
+   * with `onRevoke`, so `delete()` is still required; `revokeAll()` of such a provider with `connections: true` also
+   * needs `listConnections()`.
    */
   deleteIf?(request: CredentialSourceRequest, expected: Credential | null): Promise<boolean>;
   /** Delete every credential of a user. */
