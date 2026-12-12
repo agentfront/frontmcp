@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 
+import type { PublicAccessConfig } from '@frontmcp/auth';
 import { createGuardManager, type GuardConfig, type GuardManager } from '@frontmcp/guard';
 import { type EventStore } from '@frontmcp/protocol';
 import { getEnvFlag, getMachineId, getRuntimeContext, isEdgeRuntime, mkdir } from '@frontmcp/utils';
@@ -11,6 +12,7 @@ import AppRegistry from '../app/app.registry';
 import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
+import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
 import { CREDENTIAL_CHANGES } from '../auth/vault/credential-changes.token';
 import { type ChannelNotificationService } from '../channel/channel-notification.service';
 import type ChannelRegistry from '../channel/channel.registry';
@@ -874,6 +876,12 @@ export class Scope extends ScopeEntry {
 
     // One warning per tool whose declared outputSchema tools/list has to leave out
     for (const message of describeUnlistedOutputSchemas(this)) this.logger.warn(message);
+
+    // One warning per bare name `publicAccess` lists that more than one app has
+    warnSharedPublicAccessNames(
+      this,
+      (this.auth.options as { publicAccess?: PublicAccessConfig } | undefined)?.publicAccess,
+    );
 
     await this.initGuardForDeclaredLimits();
 

@@ -11,7 +11,7 @@
 import type { AuthoritiesMetadata } from '@frontmcp/auth';
 import type { EntryAvailability } from '@frontmcp/utils';
 
-import { isPubliclyListed, publicAccessFor } from '../auth/public-access.utils';
+import { publicAccessFor, publicAccessMatcher } from '../auth/public-access.utils';
 import type { ScopeEntry, SkillEntry } from '../common';
 import { availabilityForCall, callSurfaceOf, isOfferedOnSurface, type CallSurface } from '../common/availability';
 import type { SkillMetadata } from '../common/metadata';
@@ -176,7 +176,8 @@ export function skillToolsForCaller<T extends LoadedSkillTools>(
  * for an anonymous caller, by `publicAccess`: reported as missing, without availability or schema.
  */
 export async function skillToolsListedFor<T extends LoadedSkillTools>(
-  scope: Pick<ScopeEntry, 'tools' | 'auth' | 'authoritiesEngine' | 'authoritiesContextBuilder' | 'logger'>,
+  scope: Pick<ScopeEntry, 'tools' | 'auth' | 'authoritiesEngine' | 'authoritiesContextBuilder' | 'logger'> &
+    Partial<Pick<ScopeEntry, 'providers'>>,
   loaded: T,
   authInfo: Record<string, unknown>,
 ): Promise<T> {
@@ -185,10 +186,11 @@ export async function skillToolsListedFor<T extends LoadedSkillTools>(
   if (!tools || loaded.availableTools.length === 0 || (!publicAccess && (!engine || !contextBuilder))) return loaded;
   const toolsByName = firstToolsByName(tools.getTools(true));
   const caller = normalizeAuthInfoForAuthorities(authInfo);
+  const isPublic = publicAccess && (await publicAccessMatcher(scope, publicAccess, 'tools'));
   const listed = await Promise.all(
     loaded.availableTools.map(async (name) => {
       const tool = toolsByName.get(name);
-      if (publicAccess && !isPubliclyListed(publicAccess, 'tools', [tool?.fullName ?? name, name])) return false;
+      if (isPublic && !isPublic(tool ?? { name })) return false;
       const authorities = (tool?.metadata as { authorities?: AuthoritiesMetadata } | undefined)?.authorities;
       if (!authorities || !engine || !contextBuilder) return true;
       return isListedByAuthorities(engine, contextBuilder, authorities, caller, name, scope.logger);

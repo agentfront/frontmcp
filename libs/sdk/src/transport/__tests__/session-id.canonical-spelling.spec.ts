@@ -79,6 +79,9 @@ interface Listening {
   close(): Promise<void>;
 }
 
+/** The first server a run starts builds the SDK cold under coverage, which can take several seconds. */
+const SERVER_START_TIMEOUT_MS = 30_000;
+
 async function listen(config: FrontMcpConfigInput): Promise<Listening> {
   const handler = (await FrontMcpInstance.createHandler({
     logging: { level: LogLevel.Off },
@@ -179,7 +182,7 @@ describe('session ids are accepted only as the server spelled them', () => {
     beforeAll(async () => {
       server = await listen({ info: { name: 'canonical-public', version: '1.0.0' }, apps: [DeskApp] });
       unknownIdDelete = await deleteSession(server.origin, UNKNOWN_ID);
-    });
+    }, SERVER_START_TIMEOUT_MS);
 
     afterAll(() => server.close());
 
@@ -305,7 +308,7 @@ describe('session ids are accepted only as the server spelled them', () => {
           requireAudience: false,
         },
       } as FrontMcpConfigInput);
-    });
+    }, SERVER_START_TIMEOUT_MS);
 
     afterAll(() => server.close());
 
@@ -335,7 +338,7 @@ describe('session ids are accepted only as the server spelled them', () => {
 
     beforeAll(async () => {
       server = await createTestFetchServer({ info: { name: 'canonical-fetch', version: '1.0.0' }, apps: [DeskApp] });
-    });
+    }, SERVER_START_TIMEOUT_MS);
 
     const del = (sessionId: string) =>
       server
@@ -372,7 +375,7 @@ describe('session ids are accepted only as the server spelled them', () => {
         apps: [DeskApp],
         transport: { protocol: 'legacy' },
       } as FrontMcpConfigInput);
-    });
+    }, SERVER_START_TIMEOUT_MS);
 
     afterAll(async () => {
       for (const stream of streams) stream.abort();

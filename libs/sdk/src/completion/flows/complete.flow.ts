@@ -264,8 +264,8 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     if (!prompt || !publicAccess) return;
     await enforcePublicAccess(
       publicAccess,
-      { kind: 'prompt', names: [prompt.fullName || prompt.name, prompt.name] },
-      this.scope.publicAccessGuard,
+      { kind: 'prompt', fullName: prompt.fullName, name: prompt.name },
+      this.scope,
       buildPartitionContext(this.tryGetContext()),
     );
   }
