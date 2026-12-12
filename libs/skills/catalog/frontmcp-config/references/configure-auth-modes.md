@@ -122,7 +122,7 @@ auth: {
 }
 ```
 
-Signing is **HS256 with a symmetric `JWT_SECRET`** unless `local.signKey` names a private JWK (RSA, EC or Ed25519), whose public half `/.well-known/jwks.json` then publishes; without one that endpoint serves `{ "keys": [] }`. Set a stable `JWT_SECRET` or tokens are invalidated on every restart. For a single operator (e.g. Claude Code), add `requireEmail: false` to skip the email prompt (a stable `sub` is derived from `anonymousSubject`, default `'local-operator'`).
+Signing is **HS256 with a symmetric `JWT_SECRET`** unless `local.signKey` names a private JWK (RSA, EC or Ed25519), whose public half `/.well-known/jwks.json` then publishes; without one that endpoint serves `{ "keys": [] }`. Set a stable `JWT_SECRET` or tokens are invalidated on every restart. The tokens a server issues name it (`frontmcp_server`, its `info.name`); while no address is configured (`FRONTMCP_PUBLIC_URL`, `local.issuer`, `expectedAudience` or allowed hosts), a server refuses a token that names another server; replicas of one server (one `info.name`) keep accepting each other's tokens. On a listener that accepts any Host from the network (`FRONTMCP_BIND_ADDRESS=all` without allowed hosts) and no configured address, local and remote mode warn at startup: set `FRONTMCP_PUBLIC_URL`. For a single operator (e.g. Claude Code), add `requireEmail: false` to skip the email prompt (a stable `sub` is derived from `anonymousSubject`, default `'local-operator'`).
 
 Local mode also accepts `allowDefaultPublic` (default `false` — set `true` to admit tokenless requests as anonymous instead of returning 401), `anonymousScopes` (default `['anonymous']` — scopes for those anonymous sessions), and `expectedAudience` (reject tokens minted for a different `aud`).
 

@@ -247,6 +247,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // Wire metrics service when configured (issue #397). Off by default.
     await this.wireMetricsService(server);
 
+    // Loaded when a listener starts, so a server that never listens (a page) does not bundle it.
+    const addressCheck = await import('./server-address.check.js');
+    if (addressCheck.addressFollowsRequestHost(server, this.getScopes())) {
+      this.log?.warn(addressCheck.ADDRESS_FROM_REQUEST_HOST_WARNING);
+    }
     await server.start();
 
     // Emit server-started lifecycle event to all scopes

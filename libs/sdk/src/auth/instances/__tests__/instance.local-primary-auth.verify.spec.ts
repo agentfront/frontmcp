@@ -46,7 +46,7 @@ function createProviders() {
 }
 
 function createScope() {
-  return { fullPath: '', onDispose: jest.fn() } as never;
+  return { fullPath: '', metadata: {}, onDispose: jest.fn() } as never;
 }
 
 async function makeAuth() {

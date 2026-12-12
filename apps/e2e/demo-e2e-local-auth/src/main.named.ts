@@ -1,0 +1,27 @@
+/**
+ * LOCAL-mode auth server whose `info.name` comes from SERVER_NAME, so one entry runs several servers that share
+ * JWT_SECRET (e2e/local-auth-shared-secret-servers.e2e.spec.ts).
+ */
+import { FrontMcp, LogLevel } from '@frontmcp/sdk';
+
+import { NotesApp } from './apps/notes';
+
+const parsedPort = parseInt(process.env['PORT'] ?? '3155', 10);
+
+@FrontMcp({
+  info: { name: process.env['SERVER_NAME'] ?? 'Demo E2E Local Auth', version: '0.1.0' },
+  apps: [NotesApp],
+  logging: { level: LogLevel.Warn },
+  http: { port: Number.isNaN(parsedPort) ? 3155 : parsedPort },
+  auth: {
+    mode: 'local',
+    requireRegisteredClients: false,
+    allowDefaultPublic: false,
+    requireEmail: false,
+  },
+  transport: {
+    sessionMode: 'stateful',
+    protocol: { sse: true, streamable: true, json: true, stateless: false, legacy: false, strictSession: false },
+  },
+})
+export default class Server {}
