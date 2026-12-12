@@ -2782,7 +2782,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/host-express@workspace:libs/host-express"
   dependencies:
-    "@types/cors": "npm:^2.8.17"
+    "@types/cors": "npm:^2.8.19"
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
   peerDependencies:
@@ -2903,7 +2903,7 @@ __metadata:
     "@frontmcp/protocol": "npm:1.15.5"
     "@frontmcp/sdk": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
-    acorn: "npm:^8.19.0"
+    acorn: "npm:^8.19.2"
     reflect-metadata: "npm:^0.2.2"
     vectoriadb: "npm:^2.3.4"
   peerDependencies:
@@ -7132,7 +7132,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/cors@npm:^2.8.17":
+"@types/cors@npm:^2.8.19":
   version: 2.8.19
   resolution: "@types/cors@npm:2.8.19"
   dependencies:
@@ -8914,12 +8914,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"acorn@npm:^8.19.0":
-  version: 8.19.0
-  resolution: "acorn@npm:8.19.0"
+"acorn@npm:^8.19.2":
+  version: 8.19.2
+  resolution: "acorn@npm:8.19.2"
   bin:
     acorn: bin/acorn
-  checksum: 10c0/21007e0ca638dd13d44a0ad26856b7a885cc6c4319cd2bc71694bc8ec3f0606c23ecd12b157e167f909d9d2b2d68d5b50fe3f54211b1aab7c3451a7c801fe62e
+  checksum: 10c0/516a1ece96b716c478762da1a65d89cd0ad4e9bd38626ca01bfad8f13b39d709d3fe709172cade7a6a64e025ffd12d14d17427bb44055d8680222e4738d51d76
   languageName: node
   linkType: hard
 
