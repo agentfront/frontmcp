@@ -31,6 +31,26 @@ const mockProviderToolNamesFor = jest.fn((tools: { name: string }[], platform: s
   return { toProvider, toMcp: (name: string) => byProvider.get(name) ?? name, assigned: byProvider };
 });
 
+/** Like the SDK's: a tool keeps the name an earlier map gave it, then valid names keep theirs, then the others. */
+function keepingEarlierNames(
+  tools: { name: string }[],
+  _platform: string,
+  earlier?: { assigned: Map<string, string> },
+) {
+  const assigned = new Map(earlier?.assigned);
+  const validFirst = [...tools].sort((a, b) => Number(a.name.includes('.')) - Number(b.name.includes('.')));
+  for (const { name } of validFirst) {
+    const cleaned = name.replace(/\./g, '_');
+    if (!assigned.has(name)) assigned.set(name, [...assigned.values()].includes(cleaned) ? `${cleaned}_2` : cleaned);
+  }
+  const byProvider = new Map([...assigned].map(([mcpName, providerName]) => [providerName, mcpName]));
+  return {
+    toProvider: (name: string) => assigned.get(name) ?? name,
+    toMcp: (name: string) => byProvider.get(name) ?? name,
+    assigned,
+  };
+}
+
 jest.mock('@frontmcp/sdk', () => ({
   formatToolsForPlatform: (...args: unknown[]) => mockFormatToolsForPlatform(...args),
   providerToolNamesFor: (...args: unknown[]) =>
@@ -163,27 +183,8 @@ describe('useAITools', () => {
   });
 
   it('keeps the name a tool was given across an empty catalog of the same client', async () => {
-    // Like the SDK's: a tool keeps the name an earlier map gave it, then valid names keep theirs, then the others
     const likeTheSdk = mockProviderToolNamesFor.getMockImplementation();
-    mockProviderToolNamesFor.mockImplementation(((
-      tools: { name: string }[],
-      _platform: string,
-      earlier?: { assigned: Map<string, string> },
-    ) => {
-      const assigned = new Map(earlier?.assigned);
-      const validFirst = [...tools].sort((a, b) => Number(a.name.includes('.')) - Number(b.name.includes('.')));
-      for (const { name } of validFirst) {
-        const cleaned = name.replace(/\./g, '_');
-        if (!assigned.has(name))
-          assigned.set(name, [...assigned.values()].includes(cleaned) ? `${cleaned}_2` : cleaned);
-      }
-      const byProvider = new Map([...assigned].map(([mcpName, providerName]) => [providerName, mcpName]));
-      return {
-        toProvider: (name: string) => assigned.get(name) ?? name,
-        toMcp: (name: string) => byProvider.get(name) ?? name,
-        assigned,
-      };
-    }) as never);
+    mockProviderToolNamesFor.mockImplementation(keepingEarlierNames as never);
     const callTool = jest.fn().mockResolvedValue({ content: [] });
     mockFormatResultForPlatform.mockReturnValue('ok');
     mockFormatToolsForPlatform.mockReturnValue([]);
@@ -216,6 +217,94 @@ describe('useAITools', () => {
     } finally {
       if (likeTheSdk) mockProviderToolNamesFor.mockImplementation(likeTheSdk);
     }
+  });
+
+  it('keeps the names a client gave its tools across a switch to another server and back', async () => {
+    const likeTheSdk = mockProviderToolNamesFor.getMockImplementation();
+    mockProviderToolNamesFor.mockImplementation(keepingEarlierNames as never);
+    const callA = jest.fn().mockResolvedValue({ content: [] });
+    const callB = jest.fn().mockResolvedValue({ content: [] });
+    mockFormatResultForPlatform.mockReturnValue('ok');
+    mockFormatToolsForPlatform.mockReturnValue([]);
+    const schema = { type: 'object' };
+    const wrapper = makeWrapper({
+      name: 'a',
+      tools: [{ name: 'a.b', inputSchema: schema }],
+      client: { callTool: callA } as never as DirectClient,
+    });
+    makeWrapper({
+      name: 'b',
+      tools: [{ name: 'other', inputSchema: schema }],
+      client: { callTool: callB } as never as DirectClient,
+    });
+    try {
+      const { result, rerender } = renderHook(({ server }) => useAITools('openai', { server }), {
+        wrapper,
+        initialProps: { server: 'a' },
+      });
+      await waitFor(() => expect(mockFormatToolsForPlatform).toHaveBeenCalledTimes(1));
+      rerender({ server: 'b' });
+      await waitFor(() => expect(mockFormatToolsForPlatform).toHaveBeenCalledTimes(2));
+      act(() =>
+        serverRegistry.update('a', {
+          tools: [
+            { name: 'a.b', inputSchema: schema },
+            { name: 'a_b', inputSchema: schema },
+          ],
+        }),
+      );
+      rerender({ server: 'a' });
+      await waitFor(() => expect(mockFormatToolsForPlatform).toHaveBeenCalledTimes(3));
+
+      await act(async () => {
+        await result.current.callTool('a_b', {});
+      });
+
+      expect(callA).toHaveBeenCalledWith('a.b', {});
+      expect(callB).not.toHaveBeenCalled();
+    } finally {
+      if (likeTheSdk) mockProviderToolNamesFor.mockImplementation(likeTheSdk);
+    }
+  });
+
+  it('never renders a catalog with a callTool that runs on another client', async () => {
+    const callA = jest.fn().mockResolvedValue({ content: [] });
+    const callB = jest.fn().mockResolvedValue({ content: [] });
+    mockFormatResultForPlatform.mockReturnValue('ok');
+    mockFormatToolsForPlatform.mockImplementation((tools: { name: string }[]) => tools.map((tool) => tool.name));
+    const wrapper = makeWrapper({
+      name: 'a',
+      tools: [{ name: 'tool_a', inputSchema: { type: 'object' } }],
+      client: { callTool: callA } as never as DirectClient,
+    });
+    makeWrapper({
+      name: 'b',
+      tools: [{ name: 'tool_b', inputSchema: { type: 'object' } }],
+      client: { callTool: callB } as never as DirectClient,
+    });
+    const renders: ReturnType<typeof useAITools<'openai'>>[] = [];
+
+    const { rerender } = renderHook(
+      ({ server }) => {
+        const hook = useAITools('openai', { server });
+        renders.push(hook);
+        return hook;
+      },
+      { wrapper, initialProps: { server: 'a' } },
+    );
+    await waitFor(() => expect(renders.at(-1)?.tools).toEqual(['tool_a']));
+    rerender({ server: 'b' });
+    await waitFor(() => expect(renders.at(-1)?.tools).toEqual(['tool_b']));
+
+    for (const render of renders.filter((hook) => hook.tools)) {
+      const [listed] = render.tools as unknown as string[];
+      await act(async () => {
+        await render.callTool(listed as string, {});
+      });
+      expect((listed === 'tool_a' ? callA : callB).mock.calls.at(-1)).toEqual([listed, {}]);
+    }
+    expect(callA.mock.calls.every(([name]) => name === 'tool_a')).toBe(true);
+    expect(callB.mock.calls.every(([name]) => name === 'tool_b')).toBe(true);
   });
 
   it('returns null tools when not connected', async () => {

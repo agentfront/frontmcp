@@ -14,6 +14,7 @@ export default defineConfig({
     alias: [
       // @frontmcp/react sub-paths (must come before the base alias)
       { find: '@frontmcp/react/state', replacement: resolve(root, 'libs/react/src/state/index.ts') },
+      { find: '@frontmcp/react/ai', replacement: resolve(root, 'libs/react/src/ai/index.ts') },
       { find: '@frontmcp/react/api', replacement: resolve(root, 'libs/react/src/api/index.ts') },
 
       // @frontmcp/* base paths → source files

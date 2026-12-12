@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 
 import { create, createStore, FrontMcpProvider, type DirectMcpServer, type StoreAdapter } from '@frontmcp/react';
 
+import { AiToolsSection } from './sections/AiToolsSection';
 import { DynamicTool } from './sections/DynamicTool';
 import { EventsSection, noteAdded } from './sections/EventsSection';
 import { McpComponentSection } from './sections/McpComponentSection';
@@ -21,7 +22,8 @@ type Section =
   | 'mcp-component'
   | 'mcp-table'
   | 'store'
-  | 'events';
+  | 'events'
+  | 'ai-tools';
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'provider', label: 'Provider Status' },
@@ -32,6 +34,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'mcp-table', label: 'MCP Table' },
   { id: 'store', label: 'Store Adapter' },
   { id: 'events', label: 'Events' },
+  { id: 'ai-tools', label: 'AI Tools' },
 ];
 
 // Simple in-memory counter store
@@ -85,6 +88,8 @@ function SectionContent({ section }: { section: Section }): React.ReactElement {
       return <StoreAdapterSection />;
     case 'events':
       return <EventsSection />;
+    case 'ai-tools':
+      return <AiToolsSection />;
   }
 }
 
