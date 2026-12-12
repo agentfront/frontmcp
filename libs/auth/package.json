@@ -137,7 +137,7 @@
   "dependencies": {
     "@frontmcp/di": "1.15.5",
     "@frontmcp/utils": "1.15.5",
-    "jose": "^6.3.0"
+    "jose": "^6.3.1"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

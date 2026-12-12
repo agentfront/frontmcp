@@ -2717,7 +2717,7 @@ __metadata:
   dependencies:
     "@frontmcp/di": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     typescript: "npm:^5.9.3"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
@@ -3089,7 +3089,7 @@ __metadata:
     "@frontmcp/utils": "npm:1.15.5"
     croner: "npm:11.1.0"
     ioredis: "npm:^5.8.0"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     reflect-metadata: "npm:^0.2.2"
     semver: "npm:^7.8.6"
     typescript: "npm:^5.9.3"
@@ -3165,8 +3165,8 @@ __metadata:
     "@nestjs/core": "npm:^12.6.3"
     "@nestjs/platform-express": "npm:^12.6.3"
     "@nestjs/platform-fastify": "npm:^12.6.3"
-    "@noble/ciphers": "npm:^2.4.0"
-    "@noble/hashes": "npm:^2.4.0"
+    "@noble/ciphers": "npm:^2.5.0"
+    "@noble/hashes": "npm:^2.5.0"
     "@nx/esbuild": "npm:24.1.1"
     "@nx/eslint": "npm:24.1.1"
     "@nx/eslint-plugin": "npm:24.1.1"
@@ -3216,7 +3216,7 @@ __metadata:
     jest-environment-jsdom: "npm:~30.2.0"
     jest-environment-node: "npm:~30.2.0"
     jest-util: "npm:~30.2.0"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     jsonc-eslint-parser: "npm:^3.3.2"
     katex: "npm:^0.19.1"
     leaflet: "npm:^1.9.4"
@@ -3292,7 +3292,7 @@ __metadata:
     "@swc/core": "npm:~1.16.30"
     "@swc/jest": "npm:~0.2.38"
     "@types/jest": "npm:^30.0.0"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     tslib: "npm:^2.9.1"
     typescript: "npm:^5.9.3"
   peerDependencies:
@@ -3414,8 +3414,8 @@ __metadata:
   resolution: "@frontmcp/utils@workspace:libs/utils"
   dependencies:
     "@enclave-vm/ast": "npm:^2.21.4"
-    "@noble/ciphers": "npm:^2.4.0"
-    "@noble/hashes": "npm:^2.4.0"
+    "@noble/ciphers": "npm:^2.5.0"
+    "@noble/hashes": "npm:^2.5.0"
     "@types/node": "npm:^24.0.0"
     js-yaml: "npm:^5.6.0"
     typescript: "npm:^5.0.0"
@@ -4939,17 +4939,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/ciphers@npm:^2.4.0":
-  version: 2.4.0
-  resolution: "@noble/ciphers@npm:2.4.0"
-  checksum: 10c0/f8c0cfec0c96554a379385e0a851e4f4eb3ceb1ac645885d8f94f6e75b8d56233e4a434413cb2bf37ec08960cc05dad1ddf98d25311e990ea6505c56a1c1ca95
+"@noble/ciphers@npm:^2.5.0":
+  version: 2.5.0
+  resolution: "@noble/ciphers@npm:2.5.0"
+  checksum: 10c0/8c35b67c70275ec2ce9fdf74c6c3272d85a1ccd99cb28f2e0298762666864f881aa60c183b1d4fa8a5e8cbf7d63a4daa25cbf6f5ba0d04a666ae42879242265f
   languageName: node
   linkType: hard
 
-"@noble/hashes@npm:^2.4.0":
-  version: 2.4.0
-  resolution: "@noble/hashes@npm:2.4.0"
-  checksum: 10c0/f5820a38c52886073a69722a030688ad188bbacb822d01554545371259961c2b916266c57c013c2ce5a0d78aec977142fc68fd2a79be4c97b0644fcee9bb35f6
+"@noble/hashes@npm:^2.5.0":
+  version: 2.5.0
+  resolution: "@noble/hashes@npm:2.5.0"
+  checksum: 10c0/107dc0923367948e8ef08a61c1c86c60577ad355e6a551602c65cc63bbbc394c8be99ceb9d9615d4a2b4d990696df04ef7def58340ed64cef4e1357091ffb150
   languageName: node
   linkType: hard
 
@@ -15138,10 +15138,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jose@npm:^6.3.0":
-  version: 6.3.0
-  resolution: "jose@npm:6.3.0"
-  checksum: 10c0/2aee88737a925ca93c96687b3ea6ed17494017c5fc38ead15fa84eaa9db9410aad8236823a6a949dc177bc51c2736a1acb64b47bd57cf6de8d547396f01552a1
+"jose@npm:^6.3.1":
+  version: 6.3.1
+  resolution: "jose@npm:6.3.1"
+  checksum: 10c0/3d5389b9de826b1ec2a51677ba41b986f2c034ee5505c39290ba8d5f925c46cd23e563c1fee39891b129060aeea99102ffabb0ad37ab3510d48cdd28479c15df
   languageName: node
   linkType: hard
 
