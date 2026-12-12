@@ -136,7 +136,7 @@ describe('bundleWithEsbuild', () => {
       throw new Error('Cannot find module');
     };
     expect(missingOptionalPeers('/project', installed)).toEqual(
-      OPTIONAL_RUNTIME_PEERS.filter((name) => name !== '@opentelemetry/sdk-trace-base'),
+      OPTIONAL_RUNTIME_PEERS.filter((name) => name !== '@opentelemetry/sdk-trace'),
     );
     expect(
       missingOptionalPeers('/project', () => {
