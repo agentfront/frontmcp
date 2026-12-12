@@ -38,4 +38,18 @@ describe('registerExportingTracerProvider', () => {
     expect(hasRegisteredTracerProvider(api)).toBe(true);
     expect(exporter.getFinishedSpans().map((span) => span.name)).toEqual(['checked']);
   });
+
+  it('samples with the sampler it is given', () => {
+    const exporter = new InMemorySpanExporter();
+
+    registerExportingTracerProvider(
+      api,
+      sdkTrace as Parameters<typeof registerExportingTracerProvider>[1],
+      exporter,
+      new sdkTrace.AlwaysOffSampler(),
+    );
+    api.trace.getTracer('test').startSpan('dropped').end();
+
+    expect(exporter.getFinishedSpans()).toEqual([]);
+  });
 });

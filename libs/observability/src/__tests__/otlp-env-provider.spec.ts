@@ -28,6 +28,9 @@ jest.mock(
 describe('registerOtlpTracerProviderFromEnv', () => {
   afterEach(() => {
     trace.disable();
+    exported.length = 0;
+    delete process.env['OTEL_TRACES_SAMPLER'];
+    delete process.env['OTEL_TRACES_SAMPLER_ARG'];
   });
 
   it('registers a global provider that sends each ended span to the OTLP exporter', () => {
@@ -36,5 +39,19 @@ describe('registerOtlpTracerProviderFromEnv', () => {
     trace.getTracer('frontmcp').startSpan('tool get_weather').end();
 
     expect(exported).toEqual(['tool get_weather']);
+  });
+
+  it.each([
+    ['always_off', undefined],
+    ['traceidratio', '0'],
+    ['parentbased_always_off', undefined],
+  ])('exports no root span with OTEL_TRACES_SAMPLER=%s', (sampler, ratio) => {
+    process.env['OTEL_TRACES_SAMPLER'] = sampler;
+    if (ratio !== undefined) process.env['OTEL_TRACES_SAMPLER_ARG'] = ratio;
+    registerOtlpTracerProviderFromEnv();
+
+    trace.getTracer('frontmcp').startSpan('tool get_weather').end();
+
+    expect(exported).toEqual([]);
   });
 });

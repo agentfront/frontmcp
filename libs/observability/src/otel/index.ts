@@ -9,5 +9,7 @@ export type { TraceContextLike } from './trace-context-bridge';
 export { FrontMcpPropagator } from './context-propagator';
 
 export { registerOtlpTracerProviderFromEnv, setupOTel } from './otel.setup';
+export { samplerFromEnv } from './sampler-from-env';
+export type { SdkTraceSamplers } from './sampler-from-env';
 
 export * from './spans';

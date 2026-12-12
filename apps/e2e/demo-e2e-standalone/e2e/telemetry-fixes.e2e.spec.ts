@@ -9,7 +9,8 @@
  * - `health.enabled: false` keeps `GET /health` unless `health.keepLegacyRoute` is false (BC2-021);
  * - `OTEL_EXPORTER_OTLP_ENDPOINT` alone sets up the OTLP export unless `observability.tracing.exportFromEnv` is
  *   false (BC2-048);
- * - in development, with no TracerProvider registered, each span is printed through `@opentelemetry/sdk-trace`.
+ * - in development, with no TracerProvider registered, each span is printed through `@opentelemetry/sdk-trace`, sampled
+ *   as `OTEL_TRACES_SAMPLER` says.
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -239,6 +240,22 @@ test.describe('Tracing in development, with no TracerProvider registered', () =>
     const logs = await logsWith(server, '↳ SPAN');
     expect(logs).toMatch(/↳ SPAN .*tools\/list/);
     expect(logs).not.toContain('could not set up development tracing');
+  });
+});
+
+test.describe('Tracing in development with OTEL_TRACES_SAMPLER=always_off', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+    env: { NODE_ENV: 'development', OTEL_TRACES_SAMPLER: 'always_off' },
+  });
+
+  test('records no span, as the sampler drops every trace', async ({ mcp, server }) => {
+    await mcp.tools.list();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(server.getLogs().join('\n')).not.toContain('↳ SPAN');
   });
 });
 

@@ -23,6 +23,7 @@ export {
   FrontMcpPropagator,
   setupOTel,
   registerOtlpTracerProviderFromEnv,
+  samplerFromEnv,
   // Span creators
   startSpan,
   endSpanOk,
@@ -61,6 +62,7 @@ export type {
   TransportSpanOptions,
   AuthSpanOptions,
   StartupTelemetryData,
+  SdkTraceSamplers,
 } from './otel';
 
 // ──── Structured Logging ────

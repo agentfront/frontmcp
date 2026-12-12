@@ -13,16 +13,22 @@ export function hasRegisteredTracerProvider({ trace, ProxyTracerProvider }: Otel
 }
 
 interface SdkTrace {
-  TracerProvider: new (config: { spanProcessors: unknown[] }) => unknown;
+  TracerProvider: new (config: { sampler?: unknown; spanProcessors: unknown[] }) => unknown;
   SimpleSpanProcessor: new (options: { exporter: unknown }) => unknown;
 }
 
 /**
- * Registers a global provider that hands every span to `exporter` as it ends. `@opentelemetry/sdk-trace` takes span
- * processors only through the constructor: its providers have no `addSpanProcessor()` or `register()`.
+ * Registers a global provider that hands every span `sampler` keeps to `exporter` as it ends (the provider's default
+ * sampler without one). `@opentelemetry/sdk-trace` takes span processors only through the constructor: its providers
+ * have no `addSpanProcessor()` or `register()`.
  */
-export function registerExportingTracerProvider(api: OtelTraceApi, sdk: SdkTrace, exporter: unknown): void {
+export function registerExportingTracerProvider(
+  api: OtelTraceApi,
+  sdk: SdkTrace,
+  exporter: unknown,
+  sampler?: unknown,
+): void {
   api.trace.setGlobalTracerProvider(
-    new sdk.TracerProvider({ spanProcessors: [new sdk.SimpleSpanProcessor({ exporter })] }),
+    new sdk.TracerProvider({ sampler, spanProcessors: [new sdk.SimpleSpanProcessor({ exporter })] }),
   );
 }

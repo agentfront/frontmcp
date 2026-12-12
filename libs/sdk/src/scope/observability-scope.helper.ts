@@ -192,9 +192,11 @@ export function observabilityPlugins({
             } else {
               if (checkDev()) {
                 const sdkTrace = require('@opentelemetry/sdk-trace');
-                const { PrettySpanExporter } = ObservabilityPluginModule;
+                const { PrettySpanExporter, samplerFromEnv } = ObservabilityPluginModule;
                 const exporter = PrettySpanExporter ? new PrettySpanExporter() : new sdkTrace.ConsoleSpanExporter();
-                registerExportingTracerProvider(require('@opentelemetry/api'), sdkTrace, exporter);
+                // `@opentelemetry/sdk-trace` 3 reads no environment: the provider takes OTEL_TRACES_SAMPLER from here
+                const sampler = typeof samplerFromEnv === 'function' ? samplerFromEnv(sdkTrace) : undefined;
+                registerExportingTracerProvider(require('@opentelemetry/api'), sdkTrace, exporter, sampler);
                 logger.info('observability: auto-configured tracing (development mode)');
               } else {
                 logger.warn(
