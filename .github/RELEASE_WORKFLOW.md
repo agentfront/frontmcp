@@ -24,7 +24,7 @@ Run it on the release branch. Inputs: `release_type` (`stable`, `rc`, `beta`), `
 next one), `run_e2e` (default on), `dry_run`, and `footprint_gate` (default on).
 
 1. **prepare**: the version comes from the line's tags (`scripts/compute-next-patch.mjs`): stable `X.Y.<next patch>`,
-   rc `X.Y.<next patch>-rc.N`, beta `-beta.N`. Its npm dist-tag comes from `scripts/release-dist-tag.mjs` (below). It
+   rc `X.Y.<next patch>-rc.N`, beta `-beta.N`. It
    bumps the packages, generates a CycloneDX SBOM per package, writes the signed
    `chore(release): bump version to <version>` commit on the release branch, and builds.
 2. **Pre-release gates** (rc and beta, with `run_e2e`): every `demo-e2e-*` project's tests and the Cloudflare deploy
@@ -44,7 +44,11 @@ revision: after a fix on the branch, dispatch a new run.
 
 ### npm dist-tags and the GitHub Latest release
 
-`scripts/release-dist-tag.mjs` decides both from the repository's `vX.Y.Z` tags; pre-release tags do not count.
+`scripts/release-dist-tag.mjs` decides both when they are written: each publish job for its package right before
+`npm publish`, and finalize for `@frontmcp/sdk` right before the GitHub release. It reads origin's `vX.Y.Z` tags and
+the package's versions on the npm registry at that moment; pre-releases do not count. So a re-run decides again, and a
+higher release that reached the registry counts even if its run never tagged it. prepare's value is only shown in the
+summaries.
 
 | Release                                                           | npm dist-tag | GitHub Latest |
 | ----------------------------------------------------------------- | ------------ | ------------- |

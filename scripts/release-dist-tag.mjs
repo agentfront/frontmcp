@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
  * Prints the npm dist-tag and GitHub "Latest" flag of a release as $GITHUB_OUTPUT lines, for publish-release.yml.
- * Usage: node scripts/release-dist-tag.mjs <version>
+ * Usage: node scripts/release-dist-tag.mjs <version> <npm package>
  *
- * Only the highest stable `vX.Y.Z` tag takes `latest` (and GitHub's Latest release). The highest of an older major
- * takes `latest-<major>`, any older line `latest-<major>.<minor>` (npm refuses range-like tags such as `1.x`).
- * An rc or beta keeps `rc` or `beta`.
+ * Only the highest stable version takes `latest` (and GitHub's Latest release). The highest of an older major takes
+ * `latest-<major>`, any older line `latest-<major>.<minor>` (npm refuses range-like tags such as `1.x`). An rc or beta
+ * keeps `rc` or `beta`. The stable versions are origin's `vX.Y.Z` tags and the package's versions on the npm registry,
+ * read when the script runs, so a re-run or a higher release published without its tag is seen.
  */
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -23,41 +24,60 @@ function compare(left, right) {
   return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
 }
 
-/** The tags `version` is published with, given the repository's tag names. */
-export function releaseDistTag(version, tags) {
+/** The tags `version` is published with, given the repository's tag names and the versions on the npm registry. */
+export function releaseDistTag(version, tags, publishedVersions = []) {
   const prerelease = PRERELEASE.exec(version);
   if (prerelease) return { isPrerelease: true, npmTag: prerelease[1], makeLatest: false };
 
   const current = parseStable(version);
   if (!current) throw new Error(`Expected a version like 1.2.3, 1.2.3-rc.1 or 1.2.3-beta.1, got "${version}"`);
 
-  const stableTags = tags
-    .filter((tag) => tag.startsWith('v'))
-    .map((tag) => parseStable(tag.slice(1)))
-    .filter(Boolean);
+  const tagVersions = tags.filter((tag) => tag.startsWith('v')).map((tag) => tag.slice(1));
+  const stableVersions = [...tagVersions, ...publishedVersions].map(parseStable).filter(Boolean);
   const isHighestOf = (versions) => versions.every((other) => compare(current, other) >= 0);
   const [major, minor] = current;
 
-  if (isHighestOf(stableTags)) return { isPrerelease: false, npmTag: 'latest', makeLatest: true };
-  if (isHighestOf(stableTags.filter((other) => other[0] === major))) {
+  if (isHighestOf(stableVersions)) return { isPrerelease: false, npmTag: 'latest', makeLatest: true };
+  if (isHighestOf(stableVersions.filter((other) => other[0] === major))) {
     return { isPrerelease: false, npmTag: `latest-${major}`, makeLatest: false };
   }
   return { isPrerelease: false, npmTag: `latest-${major}.${minor}`, makeLatest: false };
 }
 
+function run(command, args) {
+  return spawnSync(command, args, { encoding: 'utf8' });
+}
+
+/** origin's tag names, so a job without the tags fetched (publish) sees them all. */
+function remoteTags() {
+  const res = run('git', ['ls-remote', '--tags', '--refs', 'origin', 'v*']);
+  if (res.status !== 0) throw new Error(`git ls-remote failed: ${(res.stderr || res.stdout).trim()}`);
+  return res.stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split('\t')[1].replace(/^refs\/tags\//, ''));
+}
+
+/** The package's versions on the registry; none for a package npm has never seen (E404). */
+function registryVersions(packageName) {
+  const res = run('npm', ['view', packageName, 'versions', '--json']);
+  if (res.status !== 0) {
+    if (/\bE404\b/.test(`${res.stdout}${res.stderr}`)) return [];
+    throw new Error(`npm view ${packageName} versions failed: ${(res.stderr || res.stdout).trim()}`);
+  }
+  // One version comes back as a string, more as an array
+  const versions = JSON.parse(res.stdout || '[]');
+  return Array.isArray(versions) ? versions : [versions];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const version = process.argv[2];
-  if (!version) {
-    console.error('Usage: node scripts/release-dist-tag.mjs <version>');
+  const [version, packageName] = process.argv.slice(2);
+  if (!version || !packageName) {
+    console.error('Usage: node scripts/release-dist-tag.mjs <version> <npm package>');
     process.exit(2);
   }
-  const res = spawnSync('git', ['tag', '--list', 'v*'], { encoding: 'utf8' });
-  if (res.status !== 0) {
-    console.error(`git tag --list failed: ${(res.stderr || res.stdout).trim()}`);
-    process.exit(1);
-  }
   try {
-    const { isPrerelease, npmTag, makeLatest } = releaseDistTag(version, res.stdout.split('\n').filter(Boolean));
+    const { isPrerelease, npmTag, makeLatest } = releaseDistTag(version, remoteTags(), registryVersions(packageName));
     console.log(`is_prerelease=${isPrerelease}\nnpm_tag=${npmTag}\nmake_latest=${makeLatest}`);
   } catch (err) {
     console.error(err.message);
