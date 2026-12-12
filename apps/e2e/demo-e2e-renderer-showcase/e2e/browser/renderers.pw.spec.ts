@@ -91,9 +91,8 @@ test.describe('Renderer Showcase - Preview iframe', () => {
 
     await page.locator('[data-testid="renderer-nav-mermaid"]').click();
 
-    const iframe = page.locator('[data-testid="preview-iframe"]');
-    const src = await iframe.getAttribute('src');
-    expect(src).toContain('/render/mermaid/0');
+    // The frame follows the navigation after the click: wait for it
+    await expect(page.locator('[data-testid="preview-iframe"]')).toHaveAttribute('src', /\/render\/mermaid\/0$/);
   });
 });
 
@@ -168,7 +167,8 @@ test.describe('Renderer Showcase - Render-Only Mode', () => {
     await navigateToPreview(page, 'video', 0);
     const wrapper = page.locator('[data-testid="preview-content"]');
     await expect(wrapper).toBeVisible();
-    await expect(wrapper.locator('video, .fmcp-video, .MuiAlert-root').first()).toBeVisible({ timeout: 10_000 });
+    // react-player 3 draws a YouTube video as <youtube-video>; the native <video> shows while it loads
+    await expect(wrapper.locator('youtube-video, video').first()).toBeVisible({ timeout: 10_000 });
   });
 
   // The element react-player draws is display: block; the native one shown while it loads is not
