@@ -57,7 +57,7 @@
     "@frontmcp/lazy-zod": "1.15.5"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^24.19.5",
     "typescript": "^6.0.3",
     "zod": "^4.6.7"
   }
