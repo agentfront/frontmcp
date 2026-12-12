@@ -291,7 +291,7 @@ describe('isPubliclyListed for resources', () => {
   });
 
   it('matches a resource by its full name or URI, and not by a name another app shares', () => {
-    const shared = () => true;
+    const shared = (_: string, as: 'name' | 'fullName') => as === 'name';
     for (const name of ['desk.readme', 'docs://readme']) {
       expect(isPubliclyListed({ resources: [name] }, 'resources', publicResourceEntry(resource), shared)).toBe(true);
     }
