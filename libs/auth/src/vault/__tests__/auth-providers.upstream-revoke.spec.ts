@@ -335,6 +335,27 @@ describe('onRevoke', () => {
     },
   );
 
+  it('hands onRevoke the very credential a source without deleteIf() gave, a function in it included', async () => {
+    const credential: Credential = {
+      type: 'custom',
+      customType: 'signer',
+      data: { key: CRM_TOKEN, sign: () => 'signature' },
+    };
+    const given: Credential[] = [];
+    const deleted: string[] = [];
+    const source: CredentialSource = {
+      get: async () => credential,
+      delete: async ({ provider: name }) => void deleted.push(name),
+    };
+    const env = await setUp([provider('crm', { onRevoke: async (each) => void given.push(each) })], source);
+
+    await env.accessor.revoke('crm');
+
+    expect(given).toHaveLength(1);
+    expect(given[0]).toBe(credential);
+    expect(deleted).toEqual(['crm']);
+  });
+
   it('revokes a credential when a source without delete() keeps only an expired one of a provider without onRevoke', async () => {
     const expired: Credential = { type: 'bearer', token: CRM_TOKEN, expiresAt: Date.now() - 1000 };
     const env = await setUp([provider('crm')], { get: async () => expired });
@@ -657,6 +678,37 @@ describe('a credential source with deleteIf(), which rotates its own credentials
     await env.accessor.revoke('drive');
 
     expect(revoked.map(({ token }) => token)).toEqual([DRIVE_FIRST, DRIVE_ROTATED]);
+    expect(stored).toBeNull();
+  });
+
+  it('hands onRevoke a credential holding a function, and deletes it as the source answers', async () => {
+    const sign = () => 'signature';
+    let stored: Credential | null = { type: 'custom', customType: 'signer', data: { key: DRIVE_FIRST, sign } };
+    const given: Credential[] = [];
+    const expectedValues: Array<Credential | null> = [];
+    const source: CredentialSource = {
+      get: async () => stored,
+      delete: async () => {
+        stored = null;
+      },
+      deleteIf: async (_request, expected) => {
+        expectedValues.push(expected);
+        const keyOf = (credential: Credential | null) =>
+          credential?.type === 'custom' ? credential.data['key'] : undefined;
+        if (keyOf(stored) !== keyOf(expected)) return false;
+        stored = null;
+        return true;
+      },
+    };
+    const env = await setUp(
+      [provider('drive', { onRevoke: async (credential) => void given.push(credential) })],
+      source,
+    );
+
+    await env.accessor.revoke('drive');
+
+    expect(given).toEqual([{ type: 'custom', customType: 'signer', data: { key: DRIVE_FIRST, sign } }]);
+    expect(expectedValues).toEqual(given);
     expect(stored).toBeNull();
   });
 

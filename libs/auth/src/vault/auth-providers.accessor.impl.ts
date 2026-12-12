@@ -102,6 +102,19 @@ function noteUnappliedGetOptions(logger: AuthLogger | undefined): void {
   );
 }
 
+/** A copy of what a source handed out, member by member; a member that can't be copied (a function) is kept as is. */
+function snapshotOf<T>(value: T): T {
+  try {
+    return structuredClone(value);
+  } catch {
+    if (Array.isArray(value)) return value.map((item: unknown) => snapshotOf(item)) as T;
+    if (value !== null && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, snapshotOf(member)])) as T;
+    }
+    return value;
+  }
+}
+
 /** A copy the refresh function can't change, so the credential it was given is still known after it ran. */
 function copyOf<T extends Credential | undefined>(credential: T): T {
   return credential === undefined ? credential : structuredClone(credential);
@@ -675,10 +688,14 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
           const credential = await this.askSource(this.sourceRequest({ provider, connection }, scope), (request) =>
             source.get(request),
           );
+          if (!source.deleteIf) {
+            readFromSource.set(name, credential);
+            return credential;
+          }
           // Copies: a source that changes the object it returned in place never changes what onRevoke and deleteIf() see
-          const seen = credential && copyOf(credential);
+          const seen = credential && snapshotOf(credential);
           readFromSource.set(name, seen);
-          return seen && copyOf(seen);
+          return seen && snapshotOf(seen);
         } catch (error) {
           readFromSource.set(name, UNREAD_IN_SOURCE);
           throw error;
