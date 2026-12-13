@@ -50,26 +50,34 @@ export const RUNTIME_PACKAGE_EXTERNALS = [
 // bundled when installed and left as a guarded runtime `require()` when they are not.
 export const OPTIONAL_PEER_PACKAGES: readonly string[] = OPTIONAL_RUNTIME_PEERS;
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+/** A bare package import (`openai`, `@scope/pkg/sub`), not a relative or absolute path. */
+const BARE_IMPORT = /^[^./]/;
+/** Marks the plugin's own `build.resolve()` call, so it does not handle that call again. */
+const PROBE = 'frontmcp-optional-peer-probe';
+
+const isOptionalPeer = (request: string) =>
+  OPTIONAL_PEER_PACKAGES.some((name) => request === name || request.startsWith(`${name}/`));
 
 /**
- * esbuild plugin for the optional peers: each import of one is bundled when it resolves from the importing file's
- * folder, as a dependency's own nested copy does, and stays a runtime `require()` when it does not.
+ * esbuild plugin for the optional peers: each import of one is resolved by esbuild from the importing file, so a
+ * dependency's nested copy and the project's tsconfig `paths` count, and is bundled when that resolves; it stays a
+ * runtime `require()` only when esbuild cannot resolve it.
  */
-export function optionalPeersPlugin(
-  resolve: (request: string, options: { paths: string[] }) => string = require.resolve,
-): import('esbuild').Plugin {
-  const filter = new RegExp(`^(?:${OPTIONAL_PEER_PACKAGES.map(escapeRegExp).join('|')})(?:/|$)`);
+export function optionalPeersPlugin(): import('esbuild').Plugin {
   return {
     name: 'frontmcp-optional-peers',
     setup(build) {
-      build.onResolve({ filter }, (args) => {
-        try {
-          resolve(args.path, { paths: [args.resolveDir] });
+      build.onResolve({ filter: BARE_IMPORT }, async (args) => {
+        if ((args.pluginData as Record<string, unknown> | undefined)?.[PROBE] || !isOptionalPeer(args.path)) {
           return undefined;
-        } catch {
-          return { path: args.path, external: true };
         }
+        const { errors } = await build.resolve(args.path, {
+          kind: args.kind,
+          importer: args.importer,
+          resolveDir: args.resolveDir,
+          pluginData: { [PROBE]: true },
+        });
+        return errors.length > 0 ? { path: args.path, external: true } : undefined;
       });
     },
   };

@@ -75,4 +75,33 @@ describe('bundleWithEsbuild, self-contained, in a project without the optional p
     expect(bundle).toContain('nested-openai-copy');
     expect(bundle).not.toContain('require("openai")');
   }, 60000);
+
+  it("bundles the file the project's tsconfig paths map an optional peer to", async () => {
+    // A folder of its own: tsx, which runs the bundler from `dir`, would otherwise apply these paths itself
+    const app = path.join(dir, 'app');
+    await ensureDir(path.join(app, 'shims'));
+    await writeFile(path.join(app, 'shims', 'openai.ts'), "export const marker = 'openai-path-shim';\n");
+    await writeFile(
+      path.join(app, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { paths: { openai: ['./shims/openai.ts'] } } }),
+    );
+    const entry = path.join(app, 'main.ts');
+    await writeFile(entry, "import { marker } from 'openai';\nexport const shim = marker;\n");
+    const script = path.join(dir, 'bundle.cjs');
+    await writeFile(
+      script,
+      `require(${JSON.stringify(BUNDLER)})
+  .bundleWithEsbuild(${JSON.stringify(entry)}, ${JSON.stringify(path.join(dir, 'out'))}, { name: 'app' }, { selfContained: true })
+  .then((result) => process.stdout.write(result.bundlePath));\n`,
+    );
+
+    const bundlePath = execFileSync(process.execPath, [require.resolve('tsx/cli'), script], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+
+    const bundle = await readFile(bundlePath);
+    expect(bundle).toContain('openai-path-shim');
+    expect(bundle).not.toContain('require("openai")');
+  }, 60000);
 });

@@ -130,38 +130,63 @@ describe('bundleWithEsbuild', () => {
     expect(buildArgs.external).toContain('reflect-metadata');
   });
 
-  /** The filter and callback optionalPeersPlugin() registers, with `resolve` standing in for require.resolve. */
-  function optionalPeersResolver(resolve: (request: string, options: { paths: string[] }) => string) {
-    let registered: { filter: RegExp; callback: (args: { path: string; resolveDir: string }) => unknown } | undefined;
-    optionalPeersPlugin(resolve).setup({
-      onResolve: (options: { filter: RegExp }, callback: (args: { path: string; resolveDir: string }) => unknown) => {
+  type ResolveArgs = { path: string; resolveDir: string; kind?: string; importer?: string; pluginData?: unknown };
+
+  /** The filter and callback optionalPeersPlugin() registers, on a build whose resolve() finds what `found` accepts. */
+  function optionalPeersResolver(found: (request: string, resolveDir: string) => boolean = () => true) {
+    let registered: { filter: RegExp; callback: (args: ResolveArgs) => Promise<unknown> } | undefined;
+    const resolve = jest.fn(async (request: string, options: { resolveDir: string }) => ({
+      errors: found(request, options.resolveDir) ? [] : [{ text: `Could not resolve "${request}"` }],
+    }));
+    optionalPeersPlugin().setup({
+      onResolve: (options: { filter: RegExp }, callback: (args: ResolveArgs) => Promise<unknown>) => {
         registered = { filter: options.filter, callback };
       },
+      resolve,
     } as never);
     if (!registered) throw new Error('optionalPeersPlugin registered no onResolve');
-    return registered;
+    return { ...registered, resolve };
   }
 
-  it('bundles an optional peer where it resolves from the importing folder, a runtime require elsewhere (#642)', () => {
+  it('bundles an optional peer esbuild resolves from the importing file, a runtime require elsewhere (#642)', async () => {
     const nested = '/project/node_modules/tool-dep';
-    const { callback } = optionalPeersResolver((request, { paths }) => {
-      if (paths[0] === nested) return `${nested}/node_modules/${request}/index.js`;
-      throw new Error('Cannot find module');
-    });
+    const { callback, resolve } = optionalPeersResolver((_request, resolveDir) => resolveDir === nested);
+    const args = { kind: 'require-call', importer: `${nested}/index.js` };
 
-    expect(callback({ path: 'openai', resolveDir: nested })).toBeUndefined();
-    expect(callback({ path: 'openai', resolveDir: '/project/src' })).toEqual({ path: 'openai', external: true });
+    await expect(callback({ ...args, path: 'openai', resolveDir: nested })).resolves.toBeUndefined();
+    await expect(callback({ ...args, path: 'openai', resolveDir: '/project/src' })).resolves.toEqual({
+      path: 'openai',
+      external: true,
+    });
+    expect(resolve).toHaveBeenCalledWith('openai', {
+      ...args,
+      resolveDir: nested,
+      pluginData: { 'frontmcp-optional-peer-probe': true },
+    });
   });
 
-  it('applies to every optional peer and its subpaths, and to no other package (#642)', () => {
-    const { filter } = optionalPeersResolver(() => '');
+  it('handles every optional peer and its subpaths, and leaves other imports and its own probe to esbuild (#642)', async () => {
+    const { filter, callback, resolve } = optionalPeersResolver(() => false);
 
     for (const name of OPTIONAL_RUNTIME_PEERS) {
-      expect(filter.test(name)).toBe(true);
-      expect(filter.test(`${name}/sub`)).toBe(true);
-      expect(filter.test(`${name}-other`)).toBe(false);
+      await expect(callback({ path: name, resolveDir: '/p' })).resolves.toEqual({ path: name, external: true });
+      await expect(callback({ path: `${name}/sub`, resolveDir: '/p' })).resolves.toEqual({
+        path: `${name}/sub`,
+        external: true,
+      });
     }
-    expect(filter.test('vendor/openai')).toBe(false);
+    resolve.mockClear();
+    await expect(callback({ path: 'openai-extra', resolveDir: '/p' })).resolves.toBeUndefined();
+    await expect(callback({ path: 'vendor/openai', resolveDir: '/p' })).resolves.toBeUndefined();
+    const probe = { 'frontmcp-optional-peer-probe': true };
+    await expect(callback({ path: 'openai', resolveDir: '/p', pluginData: probe })).resolves.toBeUndefined();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(['./local', '/abs/path', 'openai', '@scope/pkg'].map((request) => filter.test(request))).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
   });
 
   it('decides the optional peers with the plugin in both modes, not the externals (#642)', async () => {
