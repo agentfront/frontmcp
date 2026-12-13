@@ -29,7 +29,8 @@ function ratioFromEnv(env: NodeJS.ProcessEnv): number {
  */
 export function samplerFromEnv(
   sdkTrace: SdkTraceSamplers,
-  env: NodeJS.ProcessEnv = process.env,
+  // A browser bundle may define no `process`: no variables then
+  env: NodeJS.ProcessEnv = typeof process === 'undefined' ? {} : process.env,
 ): SdkTrace.Sampler | undefined {
   const name = env['OTEL_TRACES_SAMPLER']?.trim();
   switch (name) {

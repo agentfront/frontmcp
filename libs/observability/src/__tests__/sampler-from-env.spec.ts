@@ -31,4 +31,18 @@ describe('samplerFromEnv', () => {
     expect(named({ OTEL_TRACES_SAMPLER: 'traceidratio' })).toBe('TraceIdRatioBased{1}');
     expect(named({ OTEL_TRACES_SAMPLER: 'traceidratio', OTEL_TRACES_SAMPLER_ARG: '1.5' })).toBe('TraceIdRatioBased{1}');
   });
+
+  it('keeps the default sampler in a browser bundle that defines no process', () => {
+    const saved = globalThis.process;
+    let sampler: unknown = 'not run';
+    expect(Reflect.deleteProperty(globalThis, 'process')).toBe(true);
+    try {
+      sampler = samplerFromEnv(sdkTrace);
+    } catch (error) {
+      sampler = error;
+    } finally {
+      globalThis.process = saved;
+    }
+    expect(sampler).toBeUndefined();
+  });
 });
