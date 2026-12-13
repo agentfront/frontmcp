@@ -18,6 +18,9 @@ const lazy={};for(const name of Object.keys(zod))lazy[name]=typeof internalZ[nam
 module.exports=lazy;Object.defineProperty(lazy,${JSON.stringify(DEFERRED_SCHEMA)},{value:lazyZ});
 Object.defineProperty(lazy,"__esModule",{value:true});`;
 const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
+// Dependencies the SDK reads only behind an option FrontMCP never sets, loaded the first time one of their exports is
+// read: @opentelemetry/api, read by a Server or Client built with `openTelemetry: true`
+const ON_FIRST_READ = new Set(['@opentelemetry/api']);
 // Module-level values of the SDK that build protocol schemas when it loads, each built on first use instead (#948):
 // a core schema that spreads other schemas' shapes, and the elicitation key sets that read five schemas' shapes.
 const DEFERRED = [
@@ -63,6 +66,8 @@ const BUNDLE_OF = {
   '@modelcontextprotocol/client/stdio': ['client', 'client-stdio'],
 };
 
+// The SDK's shims load Ajv with the server or client; these load it on the first read of the default validator
+// (modelcontextprotocol/typescript-sdk#3269)
 const SHIMS = {
   '@modelcontextprotocol/server/_shims': `exports.process=require("node:process");
 Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,
@@ -70,7 +75,12 @@ Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:
 Object.defineProperty(exports,"DefaultJsonSchemaValidator",{enumerable:true,get:()=>require("./server-ajv.js").AjvJsonSchemaValidator});`,
 };
 
-const literal = (value) => JSON.stringify(value);
+// A JS string literal of value, with the characters JSON.stringify leaves that can end a script or a line escaped
+const literal = (value) =>
+  JSON.stringify(value).replace(
+    /[<>/\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
 
 function entrySource({ from, lazy = {} }) {
   const lazyExports = Object.entries(lazy).map(
@@ -141,6 +151,11 @@ function withDeferredValues(source, { schemas = [], values = [], shapeReaders = 
   return result;
 }
 
+/** A module whose exports are those of the module `load` requires, required the first time one of them is read. */
+function onFirstReadSource(load) {
+  return `let loaded;module.exports=new Proxy({},{get:(_,key)=>(loaded??=${load})[key]});`;
+}
+
 // FrontMCP's own Node transport, which the node bundle holds, and the `require` variant that loads it from there
 const NODE_TRANSPORT = /^\.\/mcp-sdk\/node-streamable-http$/;
 const LAZY_NODE_TRANSPORT = /[\\/]lazy-mcp-streamable-http\.ts$/;
@@ -159,7 +174,8 @@ const mcpSdkImports = {
 };
 
 function vendorPlugin(name, owner) {
-  const ownerRequire = `require("node:module").createRequire(require.resolve(${literal(owner)}))`;
+  // Not require.resolve(): with it esbuild adds interop helpers that rename the SDK's, which cjs-interop-in-place then misses
+  const ownerRequire = `require("node:module").createRequire(require("node:module").createRequire(__filename).resolve(${literal(owner)}))`;
   return {
     name: 'mcp-sdk-vendor',
     setup(build) {
@@ -179,7 +195,8 @@ function vendorPlugin(name, owner) {
             ? { path: args.path, namespace: NAMESPACE, pluginData: 'lazy-zod' }
             : { path: '@frontmcp/lazy-zod/zod', external: true };
         }
-        return { path: args.path, namespace: NAMESPACE, pluginData: 'dependency' };
+        const pluginData = ON_FIRST_READ.has(args.path) ? 'on-first-read' : 'dependency';
+        return { path: args.path, namespace: NAMESPACE, pluginData };
       });
       build.onLoad({ filter: /\.cjs$/ }, (args) => {
         const deferred = DEFERRED.find(({ file }) => file.test(args.path));
@@ -193,7 +210,9 @@ function vendorPlugin(name, owner) {
             ? SHIMS[args.path]
             : args.pluginData === 'lazy-zod'
               ? LAZY_ZOD
-              : `module.exports=${ownerRequire}(${literal(args.path)});`,
+              : args.pluginData === 'on-first-read'
+                ? onFirstReadSource(`${ownerRequire}(${literal(args.path)})`)
+                : `module.exports=${ownerRequire}(${literal(args.path)});`,
         loader: 'js',
       }));
     },
@@ -234,7 +253,7 @@ async function buildMcpSdk(outdir) {
   copyFileSync(path.join(serverPackage, 'LICENSE'), path.join(outdir, 'LICENSE'));
 }
 
-module.exports = { BUNDLE_OF, buildMcpSdk, mcpSdkImports, withDeferredValues };
+module.exports = { BUNDLE_OF, buildMcpSdk, mcpSdkImports, onFirstReadSource, withDeferredValues };
 
 if (require.main === module) {
   buildMcpSdk(path.resolve(process.argv[2] ?? 'libs/protocol/dist/mcp')).catch((error) => {

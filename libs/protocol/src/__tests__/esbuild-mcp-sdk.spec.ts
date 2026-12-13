@@ -2,8 +2,9 @@
 import * as vm from 'node:vm';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { mcpSdkImports, withDeferredValues } = require('../../esbuild.mcp-sdk.js') as {
+const { mcpSdkImports, onFirstReadSource, withDeferredValues } = require('../../esbuild.mcp-sdk.js') as {
   mcpSdkImports: import('esbuild').Plugin;
+  onFirstReadSource: (load: string) => string;
   withDeferredValues: (source: string, deferred: { schemas?: string[]; values?: string[] }) => string;
 };
 
@@ -57,6 +58,20 @@ describe('withDeferredValues', () => {
 
   it('fails the build when a deferred value is never read', () => {
     expect(() => withDeferredValues('const UNUSED = 1;\nexports.x = 2;', { values: ['UNUSED'] })).toThrow(/never read/);
+  });
+});
+
+describe('onFirstReadSource', () => {
+  it('requires the dependency the first time one of its exports is read, and once', () => {
+    const module = { exports: {} as Record<string, unknown> };
+    const require = jest.fn(() => ({ trace: 'trace-api', context: 'context-api' }));
+    vm.runInNewContext(onFirstReadSource('require("@opentelemetry/api")'), { module, require, Proxy });
+
+    expect(require).not.toHaveBeenCalled();
+    expect(module.exports['trace']).toBe('trace-api');
+    expect(module.exports['context']).toBe('context-api');
+    expect(require).toHaveBeenCalledTimes(1);
+    expect(require).toHaveBeenCalledWith('@opentelemetry/api');
   });
 });
 

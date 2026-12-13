@@ -1,6 +1,6 @@
 /**
  * The skills client lists, gets and reads a server's skills and checks each entry and file as the official SDK's
- * `SkillsClient` (`@modelcontextprotocol/client` 2.4.0) does; `DirectClient` serves it in process. Every entry
+ * `SkillsClient` (`@modelcontextprotocol/client` 2.5.0) does; `DirectClient` serves it in process. Every entry
  * FrontMCP serves passes those checks: a `@Skill`, a `skillDir()` skill and a skill registered at runtime.
  */
 import 'reflect-metadata';

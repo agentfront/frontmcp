@@ -55,12 +55,12 @@
     "@frontmcp/utils": "1.15.5"
   },
   "peerDependencies": {
-    "@enclave-vm/ast": "*",
-    "@enclave-vm/browser": "*",
-    "@enclave-vm/core": "*",
+    "@enclave-vm/ast": "^2.21.4",
+    "@enclave-vm/browser": "^2.21.4",
+    "@enclave-vm/core": "^2.21.4",
     "@frontmcp/lazy-zod": "1.15.5",
     "@frontmcp/sdk": "1.15.5",
-    "undici": ">=6"
+    "undici": "^7.24.5"
   },
   "peerDependenciesMeta": {
     "@enclave-vm/ast": {

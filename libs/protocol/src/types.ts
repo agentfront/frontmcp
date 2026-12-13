@@ -27,7 +27,7 @@ export {
 } from '@modelcontextprotocol/server';
 
 // v2's server exports its high-level `ResourceTemplate` class under the spec type's name; the spec type is
-// `ResourceTemplateType` there. FrontMCP means the spec type, as on v1.
+// `ResourceTemplateType` there. FrontMCP means the spec type, as on v1 (modelcontextprotocol/typescript-sdk#3270).
 export type { ResourceTemplateType as ResourceTemplate } from '@modelcontextprotocol/server';
 
 // The v1 names and shapes FrontMCP still uses

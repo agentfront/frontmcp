@@ -26,12 +26,12 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/core": "2.4.0",
-    "@modelcontextprotocol/server": "2.4.0"
+    "@modelcontextprotocol/core": "2.5.0",
+    "@modelcontextprotocol/server": "2.5.0"
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.5",
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/node": "*"
   },
   "peerDependenciesMeta": {
