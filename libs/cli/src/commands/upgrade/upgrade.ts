@@ -1,3 +1,4 @@
+import { readFileSync } from 'fs';
 import * as path from 'path';
 
 import { c } from '../../core/colors';
@@ -5,7 +6,13 @@ import { getSelfVersion } from '../../core/version';
 import { packageManagerCommand, runTool } from '../../shared/tool-command';
 import { detectPackageManager, type DetectedPackageManager } from '../../shared/tsc';
 import { findAutoFix, loadTypeScript, runAutoFix, type AutoFixReport } from './auto-fixes';
-import { entriesBetween, entryLink, loadBreakingChanges, type BreakingChangeEntry } from './breaking-changes';
+import {
+  entriesBetween,
+  entryLink,
+  findUpgradeGuide,
+  loadBreakingChanges,
+  type BreakingChangeEntry,
+} from './breaking-changes';
 import {
   applyBumps,
   FileOverlay,
@@ -59,15 +66,25 @@ export function defaultUpgradeServices(cwd: string): UpgradeServices {
   };
 }
 
-export async function runUpgradeCommand(flags: { to?: string; dryRun?: boolean }): Promise<void> {
+export async function runUpgradeCommand(flags: { to?: string; dryRun?: boolean; guide?: boolean }): Promise<void> {
   const cwd = process.cwd();
   try {
+    if (flags.guide) {
+      await printUpgradeGuide();
+      return;
+    }
     await runUpgrade({ cwd, to: flags.to, dryRun: flags.dryRun }, defaultUpgradeServices(cwd));
   } catch (error) {
     if (!(error instanceof UpgradeError)) throw error;
     console.error(c('red', error.message));
     process.exitCode = 1;
   }
+}
+
+/** `frontmcp upgrade --guide`: the upgrade guide this install ships, as it is; resolves once written, as the CLI then exits. */
+export function printUpgradeGuide(output: NodeJS.WritableStream = process.stdout): Promise<void> {
+  const guide = readFileSync(findUpgradeGuide(), 'utf8');
+  return new Promise((resolve, reject) => output.write(guide, (error) => (error ? reject(error) : resolve())));
 }
 
 export async function runUpgrade(options: UpgradeOptions, services: UpgradeServices): Promise<UpgradeResult> {

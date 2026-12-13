@@ -42,6 +42,20 @@ export function findCatalogFiles(startDir: string = __dirname): string[] {
   return CATALOG_FILES.map((file) => path.join(dir, file));
 }
 
+/** The upgrade guide of this CLI's major, shipped beside the catalogs. */
+export const UPGRADE_GUIDE_FILE = 'UPGRADE_GUIDE.v2.md';
+
+/** The upgrade guide: next to the CLI's package.json, or at the repository root, the first directory up that holds it. */
+export function findUpgradeGuide(startDir: string = __dirname): string {
+  let dir = startDir;
+  while (!existsSync(path.join(dir, UPGRADE_GUIDE_FILE))) {
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new UpgradeError(`${UPGRADE_GUIDE_FILE} is missing from this frontmcp install.`);
+    dir = parent;
+  }
+  return path.join(dir, UPGRADE_GUIDE_FILE);
+}
+
 /** The entries of every catalog, in the order of the files: 1.x entries, then 2.x entries. */
 export function loadBreakingChanges(
   catalogFiles: string | readonly string[] = findCatalogFiles(),

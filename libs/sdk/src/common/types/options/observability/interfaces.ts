@@ -42,6 +42,8 @@ export interface ObservabilityOptionsInterface {
         oauthSpans?: boolean;
         elicitationSpans?: boolean;
         startupReport?: boolean;
+        /** Export over OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set and no TracerProvider is registered (default: true, BC2-048) */
+        exportFromEnv?: boolean;
       };
 
   /**

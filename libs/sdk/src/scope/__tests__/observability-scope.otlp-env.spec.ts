@@ -7,6 +7,7 @@ import 'reflect-metadata';
 import { trace } from '@opentelemetry/api';
 import { BasicTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 
+import type { ObservabilityOptionsInterface } from '../../common/types/options/observability';
 import { observabilityPlugins } from '../observability-scope.helper';
 
 const init = jest.fn();
@@ -33,7 +34,7 @@ describe('observability tracing and OTEL_EXPORTER_OTLP_ENDPOINT', () => {
   const logger = { warn: jest.fn(), info: jest.fn(), verbose: jest.fn() };
   const savedEnv = { ...process.env };
 
-  function start(tracing: unknown): void {
+  function start(tracing: ObservabilityOptionsInterface['tracing']): void {
     observabilityPlugins({
       config: { tracing, logging: false } as never,
       logger: logger as never,

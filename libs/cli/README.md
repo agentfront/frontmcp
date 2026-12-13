@@ -86,7 +86,9 @@ project's package manager, and lists the other changes to read and make by hand,
 crosses first, then those of 2.0. A project already on 2.0.0 or later gets none of the 2.0.0 fixes again; one on a
 2.0.0 pre-release gets them all, and each fix leaves code it already changed as it is. A CLI knows the breaking
 changes up to its own version, so one older than the target changes nothing and prints the command that runs the
-target's CLI (`npx frontmcp@<version> upgrade --to <version>`).
+target's CLI (`npx frontmcp@<version> upgrade --to <version>`). `--guide` prints the upgrade guide the CLI ships,
+[`UPGRADE_GUIDE.v2.md`](https://github.com/agentfront/frontmcp/blob/main/UPGRADE_GUIDE.v2.md), written for you or a
+coding agent: `npx frontmcp@2 upgrade --guide > UPGRADE_GUIDE.md`.
 The changes planned for 2.0 are in
 [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md). 1.x keeps its
 behaviour; each entry names the one-time notice that points to it, if any, and the option that switches early.
