@@ -8,7 +8,7 @@ const mockStatSync = jest.fn().mockReturnValue({ size: 12345 });
 jest.mock('fs', () => ({ statSync: (...args: unknown[]) => mockStatSync(...args) }));
 
 import { OPTIONAL_RUNTIME_PEERS } from '../../../package/runtime-packages';
-import { bundleWithEsbuild, formatSize, missingOptionalPeers } from '../esbuild-bundler';
+import { bundleWithEsbuild, formatSize, optionalPeersPlugin } from '../esbuild-bundler';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -130,28 +130,47 @@ describe('bundleWithEsbuild', () => {
     expect(buildArgs.external).toContain('reflect-metadata');
   });
 
-  it('reports only the optional peers that cannot be resolved (#642)', () => {
-    const installed = (request: string): string => {
-      if (request === '@opentelemetry/sdk-trace') return request;
+  /** The filter and callback optionalPeersPlugin() registers, with `resolve` standing in for require.resolve. */
+  function optionalPeersResolver(resolve: (request: string, options: { paths: string[] }) => string) {
+    let registered: { filter: RegExp; callback: (args: { path: string; resolveDir: string }) => unknown } | undefined;
+    optionalPeersPlugin(resolve).setup({
+      onResolve: (options: { filter: RegExp }, callback: (args: { path: string; resolveDir: string }) => unknown) => {
+        registered = { filter: options.filter, callback };
+      },
+    } as never);
+    if (!registered) throw new Error('optionalPeersPlugin registered no onResolve');
+    return registered;
+  }
+
+  it('bundles an optional peer where it resolves from the importing folder, a runtime require elsewhere (#642)', () => {
+    const nested = '/project/node_modules/tool-dep';
+    const { callback } = optionalPeersResolver((request, { paths }) => {
+      if (paths[0] === nested) return `${nested}/node_modules/${request}/index.js`;
       throw new Error('Cannot find module');
-    };
-    expect(missingOptionalPeers('/project', installed)).toEqual(
-      OPTIONAL_RUNTIME_PEERS.filter((name) => name !== '@opentelemetry/sdk-trace'),
-    );
-    expect(
-      missingOptionalPeers('/project', () => {
-        throw new Error('nope');
-      }),
-    ).toEqual([...OPTIONAL_RUNTIME_PEERS]);
-    expect(missingOptionalPeers('/project', (request) => request)).toEqual([]);
+    });
+
+    expect(callback({ path: 'openai', resolveDir: nested })).toBeUndefined();
+    expect(callback({ path: 'openai', resolveDir: '/project/src' })).toEqual({ path: 'openai', external: true });
   });
 
-  it('adds the missing optional peers to the externals in both modes (#642)', async () => {
-    const missing = missingOptionalPeers();
+  it('applies to every optional peer and its subpaths, and to no other package (#642)', () => {
+    const { filter } = optionalPeersResolver(() => '');
+
+    for (const name of OPTIONAL_RUNTIME_PEERS) {
+      expect(filter.test(name)).toBe(true);
+      expect(filter.test(`${name}/sub`)).toBe(true);
+      expect(filter.test(`${name}-other`)).toBe(false);
+    }
+    expect(filter.test('vendor/openai')).toBe(false);
+  });
+
+  it('decides the optional peers with the plugin in both modes, not the externals (#642)', async () => {
     await bundleWithEsbuild('/tmp/entry.js', '/tmp/out', defaultConfig, { selfContained: true });
     await bundleWithEsbuild('/tmp/entry.js', '/tmp/out', defaultConfig);
-    for (const call of mockBuild.mock.calls) {
-      for (const pkg of missing) expect(call[0].external).toContain(pkg);
+    for (const [args] of mockBuild.mock.calls) {
+      expect(args.plugins.map((plugin: { name: string }) => plugin.name)).toContain('frontmcp-optional-peers');
+      // @frontmcp/storage-sqlite stays in the defaults for its native addon; the others are the plugin's to decide
+      for (const name of ['openai', '@frontmcp/host-express', 'ioredis']) expect(args.external).not.toContain(name);
     }
   });
 

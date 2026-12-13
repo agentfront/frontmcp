@@ -50,18 +50,29 @@ export const RUNTIME_PACKAGE_EXTERNALS = [
 // bundled when installed and left as a guarded runtime `require()` when they are not.
 export const OPTIONAL_PEER_PACKAGES: readonly string[] = OPTIONAL_RUNTIME_PEERS;
 
-export function missingOptionalPeers(
-  cwd: string = process.cwd(),
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+/**
+ * esbuild plugin for the optional peers: each import of one is bundled when it resolves from the importing file's
+ * folder, as a dependency's own nested copy does, and stays a runtime `require()` when it does not.
+ */
+export function optionalPeersPlugin(
   resolve: (request: string, options: { paths: string[] }) => string = require.resolve,
-): string[] {
-  return OPTIONAL_PEER_PACKAGES.filter((pkg) => {
-    try {
-      resolve(pkg, { paths: [cwd] });
-      return false;
-    } catch {
-      return true;
-    }
-  });
+): import('esbuild').Plugin {
+  const filter = new RegExp(`^(?:${OPTIONAL_PEER_PACKAGES.map(escapeRegExp).join('|')})(?:/|$)`);
+  return {
+    name: 'frontmcp-optional-peers',
+    setup(build) {
+      build.onResolve({ filter }, (args) => {
+        try {
+          resolve(args.path, { paths: [args.resolveDir] });
+          return undefined;
+        } catch {
+          return { path: args.path, external: true };
+        }
+      });
+    },
+  };
 }
 
 export interface BundleResult {
@@ -125,17 +136,8 @@ export async function bundleWithEsbuild(
     ? DEFAULT_EXTERNALS.filter((e) => !RUNTIME_PACKAGE_EXTERNALS.includes(e))
     : DEFAULT_EXTERNALS;
   const external = options?.selfContained
-    ? [
-        ...baseExternals,
-        ...missingOptionalPeers(),
-        ...(config.dependencies?.nativeAddons || []),
-      ]
-    : [
-        ...baseExternals,
-        ...missingOptionalPeers(),
-        ...(config.dependencies?.nativeAddons || []),
-        ...(config.esbuild?.external || []),
-      ];
+    ? [...baseExternals, ...(config.dependencies?.nativeAddons || [])]
+    : [...baseExternals, ...(config.dependencies?.nativeAddons || []), ...(config.esbuild?.external || [])];
 
   await esbuild.build({
     entryPoints: [entryPath],
@@ -145,7 +147,7 @@ export async function bundleWithEsbuild(
     target: config.esbuild?.target || 'node22',
     outfile: bundlePath,
     external,
-    plugins: [enclaveCoreExactExternalPlugin()],
+    plugins: [enclaveCoreExactExternalPlugin(), optionalPeersPlugin()],
     keepNames: true, // preserve class names for decorator metadata
     treeShaking: true,
     minify: config.esbuild?.minify ?? false,

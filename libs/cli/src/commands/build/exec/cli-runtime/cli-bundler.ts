@@ -5,7 +5,7 @@
 
 import * as path from 'path';
 import { type FrontmcpExecConfig } from '../config';
-import { enclaveCoreExactExternalPlugin, missingOptionalPeers } from '../esbuild-bundler';
+import { enclaveCoreExactExternalPlugin, optionalPeersPlugin } from '../esbuild-bundler';
 
 export interface CliBundleResult {
   bundlePath: string;
@@ -45,12 +45,11 @@ export async function bundleCliWithEsbuild(
   // bundle-safe `@enclave-vm/core/worker` subpath still gets bundled.
   const external = selfContained
     ? [
-        // Only true native addons and optional peer deps stay external in self-contained mode
+        // Only true native addons stay external in self-contained mode; optionalPeersPlugin() decides the optional peers
         'better-sqlite3',
         'fsevents',
         'esbuild',
         '@frontmcp/storage-sqlite',
-        ...missingOptionalPeers(),
         ...(config.dependencies?.nativeAddons || []),
       ]
     : [
@@ -60,7 +59,6 @@ export async function bundleCliWithEsbuild(
         'fsevents',
         'esbuild',
         '@frontmcp/storage-sqlite',
-        ...missingOptionalPeers(),
         ...(config.dependencies?.nativeAddons || []),
         ...(config.esbuild?.external || []),
       ];
@@ -73,7 +71,7 @@ export async function bundleCliWithEsbuild(
     target: config.esbuild?.target || 'node22',
     outfile: bundlePath,
     external,
-    plugins: [enclaveCoreExactExternalPlugin()],
+    plugins: [enclaveCoreExactExternalPlugin(), optionalPeersPlugin()],
     keepNames: true,
     treeShaking: true,
     minify: config.esbuild?.minify ?? false,
