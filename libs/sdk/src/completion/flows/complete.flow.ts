@@ -25,6 +25,7 @@ import { availabilityForCall, callSurfaceOf } from '../../common/availability';
 import { runOnSurface } from '../../context/call-surface';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { ResolvedEntries } from '../../flows/resolved-entries';
+import { lookupPrompt } from '../../prompt/prompt-lookup.utils';
 import { enforceResourcePublicAccess } from '../../resource/resource-public-access';
 import { isEntryEnabled, switchesOf } from '../../surface';
 import { hasUIConfig } from '../../tool/ui/ui-shared';
@@ -108,7 +109,7 @@ const resolvedReferences = new ResolvedEntries<CompletionReference>();
 
 /** The prompt or resource a completion refers to, when the scope serves one. */
 function findCompletionReference(scope: ScopeEntry, ref: CompletionRef): CompletionReference {
-  if (ref.type === 'ref/prompt') return { prompt: scope.prompts.findByName(ref.name) };
+  if (ref.type === 'ref/prompt') return { prompt: lookupPrompt(scope.prompts, ref.name) };
   return { resource: scope.resources.findResourceForUri(ref.uri)?.instance };
 }
 
@@ -288,7 +289,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
   /**
    * The referenced prompt's or resource's `authorities`, checked as `prompts/get` and `resources/read` check them. One
    * they refuse completes nothing, like a hidden one, so the answer carries no policy, values or scopes; the server log
-   * says why.
+   * says why. The flow answers here, so neither its completer nor a `complete` stage hook runs for it.
    */
   @Stage('checkEntryAuthorities')
   async checkEntryAuthorities() {
@@ -305,8 +306,9 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     this.logger.debug(
       `complete: ${prompt ? 'prompt' : 'resource'} "${entry.fullName || entry.name}" completes nothing: ${deniedBy}`,
     );
-    if (prompt) this.state.set('prompt', undefined);
-    else this.state.set({ resource: undefined, referenceOff: true });
+    const output = { completion: { values: [] } };
+    this.state.set({ prompt: undefined, resource: undefined, output });
+    this.respond(output);
   }
 
   /** Why `authorities` refuse the caller, or `undefined` when they grant it. */

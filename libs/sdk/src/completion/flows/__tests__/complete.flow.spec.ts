@@ -5,6 +5,7 @@ import { type GetPromptResult, type ReadResourceResult } from '@frontmcp/protoco
 import {
   createTestFetchServer,
   rpc20260728,
+  type JsonRpcError,
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -107,7 +108,22 @@ class EscalatePrompt extends PromptContext {
   }
 }
 
-@App({ id: 'ops', name: 'Ops', prompts: [EscalatePrompt] })
+let ticketHintRuns = 0;
+
+/** Offers a ticket id for any `escalate` completion, without looking at the prompt the flow resolved. */
+@Plugin({ name: 'ticket-hint' })
+class TicketHintPlugin {
+  @CompleteHook.Did('complete')
+  offerTicket(ctx: FlowCtxOf<'completion:complete'>) {
+    ticketHintRuns++;
+    const { ref } = ctx.state.required;
+    if (ref.type === 'ref/prompt' && ref.name === 'escalate') {
+      ctx.state.set('output', { completion: { values: ['T-hinted'] } });
+    }
+  }
+}
+
+@App({ id: 'ops', name: 'Ops', plugins: [TicketHintPlugin], prompts: [EscalatePrompt] })
 class OpsApp {}
 
 describe('completion:complete authorities', () => {
@@ -131,6 +147,7 @@ describe('completion:complete authorities', () => {
         },
       });
 
+      ticketHintRuns = 0;
       const { message } = await rpc20260728(server.handler, 'completion/complete', {
         ref: { type: 'ref/prompt', name: 'escalate' },
         argument: { name: 'ticketId', value: 'T' },
@@ -138,7 +155,109 @@ describe('completion:complete authorities', () => {
 
       expect(message.error).toBeUndefined();
       expect(message.result?.['completion']).toEqual({ values: [] });
-      expect(JSON.stringify(message)).not.toMatch(/T-secret|roles|admin|denial|requiredScopes/);
+      expect(JSON.stringify(message)).not.toMatch(/T-secret|T-hinted|roles|admin|denial|requiredScopes/);
+      expect(ticketHintRuns).toBe(0);
     },
   );
+});
+
+/** Offers the full name of the prompt the completion resolved, so a test sees which app's prompt it reached. */
+@Plugin({ name: 'topic-completion' })
+class TopicCompletionPlugin {
+  @CompleteHook.Did('complete')
+  offerTopic(ctx: FlowCtxOf<'completion:complete'>) {
+    const { prompt } = ctx.state;
+    if (prompt) ctx.state.set('output', { completion: { values: [`${prompt.fullName} topic`] } });
+  }
+}
+
+@Prompt({ name: 'summarize', arguments: [{ name: 'topic' }] })
+class DeskSummarizePrompt extends PromptContext {
+  async execute(): Promise<GetPromptResult> {
+    return { messages: [{ role: 'user', content: { type: 'text', text: 'desk summary' } }] };
+  }
+}
+
+@Prompt({ name: 'summarize', arguments: [{ name: 'topic' }] })
+class BillingSummarizePrompt extends PromptContext {
+  async execute(): Promise<GetPromptResult> {
+    return { messages: [{ role: 'user', content: { type: 'text', text: 'billing summary' } }] };
+  }
+}
+
+@Prompt({ name: 'forecast', arguments: [{ name: 'topic' }] })
+class ForecastPrompt extends PromptContext {
+  async execute(): Promise<GetPromptResult> {
+    return { messages: [{ role: 'user', content: { type: 'text', text: 'forecast' } }] };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', plugins: [TopicCompletionPlugin], prompts: [DeskSummarizePrompt] })
+class SharedDeskApp {}
+
+@App({
+  id: 'billing',
+  name: 'Billing',
+  plugins: [TopicCompletionPlugin],
+  prompts: [BillingSummarizePrompt, ForecastPrompt],
+})
+class SharedBillingApp {}
+
+describe('completion:complete of a prompt name two apps share, for an anonymous caller', () => {
+  let server: TestFetchServer;
+
+  beforeAll(async () => {
+    server = await createTestFetchServer({
+      info: { name: 'completion-shared-names', version: '1.0.0' },
+      apps: [SharedDeskApp, SharedBillingApp],
+      auth: { mode: 'public', publicAccess: { tools: [], prompts: ['billing.summarize', 'forecast'] } },
+    });
+  });
+
+  /** What a client acts on in an error: its JSON-RPC code, its message and its FrontMCP code. */
+  const contractOf = (error: JsonRpcError | undefined) => ({
+    code: error?.code,
+    message: error?.message,
+    frontmcpCode: (error?.data as { code?: string } | undefined)?.code,
+  });
+
+  async function completeAndGet(name: string) {
+    const completion = await rpc20260728(server.handler, 'completion/complete', {
+      ref: { type: 'ref/prompt', name },
+      argument: { name: 'topic', value: 'log' },
+    });
+    const get = await rpc20260728(server.handler, 'prompts/get', { name });
+    return { completion: completion.message, get: get.message };
+  }
+
+  it('completes an app-qualified name publicAccess lists, the prompt prompts/get returns', async () => {
+    const { completion, get } = await completeAndGet('billing.summarize');
+
+    expect(get.error).toBeUndefined();
+    expect(JSON.stringify(get.result)).toContain('billing summary');
+    expect(completion.result?.['completion']).toEqual({ values: ['billing.summarize topic'] });
+  });
+
+  it('refuses an app-qualified name publicAccess does not list with the error prompts/get gives', async () => {
+    const { completion, get } = await completeAndGet('desk.summarize');
+
+    expect(get.error?.message).toContain('not available to anonymous callers');
+    expect(completion.result).toBeUndefined();
+    expect(contractOf(completion.error)).toEqual(contractOf(get.error));
+  });
+
+  it('completes a bare name only one app has', async () => {
+    const { completion, get } = await completeAndGet('forecast');
+
+    expect(get.error).toBeUndefined();
+    expect(completion.result?.['completion']).toEqual({ values: ['billing.forecast topic'] });
+  });
+
+  it('refuses a bare name both apps have with the error prompts/get gives', async () => {
+    const { completion, get } = await completeAndGet('summarize');
+
+    expect(get.error?.message).toContain('not available to anonymous callers');
+    expect(completion.result).toBeUndefined();
+    expect(contractOf(completion.error)).toEqual(contractOf(get.error));
+  });
 });

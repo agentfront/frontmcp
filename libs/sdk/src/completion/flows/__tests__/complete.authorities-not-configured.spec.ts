@@ -24,14 +24,15 @@ function makeFlow(state: Record<string, unknown>): CompleteFlow {
 }
 
 const ADMIN_ONLY = { roles: { any: ['admin'] } };
+// The flow answers an empty completion at once, before any completer or `complete` hook
+const EMPTY_ANSWER = { type: 'respond', output: { completion: { values: [] } } };
 
 describe('completion with no authorities engine configured', () => {
   it('completes nothing for a prompt that declares authorities', async () => {
     const prompt = { name: 'audit-brief', fullName: 'books:audit-brief', metadata: { authorities: ADMIN_ONLY } };
     const flow = makeFlow({ prompt });
 
-    await flow.checkEntryAuthorities();
-
+    await expect(flow.checkEntryAuthorities()).rejects.toMatchObject(EMPTY_ANSWER);
     expect(flow.state.prompt).toBeUndefined();
   });
 
@@ -39,10 +40,8 @@ describe('completion with no authorities engine configured', () => {
     const resource = { name: 'ledger', fullName: 'books:ledger', metadata: { authorities: ADMIN_ONLY } };
     const flow = makeFlow({ resource });
 
-    await flow.checkEntryAuthorities();
-
+    await expect(flow.checkEntryAuthorities()).rejects.toMatchObject(EMPTY_ANSWER);
     expect(flow.state.resource).toBeUndefined();
-    expect(flow.state.referenceOff).toBe(true);
   });
 
   it('completes for a prompt that declares no authorities', async () => {

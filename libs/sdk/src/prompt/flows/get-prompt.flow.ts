@@ -38,6 +38,7 @@ import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { lookupPrompt } from '../prompt-lookup.utils';
 
 const inputSchema = z.object({
   request: GetPromptRequestSchema,
@@ -107,15 +108,6 @@ const { Stage } = FlowHooksOf<'prompts:get-prompt'>(name);
 /** Prompts `resolveHookOwnerId` found, reused by the same run's `findPrompt`. */
 const resolvedPrompts = new ResolvedEntries<PromptEntry>();
 
-/**
- * The prompt a `prompts/get` names: by its name, or by its app-qualified name (`desk:summarize`),
- * which prompts/list hands out when names collide. `findPrompt` and the run's hook resolution use it,
- * so both resolve the same prompt.
- */
-function findPromptForGet(prompts: ScopeEntry['prompts'], name: string): PromptEntry | undefined {
-  return prompts.findByName(name) ?? prompts.getPrompts(true).find((entry) => entry.fullName === name);
-}
-
 @Flow({
   name,
   plan,
@@ -129,13 +121,13 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
   static override async resolveHookOwnerId(rawInput: unknown, scope: ScopeEntry): Promise<string | undefined> {
     const promptName = (rawInput as { request?: { params?: { name?: unknown } } } | undefined)?.request?.params?.name;
     if (typeof promptName !== 'string') return undefined;
-    let prompt = findPromptForGet(scope.prompts, promptName);
+    let prompt = lookupPrompt(scope.prompts, promptName);
     if (!prompt) {
       await loadRemoteAppCapabilities(scope);
-      prompt = findPromptForGet(scope.prompts, promptName);
+      prompt = lookupPrompt(scope.prompts, promptName);
     }
     if (prompt && (await loadAppOfPlaceholder(scope, prompt, 'prompts')))
-      prompt = findPromptForGet(scope.prompts, promptName);
+      prompt = lookupPrompt(scope.prompts, promptName);
     if (!prompt) return undefined;
     resolvedPrompts.remember(rawInput, promptName, prompt);
     return appOwnerIdOf(scope.prompts.lineageOf(prompt) ?? [], prompt.owner);
@@ -145,7 +137,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
   static override resolveHookEntryClass(rawInput: unknown, scope: ScopeEntry): Token | undefined {
     const promptName = (rawInput as { request?: { params?: { name?: unknown } } } | undefined)?.request?.params?.name;
     if (typeof promptName !== 'string') return undefined;
-    return (resolvedPrompts.peek(rawInput, promptName) ?? findPromptForGet(scope.prompts, promptName))?.record.provide;
+    return (resolvedPrompts.peek(rawInput, promptName) ?? lookupPrompt(scope.prompts, promptName))?.record.provide;
   }
 
   logger = this.scopeLogger.child('GetPromptFlow');
@@ -241,7 +233,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     const { name } = this.state.required.input;
     this.logger.verbose(`findPrompt: looking for prompt with name "${name}"`);
 
-    const prompt = resolvedPrompts.take(this.rawInput, name) ?? findPromptForGet(this.scope.prompts, name);
+    const prompt = resolvedPrompts.take(this.rawInput, name) ?? lookupPrompt(this.scope.prompts, name);
 
     if (!prompt) {
       this.logger.warn(`findPrompt: prompt "${name}" not found`);
