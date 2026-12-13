@@ -38,8 +38,9 @@ permissions:
   id-token: write
   attestations: write
 
+# Stable runs queue in one group across release branches, so each sees the stable tags before it (release-dist-tag.mjs)
 concurrency:
-  group: publish-release-${{ github.ref }}
+  group: ${{ (inputs.release_type || 'stable') == 'stable' && 'publish-release-stable' || format('publish-release-{0}', github.ref) }}
   cancel-in-progress: false
 
 # =============================================================================
@@ -150,32 +151,24 @@ jobs:
             VERSION=$(node scripts/compute-next-patch.mjs "$RELEASE_LINE" "$RELEASE_TYPE")
           fi
 
-          # Determine if this is a pre-release
-          IS_PRERELEASE="false"
-          NPM_TAG="latest"
-          if [[ "$VERSION" == *"-rc."* ]]; then
-            IS_PRERELEASE="true"
-            NPM_TAG="rc"
-          elif [[ "$VERSION" == *"-beta."* ]]; then
-            IS_PRERELEASE="true"
-            NPM_TAG="beta"
-          fi
-
           # Check if tag already exists
           if git rev-parse "v$VERSION" >/dev/null 2>&1; then
             echo "::error::Tag v$VERSION already exists!"
             exit 1
           fi
 
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release_type=$RELEASE_TYPE" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "npm_tag=$NPM_TAG" >> "$GITHUB_OUTPUT"
+          # is_prerelease, and the npm_tag shown in the summaries; publish and finalize decide again when they write
+          DIST_TAG=$(node scripts/release-dist-tag.mjs "$VERSION" @frontmcp/sdk)
+
+          {
+            echo "version=$VERSION"
+            echo "release_type=$RELEASE_TYPE"
+            echo "$DIST_TAG"
+          } >> "$GITHUB_OUTPUT"
 
           echo "Version: $VERSION"
           echo "Release type: $RELEASE_TYPE"
-          echo "Is prerelease: $IS_PRERELEASE"
-          echo "NPM tag: $NPM_TAG"
+          echo "$DIST_TAG"
 
       - name: Resolve projects and build matrix
         id: matrix
@@ -514,7 +507,7 @@ jobs:
         project: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     steps:
-      - name: Checkout (for .nvmrc + local action)
+      - name: Checkout (for .nvmrc, the local action and the dist-tag script)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The local composite action below (./.github/actions/setup-node-yarn)
@@ -524,6 +517,7 @@ jobs:
           sparse-checkout: |
             .nvmrc
             .github/actions/setup-node-yarn
+            scripts/release-dist-tag.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -590,13 +584,15 @@ jobs:
           sbom-path: sbom/sbom-${{ matrix.project }}.cdx.json
 
       - name: Publish ${{ matrix.project }}
+        id: publish
         env:
           PROJECT: ${{ matrix.project }}
-          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
-          PACKAGE=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.name + "@" + .version')
+          NAME=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.name')
+          VERSION=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.version')
+          PACKAGE="$NAME@$VERSION"
           LOCAL_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 | tr -d '\n')"
 
           # A version on npm counts as published only when its tarball is this build's tarball.
@@ -614,6 +610,12 @@ jobs:
             echo "$PACKAGE is already on npm, skipping"
             exit 0
           fi
+
+          # Decided now, not in prepare: a re-run, or a higher release on the registry without its tag, is seen
+          node scripts/release-dist-tag.mjs "$VERSION" "$NAME" > "$RUNNER_TEMP/dist-tag"
+          NPM_TAG=$(sed -n 's/^npm_tag=//p' "$RUNNER_TEMP/dist-tag")
+          test -n "$NPM_TAG"
+          echo "npm_tag=$NPM_TAG" >> "$GITHUB_OUTPUT"
 
           # npm can fail after its own retry already logged the provenance (409 from the transparency log); a new attempt signs again.
           for attempt in 1 2 3; do
@@ -637,7 +639,7 @@ jobs:
         env:
           PROJECT: ${{ matrix.project }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
+          NPM_TAG: ${{ steps.publish.outputs.npm_tag || 'unchanged, already on npm' }}
         run: |
           echo "## Published $PROJECT" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -767,6 +769,14 @@ jobs:
 
           echo "Release body prepared"
 
+      # Decided now, not in prepare: a re-run, or a higher release on the registry without its tag, is seen
+      # Before the tag, so a failed lookup leaves nothing written and a re-run of finalize can complete
+      - name: Decide whether this is the Latest release
+        id: latest
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-dist-tag.mjs "$VERSION" @frontmcp/sdk | grep '^make_latest=' >> "$GITHUB_OUTPUT"
+
       # An annotated tag object and its ref, made through the API on the signed commit the packages were built from
       - name: Create and push git tag
         env:
@@ -808,6 +818,8 @@ jobs:
           tag_name: v${{ needs.prepare.outputs.version }}
           name: v${{ needs.prepare.outputs.version }}
           prerelease: ${{ needs.prepare.outputs.is_prerelease }}
+          # Only the highest stable version becomes the repository's Latest release, as with npm's latest tag
+          make_latest: ${{ steps.latest.outputs.make_latest }}
           # Notes (with the correct previous tag) are appended to the body in the step
           # above; only fall back to GitHub's auto-pick for the very first release.
           generate_release_notes: ${{ steps.prev_version.outputs.prev_tag == '' }}
