@@ -12,6 +12,7 @@
 import { expect, test } from '@playwright/test';
 
 import { serveComponent, stopServer } from './helpers';
+import { ESM_SH_URL } from './infra';
 
 const SKIP = process.env['SKIP_COMPONENT_RENDER_TESTS'] === 'true';
 const MOUNT_TIMEOUT = 60_000;
@@ -135,10 +136,10 @@ test.describe('Component Rendering', () => {
     const importMap = JSON.parse(importMapMatch![1]);
     expect(importMap.imports).toBeDefined();
 
-    // Core dependencies should point to localhost:8088
+    // Core dependencies should point to the local esm.sh
     const imports = importMap.imports as Record<string, string>;
     for (const [specifier, url] of Object.entries(imports)) {
-      expect(url).toContain('localhost:8088');
+      expect(url).toContain(ESM_SH_URL);
       expect(specifier).toBeTruthy();
     }
   });

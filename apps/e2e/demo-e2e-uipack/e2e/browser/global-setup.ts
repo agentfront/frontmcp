@@ -11,8 +11,8 @@ import { execSync } from 'child_process';
 import * as http from 'http';
 import * as path from 'path';
 
-const VERDACCIO_URL = 'http://localhost:14873';
-const ESM_SH_URL = 'http://localhost:8088';
+import { COMPOSE_PROJECT, ESM_SH_URL, REGISTRY_URL as VERDACCIO_URL } from './infra';
+
 const DOCKER_DIR = path.resolve(__dirname, '../../docker');
 const WORKSPACE_ROOT = path.resolve(__dirname, '../../../../..');
 
@@ -87,12 +87,21 @@ async function warmUpEsmSh(): Promise<void> {
 }
 
 function publishPackage(pkgDir: string): void {
-  const distDir = path.join(WORKSPACE_ROOT, 'dist', pkgDir);
+  const distDir = path.join(WORKSPACE_ROOT, pkgDir, 'dist');
   console.log(`  [setup] Publishing ${pkgDir}...`);
-  exec(`npm publish --registry ${VERDACCIO_URL} --access public --tag e2e`, {
+  // npm asks for a login before it publishes; Verdaccio takes any token for the anonymous publish of @frontmcp/*
+  const auth = `--${VERDACCIO_URL.replace(/^http:/, '')}/:_authToken=e2e`;
+  exec(`npm publish --registry ${VERDACCIO_URL} --access public --tag e2e ${auth}`, {
     cwd: distDir,
     timeout: 30_000,
   });
+}
+
+/** Skip the component rendering tests on a machine without the infrastructure; on CI, where it must run, fail. */
+function skipComponentRenderTests(reason: string): void {
+  if (process.env['CI']) throw new Error(`[setup] ${reason}: the component rendering tests cannot run.`);
+  console.warn(`[setup] ${reason} — skipping component render tests.`);
+  process.env['SKIP_COMPONENT_RENDER_TESTS'] = 'true';
 }
 
 async function globalSetup(): Promise<void> {
@@ -100,8 +109,7 @@ async function globalSetup(): Promise<void> {
   try {
     exec('docker info', { timeout: 10_000 });
   } catch {
-    console.warn('[setup] Docker not available — skipping component render tests.');
-    process.env['SKIP_COMPONENT_RENDER_TESTS'] = 'true';
+    skipComponentRenderTests('Docker not available');
     return;
   }
 
@@ -109,13 +117,13 @@ async function globalSetup(): Promise<void> {
 
   // 2. Start Docker services
   try {
-    exec(`docker compose up -d --build --wait`, {
+    exec(`docker compose -p ${COMPOSE_PROJECT} up -d --build --wait`, {
       cwd: DOCKER_DIR,
       timeout: 180_000,
     });
   } catch (err) {
-    console.warn(`[setup] Docker compose failed — skipping component render tests: ${(err as Error).message}`);
-    process.env['SKIP_COMPONENT_RENDER_TESTS'] = 'true';
+    exec(`docker compose -p ${COMPOSE_PROJECT} down -v`, { cwd: DOCKER_DIR, timeout: 60_000 });
+    skipComponentRenderTests(`Docker compose failed: ${(err as Error).message}`);
     return;
   }
 
@@ -125,11 +133,11 @@ async function globalSetup(): Promise<void> {
 
   // 4. Build packages
   console.log('[setup] Building packages...');
-  exec('npx nx build ui', { timeout: 180_000 });
+  exec('npx nx run-many -t build -p lazy-zod uipack ui', { timeout: 300_000 });
 
-  // 5. Publish packages in dependency order
+  // 5. Publish packages in dependency order (uipack takes @frontmcp/lazy-zod as a peer)
   console.log('[setup] Publishing packages to Verdaccio...');
-  publishPackage('libs/utils');
+  publishPackage('libs/lazy-zod');
   publishPackage('libs/uipack');
   publishPackage('libs/ui');
 

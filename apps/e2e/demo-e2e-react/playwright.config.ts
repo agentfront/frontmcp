@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e/browser',
+  // Its own folder under the root test-results: Playwright clears its output folder when a run starts
+  outputDir: '../../../test-results/demo-e2e-react',
   testMatch: '**/*.pw.spec.ts',
   fullyParallel: false,
   workers: 1,
@@ -25,7 +27,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npx nx serve demo-e2e-react',
+    // Vite itself, not `nx serve`, whose server outlives the run and holds the port
+    command: 'npx vite --port 4402 --strictPort',
     port: 4402,
     timeout: 60_000,
     reuseExistingServer: !process.env['CI'],

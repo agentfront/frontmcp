@@ -73,6 +73,7 @@
     },
     "test:pw": {
       "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
       "options": {
         "command": "npx playwright test --config apps/e2e/demo-e2e-esm/playwright.config.ts",
         "cwd": "{workspaceRoot}"

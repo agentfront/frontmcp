@@ -10,4 +10,4 @@
 export const ESM_SERVER_PORT = 50413;
 
 /** Port for the Vite preview server */
-export const VITE_PORT = 4402;
+export const VITE_PORT = 4404;

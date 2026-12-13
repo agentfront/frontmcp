@@ -2,12 +2,13 @@ services:
   verdaccio:
     image: verdaccio/verdaccio:5
     ports:
-      - "14873:4873"
+      - "${UIPACK_E2E_REGISTRY_PORT:-14873}:4873"
     volumes:
       - ./verdaccio/config.yaml:/verdaccio/conf/config.yaml
       - verdaccio-storage:/verdaccio/storage
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:4873/-/ping"]
+      # 127.0.0.1: Verdaccio listens on IPv4, and localhost resolves to ::1 first in the image
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:4873/-/ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -18,7 +19,7 @@ services:
       context: ./esm-sh
       dockerfile: Dockerfile
     ports:
-      - "8088:8080"
+      - "${UIPACK_E2E_ESM_PORT:-8088}:8080"
     depends_on:
       verdaccio:
         condition: service_healthy

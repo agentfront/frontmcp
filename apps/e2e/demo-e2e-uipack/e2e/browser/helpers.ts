@@ -16,6 +16,8 @@ import {
   type UIConfig,
 } from '@frontmcp/uipack';
 
+import { ESM_SH_URL } from './infra';
+
 let server: http.Server | null = null;
 let serverUrl: string | null = null;
 
@@ -77,7 +79,7 @@ export async function stopServer(): Promise<void> {
   }
 }
 
-const LOCAL_ESM_SH_BASE = 'http://localhost:8088';
+const LOCAL_ESM_SH_BASE = ESM_SH_URL;
 
 /**
  * Import resolver that routes all bare imports to the local esm.sh instance.
@@ -102,7 +104,7 @@ export const localEsmResolver: ImportResolver = {
  * Patch CSP meta tag in HTML to allow the local esm.sh domain.
  *
  * The CSP validator in uipack rejects http:// domains, so we post-process
- * the HTML to inject http://localhost:8088 into the relevant directives.
+ * the HTML to inject the local esm.sh into the relevant directives.
  * This is test-only; production CSP behavior is unmodified.
  */
 function patchCspForLocalEsmSh(html: string): string {
@@ -110,12 +112,13 @@ function patchCspForLocalEsmSh(html: string): string {
     /(<meta\s+http-equiv="Content-Security-Policy"\s+content=")([^"]+)(")/i,
     (_match, prefix: string, csp: string, suffix: string) => {
       const directives = ['script-src', 'style-src', 'img-src', 'font-src', 'connect-src'];
-      let patched = csp;
+      // The shell escapes the quotes of 'self' as &#39;, whose ";" would end a directive early
+      let patched = csp.replace(/&#39;/g, "'");
       for (const directive of directives) {
         const re = new RegExp(`(${directive}\\s)([^;]+)`);
         patched = patched.replace(re, `$1$2 ${LOCAL_ESM_SH_BASE}`);
       }
-      return `${prefix}${patched}${suffix}`;
+      return `${prefix}${patched.replace(/'/g, '&#39;')}${suffix}`;
     },
   );
 }

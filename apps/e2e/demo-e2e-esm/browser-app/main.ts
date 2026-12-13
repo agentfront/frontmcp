@@ -58,25 +58,16 @@ async function main(): Promise<void> {
 
     app.textContent = 'Loading tools...';
 
-    // List tools
-    const { tools } = await client.listTools();
+    // List tools: a connect() client lists them as MCP tools
+    const tools = (await client.listTools()) as Array<{ name: string }>;
     const toolNames = tools.map((t) => t.name);
 
     // Call tools
-    const echoResult = await client.callTool({
-      name: 'esm.echo',
-      arguments: { message: 'browser-hello' },
-    });
+    const echoResult = await client.callTool('esm.echo', { message: 'browser-hello' });
 
-    const addResult = await client.callTool({
-      name: 'esm.add',
-      arguments: { a: 5, b: 7 },
-    });
+    const addResult = await client.callTool('esm.add', { a: 5, b: 7 });
 
-    const greetResult = await client.callTool({
-      name: 'multi.greet',
-      arguments: { name: 'Browser' },
-    });
+    const greetResult = await client.callTool('multi.greet', { name: 'Browser' });
 
     // List resources
     const { resources } = await client.listResources();

@@ -15,17 +15,19 @@ export default defineConfig({
       { find: '@frontmcp/auth/schemas', replacement: resolve(root, 'libs/auth/src/schemas.ts') },
       { find: '@frontmcp/auth', replacement: resolve(root, 'libs/auth/src/index.ts') },
       { find: '@frontmcp/di', replacement: resolve(root, 'libs/di/src/index.ts') },
-      { find: '@frontmcp/protocol', replacement: resolve(root, 'libs/protocol/src/index.ts') },
     ],
   },
   define: {
     'process.env.NODE_ENV': JSON.stringify('development'),
   },
   server: {
-    port: 4402,
+    port: 4404,
   },
+  // The specs open the page at 127.0.0.1, which a server listening on localhost alone (IPv6 first) refuses
   preview: {
-    port: 4402,
+    host: '127.0.0.1',
+    port: 4404,
+    strictPort: true,
   },
   build: {
     outDir: resolve(root, 'dist/apps/e2e/demo-e2e-esm-browser'),

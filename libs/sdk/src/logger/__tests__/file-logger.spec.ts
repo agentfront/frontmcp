@@ -192,6 +192,21 @@ describe('FileLogTransportInstance', () => {
     expect(files[0]).toMatch(/^frontmcp-/);
   });
 
+  it('writes no file, and does not throw, where os has no homedir() (a browser or a Worker)', () => {
+    delete process.env['FRONTMCP_LOG_DIR'];
+    delete process.env['FRONTMCP_HOME'];
+    jest.doMock('os', () => ({}));
+
+    try {
+      const transport = createTransport();
+
+      expect((transport as { fd?: number }).fd).toBeUndefined();
+      expect(() => transport.log(makeRecord())).not.toThrow();
+    } finally {
+      jest.dontMock('os');
+    }
+  });
+
   it('should silently degrade if log directory cannot be created', () => {
     // Point to an invalid path (file instead of directory)
     const blockingFile = path.join(tmpDir, 'not-a-dir');

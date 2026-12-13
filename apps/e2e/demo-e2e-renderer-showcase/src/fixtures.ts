@@ -297,8 +297,8 @@ This result is fundamental in probability theory, where the normal distribution 
     fixtures: [
       {
         name: 'URL Image',
-        description: 'Image loaded from URL',
-        content: 'https://picsum.photos/600/400',
+        description: 'Image loaded from URL (served by the showcase itself, so the tests need no network)',
+        content: `${location.origin}/fixtures/landscape.png`,
       },
       {
         name: 'SVG Data URI',

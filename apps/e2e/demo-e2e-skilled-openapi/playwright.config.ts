@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e/browser',
+  // Its own folder under the root test-results: Playwright clears its output folder when a run starts
+  outputDir: '../../../test-results/demo-e2e-skilled-openapi',
   testMatch: '**/*.pw.spec.ts',
   fullyParallel: false,
   workers: 1,

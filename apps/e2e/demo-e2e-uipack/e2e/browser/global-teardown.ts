@@ -6,6 +6,8 @@
 import { execSync } from 'child_process';
 import * as path from 'path';
 
+import { COMPOSE_PROJECT } from './infra';
+
 const DOCKER_DIR = path.resolve(__dirname, '../../docker');
 
 async function globalTeardown(): Promise<void> {
@@ -15,7 +17,7 @@ async function globalTeardown(): Promise<void> {
 
   console.log('[teardown] Stopping Docker infrastructure...');
   try {
-    execSync('docker compose down -v', {
+    execSync(`docker compose -p ${COMPOSE_PROJECT} down -v`, {
       cwd: DOCKER_DIR,
       timeout: 30_000,
       stdio: 'pipe',
