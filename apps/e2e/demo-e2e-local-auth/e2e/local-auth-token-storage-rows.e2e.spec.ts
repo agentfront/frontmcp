@@ -119,6 +119,10 @@ const CLUSTER_NODES = (process.env['REDIS_CLUSTER_NODES'] ?? '')
   .map((node) => node.trim())
   .filter(Boolean);
 const describeCluster = CLUSTER_NODES.length > 0 ? describe : describe.skip;
+// scripts/redis-cluster-specs.sh sets REDIS_CLUSTER_REQUIRED: there a missing cluster fails instead of skipping
+if (CLUSTER_NODES.length === 0 && process.env['REDIS_CLUSTER_REQUIRED']) {
+  throw new Error('REDIS_CLUSTER_REQUIRED is set, but REDIS_CLUSTER_NODES lists no node');
+}
 
 describeCluster('auth.tokenStorage row names on a Redis Cluster shared by two instances (#1504)', () => {
   const keyPrefix = `token-storage-rows-e2e:${Date.now()}:`;

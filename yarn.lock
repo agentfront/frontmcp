@@ -2717,13 +2717,13 @@ __metadata:
   dependencies:
     "@frontmcp/di": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     typescript: "npm:^5.9.3"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
     "@frontmcp/storage-sqlite": 1.15.5
     "@types/node": "*"
-    ioredis: ^5.0.0
+    ioredis: ^6.1.1
   peerDependenciesMeta:
     "@frontmcp/storage-sqlite":
       optional: true
@@ -2741,7 +2741,7 @@ __metadata:
     "@types/node": "npm:^24.0.0"
     reflect-metadata: "npm:^0.2.2"
     typescript: "npm:^5.0.0"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
     reflect-metadata: ^0.2.0
@@ -2772,7 +2772,7 @@ __metadata:
     "@frontmcp/utils": "npm:1.15.5"
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
   languageName: unknown
@@ -2782,7 +2782,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/host-express@workspace:libs/host-express"
   dependencies:
-    "@types/cors": "npm:^2.8.17"
+    "@types/cors": "npm:^2.8.19"
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
   peerDependencies:
@@ -2798,7 +2798,7 @@ __metadata:
   dependencies:
     "@types/node": "npm:^24.0.0"
     typescript: "npm:^5.0.0"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     zod: ^4.0.0
   languageName: unknown
@@ -2874,7 +2874,7 @@ __metadata:
   dependencies:
     "@frontmcp/sdk": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
-    ioredis: "npm:^5.8.0"
+    ioredis: "npm:^6.1.1"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
@@ -2888,7 +2888,7 @@ __metadata:
   dependencies:
     "@frontmcp/sdk": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
-    ioredis: "npm:^5.8.0"
+    ioredis: "npm:^6.1.1"
     reflect-metadata: "npm:^0.2.2"
   languageName: unknown
   linkType: soft
@@ -2903,7 +2903,7 @@ __metadata:
     "@frontmcp/protocol": "npm:1.15.5"
     "@frontmcp/sdk": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
-    acorn: "npm:^8.19.0"
+    acorn: "npm:^8.19.2"
     reflect-metadata: "npm:^0.2.2"
     vectoriadb: "npm:^2.3.4"
   peerDependencies:
@@ -2953,7 +2953,7 @@ __metadata:
   dependencies:
     "@frontmcp/sdk": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
-    ioredis: "npm:^5.8.0"
+    ioredis: "npm:^6.1.1"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
@@ -2993,7 +2993,7 @@ __metadata:
     "@enclave-vm/core": ^2.21.4
     "@frontmcp/lazy-zod": 1.15.5
     "@frontmcp/sdk": 1.15.5
-    undici: ^7.24.5
+    undici: ^8.14.1
   peerDependenciesMeta:
     "@enclave-vm/ast":
       optional: true
@@ -3088,16 +3088,16 @@ __metadata:
     "@frontmcp/uipack": "npm:1.15.5"
     "@frontmcp/utils": "npm:1.15.5"
     croner: "npm:11.1.0"
-    ioredis: "npm:^5.8.0"
-    jose: "npm:^6.3.0"
+    ioredis: "npm:^6.1.1"
+    jose: "npm:^6.3.1"
     reflect-metadata: "npm:^0.2.2"
     semver: "npm:^7.8.6"
     typescript: "npm:^5.9.3"
-    undici: "npm:^7.24.5"
+    undici: "npm:^8.14.1"
     vectoriadb: "npm:^2.3.4"
   peerDependencies:
     "@anthropic-ai/sdk": ^0.30.0 || ^0.78.0 || ^0.104.0
-    "@enclave-vm/core": ^2.16.0
+    "@enclave-vm/core": ^2.21.4
     "@frontmcp/host-express": 1.15.5
     "@frontmcp/observability": 1.15.5
     "@frontmcp/storage-sqlite": 1.15.5
@@ -3105,7 +3105,7 @@ __metadata:
     "@opentelemetry/sdk-trace-base": ^2.8.0
     "@types/node": "*"
     croner: ^11.0.0
-    ioredis: ^5.8.0
+    ioredis: ^6.1.1
     openai: ^4.0.0 || ^5.0.0 || ^6.0.0
     vectoriadb: ^2.3.4
   peerDependenciesMeta:
@@ -3165,8 +3165,8 @@ __metadata:
     "@nestjs/core": "npm:^12.6.3"
     "@nestjs/platform-express": "npm:^12.6.3"
     "@nestjs/platform-fastify": "npm:^12.6.3"
-    "@noble/ciphers": "npm:^2.4.0"
-    "@noble/hashes": "npm:^2.4.0"
+    "@noble/ciphers": "npm:^2.5.0"
+    "@noble/hashes": "npm:^2.5.0"
     "@nx/esbuild": "npm:24.1.1"
     "@nx/eslint": "npm:24.1.1"
     "@nx/eslint-plugin": "npm:24.1.1"
@@ -3189,7 +3189,7 @@ __metadata:
     "@swc/jest": "npm:~0.2.38"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/react": "npm:^16.3.3"
-    "@types/better-sqlite3": "npm:^7.6.13"
+    "@types/better-sqlite3": "npm:^9.6.0"
     "@types/jest": "npm:^30.0.0"
     "@types/node": "npm:^24.0.0"
     "@upstash/redis": "npm:^1.41.1"
@@ -3199,7 +3199,6 @@ __metadata:
     arktype: "npm:^3.0.4"
     autoprefixer: "npm:^10.7.1"
     better-sqlite3: "npm:^13.2.0"
-    content-type: "npm:^1.0.5"
     dompurify: "npm:^3.4.10"
     esbuild: "npm:^0.28.2"
     eslint: "npm:^10.16.0"
@@ -3211,12 +3210,12 @@ __metadata:
     hono: "npm:^4.13.23"
     husky: "npm:^9.1.7"
     identity-obj-proxy: "npm:^3.0.0"
-    ioredis: "npm:^5.11.1"
+    ioredis: "npm:^6.1.1"
     jest: "npm:~30.2.0"
     jest-environment-jsdom: "npm:~30.2.0"
     jest-environment-node: "npm:~30.2.0"
     jest-util: "npm:~30.2.0"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     jsonc-eslint-parser: "npm:^3.3.2"
     katex: "npm:^0.19.1"
     leaflet: "npm:^1.9.4"
@@ -3270,7 +3269,7 @@ __metadata:
   resolution: "@frontmcp/storage-sqlite@workspace:libs/storage-sqlite"
   dependencies:
     "@frontmcp/utils": "npm:1.15.5"
-    "@types/better-sqlite3": "npm:^7.6.13"
+    "@types/better-sqlite3": "npm:^9.6.0"
     typescript: "npm:^5.9.3"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
@@ -3292,7 +3291,7 @@ __metadata:
     "@swc/core": "npm:~1.16.30"
     "@swc/jest": "npm:~0.2.38"
     "@types/jest": "npm:^30.0.0"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     tslib: "npm:^2.9.1"
     typescript: "npm:^5.9.3"
   peerDependencies:
@@ -3384,7 +3383,7 @@ __metadata:
   dependencies:
     entities: "npm:^9.0.0"
     typescript: "npm:^5.9.3"
-    zod: "npm:^4.0.0"
+    zod: "npm:^4.6.7"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.5
     "@mdx-js/mdx": ^3.0.0
@@ -3414,8 +3413,8 @@ __metadata:
   resolution: "@frontmcp/utils@workspace:libs/utils"
   dependencies:
     "@enclave-vm/ast": "npm:^2.21.4"
-    "@noble/ciphers": "npm:^2.4.0"
-    "@noble/hashes": "npm:^2.4.0"
+    "@noble/ciphers": "npm:^2.5.0"
+    "@noble/hashes": "npm:^2.5.0"
     "@types/node": "npm:^24.0.0"
     js-yaml: "npm:^5.6.0"
     typescript: "npm:^5.0.0"
@@ -3423,7 +3422,7 @@ __metadata:
     "@frontmcp/lazy-zod": 1.15.5
     "@types/node": "*"
     "@upstash/redis": ^1.34.0
-    ioredis: ^5.0.0
+    ioredis: ^6.1.1
   peerDependenciesMeta:
     "@types/node":
       optional: true
@@ -3813,10 +3812,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@ioredis/commands@npm:1.10.0":
-  version: 1.10.0
-  resolution: "@ioredis/commands@npm:1.10.0"
-  checksum: 10c0/baf91e62d0e64ef2b5f7ca4413dc2456fe250e87483beac4a1c8ef1fe5ad0d2fcdeb9b89d4556d8ef6c7455c64a964359d729601fdb06b2f4c76c35dd59afa99
+"@ioredis/commands@npm:2.4.0":
+  version: 2.4.0
+  resolution: "@ioredis/commands@npm:2.4.0"
+  checksum: 10c0/cba1099ae3ace591edf673491ce6e23b57c4cda35f791461d37f33bb1f1a393f504c7604d8fc327aed259885667a1edb445ac9147c488d8abac1bfdd6bd8aa50
   languageName: node
   linkType: hard
 
@@ -4939,17 +4938,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/ciphers@npm:^2.4.0":
-  version: 2.4.0
-  resolution: "@noble/ciphers@npm:2.4.0"
-  checksum: 10c0/f8c0cfec0c96554a379385e0a851e4f4eb3ceb1ac645885d8f94f6e75b8d56233e4a434413cb2bf37ec08960cc05dad1ddf98d25311e990ea6505c56a1c1ca95
+"@noble/ciphers@npm:^2.5.0":
+  version: 2.5.0
+  resolution: "@noble/ciphers@npm:2.5.0"
+  checksum: 10c0/8c35b67c70275ec2ce9fdf74c6c3272d85a1ccd99cb28f2e0298762666864f881aa60c183b1d4fa8a5e8cbf7d63a4daa25cbf6f5ba0d04a666ae42879242265f
   languageName: node
   linkType: hard
 
-"@noble/hashes@npm:^2.4.0":
-  version: 2.4.0
-  resolution: "@noble/hashes@npm:2.4.0"
-  checksum: 10c0/f5820a38c52886073a69722a030688ad188bbacb822d01554545371259961c2b916266c57c013c2ce5a0d78aec977142fc68fd2a79be4c97b0644fcee9bb35f6
+"@noble/hashes@npm:^2.5.0":
+  version: 2.5.0
+  resolution: "@noble/hashes@npm:2.5.0"
+  checksum: 10c0/107dc0923367948e8ef08a61c1c86c60577ad355e6a551602c65cc63bbbc394c8be99ceb9d9615d4a2b4d990696df04ef7def58340ed64cef4e1357091ffb150
   languageName: node
   linkType: hard
 
@@ -7123,16 +7122,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/better-sqlite3@npm:^7.6.13":
-  version: 7.6.13
-  resolution: "@types/better-sqlite3@npm:7.6.13"
+"@types/better-sqlite3@npm:^9.6.0":
+  version: 9.6.0
+  resolution: "@types/better-sqlite3@npm:9.6.0"
   dependencies:
     "@types/node": "npm:*"
-  checksum: 10c0/c4336e7b92343eb0e988ded007c53fa9887b98a38d61175226e86124a1a2c28b1a4e3892873c5041e350b7bfa2901f85c82db1542c4f0eed1d3a899682c92106
+  checksum: 10c0/630273028a281addb0df36d204d0edcd0ab000f55ed89fdc742536a6ead4d4404287ebfb1714f5c58ec2f08fd508baf810e1d8f093ff9d480b9f3fb6495d141a
   languageName: node
   linkType: hard
 
-"@types/cors@npm:^2.8.17":
+"@types/cors@npm:^2.8.19":
   version: 2.8.19
   resolution: "@types/cors@npm:2.8.19"
   dependencies:
@@ -8914,12 +8913,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"acorn@npm:^8.19.0":
-  version: 8.19.0
-  resolution: "acorn@npm:8.19.0"
+"acorn@npm:^8.19.2":
+  version: 8.19.2
+  resolution: "acorn@npm:8.19.2"
   bin:
     acorn: bin/acorn
-  checksum: 10c0/21007e0ca638dd13d44a0ad26856b7a885cc6c4319cd2bc71694bc8ec3f0606c23ecd12b157e167f909d9d2b2d68d5b50fe3f54211b1aab7c3451a7c801fe62e
+  checksum: 10c0/516a1ece96b716c478762da1a65d89cd0ad4e9bd38626ca01bfad8f13b39d709d3fe709172cade7a6a64e025ffd12d14d17427bb44055d8680222e4738d51d76
   languageName: node
   linkType: hard
 
@@ -10285,13 +10284,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cluster-key-slot@npm:1.1.1":
-  version: 1.1.1
-  resolution: "cluster-key-slot@npm:1.1.1"
-  checksum: 10c0/079b1ae86b20e2d53308a877b08de5e830722a45c07810569d0dab4955bed569da33ac9f79998289d014adf02cca7223a0647cb0ee6548a12ab3c4f9beac1377
-  languageName: node
-  linkType: hard
-
 "cluster-key-slot@npm:1.1.2":
   version: 1.1.2
   resolution: "cluster-key-slot@npm:1.1.2"
@@ -10524,17 +10516,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"content-type@npm:^1.0.5, content-type@npm:~1.0.4":
-  version: 1.0.5
-  resolution: "content-type@npm:1.0.5"
-  checksum: 10c0/b76ebed15c000aee4678c3707e0860cb6abd4e680a598c0a26e17f0bfae723ec9cc2802f0ff1bc6e4d80603719010431d2231018373d4dde10f9ccff9dadf5af
-  languageName: node
-  linkType: hard
-
 "content-type@npm:^2.0.0, content-type@npm:^2.1.0":
   version: 2.1.0
   resolution: "content-type@npm:2.1.0"
   checksum: 10c0/f5d420f55fd0c7a7f7cbae9637777ce67a074aa79b489d8d9fee8599089592b5f8bb194e1d6885741fee20271034baca0d68d5419535b52d070c4f7e39f4b448
+  languageName: node
+  linkType: hard
+
+"content-type@npm:~1.0.4":
+  version: 1.0.5
+  resolution: "content-type@npm:1.0.5"
+  checksum: 10c0/b76ebed15c000aee4678c3707e0860cb6abd4e680a598c0a26e17f0bfae723ec9cc2802f0ff1bc6e4d80603719010431d2231018373d4dde10f9ccff9dadf5af
   languageName: node
   linkType: hard
 
@@ -14236,18 +14228,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ioredis@npm:^5.11.1, ioredis@npm:^5.8.0":
-  version: 5.11.1
-  resolution: "ioredis@npm:5.11.1"
+"ioredis@npm:^6.1.1":
+  version: 6.1.1
+  resolution: "ioredis@npm:6.1.1"
   dependencies:
-    "@ioredis/commands": "npm:1.10.0"
-    cluster-key-slot: "npm:1.1.1"
+    "@ioredis/commands": "npm:2.4.0"
     debug: "npm:4.4.3"
     denque: "npm:2.1.0"
     redis-errors: "npm:1.2.0"
-    redis-parser: "npm:3.0.0"
     standard-as-callback: "npm:2.1.0"
-  checksum: 10c0/a8b27043cf2c045dfc93f40a32ce24cf9f8b57799a37f4234c4b925c365ccf131629590f94a512f546fda2ba8ed034009c94c4933ecd44c50bc166636d929fd6
+  checksum: 10c0/994de9b9d88db5b790696b3955892fe8811bbede282835476b1dbeca96a73490597bdf8ee2f978ec7706410ebc425dd280a81ccffb754e5c588daf54a98e8674
   languageName: node
   linkType: hard
 
@@ -15138,10 +15128,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jose@npm:^6.3.0":
-  version: 6.3.0
-  resolution: "jose@npm:6.3.0"
-  checksum: 10c0/2aee88737a925ca93c96687b3ea6ed17494017c5fc38ead15fa84eaa9db9410aad8236823a6a949dc177bc51c2736a1acb64b47bd57cf6de8d547396f01552a1
+"jose@npm:^6.3.1":
+  version: 6.3.1
+  resolution: "jose@npm:6.3.1"
+  checksum: 10c0/3d5389b9de826b1ec2a51677ba41b986f2c034ee5505c39290ba8d5f925c46cd23e563c1fee39891b129060aeea99102ffabb0ad37ab3510d48cdd28479c15df
   languageName: node
   linkType: hard
 
@@ -19561,19 +19551,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"redis-errors@npm:1.2.0, redis-errors@npm:^1.0.0":
+"redis-errors@npm:1.2.0":
   version: 1.2.0
   resolution: "redis-errors@npm:1.2.0"
   checksum: 10c0/5b316736e9f532d91a35bff631335137a4f974927bb2fb42bf8c2f18879173a211787db8ac4c3fde8f75ed6233eb0888e55d52510b5620e30d69d7d719c8b8a7
-  languageName: node
-  linkType: hard
-
-"redis-parser@npm:3.0.0":
-  version: 3.0.0
-  resolution: "redis-parser@npm:3.0.0"
-  dependencies:
-    redis-errors: "npm:^1.0.0"
-  checksum: 10c0/ee16ac4c7b2a60b1f42a2cdaee22b005bd4453eb2d0588b8a4939718997ae269da717434da5d570fe0b05030466eeb3f902a58cf2e8e1ca058bf6c9c596f632f
   languageName: node
   linkType: hard
 
@@ -22206,6 +22187,13 @@ __metadata:
   version: 8.14.0
   resolution: "undici@npm:8.14.0"
   checksum: 10c0/dac88ed300cffff8ed7ad14c7607668b89e87594dee4362a6d936b0764fad4ac63607a7b77b0f2758c66be6094aa3ce567f2162478f9fbf5ccf47b8f8e447e84
+  languageName: node
+  linkType: hard
+
+"undici@npm:^8.14.1":
+  version: 8.14.1
+  resolution: "undici@npm:8.14.1"
+  checksum: 10c0/ce604ad22d8387b49a97d4e264f7ced1ec8468129baed6da7a9787ee5c90738726d6f14cfc70b983e23c4911df9c6b2f5b4a321ee85520598c0f755e01692d76
   languageName: node
   linkType: hard
 

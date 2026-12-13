@@ -17,6 +17,7 @@ interface PoolOptions {
 interface ProxyAgentOptions {
   uri: string;
   proxyTunnel: true;
+  allowH2: false;
   factory?: (origin: string, options: PoolOptions) => unknown;
 }
 
@@ -33,7 +34,10 @@ interface UndiciModule {
 /** The most hostname and address pairs whose agents a proxy keeps; the least recently used one is closed. */
 const MAX_PINNED_AGENTS = 64;
 
-/** The agents of one proxy: one for a URL whose host is sent as it is, one per hostname and checked address. */
+/**
+ * The agents of one proxy: one for a URL whose host is sent as it is, one per hostname and checked address. They speak
+ * HTTP/1.1 to the API, as Node's `fetch` does without a proxy, where undici 8 would offer HTTP/2.
+ */
 class EgressProxy {
   private readonly agent: Dispatcher;
   private readonly pinnedAgents = new Map<string, Dispatcher>();
@@ -42,7 +46,7 @@ class EgressProxy {
     readonly undici: UndiciModule,
     private readonly proxyUrl: string,
   ) {
-    this.agent = new undici.ProxyAgent({ uri: proxyUrl, proxyTunnel: true });
+    this.agent = new undici.ProxyAgent({ uri: proxyUrl, proxyTunnel: true, allowH2: false });
   }
 
   agentFor(hostname: string, address: LookupAddress | undefined): Dispatcher {
@@ -70,6 +74,7 @@ class EgressProxy {
     return new this.undici.ProxyAgent({
       uri: this.proxyUrl,
       proxyTunnel: true,
+      allowH2: false,
       factory: (origin, options) => {
         if (new URL(origin).hostname !== hostname) return new this.undici.Pool(origin, options);
         const connect: Connector = (connectOptions, callback) => {

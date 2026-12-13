@@ -175,6 +175,17 @@ each spec it left as it is, to the same version, and install again. The automati
 project; without it the CLI says `No automatic fix ran` and lists every entry for you. A 2.0 pre-release project gets
 the fixes again, and they leave code they already changed as it is.
 
+In the same edit as the FrontMCP packages, it raises each package below that a package.json lists at a lower version
+to the range 2.0 takes for it, keeping the spec's `^`, `~` or exact form, and prints them under `Peers raised`: npm's
+install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds none the project doesn't list.
+
+- `@enclave-vm/ast@^2.21.4`, `@enclave-vm/browser@^2.21.4`, `@enclave-vm/core@^2.21.4` and `undici@^8.14.1` (BC2-173)
+- `ioredis@^6.1.1` (BC2-195)
+- `@enclave-vm/core@^2.21.4` (BC2-196)
+
+Without the CLI, move them in the install that moves FrontMCP, naming only the ones your package.json lists, for
+example `npm i @frontmcp/sdk@^2.0.0 ioredis@^6.1.1` (`yarn add` or `pnpm add` with the same specifiers).
+
 **3. What the automatic fixes change.** Each fix edits TypeScript and JavaScript source (not Markdown, JSON or YAML),
 and only code it can read as a literal; what it can't read, it lists.
 
@@ -200,7 +211,8 @@ checks (install, type-check, tests) and commit. Type errors and failing tests he
 manager installs only when your project lists them. Phase 3 says which ones your project needs: `express`, `cors`
 and `@frontmcp/host-express` (BC2-002), `croner`, `ioredis` and `vectoriadb` (BC2-051), `@upstash/redis`
 (BC2-052), `@modelcontextprotocol/client` (BC2-163), `@frontmcp/plugin-skilled-openapi` in a managed
-Worker (BC2-165), and the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
+Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), ioredis 6 for Redis
+(BC2-195), and the `@enclave-vm/core` range of the SDK (BC2-196). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
 imports it.
 
@@ -214,7 +226,7 @@ Find the entries of an area:
 
 | Area                                                           | Entries                                                                                                                                                 |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173                   |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196 |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                  |
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                        |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                      |
@@ -228,7 +240,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                             |
 | Skills                                                         | BC2-008                                                                                                                                                 |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189                                                                                                             |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184                                                                |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                       |
 | Observability                                                  | BC2-048, BC2-187                                                                                                                                        |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                        |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188                                                                                                    |
@@ -1881,23 +1893,75 @@ registry has, registry access for the build machine (`.npmrc`), or remove a depe
 **Package:** `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-173-frontmcpplugin-skilled-openapis-optional-enclave-and-undici-peers-have-version-ranges)
 
 **Applies when:** the project installs `@frontmcp/plugin-skilled-openapi` and has `@enclave-vm/ast`,
-`@enclave-vm/browser` or `@enclave-vm/core` below 2.21.4, or `undici` outside `^7.24.5` (6.x, 7.0 to 7.24.4, 8.x):
+`@enclave-vm/browser` or `@enclave-vm/core` below 2.21.4, or `undici` outside `^8.14.1` (6.x, 7.x, 8.0 to 8.14.0):
 
 ```bash
 rg -n -g 'package.json' '"(@frontmcp/plugin-skilled-openapi|@enclave-vm/[^"]+|undici)"\s*:'
 npm ls @enclave-vm/core @enclave-vm/ast @enclave-vm/browser undici
 ```
 
-**Change:** the plugin's optional peers now have ranges, `^2.21.4` and `^7.24.5`, and npm refuses (`ERESOLVE`) a project
-that has one outside them (yarn and pnpm warn). Move the copies you have into the ranges, listing only the packages the
-project has. A project that keeps undici 8 for its own code installs with `npm install --legacy-peer-deps`.
+**Change:** the plugin's optional peers now have ranges, `^2.21.4` and `^8.14.1`, and npm refuses (`ERESOLVE`) a project
+that has one outside them (yarn and pnpm warn). `frontmcp upgrade` (Phase 2) already raised the copies a package.json
+lists; by hand, move the ones the project has. A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
 
 ```bash
-npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^7.24.5
+npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
 ```
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/plugin-skilled-openapi`, and `npm ls`
 above shows versions in those ranges.
+
+#### BC2-195: Redis connections run on ioredis 6
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth, @frontmcp/utils, @frontmcp/plugin-cache, @frontmcp/plugin-remember, @frontmcp/plugin-approval` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-195-redis-connections-run-on-ioredis-6)
+
+**Applies when:** the project lists `ioredis`, or FrontMCP connects to Redis (`redis`, `redis.cluster`, or a Redis
+store of the cache, Remember or approval plugin):
+
+```bash
+rg -n -g 'package.json' '"ioredis"\s*:'
+npm ls ioredis
+```
+
+**Change:** `frontmcp upgrade` (Phase 2) already raised an `ioredis` a package.json lists to `^6.1.1`; by hand, move it
+to 6. Check your own ioredis code against ioredis's v5 to v6 upgrade notes. FrontMCP's connections now speak RESP3
+(`HELLO 3`), falling back to RESP2 on Redis before 6, and reconnect with a backoff of up to 5 s (2 s in 1.x). Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with
+`protocol: 2`, or, for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
+
+```bash
+npm i ioredis@^6.1.1
+```
+
+```ts
+// only behind a proxy that refuses HELLO: @FrontMcp({ redis }) with a client that keeps RESP2
+import { Redis } from 'ioredis';
+
+const redis = { client: new Redis(process.env.REDIS_URL!, { protocol: 2 }) };
+```
+
+**Verify:** `npm ls ioredis` shows 6.x only, the server starts with no Redis connection error, and
+`redis-cli CLIENT LIST` shows FrontMCP's connections with `lib-name=ioredis`, `lib-ver=6.x` and `resp=3` (`resp=2`
+where you kept RESP2).
+
+#### BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-196-frontmcpsdks-optional-enclave-vmcore-peer-is-2214)
+
+**Applies when:** the project has `@enclave-vm/core` below 2.21.4:
+
+```bash
+npm ls @enclave-vm/core
+```
+
+**Change:** `frontmcp upgrade` (Phase 2) already raised an `@enclave-vm/core` a package.json lists into the SDK's range;
+by hand, move it there. npm refuses (`ERESOLVE`) one below it (yarn and pnpm warn).
+
+```bash
+npm i @enclave-vm/core@^2.21.4
+```
+
+**Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/sdk`, and `npm ls @enclave-vm/core` shows
+2.21.4 or later.
 
 ### Removals
 

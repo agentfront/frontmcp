@@ -12,7 +12,7 @@ import {
   findCatalogFiles,
   loadBreakingChanges,
 } from '../breaking-changes';
-import { parseVersion, UpgradeError } from '../versions';
+import { parseRange, parseVersion, UpgradeError } from '../versions';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 
@@ -91,6 +91,13 @@ describe('breaking-changes catalog', () => {
         since: 'version',
       });
     }
+  });
+
+  it('gives each peer an entry raises a range frontmcp upgrade can move to', () => {
+    const ranges = entriesInTwo.flatMap((entry) =>
+      Object.entries(entry.peerRanges ?? {}).map(([name, range]) => ({ id: entry.id, name, range })),
+    );
+    expect(ranges.filter(({ range }) => !parseRange(range))).toEqual([]);
   });
 
   it('names only automatic fixes the CLI has, each for one entry', () => {

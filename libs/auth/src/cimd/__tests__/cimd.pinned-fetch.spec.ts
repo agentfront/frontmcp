@@ -173,13 +173,16 @@ describe('CIMD and JWKS answers whose body is not read', () => {
 
 describe('fetchPinnedTo', () => {
   const DISPATCHER = Symbol.for('undici.globalDispatcher.1');
+  const UNDICI_8_DISPATCHER = Symbol.for('undici.globalDispatcher.2');
   const globals = globalThis as Record<symbol, unknown>;
   const checked = ANSWERS['client.example.com'];
   let installedDispatcher: unknown;
+  let installedUndici8Dispatcher: unknown;
   let environment: NodeJS.ProcessEnv;
 
   beforeEach(() => {
     installedDispatcher = globals[DISPATCHER];
+    installedUndici8Dispatcher = globals[UNDICI_8_DISPATCHER];
     environment = process.env;
     process.env = { ...environment };
     for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) delete process.env[name];
@@ -189,6 +192,7 @@ describe('fetchPinnedTo', () => {
 
   afterEach(() => {
     globals[DISPATCHER] = installedDispatcher;
+    globals[UNDICI_8_DISPATCHER] = installedUndici8Dispatcher;
     process.env = environment;
     jest.restoreAllMocks();
   });
@@ -199,6 +203,12 @@ describe('fetchPinnedTo', () => {
     const agent = new (class Agent {})() as Record<symbol, unknown>;
     agent[optionsKey] = options;
     return agent;
+  }
+
+  /** What undici 8 installs: `dispatcher` for Node's fetch behind a Dispatcher1Wrapper, and under its own symbol. */
+  function installWithUndici8(dispatcher: object): void {
+    globals[DISPATCHER] = new (class Dispatcher1Wrapper {})();
+    globals[UNDICI_8_DISPATCHER] = dispatcher;
   }
 
   /** `fetchPinnedTo` from a fresh module, whose one-time warning hasn't been given yet. */
@@ -264,5 +274,20 @@ describe('fetchPinnedTo', () => {
     globals[DISPATCHER] = new (class EnvHttpProxyAgent {})();
 
     expect(fetchPinnedTo(checked)).not.toBe(fetch);
+  });
+
+  it('pins through the plain Agent undici 8 installs when it loads before fetch is used', () => {
+    installWithUndici8(agentWith({ maxOrigins: Infinity, connect: undefined, tls: undefined }));
+
+    expect(fetchPinnedTo(checked)).not.toBe(fetch);
+    expect(mockPinnedFetch).toHaveBeenCalledWith(checked);
+  });
+
+  it("keeps plain fetch through a ProxyAgent set with undici 8's setGlobalDispatcher", () => {
+    installWithUndici8(new (class ProxyAgent {})());
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    expect(fetchPinnedTo(checked)).toBe(fetch);
+    expect(mockPinnedFetch).not.toHaveBeenCalled();
   });
 });

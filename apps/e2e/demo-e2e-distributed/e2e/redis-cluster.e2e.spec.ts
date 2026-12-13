@@ -24,6 +24,10 @@ const CLUSTER_NODES = (process.env['REDIS_CLUSTER_NODES'] ?? '')
   .filter(Boolean);
 const SKIP = CLUSTER_NODES.length === 0 || shouldSkipDistributedTests();
 const describeCluster = SKIP ? describe.skip : describe;
+// scripts/redis-cluster-specs.sh sets REDIS_CLUSTER_REQUIRED: there a missing cluster fails instead of skipping
+if (CLUSTER_NODES.length === 0 && process.env['REDIS_CLUSTER_REQUIRED']) {
+  throw new Error('REDIS_CLUSTER_REQUIRED is set, but REDIS_CLUSTER_NODES lists no node');
+}
 
 const SHARED_ENV = {
   // Every instance must decrypt the session ids the others mint.

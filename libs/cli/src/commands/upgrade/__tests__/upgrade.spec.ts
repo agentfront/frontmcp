@@ -211,6 +211,23 @@ describe('frontmcp upgrade', () => {
     expect(JSON.parse(readProject(root)['package.json']).dependencies['@frontmcp/sdk']).toBe('^1.14.0');
   });
 
+  it('names the peers it left as they are when the install then fails', async () => {
+    const manifest = { ...ROOT_MANIFEST, dependencies: { ...ROOT_MANIFEST.dependencies, ioredis: '5.x' } };
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    const { value } = services({
+      cliVersion: '2.0.0',
+      install: jest.fn(async () => Promise.reject(new Error('yarn exited with code 1'))),
+    });
+
+    const failure = runUpgrade({ cwd: root, to: '2.0.0' }, value);
+
+    await expect(failure).rejects.toThrow(
+      'raise these peers, left as they are, to the range Phase 2 of `frontmcp upgrade --guide` gives each, then run ' +
+        '`yarn install` again:\n  package.json  ioredis 5.x  (BC2-195)',
+    );
+    expect(JSON.parse(readProject(root)['package.json']).dependencies.ioredis).toBe('5.x');
+  });
+
   it('changes nothing when the CLI is older than the target, and prints the command for the target CLI', async () => {
     const { value, lines, install } = services({ cliVersion: '1.14.0', lookupVersion: async () => '1.16.0' });
 
@@ -270,6 +287,46 @@ describe('frontmcp upgrade', () => {
     expect(output).toContain('BREAKING_CHANGES.v1.md#bc-058-114-baselayout-styles-inline');
     expect(output).toContain('BREAKING_CHANGES.v2.md#bc2-001-');
     expect(output).not.toMatch(/BREAKING_CHANGES\.v1\.md#bc2-/);
+  });
+
+  it('raises the peers the 2.0 entries take that a package.json lists, in the same edit, and adds none', async () => {
+    const manifest = {
+      ...ROOT_MANIFEST,
+      dependencies: { ...ROOT_MANIFEST.dependencies, ioredis: '^5.4.0', '@enclave-vm/core': '2.16.0' },
+      devDependencies: { ...ROOT_MANIFEST.devDependencies, undici: '~7.30.0' },
+      optionalDependencies: { '@enclave-vm/ast': '^2.22.0', '@enclave-vm/browser': '2.x' },
+    };
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    const { value, lines, install } = services({ cliVersion: '2.0.0' });
+
+    const result = await runUpgrade({ cwd: root, to: '2.0.0' }, value);
+
+    expect(result.peers.bumps.map((bump) => `${bump.field} ${bump.name} ${bump.from} -> ${bump.to}`)).toEqual([
+      'dependencies ioredis ^5.4.0 -> ^6.1.1',
+      'dependencies @enclave-vm/core 2.16.0 -> 2.21.4',
+      'devDependencies undici ~7.30.0 -> ~8.14.1',
+    ]);
+    const after = JSON.parse(readProject(root)['package.json']);
+    expect(after.dependencies).toEqual({
+      ...manifest.dependencies,
+      '@frontmcp/sdk': '^2.0.0',
+      '@frontmcp/storage-sqlite': '^2.0.0',
+      'better-sqlite3': '^12.6.2',
+      ioredis: '^6.1.1',
+      '@enclave-vm/core': '2.21.4',
+    });
+    expect(after.devDependencies).toEqual({ frontmcp: '2.0.0', '@frontmcp/testing': '^2.0.0', undici: '~8.14.1' });
+    expect(after.optionalDependencies).toEqual(manifest.optionalDependencies);
+    expect(JSON.parse(readProject(root)['packages/tools/package.json'])).toEqual({
+      name: 'tools',
+      dependencies: { '@frontmcp/sdk': '~2.0.0' },
+    });
+    expect(install).toHaveBeenCalledTimes(1);
+    const output = lines.join('\n');
+    expect(output).toContain('Peers raised to the range 2.0.0 takes (3)');
+    expect(output).toContain('package.json  ioredis ^5.4.0 -> ^6.1.1  (BC2-195)');
+    expect(output).toContain('package.json  @enclave-vm/core 2.16.0 -> 2.21.4  (BC2-173, BC2-196)');
+    expect(output).toContain('left as is: package.json  @enclave-vm/browser 2.x  (BC2-173)');
   });
 
   it('runs only the 2.0 fixes for a project on a 2.0.0 pre-release, and none for one on 2.0.0', async () => {

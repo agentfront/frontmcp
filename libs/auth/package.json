@@ -121,7 +121,7 @@
     "@frontmcp/lazy-zod": "1.15.5",
     "@frontmcp/storage-sqlite": "1.15.5",
     "@types/node": "*",
-    "ioredis": "^5.0.0"
+    "ioredis": "^6.1.1"
   },
   "peerDependenciesMeta": {
     "@frontmcp/storage-sqlite": {
@@ -137,7 +137,7 @@
   "dependencies": {
     "@frontmcp/di": "1.15.5",
     "@frontmcp/utils": "1.15.5",
-    "jose": "^6.3.0"
+    "jose": "^6.3.1"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

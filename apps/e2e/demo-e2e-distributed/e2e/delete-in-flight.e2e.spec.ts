@@ -28,6 +28,10 @@ const CLUSTER_NODES = (process.env['REDIS_CLUSTER_NODES'] ?? '')
   .split(',')
   .map((node) => node.trim())
   .filter(Boolean);
+// scripts/redis-cluster-specs.sh sets REDIS_CLUSTER_REQUIRED: there a missing cluster fails instead of skipping
+if (CLUSTER_NODES.length === 0 && process.env['REDIS_CLUSTER_REQUIRED']) {
+  throw new Error('REDIS_CLUSTER_REQUIRED is set, but REDIS_CLUSTER_NODES lists no node');
+}
 const INBOX_LINK = /question inbox sign-in link: (\S+)/;
 /** HA keys of their own, so other servers on a shared Redis Cluster never receive this spec's messages. */
 const HA_KEY_PREFIX = 'mcp:ha:e2e-delete-in-flight:';

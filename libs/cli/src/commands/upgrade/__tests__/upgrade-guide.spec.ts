@@ -74,6 +74,16 @@ describe(UPGRADE_GUIDE_FILE, () => {
     }
   });
 
+  it('names in Phase 2 every peer an entry raises, at its range', () => {
+    const phaseTwo = guide.slice(guide.indexOf('## Phase 2'), guide.indexOf('## Phase 3'));
+    const peers = catalog.flatMap((entry) =>
+      Object.entries(entry.peerRanges ?? {}).map(([name, range]) => `${entry.id} ${name}@${range}`),
+    );
+
+    expect(peers.length).toBeGreaterThan(0);
+    expect(peers.filter((peer) => !phaseTwo.includes(`\`${peer.split(' ')[1]}\``))).toEqual([]);
+  });
+
   it('has no TODO left', () => {
     expect(guide.split('\n').filter((line) => /\bTODO\b/.test(line))).toEqual([]);
   });

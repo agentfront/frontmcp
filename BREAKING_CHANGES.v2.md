@@ -2602,20 +2602,20 @@ npx frontmcp build --target vercel
 
 **Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/plugin-skilled-openapi` declares its optional peers `@enclave-vm/ast`, `@enclave-vm/browser` and `@enclave-vm/core` as `*` and `undici` as `>=6`. In 2.0 they are `^2.21.4` and `^7.24.5`: the Enclave release the plugin is built and tested with, and the undici range `@frontmcp/sdk` itself depends on (the plugin's tests run on undici 7.30). The old ranges also admitted versions no FrontMCP release was tested with: undici 6, undici before 7.10 (which has no `proxyTunnel` option, the one the egress proxy passes; its `ProxyAgent` tunnels anyway) and every later major. npm checks an optional peer that is installed, so `npm install` now refuses (`ERESOLVE`) a project that has one of these packages outside its range: an `@enclave-vm` package below 2.21.4, or `undici` 6.x, 7.0 to 7.24.4 or 8.x. Yarn and pnpm report the mismatch as a warning and install. A project without these packages, or with them in range, is not affected: the plugin still loads Enclave only for `run_workflow` and undici only for `outbound.egressProxy`. To prepare: move the copies you have into the ranges (`npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^7.24.5`, `yarn add ...` or `pnpm add ...` with the same specifiers, listing only the packages you have). A project that keeps undici 8 for its own code installs with `npm install --legacy-peer-deps`.
+In 1.x `@frontmcp/plugin-skilled-openapi` declares its optional peers `@enclave-vm/ast`, `@enclave-vm/browser` and `@enclave-vm/core` as `*` and `undici` as `>=6`. In 2.0 they are `^2.21.4` and `^8.14.1`: the Enclave release the plugin is built and tested with, and the undici range `@frontmcp/sdk` itself depends on in 2.0, undici's current major (the plugin's tests run on undici 8.14; undici 8 needs Node.js 22.19, and FrontMCP 2.0 needs 24). The old ranges also admitted versions no FrontMCP release was tested with: undici 6, undici before 7.10 (which has no `proxyTunnel` option, the one the egress proxy passes; its `ProxyAgent` tunnels anyway) and every later major. npm checks an optional peer that is installed, so `npm install` now refuses (`ERESOLVE`) a project that has one of these packages outside its range: an `@enclave-vm` package below 2.21.4, or `undici` 6.x, 7.x or 8.0 to 8.14.0. Yarn and pnpm report the mismatch as a warning and install. A project without these packages, or with them in range, is not affected: the plugin still loads Enclave only for `run_workflow` and undici only for `outbound.egressProxy`, whose requests to the API stay on HTTP/1.1, as without a proxy, where undici 8 would offer HTTP/2. To prepare: `frontmcp upgrade` raises the copies your package.json files list into these ranges, in the same edit as FrontMCP; by hand, move them (`npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1`, `yarn add ...` or `pnpm add ...` with the same specifiers, listing only the packages you have). A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
 
 **Before:**
 
 ```bash
 # 1.x: npm installs the plugin next to any undici or @enclave-vm version
-npm i undici@6.29.2 @frontmcp/plugin-skilled-openapi
+npm i undici@7.30.5 @frontmcp/plugin-skilled-openapi
 ```
 
 **After:**
 
 ```bash
-# 2.0: npm refuses undici outside ^7.24.5 (ERESOLVE); install one in range
-npm i undici@^7.24.5 @frontmcp/plugin-skilled-openapi
+# 2.0: npm refuses undici outside ^8.14.1 (ERESOLVE); install one in range
+npm i undici@^8.14.1 @frontmcp/plugin-skilled-openapi
 ```
 
 **Automatic fix:** no
@@ -2855,6 +2855,50 @@ monaco.languages.typescript.typescriptDefaults.addExtraLib(results[0].content);
 const { results } = await fetcher.fetchBatch({ imports });
 for (const file of results[0].files)
   monaco.languages.typescript.typescriptDefaults.addExtraLib(file.content, file.path);
+```
+
+**Automatic fix:** no
+
+## BC2-195: Redis connections run on ioredis 6
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium
+
+In 1.x `@frontmcp/sdk`, `@frontmcp/auth` and `@frontmcp/utils` take ioredis 5 as their optional peer (`^5.8.0`, `^5.0.0`), and `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember` and `@frontmcp/plugin-approval` depend on ioredis 5. In 2.0 the peer is `^6.1.1` and the plugins depend on ioredis `^6.1.1`, so every Redis connection FrontMCP opens runs on ioredis 6, and a project `frontmcp create` scaffolds with Redis lists `ioredis: ^6.1.1`. npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that lists ioredis 5; Yarn and pnpm warn and install. What ioredis 6 changes on a connection FrontMCP opens: it sends `HELLO 3` and speaks RESP3, falling back to RESP2 when the server answers `NOPROTO` or an unknown-command error (Redis before 6), so a proxy that refuses `HELLO` with another error fails the connection, where ioredis 5 connected. The replies FrontMCP reads keep their shapes (ioredis's default `replyMapping: 'legacy'`), and sessions, pub/sub, Lua scripts and Redis Cluster work as before. A dropped connection reconnects after a delay that doubles from 50 ms up to 5 s, plus up to 199 ms of jitter, where ioredis 5 added 50 ms each attempt up to 2 s; a command still fails after 3 retries (`maxRetriesPerRequest: 3`). TCP keep-alive probes start after 30 s idle, where ioredis 5 left the delay to the operating system (2 hours on Linux). A client you pass in (`redis.client`) keeps the options you made it with. ioredis 6 needs Node.js 20, and FrontMCP 2.0 needs 24. To prepare: `frontmcp upgrade` raises an `ioredis` your package.json files list to `^6.1.1`, in the same edit as FrontMCP; by hand, move it (`npm i ioredis@^6.1.1`, or `yarn add` / `pnpm add` with the same specifier). Read ioredis's v5 to v6 upgrade notes for your own code that uses it. Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with `protocol: 2` (`redis: { client: new Redis(process.env.REDIS_URL, { protocol: 2 }) }`), which every connection FrontMCP makes from it keeps; for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
+
+**Before:**
+
+```bash
+# 1.x: the SDK's optional ioredis peer is ioredis 5
+npm i ioredis@5.11.1 @frontmcp/sdk
+```
+
+**After:**
+
+```bash
+# 2.0: npm refuses ioredis 5 (ERESOLVE); install ioredis 6
+npm i ioredis@^6.1.1 @frontmcp/sdk
+```
+
+**Automatic fix:** no
+
+## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.4`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.3; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.4`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.4`, or `yarn add` / `pnpm add` with the same specifier).
+
+**Before:**
+
+```bash
+# 1.x: the SDK takes any @enclave-vm/core 2.16 or later
+npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
+```
+
+**After:**
+
+```bash
+# 2.0: npm refuses @enclave-vm/core below 2.21.4 (ERESOLVE); install one in range
+npm i @enclave-vm/core@^2.21.4 @frontmcp/sdk
 ```
 
 **Automatic fix:** no

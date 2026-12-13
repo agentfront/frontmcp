@@ -26,7 +26,7 @@ An authenticated task management MCP server with CRUD tools, a Redis-backed prov
   },
   "dependencies": {
     "@frontmcp/sdk": "^2.0.0",
-    "ioredis": "^5.4.0",
+    "ioredis": "^6.1.1",
     "zod": "^4.0.0",
   },
   "devDependencies": {
