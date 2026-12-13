@@ -121,6 +121,39 @@ describe('frontmcp project commands (issue #409)', () => {
     expect(captured.payload.options.count).toBe('3');
   });
 
+  it('passes no default for --no-x declared before --x, and takes negative numbers as values (BC2-190)', async () => {
+    await mkdir(path.join(tmp, 'scripts'), { recursive: true });
+    const outFile = path.join(tmp, 'out.json');
+    await writeFile(
+      path.join(tmp, 'scripts', 'echo.js'),
+      `require('fs').writeFileSync(${JSON.stringify(outFile)}, process.env.FRONTMCP_PROJECT_COMMAND);\n`,
+    );
+    await writeFile(
+      path.join(tmp, 'frontmcp.config.json'),
+      JSON.stringify({
+        name: 'demo',
+        deployments: [{ target: 'node' }],
+        cli: {
+          commands: {
+            paint: {
+              entry: './scripts/echo.js',
+              arguments: [{ name: 'offsets', variadic: true }],
+              options: [{ flags: '--no-color' }, { flags: '--color' }, { flags: '--level [n]' }],
+            },
+          },
+        },
+      }),
+    );
+
+    const { exitCode, stderr } = runFrontmcpIn(tmp, ['paint', '1', '-2', '--level', '-7']);
+    expect(stderr).toBe('');
+    expect(exitCode).toBe(0);
+
+    const payload = JSON.parse(await readFile(outFile)) as { positionals: unknown[]; options: Record<string, unknown> };
+    expect(payload.positionals).toEqual([['1', '-2']]);
+    expect(payload.options).toEqual({ level: '-7' });
+  });
+
   it('propagates a non-zero exit from the runner without re-printing the error stack', async () => {
     await mkdir(path.join(tmp, 'scripts'), { recursive: true });
     await writeFile(path.join(tmp, 'scripts', 'fail.js'), `process.exit(7);\n`);

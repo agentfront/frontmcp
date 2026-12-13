@@ -2859,6 +2859,72 @@ for (const file of results[0].files)
 
 **Automatic fix:** no
 
+## BC2-190: The frontmcp CLI parses its command line with commander 15
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x the `frontmcp` CLI parses its command line with commander 13, and the CLI that `frontmcp build --target cli` generates inlines it. In 2.0 both use commander 15. The built-in commands keep their flags, defaults and help, with three differences: a negative number is a value after an option that takes an optional or variadic value, and among variadic arguments (`frontmcp test a -3`, a generated CLI's `--ids 1 -2`), where 1.x failed with `unknown option '-3'`; a project command in `cli.commands` of `frontmcp.config` that declares `--no-<name>` before `--<name>` no longer defaults the option to `true`, so it is unset, as it already was with `--<name>` first (a lone `--no-<name>` still defaults to `true`); and the `too many arguments` error lists the extra arguments. `createProgram()` returns a commander 15 `Command`. commander 15 ships ES modules only, which Node 24 loads with `require()`; importing `frontmcp` for `defineConfig` or `loadFrontMcpConfig` does not load it, only `createProgram()` does, so a Jest spec that calls `createProgram()` in process needs Jest to compile `commander`, as for `entities` (BC2-158). To prepare: give a `--no-<name>` option declared before its `--<name>` `"default": true` to keep its 1.x default.
+
+**Before:**
+
+```json
+// 1.x: frontmcp.config.json; color defaulted to true because --no-color comes first
+{ "options": [{ "flags": "--no-color" }, { "flags": "--color" }] }
+```
+
+**After:**
+
+```json
+// 2.0: the default is set where it is meant
+{ "options": [{ "flags": "--no-color", "default": true }, { "flags": "--color" }] }
+```
+
+**Automatic fix:** no
+
+## BC2-191: frontmcp install takes a setup step's default on an empty answer
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x the `frontmcp` CLI asks its questions with `@clack/prompts` 0.10. In the setup questions of `frontmcp install`, Enter on an empty text answer submitted the step's description, which the prompt shows as a placeholder: the description was written to the app's `.env` (in `~/.frontmcp/apps/<name>/`) in place of the step's default, and a required step without a default accepted it. In 2.0 the CLI uses `@clack/prompts` 1: Enter on an empty answer takes the step's default (`jsonSchema.default`), and a required step without one asks again with `This field is required.`. Unchanged: `frontmcp install --yes`, which takes every default without asking, and the questions and answers of `frontmcp create`; select prompts now show a line of key hints under the options. To prepare: nothing in code. Check the `.env` of an app installed interactively on 1.x for a value that is its step's description, and type the value you want, or press Enter for the default, when you install it again.
+
+**Before:**
+
+```bash
+# 1.x: Enter on an empty "Region" step (description "Cloud region to deploy to", default us-east-1)
+REGION='Cloud region to deploy to'
+```
+
+**After:**
+
+```bash
+# 2.0: the same keys
+REGION=us-east-1
+```
+
+**Automatic fix:** no
+
+## BC2-192: A scaffolded project takes the latest toolchain
+
+**Package:** `frontmcp`, `@frontmcp/nx` | **Category:** change | **Severity:** low
+
+In 1.x `frontmcp create` and the `@frontmcp/nx` generators write TypeScript `^5.5.3` (`~5.9.2` in Nx workspaces), `@types/node` `^24.0.0`, swc 1.15, Prettier 3.6, `@mui/material` 7 in UI packages, an Nx `tsconfig.base.json` with `baseUrl` and `moduleResolution: node`, Redis 7 in `ci/docker-compose.yml`, and older majors of the GitHub Actions in their workflows. In 2.0 they write the latest release of each: TypeScript 6 (`^6.0.3`, `~6.0.3` in Nx workspaces; not 7, which Nx 24 does not accept), `@types/node` `^24.19.5` (Node.js 24 stays the minimum, and `engines` stay `>=24`), jest 30.5, swc 1.16, `@swc-node/register` 1.12, Prettier 3.10, tsx 4.23, wrangler 4.173, zod 4.6, tslib 2.9, React 19.3 and `@mui/material` 9 in UI packages, Redis 8 in `ci/docker-compose.yml`, and the latest major of each GitHub Action (`actions/checkout` and `actions/setup-node` v7, `pnpm/action-setup` v6, `docker/login-action` v4, `docker/metadata-action` v6, `docker/build-push-action` v7, `aws-actions/configure-aws-credentials` v6, `aws-actions/setup-sam` v3, `cloudflare/wrangler-action` v4, `amondnet/vercel-action` v42). `ioredis` stays `^5.11.1`, the range the SDK takes as an optional peer. The FrontMCP packages keep their pins: `frontmcp create` writes the CLI's exact version, so a project gets exactly the FrontMCP that made it, and the Nx generators write `~<version>`. On TypeScript 6 the scaffolded `tsconfig.json` resolves modules as `bundler` (TypeScript 6 deprecates `node10`, TS5107), and the Nx `tsconfig.base.json` drops `baseUrl` (TS5101) and resolves as `bundler`; `frontmcp build` compiles with either. The `vercel-kv-to-upstash` fix of `frontmcp upgrade` (BC2-052) adds `@upstash/redis` `^1.41.1`. Existing projects are not changed. To prepare: nothing. To move an existing project to the same toolchain, install those versions, then run `npx frontmcp init`, which sets `moduleResolution` for the TypeScript installed, and delete `baseUrl` from an Nx `tsconfig.base.json` whose `paths` start with `./`.
+
+**Before:**
+
+```json
+// 1.x: package.json written by frontmcp create
+{ "devDependencies": { "frontmcp": "1.15.4", "typescript": "^5.5.3", "@types/node": "^24.0.0" } }
+```
+
+**After:**
+
+```json
+// 2.0: TypeScript 6 and @types/node 24; frontmcp stays pinned to the CLI's version
+{ "devDependencies": { "frontmcp": "2.0.0", "typescript": "^6.0.3", "@types/node": "^24.19.5" } }
+```
+
+**Automatic fix:** no
+
 ## BC2-195: Redis connections run on ioredis 6
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium

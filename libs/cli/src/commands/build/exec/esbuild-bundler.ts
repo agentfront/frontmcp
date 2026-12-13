@@ -4,6 +4,7 @@
  */
 
 import * as path from 'path';
+import { OPTIONAL_RUNTIME_PEERS } from '../../package/runtime-packages';
 import { type FrontmcpExecConfig } from './config';
 
 // Default packages that must be kept external:
@@ -43,24 +44,43 @@ export const RUNTIME_PACKAGE_EXTERNALS = [
   'reflect-metadata',
 ];
 
-// Optional peers the SDK `require()`s lazily. A fresh project does not have them
-// installed, and inlining the SDK (SEA / mcpb) made esbuild fail with
-// `Could not resolve "@frontmcp/observability"`. They are bundled when installed
-// and left as a guarded runtime `require()` when they are not.
-export const OPTIONAL_PEER_PACKAGES = ['@frontmcp/observability', '@opentelemetry/sdk-trace'];
+// Optional peers the SDK `require()`s lazily: every optional peer of the SDK, utils and protocol,
+// as the rspack bundler uses. A fresh project does not have them installed, and inlining the SDK
+// (SEA / mcpb) made esbuild fail with `Could not resolve "@frontmcp/host-express"`. They are
+// bundled when installed and left as a guarded runtime `require()` when they are not.
+export const OPTIONAL_PEER_PACKAGES: readonly string[] = OPTIONAL_RUNTIME_PEERS;
 
-export function missingOptionalPeers(
-  cwd: string = process.cwd(),
-  resolve: (request: string, options: { paths: string[] }) => string = require.resolve,
-): string[] {
-  return OPTIONAL_PEER_PACKAGES.filter((pkg) => {
-    try {
-      resolve(pkg, { paths: [cwd] });
-      return false;
-    } catch {
-      return true;
-    }
-  });
+/** A bare package import (`openai`, `@scope/pkg/sub`), not a relative or absolute path. */
+const BARE_IMPORT = /^[^./]/;
+/** Marks the plugin's own `build.resolve()` call, so it does not handle that call again. */
+const PROBE = 'frontmcp-optional-peer-probe';
+
+const isOptionalPeer = (request: string) =>
+  OPTIONAL_PEER_PACKAGES.some((name) => request === name || request.startsWith(`${name}/`));
+
+/**
+ * esbuild plugin for the optional peers: each import of one is resolved by esbuild from the importing file, so a
+ * dependency's nested copy and the project's tsconfig `paths` count, and is bundled when that resolves; it stays a
+ * runtime `require()` only when esbuild cannot resolve it.
+ */
+export function optionalPeersPlugin(): import('esbuild').Plugin {
+  return {
+    name: 'frontmcp-optional-peers',
+    setup(build) {
+      build.onResolve({ filter: BARE_IMPORT }, async (args) => {
+        if ((args.pluginData as Record<string, unknown> | undefined)?.[PROBE] || !isOptionalPeer(args.path)) {
+          return undefined;
+        }
+        const { errors } = await build.resolve(args.path, {
+          kind: args.kind,
+          importer: args.importer,
+          resolveDir: args.resolveDir,
+          pluginData: { [PROBE]: true },
+        });
+        return errors.length > 0 ? { path: args.path, external: true } : undefined;
+      });
+    },
+  };
 }
 
 export interface BundleResult {
@@ -124,17 +144,8 @@ export async function bundleWithEsbuild(
     ? DEFAULT_EXTERNALS.filter((e) => !RUNTIME_PACKAGE_EXTERNALS.includes(e))
     : DEFAULT_EXTERNALS;
   const external = options?.selfContained
-    ? [
-        ...baseExternals,
-        ...missingOptionalPeers(),
-        ...(config.dependencies?.nativeAddons || []),
-      ]
-    : [
-        ...baseExternals,
-        ...missingOptionalPeers(),
-        ...(config.dependencies?.nativeAddons || []),
-        ...(config.esbuild?.external || []),
-      ];
+    ? [...baseExternals, ...(config.dependencies?.nativeAddons || [])]
+    : [...baseExternals, ...(config.dependencies?.nativeAddons || []), ...(config.esbuild?.external || [])];
 
   await esbuild.build({
     entryPoints: [entryPath],
@@ -144,7 +155,7 @@ export async function bundleWithEsbuild(
     target: config.esbuild?.target || 'node22',
     outfile: bundlePath,
     external,
-    plugins: [enclaveCoreExactExternalPlugin()],
+    plugins: [enclaveCoreExactExternalPlugin(), optionalPeersPlugin()],
     keepNames: true, // preserve class names for decorator metadata
     treeShaking: true,
     minify: config.esbuild?.minify ?? false,

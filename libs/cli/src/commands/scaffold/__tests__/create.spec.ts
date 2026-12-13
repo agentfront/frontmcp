@@ -375,12 +375,14 @@ describe('runCreate', () => {
       const base = path.join(tempDir, 'tsconfig-app');
       const { devDependencies } = JSON.parse(readFileSync(path.join(base, 'package.json'), 'utf8'));
       const { compilerOptions } = JSON.parse(readFileSync(path.join(base, 'tsconfig.json'), 'utf8'));
+      // TypeScript stays on 6.x and @types/node on 24.x, the Node.js minimum (BC2-192)
       expect(devDependencies).toMatchObject({
-        typescript: '^5.5.3',
-        '@types/node': '^24.0.0',
+        typescript: '^6.0.3',
+        '@types/node': '^24.19.5',
         '@types/jest': '^30.0.0',
       });
-      expect(compilerOptions.moduleResolution).toBe('node');
+      // TypeScript 6 deprecates node10 resolution (TS5107)
+      expect(compilerOptions.moduleResolution).toBe('bundler');
       expect(compilerOptions.types).toEqual(['node', 'jest', '@frontmcp/testing']);
     });
 
@@ -496,7 +498,7 @@ describe('runCreate', () => {
         const content = readFileSync(path.join(tempDir, 'compose-redis-app', 'ci', 'docker-compose.yml'), 'utf8');
 
         // Redis service
-        expect(content).toContain('image: redis:7-alpine');
+        expect(content).toContain('image: redis:8-alpine');
         // Redis is published on loopback only (#768)
         expect(content).toContain("'127.0.0.1:6379:6379'");
         expect(content).not.toContain("- '6379:6379'");
@@ -877,7 +879,7 @@ describe('runCreate', () => {
         await runCreate('pnpm-ci', { yes: true, target: 'node', pm: 'pnpm', cicd: true });
 
         const content = readFileSync(path.join(tempDir, 'pnpm-ci', '.github', 'workflows', 'ci.yml'), 'utf8');
-        expect(content).toContain('pnpm/action-setup@v4');
+        expect(content).toContain('pnpm/action-setup@v6');
         expect(content).toContain("cache: 'pnpm'");
         expect(content).toContain('pnpm install --frozen-lockfile');
       });

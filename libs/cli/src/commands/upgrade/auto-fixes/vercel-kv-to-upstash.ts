@@ -31,7 +31,7 @@ import {
 
 const VERCEL_KV_VALUES = new Set(['vercel-kv', '@vercel/kv']);
 const UPSTASH_PACKAGE = '@upstash/redis';
-const UPSTASH_RANGE = '^1.34.0';
+const UPSTASH_RANGE = '^1.41.1';
 /** A Vercel KV store's own variables, which a store Vercel moved to Upstash keeps. */
 const CONNECTION = [
   ['url', "url: process.env['KV_REST_API_URL']"],

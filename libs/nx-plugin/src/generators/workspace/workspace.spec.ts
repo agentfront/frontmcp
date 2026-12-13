@@ -29,8 +29,17 @@ describe('workspace generator', () => {
     await workspaceGenerator(tree, { name: 'my-project', skipInstall: true });
 
     const pkg = readJson(tree, 'my-project/package.json');
-    expect(pkg.devDependencies['@swc/core']).toBe('~1.15.8');
-    expect(pkg.devDependencies['@swc-node/register']).toBe('~1.11.1');
+    expect(pkg.devDependencies['@swc/core']).toBe('~1.16.30');
+    expect(pkg.devDependencies['@swc-node/register']).toBe('~1.12.1');
+  });
+
+  it('takes TypeScript 6 with a tsconfig.base.json it accepts: no baseUrl (TS5101), bundler resolution (TS5107)', async () => {
+    await workspaceGenerator(tree, { name: 'my-project', skipInstall: true });
+
+    expect(readJson(tree, 'my-project/package.json').devDependencies['typescript']).toBe('~6.0.3');
+    const { compilerOptions } = readJson(tree, 'my-project/tsconfig.base.json');
+    expect(compilerOptions.baseUrl).toBeUndefined();
+    expect(compilerOptions.moduleResolution).toBe('bundler');
   });
 
   it('should create apps, libs, servers directories', async () => {

@@ -286,7 +286,7 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
       expect(stdout).toContain('src/mounts.ts:2  BC2-044:');
       expect(JSON.parse(read(projectDir, 'package.json')).dependencies).toMatchObject({
         '@vercel/kv': '^3.0.0',
-        '@upstash/redis': '^1.34.0',
+        '@upstash/redis': '^1.41.1',
       });
     },
   );

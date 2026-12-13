@@ -34,7 +34,7 @@ describe('versions', () => {
       expect(deps['@frontmcp/sdk']).toBe('~0.11.1');
       expect(deps['frontmcp']).toBe('~0.11.1');
       expect(deps['reflect-metadata']).toBe('^0.2.2');
-      expect(deps['zod']).toBe('^4.0.0');
+      expect(deps['zod']).toBe('^4.6.7');
     });
   });
 
@@ -65,6 +65,20 @@ describe('versions', () => {
       const deps = getNxDevDependencies();
       expect(deps['typescript']).toBeDefined();
       expect(deps['jest']).toBeDefined();
+    });
+
+    it('keeps TypeScript on 6.x, which nx takes as a peer, and @types/node on 24.x, the Node.js minimum (BC2-192)', () => {
+      const semver = jest.requireActual<{
+        minVersion(range: string): { major: number };
+        subset(a: string, b: string): boolean;
+      }>('semver');
+      const peers: Record<string, string> = jest.requireActual('nx/package.json').peerDependencies;
+      for (const deps of [getNxDevDependencies(), getJestDevDependencies()]) {
+        expect(semver.minVersion(deps['@types/node']).major).toBe(24);
+      }
+      const typescript = getNxDevDependencies()['typescript'];
+      expect(semver.minVersion(typescript).major).toBe(6);
+      expect(semver.subset(typescript, peers['typescript'])).toBe(true);
     });
 
     it('pins swc to the range nx declares as its peer (create --nx ERESOLVE)', () => {

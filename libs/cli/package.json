@@ -36,14 +36,14 @@
     "prepare": "npm run build"
   },
   "dependencies": {
-    "@clack/prompts": "^0.10.0",
+    "@clack/prompts": "^1.9.0",
     "@frontmcp/lazy-zod": "1.15.5",
     "@frontmcp/skills": "1.15.5",
     "@frontmcp/utils": "1.15.5",
-    "@rspack/core": "^1.7.6",
-    "commander": "^13.0.0",
+    "@rspack/core": "^2.3.7",
+    "commander": "^15.1.0",
     "esbuild": "^0.28.2",
-    "jsonc-parser": "^3.2.0",
+    "jsonc-parser": "^3.3.1",
     "tslib": "^2.9.1",
     "vectoriadb": "^2.3.4",
     "yauzl": "^3.4.0",
@@ -61,7 +61,7 @@
     "@types/node": "^24.0.0",
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5.5.3"
   }
 }

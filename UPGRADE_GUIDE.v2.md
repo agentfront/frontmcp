@@ -250,7 +250,7 @@ Find the entries of an area:
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                                                                    |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                     |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-204                                                                                                                                        |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204                                                                                                             |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                     |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                              |
 
@@ -1918,6 +1918,50 @@ npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/plugin-skilled-openapi`, and `npm ls`
 above shows versions in those ranges.
+
+#### BC2-190: The frontmcp CLI parses its command line with commander 15
+
+**Package:** `frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-190-the-frontmcp-cli-parses-its-command-line-with-commander-15)
+
+**Applies when:** `cli.commands` in `frontmcp.config` declares an option as `--no-<name>` and then `--<name>`, or a Jest
+spec calls `createProgram()` from `frontmcp`: `rg -n -g 'frontmcp.config.*' -- '--no-'` and `rg -n 'createProgram\('`.
+
+**Change:** commander 15 no longer defaults such an option to `true`: give the `--no-<name>` entry `"default": true`.
+In a Jest config of your own, let Jest compile `commander` next to `jose` and `entities` (BC2-158) for a spec that calls
+`createProgram()`.
+
+```json
+{ "options": [{ "flags": "--no-color", "default": true }, { "flags": "--color" }] }
+```
+
+**Verify:** the project command run with neither flag gets the option as `true` (`FRONTMCP_PROJECT_COMMAND` in the
+runner shows it), and the Jest spec runs without `SyntaxError: Cannot use import statement outside a module` in
+`node_modules/commander`.
+
+#### BC2-191: frontmcp install takes a setup step's default on an empty answer
+
+**Package:** `frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-191-frontmcp-install-takes-a-setup-steps-default-on-an-empty-answer)
+
+**Applies when:** apps were installed with `frontmcp install` without `--yes` on 1.x, and their setup has text steps.
+
+**Change:** nothing in code. Enter on an empty text answer now takes the step's default, where 1.x wrote the step's
+description. Check each such app's `.env` in `~/.frontmcp/apps/<name>/` for a value that is a step's description, and
+answer that step again.
+
+**Verify:** `frontmcp install <app>`, with Enter on an empty text step, writes the step's default to the app's `.env`.
+
+#### BC2-192: A scaffolded project takes the latest toolchain
+
+**Package:** `frontmcp, @frontmcp/nx` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-192-a-scaffolded-project-takes-the-latest-toolchain)
+
+**Applies when:** never for an existing project: `frontmcp create` and the `@frontmcp/nx` generators write the latest
+toolchain into new projects only. Apply it to an existing project only when the owner asks to match a new one.
+
+**Change:** nothing. To match a new project: install the versions the full entry lists (`npm i -D typescript@^6.0.3
+@types/node@^24.19.5`, ...), run `npx frontmcp init` to set `moduleResolution` for TypeScript 6, and delete `baseUrl`
+from an Nx `tsconfig.base.json` whose `paths` start with `./`.
+
+**Verify:** `npx tsc --noEmit` reports no TS5101 or TS5107, and `npx frontmcp build` passes.
 
 #### BC2-195: Redis connections run on ioredis 6
 

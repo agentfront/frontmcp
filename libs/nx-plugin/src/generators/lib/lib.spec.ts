@@ -300,7 +300,7 @@ describe('lib generator', () => {
         main: './dist/index.js',
         types: './dist/index.d.ts',
         files: ['dist'],
-        dependencies: { tslib: '^2.3.0' },
+        dependencies: { tslib: '^2.9.1' },
       });
     });
 
@@ -334,7 +334,7 @@ describe('lib generator', () => {
 
       expect(readJson(tree, 'libs/shared/package.json').dependencies).toEqual({
         '@frontmcp/sdk': `~${getFrontmcpVersion()}`,
-        tslib: '^2.3.0',
+        tslib: '^2.9.1',
       });
     });
 

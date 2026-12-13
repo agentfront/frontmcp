@@ -59,14 +59,16 @@ export function createScratchDir(): TempWorkspace {
 /** Scaffold a workspace with the `workspace` generator and link the repo's dependencies into it. */
 export async function createWorkspace(options: { sampleApp?: boolean } = {}): Promise<TempWorkspace & { ws: string }> {
   const scratch = createScratchDir();
+  const ws = join(scratch.root, 'ws');
+  // Linked first, as an install would be: the generators fit the tsconfig to the TypeScript the workspace has
+  mkdirSync(ws);
+  symlinkSync(join(REPO_ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
   await generate(scratch.root, 'workspace', {
     name: 'ws',
     skipInstall: true,
     skipGit: true,
     createSampleApp: options.sampleApp ?? true,
   });
-  const ws = join(scratch.root, 'ws');
-  symlinkSync(join(REPO_ROOT, 'node_modules'), join(ws, 'node_modules'), 'dir');
   return { ...scratch, ws };
 }
 

@@ -3,7 +3,7 @@ import { join } from 'path';
 
 import { formatFiles, generateFiles, installPackagesTask, type GeneratorCallback, type Tree } from '@nx/devkit';
 
-import { getFrontmcpVersion, getNxVersion } from '../../utils/versions.js';
+import { getFrontmcpRange, getNxVersion } from '../../utils/versions.js';
 import { normalizeOptions } from './lib/index.js';
 import type { WorkspaceGeneratorSchema } from './schema.js';
 
@@ -13,7 +13,7 @@ export async function workspaceGenerator(tree: Tree, schema: WorkspaceGeneratorS
 
 async function workspaceGeneratorInternal(tree: Tree, schema: WorkspaceGeneratorSchema): Promise<GeneratorCallback> {
   const options = normalizeOptions(schema);
-  const frontmcpVersion = `~${getFrontmcpVersion()}`;
+  const frontmcpVersion = getFrontmcpRange();
   const nxVersion = getNxVersion();
 
   generateFiles(tree, join(__dirname, 'files'), options.workspaceRoot, {

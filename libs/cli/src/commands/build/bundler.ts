@@ -133,6 +133,9 @@ export async function bundleForServerless(
           dynamicImportMode: 'eager',
           exprContextCritical: false,
           unknownContextCritical: false,
+          // rspack 1 defaults: a missing export warns, and a renamed `require` (`const load = require`) is bundled
+          exportsPresence: 'auto',
+          requireAlias: true,
         },
       },
     },

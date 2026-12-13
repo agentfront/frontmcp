@@ -286,6 +286,41 @@ describe('registerProjectCommands', () => {
     expect(captured[0]).toEqual(['a.txt', 'b.txt', 'c.txt']);
   });
 
+  describe('option parsing on commander 15 (BC2-190)', () => {
+    async function parseWith(options: unknown[], argv: string[], args: unknown[] = []): Promise<unknown[]> {
+      await writeFile(
+        path.join(tmp, 'frontmcp.config.json'),
+        JSON.stringify({
+          name: 'demo',
+          deployments: [{ target: 'node' }],
+          cli: { commands: { run: { entry: './scripts/run.ts', options, arguments: args } } },
+        }),
+      );
+      const program = new Command();
+      await registerProjectCommands(program, tmp);
+      let captured: unknown[] = [];
+      program.commands[0].action((...all: unknown[]) => {
+        captured = all.slice(0, all.length - 1);
+      });
+      await program.parseAsync(['node', 'frontmcp', 'run', ...argv]);
+      return captured;
+    }
+
+    it('gives --no-x declared before --x no default, and default: true sets one', async () => {
+      expect(await parseWith([{ flags: '--no-color' }, { flags: '--color' }], [])).toEqual([{}]);
+      expect(await parseWith([{ flags: '--no-color', default: true }, { flags: '--color' }], [])).toEqual([
+        { color: true },
+      ]);
+      expect(await parseWith([{ flags: '--no-color' }], [])).toEqual([{ color: true }]);
+    });
+
+    it('reads a negative number as the value of an optional-value or variadic option, and as an argument', async () => {
+      expect(await parseWith([{ flags: '--level [n]' }], ['--level', '-7'])).toEqual([{ level: '-7' }]);
+      expect(await parseWith([{ flags: '--list <items...>' }], ['--list', 'a', '-2'])).toEqual([{ list: ['a', '-2'] }]);
+      expect(await parseWith([], ['a', '-3'], [{ name: 'values', variadic: true }])).toEqual([['a', '-3'], {}]);
+    });
+  });
+
   it('ProjectCommandFailedError carries verb, exitCode, signal, and a formatted message', () => {
     // Direct constructor coverage so the error class can be inspected by
     // callers (e.g. a global error reporter) without going through the
