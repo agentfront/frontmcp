@@ -745,9 +745,9 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The UI libraries, the libraries the suites' pages and servers load, their apps, Playwright configs, Nx task
-          # defaults, manifests
-          pw_paths='^(libs/(ui|uipack|react|sdk|protocol|utils|di|auth|lazy-zod|guard)/|plugins/plugin-(dashboard|webmcp|skilled-openapi)/|apps/e2e/demo-e2e-(renderer-showcase|react|webmcp|esm|guard|skilled-openapi|uipack)/|\.github/workflows/push\.yml$|nx\.json$)|playwright|(^|/)package\.json$|^yarn\.lock$'
+          # Every project the seven suites depend on in the Nx graph (`nx graph`), their apps, Playwright configs, Nx task
+          # defaults, manifests; plugin-dashboard too, which the renderer showcase can load without a graph edge
+          pw_paths='^(libs/(ui|uipack|react|sdk|protocol|utils|di|auth|lazy-zod|guard|adapters|host-express|observability|storage-sqlite|testing)/|plugins/plugin-(dashboard|webmcp|skilled-openapi|approval|cache|codecall|remember|result-handles)/|apps/e2e/demo-e2e-(renderer-showcase|react|webmcp|esm|guard|skilled-openapi|uipack|bundle-size)/|\.github/workflows/push\.yml$|nx\.json$)|playwright|(^|/)package\.json$|^yarn\.lock$'
           # Read into a variable first: under pipefail, grep -q closing the pipe early would fail the git diff
           changed_files="$(git diff --name-only "$base" HEAD)"
           if grep -qE "$pw_paths" <<<"$changed_files"; then
