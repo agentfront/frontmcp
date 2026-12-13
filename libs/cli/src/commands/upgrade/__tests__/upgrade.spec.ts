@@ -211,6 +211,23 @@ describe('frontmcp upgrade', () => {
     expect(JSON.parse(readProject(root)['package.json']).dependencies['@frontmcp/sdk']).toBe('^1.14.0');
   });
 
+  it('names the peers it left as they are when the install then fails', async () => {
+    const manifest = { ...ROOT_MANIFEST, dependencies: { ...ROOT_MANIFEST.dependencies, ioredis: '5.x' } };
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    const { value } = services({
+      cliVersion: '2.0.0',
+      install: jest.fn(async () => Promise.reject(new Error('yarn exited with code 1'))),
+    });
+
+    const failure = runUpgrade({ cwd: root, to: '2.0.0' }, value);
+
+    await expect(failure).rejects.toThrow(
+      'raise these peers, left as they are, to the range Phase 2 of `frontmcp upgrade --guide` gives each, then run ' +
+        '`yarn install` again:\n  package.json  ioredis 5.x  (BC2-195)',
+    );
+    expect(JSON.parse(readProject(root)['package.json']).dependencies.ioredis).toBe('5.x');
+  });
+
   it('changes nothing when the CLI is older than the target, and prints the command for the target CLI', async () => {
     const { value, lines, install } = services({ cliVersion: '1.14.0', lookupVersion: async () => '1.16.0' });
 

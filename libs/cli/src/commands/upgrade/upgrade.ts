@@ -152,9 +152,18 @@ export async function runUpgrade(options: UpgradeOptions, services: UpgradeServi
   try {
     await services.install(result.packageManager, root);
   } catch (error) {
+    const install = `\`${result.packageManager} install\``;
+    const skipped = result.peers.skipped.map(
+      (peer) =>
+        `\n  ${path.relative(root, peer.manifest) || '.'}  ${peer.name} ${peer.spec}  (${peer.entries.join(', ')})`,
+    );
+    const next =
+      skipped.length === 0
+        ? `run ${install} again.`
+        : `raise these peers, left as they are, to the range Phase 2 of \`frontmcp upgrade --guide\` gives each, then run ${install} again:${skipped.join('')}`;
     throw new UpgradeError(
       `${result.packageManager} install failed: ${(error as Error).message}\n` +
-        `The package.json files and code changes are written; run \`${result.packageManager} install\` again.`,
+        `The package.json files and code changes are written; ${next}`,
     );
   }
   services.log(c('green', `Done: FrontMCP ${toVersion} is installed.`));
