@@ -769,6 +769,14 @@ jobs:
 
           echo "Release body prepared"
 
+      # Decided now, not in prepare: a re-run, or a higher release on the registry without its tag, is seen
+      # Before the tag, so a failed lookup leaves nothing written and a re-run of finalize can complete
+      - name: Decide whether this is the Latest release
+        id: latest
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-dist-tag.mjs "$VERSION" @frontmcp/sdk | grep '^make_latest=' >> "$GITHUB_OUTPUT"
+
       # An annotated tag object and its ref, made through the API on the signed commit the packages were built from
       - name: Create and push git tag
         env:
@@ -803,13 +811,6 @@ jobs:
             printf '\n%s\n' "$NOTES" >> /tmp/release-body.md
             echo "Appended GitHub changelog notes (base: $PREV_TAG)"
           fi
-
-      # Decided now, not in prepare: a re-run, or a higher release on the registry without its tag, is seen
-      - name: Decide whether this is the Latest release
-        id: latest
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: node scripts/release-dist-tag.mjs "$VERSION" @frontmcp/sdk | grep '^make_latest=' >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
