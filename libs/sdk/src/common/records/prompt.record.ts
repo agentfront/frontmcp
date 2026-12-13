@@ -67,8 +67,4 @@ export type PromptRemoteRecord = {
 export type PromptExternalRecord = PromptEsmRecord | PromptEsmTargetRecord | PromptRemoteRecord;
 
 export type PromptRecord =
-  | PromptClassTokenRecord
-  | PromptFunctionTokenRecord
-  | PromptEsmRecord
-  | PromptEsmTargetRecord
-  | PromptRemoteRecord;
+  PromptClassTokenRecord | PromptFunctionTokenRecord | PromptEsmRecord | PromptEsmTargetRecord | PromptRemoteRecord;

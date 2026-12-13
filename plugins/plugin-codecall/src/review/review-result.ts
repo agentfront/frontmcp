@@ -9,10 +9,7 @@ import { approvalAfterEffectsFindings, type CodeCallReviewOutcome, type PendingA
 
 /** A `codecall.execute` result the review gave. */
 export type CodeCallReviewResult =
-  | CodeCallNeedsChangesResult
-  | CodeCallNeedsApprovalResult
-  | CodeCallDeniedResult
-  | CodeCallReviewFailedResult;
+  CodeCallNeedsChangesResult | CodeCallNeedsApprovalResult | CodeCallDeniedResult | CodeCallReviewFailedResult;
 
 const REVIEW_STATUSES: ReadonlySet<string> = new Set(['needs_changes', 'needs_approval', 'denied', 'review_failed']);
 

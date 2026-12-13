@@ -96,8 +96,7 @@ export interface RedisProviderOptionsInterface extends CommonStorageOptionsInter
  * password); a field that contradicts the URL fails validation.
  */
 export interface RedisUrlOptionsInterface
-  extends CommonStorageOptionsInterface,
-    Partial<Omit<RedisConnectionInterface, 'url'>> {
+  extends CommonStorageOptionsInterface, Partial<Omit<RedisConnectionInterface, 'url'>> {
   /**
    * Storage provider type. Optional — a `url` already says Redis.
    */

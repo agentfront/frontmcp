@@ -27,7 +27,7 @@ import { generateInstallerScript } from './installer-script';
 import { validateStepGraph } from './setup';
 import { ensureDir, fileExists } from '@frontmcp/utils';
 import { resolveEmittedEntry } from '../../../shared/emitted-entry';
-import { runTsc } from '../../../shared/tsc';
+import { runTsc, runTscOnFiles } from '../../../shared/tsc';
 import { cleanIntermediateFiles } from './clean-intermediates';
 import { REQUIRED_DECORATOR_FIELDS } from '../../../core/tsconfig';
 import { serverBundleBanner } from '../../../config/deployment-env';
@@ -148,7 +148,6 @@ export async function buildExec(
   if (hasTsconfig) {
     tscArgs.push('--project', tsconfigPath);
   } else {
-    tscArgs.push(entry);
     tscArgs.push('--rootDir', path.dirname(entry));
     tscArgs.push('--experimentalDecorators', '--emitDecoratorMetadata');
     tscArgs.push('--target', REQUIRED_DECORATOR_FIELDS.target);
@@ -158,7 +157,7 @@ export async function buildExec(
   tscArgs.push('--outDir', outDir);
   tscArgs.push('--skipLibCheck');
 
-  await runTsc(tscArgs, { cwd });
+  await (hasTsconfig ? runTsc(tscArgs, { cwd }) : runTscOnFiles([entry], tscArgs, { cwd }));
   console.log(`${c('green', '[build:exec]')} TypeScript compiled.`);
 
   // 5. Bundle with esbuild

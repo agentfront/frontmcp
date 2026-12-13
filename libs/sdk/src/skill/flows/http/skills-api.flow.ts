@@ -524,8 +524,7 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
    * provider via the scope DI container.
    */
   private tryGetSemanticProvider():
-    | { search(q: string, limit: number): Promise<{ skillId: string; score: number }[]> }
-    | undefined {
+    { search(q: string, limit: number): Promise<{ skillId: string; score: number }[]> } | undefined {
     try {
       const providers = this.scope.providers as {
         tryGet?: <T>(t: unknown) => T | undefined;

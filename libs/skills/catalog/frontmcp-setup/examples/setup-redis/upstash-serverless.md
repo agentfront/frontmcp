@@ -25,9 +25,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'my-vercel-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   transport: { protocol: 'modern' },
   redis: {
     provider: 'upstash',
@@ -48,9 +46,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'my-vercel-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   transport: { protocol: 'modern' },
   redis: {
     provider: 'upstash',

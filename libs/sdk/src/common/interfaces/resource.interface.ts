@@ -54,11 +54,7 @@ export type FunctionResourceType = (...args: any[]) => any;
  * @template Out - Type for the resource output
  */
 export type ResourceType<Params extends Record<string, any> = Record<string, any>, Out = unknown> =
-  | Type<ResourceInterface<Params, Out>>
-  | FunctionResourceType
-  | string
-  | ResourceEsmTargetRecord
-  | ResourceRemoteRecord;
+  Type<ResourceInterface<Params, Out>> | FunctionResourceType | string | ResourceEsmTargetRecord | ResourceRemoteRecord;
 
 type HistoryEntry<T> = {
   at: number;

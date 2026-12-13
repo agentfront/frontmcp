@@ -16,17 +16,7 @@
  * Content types supported by the browser runtime.
  */
 export type RuntimeContentType =
-  | 'jsx'
-  | 'mdx'
-  | 'html'
-  | 'chart'
-  | 'mermaid'
-  | 'flow'
-  | 'math'
-  | 'map'
-  | 'image'
-  | 'video'
-  | 'audio';
+  'jsx' | 'mdx' | 'html' | 'chart' | 'mermaid' | 'flow' | 'math' | 'map' | 'image' | 'video' | 'audio';
 
 // ============================================
 // Detection Patterns

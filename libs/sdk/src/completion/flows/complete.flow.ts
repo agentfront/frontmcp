@@ -297,8 +297,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     if (!entry) return;
 
     const authorities = (entry.metadata as unknown as Record<string, unknown>)['authorities'] as
-      | AuthoritiesMetadata
-      | undefined;
+      AuthoritiesMetadata | undefined;
     if (!authorities) return;
     const deniedBy = await this.authoritiesRefusalOf(authorities);
     if (deniedBy === undefined) return;

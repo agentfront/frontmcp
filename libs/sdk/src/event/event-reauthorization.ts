@@ -5,9 +5,7 @@ import { isPublicError } from '../errors';
 
 /** What checking a subscriber again found: still allowed, refused, or not known because the check could not be made. */
 export type EventReauthorization =
-  | { outcome: 'granted' }
-  | { outcome: 'refused'; reason: string }
-  | { outcome: 'failed'; error: unknown };
+  { outcome: 'granted' } | { outcome: 'refused'; reason: string } | { outcome: 'failed'; error: unknown };
 
 export interface ReauthorizeSubscriberArgs {
   scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder'>;

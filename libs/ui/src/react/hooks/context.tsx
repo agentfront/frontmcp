@@ -102,8 +102,7 @@ export function McpBridgeProvider({ children, config, onReady, onError }: McpBri
   // Don't check .initialized — the IIFE handshake runs asynchronously after
   // DOMContentLoaded, but <script type="module"> runs BEFORE DOMContentLoaded.
   const existingBridge = (globalThis as Record<string, unknown>)['FrontMcpBridge'] as
-    | FrontMcpBridgeInterface
-    | undefined;
+    FrontMcpBridgeInterface | undefined;
   const hasExisting = !!(existingBridge && typeof existingBridge.callTool === 'function');
 
   const [bridge, setBridge] = useState<FrontMcpBridgeInterface | null>(hasExisting ? existingBridge : null);

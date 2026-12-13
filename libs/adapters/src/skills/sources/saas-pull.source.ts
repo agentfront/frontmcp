@@ -98,8 +98,7 @@ export function tokenFailureOf(error: unknown): BundleTokenFailure | undefined {
 }
 
 type TokenVerdict =
-  | { ok: true; claims: Record<string, unknown> }
-  | { ok: false; reason: string; tokenFailure: BundleTokenFailure };
+  { ok: true; claims: Record<string, unknown> } | { ok: false; reason: string; tokenFailure: BundleTokenFailure };
 
 /** The push token claim that binds it to the body it came with: {@link pushBodyDigest} of that body. */
 export const PUSH_BODY_DIGEST_CLAIM = 'body_sha256';

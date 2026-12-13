@@ -13,6 +13,7 @@ import * as os from 'os';
 jest.mock('@frontmcp/utils', () => ({
   ensureDir: jest.fn().mockResolvedValue(undefined),
   fileExists: jest.fn().mockResolvedValue(false),
+  rm: jest.fn().mockResolvedValue(undefined),
   runCmd: jest.fn().mockResolvedValue(undefined),
   writeJSON: jest.fn().mockResolvedValue(undefined),
 }));

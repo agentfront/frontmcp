@@ -24,15 +24,7 @@ export type Command =
 
 export type DeploymentAdapter = 'node' | 'vercel' | 'lambda' | 'cloudflare' | 'distributed';
 export type BuildTarget =
-  | 'cli'
-  | 'node'
-  | 'sdk'
-  | 'browser'
-  | 'cloudflare'
-  | 'vercel'
-  | 'lambda'
-  | 'distributed'
-  | 'mcpb';
+  'cli' | 'node' | 'sdk' | 'browser' | 'cloudflare' | 'vercel' | 'lambda' | 'distributed' | 'mcpb';
 
 export type RedisSetupOption = 'docker' | 'existing' | 'none';
 export type PackageManagerOption = 'npm' | 'yarn' | 'pnpm';

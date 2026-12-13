@@ -17,11 +17,7 @@ import type { ApprovalContext, ApprovalGrantor, ApprovalRecord, ApprovalRevoker 
  * - `approval.expired`: the cleanup deleted an expired approval or denial.
  */
 export type ApprovalAuditEventType =
-  | 'approval.requested'
-  | 'approval.granted'
-  | 'approval.denied'
-  | 'approval.revoked'
-  | 'approval.expired';
+  'approval.requested' | 'approval.granted' | 'approval.denied' | 'approval.revoked' | 'approval.expired';
 
 /** One audit line's fields. It never carries a session id, a token or a record's `metadata`. */
 export interface ApprovalAuditEvent {

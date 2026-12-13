@@ -718,14 +718,7 @@ export interface SqliteAdapterOptions {
  * Storage backend type.
  */
 export type StorageType =
-  | 'memory'
-  | 'redis'
-  | 'upstash'
-  | 'cloudflare-kv'
-  | 'cloudflare-d1'
-  | 'cloudflare-durable-object'
-  | 'sqlite'
-  | 'auto';
+  'memory' | 'redis' | 'upstash' | 'cloudflare-kv' | 'cloudflare-d1' | 'cloudflare-durable-object' | 'sqlite' | 'auto';
 
 /**
  * Configuration for createStorage factory.

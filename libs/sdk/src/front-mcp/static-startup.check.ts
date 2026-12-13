@@ -70,10 +70,7 @@ interface StaticEntry {
  * tool no app owns, every plugin's for the rest.
  */
 type EntryReach =
-  | { agentKeys: ReadonlySet<string>; inherits?: EntryReach }
-  | { app: object }
-  | 'every-app'
-  | 'every-plugin';
+  { agentKeys: ReadonlySet<string>; inherits?: EntryReach } | { app: object } | 'every-app' | 'every-plugin';
 
 /** The entry lists of a server, an app or a plugin. */
 interface EntryLists {

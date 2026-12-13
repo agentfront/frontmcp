@@ -242,8 +242,7 @@ export async function runProviderCallback(
     body: form,
   };
   const output = (await scope.runFlow('oauth:provider-callback', { request, response: {} } as never)) as
-    | HttpOutput
-    | undefined;
+    HttpOutput | undefined;
   const response = output ? renderHttpOutputToWebResponse(output) : undefined;
   if (!response) throw new Error('provider callback produced no response');
   browser.store(host, response);

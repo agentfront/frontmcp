@@ -12,13 +12,7 @@ import type { AgentInstance } from './agent.instance';
  * Types of changes that can occur in the agent registry.
  */
 export type AgentChangeKind =
-  | 'added'
-  | 'removed'
-  | 'updated'
-  | 'reset'
-  | 'execution_start'
-  | 'execution_complete'
-  | 'execution_error';
+  'added' | 'removed' | 'updated' | 'reset' | 'execution_start' | 'execution_complete' | 'execution_error';
 
 /**
  * Scope of the change event.

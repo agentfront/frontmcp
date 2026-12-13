@@ -53,8 +53,7 @@ export function resolveIdempotencyKey(
  */
 export function idempotencyOwner(
   context:
-    | { authInfo?: { clientId?: string; extra?: Record<string, unknown> }; verifiedSessionId?: string }
-    | undefined,
+    { authInfo?: { clientId?: string; extra?: Record<string, unknown> }; verifiedSessionId?: string } | undefined,
 ): string | undefined {
   const extra = context?.authInfo?.extra;
   const user =

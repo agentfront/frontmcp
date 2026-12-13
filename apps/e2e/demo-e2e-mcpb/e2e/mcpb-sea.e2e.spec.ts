@@ -59,7 +59,7 @@ const FILES: Record<string, string> = {
     compilerOptions: {
       target: 'es2021',
       module: 'esnext',
-      moduleResolution: 'node',
+      moduleResolution: 'bundler',
       experimentalDecorators: true,
       emitDecoratorMetadata: true,
       esModuleInterop: true,

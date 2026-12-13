@@ -562,7 +562,7 @@ Add further ESM-only packages to the alternation (`(jose|nanoid)`). A plain
 `node_modules/(?!(jose)/)` silently breaks under pnpm: the real path is
 `node_modules/.pnpm/jose@6.2.3/node_modules/jose/...`, the unanchored regex
 matches at the first `node_modules/`, and the run fails with
-`SyntaxError: Unexpected token 'export'`. The same happens when npm nests a
+`SyntaxError: Unexpected token 'export'` (from Jest 30.5, `Must use import to load ES Module`). The same happens when npm nests a
 version under another package (`node_modules/@frontmcp/uipack/node_modules/entities/...`),
 which is why the pattern only matches at the last `node_modules/`.
 
@@ -599,7 +599,7 @@ For unit tests, start from `preset: '@frontmcp/testing/jest-preset-unit'`. It sh
 `jose` / `@noble/*` patterns above, keeps Jest's default 5-second timeout, registers no setup file (add
 `@frontmcp/testing/setup` to `setupFilesAfterEnv` to use the MCP matchers), and runs every `*.spec.ts(x)` except
 `.e2e.spec`, `.perf.spec` and `.pw.spec` files. It also fits a CommonJS project that compiles its TypeScript with
-`ts-jest`: without it, the first auth path that loads `jose` fails with `SyntaxError: Unexpected token 'export'`.
+`ts-jest`: without it, the first auth path that loads `jose` fails with `SyntaxError: Unexpected token 'export'` (from Jest 30.5, `Must use import to load ES Module`).
 Set the ts-jest transform for `.ts` only, so the preset's transform still compiles those packages:
 
 ```javascript

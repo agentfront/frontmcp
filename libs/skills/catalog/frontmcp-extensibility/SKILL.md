@@ -81,9 +81,7 @@ The standard pattern for integrating any external library:
 export class SearchProvider {
   private client: ExternalLibrary;
   constructor() {
-    this.client = new ExternalLibrary({
-      /* config */
-    });
+    this.client = new ExternalLibrary({/* config */});
   }
   async search(query: string) {
     return this.client.query(query);

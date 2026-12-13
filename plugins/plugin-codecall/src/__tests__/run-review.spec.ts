@@ -186,9 +186,10 @@ describe('RunReview', () => {
 
   it('asks the reviewers in order, after the rules, until one refuses', async () => {
     const first = jest.fn(async (): Promise<ReviewDecision> => ({ decision: 'allow' }));
-    const second = jest.fn(
-      async (): Promise<ReviewDecision> => ({ decision: 'needs_changes', findings: [{ rule: 'r', message: 'm' }] }),
-    );
+    const second = jest.fn(async (): Promise<ReviewDecision> => ({
+      decision: 'needs_changes',
+      findings: [{ rule: 'r', message: 'm' }],
+    }));
     const third = jest.fn(async (): Promise<ReviewDecision> => ({ decision: 'allow' }));
 
     const decision = await reviewWith({ reviewers: [first, second, third], rules: true }).pre(

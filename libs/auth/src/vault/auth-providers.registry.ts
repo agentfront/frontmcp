@@ -20,8 +20,9 @@ import type {
 /**
  * Normalized provider config with defaults applied
  */
-export interface NormalizedProviderConfig<T extends Credential = Credential>
-  extends Required<Pick<CredentialProviderConfig<T>, 'name' | 'scope' | 'loading'>> {
+export interface NormalizedProviderConfig<T extends Credential = Credential> extends Required<
+  Pick<CredentialProviderConfig<T>, 'name' | 'scope' | 'loading'>
+> {
   description?: string;
   cacheTtl: number;
   storedTtl?: number;

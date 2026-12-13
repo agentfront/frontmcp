@@ -55,10 +55,7 @@ export type ProviderFactoryType<T = unknown, Tokens extends readonly (ClassToken
  * This is the input type when registering providers with the container.
  */
 export type ProviderType<T = unknown> =
-  | ProviderClassTokenType<T>
-  | ProviderClassType<T>
-  | ProviderValueType<T>
-  | ProviderFactoryType<T>;
+  ProviderClassTokenType<T> | ProviderClassType<T> | ProviderValueType<T> | ProviderFactoryType<T>;
 
 /**
  * Async provider marker interface.

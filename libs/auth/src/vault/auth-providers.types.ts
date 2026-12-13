@@ -219,8 +219,7 @@ export interface CredentialUpstreamRevoker {
  * a message the page shows to ask again.
  */
 export type CredentialConnectResult<T extends Credential = Credential> =
-  | { ok: true; credential: T }
-  | { ok: false; message: string };
+  { ok: true; credential: T } | { ok: false; message: string };
 
 /**
  * A connect page for a `user` provider: a link, signed for one signed-in user and used once, to a page where they enter

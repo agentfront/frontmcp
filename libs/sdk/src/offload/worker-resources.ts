@@ -7,8 +7,7 @@ export type WorkerResourceClass = new (args: ResourceCtorArgs) => ResourceContex
 export type WorkerResourceHandler = (uri: string, params: Record<string, string>, context: ResourceContext) => unknown;
 
 export type WorkerResourceTarget =
-  | { kind: 'class'; cls: WorkerResourceClass }
-  | { kind: 'function'; handler: WorkerResourceHandler };
+  { kind: 'class'; cls: WorkerResourceClass } | { kind: 'function'; handler: WorkerResourceHandler };
 
 /** The module a worker imports to read a `worker: true` resource, the resource's name and its key in the worker. */
 export interface WorkerResourceSource {

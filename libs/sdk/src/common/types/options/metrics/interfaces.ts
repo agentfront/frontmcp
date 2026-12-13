@@ -33,15 +33,7 @@ export type MetricsAuth = 'public' | 'token' | { token: string };
  * `frontmcp_events_*` counters of event publishing and delivery.
  */
 export type MetricsCategory =
-  | 'process'
-  | 'tools'
-  | 'resources'
-  | 'http'
-  | 'storage'
-  | 'skills'
-  | 'auth'
-  | 'sessions'
-  | 'events';
+  'process' | 'tools' | 'resources' | 'http' | 'storage' | 'skills' | 'auth' | 'sessions' | 'events';
 
 /**
  * Per-probe knobs for the built-in process-stats collector.

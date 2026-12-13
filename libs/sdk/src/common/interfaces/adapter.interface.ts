@@ -51,7 +51,4 @@ export type AdapterFactoryType<Provide, Tokens extends readonly Token[]> = Omit<
   AdapterMetadata;
 
 export type AdapterType<Provide extends AdapterInterface = any> =
-  | Type<Provide>
-  | AdapterClassType<Provide>
-  | AdapterValueType<Provide>
-  | AdapterFactoryType<Provide, any[]>;
+  Type<Provide> | AdapterClassType<Provide> | AdapterValueType<Provide> | AdapterFactoryType<Provide, any[]>;

@@ -35,8 +35,7 @@ export function credentialFailureSummaryOf(
     response?: { status?: unknown };
   };
   const httpStatus = [status, statusCode, response?.status].find((value) => Number.isInteger(value)) as
-    | number
-    | undefined;
+    number | undefined;
   const loggableCode = typeof code === 'number' && Number.isFinite(code) ? code : loggableIdentifier(code, credentials);
   return {
     name: loggableIdentifier(error.name, credentials) ?? 'Error',

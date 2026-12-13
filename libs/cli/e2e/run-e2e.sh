@@ -62,16 +62,17 @@ echo "📦 FrontMCP CLI E2E Tests"
 echo "=========================="
 echo ""
 
-# Check if verdaccio is installed
-if ! command -v verdaccio &> /dev/null; then
-  echo "⚠️  Verdaccio not found. Installing..."
-  npm install -g verdaccio@6
+# The Verdaccio the repository pins
+VERDACCIO_BIN="$ROOT_DIR/node_modules/.bin/verdaccio"
+if [ ! -x "$VERDACCIO_BIN" ]; then
+  echo "❌ Verdaccio not found: run yarn install first"
+  exit 1
 fi
 
 # Start Verdaccio
 echo "🚀 Starting Verdaccio on port $VERDACCIO_PORT..."
 cd "$E2E_DIR"
-verdaccio --config verdaccio.config.yaml --listen $VERDACCIO_PORT &
+"$VERDACCIO_BIN" --config verdaccio.config.yaml --listen $VERDACCIO_PORT &
 VERDACCIO_PID=$!
 
 # Wait for Verdaccio to start

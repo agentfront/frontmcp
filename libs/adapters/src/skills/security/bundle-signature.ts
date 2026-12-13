@@ -20,8 +20,7 @@ import type { BundleIntegrity, ResolvedBundle } from '../bundle/bundle.types';
 import type { SignatureKey } from '../source-options';
 
 export type SignatureVerifyResult =
-  | { ok: true; keyId: string; alg: BundleIntegrity['alg'] }
-  | { ok: false; reason: string };
+  { ok: true; keyId: string; alg: BundleIntegrity['alg'] } | { ok: false; reason: string };
 
 /**
  * Minimal telemetry surface for signature verification failures. Structurally

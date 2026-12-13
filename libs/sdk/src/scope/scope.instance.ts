@@ -1509,8 +1509,7 @@ export class Scope extends ScopeEntry {
     // `auth.ui` / `auth.extras` exist only on local/remote auth modes; read them
     // defensively so public/transparent (and absent auth) are a clean no-op.
     const auth = this.metadata.auth as
-      | { ui?: import('@frontmcp/auth').AuthUiMap; extras?: import('@frontmcp/auth').AuthExtrasMap }
-      | undefined;
+      { ui?: import('@frontmcp/auth').AuthUiMap; extras?: import('@frontmcp/auth').AuthExtrasMap } | undefined;
     const authUi = auth?.ui;
     const authExtras = auth?.extras;
     const uiSlotCount = authUi ? Object.keys(authUi).length : 0;
@@ -2197,8 +2196,7 @@ export class Scope extends ScopeEntry {
    */
   private async initAuthoritiesFromConfig(): Promise<void> {
     const config = (this.metadata as unknown as Record<string, unknown>)['authorities'] as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
     if (!config) return;
 
     try {

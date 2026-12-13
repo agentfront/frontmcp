@@ -45,9 +45,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   redis: {
     provider: 'redis',
     host: process.env['REDIS_HOST'] ?? 'localhost',

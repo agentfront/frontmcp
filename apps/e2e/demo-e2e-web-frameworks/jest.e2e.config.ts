@@ -13,9 +13,10 @@ const config: Config.InitialOptions = {
   testTimeout: 60000,
   maxWorkers: 1,
   setupFilesAfterEnv: ['<rootDir>/../../../libs/testing/src/setup.ts'],
-  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
+  // hono 5 and h3 2 (with rou3 and srvx) ship ESM only, h3 as .mjs
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities|hono|h3|rou3|srvx)/)'],
   transform: {
-    '^.+\\.[tj]s$': [
+    '^.+\\.m?[tj]s$': [
       '@swc/jest',
       {
         jsc: {

@@ -10,10 +10,7 @@ export type PluginFactoryType<Provide, Tokens extends readonly Token[]> = Omit<F
   PluginMetadata;
 
 export type PluginType<Provide = unknown> =
-  | Type<Provide>
-  | PluginClassType<Provide>
-  | PluginValueType<Provide>
-  | PluginFactoryType<Provide, readonly any[]>;
+  Type<Provide> | PluginClassType<Provide> | PluginValueType<Provide> | PluginFactoryType<Provide, readonly any[]>;
 
 /** A registered plugin: the object its class, value or factory produced, bound to the plugin's providers. */
 export interface PluginInstance {

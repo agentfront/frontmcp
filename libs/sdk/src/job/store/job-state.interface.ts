@@ -1,14 +1,7 @@
 import { type JobRunner } from '../../common/metadata/job.metadata';
 
 export type JobExecutionState =
-  | 'pending'
-  | 'running'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
-  | 'retrying'
-  | 'timed_out'
-  | 'interrupted';
+  'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'retrying' | 'timed_out' | 'interrupted';
 
 /** The states a run ends in. */
 export const FINISHED_JOB_STATES: ReadonlySet<JobExecutionState> = new Set([

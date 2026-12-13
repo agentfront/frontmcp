@@ -152,7 +152,7 @@
     "test": {
       "dependsOn": ["^build", { "projects": ["uipack", "ui"], "target": "build" }],
       "options": {
-        "command": "node --no-sparkplug ../../node_modules/jest/bin/jest.js"
+        "command": "node --no-sparkplug --experimental-vm-modules --disable-warning=ExperimentalWarning ../../node_modules/jest/bin/jest.js"
       }
     },
     "publish": {

@@ -1059,8 +1059,7 @@ export class AgentInstance<
     args: Record<string, unknown>,
   ): Promise<void> {
     const authorities = (tool.metadata as unknown as Record<string, unknown>)['authorities'] as
-      | AuthoritiesMetadata
-      | undefined;
+      AuthoritiesMetadata | undefined;
     if (!authorities) return;
 
     const entryName = tool.fullName || tool.name;

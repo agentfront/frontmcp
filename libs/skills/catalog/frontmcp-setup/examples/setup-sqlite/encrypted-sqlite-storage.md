@@ -28,9 +28,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'secure-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   sqlite: {
     path: '~/.frontmcp/data/sessions.sqlite',
     walMode: true,

@@ -74,8 +74,7 @@ async function authoritiesHiding(
   args: Record<string, unknown>,
 ): Promise<string | undefined> {
   const authorities = (tool.metadata as unknown as Record<string, unknown>)['authorities'] as
-    | AuthoritiesMetadata
-    | undefined;
+    AuthoritiesMetadata | undefined;
   const engine = scope.authoritiesEngine;
   const contextBuilder = scope.authoritiesContextBuilder;
   if (!authorities || !engine || !contextBuilder) return undefined;

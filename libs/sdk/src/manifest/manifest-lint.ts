@@ -82,13 +82,11 @@ export function lintServerManifest(manifest: ServerManifest): ManifestFinding[] 
   ];
   const missing = described
     .filter((entry) => (entry.description ?? '').trim().length === 0)
-    .map(
-      (entry): ManifestFinding => ({
-        rule: 'missing-description',
-        entry: { kind: entry.kind, name: entry.name },
-        message: `${ENTRY_LABELS[entry.kind]} "${entry.name}" has no description.`,
-      }),
-    );
+    .map((entry): ManifestFinding => ({
+      rule: 'missing-description',
+      entry: { kind: entry.kind, name: entry.name },
+      message: `${ENTRY_LABELS[entry.kind]} "${entry.name}" has no description.`,
+    }));
   const overruns = manifest.budget
     ? findBudgetOverruns({ instructions: manifest.server.instructions, tools: listedTools }, manifest.budget)
     : [];

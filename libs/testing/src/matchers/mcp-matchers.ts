@@ -131,8 +131,7 @@ const toBeError: MatcherFunction<[expectedCode?: number | string]> = function (r
  */
 const toRequireUpload: MatcherFunction<[fileIds?: string[]]> = function (received, fileIds) {
   const raw = (received as ToolResultWrapper | undefined)?.raw as
-    | { resultType?: unknown; uploads?: Array<{ fileId?: unknown }>; requestState?: unknown }
-    | undefined;
+    { resultType?: unknown; uploads?: Array<{ fileId?: unknown }>; requestState?: unknown } | undefined;
   const isUploadRequest =
     raw?.resultType === 'upload_required' && Array.isArray(raw.uploads) && typeof raw.requestState === 'string';
   const listed = isUploadRequest ? (raw.uploads ?? []).map((upload) => String(upload.fileId)).sort() : [];

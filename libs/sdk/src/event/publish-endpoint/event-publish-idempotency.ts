@@ -12,9 +12,7 @@ const RECORD_PREFIX = 'published:';
 
 /** What a request that names an `eventId` should do: publish it, answer what an earlier one got, or wait. */
 export type EventPublishClaim =
-  | { state: 'claimed'; token: string }
-  | { state: 'published'; result: EventPublishResult }
-  | { state: 'in-flight' };
+  { state: 'claimed'; token: string } | { state: 'published'; result: EventPublishResult } | { state: 'in-flight' };
 
 interface PendingRecord {
   pending: string;

@@ -549,8 +549,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // Every later step (login page, pending record, remote federation, the
     // minted token) reads the narrowed set.
     const authOptions = this.scope.auth?.options as
-      | { requireRegisteredClients?: boolean; allowedScopes?: string[] }
-      | undefined;
+      { requireRegisteredClients?: boolean; allowedScopes?: string[] } | undefined;
     const requestedScopes = result.data.scope ? result.data.scope.split(' ').filter(Boolean) : [];
     const grantedScopes = grantScopes(requestedScopes, authOptions?.allowedScopes);
     if (grantedScopes.length < requestedScopes.length) {

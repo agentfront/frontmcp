@@ -74,7 +74,8 @@ export default class Server {}
         compilerOptions: {
           target: 'es2022',
           module: 'commonjs',
-          moduleResolution: 'node',
+          moduleResolution: 'bundler',
+          rootDir: 'src',
           experimentalDecorators: true,
           emitDecoratorMetadata: true,
           esModuleInterop: true,

@@ -215,7 +215,7 @@
   "devDependencies": {
     "croner": "11.1.0",
     "ioredis": "^6.1.1",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vectoriadb": "^2.3.4"
   }
 }

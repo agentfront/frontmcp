@@ -60,8 +60,7 @@ export interface FilesystemSkillContent {
 }
 
 export type FilesystemSkillsEvent =
-  | { op: 'upsert'; skill: FilesystemSkillContent; absPath: string }
-  | { op: 'delete'; skillId: string; absPath: string };
+  { op: 'upsert'; skill: FilesystemSkillContent; absPath: string } | { op: 'delete'; skillId: string; absPath: string };
 
 export type FilesystemSkillsListener = (event: FilesystemSkillsEvent) => void;
 

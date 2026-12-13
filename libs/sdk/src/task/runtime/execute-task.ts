@@ -86,8 +86,7 @@ export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: st
       prepare: (sql: string) => { get: (...args: unknown[]) => unknown };
     };
     const row = db.prepare('SELECT session_id FROM mcp_tasks WHERE task_id = ?').get(taskId) as
-      | { session_id: string }
-      | undefined;
+      { session_id: string } | undefined;
     sessionId = row?.session_id;
   }
   if (!sessionId) {

@@ -352,8 +352,7 @@ function renderOptions(
   uiConfig: Record<string, unknown> | undefined,
 ): Pick<RenderToolTemplateOptions, 'contentSecurity' | 'markdown' | 'mdxComponents' | 'uiType' | 'hydrate'> {
   const runtimeOptions = uiConfig?.['runtimeOptions'] as
-    | { markdown?: RenderToolTemplateOptions['markdown']; hydrate?: boolean }
-    | undefined;
+    { markdown?: RenderToolTemplateOptions['markdown']; hydrate?: boolean } | undefined;
   return {
     contentSecurity: uiConfig?.['contentSecurity'] as RenderToolTemplateOptions['contentSecurity'],
     markdown: runtimeOptions?.markdown,

@@ -11,17 +11,7 @@
  */
 
 export type DeployProvider =
-  | 'bare'
-  | 'docker'
-  | 'vercel'
-  | 'lambda'
-  | 'cloudflare'
-  | 'netlify'
-  | 'azure'
-  | 'gcp'
-  | 'fly'
-  | 'render'
-  | 'railway';
+  'bare' | 'docker' | 'vercel' | 'lambda' | 'cloudflare' | 'netlify' | 'azure' | 'gcp' | 'fly' | 'render' | 'railway';
 
 let cached: DeployProvider | undefined;
 

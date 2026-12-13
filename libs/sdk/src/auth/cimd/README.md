@@ -402,24 +402,26 @@ production, so the token endpoint and issuer an assertion must name don't follow
 When `security.blockPrivateIPs` is enabled (default), the following addresses are blocked:
 
 **IPv4 Blocked Ranges:**
-| Range | Description |
-|-------|-------------|
-| `127.0.0.0/8` | Loopback addresses |
-| `10.0.0.0/8` | Private Class A |
-| `172.16.0.0/12` | Private Class B (172.16.x.x - 172.31.x.x) |
-| `192.168.0.0/16` | Private Class C |
-| `169.254.0.0/16` | Link-local addresses |
-| `0.0.0.0/8` | Current network |
-| `224.0.0.0/4` | Multicast (224.x.x.x - 239.x.x.x) |
-| `255.255.255.255` | Broadcast |
+
+| Range             | Description                               |
+| ----------------- | ----------------------------------------- |
+| `127.0.0.0/8`     | Loopback addresses                        |
+| `10.0.0.0/8`      | Private Class A                           |
+| `172.16.0.0/12`   | Private Class B (172.16.x.x - 172.31.x.x) |
+| `192.168.0.0/16`  | Private Class C                           |
+| `169.254.0.0/16`  | Link-local addresses                      |
+| `0.0.0.0/8`       | Current network                           |
+| `224.0.0.0/4`     | Multicast (224.x.x.x - 239.x.x.x)         |
+| `255.255.255.255` | Broadcast                                 |
 
 **IPv6 Blocked Ranges:**
-| Range | Description |
-|-------|-------------|
-| `::1` | Loopback |
-| `::` | Unspecified |
-| `fe80::/10` | Link-local |
-| `fc00::/7` | Unique local (ULA) |
+
+| Range            | Description                              |
+| ---------------- | ---------------------------------------- |
+| `::1`            | Loopback                                 |
+| `::`             | Unspecified                              |
+| `fe80::/10`      | Link-local                               |
+| `fc00::/7`       | Unique local (ULA)                       |
 | `::ffff:x.x.x.x` | IPv4-mapped (checked against IPv4 rules) |
 
 **Hostname Blocking:**

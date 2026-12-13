@@ -272,7 +272,7 @@ export class EventOutbox {
     const held = (this.activeByOwner.get(owner) ?? 1) - 1;
     if (held > 0) this.activeByOwner.set(owner, held);
     else this.activeByOwner.delete(owner);
-    for (let index = 0; index < this.waitingForSlot.length; ) {
+    for (let index = 0; index < this.waitingForSlot.length;) {
       if (this.activeAttempts >= this.options.settings.concurrency) return;
       const waiter = this.waitingForSlot[index];
       if (!this.hasSlotFor(waiter.owner)) {

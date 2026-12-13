@@ -842,8 +842,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     // next() rejects when the body fails, so an Around hook can catch, retry or rethrow.
     const runAroundChain = async (stageName: string, index = 0): Promise<StageResult> => {
       const around = ((stages as any)[stageKeysOf(stageName).around] ?? [])[index] as
-        | StageMap<any>[string][number]
-        | undefined;
+        StageMap<any>[string][number] | undefined;
       if (!around) return runList(stageName, { ignoreRespond: false });
 
       let innerResult: StageResult = { outcome: 'ok' };

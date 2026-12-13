@@ -126,9 +126,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'my-cli-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   sqlite: {
     path: '~/.frontmcp/data/sessions.sqlite',
     walMode: true,
@@ -156,9 +154,7 @@ To encrypt the values of a database that holds session data, tokens or credentia
 ```typescript
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   sqlite: {
     path: '~/.frontmcp/data/sessions.sqlite',
     walMode: true,
@@ -179,9 +175,7 @@ The encryption uses HKDF-SHA256 for key derivation and AES-256-GCM for value enc
 ```typescript
 @FrontMcp({
   info: { name: 'frontmcp-daemon', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   sqlite: {
     path: '/var/lib/frontmcp/daemon.sqlite',
     walMode: true,
@@ -334,9 +328,7 @@ const sqlite: SqliteOptionsInput = {
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   sqlite,
 })
 export default class Server {}
@@ -359,9 +351,7 @@ class CountVisitTool extends ToolContext {
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   providers: [sqliteStorageProvider({ path: '/var/lib/my-server/app.sqlite', prefix: 'app:' })],
 })
 export default class Server {}

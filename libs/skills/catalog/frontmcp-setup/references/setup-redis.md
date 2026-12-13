@@ -107,9 +107,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   redis: {
     provider: 'redis', // 'redis' literal (required)
     host: process.env['REDIS_HOST'] ?? 'localhost', // string (required)
@@ -205,9 +203,7 @@ redisClient.on('error', (error) => console.error('[redis]', error));
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   redis: { client: redisClient },
   transport: { persistence: { redis: { client: redisClient } } },
 })
@@ -227,9 +223,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   redis: {
     provider: 'upstash', // 'upstash' literal (required)
     // url and token are auto-detected from UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN env vars
@@ -280,9 +274,7 @@ const redis: RedisOptionsInput = {
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   redis,
 })
 export default class Server {}
@@ -299,9 +291,7 @@ For a hybrid setup (Upstash for sessions, Redis for pub/sub):
 ```typescript
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   redis: {
     provider: 'upstash',
     keyPrefix: 'mcp:',

@@ -28,8 +28,7 @@ export type IpAddressRange = 'public' | SpecialPurposeIpRange;
  * IPv4 address an IPv6 address carries (mapped, translated, compatible, NAT64 or 6to4).
  */
 export type IpAddressClassification = { family: 4 | 6; embeddedIpv4?: string } & (
-  | { range: 'public' }
-  | { range: SpecialPurposeIpRange; cidr: string }
+  { range: 'public' } | { range: SpecialPurposeIpRange; cidr: string }
 );
 
 interface AddressBlock<Value> {

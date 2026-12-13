@@ -834,9 +834,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const persistent = req[ServerRequestTokens.webTransport];
     if (!req[ServerRequestTokens.webRequest] || !persistent || typeof persistent !== 'object') return;
 
-    const { claimPersistentSession, persistentSessionCallerKey } = await import(
-      '../../transport/persistent-session-owner.js'
-    );
+    const { claimPersistentSession, persistentSessionCallerKey } =
+      await import('../../transport/persistent-session-owner.js');
     const authorization = req[ServerRequestTokens.auth] as Authorization | undefined;
     const callerKey = persistentSessionCallerKey(authorization);
     // A Durable Object keeps the owner in its storage, so an instance rebuilt after eviction still
@@ -887,8 +886,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       // Stateful sessions: a Durable Object threads its persistent server +
       // transport here so the GET notification stream stays open across requests.
       const persistent = req[ServerRequestTokens.webTransport] as
-        | Parameters<typeof runWebStandardMcp>[2]['persistent']
-        | undefined;
+        Parameters<typeof runWebStandardMcp>[2]['persistent'] | undefined;
 
       const response = await runWebStandardMcp(scope, webRequest, {
         serverOptions: buildScopedServerOptions(scope),

@@ -270,10 +270,7 @@ export interface TokenStorageSqliteConfig {
  * - `{ adapter: StorageAdapter }` — a store you built; it must offer `deleteIfEquals` for single-use codes.
  */
 export type TokenStorageConfig =
-  | 'memory'
-  | { redis: RedisConfig }
-  | { sqlite: TokenStorageSqliteConfig }
-  | { adapter: StorageAdapter };
+  'memory' | { redis: RedisConfig } | { sqlite: TokenStorageSqliteConfig } | { adapter: StorageAdapter };
 
 // ============================================
 // SECURE STORE CONFIG (#470)

@@ -27,9 +27,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 
 @FrontMcp({
   info: { name: 'my-hybrid-server', version: '0.1.0' },
-  apps: [
-    /* ... */
-  ],
+  apps: [/* ... */],
   transport: { protocol: 'modern' },
   redis: {
     provider: 'upstash',

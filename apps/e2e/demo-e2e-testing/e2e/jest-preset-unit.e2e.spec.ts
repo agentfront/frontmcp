@@ -5,8 +5,9 @@ import { stripVTControlCharacters } from 'node:util';
 const root = join(__dirname, '../../../..');
 const fixtureDir = join(__dirname, '../fixture/ts-jest-cjs');
 const jestBin = join(root, 'node_modules/jest/bin/jest.js');
-// CommonJS Jest stops at jose's first ES module statement: an `export` up to jose 6.2, an `import` from 6.3.
-const JOSE_ESM_ERROR = /SyntaxError: (Unexpected token 'export'|Cannot use import statement outside a module)/;
+// CommonJS Jest stops at jose's ES modules: a SyntaxError before Jest 30.5, wrapped in a require(esm) error from 30.5.
+const JOSE_ESM_ERROR =
+  /SyntaxError: (Unexpected token 'export'|Cannot use import statement outside a module)|Must use import to load ES Module/;
 
 function runFixtureJest(config: string): { status: number | null; output: string } {
   const result = spawnSync(process.execPath, [jestBin, '--config', config, '--ci', '--no-cache'], {

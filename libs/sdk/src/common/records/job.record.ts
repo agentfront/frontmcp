@@ -73,9 +73,4 @@ export type JobRemoteRecord = {
 };
 
 export type JobRecord =
-  | JobClassTokenRecord
-  | JobFunctionTokenRecord
-  | JobDynamicRecord
-  | JobEsmRecord
-  | JobEsmTargetRecord
-  | JobRemoteRecord;
+  JobClassTokenRecord | JobFunctionTokenRecord | JobDynamicRecord | JobEsmRecord | JobEsmTargetRecord | JobRemoteRecord;

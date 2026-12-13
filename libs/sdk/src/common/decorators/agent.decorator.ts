@@ -318,15 +318,7 @@ type __Rewrap<C extends __Ctor, In, Out> = C extends abstract new (...a: __A<C>)
 
 // Output schema constraint types
 type __PrimitiveOutputType =
-  | 'string'
-  | 'number'
-  | 'date'
-  | 'boolean'
-  | z.ZodString
-  | z.ZodNumber
-  | z.ZodBoolean
-  | z.ZodBigInt
-  | z.ZodDate;
+  'string' | 'number' | 'date' | 'boolean' | z.ZodString | z.ZodNumber | z.ZodBoolean | z.ZodBigInt | z.ZodDate;
 type __StructuredOutputType =
   | z.ZodRawShape
   | z.ZodObject<any>

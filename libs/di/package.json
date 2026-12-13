@@ -53,9 +53,9 @@
     "reflect-metadata": "^0.2.0"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^24.19.5",
     "reflect-metadata": "^0.2.2",
-    "typescript": "^5.0.0",
+    "typescript": "^6.0.3",
     "zod": "^4.6.7"
   }
 }

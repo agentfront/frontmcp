@@ -100,9 +100,7 @@ it('should create RPC + tool spans for a tool call', async () => {
 
   try {
     // Drive a real tool call through your server / harness.
-    await invokeTool('my_tool', {
-      /* args */
-    });
+    await invokeTool('my_tool', {/* args */});
 
     const spans = getFinishedSpans(exporter);
     expect(findSpan(spans, 'tools/call')).toBeTruthy();

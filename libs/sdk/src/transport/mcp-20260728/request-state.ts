@@ -66,12 +66,7 @@ export interface RequestStateBinding {
 
 /** Why a `requestState` failed verification. */
 export type RequestStateDecodeFailure =
-  | 'absent'
-  | 'malformed'
-  | 'bad-signature'
-  | 'expired'
-  | 'principal-mismatch'
-  | 'request-mismatch';
+  'absent' | 'malformed' | 'bad-signature' | 'expired' | 'principal-mismatch' | 'request-mismatch';
 
 export type RequestStateDecodeResult =
   | { ok: true; responses: InputResponses; carried?: Record<string, string> }

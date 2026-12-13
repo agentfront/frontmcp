@@ -1442,12 +1442,7 @@ Each tool execution also validates authentication:
 
 ```typescript
 // If a tool requires GitHubAuth but no token is available
-await tool.execute(
-  {
-    /* ... */
-  },
-  ctx,
-);
+await tool.execute({/* ... */}, ctx);
 
 // Error:
 // Authentication required for tool 'github_getRepos': no credential for its security schemes.

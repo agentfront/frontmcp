@@ -16,14 +16,10 @@ import { DynamicPlugin, Plugin, ProviderType } from '@frontmcp/sdk';
 @Plugin({
   name: 'my-plugin',
   description: 'Description',
-  providers: [
-    /* static providers */
-  ],
+  providers: [/* static providers */],
 })
 export default class MyPlugin extends DynamicPlugin<MyPluginOptions, MyPluginOptionsInput> {
-  static defaultOptions: MyPluginOptions = {
-    /* defaults */
-  };
+  static defaultOptions: MyPluginOptions = {/* defaults */};
 
   static override dynamicProviders = (options: MyPluginOptionsInput): ProviderType[] => {
     // Return providers based on options

@@ -92,9 +92,8 @@ function logSessionStartFailure(error: unknown): void {
 export function createEdgeSessionDurableObject(
   buildScope: (env: unknown) => Promise<Scope>,
   bridgeEnv: (env: unknown) => void,
-) {
-  // ES `#private` fields (not TS `private`) — an exported anonymous class type
-  // may not carry `private`/`protected` members (TS4094).
+): new (state: unknown, env: unknown) => { fetch(request: Request): Promise<Response> } {
+  // The declared return type keeps the `#private` fields out of the emitted declaration (TS4094).
   return class FrontMcpSessionDurableObject {
     // Built once per instance and shared by concurrent first requests. A failed build is kept and
     // refuses requests until its retry delay passes (1 s, doubling up to 60 s), then the next
