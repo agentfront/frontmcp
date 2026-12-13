@@ -2,10 +2,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { getSelfDependencyRange } from '../../../core/version';
 import { OPTIONAL_RUNTIME_PEERS, resolveRuntimePackageSpecs } from '../runtime-packages';
 
 const SDK_PACKAGE_JSON = path.resolve(__dirname, '../../../../../sdk/package.json');
 const UTILS_PACKAGE_JSON = path.resolve(__dirname, '../../../../../utils/package.json');
+const DEFAULT_SDK_SPEC = /^@frontmcp\/sdk@\d+\.\d+\.\d+/;
 
 describe('resolveRuntimePackageSpecs', () => {
   let dir: string;
@@ -152,27 +154,139 @@ describe('resolveRuntimePackageSpecs', () => {
     expect(resolveRuntimePackageSpecs(dir).required[1]).toBe('reflect-metadata@^0.2.2');
   });
 
-  it('anchors a relative file: target to the project directory', () => {
+  it('anchors a relative file: target inside a local project to the project directory', () => {
     fs.mkdirSync(path.join(dir, 'vendor', 'sdk'), { recursive: true });
     fs.writeFileSync(
       path.join(dir, 'package.json'),
       JSON.stringify({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } }),
     );
-    expect(resolveRuntimePackageSpecs(dir).required[0]).toBe(`@frontmcp/sdk@file:${path.join(dir, 'vendor', 'sdk')}`);
+    const resolved = resolveRuntimePackageSpecs(dir, [], 'local');
+    expect(resolved.required[0]).toBe(`@frontmcp/sdk@file:${path.join(dir, 'vendor', 'sdk')}`);
+    expect(resolved.defaultedRanges).toEqual([]);
   });
 
   it('falls back to the default range for workspace:, link: and missing file: targets', () => {
     for (const range of ['workspace:*', 'link:../sdk', 'file:./missing']) {
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { '@frontmcp/sdk': range } }));
-      expect(resolveRuntimePackageSpecs(dir).required[0]).toMatch(/^@frontmcp\/sdk@\d+\.\d+\.\d+/);
+      const resolved = resolveRuntimePackageSpecs(dir, [], 'local');
+      expect(resolved.required[0]).toMatch(DEFAULT_SDK_SPEC);
+      expect(resolved.defaultedRanges).toEqual([]);
     }
   });
 
-  it('keeps git and remote specs unchanged', () => {
+  it.each([
+    '1.8.3',
+    '^1.8.0',
+    '~1.8',
+    '>=1.8.0 <2',
+    '>= 1.8.0',
+    '1.x',
+    '*',
+    '1.8.0 - 1.9.0',
+    '^1 || ^2',
+    'latest',
+    'next',
+  ])('keeps the registry range or tag %p', (range) => {
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { '@frontmcp/sdk': range } }));
+    const resolved = resolveRuntimePackageSpecs(dir);
+    expect(resolved.required[0]).toBe(`@frontmcp/sdk@${range}`);
+    expect(resolved.defaultedRanges).toEqual([]);
+  });
+
+  it.each([
+    'git+https://git.example.com/acme/sdk.git#v1',
+    'git://git.example.com/acme/sdk.git',
+    'git@git.example.com:acme/sdk.git',
+    'github:acme/sdk',
+    'gist:11081aaa281',
+    'bitbucket:acme/sdk',
+    'gitlab:acme/sdk',
+    'acme/sdk',
+    'https://registry.example.com/sdk-1.0.0.tgz',
+    'http://127.0.0.1:4873/sdk-1.0.0.tgz',
+    'npm:other-package@1.0.0',
+    './vendor/sdk',
+    '../sdk',
+    '/opt/sdk',
+    '~/sdk',
+    'sdk-1.0.0.tgz',
+    '.x',
+  ])('uses the default range when the declared range %p is not a registry range', (range) => {
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { '@frontmcp/sdk': range } }));
+    for (const installSourceType of ['npm', 'git', 'local'] as const) {
+      const resolved = resolveRuntimePackageSpecs(dir, [], installSourceType);
+      expect(resolved.required[0]).toMatch(DEFAULT_SDK_SPEC);
+      expect(resolved.defaultedRanges).toEqual(['@frontmcp/sdk']);
+    }
+  });
+
+  it('uses the default range when the declared range is not a string', () => {
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { '@frontmcp/sdk': 1 } }));
+    const resolved = resolveRuntimePackageSpecs(dir);
+    expect(resolved.required[0]).toMatch(DEFAULT_SDK_SPEC);
+    expect(resolved.defaultedRanges).toEqual(['@frontmcp/sdk']);
+  });
+
+  it('uses the default range for optional peers and native addons declared with a range that is not a registry range', () => {
     fs.writeFileSync(
       path.join(dir, 'package.json'),
-      JSON.stringify({ dependencies: { '@frontmcp/sdk': 'git+https://github.com/acme/sdk.git#v1' } }),
+      JSON.stringify({
+        dependencies: { 'better-sqlite3': 'github:acme/better-sqlite3' },
+        optionalDependencies: { ioredis: 'https://registry.example.com/ioredis-5.0.0.tgz' },
+      }),
     );
-    expect(resolveRuntimePackageSpecs(dir).required[0]).toBe('@frontmcp/sdk@git+https://github.com/acme/sdk.git#v1');
+    const resolved = resolveRuntimePackageSpecs(dir);
+    const specs = [...resolved.required, ...resolved.optional];
+    expect(specs.some((spec) => spec.includes(':'))).toBe(false);
+    expect(resolved.required).toContain(`better-sqlite3@${getSelfDependencyRange('better-sqlite3') ?? 'latest'}`);
+    expect(resolved.optional).toEqual([`ioredis@${getSelfDependencyRange('ioredis') ?? 'latest'}`]);
+    expect(resolved.defaultedRanges.sort()).toEqual(['better-sqlite3', 'ioredis']);
+  });
+
+  it.each(['npm', 'git'] as const)('uses the default range for a file: range of a project fetched from %s', (type) => {
+    fs.mkdirSync(path.join(dir, 'vendor', 'sdk'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } }),
+    );
+    const resolved = resolveRuntimePackageSpecs(dir, [], type);
+    expect(resolved.required[0]).toMatch(DEFAULT_SDK_SPEC);
+    expect(resolved.defaultedRanges).toEqual(['@frontmcp/sdk']);
+  });
+
+  describe('file: targets of a local project', () => {
+    let outside: string;
+    beforeEach(() => {
+      outside = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-packages-outside-'));
+    });
+    afterEach(() => {
+      fs.rmSync(outside, { recursive: true, force: true });
+    });
+
+    it('uses the default range for a target outside the project', () => {
+      for (const target of [path.relative(dir, outside), outside, '.']) {
+        fs.writeFileSync(
+          path.join(dir, 'package.json'),
+          JSON.stringify({ dependencies: { '@frontmcp/sdk': `file:${target}` } }),
+        );
+        const resolved = resolveRuntimePackageSpecs(dir, [], 'local');
+        expect(resolved.required[0]).toMatch(DEFAULT_SDK_SPEC);
+        expect(resolved.defaultedRanges).toEqual(['@frontmcp/sdk']);
+      }
+    });
+
+    (process.platform === 'win32' ? it.skip : it)(
+      'uses the default range for a target whose symbolic link leads outside the project',
+      () => {
+        fs.symlinkSync(outside, path.join(dir, 'vendor'));
+        fs.writeFileSync(
+          path.join(dir, 'package.json'),
+          JSON.stringify({ dependencies: { '@frontmcp/sdk': 'file:./vendor' } }),
+        );
+        const resolved = resolveRuntimePackageSpecs(dir, [], 'local');
+        expect(resolved.required[0]).toMatch(DEFAULT_SDK_SPEC);
+        expect(resolved.defaultedRanges).toEqual(['@frontmcp/sdk']);
+      },
+    );
   });
 });

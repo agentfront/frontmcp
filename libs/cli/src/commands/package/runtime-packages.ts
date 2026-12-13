@@ -12,7 +12,7 @@
  * the project had installed is missing next to the installed SDK unless it is
  * installed there too (#679): any optional SDK peer the project declares
  * (`@frontmcp/storage-sqlite`, `@frontmcp/observability`, ...) is installed with
- * the declared range.
+ * the declared range when it is a registry range or tag, else with the default range.
  *
  * `better-sqlite3`, a native addon, is never bundled. Since 1.14 it is an optional
  * peer of `@frontmcp/storage-sqlite`, so installing that package no longer brings it:
@@ -24,6 +24,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { getSelfDependencyRange, getSelfVersion } from '../../core/version';
+import { isRegistryRange } from './install-manifest';
+import { type InstallSourceType } from './types';
 
 /** Installed for every app. */
 const REQUIRED_PACKAGES = ['@frontmcp/sdk', 'reflect-metadata'] as const;
@@ -96,19 +98,46 @@ function defaultRange(name: string): string {
   return getSelfDependencyRange(name) ?? FALLBACK_RANGES[name] ?? 'latest';
 }
 
-/**
- * Turn a declared range into something `npm install` can resolve from the install
- * directory: relative `file:` targets are anchored to the project, and workspace/link
- * (or missing local) targets fall back to the default range.
- */
-function normalizeRange(name: string, range: string, packageDir: string): string {
-  if (range.startsWith('workspace:') || range.startsWith('link:')) return defaultRange(name);
-  if (range.startsWith('file:')) {
-    const target = range.slice('file:'.length);
-    const absolute = path.resolve(packageDir, target);
-    return fs.existsSync(absolute) ? `file:${absolute}` : defaultRange(name);
+/** Whether `target` exists and, with symbolic links resolved, is inside `directory`. */
+function isInsideDirectory(directory: string, target: string): boolean {
+  try {
+    const relative = path.relative(fs.realpathSync(directory), fs.realpathSync(target));
+    return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  } catch {
+    return false;
   }
-  return range;
+}
+
+interface NormalizedRange {
+  range: string;
+  /** The declared range is not one npm installs from the registry, so the default range replaces it. */
+  replaced: boolean;
+}
+
+/**
+ * Turn a declared range into something `npm install` can resolve from the install directory. Registry ranges and
+ * tags are kept. A `file:` target is kept, anchored to the project, only when the project is a local path and the
+ * target is inside it. workspace:, link: and missing `file:` targets use the default range, and so does any other
+ * range, with `replaced` set.
+ */
+function normalizeRange(
+  name: string,
+  declared: unknown,
+  packageDir: string,
+  installSourceType: InstallSourceType,
+): NormalizedRange {
+  const withDefaultRange = (replaced: boolean): NormalizedRange => ({ range: defaultRange(name), replaced });
+  if (typeof declared !== 'string') return withDefaultRange(true);
+  if (declared.startsWith('workspace:') || declared.startsWith('link:')) return withDefaultRange(false);
+  if (declared.startsWith('file:')) {
+    if (installSourceType !== 'local') return withDefaultRange(true);
+    const absolute = path.resolve(packageDir, declared.slice('file:'.length));
+    if (!fs.existsSync(absolute)) return withDefaultRange(false);
+    return isInsideDirectory(packageDir, absolute)
+      ? { range: `file:${absolute}`, replaced: false }
+      : withDefaultRange(true);
+  }
+  return isRegistryRange(declared) ? { range: declared, replaced: false } : withDefaultRange(true);
 }
 
 export interface RuntimePackageSpecs {
@@ -116,28 +145,39 @@ export interface RuntimePackageSpecs {
   optional: string[];
 }
 
+export interface ResolvedRuntimePackages extends RuntimePackageSpecs {
+  /** The packages whose declared range is not a registry range or tag, installed with the default range instead. */
+  defaultedRanges: string[];
+}
+
 /**
- * `name@range` specs for the runtime packages, preferring the versions the project declares.
+ * `name@range` specs for the runtime packages, preferring the versions the project declares when npm installs them
+ * from the registry.
  *
  * @param packageDir - The project, whose package.json declares the ranges
  * @param nativeAddons - The build's `nativeAddons`, which the install adds as listed: a declared native addon among
  *   them is left out here, so it is installed once
+ * @param installSourceType - Where the project was fetched from: `file:` ranges are kept only for a local path
  */
 export function resolveRuntimePackageSpecs(
   packageDir: string,
   nativeAddons: readonly string[] = [],
-): RuntimePackageSpecs {
+  installSourceType: InstallSourceType = 'npm',
+): ResolvedRuntimePackages {
   const { ranges, optional, runtime } = readDeclaredRanges(packageDir);
-  const required = REQUIRED_PACKAGES.map((name) => {
-    const range = ranges[name];
-    return `${name}@${range ? normalizeRange(name, range, packageDir) : defaultRange(name)}`;
-  });
+  const defaultedRanges: string[] = [];
+  const specOf = (name: string): string => {
+    const normalized = normalizeRange(name, ranges[name], packageDir, installSourceType);
+    if (normalized.replaced) defaultedRanges.push(name);
+    return `${name}@${normalized.range}`;
+  };
+  const required = REQUIRED_PACKAGES.map((name) => (ranges[name] ? specOf(name) : `${name}@${defaultRange(name)}`));
   const declaredPeers = OPTIONAL_RUNTIME_PEERS.filter((name) => ranges[name]);
   const declaredAddons = DECLARED_NATIVE_ADDONS.filter((name) => runtime.has(name) && !nativeAddons.includes(name));
   const declared = [...declaredPeers, ...declaredAddons];
-  const specOf = (name: string): string => `${name}@${normalizeRange(name, ranges[name], packageDir)}`;
   return {
     required: [...required, ...declared.filter((name) => !optional.has(name)).map(specOf)],
     optional: declared.filter((name) => optional.has(name)).map(specOf),
+    defaultedRanges,
   };
 }

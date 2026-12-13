@@ -49,15 +49,18 @@ export function isSemverRange(range: string): boolean {
   return range.split('||').every(isRangeAlternative);
 }
 
+/** Whether `range`, the part of a spec after `@`, is a semver range or a dist-tag that npm looks up in the registry. */
+export function isRegistryRange(range: string): boolean {
+  if (ARCHIVE_SUFFIX.test(range) || NPM_NON_REGISTRY_PART.test(range)) return false;
+  return isSemverRange(range) || DIST_TAG.test(range);
+}
+
 /** Whether `spec` is a registry package as npm reads it: `name`, `name@range` or `name@tag`, scoped or not. */
 export function isRegistryAddonSpec(spec: string): boolean {
   const at = spec.indexOf('@', 1);
   const name = at > 0 ? spec.slice(0, at) : spec;
   if (!ADDON_NAME.test(name) || ARCHIVE_SUFFIX.test(name)) return false;
-  if (at < 0) return true;
-  const range = spec.slice(at + 1);
-  if (ARCHIVE_SUFFIX.test(range) || NPM_NON_REGISTRY_PART.test(range)) return false;
-  return isSemverRange(range) || DIST_TAG.test(range);
+  return at < 0 || isRegistryRange(spec.slice(at + 1));
 }
 
 const addonSpecSchema = z

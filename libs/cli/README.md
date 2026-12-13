@@ -251,6 +251,12 @@ The manifest's `dependencies.nativeAddons` must be registry packages (`name` or 
 installing them; without a terminal it installs them with a notice, or with `--confirm-addons` skips them unless `--yes`
 is passed (the default in the next minor version).
 
+The runtime packages installed next to the bundle (`@frontmcp/sdk`, `reflect-metadata`, and the optional SDK peers and
+`better-sqlite3` the app's `package.json` lists) take the range the app declares when it is a registry range or tag.
+Any other range (a URL, a tarball, a git repository, an `npm:` alias or a path) is replaced by the default range, with a
+notice. A `file:` range is kept only when the source is a local path and the target is inside it. The manifest's
+`bundle` and `name` can't be `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or `node_modules`.
+
 ### Create
 
 | Flag                 | Description                                                  | Default       |

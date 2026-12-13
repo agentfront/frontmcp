@@ -101,13 +101,19 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
         `Invalid manifest bundle "${String(manifestData.bundle)}": must be a relative path inside the app directory.`,
       );
     }
+    assertNotNpmProjectFile(manifestData.bundle, 'bundle');
+    assertNotNpmProjectFile(manifestData.name, 'name');
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
+    const runtime = resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons, source.type);
+    for (const name of runtime.defaultedRanges) {
+      console.warn(
+        `${c('yellow', '[install]')} the range package.json declares for ${name} is not a registry version range ` +
+          'or tag; installing it with the default range.',
+      );
+    }
     // Runtime packages are externalized from the bundle; the final lists hold no declined addon.
-    const packages = finalInstallPackages(
-      resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons),
-      addons,
-    );
+    const packages = finalInstallPackages(runtime, addons);
 
     ensurePmDirs();
     fs.mkdirSync(installDir, { recursive: true });
@@ -199,6 +205,31 @@ async function installOptionalPackages(specs: string[], installDir: string): Pro
       const reason = err instanceof Error ? err.message : String(err);
       console.warn(`${c('yellow', '[install]')} skipped optional dependency ${spec}: ${reason}`);
     }
+  }
+}
+
+/** The files npm reads in the app directory when it installs the runtime packages; the app copies none of them. */
+const NPM_PROJECT_FILES = new Set([
+  'package.json',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  '.npmrc',
+  'node_modules',
+]);
+
+/** The first part of `file`, as macOS and Windows match it: case, a `:` stream and trailing dots or spaces ignored. */
+function topLevelEntry(file: string): string {
+  let entry = path.normalize(file).split(path.sep)[0].split(':')[0].toLowerCase();
+  while (entry.endsWith('.') || entry.endsWith(' ')) entry = entry.slice(0, -1);
+  return entry;
+}
+
+/** Throws when the manifest's `bundle` or `name`, a path the install copies into the app directory, is one of them. */
+function assertNotNpmProjectFile(file: string, field: 'bundle' | 'name'): void {
+  if (NPM_PROJECT_FILES.has(topLevelEntry(file))) {
+    throw new Error(
+      `Invalid manifest ${field} "${file}": must not be ${[...NPM_PROJECT_FILES].join(', ')} or a path inside them.`,
+    );
   }
 }
 
