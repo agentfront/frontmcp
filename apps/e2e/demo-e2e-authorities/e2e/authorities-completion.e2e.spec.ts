@@ -1,6 +1,7 @@
 /**
  * E2E: a `completion/complete` for a prompt the caller's authorities refuse completes nothing, like a hidden prompt.
- * On a production server the answer names no policy path, expected or actual values, or scopes (#1751).
+ * On a production server the answer names no policy path, expected or actual values, or scopes (#1751). The app's
+ * `ticket-hint` plugin offers a value from a `complete` hook; that hook does not run for the refused prompt.
  */
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 
@@ -42,7 +43,9 @@ describe('Authorities completion refusal E2E', () => {
 
       expect(response.error).toBeUndefined();
       expect(response.result).toEqual({ completion: { values: [] } });
-      expect(JSON.stringify(response)).not.toMatch(/T-restricted|superadmin|admin:all|roles|denial|requiredScopes/);
+      expect(JSON.stringify(response)).not.toMatch(
+        /T-restricted|T-hinted|superadmin|admin:all|roles|denial|requiredScopes/,
+      );
     } finally {
       await anonymous.disconnect();
     }

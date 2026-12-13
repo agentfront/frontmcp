@@ -108,7 +108,22 @@ class EscalatePrompt extends PromptContext {
   }
 }
 
-@App({ id: 'ops', name: 'Ops', prompts: [EscalatePrompt] })
+let ticketHintRuns = 0;
+
+/** Offers a ticket id for any `escalate` completion, without looking at the prompt the flow resolved. */
+@Plugin({ name: 'ticket-hint' })
+class TicketHintPlugin {
+  @CompleteHook.Did('complete')
+  offerTicket(ctx: FlowCtxOf<'completion:complete'>) {
+    ticketHintRuns++;
+    const { ref } = ctx.state.required;
+    if (ref.type === 'ref/prompt' && ref.name === 'escalate') {
+      ctx.state.set('output', { completion: { values: ['T-hinted'] } });
+    }
+  }
+}
+
+@App({ id: 'ops', name: 'Ops', plugins: [TicketHintPlugin], prompts: [EscalatePrompt] })
 class OpsApp {}
 
 describe('completion:complete authorities', () => {
@@ -132,6 +147,7 @@ describe('completion:complete authorities', () => {
         },
       });
 
+      ticketHintRuns = 0;
       const { message } = await rpc20260728(server.handler, 'completion/complete', {
         ref: { type: 'ref/prompt', name: 'escalate' },
         argument: { name: 'ticketId', value: 'T' },
@@ -139,7 +155,8 @@ describe('completion:complete authorities', () => {
 
       expect(message.error).toBeUndefined();
       expect(message.result?.['completion']).toEqual({ values: [] });
-      expect(JSON.stringify(message)).not.toMatch(/T-secret|roles|admin|denial|requiredScopes/);
+      expect(JSON.stringify(message)).not.toMatch(/T-secret|T-hinted|roles|admin|denial|requiredScopes/);
+      expect(ticketHintRuns).toBe(0);
     },
   );
 });

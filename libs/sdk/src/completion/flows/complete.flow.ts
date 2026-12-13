@@ -289,7 +289,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
   /**
    * The referenced prompt's or resource's `authorities`, checked as `prompts/get` and `resources/read` check them. One
    * they refuse completes nothing, like a hidden one, so the answer carries no policy, values or scopes; the server log
-   * says why.
+   * says why. The flow answers here, so neither its completer nor a `complete` stage hook runs for it.
    */
   @Stage('checkEntryAuthorities')
   async checkEntryAuthorities() {
@@ -306,8 +306,9 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     this.logger.debug(
       `complete: ${prompt ? 'prompt' : 'resource'} "${entry.fullName || entry.name}" completes nothing: ${deniedBy}`,
     );
-    if (prompt) this.state.set('prompt', undefined);
-    else this.state.set({ resource: undefined, referenceOff: true });
+    const output = { completion: { values: [] } };
+    this.state.set({ prompt: undefined, resource: undefined, output });
+    this.respond(output);
   }
 
   /** Why `authorities` refuse the caller, or `undefined` when they grant it. */
