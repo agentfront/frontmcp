@@ -55,7 +55,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       npm_tag: ${{ steps.version.outputs.npm_tag }}
-      make_latest: ${{ steps.version.outputs.make_latest }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       release_type: ${{ steps.version.outputs.release_type }}
       branch: ${{ steps.context.outputs.branch }}
@@ -149,8 +148,8 @@ jobs:
             exit 1
           fi
 
-          # is_prerelease, npm_tag and make_latest: only the highest stable version takes latest
-          DIST_TAG=$(node scripts/release-dist-tag.mjs "$VERSION")
+          # is_prerelease, and the npm_tag shown in the summaries; publish and finalize decide again when they write
+          DIST_TAG=$(node scripts/release-dist-tag.mjs "$VERSION" @frontmcp/sdk)
 
           {
             echo "version=$VERSION"
@@ -384,7 +383,7 @@ jobs:
         project: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     steps:
-      - name: Checkout (for .nvmrc + local action)
+      - name: Checkout (for .nvmrc, the local action and the dist-tag script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -395,6 +394,7 @@ jobs:
           sparse-checkout: |
             .nvmrc
             .github/actions/setup-node-yarn
+            scripts/release-dist-tag.mjs
           sparse-checkout-cone-mode: false
 
       - name: Get Node version
@@ -460,13 +460,15 @@ jobs:
           sbom-path: sbom/sbom-${{ matrix.project }}.cdx.json
 
       - name: Publish ${{ matrix.project }}
+        id: publish
         env:
           PROJECT: ${{ matrix.project }}
-          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
-          PACKAGE=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.name + "@" + .version')
+          NAME=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.name')
+          VERSION=$(tar -xOzf "$TARBALL" package/package.json | jq -r '.version')
+          PACKAGE="$NAME@$VERSION"
           LOCAL_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 | tr -d '\n')"
 
           # A version on npm counts as published only when its tarball is this build's tarball.
@@ -484,6 +486,12 @@ jobs:
             echo "$PACKAGE is already on npm, skipping"
             exit 0
           fi
+
+          # Decided now, not in prepare: a re-run, or a higher release on the registry without its tag, is seen
+          node scripts/release-dist-tag.mjs "$VERSION" "$NAME" > "$RUNNER_TEMP/dist-tag"
+          NPM_TAG=$(sed -n 's/^npm_tag=//p' "$RUNNER_TEMP/dist-tag")
+          test -n "$NPM_TAG"
+          echo "npm_tag=$NPM_TAG" >> "$GITHUB_OUTPUT"
 
           # npm can fail after its own retry already logged the provenance (409 from the transparency log); a new attempt signs again.
           for attempt in 1 2 3; do
@@ -508,7 +516,7 @@ jobs:
           echo "## Published ${{ matrix.project }}" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Version:** \`${{ needs.prepare.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **NPM tag:** \`${{ needs.prepare.outputs.npm_tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **NPM tag:** \`${{ steps.publish.outputs.npm_tag || 'unchanged, already on npm' }}\`" >> "$GITHUB_STEP_SUMMARY"
 
   # =============================================================================
   # JOB 3: FINALIZE
@@ -623,6 +631,14 @@ jobs:
 
           echo "Release body prepared"
 
+      # Decided now, not in prepare: a re-run, or a higher release on the registry without its tag, is seen
+      # Before the tag, so a failed lookup leaves nothing written and a re-run of finalize can complete
+      - name: Decide whether this is the Latest release
+        id: latest
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-dist-tag.mjs "$VERSION" @frontmcp/sdk | grep '^make_latest=' >> "$GITHUB_OUTPUT"
+
       # An annotated tag object and its ref, made through the API on the signed commit the packages were built from
       - name: Create and push git tag
         env:
@@ -665,7 +681,7 @@ jobs:
           name: v${{ needs.prepare.outputs.version }}
           prerelease: ${{ needs.prepare.outputs.is_prerelease }}
           # Only the highest stable version becomes the repository's Latest release, as with npm's latest tag
-          make_latest: ${{ needs.prepare.outputs.make_latest }}
+          make_latest: ${{ steps.latest.outputs.make_latest }}
           # Notes (with the correct previous tag) are appended to the body in the step
           # above; only fall back to GitHub's auto-pick for the very first release.
           generate_release_notes: ${{ steps.prev_version.outputs.prev_tag == '' }}
