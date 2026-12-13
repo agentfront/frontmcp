@@ -173,7 +173,7 @@ describeOrSkip(
 
           // The regression signature: jest ignored the package, so its raw ESM
           // reached the CJS runtime untransformed.
-          expect(merged).not.toMatch(/Unexpected token 'export'/);
+          expect(merged).not.toMatch(/Unexpected token 'export'|Must use import to load ES Module/);
           expect(merged).toMatch(/fixture\.spec\.ts/);
           expect(merged).toMatch(/Tests:\s+1 passed,\s+1 total/);
           expect(exitCode).toBe(0);
