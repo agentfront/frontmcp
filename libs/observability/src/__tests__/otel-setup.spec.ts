@@ -24,7 +24,7 @@ describe('setupOTel', () => {
       { virtual: true },
     );
     jest.mock(
-      '@opentelemetry/sdk-trace-base',
+      '@opentelemetry/sdk-trace',
       () => ({
         ConsoleSpanExporter: mockConsoleExporter,
       }),

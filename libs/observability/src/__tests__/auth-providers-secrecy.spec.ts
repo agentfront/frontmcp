@@ -7,7 +7,7 @@ import 'reflect-metadata';
 import { inspect } from 'node:util';
 
 import { diag, DiagLogLevel, trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import {
   App,
@@ -29,7 +29,7 @@ const FIRST_KEY = 'crm-secret-7f3a9c1e';
 const ROTATED_KEY = 'crm-secret-rotated-52bd04';
 
 const exporter = new InMemorySpanExporter();
-const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })] });
 diag.setLogger({ debug() {}, info() {}, warn() {}, error() {}, verbose() {} }, DiagLogLevel.NONE);
 trace.setGlobalTracerProvider(provider);
 

@@ -527,7 +527,7 @@
     "since": "2.0.0",
     "old": "// 1.x: OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318 exports nothing, with a one-time warning\nobservability: { tracing: true }",
     "new": "// 2.0: the same config sends each span to http://collector:4318/v1/traces\nobservability: { tracing: true } // tracing: { exportFromEnv: false } keeps the 1.x behaviour",
-    "migration": "In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace-base` installed; without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`."
+    "migration": "In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed (BC2-201); without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`."
   },
   {
     "id": "BC2-049",
@@ -905,8 +905,8 @@
     "severity": "low",
     "since": "2.0.0",
     "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/ui\": \"^1.15.0\", \"react-pdf\": \"^10.4.1\" } }",
-    "new": "// 2.0: react-pdf 10 still works; 11 needs React 19\n{ \"dependencies\": { \"@frontmcp/ui\": \"^2.0.0\", \"react\": \"^19.0.0\", \"react-pdf\": \"^11.1.0\" } }",
-    "migration": "In 1.x `@frontmcp/ui` takes `react-pdf` `^9.0.0 || ^10.0.0` as an optional peer, and its PDF renderer (`@frontmcp/ui/renderer/pdf`) loads `react-pdf@9` from esm.sh when the package is not installed. In 2.0 the peer is `^9.0.0 || ^10.0.0 || ^11.0.0`, so an installed `react-pdf` 9, 10 or 11 is used as before. When it is not installed, the renderer loads `react-pdf@11` from esm.sh under React 19 and keeps `react-pdf@9` under React 18, since 11 needs React 19. 11 uses PDF.js 6, whose worker the renderer loads from esm.sh at the version react-pdf reports, and it needs Chrome 125 or Safari 18 or later. The renderer sets `suspense={false}` on `Document`, so loading and load errors still show inside the viewer instead of reaching a Suspense or Error Boundary of your own. To prepare: nothing for the renderer. To move an installed `react-pdf` to 11, upgrade React to 19 first (`npm i react-pdf@^11`); code of your own that uses react-pdf follows its 11 upgrade guide."
+    "new": "// 2.0: react-pdf 11, which needs React 19\n{ \"dependencies\": { \"@frontmcp/ui\": \"^2.0.0\", \"react\": \"^19.0.0\", \"react-pdf\": \"^11.1.0\" } }",
+    "migration": "In 1.x `@frontmcp/ui` takes `react-pdf` `^9.0.0 || ^10.0.0` as an optional peer, and its PDF renderer (`@frontmcp/ui/renderer/pdf`) loads `react-pdf@9` from esm.sh when the package is not installed. In 2.0 the peer is `^11.0.0` (BC2-204): next to an installed `react-pdf` 9 or 10, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. When it is not installed, the renderer loads `react-pdf@11` from esm.sh under React 19 and keeps `react-pdf@9` under React 18, since 11 needs React 19. 11 uses PDF.js 6, whose worker the renderer loads from esm.sh at the version react-pdf reports, and it needs Chrome 125 or Safari 18 or later. The renderer sets `suspense={false}` on `Document`, so loading and load errors still show inside the viewer instead of reaching a Suspense or Error Boundary of your own. To prepare: move an installed `react-pdf` to 11 (`npm i react-pdf@^11`) after React 19; on React 18, remove it (`npm uninstall react-pdf`) and the renderer loads react-pdf 9 from esm.sh. Code of your own that uses react-pdf follows its 11 upgrade guide."
   },
   {
     "id": "BC2-161",
@@ -1186,6 +1186,83 @@
     "migration": "In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.4`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.3; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.4`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.4`, or `yarn add` / `pnpm add` with the same specifier).",
     "peerRanges": {
       "@enclave-vm/core": "^2.21.4"
+    }
+  },
+  {
+    "id": "BC2-200",
+    "title": "The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/sdk\": \"^1.15.0\", \"openai\": \"^5.23.0\", \"@anthropic-ai/sdk\": \"^0.78.0\" } }",
+    "new": "// 2.0: openai 6 or 7, @anthropic-ai/sdk 0.104 or 1.x\n{ \"dependencies\": { \"@frontmcp/sdk\": \"^2.0.0\", \"openai\": \"^7.74.0\", \"@anthropic-ai/sdk\": \"^1.20.0\" } }",
+    "migration": "In 1.x `@frontmcp/sdk` takes `openai` `^4.0.0 || ^5.0.0 || ^6.0.0` and `@anthropic-ai/sdk` `^0.30.0 || ^0.78.0 || ^0.104.0` as optional peers, for `OpenAIAdapter`, `AnthropicAdapter` and `@Agent({ llm: { provider } })`. In 2.0 they are `^6.0.0 || ^7.0.0` and `^0.104.0 || ^1.0.0`, the versions FrontMCP is tested with: next to an installed `openai` 4 or 5, or an `@anthropic-ai/sdk` 0.x other than 0.104, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. openai 7 changes nothing the adapter uses; it needs Node.js 22, which FrontMCP's Node.js 24 meets. `@anthropic-ai/sdk` 1.x sends API version 2026-10-21, which refuses `temperature`, `top_p` and `top_k` with a 400 on every model, and sends the API key as `Authorization: Bearer` instead of `X-Api-Key`. With `keepThinking` on (the default, BC2-049), `AnthropicAdapter` leaves `temperature` out of every request to a 1.x client, the one it builds from `apiKey` or one passed as `client`, instead of sending it and resending after the refusal, so those requests sample at the API's default temperature; with `keepThinking: false` it still sends a configured `temperature`, and a 1.x client gets every such call refused. A reply that stops with `model_context_window_exceeded`, a stop reason of 1.x, finishes with `finishReason: 'length'` instead of `'stop'`. Unchanged: on `@anthropic-ai/sdk` 0.104 a configured `temperature` is sent as before, and the OpenAI adapter sends the same requests on openai 6 and 7. `frontmcp upgrade` (Phase 2) raises an `openai` 4 or 5 a package.json lists to `^6.0.0`, and an `@anthropic-ai/sdk` 0.30 or 0.78 to `^0.104.0`; an `@anthropic-ai/sdk` between 0.105 and 0.137 moves to 1.x by hand. To prepare: move an installed `openai` to 6 or 7 (`npm i openai@^7`) and `@anthropic-ai/sdk` to 1.x (`npm i @anthropic-ai/sdk@^1`); keep 0.104 where a request needs a `temperature` on a model that accepts one, such as Claude Sonnet 4.6, or calls a Claude 4.6 or older model on Amazon Bedrock, where API version 2026-10-21 is not available. On 1.x, remove `temperature` from the `llm` config of an Anthropic agent, and a proxy or gateway in front of the Anthropic API that reads `X-Api-Key` reads `Authorization` instead.",
+    "peerRanges": {
+      "openai": "^6.0.0",
+      "@anthropic-ai/sdk": "^0.104.0"
+    }
+  },
+  {
+    "id": "BC2-201",
+    "title": "Tracing needs @opentelemetry/sdk-trace 3, not @opentelemetry/sdk-trace-base",
+    "package": "@frontmcp/sdk, @frontmcp/observability",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: @opentelemetry/sdk-trace-base 2.x\nimport { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';\nconst provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(new InMemorySpanExporter())] });",
+    "new": "// 2.0: @opentelemetry/sdk-trace 3 (npm i @opentelemetry/sdk-trace@^3)\nimport { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';\nconst provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })] });",
+    "migration": "In 1.x `@frontmcp/sdk` and `@frontmcp/observability` take `@opentelemetry/sdk-trace-base` 2.x as an optional peer, and `@frontmcp/observability` takes OpenTelemetry JS SDK 1.x or 2.x for the rest (`@opentelemetry/core` and `@opentelemetry/resources` `^1.0.0 || ^2.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `^0.219.0`). OpenTelemetry JS SDK 3 removed `@opentelemetry/sdk-trace-base` in favour of `@opentelemetry/sdk-trace`, and the 2.x packages ask for an `@opentelemetry/api` below 1.10, the version `@frontmcp/observability` depends on. In 2.0 both packages load `@opentelemetry/sdk-trace` `^3.0.0` where they loaded `@opentelemetry/sdk-trace-base`: to print spans in development, for `setupOTel({ exporter: 'console' })`, for `createTestTracer()` and for the OTLP export `OTEL_EXPORTER_OTLP_ENDPOINT` turns on (BC2-048). The other peers take the SDK 3 generation: `@opentelemetry/core` and `@opentelemetry/resources` `^3.0.0`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` `>=0.300.0 <0.400.0`. Without `@opentelemetry/sdk-trace`, a development server logs `observability: could not set up development tracing; spans are not recorded`, the OTLP export logs that it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed, and `createTestTracer()` throws `Cannot find module '@opentelemetry/sdk-trace'`; next to SDK 1.x or 2.x packages npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. `createTestTracer().provider` is the SDK 3 `TracerProvider`, where it was a `BasicTracerProvider`. SDK 3 needs Node.js 22.15, which FrontMCP's Node.js 24 meets, and its `NodeSDK` adds `os.*` and `service.instance.id` to the resource `setupOTel()` sends. Unchanged: the spans FrontMCP records, their names and attributes, and a TracerProvider you register yourself. `frontmcp upgrade` (Phase 2) raises the `@opentelemetry/core`, `@opentelemetry/resources`, `@opentelemetry/sdk-node` and `@opentelemetry/exporter-trace-otlp-http` a package.json lists to `^3.1.2` and `^0.302.0`, the releases FrontMCP is tested with; replacing `@opentelemetry/sdk-trace-base` stays for you. To prepare: replace `@opentelemetry/sdk-trace-base` with `@opentelemetry/sdk-trace` (`npm i @opentelemetry/sdk-trace@^3`), move `@opentelemetry/sdk-node`, `@opentelemetry/exporter-trace-otlp-http`, `@opentelemetry/core` and `@opentelemetry/resources` to their SDK 3 releases, and in code of your own that builds a provider use `TracerProvider` for `BasicTracerProvider` and pass `{ exporter }` to `SimpleSpanProcessor` and `BatchSpanProcessor`, as OpenTelemetry's 3.x migration guide says.",
+    "peerRanges": {
+      "@opentelemetry/core": "^3.1.2",
+      "@opentelemetry/resources": "^3.1.2",
+      "@opentelemetry/sdk-node": "^0.302.0",
+      "@opentelemetry/exporter-trace-otlp-http": "^0.302.0"
+    }
+  },
+  {
+    "id": "BC2-202",
+    "title": "The pino log sink takes pino 9 or 10",
+    "package": "@frontmcp/observability",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/observability\": \"^1.15.0\", \"pino\": \"^8.21.0\" } }",
+    "new": "// 2.0: pino 9 or 10\n{ \"dependencies\": { \"@frontmcp/observability\": \"^2.0.0\", \"pino\": \"^10.4.0\" } }",
+    "migration": "In 1.x `@frontmcp/observability` takes `pino` `^8.0.0 || ^9.0.0` as an optional peer, for the `pino` log sink (`{ type: 'pino', logger }`), which writes to a logger you create. In 2.0 the peer is `^9.0.0 || ^10.0.0`: next to an installed pino 8, npm reports a peer conflict (`ERESOLVE`) and yarn and pnpm warn. The sink writes the same records on pino 9 and 10; pino 10 only drops Node.js 18. `frontmcp upgrade` (Phase 2) raises a pino 8 a package.json lists to `^9.0.0`. To prepare: move an installed pino 8 to 9 or 10 (`npm i pino@^10`).",
+    "peerRanges": {
+      "pino": "^9.0.0"
+    }
+  },
+  {
+    "id": "BC2-203",
+    "title": "The UI renderers take Mermaid 12, react-player 3 and KaTeX 0.19, and their fallbacks load the latest majors",
+    "package": "@frontmcp/ui, @frontmcp/uipack",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/ui\": \"^1.15.0\", \"mermaid\": \"^11.12.0\", \"react-player\": \"^2.16.0\", \"katex\": \"^0.16.11\" } }",
+    "new": "// 2.0: Mermaid 12, react-player 3, KaTeX 0.19 (the older ones still work)\n{ \"dependencies\": { \"@frontmcp/ui\": \"^2.0.0\", \"mermaid\": \"^12.4.1\", \"react-player\": \"^3.4.0\", \"katex\": \"^0.19.1\" } }",
+    "migration": "In 1.x `@frontmcp/ui` takes `mermaid` `^11.0.0`, `react-player` `^2.16.0` and `katex` `^0.16.0 || ^0.17.0 || ^0.18.0` as optional peers, and when one is not installed its renderer loads `mermaid@11`, `react-player@2` or `katex@0.16` from esm.sh; the math renderer always adds the KaTeX 0.16.11 stylesheet. In 2.0 the peers are `^11.0.0 || ^12.0.0`, `^2.16.0 || ^3.0.0` and `^0.16.0 || ^0.17.0 || ^0.18.0 || ^0.19.0`, and the fallbacks load `mermaid@12`, `react-player@3` and `katex@0.19.1`; `@frontmcp/uipack`'s Mermaid page (`buildMermaidHtml()`, and a tool result detected as a diagram) loads Mermaid 12 too. Diagrams look as before: both set `look: 'classic'` and `layout: 'dagre'`, Mermaid 11's look, where 12 lays diagrams out with ELK in a new look. Mermaid 12 needs a browser with ES2024 (Safari 17.4 or later). The media renderer passes the URL as `src`, which react-player 3 reads, as well as `url` for react-player 2 (in 1.x react-player 3 got no source). react-player 3 has no SoundCloud player, so on it a SoundCloud link shows as a link to the track; with react-player 2 it plays as before. The math renderer adds the stylesheet of the KaTeX version that loaded: KaTeX 0.18 prefixed its class names (`base` is `katex-base`), so in 1.x math from KaTeX 0.18 or later lost its layout. The other fallbacks move to the latest majors too: the chart renderer loads `recharts@3` (was 2), the Markdown renderer `react-markdown@10` (was 9), the React renderer compiles JSX with Babel 8 (`@babel/standalone@8`, cdnjs 8.1.7 as the fallback; was 7) in the classic React runtime as before, and `@frontmcp/uipack`'s PDF page loads PDF.js 6 (was 4). The CDN registry of `@frontmcp/uipack` (`DEFAULT_CDN_REGISTRY`, which `createEsmShResolver()` and `getPackageCDNUrl()` read) pins React and React DOM 19.3.1, chart.js 4.6.3, d3 7.9.2 and lodash 4.18.1, and serves React only from esm.sh: React 19 ships no UMD build, so the cdnjs, jsDelivr and unpkg React URLs it listed answered 404; with a `providerOrder` that has no `esm.sh`, React now resolves to esm.sh. Unchanged: an installed Mermaid 11, react-player 2 or KaTeX 0.16 to 0.18 is used as before. To prepare: nothing for the renderers. To move the packages: `npm i mermaid@^12 react-player@^3 katex@^0.19`; code of your own that uses them follows their release notes (react-player 3 names `url` `src`, Mermaid 12 changes the default look and layout)."
+  },
+  {
+    "id": "BC2-204",
+    "title": "Peers drop the majors FrontMCP does not test",
+    "package": "@frontmcp/ui, @frontmcp/testing, @frontmcp/sdk, @frontmcp/observability",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: package.json\n{ \"dependencies\": { \"@frontmcp/ui\": \"^1.15.0\", \"@mui/material\": \"^7.3.0\", \"recharts\": \"^2.15.0\", \"react-markdown\": \"^9.1.0\" },\n  \"devDependencies\": { \"@frontmcp/testing\": \"^1.15.0\", \"jest\": \"^29.7.0\" } }",
+    "new": "// 2.0: the majors FrontMCP is tested with\n{ \"dependencies\": { \"@frontmcp/ui\": \"^2.0.0\", \"@mui/material\": \"^9.6.0\", \"recharts\": \"^3.11.3\", \"react-markdown\": \"^10.1.0\" },\n  \"devDependencies\": { \"@frontmcp/testing\": \"^2.0.0\", \"jest\": \"^30.5.2\" } }",
+    "migration": "In 1.x the peer ranges of FrontMCP's packages admit majors its tests never run on. 2.0 takes only the majors they run on, so a project with one of these installed gets a peer conflict from npm (`ERESOLVE`), and a warning from yarn and pnpm, until it moves to the minimum version given here. `@frontmcp/ui`: `@mui/material` 7 and 8 (9.0.0; a required peer), `recharts` 2 (3.0.0), `react-markdown` 9 (10.0.0), `react-pdf` 9 and 10 (11.0.0, which needs React 19; BC2-160) and `pdfjs-dist` 4 (6.2.108). `@frontmcp/testing`: `jest` and `@jest/globals` 29 (30.0.0). `@frontmcp/sdk`: `openai` 4 and 5 (6.0.0) and `@anthropic-ai/sdk` 0.x before 0.104 (0.104.0; BC2-200). `@frontmcp/observability`: OpenTelemetry JS SDK 1.x and 2.x (`@opentelemetry/sdk-trace`, `core` and `resources` 3.0.0, `sdk-node` and `exporter-trace-otlp-http` 0.300.0; BC2-201) and `pino` 8 (9.0.0; BC2-202). The Nx UI generators add `@mui/material` `^9.0.0` to a new UI package, where they added `^7.0.0`. Kept, because FrontMCP's tests pass on them: React 18 and 19, `@nestjs/common` and `@nestjs/core` 11 and 12, `unleash-client` 5 and 6, `@splitsoftware/splitio` 10 and 11, and the older majors of `mermaid`, `react-player` and `katex` (BC2-203). The renderers render as before on the new majors, which are the ones FrontMCP's own UI tests use. `frontmcp upgrade` (Phase 2) raises each of these packages a package.json lists below its minimum to it (`^9.0.0`, `^3.0.0`, `^10.0.0`, `^11.0.0`, `^6.2.108`, `^30.0.0`); BC2-200 to BC2-202 raise theirs. To prepare: move each of these packages you install to its minimum version or later: `npm i @mui/material@^9 recharts@^3 react-markdown@^10 pdfjs-dist@^6` (only the packages you have), `npm i react-pdf@^11` on React 19 (on React 18, `npm uninstall react-pdf`: the renderer loads react-pdf 9 from esm.sh), and `npm i -D jest@^30 @jest/globals@^30`. Code of your own that uses MUI follows MUI's migration guides to v8 and v9, and code that uses recharts or react-markdown their 3.0 and 10.0 release notes.",
+    "peerRanges": {
+      "@mui/material": "^9.0.0",
+      "recharts": "^3.0.0",
+      "react-markdown": "^10.0.0",
+      "react-pdf": "^11.0.0",
+      "pdfjs-dist": "^6.2.108",
+      "jest": "^30.0.0",
+      "@jest/globals": "^30.0.0"
     }
   }
 ]

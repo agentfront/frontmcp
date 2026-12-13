@@ -13,15 +13,22 @@ interface FakeElement {
   getContext?: () => object;
 }
 
+/** The `page.render()` calls of the last `drawPages()`. */
+const renders: Array<Record<string, unknown>> = [];
+
 /** Run the viewer page's module script against a fake PDF.js whose pages all have the given size in points. */
 async function drawPages(pageCount: number, pageWidth: number, pageHeight: number): Promise<FakeElement[]> {
   const html = buildPdfHtml('JVBERi0=');
   const script = /<script type="module">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
   const body = script.replace(/^import .*$/m, '');
   const drawn: FakeElement[] = [];
+  renders.length = 0;
   const page = {
     getViewport: ({ scale }: { scale: number }) => ({ width: pageWidth * scale, height: pageHeight * scale }),
-    render: () => ({ promise: Promise.resolve() }),
+    render: (params: Record<string, unknown>) => {
+      renders.push(params);
+      return { promise: Promise.resolve() };
+    },
   };
   const pdfjsLib = {
     GlobalWorkerOptions: {},
@@ -60,5 +67,16 @@ describe('buildPdfHtml page drawing', () => {
       tag: 'p',
       textContent: 'Pages 9 to 100 are not shown: the document is too large to draw.',
     });
+  });
+
+  it('loads PDF.js 6 from esm.sh and draws each page on its canvas element', async () => {
+    const html = buildPdfHtml('JVBERi0=');
+    const [canvas] = await drawPages(1, 612, 792);
+
+    expect(html).toContain("from 'https://esm.sh/pdfjs-dist@6/build/pdf.min.mjs'");
+    expect(html).toContain("'https://esm.sh/pdfjs-dist@6/build/pdf.worker.min.mjs'");
+    expect(renders).toHaveLength(1);
+    expect(renders[0]['canvas']).toBe(canvas);
+    expect(renders[0]).not.toHaveProperty('canvasContext');
   });
 });

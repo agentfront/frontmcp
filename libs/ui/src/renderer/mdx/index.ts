@@ -31,7 +31,7 @@ const lazyReactMarkdown = createLazyImport<{ default: React.ComponentType<ReactM
   async () => {
     const mod = await runtimeImportWithFallback(
       'react-markdown',
-      esmShUrl('react-markdown@9', { external: ['react', 'react-dom'] }),
+      esmShUrl('react-markdown@10', { external: ['react', 'react-dom'] }),
     );
     return mod as unknown as { default: React.ComponentType<ReactMarkdownProps> };
   },

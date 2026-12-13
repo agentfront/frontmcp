@@ -17,7 +17,7 @@
  */
 
 import { diag, DiagLogLevel, SpanStatusCode, trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import { CallbackSink } from '../logging/sinks/callback.sink';
 import { StructuredLogTransport, type ContextSnapshot } from '../logging/structured-log-transport';
@@ -54,8 +54,8 @@ import { TelemetryAccessor } from '../telemetry/telemetry.accessor';
 
 // ─── Global OTel test setup ────────────────────────────────────────────────
 const exporter = new InMemorySpanExporter();
-const provider = new BasicTracerProvider({
-  spanProcessors: [new SimpleSpanProcessor(exporter)],
+const provider = new TracerProvider({
+  spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })],
 });
 diag.setLogger(
   { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, verbose: () => {} },

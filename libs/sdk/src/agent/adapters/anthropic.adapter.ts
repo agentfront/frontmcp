@@ -121,7 +121,8 @@ export interface AnthropicAdapterOptions {
    * Support models that think. Keep the `thinking` and `redacted_thinking` blocks of each reply
    * (on `AgentCompletion.thinking`) and send them back, unchanged and ahead of the tool calls, with
    * the tool results, as the API requires. And when a request is refused because of `temperature`,
-   * which models that think don't accept, send it again without it, and leave it out from then on.
+   * which models that think don't accept, send it again without it, and leave it out from then on. A client of
+   * `@anthropic-ai/sdk` 1.x, whose API version refuses `temperature` on every model, never gets it.
    *
    * `false` drops the blocks and lets a refused `temperature` fail the request, as 1.x did by default
    * (BC2-049).
@@ -156,6 +157,13 @@ function refusesTemperature(error: unknown): boolean {
   const status = (error as { status?: number } | undefined)?.status;
   const message = error instanceof Error ? error.message : String(error);
   return status === 400 && /temperature/i.test(message);
+}
+
+/** Whether the client is `@anthropic-ai/sdk` 1.x or later, whose API version (2026-10-21) refuses `temperature`. */
+function refusesTemperatureByVersion(client: AnthropicClient): boolean {
+  const userAgent = (client as { getUserAgent?: () => unknown }).getUserAgent?.();
+  const major = typeof userAgent === 'string' ? /\/JS (\d+)\./.exec(userAgent)?.[1] : undefined;
+  return major !== undefined && Number(major) >= 1;
 }
 
 /** The params without `temperature`, for a model that refused it. */
@@ -570,6 +578,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     params: AnthropicCreateParams,
     options: AgentCompletionOptions,
   ): Promise<AnthropicMessage | AnthropicStream> {
+    if (this.keepThinking && !this.temperatureRefused) this.temperatureRefused = refusesTemperatureByVersion(client);
     // An outer retry sends the params it built before the refusal: leave temperature out of those too
     const request = this.temperatureRefused ? withoutTemperature(params) : params;
     try {
@@ -588,6 +597,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
       case 'stop_sequence':
         return 'stop';
       case 'max_tokens':
+      case 'model_context_window_exceeded':
         return 'length';
       case 'tool_use':
         return 'tool_calls';

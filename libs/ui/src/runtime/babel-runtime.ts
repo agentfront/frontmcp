@@ -15,13 +15,13 @@
  * CDN URL for Babel Standalone.
  * Uses esm.sh for ES module compatibility.
  */
-export const BABEL_STANDALONE_CDN = 'https://esm.sh/@babel/standalone@7';
+export const BABEL_STANDALONE_CDN = 'https://esm.sh/@babel/standalone@8';
 
 /**
  * Fallback CDN for environments that block esm.sh.
  */
 export const BABEL_STANDALONE_FALLBACK_CDN =
-  'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.10/babel.min.js';
+  'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/8.1.7/babel.min.js';
 
 // ============================================
 // Types
@@ -34,7 +34,7 @@ interface BabelStandalone {
   transform(
     code: string,
     options: {
-      presets?: string[];
+      presets?: Array<string | [string, Record<string, unknown>]>;
       plugins?: string[];
       filename?: string;
     },
@@ -173,7 +173,8 @@ export async function transpileJsx(source: string, filename = 'component.jsx'): 
   const babel = await loadBabel();
 
   const result = babel.transform(source, {
-    presets: ['react'],
+    // Babel 8 defaults to the automatic runtime, whose react/jsx-runtime import a function body cannot hold
+    presets: [['react', { runtime: 'classic' }]],
     filename,
   });
 

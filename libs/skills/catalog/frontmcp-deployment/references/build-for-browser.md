@@ -347,12 +347,12 @@ Up to 1.15 every script in a page failed with `RUNTIME_UNAVAILABLE` (`could not 
 
 FrontMCP's optional integrations are optional peer dependencies. In a browser bundle that doesn't install them, the code that would load them is still there, and it fails only when the feature is used:
 
-| Package                                                                                                                 | Loaded by                                           | In a browser bundle without it                                                 |
-| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `openai`, `@anthropic-ai/sdk`                                                                                           | Agents' built-in LLM adapters                       | Vite emits a stub chunk; an agent call with that adapter throws                |
-| `@upstash/redis`                                                                                                        | `@frontmcp/utils` storage providers                 | Vite emits a stub chunk; a page uses memory storage anyway                     |
-| `@enclave-vm/core`                                                                                                      | Jobs' sandbox                                       | Not imported; running a sandboxed job throws `Dynamic jobs need Node.js`       |
-| `ioredis`, `@frontmcp/storage-sqlite`, `@frontmcp/observability`, `@opentelemetry/api`, `@opentelemetry/sdk-trace-base` | Redis/SQLite stores, metrics, tracing (`require()`) | Not bundled; reached only on server configurations, never by default in a page |
+| Package                                                                                                            | Loaded by                                           | In a browser bundle without it                                                 |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `openai`, `@anthropic-ai/sdk`                                                                                      | Agents' built-in LLM adapters                       | Vite emits a stub chunk; an agent call with that adapter throws                |
+| `@upstash/redis`                                                                                                   | `@frontmcp/utils` storage providers                 | Vite emits a stub chunk; a page uses memory storage anyway                     |
+| `@enclave-vm/core`                                                                                                 | Jobs' sandbox                                       | Not imported; running a sandboxed job throws `Dynamic jobs need Node.js`       |
+| `ioredis`, `@frontmcp/storage-sqlite`, `@frontmcp/observability`, `@opentelemetry/api`, `@opentelemetry/sdk-trace` | Redis/SQLite stores, metrics, tracing (`require()`) | Not bundled; reached only on server configurations, never by default in a page |
 
 Nothing warns at build time: Vite's stubs for missing optional peers are silent. Install a package only if the page uses that feature.
 

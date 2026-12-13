@@ -4,7 +4,7 @@
  * the spans it started on `tracer`.
  */
 import { trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import { createTestTracer, findSpan, getFinishedSpans } from '../testing';
 
@@ -46,7 +46,7 @@ describe('createTestTracer and the global TracerProvider', () => {
 
   it('leaves a provider the test registered itself in place', async () => {
     const own = new InMemorySpanExporter();
-    trace.setGlobalTracerProvider(new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(own)] }));
+    trace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: own })] }));
 
     const { tracer, exporter, cleanup } = createTestTracer();
     recordGlobalSpan('tool global');

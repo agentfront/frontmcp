@@ -11,7 +11,7 @@ import { escapeHtml, safeJsonForScript } from '../utils';
 import { detectContentType } from './content-detector';
 
 const CHART_JS_CDN = 'https://esm.sh/chart.js@4/auto';
-const MERMAID_CDN = 'https://esm.sh/mermaid@11/dist/mermaid.esm.min.mjs';
+const MERMAID_CDN = 'https://esm.sh/mermaid@12/dist/mermaid.esm.min.mjs';
 // A PDF page is drawn on at most 16M pixels, as in PDF.js's viewer, and a document on at most 128M
 const PDF_MAX_PAGE_PIXELS = 2 ** 24;
 const PDF_MAX_TOTAL_PIXELS = 2 ** 27;
@@ -52,7 +52,7 @@ export function buildMermaidHtml(mermaidCode: string): string {
 <pre class="mermaid">${escaped}</pre>
 <script type="module">
 import mermaid from '${MERMAID_CDN}';
-mermaid.initialize({ startOnLoad: true, theme: 'default' });
+mermaid.initialize({ startOnLoad: true, theme: 'default', look: 'classic', layout: 'dagre' });
 </script>`;
 
   const result = buildShell(content, {
@@ -74,8 +74,8 @@ export function buildPdfHtml(base64: string): string {
   const content = `
 <div id="pdf-container" style="width:100%;overflow:auto;text-align:center;"></div>
 <script type="module">
-import * as pdfjsLib from 'https://esm.sh/pdfjs-dist@4/build/pdf.min.mjs';
-pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@4/build/pdf.worker.min.mjs';
+import * as pdfjsLib from 'https://esm.sh/pdfjs-dist@6/build/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@6/build/pdf.worker.min.mjs';
 
 const base64 = ${safeJsonForScript(base64)};
 const binaryStr = atob(base64);
@@ -102,7 +102,7 @@ for (let i = 1; i <= pdf.numPages; i++) {
   canvas.height = viewport.height;
   canvas.style.marginBottom = '8px';
   container.appendChild(canvas);
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  await page.render({ canvas, viewport }).promise;
 }
 </script>`;
 

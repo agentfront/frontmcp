@@ -51,7 +51,7 @@ import { createFrontMcpTheme, FrontMcpThemeProvider } from '@frontmcp/ui/theme';
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0",
-    "@mui/material": "^7.0.0 || ^8.0.0 || ^9.0.0",
+    "@mui/material": "^9.0.0",
     "@emotion/react": "^11.0.0",
     "@emotion/styled": "^11.0.0"
   }

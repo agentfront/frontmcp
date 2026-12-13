@@ -1,5 +1,5 @@
 import { SpanKind, SpanStatusCode, type Tracer } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import { FrontMcpAttributes, HttpAttributes, RpcAttributes } from '../otel/otel.types';
 import { setFetchResponseStatus, startFetchSpan } from '../otel/spans/fetch.span';
@@ -13,13 +13,13 @@ import { startToolSpan } from '../otel/spans/tool.span';
 
 describe('Span Utilities', () => {
   let exporter: InMemorySpanExporter;
-  let provider: BasicTracerProvider;
+  let provider: TracerProvider;
   let tracer: Tracer;
 
   beforeEach(() => {
     exporter = new InMemorySpanExporter();
-    provider = new BasicTracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    provider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })],
     });
     // Get tracer directly from provider, not from global trace API
     tracer = provider.getTracer('test');

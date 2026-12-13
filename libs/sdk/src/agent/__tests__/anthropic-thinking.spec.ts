@@ -2,6 +2,7 @@
  * `AnthropicAdapter` and models that think (BC2-049). By default a reply's `thinking` blocks are kept and sent back
  * with the tool results, and a request refused because of `temperature` is sent again without it.
  * `keepThinking: false` drops the blocks and lets the refusal fail the request, as 1.x did, with no warning.
+ * A client of `@anthropic-ai/sdk` 1.x, whose API version refuses `temperature` on every model, never gets it.
  */
 import 'reflect-metadata';
 
@@ -161,6 +162,31 @@ describe('AnthropicAdapter and thinking', () => {
       expect(create.mock.calls[2][0]).not.toHaveProperty('temperature');
     });
 
+    it('leaves temperature out from the first request of an @anthropic-ai/sdk 1.x client, whose API refuses it', async () => {
+      const create = jest
+        .fn()
+        .mockResolvedValue({ content: [{ type: 'text', text: 'Hi' }], stop_reason: 'end_turn', usage: undefined });
+      const client = { messages: { create }, getUserAgent: () => 'Anthropic/JS 1.20.0' };
+      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never, temperature: 0.2 });
+
+      await expect(adapter.completion(prompt)).resolves.toMatchObject({ content: 'Hi' });
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0][0]).not.toHaveProperty('temperature');
+    });
+
+    it('sends temperature to an @anthropic-ai/sdk 0.x client', async () => {
+      const create = jest
+        .fn()
+        .mockResolvedValue({ content: [{ type: 'text', text: 'Hi' }], stop_reason: 'end_turn', usage: undefined });
+      const client = { messages: { create }, getUserAgent: () => 'Anthropic/JS 0.104.1' };
+      const adapter = new AnthropicAdapter({ model: MODEL, client: client as never, temperature: 0.2 });
+
+      await adapter.completion(prompt);
+
+      expect(create.mock.calls[0][0].temperature).toBe(0.2);
+    });
+
     it('still fails on another 400', async () => {
       const create = jest
         .fn()
@@ -201,6 +227,20 @@ describe('AnthropicAdapter and thinking', () => {
       expect(create.mock.calls[0][0].temperature).toBe(0.2);
       expect(create).toHaveBeenCalledTimes(1);
       expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('sends temperature to an @anthropic-ai/sdk 1.x client too', async () => {
+      const create = jest.fn().mockRejectedValue(refusingTemperature());
+      const client = { messages: { create }, getUserAgent: () => 'Anthropic/JS 1.20.0' };
+      const adapter = new AnthropicAdapter({
+        model: MODEL,
+        client: client as never,
+        temperature: 0.2,
+        keepThinking: false,
+      });
+
+      await expect(adapter.completion(prompt)).rejects.toThrow('temperature');
+      expect(create.mock.calls[0][0].temperature).toBe(0.2);
     });
   });
 

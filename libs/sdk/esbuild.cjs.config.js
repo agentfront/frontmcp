@@ -129,7 +129,7 @@ module.exports = {
     '@frontmcp/observability',
     '@frontmcp/host-express',
     '@opentelemetry/api',
-    '@opentelemetry/sdk-trace-base',
+    '@opentelemetry/sdk-trace',
     'ioredis',
     'jose',
     'reflect-metadata',

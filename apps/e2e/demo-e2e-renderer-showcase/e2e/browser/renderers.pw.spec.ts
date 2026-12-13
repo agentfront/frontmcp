@@ -116,6 +116,13 @@ test.describe('Renderer Showcase - Render-Only Mode', () => {
     await expect(wrapper.locator('svg, .fmcp-mermaid, .MuiAlert-root').first()).toBeVisible({ timeout: 10_000 });
   });
 
+  test('mermaid: draws in the classic look of Mermaid 11, which Mermaid 12 no longer defaults to', async ({ page }) => {
+    await navigateToPreview(page, 'mermaid', 0);
+    const wrapper = page.locator('[data-testid="preview-content"]');
+    await expect(wrapper.locator('svg [data-look="classic"]').first()).toBeAttached({ timeout: 10_000 });
+    await expect(wrapper.locator('svg [data-look="neo"]')).toHaveCount(0);
+  });
+
   test('flow: should render flow diagram', async ({ page }) => {
     await navigateToPreview(page, 'flow', 0);
     const wrapper = page.locator('[data-testid="preview-content"]');
@@ -129,6 +136,16 @@ test.describe('Renderer Showcase - Render-Only Mode', () => {
     await expect(wrapper).toBeVisible();
     // KaTeX renders .katex elements, or falls back to <pre>
     await expect(wrapper.locator('.katex, .fmcp-math, pre').first()).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('math: adds the stylesheet of the KaTeX that renders', async ({ page }) => {
+    await navigateToPreview(page, 'math', 0);
+    await expect(page.locator('[data-testid="preview-content"] .katex').first()).toBeVisible({ timeout: 10_000 });
+    // The workspace installs KaTeX 0.19, whose class names (katex-base, katex-strut) older stylesheets lack
+    await expect(page.locator('link#fmcp-katex-css')).toHaveAttribute(
+      'href',
+      /\/katex@0\.19\.\d+\/dist\/katex\.min\.css$/,
+    );
   });
 
   test('maps: should render map content', async ({ page }) => {
@@ -152,6 +169,27 @@ test.describe('Renderer Showcase - Render-Only Mode', () => {
     const wrapper = page.locator('[data-testid="preview-content"]');
     await expect(wrapper).toBeVisible();
     await expect(wrapper.locator('video, .fmcp-video, .MuiAlert-root').first()).toBeVisible({ timeout: 10_000 });
+  });
+
+  // The element react-player draws is display: block; the native one shown while it loads is not
+  test('video: gives react-player 3 the file as src', async ({ page }) => {
+    await navigateToPreview(page, 'video', 1);
+    const wrapper = page.locator('[data-testid="preview-content"]');
+    await expect(
+      wrapper.locator('video[style*="display: block"][src="https://www.w3schools.com/html/mov_bbb.mp4"]'),
+    ).toBeAttached({
+      timeout: 10_000,
+    });
+  });
+
+  test('audio: gives react-player 3 the file as src', async ({ page }) => {
+    await navigateToPreview(page, 'audio', 0);
+    const wrapper = page.locator('[data-testid="preview-content"]');
+    await expect(
+      wrapper.locator('audio[style*="display: block"][src="https://www.w3schools.com/html/horse.mp3"]'),
+    ).toBeAttached({
+      timeout: 10_000,
+    });
   });
 
   test('audio: should render audio or fallback', async ({ page }) => {

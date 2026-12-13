@@ -30,7 +30,7 @@ export interface EnsureUiPackageOptions {
 const REACT_DEPENDENCIES: Record<string, string> = {
   react: '^19.0.0',
   'react-dom': '^19.0.0',
-  '@mui/material': '^7.0.0',
+  '@mui/material': '^9.0.0',
   '@emotion/react': '^11.14.0',
   '@emotion/styled': '^11.14.0',
 };

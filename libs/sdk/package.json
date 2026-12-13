@@ -148,17 +148,17 @@
     "node": ">=24.0.0"
   },
   "peerDependencies": {
-    "@anthropic-ai/sdk": "^0.30.0 || ^0.78.0 || ^0.104.0",
+    "@anthropic-ai/sdk": "^0.104.0 || ^1.0.0",
     "@enclave-vm/core": "^2.21.4",
     "@frontmcp/host-express": "1.15.5",
     "@frontmcp/observability": "1.15.5",
     "@frontmcp/storage-sqlite": "1.15.5",
     "@opentelemetry/api": "^1.9.0",
-    "@opentelemetry/sdk-trace-base": "^2.8.0",
+    "@opentelemetry/sdk-trace": "^3.0.0",
     "@types/node": "*",
     "croner": "^11.0.0",
     "ioredis": "^6.1.1",
-    "openai": "^4.0.0 || ^5.0.0 || ^6.0.0",
+    "openai": "^6.0.0 || ^7.0.0",
     "vectoriadb": "^2.3.4"
   },
   "peerDependenciesMeta": {
@@ -180,7 +180,7 @@
     "@opentelemetry/api": {
       "optional": true
     },
-    "@opentelemetry/sdk-trace-base": {
+    "@opentelemetry/sdk-trace": {
       "optional": true
     },
     "@types/node": {

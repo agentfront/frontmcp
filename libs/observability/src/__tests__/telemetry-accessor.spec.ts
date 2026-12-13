@@ -1,12 +1,12 @@
 import { diag, DiagLogLevel, context as otelContext, SpanStatusCode, trace } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import { ACTIVE_OTEL_CTX_KEY, ACTIVE_SPAN_KEY } from '../plugin/observability.hooks';
 import { TelemetryAccessor } from '../telemetry/telemetry.accessor';
 
 const exporter = new InMemorySpanExporter();
-const provider = new BasicTracerProvider({
-  spanProcessors: [new SimpleSpanProcessor(exporter)],
+const provider = new TracerProvider({
+  spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })],
 });
 diag.setLogger(
   { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, verbose: () => {} },

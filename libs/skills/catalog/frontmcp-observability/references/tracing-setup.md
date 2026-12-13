@@ -58,7 +58,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
 node server.js
 ```
 
-A server whose process registered no TracerProvider registers one at startup that sends each span to `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) over OTLP/HTTP (BC2-048); it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace-base` installed, and the exporter reads the other `OTEL_EXPORTER_OTLP_*` variables. `tracing: { exportFromEnv: false }` exports nothing for the variable alone, as 1.x did.
+A server whose process registered no TracerProvider registers one at startup that sends each span to `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) over OTLP/HTTP (BC2-048); it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed, and the exporter reads the other `OTEL_EXPORTER_OTLP_*` variables. `tracing: { exportFromEnv: false }` exports nothing for the variable alone, as 1.x did.
 
 ### Option C: Your own OTel SDK
 

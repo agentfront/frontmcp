@@ -8,7 +8,9 @@
  * - with logging off, the server prints nothing, the line saying where it listens included;
  * - `health.enabled: false` keeps `GET /health` unless `health.keepLegacyRoute` is false (BC2-021);
  * - `OTEL_EXPORTER_OTLP_ENDPOINT` alone sets up the OTLP export unless `observability.tracing.exportFromEnv` is
- *   false (BC2-048).
+ *   false (BC2-048);
+ * - in development, with no TracerProvider registered, each span is printed through `@opentelemetry/sdk-trace`, sampled
+ *   as `OTEL_TRACES_SAMPLER` says.
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -16,6 +18,15 @@ import { join } from 'node:path';
 import { expect, test } from '@frontmcp/testing';
 
 const PROTOCOL = '2026-07-28';
+
+/** The server's output once `text` appears in it, or after `timeoutMs`. */
+async function logsWith(server: { getLogs(): string[] }, text: string, timeoutMs = 5000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (!server.getLogs().join('\n').includes(text) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return server.getLogs().join('\n');
+}
 
 /** A 2026-07-28 tools/call, with `_meta` and the headers the caller passes. */
 function callTool(baseUrl: string, name: string, meta: Record<string, unknown>, headers: Record<string, string> = {}) {
@@ -212,6 +223,39 @@ test.describe('health.enabled: false with keepLegacyRoute: false', () => {
 
   test('answers 404 on /health too, as 1.x did', async ({ server }) => {
     expect(await healthStatuses(server.info.baseUrl)).toEqual({ '/health': 404, '/healthz': 404, '/readyz': 404 });
+  });
+});
+
+test.describe('Tracing in development, with no TracerProvider registered', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+    env: { NODE_ENV: 'development' },
+  });
+
+  test('prints each span through @opentelemetry/sdk-trace', async ({ mcp, server }) => {
+    await mcp.tools.list();
+
+    const logs = await logsWith(server, '↳ SPAN');
+    expect(logs).toMatch(/↳ SPAN .*tools\/list/);
+    expect(logs).not.toContain('could not set up development tracing');
+  });
+});
+
+test.describe('Tracing in development with OTEL_TRACES_SAMPLER=always_off', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
+    project: 'demo-e2e-standalone',
+    publicMode: true,
+    env: { NODE_ENV: 'development', OTEL_TRACES_SAMPLER: 'always_off' },
+  });
+
+  test('records no span, as the sampler drops every trace', async ({ mcp, server }) => {
+    await mcp.tools.list();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(server.getLogs().join('\n')).not.toContain('↳ SPAN');
   });
 });
 

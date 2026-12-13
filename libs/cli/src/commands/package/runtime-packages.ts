@@ -42,7 +42,7 @@ export const OPTIONAL_RUNTIME_PEERS = [
   '@frontmcp/storage-sqlite',
   '@modelcontextprotocol/client',
   '@opentelemetry/api',
-  '@opentelemetry/sdk-trace-base',
+  '@opentelemetry/sdk-trace',
   '@upstash/redis',
   'croner',
   'ioredis',
