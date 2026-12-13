@@ -34,7 +34,7 @@ describe('samplerFromEnv', () => {
 
   it('keeps the default sampler in a browser bundle that defines no process', () => {
     const saved = globalThis.process;
-    let sampler: unknown = 'not run';
+    let sampler: unknown;
     expect(Reflect.deleteProperty(globalThis, 'process')).toBe(true);
     try {
       sampler = samplerFromEnv(sdkTrace);
