@@ -93,7 +93,7 @@ describe('codecall.execute on the default runtime', () => {
   let server: Awaited<ReturnType<typeof startServer>>;
 
   beforeAll(async () => {
-    server = await startServer({ vm: { preset: 'secure', timeoutMs: 300, maxSteps: 3 } });
+    server = await startServer({ vm: { preset: 'secure', timeoutMs: 300, maxToolCalls: 3 } });
   });
 
   afterAll(async () => {
@@ -166,7 +166,7 @@ describe('codecall.execute on the default runtime', () => {
     expect(String(outcome.error?.['message'])).toMatch(/line 2/);
   });
 
-  it('holds the tool-call budget from vm.maxSteps', async () => {
+  it('holds the tool-call budget from vm.maxToolCalls', async () => {
     const outcome = await server.run(
       "for (const id of [1, 2, 3, 4]) { await callTool('users.get', { id }); }\nreturn 'all';",
     );

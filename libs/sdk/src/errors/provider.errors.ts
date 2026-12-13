@@ -1,3 +1,5 @@
+import { PROVIDER_SCOPE_REFUSAL } from '@frontmcp/di';
+
 import { InternalMcpError } from './mcp.error';
 
 /**
@@ -175,5 +177,12 @@ export class PerEndpointProviderError extends InternalMcpError {
         "an app's providers already belong to its endpoint. Remove perEndpoint, or move the provider to the server",
       'PER_ENDPOINT_PROVIDER',
     );
+  }
+}
+
+/** A provider scope other than `GLOBAL` or `CONTEXT`, such as the removed `'session'` and `'request'` (BC2-180). */
+export class InvalidProviderScopeError extends InternalMcpError {
+  constructor(providerName: string) {
+    super(`Provider "${providerName}": ${PROVIDER_SCOPE_REFUSAL}`, 'INVALID_PROVIDER_SCOPE');
   }
 }

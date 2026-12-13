@@ -1,7 +1,13 @@
-import { getMetadata, isClass, ProviderKind, tokenName, type Token, type Type } from '@frontmcp/di';
+import { getMetadata, isClass, isProviderScope, ProviderKind, tokenName, type Token, type Type } from '@frontmcp/di';
 
 import { FrontMcpProviderTokens, type ProviderMetadata, type ProviderRecord, type ProviderScope } from '../common';
-import { InvalidEntityError, InvalidUseClassError, InvalidUseFactoryError, MissingProvideError } from '../errors';
+import {
+  InvalidEntityError,
+  InvalidProviderScopeError,
+  InvalidUseClassError,
+  InvalidUseFactoryError,
+  MissingProvideError,
+} from '../errors';
 
 /**
  * Shape for provider input items (used during normalization).
@@ -58,7 +64,21 @@ function extractProviderMetadata(item: ProviderLike): ProviderMetadata {
   return result;
 }
 
+/** The record of a provider; one whose scope is not `GLOBAL` or `CONTEXT` is refused (BC2-180). */
 export function normalizeProvider(item: Type | ProviderLike): ProviderRecord {
+  const record = providerRecordOf(item);
+  assertProviderScope(record);
+  return record;
+}
+
+/** Refuses a provider scope the registries do not build, such as the removed `'session'` and `'request'`. */
+export function assertProviderScope(record: ProviderRecord): void {
+  if (!isProviderScope(record.metadata?.scope)) {
+    throw new InvalidProviderScopeError(record.metadata?.name ?? tokenName(record.provide));
+  }
+}
+
+function providerRecordOf(item: Type | ProviderLike): ProviderRecord {
   if (isClass(item)) {
     // read McpProviderMetadata from class
     const metadata = collectProviderMetadata(item);

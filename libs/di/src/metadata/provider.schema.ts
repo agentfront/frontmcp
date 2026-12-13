@@ -4,7 +4,7 @@
 
 import { z } from '@frontmcp/lazy-zod';
 
-import { ProviderScope, type ProviderMetadata } from './provider.metadata.js';
+import { PROVIDER_SCOPE_REFUSAL, ProviderScope, type ProviderMetadata } from './provider.metadata.js';
 
 /**
  * Helper type for creating Zod schemas that match an interface.
@@ -29,7 +29,7 @@ export const providerMetadataSchema = z
     id: z.string().optional(),
     name: z.string().min(1).optional(),
     description: z.string().optional(),
-    scope: z.nativeEnum(ProviderScope).optional().default(ProviderScope.GLOBAL),
+    scope: z.nativeEnum(ProviderScope, { error: PROVIDER_SCOPE_REFUSAL }).optional().default(ProviderScope.GLOBAL),
   } satisfies RawZodShape<ProviderMetadata>)
   .passthrough();
 

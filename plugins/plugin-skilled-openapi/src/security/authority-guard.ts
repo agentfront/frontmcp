@@ -3,7 +3,7 @@
 // Adapter from the bundle's `requiredAuthorities` policy (a free-form
 // Record<string, unknown> at the SDK boundary) into libs/auth's
 // AuthoritiesEngine. When the server configures authorities (`@FrontMcp({
-// authorities })` or AuthoritiesPlugin), the server's engine and context
+// authorities })`), the server's engine and context
 // builder are used, so bundle rules read roles/permissions through the same
 // `claimsMapping` / `claimsResolver`, and use the same custom evaluators, as
 // `@Tool({ authorities })`. Without server authorities, the plugin's own default engine

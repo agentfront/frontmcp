@@ -1,7 +1,7 @@
 /**
  * E2E Tests for Authorities — RBAC/ABAC/ReBAC Enforcement
  *
- * Tests the built-in AuthoritiesPlugin enforcement:
+ * Tests the built-in authorities enforcement (`@FrontMcp({ authorities })`):
  * - RBAC roles/permissions checks
  * - ABAC attribute conditions (with dynamic fromInput)
  * - Authority profiles (string and array forms)
@@ -39,7 +39,7 @@ describe('Authorities E2E', () => {
     mockOAuth = new MockOAuthServer(tokenFactory, { debug: false, port: oauthInfo.port });
     const finalOauthInfo = await mockOAuth.start();
 
-    // Start MCP server with authorities plugin
+    // Start MCP server with authorities
     server = await TestServer.start({
       command: 'npx tsx apps/e2e/demo-e2e-authorities/src/main.ts',
       env: {

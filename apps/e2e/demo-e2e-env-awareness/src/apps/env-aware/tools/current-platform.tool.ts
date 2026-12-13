@@ -11,7 +11,7 @@ const inputSchema = { msg: z.string().default('ping') };
   name: 'current_platform_tool',
   description: 'Tool matching the current OS platform',
   inputSchema,
-  availableWhen: { platform: [process.platform] },
+  availableWhen: { os: [process.platform] },
 })
 export default class CurrentPlatformTool extends ToolContext {
   async execute(input: { msg: string }) {

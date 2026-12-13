@@ -287,17 +287,9 @@ export type ToolInputType = EntrySchema;
  */
 export type ToolVisibility = 'public' | 'hidden' | 'internal';
 
-/**
- * Resolve a tool's effective visibility, honoring the deprecated
- * `hideFromDiscovery` alias. Used by the registry and call-tool flow.
- */
-export function resolveToolVisibility(metadata: {
-  visibility?: ToolVisibility;
-  hideFromDiscovery?: boolean;
-}): ToolVisibility {
-  if (metadata.visibility) return metadata.visibility;
-  if (metadata.hideFromDiscovery === true) return 'hidden';
-  return 'public';
+/** A tool's effective visibility: its `visibility`, `'public'` by default. Used by the registry and call-tool flow. */
+export function resolveToolVisibility(metadata: { visibility?: ToolVisibility }): ToolVisibility {
+  return metadata.visibility ?? 'public';
 }
 
 /**
@@ -385,8 +377,7 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
    *
    * - `'public'` (default): listed in `tools/list` and callable via `tools/call`.
    * - `'hidden'`: NOT listed in `tools/list`, but still callable via `tools/call`
-   *   when the client knows the name (parity with the legacy `hideFromDiscovery`
-   *   behavior — used e.g. by `send-elicitation-result.tool.ts`).
+   *   when the client knows the name (used e.g. by `send-elicitation-result.tool.ts`).
    * - `'internal'`: NOT listed AND NOT callable via external `tools/call` —
    *   only invocable from within the SDK via `ExecutionContextBase.callTool(name, args)`.
    *   Other tools, skill actions, agents (when allow-listed), CodeCall scripts,
@@ -397,12 +388,8 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
    */
   visibility?: ToolVisibility;
 
-  /**
-   * @deprecated Use `visibility: 'hidden'` instead. When `visibility` is unset,
-   * `hideFromDiscovery: true` is treated as `visibility: 'hidden'` for
-   * backwards compatibility. This alias will be removed in a future major.
-   */
-  hideFromDiscovery?: boolean;
+  /** Removed in 2.0 (BC2-181): use `visibility: 'hidden'`. */
+  hideFromDiscovery?: never;
 
   /**
    * Optional usage examples for the tool.
@@ -544,7 +531,7 @@ export interface ToolMetadata<InSchema = ToolInputType, OutSchema extends ToolOu
    *
    * @example macOS only
    * ```typescript
-   * @Tool({ name: 'apple_notes', availableWhen: { platform: ['darwin'] } })
+   * @Tool({ name: 'apple_notes', availableWhen: { os: ['darwin'] } })
    * ```
    *
    * @example Node.js production only
@@ -648,7 +635,9 @@ const frontMcpToolMetadataShape = {
   icons: z.array(IconSchema).optional(),
   _meta: z.record(z.string(), z.unknown()).optional(),
   visibility: z.enum(['public', 'hidden', 'internal']).optional(),
-  hideFromDiscovery: z.boolean().optional().default(false),
+  hideFromDiscovery: z
+    .never({ error: "A tool's hideFromDiscovery is removed (BC2-181): use visibility: 'hidden'" })
+    .optional(),
   examples: z.array(toolExampleSchema).optional(),
   ui: z.looseObject({}).optional(),
   authProviders: z.array(toolAuthProviderMappingSchema).optional(),

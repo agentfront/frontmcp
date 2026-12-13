@@ -51,11 +51,6 @@ export interface AuthorizationCodeRecord {
   /** Whether this code has been used (single-use) */
   used: boolean;
   /**
-   * The refresh token minted from this code, as a store up to 1.13 recorded it.
-   * @deprecated The stores record {@link refreshTokenFamilyId} instead, and keep no refresh token on a code.
-   */
-  issuedRefreshToken?: string;
-  /**
    * The family of the refresh token minted from this code, recorded when the
    * code is consumed so that a detected REPLAY (re-presenting an already-used
    * code — a strong signal the code leaked) can revoke the token family issued
@@ -247,11 +242,6 @@ export interface RefreshTokenRecord {
   familyId?: string;
   /** When a refresh replaced this token (epoch ms). */
   rotatedAt?: number;
-  /**
-   * Previous token if rotated.
-   * @deprecated No store keeps it since 1.14.
-   */
-  previousToken?: string;
 
   // --- Grant metadata carried across refresh so the re-minted access token
   // keeps its consent / progressive-authorization claims (otherwise refreshing
@@ -842,7 +832,7 @@ const NAMED_BY: Record<AuthorizationRowType, 'code' | 'id' | 'token'> = {
   refresh: 'token',
 };
 
-/** The fields a row leaves out of its record: the value it is named after, and the tokens the record refers to. */
+/** The fields a row leaves out of its record: the value it is named after, and the tokens a record up to 1.13 held. */
 const LEFT_OUT: Record<AuthorizationRowType, readonly string[]> = {
   code: ['code', 'issuedRefreshToken'],
   pending: ['id'],

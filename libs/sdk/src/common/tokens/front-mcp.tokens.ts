@@ -17,7 +17,7 @@ export const FrontMcpTokens: RawMetadataShape<FrontMcpMetadata> = {
   redis: tokenFactory.meta('redis'),
   pubsub: tokenFactory.meta('pubsub'),
   transport: tokenFactory.meta('transport'),
-  // deprecated pre-1.0 session options: accepted only to warn that they are ignored (#702)
+  // removed pre-1.0 session option, kept so the config schema can refuse it (BC2-053)
   session: tokenFactory.meta('session'),
   serve: tokenFactory.meta('serve'),
   splitByApp: tokenFactory.meta('splitByApp'),

@@ -34,27 +34,6 @@ export type BuildTarget =
   | 'distributed'
   | 'mcpb';
 
-const DEPLOYMENT_ADAPTERS: readonly DeploymentAdapter[] = ['node', 'vercel', 'lambda', 'cloudflare', 'distributed'];
-const BUILD_TARGETS: readonly BuildTarget[] = [
-  'cli',
-  'node',
-  'sdk',
-  'browser',
-  'cloudflare',
-  'vercel',
-  'lambda',
-  'distributed',
-  'mcpb',
-];
-
-export function isDeploymentAdapter(val: string): val is DeploymentAdapter {
-  return (DEPLOYMENT_ADAPTERS as readonly string[]).includes(val);
-}
-
-export function isBuildTarget(val: string): val is BuildTarget {
-  return (BUILD_TARGETS as readonly string[]).includes(val);
-}
-
 export type RedisSetupOption = 'docker' | 'existing' | 'none';
 export type PackageManagerOption = 'npm' | 'yarn' | 'pnpm';
 
@@ -138,63 +117,4 @@ export interface ParsedArgs {
   provider?: 'claude' | 'codex';
   bundle?: 'recommended' | 'minimal' | 'full' | 'none';
   exportTarget?: 'cursor' | 'windsurf' | 'copilot';
-}
-
-/**
- * @deprecated Use commander-based parsing via {@link createProgram} instead.
- * Kept for backward compatibility and existing test coverage.
- */
-export function parseArgs(argv: string[]): ParsedArgs {
-  const out: ParsedArgs = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--out-dir' || a === '-o') out.outDir = argv[++i];
-    else if (a === '--entry' || a === '-e') out.entry = argv[++i];
-    else if (a === '--help' || a === '-h') out.help = true;
-    else if (a === '--runInBand' || a === '-i') out.runInBand = true;
-    else if (a === '--watch' || a === '-w') out.watch = true;
-    else if (a === '--verbose' || a === '-v') out.verbose = true;
-    else if (a === '--timeout' || a === '-t') {
-      const parsed = parseInt(argv[++i], 10);
-      out.timeout = Number.isNaN(parsed) ? undefined : parsed;
-    } else if (a === '--coverage' || a === '-c') out.coverage = true;
-    else if (a === '--no-env') out.env = false;
-    // Create command flags
-    else if (a === '--yes' || a === '-y') out.yes = true;
-    else if (a === '--target') {
-      const val = argv[++i];
-      if (isDeploymentAdapter(val)) out.target = val;
-      if (isBuildTarget(val)) out.buildTarget = val;
-    } else if (a === '--redis') out.redis = argv[++i] as RedisSetupOption;
-    else if (a === '--cicd') out.cicd = true;
-    else if (a === '--no-cicd') out.cicd = false;
-    else if (a === '--pm') out.pm = argv[++i] as PackageManagerOption;
-    // Socket command flags
-    else if (a === '--socket' || a === '-s') out.socket = argv[++i];
-    else if (a === '--db') out.db = argv[++i];
-    else if (a === '--background' || a === '-b') out.background = true;
-    else if (a === '--js') out.js = true;
-    else if (a === '--no-clean') out.clean = false;
-    else if (a === '--clean') out.clean = true;
-    // Process Manager flags
-    else if (a === '--port' || a === '-p') {
-      const parsed = parseInt(argv[++i], 10);
-      out.port = Number.isNaN(parsed) ? undefined : parsed;
-    } else if (a === '--force' || a === '-f') out.force = true;
-    else if (a === '--max-restarts') {
-      const parsed = parseInt(argv[++i], 10);
-      out.maxRestarts = Number.isNaN(parsed) ? undefined : parsed;
-    } else if (a === '--follow' || a === '-F') out.follow = true;
-    else if (a === '--lines' || a === '-n') {
-      const parsed = parseInt(argv[++i], 10);
-      out.lines = Number.isNaN(parsed) ? undefined : parsed;
-    }
-    // Create --nx flag
-    else if (a === '--nx') out.nx = true;
-    // Install flags
-    else if (a === '--registry') out.registry = argv[++i];
-    else if (a === '--confirm-addons') out.confirmAddons = true;
-    else out._.push(a);
-  }
-  return out;
 }

@@ -48,9 +48,9 @@ describe('detectRuntimeContext — deployment modes', () => {
     delete process.env['VERCEL'];
   });
 
-  it('should include platform and runtime fields', () => {
+  it('should include os and runtime fields', () => {
     const ctx = detectRuntimeContext();
-    expect(ctx.platform).toBe(process.platform);
+    expect(ctx.os).toBe(process.platform);
     expect(ctx.runtime).toBe('node');
     expect(typeof ctx.env).toBe('string');
   });

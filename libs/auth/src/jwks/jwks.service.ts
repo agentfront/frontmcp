@@ -3,14 +3,7 @@ import type { LookupAddress } from 'node:dns';
 
 import type { JSONWebKeySet, JWK } from 'jose';
 
-import {
-  bytesToHex,
-  isProduction,
-  isRedirectResponse,
-  randomBytes,
-  readTextWithLimit,
-  rsaVerify,
-} from '@frontmcp/utils';
+import { isProduction, isRedirectResponse, readTextWithLimit, rsaVerify } from '@frontmcp/utils';
 
 import { fetchPinnedTo, resolveAndCheckHostname } from '../cimd/cimd.validator';
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
@@ -123,14 +116,6 @@ export class JwksService {
   private readonly logger: AuthLogger;
   private warnedProviders = new Set<string>();
 
-  // Orchestrator signing material
-  private orchestratorKey!: {
-    kid: string;
-    privateKey: import('node:crypto').KeyObject;
-    publicJwk: JSONWebKeySet;
-    createdAt: number;
-  };
-
   // The keys this server's own tokens verify with (see setPublicJwks)
   private publicJwks: JSONWebKeySet = { keys: [] };
 
@@ -143,8 +128,6 @@ export class JwksService {
   constructor(opts?: JwksServiceOptions) {
     this.logger = opts?.logger ?? noopAuthLogger;
     this.opts = {
-      orchestratorAlg: opts?.orchestratorAlg ?? 'RS256',
-      rotateDays: opts?.rotateDays ?? 30,
       providerJwksTtlMs: opts?.providerJwksTtlMs ?? 6 * 60 * 60 * 1000, // 6h
       networkTimeoutMs: opts?.networkTimeoutMs ?? 5000, // 5s
     };
@@ -513,29 +496,7 @@ export class JwksService {
   }
 
   // ===========================================================================
-  // Orchestrator keys (generation/rotation)
-  // ===========================================================================
-
-  /**
-   * Return the orchestrator public JWKS (generates/rotates as needed, in memory).
-   * @deprecated FrontMCP never signs with this key; `getPublicJwks()` serves the keys its tokens verify with.
-   */
-  async getOrchestratorJwks(): Promise<JSONWebKeySet> {
-    this.ensureOrchestratorKey();
-    return this.orchestratorKey.publicJwk;
-  }
-
-  /**
-   * Return private signing key + kid for issuing orchestrator tokens.
-   * @deprecated FrontMCP never signs with this key; configure `signKey` to sign tokens with your own key.
-   */
-  async getOrchestratorSigningKey(): Promise<{ kid: string; key: import('node:crypto').KeyObject; alg: string }> {
-    this.ensureOrchestratorKey();
-    return { kid: this.orchestratorKey.kid, key: this.orchestratorKey.privateKey, alg: this.opts.orchestratorAlg };
-  }
-
-  // ===========================================================================
-  // Internals (fetch, rotation, helpers)
+  // Internals (fetch, helpers)
   // ===========================================================================
 
   private async tryFetchJwks(providerId: string, uri: string): Promise<JSONWebKeySet | undefined> {
@@ -619,30 +580,6 @@ export class JwksService {
       }
     } finally {
       clearTimeout(timer);
-    }
-  }
-
-  private ensureOrchestratorKey(): void {
-    const maxAge = this.opts.rotateDays * 24 * 60 * 60 * 1000;
-    if (!this.orchestratorKey || Date.now() - this.orchestratorKey.createdAt > maxAge) {
-      this.orchestratorKey = this.generateKey(this.opts.orchestratorAlg);
-    }
-  }
-
-  private generateKey(alg: 'RS256' | 'ES256') {
-    const { generateKeyPairSync } = require('node:crypto') as typeof import('node:crypto');
-    if (alg === 'RS256') {
-      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-      const kid = bytesToHex(randomBytes(8));
-      const publicJwk = publicKey.export({ format: 'jwk' });
-      Object.assign(publicJwk, { kid, alg: 'RS256', use: 'sig', kty: 'RSA' });
-      return { kid, privateKey, publicJwk: { keys: [publicJwk] }, createdAt: Date.now() };
-    } else {
-      const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-      const kid = bytesToHex(randomBytes(8));
-      const publicJwk = publicKey.export({ format: 'jwk' });
-      Object.assign(publicJwk, { kid, alg: 'ES256', use: 'sig', kty: 'EC' });
-      return { kid, privateKey, publicJwk: { keys: [publicJwk] }, createdAt: Date.now() };
     }
   }
 }

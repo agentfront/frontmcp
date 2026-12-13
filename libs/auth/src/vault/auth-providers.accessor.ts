@@ -232,7 +232,7 @@ export interface AuthProvidersAccessor {
 /**
  * The 1.15 type of `this.authProviders`, an alias of {@link AuthProvidersAccessor} since 2.0 (BC2-009).
  *
- * @deprecated Use `AuthProvidersAccessor`, which has `set()`, `rotate()`, `revoke()` and `revokeAll()` in 2.0
+ * @deprecated Use `AuthProvidersAccessor`. Kept in 2.0, where BC2-009 told 1.15 code to move to it; gone in 3.0.
  */
 export type AuthProvidersLifecycleAccessor = AuthProvidersAccessor;
 

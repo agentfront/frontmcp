@@ -381,7 +381,6 @@ describe('MemoryTypeCache', () => {
         specifier: 'react',
         resolvedPackage: 'react',
         version: '18.2.0',
-        content: 'declare const React: any;',
         files: [
           {
             path: 'node_modules/react/index.d.ts',
@@ -417,7 +416,6 @@ describe('MemoryTypeCache', () => {
         specifier: 'test',
         resolvedPackage: 'test',
         version: '1.0.0',
-        content: '',
         files: [],
         fetchedUrls: [],
         fetchedAt: new Date().toISOString(),
@@ -438,7 +436,6 @@ describe('MemoryTypeCache', () => {
         specifier: 'test',
         resolvedPackage: 'test',
         version: '1.0.0',
-        content: '',
         files: [],
         fetchedUrls: [],
         fetchedAt: new Date().toISOString(),
@@ -461,7 +458,6 @@ describe('MemoryTypeCache', () => {
         specifier: 'test',
         resolvedPackage: 'test',
         version: '1.0.0',
-        content: '',
         files: [],
         fetchedUrls: [],
         fetchedAt: new Date().toISOString(),
@@ -487,7 +483,6 @@ describe('MemoryTypeCache', () => {
           specifier: `pkg${i}`,
           resolvedPackage: `pkg${i}`,
           version: '1.0.0',
-          content: '',
           files: [],
           fetchedUrls: [],
           fetchedAt: new Date().toISOString(),
@@ -515,7 +510,6 @@ describe('MemoryTypeCache', () => {
         specifier: 'test',
         resolvedPackage: 'test',
         version: '1.0.0',
-        content: '',
         files: [],
         fetchedUrls: [],
         fetchedAt: new Date().toISOString(),
@@ -541,7 +535,6 @@ describe('MemoryTypeCache', () => {
         specifier: 'test',
         resolvedPackage: 'test',
         version: '1.0.0',
-        content: 'test content',
         files: [],
         fetchedUrls: [],
         fetchedAt: new Date().toISOString(),
@@ -572,7 +565,6 @@ describe('MemoryTypeCache', () => {
         specifier: 'test',
         resolvedPackage: 'test',
         version: '1.0.0',
-        content: '',
         files: [],
         fetchedUrls: [],
         fetchedAt: new Date().toISOString(),
@@ -665,7 +657,6 @@ describe('TypeFetcher', () => {
           specifier: 'react',
           resolvedPackage: 'react',
           version: '18.2.0',
-          content: 'declare const React: any;',
           files: [
             {
               path: 'node_modules/react/index.d.ts',
@@ -704,7 +695,6 @@ describe('TypeFetcher', () => {
           specifier: 'react',
           resolvedPackage: 'react',
           version: '18.2.0',
-          content: 'cached content',
           files: [],
           fetchedUrls: ['https://esm.sh/react.d.ts'],
           fetchedAt: new Date().toISOString(),
@@ -737,7 +727,6 @@ describe('TypeFetcher', () => {
           specifier: 'react',
           resolvedPackage: 'react',
           version: '17.0.2',
-          content: 'React 17 types',
           files: [
             {
               path: 'node_modules/react/index.d.ts',
@@ -774,7 +763,6 @@ describe('TypeFetcher', () => {
           specifier: 'zod',
           resolvedPackage: 'zod',
           version: '3.23.8',
-          content: 'zod types',
           files: [
             {
               path: 'node_modules/zod/index.d.ts',
@@ -1065,7 +1053,6 @@ describe('TypeFetcher Allowlist', () => {
           specifier: 'react',
           resolvedPackage: 'react',
           version: '18.2.0',
-          content: 'declare const React: any;',
           files: [
             {
               path: 'node_modules/react/index.d.ts',
@@ -1103,7 +1090,6 @@ describe('TypeFetcher Allowlist', () => {
           specifier: '@frontmcp/ui',
           resolvedPackage: '@frontmcp/ui',
           version: '1.0.0',
-          content: 'export const Card: any;',
           files: [
             {
               path: 'node_modules/@frontmcp/ui/index.d.ts',
@@ -1139,7 +1125,6 @@ describe('TypeFetcher Allowlist', () => {
           specifier: 'lodash',
           resolvedPackage: 'lodash',
           version: '4.17.21',
-          content: 'declare const _: any;',
           files: [
             {
               path: 'node_modules/lodash/index.d.ts',
@@ -1175,7 +1160,6 @@ describe('TypeFetcher Allowlist', () => {
           specifier: 'random-pkg',
           resolvedPackage: 'random-pkg',
           version: '1.0.0',
-          content: 'declare const random: any;',
           files: [
             {
               path: 'node_modules/random-pkg/index.d.ts',
@@ -1256,7 +1240,6 @@ describe('TypeFetcher Allowlist', () => {
           specifier: 'react',
           resolvedPackage: 'react',
           version: '18.2.0',
-          content: 'React types',
           files: [],
           fetchedUrls: [],
           fetchedAt: new Date().toISOString(),
@@ -1351,7 +1334,6 @@ describe('globalTypeCache', () => {
         specifier: 'global-test',
         resolvedPackage: 'global-test',
         version: '1.0.0',
-        content: 'test',
         files: [
           {
             path: 'node_modules/global-test/index.d.ts',

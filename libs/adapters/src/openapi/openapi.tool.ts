@@ -101,7 +101,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
       toolMetadata['tags'] = [...frontmcpExt.tags];
     }
     if (frontmcpExt.hideFromDiscovery !== undefined) {
-      toolMetadata['hideFromDiscovery'] = frontmcpExt.hideFromDiscovery;
+      toolMetadata['visibility'] = frontmcpExt.hideFromDiscovery ? 'hidden' : 'public';
     }
     if (frontmcpExt.examples) {
       toolMetadata['examples'] = [...frontmcpExt.examples];
@@ -126,7 +126,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     toolMetadata['tags'] = [...existingTags, ...toolTransform.tags];
   }
   if (toolTransform.hideFromDiscovery !== undefined) {
-    toolMetadata['hideFromDiscovery'] = toolTransform.hideFromDiscovery;
+    toolMetadata['visibility'] = toolTransform.hideFromDiscovery ? 'hidden' : 'public';
   }
   if (toolTransform.examples) {
     const existingExamples = (toolMetadata['examples'] as unknown[]) || [];

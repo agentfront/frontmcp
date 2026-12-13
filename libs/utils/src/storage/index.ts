@@ -141,7 +141,6 @@ export {
   BaseStorageAdapter,
   MemoryStorageAdapter,
   RedisStorageAdapter,
-  createRedisClient,
   UpstashStorageAdapter,
   createUpstashClient,
   FileSystemStorageAdapter,
@@ -163,7 +162,6 @@ export {
 } from './adapters';
 export type {
   DurableObjectKeyValueStorage,
-  CreateRedisClientOptions,
   UpstashConnection,
   FileSystemAdapterOptions,
   LocalStorageAdapterOptions,

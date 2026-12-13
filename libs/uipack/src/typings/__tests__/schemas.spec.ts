@@ -112,7 +112,6 @@ describe('typeFetchResultSchema', () => {
     specifier: 'react',
     resolvedPackage: 'react',
     version: '18.2.0',
-    content: 'declare const React: any;',
     files: [
       {
         path: 'node_modules/react/index.d.ts',
@@ -127,6 +126,12 @@ describe('typeFetchResultSchema', () => {
   it('should accept valid result', () => {
     const result = typeFetchResultSchema.parse(validResult);
     expect(result.specifier).toBe('react');
+  });
+
+  it('refuses the combined content, removed in 2.0 (BC2-189): the files hold the .d.ts', () => {
+    expect(typeFetchResultSchema.safeParse({ ...validResult, content: 'declare const React: any;' }).success).toBe(
+      false,
+    );
   });
 
   it('should accept result with optional subpath field', () => {
@@ -317,7 +322,6 @@ describe('typeFetchBatchResultSchema', () => {
           specifier: 'react',
           resolvedPackage: 'react',
           version: '18.2.0',
-          content: 'declare const React: any;',
           files: [
             {
               path: 'node_modules/react/index.d.ts',
@@ -368,7 +372,6 @@ describe('typeCacheEntrySchema', () => {
         specifier: 'lodash',
         resolvedPackage: 'lodash',
         version: '4.17.21',
-        content: 'declare function debounce(): void;',
         files: [
           {
             path: 'node_modules/lodash/index.d.ts',
@@ -394,7 +397,6 @@ describe('typeCacheEntrySchema', () => {
           specifier: 'lodash',
           resolvedPackage: 'lodash',
           version: '4.17.21',
-          content: '',
           files: [],
           fetchedUrls: [],
           fetchedAt: '2024-01-01T00:00:00.000Z',

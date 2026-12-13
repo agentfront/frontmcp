@@ -70,7 +70,9 @@ describeCluster('StorageAuthorizationStore on a Redis Cluster', () => {
     expect(keys.length).toBeGreaterThan(0);
     const values = [code.code, refresh.token, rotated.token];
     expect(keys.filter((key) => values.some((value) => key.includes(value)))).toEqual([]);
-    expect(await stores[1].getRefreshToken(rotated.token)).toMatchObject({ previousToken: refresh.token });
+    const kept = await stores[1].getRefreshToken(rotated.token);
+    expect(kept).toMatchObject({ familyId: refresh.familyId });
+    expect(kept).not.toHaveProperty('previousToken');
   });
 
   it('rotates a refresh token stored under its old name once across two instances, and moves it', async () => {

@@ -88,7 +88,7 @@ describe('shared FrontMcpContext across module instances', () => {
       () =>
         useApiClient({
           baseUrl: 'https://example.test',
-          fetch: jest.fn(),
+          client: { request: jest.fn() },
           prefix: 'shop',
           operations: [
             {

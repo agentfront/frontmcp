@@ -292,10 +292,9 @@ export class TransportSessionManager {
    * Encode a session as an encrypted JWT for the Mcp-Session-Id header
    *
    * @param session - The transport session to encode
-   * @param _additionalState - (deprecated) Reserved for backwards compatibility
    * @returns Encrypted session JWT
    */
-  encodeSessionJwt(session: TransportSession, _additionalState?: unknown): string {
+  encodeSessionJwt(session: TransportSession): string {
     const payload: SessionJwtPayload = {
       sid: session.id,
       aid: session.authorizationId,

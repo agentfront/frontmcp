@@ -187,18 +187,6 @@ export function getCounterTotal(name: string): number {
 }
 
 /**
- * Test helper — clear the in-memory snapshot store. Does not reset the
- * underlying OTel meter (which has its own lifecycle).
- *
- * @deprecated Prefer {@link resetTelemetrySnapshotForTesting}, which is
- * spelled to make its test-only intent explicit. Kept for backwards
- * compatibility.
- */
-export function resetMetricSnapshot(): void {
-  snapshotStore.clear();
-}
-
-/**
  * Test helper — clear the in-memory snapshot store between specs to prevent
  * cross-test leakage. The snapshot store is process-global; without an
  * explicit reset between tests, counter increments from one spec can show
@@ -219,13 +207,6 @@ export function resetTelemetrySnapshotForTesting(): void {
 export function resetCounterCacheForTesting(): void {
   counterCache.clear();
 }
-
-/**
- * @deprecated Use {@link resetCounterCacheForTesting} instead. The leading
- * underscore violates project naming conventions (CLAUDE.md). Kept temporarily
- * for backwards compatibility with existing specs.
- */
-export const _resetCounterCacheForTesting = resetCounterCacheForTesting;
 
 /**
  * Bounded vocabulary for the `source` counter attribute. Anything outside

@@ -127,7 +127,7 @@ A schema converted from Zod names its JSON Schema dialect in `$schema`. The inpu
 | `authorities?`       | Profile name, names, or policy  | Open to every caller           | Who may list the event and subscribe to it (see `frontmcp-authorities`)                 |
 | `tags?`              | `string[]`                      | None                           | For your own grouping, read with `entry.getTags()`                                      |
 | `hideFromDiscovery?` | `boolean`                       | `false`                        | Leaves the event out of `events/list`. A client that knows the name can still subscribe |
-| `availableWhen?`     | `EntryAvailability`             | Always                         | Where the event exists: `runtime`, `platform`, `deployment`, `env`, `surface`           |
+| `availableWhen?`     | `EntryAvailability`             | Always                         | Where the event exists: `runtime`, `os`, `deployment`, `env`, `surface`                 |
 | `ttl?`               | `{ defaultMs?, maxMs? }`        | The server's                   | Subscription lifetime bounds for this event. `defaultMs` must not exceed `maxMs`        |
 | `channel?`           | `true \| { content?, meta? }`   | Off                            | Also sends each occurrence to connected Claude Code sessions. Not a delivery mode       |
 
@@ -194,7 +194,7 @@ The server performs `push` unless `events.push.enabled` is `false`, except in a 
   refuses to start when an event declares `authorities` and `@FrontMcp({ authorities })` is not set, or when a rule
   checks nothing: `Authorities configuration required: Event "payroll.run" declare 'authorities' metadata ...`.
 - **`hideFromDiscovery: true`**: the event is never listed.
-- **`availableWhen`**: an event the process excludes (`runtime`, `platform`, `deployment`, `env`) is not registered at
+- **`availableWhen`**: an event the process excludes (`runtime`, `os`, `deployment`, `env`) is not registered at
   all, so another event may use its name there. `surface` is checked per request: `surface: ['agent']` hides the event
   from MCP clients.
 

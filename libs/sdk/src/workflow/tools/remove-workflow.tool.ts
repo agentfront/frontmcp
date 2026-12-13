@@ -16,7 +16,7 @@ import { mayChangeRuntimeEntry } from '../../job/job-run-access';
     success: z.boolean(),
     message: z.string(),
   },
-  hideFromDiscovery: true,
+  visibility: 'hidden',
 })
 export default class RemoveWorkflowTool extends ToolContext {
   async execute(input: { name: string }) {

@@ -996,9 +996,8 @@
                 "additionalProperties": false
               },
               "includeNodeModules": {
-                "deprecated": true,
-                "description": "No effect: server/index.js inlines its dependencies, and native addons listed in build.dependencies.nativeAddons ship in server/node_modules/.",
-                "type": "boolean"
+                "not": {},
+                "description": "Removed in 2.0 (BC2-188): delete it. It had no effect."
               },
               "deterministic": {
                 "description": "Produce byte-identical archives across builds (default true).",

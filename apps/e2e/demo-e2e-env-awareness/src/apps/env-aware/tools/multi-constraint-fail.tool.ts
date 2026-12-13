@@ -12,7 +12,7 @@ const inputSchema = { msg: z.string().default('ping') };
   description: 'Tool with one matching and one non-matching constraint (should be filtered)',
   inputSchema,
   availableWhen: {
-    platform: [process.platform], // matches
+    os: [process.platform], // matches
     runtime: ['browser'], // does NOT match (we run in Node)
   },
 })

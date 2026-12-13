@@ -6,8 +6,7 @@
 
 export { BaseStorageAdapter } from './base';
 export { MemoryStorageAdapter } from './memory';
-export { RedisStorageAdapter, createRedisClient } from './redis';
-export type { CreateRedisClientOptions } from './redis';
+export { RedisStorageAdapter } from './redis';
 export { UpstashStorageAdapter, createUpstashClient, type UpstashConnection } from './upstash';
 export { CloudflareKvStorageAdapter } from './cloudflare-kv';
 export { CloudflareD1StorageAdapter } from './cloudflare-d1';

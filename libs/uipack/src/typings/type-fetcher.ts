@@ -8,13 +8,7 @@
  */
 
 import { globalTypeCache, type TypeCacheAdapter } from './cache';
-import {
-  combineDtsContents,
-  getPackageFromSpecifier,
-  getSubpathFromSpecifier,
-  parseDtsImports,
-  parseImportStatement,
-} from './dts-parser';
+import { getPackageFromSpecifier, getSubpathFromSpecifier, parseDtsImports, parseImportStatement } from './dts-parser';
 import {
   DEFAULT_ALLOWED_PACKAGES,
   TYPE_CACHE_PREFIX,
@@ -93,7 +87,7 @@ const MAX_REDIRECTS = 5;
  *   ],
  * });
  *
- * console.log(result.results[0].content); // Combined .d.ts for @frontmcp/ui
+ * console.log(result.results[0].files); // The .d.ts files of @frontmcp/ui, each with its virtual path
  * ```
  */
 export class TypeFetcher {
@@ -299,7 +293,7 @@ export class TypeFetcher {
           const entry: TypeCacheEntry = {
             result: result.data,
             cachedAt: Date.now(),
-            size: result.data.content.length,
+            size: result.data.files.reduce((total, file) => total + file.content.length, 0),
             accessCount: 1,
           };
           await this.cache.set(cacheKey, entry);
@@ -383,15 +377,11 @@ export class TypeFetcher {
       // Build individual files array for browser editors
       const files = buildTypeFiles(contents, resolution.packageName, resolution.version, resolution.subpath);
 
-      // Combine all fetched contents (deprecated, kept for backwards compatibility)
-      const combinedContent = combineDtsContents(contents);
-
       const result: TypeFetchResult = {
         specifier,
         resolvedPackage: resolution.packageName,
         subpath: resolution.subpath,
         version: resolution.version,
-        content: combinedContent,
         files,
         fetchedUrls,
         fetchedAt: new Date().toISOString(),

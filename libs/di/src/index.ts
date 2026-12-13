@@ -68,6 +68,8 @@ export {
 // ============================================================================
 
 export {
+  isProviderScope,
+  PROVIDER_SCOPE_REFUSAL,
   ProviderScope,
   type ProviderMetadata,
   providerMetadataSchema,

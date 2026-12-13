@@ -16,7 +16,7 @@ const nonMatchingPlatform = NON_MATCHING_PLATFORMS.find((p) => p !== process.pla
   name: 'impossible_platform_tool',
   description: 'Tool for a non-matching platform (should be filtered)',
   inputSchema,
-  availableWhen: { platform: [nonMatchingPlatform] },
+  availableWhen: { os: [nonMatchingPlatform] },
 })
 export default class ImpossiblePlatformTool extends ToolContext {
   async execute(input: { msg: string }) {

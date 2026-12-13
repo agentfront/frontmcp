@@ -204,8 +204,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +394 and +394: setIfAbsent on the memory store and namespaced storage, which Remember's reindex uses
   // Then +16,133 and +16,131: the MCP SDK 2.5.0, whose server imports @opentelemetry/api (+26,107) for its opt-in
   // openTelemetry option, less the SDK code its own tree shaking now drops (-10,391)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_473_357 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_480_555 },
+  // Then -132 and -132: the deprecated aliases removed in 2.0 (hideFromDiscovery, platform, SESSION and REQUEST scopes)
+  // Then +342 and +345: a provider scope other than GLOBAL or CONTEXT refused on every registration path (BC2-180)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_473_567 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_480_768 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

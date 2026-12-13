@@ -2,6 +2,7 @@ import type {
   ExportSpecifier,
   Identifier,
   Node,
+  ObjectLiteralElementLike,
   ObjectLiteralExpression,
   ScriptKind,
   SourceFile,
@@ -168,4 +169,58 @@ export function unwrapParentheses(ts: TypeScript, node: Node): Node {
   let current = node;
   while (ts.isParenthesizedExpression(current)) current = current.expression;
   return current;
+}
+
+/** The `name` property of an object literal: `name: value`, `'name': value` or a shorthand `name`. */
+export function propertyNamed(
+  ts: TypeScript,
+  literal: ObjectLiteralExpression,
+  name: string,
+): ObjectLiteralElementLike | undefined {
+  return literal.properties.find(
+    (property) =>
+      (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+      property.name.text === name,
+  );
+}
+
+/** The edit that deletes a property, its leading comments and one comma, so `{ a, b }` becomes `{ a }`. */
+export function propertyRemoval(
+  ts: TypeScript,
+  text: string,
+  literal: ObjectLiteralExpression,
+  property: ObjectLiteralElementLike,
+): TextEdit {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    ts.LanguageVariant.Standard,
+    text,
+    undefined,
+    property.end,
+  );
+  if (scanner.scan() === ts.SyntaxKind.CommaToken) {
+    return { start: property.getFullStart(), end: scanner.getTokenEnd(), text: '' };
+  }
+  const index = literal.properties.indexOf(property);
+  const previous = index > 0 ? literal.properties[index - 1] : undefined;
+  const onItsOwnLine = text.slice(property.getFullStart(), property.getStart()).includes('\n');
+  if (!previous || onItsOwnLine) return { start: property.getFullStart(), end: property.end, text: '' };
+  return { start: previous.end, end: property.end, text: '' };
+}
+
+/** The edit that renames a property, keeping the quotes of a quoted name; a shorthand `old` becomes `name: old`. */
+export function propertyRename(
+  ts: TypeScript,
+  sourceFile: SourceFile,
+  property: ObjectLiteralElementLike,
+  name: string,
+): TextEdit {
+  const key = property.name as Identifier;
+  const start = key.getStart(sourceFile);
+  if (ts.isShorthandPropertyAssignment(property)) return { start, end: key.end, text: `${name}: ${key.text}` };
+  const quote = sourceFile.text[start];
+  const text = quote === "'" || quote === '"' ? `${quote}${name}${quote}` : name;
+  return { start, end: key.end, text };
 }

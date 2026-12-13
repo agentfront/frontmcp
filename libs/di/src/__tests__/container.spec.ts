@@ -738,6 +738,74 @@ describe('DiContainer', () => {
     });
   });
 
+  describe('a scope other than GLOBAL or CONTEXT (BC2-180)', () => {
+    const REFUSAL =
+      /scope is 'global' or 'context'; 'session' and 'request' are removed \(BC2-180\): use ProviderScope\.CONTEXT/;
+    const TOKEN = Symbol('scoped');
+
+    class Impl {}
+
+    function withStaticScope(scope: string) {
+      return class Static {
+        static metadata = { name: 'Static', scope };
+      };
+    }
+
+    function decorated(scope: string) {
+      class Decorated {}
+      Reflect.defineMetadata(TEST_TOKENS.type, true, Decorated);
+      Reflect.defineMetadata(TEST_TOKENS.scope, scope, Decorated);
+      return Decorated;
+    }
+
+    const objectProviders = (scope: string) => [
+      { provide: TOKEN, useValue: {}, metadata: { name: 'Value', scope } },
+      { provide: TOKEN, useFactory: () => ({}), metadata: { name: 'Factory', scope } },
+      { provide: TOKEN, useClass: Impl, metadata: { name: 'Class', scope } },
+    ];
+
+    describe.each(['session', 'request', 'per-call'])("'%s'", (scope) => {
+      it('is refused for a class, value, factory and useClass provider without providerTokens', () => {
+        for (const provider of [withStaticScope(scope), ...objectProviders(scope)]) {
+          expect(() => new DiContainer([provider as any])).toThrow(REFUSAL);
+        }
+      });
+
+      it('is refused for a decorated class and an object provider with providerTokens', () => {
+        for (const provider of [decorated(scope), ...objectProviders(scope)]) {
+          expect(() => createContainer([provider])).toThrow(REFUSAL);
+        }
+      });
+
+      it('is refused for an injected provider', async () => {
+        const container = createContainer([]);
+        await container.ready;
+
+        expect(() =>
+          container.injectProvider({ provide: TOKEN, value: {}, metadata: { name: 'Injected', scope: scope as any } }),
+        ).toThrow(REFUSAL);
+      });
+    });
+
+    it('defaults an omitted scope to GLOBAL, without providerTokens', async () => {
+      const container = new DiContainer([withStaticScope(undefined as never) as any, { provide: TOKEN, useValue: 1 }]);
+      await container.ready;
+
+      expect(container.get(TOKEN)).toBe(1);
+      expect(container.getProviderScope({ metadata: {} } as any)).toBe(ProviderScope.GLOBAL);
+    });
+
+    it('builds CONTEXT, the replacement, per context without providerTokens', async () => {
+      const container = new DiContainer([
+        { provide: TOKEN, useFactory: () => ({}), metadata: { name: 'Ctx', scope: ProviderScope.CONTEXT } },
+      ]);
+      await container.ready;
+
+      const views = await container.buildViews('session-1');
+      expect(views.context.has(TOKEN)).toBe(true);
+    });
+  });
+
   describe('injectProvider', () => {
     it('should inject pre-instantiated provider', async () => {
       const TOKEN = Symbol('injected');
@@ -857,36 +925,6 @@ describe('DiContainer', () => {
       Reflect.defineMetadata(DESIGN_PARAMTYPES, [ContextDep], GlobalService);
 
       expect(() => createContainer([ContextDep, GlobalService])).toThrow(/GLOBAL.*cannot depend on scoped/);
-    });
-  });
-
-  describe('scope normalization', () => {
-    it('should normalize SESSION to CONTEXT', async () => {
-      class SessionService {
-        static metadata = { name: 'SessionService', scope: ProviderScope.SESSION };
-      }
-
-      const container = createContainer([SessionService]);
-      await container.ready;
-
-      // Should be treated as CONTEXT scope (not directly gettable)
-      expect(() => container.get(SessionService)).toThrow(/scoped/);
-
-      // But buildViews should work
-      const views = await container.buildViews('session-1');
-      expect(views.context.has(SessionService)).toBe(true);
-    });
-
-    it('should normalize REQUEST to CONTEXT', async () => {
-      class RequestService {
-        static metadata = { name: 'RequestService', scope: ProviderScope.REQUEST };
-      }
-
-      const container = createContainer([RequestService]);
-      await container.ready;
-
-      const views = await container.buildViews('req-1');
-      expect(views.context.has(RequestService)).toBe(true);
     });
   });
 

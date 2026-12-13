@@ -7,22 +7,23 @@
  *
  * - GLOBAL: Singleton, shared across all requests
  * - CONTEXT: Per-context instance (combines session + request data)
- * - SESSION: deprecated Use CONTEXT instead
- * - REQUEST: deprecated Use CONTEXT instead
+ *
+ * `SESSION` and `REQUEST`, aliases of `CONTEXT`, are removed in 2.0 (BC2-180).
  */
 export enum ProviderScope {
   /** Singleton, shared across all requests */
   GLOBAL = 'global',
   /** Per-context instance (unified session + request scope) */
   CONTEXT = 'context',
-  /**
-   * @deprecated Use CONTEXT instead. Maps to CONTEXT internally.
-   */
-  SESSION = 'session',
-  /**
-   * @deprecated Use CONTEXT instead. Maps to CONTEXT internally.
-   */
-  REQUEST = 'request',
+}
+
+/** What a provider scope other than `GLOBAL` or `CONTEXT` is refused with (BC2-180). */
+export const PROVIDER_SCOPE_REFUSAL =
+  "scope is 'global' or 'context'; 'session' and 'request' are removed (BC2-180): use ProviderScope.CONTEXT";
+
+/** Whether `scope` is one the registries build: `GLOBAL`, `CONTEXT`, or unset (`GLOBAL`). */
+export function isProviderScope(scope: unknown): boolean {
+  return scope == null || scope === ProviderScope.GLOBAL || scope === ProviderScope.CONTEXT;
 }
 
 /**

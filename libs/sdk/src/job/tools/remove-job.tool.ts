@@ -16,7 +16,7 @@ import { mayChangeRuntimeEntry } from '../job-run-access';
     success: z.boolean(),
     message: z.string(),
   },
-  hideFromDiscovery: true,
+  visibility: 'hidden',
 })
 export default class RemoveJobTool extends ToolContext {
   async execute(input: { name: string }) {

@@ -599,34 +599,6 @@ function validateUrlFields(connectionUrl: string, options: RedisAdapterOptions):
   urlConnectionOptions(connectionUrl, siblingFields);
 }
 
-export interface CreateRedisClientOptions {
-  url?: string;
-  host?: string;
-  port?: number;
-  password?: string;
-  db?: number;
-  tls?: boolean;
-  /** Prefix for the rate-limited connection-error log line. */
-  label?: string;
-  logger?: RedisErrorListenerOptions['logger'];
-}
-
-/**
- * Create a plain ioredis client that reconnects on its own and never emits an unhandled
- * 'error' event. The caller owns the client and must `quit()`/`disconnect()` it.
- *
- * With a `url`, the other connection fields fill in only what the URL leaves out (port,
- * password, db, tls), and one that contradicts it throws a `StorageConfigError`.
- *
- * @deprecated since 1.14: use `createRedisConnection()`, which takes the same settings plus
- *   `cluster` (a Redis Cluster) and `client` (a client you made), and says who owns the client.
- *   This keeps opening a single-node ioredis `Redis`, typed {@link FrontMcpRedisClient} (BC2-167).
- */
-export function createRedisClient(options: CreateRedisClientOptions): FrontMcpRedisClient {
-  const { url, host, port, password, db, tls, label, logger } = options;
-  return createRedisConnection({ url, host, port, password, db, tls, label: label ?? 'redis', logger }).client;
-}
-
 /** The arguments after `SET key value` for one write's options: `EX seconds`, then `NX` or `XX`. */
 function setArguments(options: SetOptions | undefined): Array<string | number> {
   const args: Array<string | number> = [];

@@ -29,12 +29,6 @@ export type { Root };
 export type { AIPlatformType } from '../common/types/auth/session.types';
 
 /**
- * Alias for MCP SDK's LoggingLevel for backwards compatibility.
- * @deprecated Use LoggingLevel from @frontmcp/protocol directly
- */
-export type McpLoggingLevel = LoggingLevel;
-
-/**
  * Client capabilities from the initialize request.
  * Stored per session to understand what the client supports.
  */
@@ -440,7 +434,7 @@ export class NotificationService {
   /** Maps session ID to set of subscribed channel names */
   private readonly channelSubscriptions = new Map<string, Set<string>>();
   /** Maps session ID to minimum log level for that session */
-  private readonly logLevels = new Map<string, McpLoggingLevel>();
+  private readonly logLevels = new Map<string, LoggingLevel>();
   /**
    * Set of terminated session IDs (for session invalidation on DELETE).
    * Uses LRU-style eviction to prevent unbounded memory growth.
@@ -1007,7 +1001,7 @@ export class NotificationService {
    * @param level - The minimum log level
    * @returns true if the session was found and level was set
    */
-  setLogLevel(sessionId: string, level: McpLoggingLevel): boolean {
+  setLogLevel(sessionId: string, level: LoggingLevel): boolean {
     if (!this.servers.has(sessionId)) {
       this.logger.warn(`Cannot set log level for unregistered session: ${sessionId.slice(0, 20)}...`);
       return false;
@@ -1024,7 +1018,7 @@ export class NotificationService {
    * @param sessionId - The session to query
    * @returns The log level, or undefined if not set
    */
-  getLogLevel(sessionId: string): McpLoggingLevel | undefined {
+  getLogLevel(sessionId: string): LoggingLevel | undefined {
     return this.logLevels.get(sessionId);
   }
 
@@ -1037,7 +1031,7 @@ export class NotificationService {
    * @param loggerName - Optional logger name/component identifier
    * @param data - The log message data (string or structured data)
    */
-  sendLogMessage(level: McpLoggingLevel, loggerName: string | undefined, data: unknown): void {
+  sendLogMessage(level: LoggingLevel, loggerName: string | undefined, data: unknown): void {
     const messagePriority = MCP_LOGGING_LEVEL_PRIORITY[level];
 
     for (const [sessionId, { server }] of this.servers) {
@@ -1078,7 +1072,7 @@ export class NotificationService {
    */
   sendLogMessageToSession(
     sessionId: string,
-    level: McpLoggingLevel,
+    level: LoggingLevel,
     loggerName: string | undefined,
     data: unknown,
     relatedRequestId?: RequestId,

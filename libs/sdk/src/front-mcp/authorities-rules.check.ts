@@ -83,7 +83,7 @@ function assertRelationshipResolver(
     {
       suggestion:
         "Add 'authorities: { relationshipResolver: { check: (type, resource, resourceId, userSub) => ... } }' " +
-        'to your @FrontMcp() decorator (or relationshipResolver in the authorities plugin options), ' +
+        'to your @FrontMcp() decorator, ' +
         "or remove the 'relationships' checks.",
     },
   );

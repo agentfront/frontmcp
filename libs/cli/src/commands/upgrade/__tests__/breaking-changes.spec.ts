@@ -25,6 +25,10 @@ const AUTO_FIXES_IN_TWO: Record<string, string> = {
   'BC2-055': 'orchestrated-auth-aliases',
   'BC2-056': 'plugin-tool-names',
   'BC2-157': 'reopen-ended-sessions',
+  'BC2-180': 'provider-scope-context',
+  'BC2-181': 'tool-hide-from-discovery',
+  'BC2-182': 'availability-platform-os',
+  'BC2-184': 'codecall-max-steps',
 };
 
 describe('breaking-changes catalog', () => {

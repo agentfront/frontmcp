@@ -21,6 +21,7 @@ import { ProviderScope } from '../metadata/provider.metadata.js';
 import { ProviderKind, type ProviderInjectedRecord, type ProviderRecord } from '../records/provider.record.js';
 import { hasAsyncWith } from '../utils/metadata.utils.js';
 import {
+  assertProviderScope,
   createProviderNormalizer,
   providerDiscoveryDeps,
   providerInvocationTokens,
@@ -583,24 +584,10 @@ export class DiContainer<ParentType extends DiContainer<any> | undefined = undef
   }
 
   /**
-   * Normalize deprecated scopes to their modern equivalents.
-   */
-  private normalizeScope(scope: ProviderScope): ProviderScope {
-    switch (scope) {
-      case ProviderScope.SESSION:
-      case ProviderScope.REQUEST:
-        return ProviderScope.CONTEXT;
-      default:
-        return scope;
-    }
-  }
-
-  /**
    * Get the scope of a provider record.
    */
   getProviderScope(rec: ProviderRecord): ProviderScope {
-    const rawScope = rec.metadata?.scope ?? ProviderScope.GLOBAL;
-    return this.normalizeScope(rawScope);
+    return rec.metadata?.scope ?? ProviderScope.GLOBAL;
   }
 
   /**
@@ -768,6 +755,7 @@ export class DiContainer<ParentType extends DiContainer<any> | undefined = undef
       ...injected,
       kind: ProviderKind.INJECTED,
     };
+    assertProviderScope(rec);
     this.tokens.add(rec.provide);
     this.defs.set(rec.provide, rec);
     this.graph.set(rec.provide, new Set());
@@ -779,7 +767,9 @@ export class DiContainer<ParentType extends DiContainer<any> | undefined = undef
  * Create a basic normalizer that only uses static metadata.
  */
 function createBasicNormalizer() {
-  return function normalizeProvider(item: ProviderType): ProviderRecord {
+  return (item: ProviderType): ProviderRecord => assertProviderScope(normalizeProvider(item));
+
+  function normalizeProvider(item: ProviderType): ProviderRecord {
     if (isClass(item)) {
       const staticMeta = (item as any).metadata;
       return {
@@ -829,5 +819,5 @@ function createBasicNormalizer() {
     }
 
     throw new Error(`Cannot normalize provider: unrecognized format`);
-  };
+  }
 }

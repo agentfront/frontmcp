@@ -4,12 +4,12 @@ import { createJobDefinitionStore } from '../job-definition-store.factory';
 import { createJobStateStore } from '../job-state-store.factory';
 import { RedisJobStateStore, type RedisStateStoreLike } from '../redis-job-state.store';
 
-const createRedisClient = jest.fn((_options: Record<string, unknown>): unknown => ({}));
+const openRedisClient = jest.fn((_options: Record<string, unknown>): unknown => ({}));
 
 jest.mock('@frontmcp/utils', () => ({
   ...jest.requireActual('@frontmcp/utils'),
   createRedisConnection: (options: Record<string, unknown>) => ({
-    client: createRedisClient(options),
+    client: openRedisClient(options),
     owned: options['client'] === undefined,
   }),
 }));
@@ -18,34 +18,34 @@ const connection = { host: 'cache.internal', port: 6380, password: 'secret', db:
 
 describe('job store factories with Redis', () => {
   beforeEach(() => {
-    createRedisClient.mockReset();
-    createRedisClient.mockReturnValue({});
+    openRedisClient.mockReset();
+    openRedisClient.mockReturnValue({});
   });
 
   it('connects the state store with every connection field of the redis option', async () => {
     const { type } = await createJobStateStore({ redis: { provider: 'redis', ...connection } });
 
     expect(type).toBe('redis');
-    expect(createRedisClient).toHaveBeenCalledWith(expect.objectContaining(connection));
+    expect(openRedisClient).toHaveBeenCalledWith(expect.objectContaining(connection));
   });
 
   it('connects the definition store with every connection field of the redis option', async () => {
     const { type } = await createJobDefinitionStore({ redis: connection });
 
     expect(type).toBe('redis');
-    expect(createRedisClient).toHaveBeenCalledWith(expect.objectContaining(connection));
+    expect(openRedisClient).toHaveBeenCalledWith(expect.objectContaining(connection));
   });
 
   it('passes a url on with the fields beside it, for them to fill in what it leaves out', async () => {
     await createJobStateStore({ redis: { provider: 'redis', url: 'redis://cache.internal:6380', password: 'secret' } });
 
-    expect(createRedisClient).toHaveBeenCalledWith(
+    expect(openRedisClient).toHaveBeenCalledWith(
       expect.objectContaining({ url: 'redis://cache.internal:6380', password: 'secret' }),
     );
   });
 
   it('stops on a url a field contradicts instead of falling back to memory', async () => {
-    createRedisClient.mockImplementation(() => {
+    openRedisClient.mockImplementation(() => {
       throw new StorageConfigError('redis', 'redis port contradicts redis.url.');
     });
     const contradicting = { url: 'redis://cache.internal:6380', port: 6379 };
@@ -58,7 +58,7 @@ describe('job store factories with Redis', () => {
 
   it('closes the client the state store connected when the store is disposed', async () => {
     const quit = jest.fn(async () => 'OK');
-    createRedisClient.mockReturnValue({ quit });
+    openRedisClient.mockReturnValue({ quit });
     const { store } = await createJobStateStore({ redis: { provider: 'redis', ...connection } });
 
     await store.dispose();
@@ -72,15 +72,15 @@ describe('job store factories with Redis', () => {
     ['definition', createJobDefinitionStore],
   ])("forwards cluster to the %s store, and leaves the app's own client open (#1503)", async (_store, create) => {
     await create({ redis: { host: 'cfg', tls: true, cluster: true } });
-    expect(createRedisClient).toHaveBeenLastCalledWith(
+    expect(openRedisClient).toHaveBeenLastCalledWith(
       expect.objectContaining({ host: 'cfg', tls: true, cluster: true }),
     );
 
     const quit = jest.fn(async () => 'OK');
     const client = { quit, get: jest.fn(), set: jest.fn(), del: jest.fn() };
-    createRedisClient.mockReturnValue(client);
+    openRedisClient.mockReturnValue(client);
     const { store } = await create({ redis: { client } });
-    expect(createRedisClient).toHaveBeenLastCalledWith(expect.objectContaining({ client }));
+    expect(openRedisClient).toHaveBeenLastCalledWith(expect.objectContaining({ client }));
     await store.dispose?.();
     expect(quit).not.toHaveBeenCalled();
   });
@@ -96,11 +96,11 @@ describe('job store factories with Redis', () => {
         message: expect.stringContaining('Upstash is not supported for job stores'),
       }),
     );
-    expect(createRedisClient).not.toHaveBeenCalled();
+    expect(openRedisClient).not.toHaveBeenCalled();
   });
 
   it('still falls back to memory when the client cannot be created', async () => {
-    createRedisClient.mockImplementation(() => {
+    openRedisClient.mockImplementation(() => {
       throw new Error('ioredis is required for Redis storage adapter');
     });
 

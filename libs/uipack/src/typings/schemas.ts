@@ -60,7 +60,6 @@ export const typeFetchResultSchema = z
     resolvedPackage: z.string().min(1),
     subpath: z.string().optional(),
     version: z.string().min(1),
-    content: z.string(),
     files: z.array(typeFileSchema),
     fetchedUrls: z.array(z.string().url()),
     fetchedAt: z.string().datetime(),

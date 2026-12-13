@@ -173,24 +173,24 @@ class AnalyticsApp {}
 
 **Key fields:**
 
-| Field                | Description                                                                                                                                                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`               | Tool name (used in MCP protocol, snake_case)                                                                                                                                                                                        |
-| `aliases?`           | Other names `tools/call` and `this.callTool()` accept (an old name after a rename); never listed, and matched before a dotted name is read as `owner.name`                                                                          |
-| `description`        | Human-readable description for the LLM                                                                                                                                                                                              |
-| `inputSchema`        | Zod raw shape, any Standard Schema or a JSON Schema object defining input parameters                                                                                                                                                |
-| `outputSchema?`      | Output type: Zod schema, any Standard Schema, `'string'`, `'image'`, `'audio'`, etc.                                                                                                                                                |
-| `annotations?`       | MCP tool annotations (`readOnlyHint`, `destructiveHint`, etc.)                                                                                                                                                                      |
-| `icons?`             | Icons `tools/list` shows for the tool (MCP 2025-11-25)                                                                                                                                                                              |
-| `_meta?`             | Listed as the tool's `_meta` in `tools/list`; a `ui` tool adds its `ui` keys on top                                                                                                                                                 |
-| `tags?`              | Categorization tags for filtering                                                                                                                                                                                                   |
-| `hideFromDiscovery?` | Hide from `tools/list` (still callable directly)                                                                                                                                                                                    |
-| `examples?`          | Usage examples: `[{ description, input, output? }]`                                                                                                                                                                                 |
-| `authProviders?`     | Per-tool auth providers: `['github']` or `[{ name, required?, scopes?, alias? }]` (default `required: true` — a missing required credential aborts the call before `execute()` with `-32001`; `scopes` feed PRM `scopes_supported`) |
-| `rateLimit?`         | Rate limiting: `{ maxRequests, windowMs, partitionBy }`                                                                                                                                                                             |
-| `concurrency?`       | Concurrency control: `{ maxConcurrent }`                                                                                                                                                                                            |
-| `timeout?`           | Execution timeout: `{ executeMs }`                                                                                                                                                                                                  |
-| `ui?`                | UI widget configuration for tool rendering                                                                                                                                                                                          |
+| Field            | Description                                                                                                                                                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | Tool name (used in MCP protocol, snake_case)                                                                                                                                                                                        |
+| `aliases?`       | Other names `tools/call` and `this.callTool()` accept (an old name after a rename); never listed, and matched before a dotted name is read as `owner.name`                                                                          |
+| `description`    | Human-readable description for the LLM                                                                                                                                                                                              |
+| `inputSchema`    | Zod raw shape, any Standard Schema or a JSON Schema object defining input parameters                                                                                                                                                |
+| `outputSchema?`  | Output type: Zod schema, any Standard Schema, `'string'`, `'image'`, `'audio'`, etc.                                                                                                                                                |
+| `annotations?`   | MCP tool annotations (`readOnlyHint`, `destructiveHint`, etc.)                                                                                                                                                                      |
+| `icons?`         | Icons `tools/list` shows for the tool (MCP 2025-11-25)                                                                                                                                                                              |
+| `_meta?`         | Listed as the tool's `_meta` in `tools/list`; a `ui` tool adds its `ui` keys on top                                                                                                                                                 |
+| `tags?`          | Categorization tags for filtering                                                                                                                                                                                                   |
+| `visibility?`    | `'hidden'`: left out of `tools/list`, still callable by name; `'internal'`: callable only in-process (`hideFromDiscovery` is removed, BC2-181)                                                                                      |
+| `examples?`      | Usage examples: `[{ description, input, output? }]`                                                                                                                                                                                 |
+| `authProviders?` | Per-tool auth providers: `['github']` or `[{ name, required?, scopes?, alias? }]` (default `required: true` — a missing required credential aborts the call before `execute()` with `-32001`; `scopes` feed PRM `scopes_supported`) |
+| `rateLimit?`     | Rate limiting: `{ maxRequests, windowMs, partitionBy }`                                                                                                                                                                             |
+| `concurrency?`   | Concurrency control: `{ maxConcurrent }`                                                                                                                                                                                            |
+| `timeout?`       | Execution timeout: `{ executeMs }`                                                                                                                                                                                                  |
+| `ui?`            | UI widget configuration for tool rendering                                                                                                                                                                                          |
 
 ```typescript
 import { Tool, ToolContext, z } from '@frontmcp/sdk';
@@ -885,7 +885,7 @@ extends `EventContext`; every method on it is optional.
 | `delivery?`          | Restricts the event to `'poll'`, `'push'`, `'webhook'`; default every mode the server performs |
 | `authorities?`       | Who may list the event and subscribe to it                                                     |
 | `hideFromDiscovery?` | Leaves the event out of `events/list`                                                          |
-| `availableWhen?`     | Where the event exists (`runtime`, `platform`, `deployment`, `env`, `surface`)                 |
+| `availableWhen?`     | Where the event exists (`runtime`, `os`, `deployment`, `env`, `surface`)                       |
 | `ttl?`               | `{ defaultMs?, maxMs? }`: subscription lifetime bounds for this event                          |
 | `channel?`           | `true` or `{ content?, meta? }`: also sends each occurrence to connected Claude Code sessions  |
 

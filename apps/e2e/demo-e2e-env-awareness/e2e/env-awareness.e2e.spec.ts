@@ -74,7 +74,7 @@ test.describe('Environment Awareness E2E', () => {
       const tools = await mcp.tools.list();
       const names = tools.map((t) => t.name);
 
-      // hideFromDiscovery=true, availableWhen matches — hidden from listing
+      // visibility: 'hidden', availableWhen matches — hidden from listing
       expect(names).not.toContain('hidden_but_available');
     });
   });
@@ -99,7 +99,7 @@ test.describe('Environment Awareness E2E', () => {
     });
 
     test('should execute hidden tool that matches availableWhen (soft hide, not hard block)', async ({ mcp }) => {
-      // hideFromDiscovery is a soft hide — tool should still be callable directly
+      // visibility: 'hidden' is a soft hide — tool should still be callable directly
       const result = await mcp.tools.call('hidden_but_available', { msg: 'secret' });
 
       expect(result).toBeSuccessful();

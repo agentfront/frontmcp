@@ -1,4 +1,4 @@
-import { type Type } from '@frontmcp/di';
+import { isProviderScope, PROVIDER_SCOPE_REFUSAL, type Type } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { isPackageSpecifier } from '../../esm-loader/package-specifier';
@@ -114,11 +114,20 @@ export const annotatedFrontMcpProvidersSchema = z.custom<ProviderType>(
     return false;
   },
   {
-    message:
-      'providers items must be classes annotated with @Provider() | @FrontMcpProvider(), ' +
-      'or { provide, useValue | useClass | useFactory } objects.',
+    error: (issue) =>
+      namesUnknownScope(issue.input)
+        ? PROVIDER_SCOPE_REFUSAL
+        : 'providers items must be classes annotated with @Provider() | @FrontMcpProvider(), ' +
+          'or { provide, useValue | useClass | useFactory } objects.',
   },
 );
+
+/** Whether a provider object sets a scope the registries do not build, such as the removed `'session'` (BC2-180). */
+function namesUnknownScope(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { scope, metadata } = value as { scope?: unknown; metadata?: { scope?: unknown } };
+  return !isProviderScope(scope) || !isProviderScope(metadata?.scope);
+}
 
 export const annotatedFrontMcpAuthProvidersSchema = z.custom<AnnotatedClass>(
   (v): v is AnnotatedClass => {

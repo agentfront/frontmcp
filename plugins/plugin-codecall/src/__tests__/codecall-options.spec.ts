@@ -160,7 +160,7 @@ describe('CodeCallPluginOptions Zod Schema', () => {
           preset: 'balanced',
           timeoutMs: 5000,
           allowLoops: true,
-          maxSteps: 10000,
+          maxToolCalls: 10000,
           allowConsole: false,
           disabledBuiltins: ['eval'],
           disabledGlobals: ['process'],
@@ -180,7 +180,7 @@ describe('CodeCallPluginOptions Zod Schema', () => {
       expect(parsed.vm.preset).toBe('balanced');
       expect(parsed.vm.timeoutMs).toBe(5000);
       expect(parsed.vm.allowLoops).toBe(true);
-      expect(parsed.vm.maxSteps).toBe(10000);
+      expect(parsed.vm.maxToolCalls).toBe(10000);
       expect(parsed.vm.allowConsole).toBe(false);
       expect(parsed.vm.disabledBuiltins).toEqual(['eval']);
       expect(parsed.vm.disabledGlobals).toEqual(['process']);
@@ -324,9 +324,9 @@ describe('CodeCall vm runtime and budgets', () => {
     });
   });
 
-  describe('vm.maxToolCalls and its deprecated alias vm.maxSteps', () => {
-    it('reads vm.maxSteps as the tool-call budget, never as interpreter steps', () => {
-      const resolved = resolvedVmOf({ maxSteps: 40 });
+  describe('vm.maxToolCalls', () => {
+    it('is the tool-call budget, never interpreter steps', () => {
+      const resolved = resolvedVmOf({ maxToolCalls: 40 });
 
       expect(resolved.maxToolCalls).toBe(40);
       expect(maxToolCallsOf(resolved)).toBe(40);
@@ -337,22 +337,19 @@ describe('CodeCall vm runtime and budgets', () => {
       expect(resolvedVmOf({ preset: 'locked_down', maxToolCalls: 12 }).maxToolCalls).toBe(12);
     });
 
-    it('accepts both names set to the same value', () => {
-      expect(resolvedVmOf({ maxSteps: 25, maxToolCalls: 25 }).maxToolCalls).toBe(25);
-    });
+    it.each([{ maxSteps: 40 }, { maxSteps: 25, maxToolCalls: 25 }])(
+      'refuses vm.maxSteps, its old name removed in 2.0 (BC2-184): %j',
+      (vm) => {
+        expect(vmIssues(vm)).toEqual(['vm.maxSteps is removed (BC2-184): use vm.maxToolCalls']);
+      },
+    );
 
-    it('refuses both names set to different values', () => {
-      expect(vmIssues({ maxSteps: 10, maxToolCalls: 20 })).toEqual([
-        'vm.maxSteps is the deprecated name of vm.maxToolCalls, and they differ (10 and 20): set only vm.maxToolCalls',
-      ]);
-    });
-
-    it.each(['maxToolCalls', 'maxSteps'])('bounds vm.%s to a finite integer from 1 to MAX_TOOL_CALLS', (name) => {
+    it('bounds vm.maxToolCalls to a finite integer from 1 to MAX_TOOL_CALLS', () => {
       for (const invalid of [0, -1, 2.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_TOOL_CALLS + 1, '10']) {
-        expect(vmIssues({ [name]: invalid })).not.toEqual([]);
+        expect(vmIssues({ maxToolCalls: invalid })).not.toEqual([]);
       }
-      expect(resolvedVmOf({ [name]: MAX_TOOL_CALLS }).maxToolCalls).toBe(MAX_TOOL_CALLS);
-      expect(resolvedVmOf({ [name]: 1 }).maxToolCalls).toBe(1);
+      expect(resolvedVmOf({ maxToolCalls: MAX_TOOL_CALLS }).maxToolCalls).toBe(MAX_TOOL_CALLS);
+      expect(resolvedVmOf({ maxToolCalls: 1 }).maxToolCalls).toBe(1);
     });
   });
 

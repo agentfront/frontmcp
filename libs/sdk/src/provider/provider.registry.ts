@@ -63,7 +63,12 @@ import {
   type SharedLifecycle,
 } from './provider.lifecycle';
 import { type ProviderViews } from './provider.types';
-import { normalizeProvider, providerDiscoveryDeps, providerInvocationTokens } from './provider.utils';
+import {
+  assertProviderScope,
+  normalizeProvider,
+  providerDiscoveryDeps,
+  providerInvocationTokens,
+} from './provider.utils';
 import { opensStore, storeNotOpened } from './store.provider';
 
 /**
@@ -557,27 +562,8 @@ export default class ProviderRegistry
     return providerInvocationTokens(rec, (k, phase) => depsOfClass(k, phase));
   }
 
-  /**
-   * Normalize deprecated scopes to their modern equivalents.
-   *
-   * - SESSION → CONTEXT (deprecated)
-   * - REQUEST → CONTEXT (deprecated)
-   *
-   * This enables backwards compatibility while unifying the scope model.
-   */
-  private normalizeScope(scope: ProviderScope): ProviderScope {
-    switch (scope) {
-      case ProviderScope.SESSION:
-      case ProviderScope.REQUEST:
-        return ProviderScope.CONTEXT;
-      default:
-        return scope;
-    }
-  }
-
   getProviderScope(rec: ProviderRecord): ProviderScope {
-    const rawScope = rec.metadata?.scope ?? ProviderScope.GLOBAL;
-    return this.normalizeScope(rawScope);
+    return rec.metadata?.scope ?? ProviderScope.GLOBAL;
   }
 
   getScope(): ScopeEntry {
@@ -1032,6 +1018,7 @@ export default class ProviderRegistry
       ...injected,
       kind: ProviderKind.INJECTED,
     };
+    assertProviderScope(rec);
     this.tokens.add(rec.provide);
     this.defs.set(rec.provide, rec);
     this.graph.set(rec.provide, new Set());
@@ -1302,11 +1289,10 @@ export default class ProviderRegistry
       contextStore.set(token, instance);
     }
 
-    // Build all CONTEXT-scoped providers (including normalized SESSION/REQUEST)
+    // Build all CONTEXT-scoped providers
     for (const token of this.order) {
       const rec = this.defs.get(token);
       if (!rec) continue;
-      // getProviderScope() already normalizes SESSION/REQUEST → CONTEXT
       if (this.getProviderScope(rec) !== ProviderScope.CONTEXT) continue;
       if (contextStore.has(token)) continue;
 

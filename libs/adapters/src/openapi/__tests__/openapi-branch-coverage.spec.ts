@@ -599,7 +599,8 @@ describe('OpenapiAdapter - Tool Transform Examples Branch Coverage', () => {
     const result = await adapter.fetch();
 
     const meta = getToolMeta(getFirstTool(result));
-    expect(meta.hideFromDiscovery).toBe(true);
+    expect(meta.visibility).toBe('hidden');
+    expect(meta).not.toHaveProperty('hideFromDiscovery');
   });
 });
 

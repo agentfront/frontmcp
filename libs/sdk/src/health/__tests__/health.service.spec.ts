@@ -12,7 +12,7 @@ jest.mock('@frontmcp/utils', () => ({
     return `hash_${h.toString(16)}`;
   }),
   getRuntimeContext: jest.fn(() => ({
-    platform: 'linux',
+    os: 'linux',
     runtime: 'node',
     deployment: 'standalone',
     env: 'test',

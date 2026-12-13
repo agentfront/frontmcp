@@ -135,14 +135,6 @@ export class ChannelNotificationService {
   }
 
   /**
-   * @deprecated Use sendToSubscribedSessions instead. This method now delegates to
-   * subscription-aware delivery.
-   */
-  sendToAllCapableSessions(content: string, meta: ChannelNotificationMeta): void {
-    this.sendToSubscribedSessions(content, meta);
-  }
-
-  /**
    * Send a channel notification to a specific session (if it supports channels
    * and is subscribed to the channel).
    *

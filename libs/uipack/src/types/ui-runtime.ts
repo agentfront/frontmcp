@@ -608,12 +608,6 @@ export interface UIMetaFields {
 }
 
 /**
- * @deprecated OpenAI now uses the standard ui/* namespace. Use UIMetaFields instead.
- * Kept for backwards compatibility with external consumers.
- */
-export type OpenAIMetaFields = Record<string, never>;
-
-/**
  * Combined meta fields for tool responses.
  */
 export type ToolResponseMeta = Partial<UIMetaFields> & Record<string, unknown>;
@@ -1033,11 +1027,6 @@ export interface BuildManifestResult {
    * Estimated gzipped size of full HTML.
    */
   gzipSize: number;
-
-  /**
-   * @deprecated Use `htmlSize` instead
-   */
-  size: number;
 }
 
 /**

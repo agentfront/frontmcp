@@ -131,8 +131,8 @@ describe('CodeCallPlugin', () => {
       expect(configProvider?.useValue).toBeInstanceOf(CodeCallConfig);
     });
 
-    it('resolves vm.maxSteps as the tool-call budget of the config it provides', () => {
-      const providers = CodeCallPlugin.dynamicProviders({ vm: { preset: 'secure', maxSteps: 40 } });
+    it('resolves vm.maxToolCalls as the tool-call budget of the config it provides', () => {
+      const providers = CodeCallPlugin.dynamicProviders({ vm: { preset: 'secure', maxToolCalls: 40 } });
       const config = (providers.find((p) => p.name === 'codecall:config') as ValueProvider).useValue as CodeCallConfig;
 
       expect(config.getAll().resolvedVm).toMatchObject({ runtime: 'node-vm', maxToolCalls: 40 });

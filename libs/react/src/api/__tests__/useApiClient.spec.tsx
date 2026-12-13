@@ -8,6 +8,7 @@ import { FrontMcpContext } from '../../provider/FrontMcpContext';
 import { DynamicRegistry } from '../../registry/DynamicRegistry';
 import type { FrontMcpContextValue } from '../../types';
 import type { ApiClientOptions, ApiOperation, ApiParameter, HttpClient, HttpRequestConfig } from '../api.types';
+import { createFetchClient } from '../createFetchClient';
 import { parseOpenApiSpec } from '../parseOpenApiSpec';
 import { useApiClient } from '../useApiClient';
 
@@ -124,10 +125,10 @@ describe('useApiClient', () => {
     });
   });
 
-  // ─── Backward compat: fetch option ────────────────────────────────────
+  // ─── A fetch function through createFetchClient ───────────────────────
 
-  describe('backward compat: fetch option', () => {
-    it('uses the provided fetch function when no client is given', async () => {
+  describe('a fetch function', () => {
+    it('is called through createFetchClient, which replaces the removed fetch option (BC2-185)', async () => {
       const ctx = createMockContext();
       const mockFetch = jest.fn().mockResolvedValue({
         status: 200,
@@ -141,7 +142,7 @@ describe('useApiClient', () => {
           useApiClient({
             baseUrl: 'https://api.example.com',
             operations: sampleOps,
-            fetch: mockFetch as unknown as typeof globalThis.fetch,
+            client: createFetchClient(mockFetch as unknown as typeof globalThis.fetch),
           }),
         { wrapper: createWrapper(ctx) },
       );
@@ -267,38 +268,6 @@ describe('useApiClient', () => {
       rerender({ client: client2 });
       await tools[0].execute({ id: '2' });
       expect(client2.request).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  // ─── client takes precedence over fetch ───────────────────────────────
-
-  describe('precedence', () => {
-    it('client takes precedence over fetch when both are provided', async () => {
-      const ctx = createMockContext();
-      const mockClient: HttpClient = {
-        request: jest.fn().mockResolvedValue({ status: 200, data: 'client' }),
-      };
-      const mockFetch = jest.fn().mockResolvedValue({
-        status: 200,
-        statusText: 'OK',
-        ok: true,
-        text: () => Promise.resolve('"fetch"'),
-      });
-
-      renderHook(
-        () =>
-          useApiClient({
-            baseUrl: 'https://api.example.com',
-            operations: sampleOps,
-            client: mockClient,
-            fetch: mockFetch as unknown as typeof globalThis.fetch,
-          }),
-        { wrapper: createWrapper(ctx) },
-      );
-
-      await ctx.dynamicRegistry.getTools()[0].execute({ id: '1' });
-      expect(mockClient.request).toHaveBeenCalledTimes(1);
-      expect(mockFetch).not.toHaveBeenCalled();
     });
   });
 
@@ -560,7 +529,7 @@ describe('useApiClient', () => {
       expect((client.request as jest.Mock).mock.calls[0][0].url).toBe('https://b.example.com/users/7');
     });
 
-    it('calls the fetch of the latest render when no client is given', async () => {
+    it('calls the client of the latest render', async () => {
       const ctx = createMockContext();
       const fetchResponse = { status: 200, statusText: 'OK', ok: true, text: () => Promise.resolve('null') };
       const firstFetch = jest.fn().mockResolvedValue(fetchResponse);
@@ -570,7 +539,7 @@ describe('useApiClient', () => {
           useApiClient({
             baseUrl: 'https://api.example.com',
             operations: sampleOps,
-            fetch: fetchFn as unknown as typeof globalThis.fetch,
+            client: createFetchClient(fetchFn as unknown as typeof globalThis.fetch),
           }),
         { wrapper: createWrapper(ctx), initialProps: { fetchFn: firstFetch } },
       );

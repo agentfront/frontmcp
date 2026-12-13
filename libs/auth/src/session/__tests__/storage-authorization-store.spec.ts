@@ -227,7 +227,7 @@ describe('StorageAuthorizationStore', () => {
       expect(await store.getRefreshToken(oldRecord.token)).toBeNull();
       const rotated = await store.getRefreshToken(newRecord.token);
       expect(rotated?.familyId).toBe(oldRecord.familyId);
-      expect(rotated?.previousToken).toBeUndefined();
+      expect(rotated).not.toHaveProperty('previousToken');
     });
 
     it('refuses the token that replaced a rotated one once the rotated one is revoked', async () => {

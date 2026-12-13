@@ -264,7 +264,13 @@ describe('CodeCall tool descriptions follow the effective config', () => {
     const server = useCodeCallServer({
       mode: 'codecall_only',
       topK: 3,
-      vm: { timeoutMs: 1200, maxSteps: 40, allowLoops: true, disabledGlobals: ['JSON'], rapidEnumerationThreshold: 20 },
+      vm: {
+        timeoutMs: 1200,
+        maxToolCalls: 40,
+        allowLoops: true,
+        disabledGlobals: ['JSON'],
+        rapidEnumerationThreshold: 20,
+      },
     });
 
     it('gives codecall.search the configured topK', async () => {

@@ -122,6 +122,21 @@ class OnceAgent extends AgentContext {
   }
 }
 
+/** Hidden from discovery: its tool gets `visibility: 'hidden'` (BC2-181). */
+@Agent({
+  name: 'backstage',
+  description: 'Not listed, still callable',
+  inputSchema: {},
+  llm: { adapter: llmAdapter },
+  hideFromDiscovery: true,
+})
+class BackstageAgent extends AgentContext {
+  override async execute(_input: Record<string, never>) {
+    runs.push('backstage');
+    return { ran: true };
+  }
+}
+
 /**
  * Plugin extensions are declared on agents through `ExtendFrontMcpAgentMetadata`. These are
  * fields no plugin in this spec enforces, so the server starts; `approval` and `featureFlag`
@@ -144,7 +159,7 @@ class FlaggedAgent extends AgentContext {}
   id: 'ops',
   name: 'Ops',
   tools: [EdgeTool],
-  agents: [EdgeOnlyAgent, EverywhereAgent, SingleAgent, SlowAgent, OnceAgent, FlaggedAgent],
+  agents: [EdgeOnlyAgent, EverywhereAgent, SingleAgent, SlowAgent, OnceAgent, FlaggedAgent, BackstageAgent],
 })
 class OpsApp {}
 
@@ -179,6 +194,14 @@ describe('gates an @Agent declares apply to its invoke_<agent> tool', () => {
     const result = message.result as { isError?: boolean; _meta?: Record<string, unknown> } | undefined;
     return { isError: result?.isError === true, code: result?._meta?.['code'] };
   }
+
+  describe('hideFromDiscovery', () => {
+    it("leaves a hidden agent's tool out of tools/list and still calls it", async () => {
+      expect(await listToolNames()).not.toContain('invoke_backstage');
+      expect(await call('invoke_backstage')).toEqual({ isError: false, code: undefined });
+      expect(runs).toEqual(['backstage']);
+    });
+  });
 
   describe('availableWhen', () => {
     it('leaves an unavailable agent out of tools/list, like an unavailable tool', async () => {

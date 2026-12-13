@@ -46,9 +46,6 @@ function budgetOf(value: unknown, option: string, runtime: string): number | und
 /**
  * The runtime and budgets an execution uses.
  *
- * `vm.maxSteps` keeps its meaning: it is the tool-call budget (an alias of `vm.maxToolCalls`), never
- * an interpreter instruction budget, which is `vm.maxInterpreterSteps`.
- *
  * @throws CodeCallRuntimeError (`RUNTIME_CONFIG_INVALID`) for an unknown runtime or an invalid budget
  */
 export function runtimeSettingsOf(vmOptions: ResolvedCodeCallVmOptions): CodeCallRuntimeSettings {

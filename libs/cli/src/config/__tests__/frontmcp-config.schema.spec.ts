@@ -174,12 +174,22 @@ describe('frontmcpConfigSchema', () => {
               },
             },
             sea: { enabled: true, mergeFrom: './dist/ci-binaries' },
-            includeNodeModules: false,
             deterministic: true,
           },
         ],
       });
       expect(result.success).toBe(true);
+    });
+
+    it.each([true, false])('refuses mcpb includeNodeModules: %p, removed in 2.0 (BC2-188)', (includeNodeModules) => {
+      const result = frontmcpConfigSchema.safeParse({
+        name: 'my-server',
+        deployments: [{ target: 'mcpb', includeNodeModules }],
+      });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.map((issue) => issue.message)).toContainEqual(
+        expect.stringContaining('includeNodeModules is removed (BC2-188)'),
+      );
     });
 
     it('should accept mcpb target with string repository', () => {

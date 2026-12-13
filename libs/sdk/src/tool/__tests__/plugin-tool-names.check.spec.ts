@@ -12,8 +12,8 @@ function pluginTool(pluginRef: object, pluginId: string, provide: unknown, metad
 }
 
 describe('assertPluginToolSources', () => {
-  const darwinOnly = { availableWhen: { platform: ['darwin'] } };
-  const linuxOnly = { availableWhen: { platform: ['linux'] } };
+  const darwinOnly = { availableWhen: { os: ['darwin'] } };
+  const linuxOnly = { availableWhen: { os: ['linux'] } };
 
   it('accepts two plugins whose tools of one name never run on the same platform', () => {
     const tools = [

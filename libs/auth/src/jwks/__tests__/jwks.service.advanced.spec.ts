@@ -8,44 +8,6 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { JwksService } from '../jwks.service';
 
 describe('JwksService Advanced', () => {
-  describe('key rotation', () => {
-    it('should use same key within rotation period', async () => {
-      const service = new JwksService({ rotateDays: 30 });
-
-      const jwks1 = await service.getOrchestratorJwks();
-      const jwks2 = await service.getOrchestratorJwks();
-
-      expect(jwks1.keys[0].kid).toBe(jwks2.keys[0].kid);
-    });
-
-    it('should generate different keys for different service instances', async () => {
-      const jwks1 = await new JwksService().getOrchestratorJwks();
-      const jwks2 = await new JwksService().getOrchestratorJwks();
-
-      expect(jwks1.keys[0].kid).not.toBe(jwks2.keys[0].kid);
-    });
-  });
-
-  describe('ES256 algorithm', () => {
-    it('should generate valid ES256 JWKS', async () => {
-      const service = new JwksService({ orchestratorAlg: 'ES256' });
-      const jwks = await service.getOrchestratorJwks();
-
-      expect(jwks.keys[0].kty).toBe('EC');
-      expect(jwks.keys[0].alg).toBe('ES256');
-      expect(jwks.keys[0].crv).toBeDefined();
-    });
-
-    it('should return ES256 signing key', async () => {
-      const service = new JwksService({ orchestratorAlg: 'ES256' });
-      const { alg, kid, key } = await service.getOrchestratorSigningKey();
-
-      expect(alg).toBe('ES256');
-      expect(kid).toBeDefined();
-      expect(key).toBeDefined();
-    });
-  });
-
   describe('provider JWKS management', () => {
     it('should cache provider JWKS with TTL', async () => {
       const service = new JwksService({ providerJwksTtlMs: 60000 });
@@ -223,23 +185,6 @@ describe('JwksService Advanced', () => {
   });
 
   describe('concurrent access', () => {
-    it('should handle concurrent getOrchestratorSigningKey calls', async () => {
-      const service = new JwksService();
-
-      const results = await Promise.all([
-        service.getOrchestratorSigningKey(),
-        service.getOrchestratorSigningKey(),
-        service.getOrchestratorSigningKey(),
-      ]);
-
-      // All should return the same key
-      const firstKid = results[0].kid;
-      for (const result of results) {
-        expect(result.kid).toBe(firstKid);
-        expect(result.alg).toBe('RS256');
-      }
-    });
-
     it('should handle concurrent setProviderJwks calls', async () => {
       const service = new JwksService();
       const providerId = 'concurrent-provider';

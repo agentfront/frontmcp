@@ -1,5 +1,5 @@
+import * as observability from '../index';
 import {
-  _resetCounterCacheForTesting,
   createCounter,
   getCounterTotal,
   getMetricSnapshot,
@@ -8,14 +8,13 @@ import {
   normalizeBundleSource,
   normalizeErrorReason,
   resetCounterCacheForTesting,
-  resetMetricSnapshot,
   resetTelemetrySnapshotForTesting,
 } from '../telemetry/telemetry.counters';
 
 describe('TelemetryCounter', () => {
   beforeEach(() => {
-    resetMetricSnapshot();
-    _resetCounterCacheForTesting();
+    resetTelemetrySnapshotForTesting();
+    resetCounterCacheForTesting();
   });
 
   it('increments by 1 by default', () => {
@@ -81,11 +80,12 @@ describe('TelemetryCounter', () => {
     expect(snap2.find((e) => e.name === 'fake')).toBeUndefined();
   });
 
-  it('resetMetricSnapshot() clears recorded counts', () => {
+  it('clears recorded counts with resetTelemetrySnapshotForTesting(), not the removed resetMetricSnapshot()', () => {
+    expect(observability).not.toHaveProperty('resetMetricSnapshot');
     const counter = createCounter('frontmcp_reset_total');
     counter.inc(3);
     expect(getCounterTotal('frontmcp_reset_total')).toBe(3);
-    resetMetricSnapshot();
+    resetTelemetrySnapshotForTesting();
     expect(getCounterTotal('frontmcp_reset_total')).toBe(0);
     // Counter handle still works after snapshot reset.
     counter.inc();
@@ -96,7 +96,7 @@ describe('TelemetryCounter', () => {
     // Without an explicit reset, the process-global snapshot store leaks
     // increments from one spec into the next. The aliases below make the
     // intent obvious in test code.
-    it('resetTelemetrySnapshotForTesting clears the snapshot the same way as resetMetricSnapshot', () => {
+    it('resetTelemetrySnapshotForTesting clears the snapshot', () => {
       const counter = createCounter('frontmcp_iso_a_total');
       counter.inc(2);
       expect(getCounterTotal('frontmcp_iso_a_total')).toBe(2);

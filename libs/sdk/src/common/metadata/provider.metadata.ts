@@ -1,4 +1,4 @@
-import { ProviderScope, type ProviderMetadata as DiProviderMetadata } from '@frontmcp/di';
+import { PROVIDER_SCOPE_REFUSAL, ProviderScope, type ProviderMetadata as DiProviderMetadata } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { type RawZodShape } from '../types';
@@ -25,7 +25,7 @@ export const frontMcpProviderMetadataSchema = z
     id: z.string().optional(),
     name: z.string().min(1).optional(),
     description: z.string().optional(),
-    scope: z.nativeEnum(ProviderScope).optional().default(ProviderScope.GLOBAL),
+    scope: z.nativeEnum(ProviderScope, { error: PROVIDER_SCOPE_REFUSAL }).optional().default(ProviderScope.GLOBAL),
     perEndpoint: z.boolean().optional(),
   } satisfies RawZodShape<ProviderMetadata>)
   .strict();

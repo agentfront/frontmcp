@@ -175,27 +175,6 @@ export class JobRunFinishedError extends PublicMcpError {
   }
 }
 
-/**
- * A workflow run `cancel_job` did not cancel, up to 1.13.
- *
- * @deprecated Since 1.14 `cancel_job` cancels workflow runs too, and nothing throws it.
- */
-export class JobRunNotCancellableError extends PublicMcpError {
-  constructor(runId: string) {
-    super(
-      `Run "${runId}" is a workflow run, which cancel_job does not cancel`,
-      'JOB_RUN_NOT_CANCELLABLE',
-      409,
-      undefined,
-      {
-        say: 'Wait for the workflow run to finish',
-        tool: 'get_workflow_status',
-        args: { runId },
-      },
-    );
-  }
-}
-
 /** `jobs.store.redis` names a backend the job stores cannot open, such as Upstash; the server refuses to start. */
 export class JobStoreNotSupportedError extends InternalMcpError {
   constructor(message: string) {

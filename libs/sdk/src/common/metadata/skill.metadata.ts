@@ -395,7 +395,7 @@ export interface SkillMetadata extends ExtendFrontMcpSkillMetadata {
    *
    * @example macOS only skill
    * ```typescript
-   * @Skill({ name: 'xcode-review', availableWhen: { platform: ['darwin'] } })
+   * @Skill({ name: 'xcode-review', availableWhen: { os: ['darwin'] } })
    * ```
    */
   availableWhen?: EntryAvailability;

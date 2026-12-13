@@ -42,7 +42,7 @@ export const DEFAULT_CODECALL_RUNTIME: CodeCallRuntimeName = 'node-vm';
 /** The runtime selection and the budgets that come with it, as the service reads them. */
 export interface CodeCallRuntimeSettings {
   runtime: CodeCallRuntimeName;
-  /** Tool calls a script may make (`vm.maxToolCalls`, else the legacy `vm.maxSteps`, else 100). */
+  /** Tool calls a script may make (`vm.maxToolCalls`, else 100). */
   maxToolCalls: number;
   /** Interpreter instruction budget (`vm.maxInterpreterSteps`); the runner's default when unset. */
   maxInterpreterSteps?: number;

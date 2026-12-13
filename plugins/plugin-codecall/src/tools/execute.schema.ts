@@ -154,22 +154,13 @@ const runtimeErrorPayloadSchema = z.object({
   source: z.literal('script'),
   message: z.string(),
   name: z.string().optional(),
-  /** @deprecated Never set: stack traces name server files, so results don't carry them. */
-  stack: z.string().optional(),
 });
 
 const toolErrorPayloadSchema = z.object({
   source: z.literal('tool'),
   toolName: z.string(),
-  /**
-   * @deprecated Never set: the sandbox resolves sidecar references in a call's arguments before
-   * the tool sees them, so they may hold data the script itself never had.
-   */
-  toolInput: z.unknown().optional(),
   message: z.string(),
   code: z.string().optional(),
-  /** @deprecated Never set: the enclave's error data is not sanitized for clients. */
-  details: z.unknown().optional(),
 });
 
 const timeoutErrorPayloadSchema = z.object({

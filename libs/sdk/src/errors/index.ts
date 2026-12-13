@@ -244,6 +244,7 @@ export {
   InvalidDependencyScopeError,
   ServerProviderScopeTokenError,
   PerEndpointProviderError,
+  InvalidProviderScopeError,
 } from './provider.errors';
 
 // Export decorator errors

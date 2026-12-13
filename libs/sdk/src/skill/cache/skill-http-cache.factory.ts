@@ -131,9 +131,6 @@ export async function createSkillHttpCache(options: SkillHttpCacheOptions = {}):
   // Check if Redis is configured
   if (hasRedisProvider(options.redis)) {
     try {
-      // Lazy-load Redis client factory
-      // Note: This assumes a createRedisClient exists in common/redis
-      // For now, we'll create a simple client wrapper
       const cache = await createRedisCache(options.redis!, keyPrefix, ttlMs, logger);
       logger?.verbose('Created Redis-backed skill HTTP cache', { keyPrefix, ttlMs });
       return { cache, type: 'redis' };

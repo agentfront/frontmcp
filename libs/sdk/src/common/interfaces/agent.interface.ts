@@ -1,4 +1,5 @@
 import { type ZodType } from '@frontmcp/lazy-zod';
+import { type LoggingLevel } from '@frontmcp/protocol';
 
 import {
   AgentExecutionLoop,
@@ -11,7 +12,7 @@ import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
 import { type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
 import { performElicit, type ElicitContentOf, type ElicitFormSchema } from '../../elicitation/helpers';
 import { AgentMethodNotAvailableError, toMcpError } from '../../errors';
-import type { AIPlatformType, ClientInfo, McpLoggingLevel } from '../../notification';
+import type { AIPlatformType, ClientInfo } from '../../notification';
 import { type CallSurface } from '../availability';
 import { type AgentInputOf, type AgentOutputOf } from '../decorators';
 import { type ScopeEntry } from '../entries';
@@ -623,7 +624,7 @@ export class AgentContext<
    * }
    * ```
    */
-  protected async notify(message: string | Record<string, unknown>, level: McpLoggingLevel = 'info'): Promise<boolean> {
+  protected async notify(message: string | Record<string, unknown>, level: LoggingLevel = 'info'): Promise<boolean> {
     // Log locally
     const logMessage = typeof message === 'string' ? message : JSON.stringify(message);
     if (level === 'error') {

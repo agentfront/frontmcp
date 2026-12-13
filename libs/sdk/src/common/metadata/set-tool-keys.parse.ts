@@ -3,7 +3,7 @@ import { setKeysParser } from './set-keys.parse';
 import { frontMcpToolMetadataSchema } from './tool.metadata';
 
 /** The keys of a tool's metadata that parse to a value or an error when the tool leaves them out. */
-export const ALWAYS_PARSED_TOOL_KEYS: ReadonlySet<string> = new Set(['name', 'inputSchema', 'hideFromDiscovery']);
+export const ALWAYS_PARSED_TOOL_KEYS: ReadonlySet<string> = new Set(['name', 'inputSchema']);
 
 const safeParseSetToolKeys = setKeysParser(
   () => parseShapes.tool as NonNullable<typeof parseShapes.tool>,

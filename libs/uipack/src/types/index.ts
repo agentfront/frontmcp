@@ -49,7 +49,6 @@ export {
   type WidgetManifest,
   // _meta Field Types (NEW)
   type UIMetaFields,
-  type OpenAIMetaFields,
   type ToolResponseMeta,
   // Widget Configuration
   type WidgetConfig,

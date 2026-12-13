@@ -28,7 +28,7 @@ On Linux / Windows servers, this tool simply doesn't exist — it's not in `tool
 
 | Axis         | Values                                                                                                                          | Source                                                                                                                                                                                        |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `os`         | `'darwin'`, `'linux'`, `'win32'`                                                                                                | `process.platform` (since #417 — was previously `platform`)                                                                                                                                   |
+| `os`         | `'darwin'`, `'linux'`, `'win32'`                                                                                                | `process.platform`; the old name `platform` is removed in 2.0 (BC2-182)                                                                                                                       |
 | `runtime`    | `'node'`, `'browser'`, `'edge'`, `'bun'`, `'deno'`                                                                              | Detected at boot                                                                                                                                                                              |
 | `deployment` | `'serverless'`, `'standalone'`, `'distributed'`, `'browser'`                                                                    | Detected from `frontmcp.config` / env                                                                                                                                                         |
 | `provider`   | `'bare'`, `'docker'`, `'vercel'`, `'lambda'`, `'cloudflare'`, `'netlify'`, `'azure'`, `'gcp'`, `'fly'`, `'render'`, `'railway'` | Auto-detected; override with `FRONTMCP_PROVIDER=<name>`                                                                                                                                       |
@@ -89,11 +89,11 @@ async execute(input: Input) {
 }
 ```
 
-| Method                | Returns                                                                            |
-| --------------------- | ---------------------------------------------------------------------------------- |
-| `this.isPlatform(os)` | `boolean` (alias preserved: `'platform'` works as a deprecated synonym for `'os'`) |
-| `this.isRuntime(rt)`  | `boolean`                                                                          |
-| `this.isEnv(env)`     | `boolean`                                                                          |
+| Method                | Returns                                        |
+| --------------------- | ---------------------------------------------- |
+| `this.isPlatform(os)` | `boolean`: whether `runtimeContext.os` is `os` |
+| `this.isRuntime(rt)`  | `boolean`                                      |
+| `this.isEnv(env)`     | `boolean`                                      |
 
 These are fine for ergonomic branching. For tools that **shouldn't exist at all** on certain platforms, prefer the declarative `availableWhen` — it removes the tool from `tools/list` (clients won't even propose it).
 
