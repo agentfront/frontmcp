@@ -6,6 +6,8 @@ const root = resolve(__dirname, '../../..');
 
 export default defineConfig({
   testDir: './e2e/browser',
+  // Its own folder under the root test-results: Playwright clears its output folder when a run starts
+  outputDir: '../../../test-results/demo-e2e-esm',
   testMatch: '**/*.pw.spec.ts',
   fullyParallel: false,
   workers: 1,
