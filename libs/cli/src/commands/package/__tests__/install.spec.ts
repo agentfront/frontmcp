@@ -205,6 +205,25 @@ describe('runInstall', () => {
       expect(fetchFromGit).toHaveBeenCalledWith('github:acme/demo-app', expect.any(String));
     });
 
+    it('clones an owner/repo source as a GitHub repository instead of handing it to npm', async () => {
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+      await install({}, 'acme/demo-app');
+
+      expect(fetchFromGit).toHaveBeenCalledWith('github:acme/demo-app', expect.any(String));
+      expect(fetchFromNpm).not.toHaveBeenCalled();
+    });
+
+    it.each(['acme/demo-app#main', 'gitlab:acme/demo-app', 'demo-app@git+https://example.com/acme/demo-app.git#v1'])(
+      'refuses the source %s before fetching anything',
+      async (source) => {
+        await expect(install({}, source)).rejects.toThrow(`Unsupported install source "${source}".`);
+        expect(fetchFromNpm).not.toHaveBeenCalled();
+        expect(fetchFromGit).not.toHaveBeenCalled();
+        expect(runCmd).not.toHaveBeenCalled();
+      },
+    );
+
     it('refuses esm sources', async () => {
       await expect(install({}, 'esm:@acme/demo')).rejects.toThrow(/ESM sources cannot be installed/);
     });
@@ -1462,6 +1481,62 @@ describe('runInstall', () => {
         expect(runCmd).not.toHaveBeenCalled();
         expect(fs.existsSync(path.join(appsDir, 'demo-app'))).toBe(false);
         expect(registerApp).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing about a skipped addon that the project installs from a local folder', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'ioredis'), { recursive: true });
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: 'file:./vendor/ioredis' } });
+
+        await install();
+
+        expect(confirmPrompt).toHaveBeenCalledTimes(1);
+        expect(confirmPrompt).toHaveBeenCalledWith(
+          expect.objectContaining({ message: expect.stringContaining('native addons') }),
+        );
+        expect(
+          npmInstallArgs()
+            .flat()
+            .some((arg) => arg.startsWith('ioredis')),
+        ).toBe(false);
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('without a terminal, skips that addon without refusing the install for its local folder', async () => {
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'ioredis'), { recursive: true });
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: 'file:./vendor/ioredis' } });
+
+        await install();
+
+        expect(
+          npmInstallArgs()
+            .flat()
+            .some((arg) => arg.startsWith('ioredis')),
+        ).toBe(false);
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('still asks about the local packages that will be installed', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        for (const vendored of ['vendor/ioredis', 'vendor/sdk']) {
+          fs.mkdirSync(path.join(packageDir, vendored), { recursive: true });
+        }
+        writeApp(['ioredis'], {
+          dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' },
+          optionalDependencies: { ioredis: 'file:./vendor/ioredis' },
+        });
+
+        await expect(install()).rejects.toThrow('The app needs @frontmcp/sdk at runtime');
+
+        expect(confirmPrompt).toHaveBeenCalledTimes(2);
+        expect(confirmPrompt).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            message: 'demo-app installs @frontmcp/sdk from a local folder, which runs its install scripts. Install it?',
+          }),
+        );
+        expect(runCmd).not.toHaveBeenCalled();
       });
 
       it('with --yes, installs the addon and the runtime package as before', async () => {

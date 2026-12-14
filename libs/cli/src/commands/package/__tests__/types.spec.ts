@@ -27,9 +27,59 @@ describe('install types', () => {
       },
     );
 
-    it('should keep dotted npm package names as npm', () => {
-      expect(parseInstallSource('.hidden-pkg').type).toBe('npm');
-      expect(parseInstallSource('..pkg').type).toBe('npm');
+    it('should refuse dotted names, which npm reads as directories, rather than treat them as local paths', () => {
+      expect(() => parseInstallSource('.hidden-pkg')).toThrow('Unsupported install source ".hidden-pkg"');
+      expect(() => parseInstallSource('..pkg')).toThrow('Unsupported install source "..pkg"');
+    });
+
+    it.each([
+      'demo-app',
+      'demo-app@1.2.3',
+      'demo-app@^1.2.0',
+      'demo-app@>=1 <2',
+      'demo-app@latest',
+      '@acme/demo-app@next',
+      'demo@npm:@acme/demo-app@1.0.0',
+      'demo-app-1.0.0.tgz',
+      'vendor/demo-app.tar.gz',
+      'https://registry.example.com/demo-app/-/demo-app-1.0.0.tgz',
+      'https://example.com/demo-app.tar?token=1',
+      'file:../demo-app-1.0.0.tgz',
+    ])('keeps %s, a registry package or a tarball, with npm', (source) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
+    });
+
+    it.each([
+      ['acme/demo-app', 'github:acme/demo-app'],
+      ['acme/demo.app', 'github:acme/demo.app'],
+      ['git://example.com/acme/demo-app', 'git://example.com/acme/demo-app'],
+      ['ssh://git@example.com/acme/demo-app', 'ssh://git@example.com/acme/demo-app'],
+      ['https://example.com/acme/demo-app', 'https://example.com/acme/demo-app'],
+      ['git@example.com:acme/demo-app', 'git@example.com:acme/demo-app'],
+    ])('clones %s, which npm would fetch from git, as a git source', (source, ref) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'git', ref });
+    });
+
+    it.each([
+      'acme/demo-app#main',
+      'gitlab:acme/demo-app',
+      'bitbucket:acme/demo-app',
+      'gist:abcdef',
+      'demo-app@github:acme/demo-app',
+      'demo-app@acme/demo-app',
+      'demo-app@git+https://example.com/acme/demo-app.git#v1',
+      'demo-app@https://example.com/acme/demo-app',
+      'demo-app@file:../demo-app',
+      'demo@npm:acme/demo-app',
+      'file:../demo-app',
+      '~/demo-app',
+      '-x.tgz',
+      '--prefix=/tmp/elsewhere',
+    ])('refuses %s, naming the forms it takes', (source) => {
+      expect(() => parseInstallSource(source)).toThrow(
+        `Unsupported install source "${source}". Use a package name (name or name@version), a tarball, a local path, ` +
+          'github:owner/repo, or a git URL.',
+      );
     });
 
     it('should detect github: prefix as git', () => {

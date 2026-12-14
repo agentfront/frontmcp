@@ -2145,7 +2145,8 @@ Code of your own that uses MUI follows MUI's v8 and v9 migration guides.
 runtime packages from its own folders with `file:`: `rg -n -uu -g '!node_modules' 'frontmcp install'`.
 
 **Change:** pass `--yes` (it also confirms native addons and answers the setup questions with their defaults), or run
-`frontmcp build --target node` in the app first and install the result.
+`frontmcp build --target node` in the app first and install the result. A source such as `gitlab:owner/repo`, `owner/repo#ref`,
+`name@git+…` or `file:dir` is refused: install `github:owner/repo`, a git URL or a local path instead.
 
 ```bash
 frontmcp install ./my-app --yes

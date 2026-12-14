@@ -11,8 +11,8 @@ import { runCmd } from '@frontmcp/utils';
 import { packageManagerCommand, runTool } from '../../../shared/tool-command';
 
 export async function fetchFromNpm(pkg: string, tmpDir: string, registryUrl?: string): Promise<string> {
-  // npm pack downloads a tarball to the target directory
-  const packArgs = ['pack', pkg, '--pack-destination', tmpDir];
+  // npm pack downloads a tarball to the target directory; it runs no script of the package.
+  const packArgs = ['pack', pkg, '--ignore-scripts', '--pack-destination', tmpDir];
   if (registryUrl) {
     packArgs.push('--registry', registryUrl);
   }

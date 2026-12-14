@@ -3,6 +3,7 @@
  * app keeps in its own folders, only once confirmed. Both run the package's install scripts, which write a file here.
  * Packages come from a registry on 127.0.0.1; its `frontmcp` stub writes the manifest that `frontmcp build` would.
  */
+import { execFileSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -11,7 +12,8 @@ import { fileExists, mkdir, mkdtemp, rm, writeFile } from '@frontmcp/utils';
 import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
 import { startLocalRegistry, type LocalRegistry } from './helpers/local-registry';
 
-const MARKER_SCRIPTS = { postinstall: `node -e "require('fs').writeFileSync(process.env.PACKAGE_MARKER, 'ran')"` };
+const WRITE_MARKER = `node -e "require('fs').writeFileSync(process.env.PACKAGE_MARKER, 'ran')"`;
+const MARKER_SCRIPTS = { postinstall: WRITE_MARKER, prepare: WRITE_MARKER };
 /** Writes `dist/<name>.manifest.json` and `dist/app.js` for the package.json in the current directory. */
 const BUILD_STUB = `#!/usr/bin/env node
 const fs = require('fs');
@@ -75,10 +77,37 @@ interface InstallRun {
   marker: string;
 }
 
-/** Installs the package in `<root>/pkg` into the HOME `root`, without a terminal. */
-async function install(root: string, appName: string, flags: string[]): Promise<InstallRun> {
+/**
+ * Commits `<root>/pkg` to a bare repository that git reads for `https://github.com/<slug>`, offline, and returns the
+ * environment that points git there.
+ */
+function publishToLocalGitHub(root: string, slug: string): Record<string, string> {
+  const work = path.join(root, 'pkg');
+  const git = (args: string[], cwd: string): void => {
+    execFileSync('git', args, { cwd, stdio: 'pipe' });
+  };
+  git(['init', '-q'], work);
+  git(['add', '.'], work);
+  git(['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', 'commit', '-q', '-m', 'app'], work);
+  git(['clone', '-q', '--bare', work, path.join(root, 'github', `${slug}.git`)], root);
+  return {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.file://${path.join(root, 'github')}/.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/',
+  };
+}
+
+/** Installs `source` (by default the package in `<root>/pkg`) into the HOME `root`, without a terminal. */
+async function install(
+  root: string,
+  appName: string,
+  flags: string[],
+  source = path.join(root, 'pkg'),
+  env: Record<string, string> = {},
+): Promise<InstallRun> {
   const marker = path.join(root, 'postinstall-ran');
-  const result = await runFrontmcpCliAsync(['install', path.join(root, 'pkg'), ...flags], root, TIMEOUT, {
+  const result = await runFrontmcpCliAsync(['install', source, ...flags], root, TIMEOUT, {
+    ...env,
     HOME: root,
     USERPROFILE: root,
     PACKAGE_MARKER: marker,
@@ -148,6 +177,41 @@ describe('frontmcp install: code that comes with the package', () => {
       expect(await fileExists(run.marker)).toBe(true);
       expect(await fileExists(path.join(run.appDir, 'app.js'))).toBe(true);
       expect(await fileExists(path.join(run.appDir, 'node_modules', '@frontmcp', 'sdk', 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  (process.platform === 'win32' ? it.skip : it)(
+    'clones an owner/repo source with git, and without --yes refuses to build it before any of its scripts run',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'github-'));
+      await writeUnbuiltApp(path.join(root, 'pkg'), 'github-app');
+      const env = publishToLocalGitHub(root, 'acme/github-app');
+
+      const run = await install(root, 'github-app', [], 'acme/github-app', env);
+
+      expect(run.result.exitCode).not.toBe(0);
+      const output = run.result.stdout + run.result.stderr;
+      expect(output).toContain('source: git → github:acme/github-app');
+      expect(output).toContain('github:acme/github-app has no prebuilt manifest.');
+      expect(await fileExists(run.marker)).toBe(false);
+      expect(await fileExists(run.appDir)).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  (process.platform === 'win32' ? it.skip : it)(
+    'with --yes, clones and builds an owner/repo source',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'github-yes-'));
+      await writeUnbuiltApp(path.join(root, 'pkg'), 'github-yes-app');
+      const env = publishToLocalGitHub(root, 'acme/github-yes-app');
+
+      const run = await install(root, 'github-yes-app', ['--yes'], 'acme/github-yes-app', env);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(await fileExists(run.marker)).toBe(true);
+      expect(await fileExists(path.join(run.appDir, 'app.js'))).toBe(true);
     },
     TIMEOUT,
   );

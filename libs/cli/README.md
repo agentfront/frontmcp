@@ -272,6 +272,11 @@ is written, and a declined local package is installed with the default range, or
 at runtime. Without a terminal it stops unless `--yes` is passed; to install from sources in CI without `--yes`, run
 `frontmcp build --target node` in the app first and install the result.
 
+The source is fetched without running its code. `npm pack --ignore-scripts` fetches registry packages and tarballs; an
+`owner/repo` source, which npm resolves as a GitHub repository, is cloned with git as `github:owner/repo`, as are git
+URLs. Sources npm reads as another git host, a git ref, a directory or an alias to one of them (`gitlab:owner/repo`,
+`owner/repo#ref`, `name@git+…`, `file:dir`) are refused: use `github:owner/repo`, a git URL or a local path.
+
 ### Create
 
 | Flag                 | Description                                                  | Default       |

@@ -144,6 +144,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       manifestData,
       { type: source.type, localRoot: source.type === 'local' ? path.resolve(source.ref) : undefined },
       packageCodeConfirmed,
+      addons.skipped,
       opts,
     );
     for (const name of runtime.defaultedRanges) {
@@ -237,11 +238,14 @@ async function resolveConfirmedRuntimePackages(
   manifest: ExecManifest,
   source: RuntimePackageSource,
   packageCodeConfirmed: boolean,
+  skippedAddons: string[],
   opts: ParsedArgs,
 ): Promise<ResolvedRuntimePackages> {
   const nativeAddons = manifest.dependencies.nativeAddons;
   const runtime = resolveRuntimePackageSpecs(packageDir, nativeAddons, source);
-  const local = runtime.localPackages;
+  // A skipped native addon is never installed, so it needs no confirmation as a local package.
+  const skipped = new Set(skippedAddons.map(addonName));
+  const local = runtime.localPackages.filter((name) => !skipped.has(name));
   if (local.length === 0 || packageCodeConfirmed) return runtime;
   if (await confirmPackageCode(localPackagesRequest(manifest.name, local), opts)) return runtime;
   const needed = local.filter((name) => runtime.required.some((spec) => addonName(spec) === name));
