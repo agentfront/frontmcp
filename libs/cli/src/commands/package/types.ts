@@ -69,13 +69,29 @@ const URL_SCHEME = /^[a-z][\w+.-]*:/i;
 const TARBALL_SCHEME = /^(?:https?|file):/i;
 /** npm's shorthand for a GitHub repository. */
 const GITHUB_SHORTHAND = /^[\w.-]+\/[\w.-]+$/;
-const GIT_URL = /^(?:git|ssh|https?):\/\//i;
+const GIT_PROTOCOL_URL = /^(?:git|ssh):\/\//i;
+const HTTP_URL = /^https?:\/\//i;
+/** The hosts whose http(s) URLs npm reads as git repositories; it reads other http(s) URLs as tarballs. */
+const HOSTED_GIT_HOSTS = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'gist.github.com', 'git.sr.ht']);
 const SCP_REMOTE = /^[\w.-]+@[\w-]+(?:\.[\w-]+)+:/;
 
-/** Whether npm reads `source` as a tarball: a path or an http(s) or file: URL that ends with `.tgz`, `.tar.gz` or `.tar`. */
+/** Whether npm reads `source` as a git repository: an http(s) URL on one of the hosts it knows. */
+function isHostedGitUrl(source: string): boolean {
+  if (!HTTP_URL.test(source)) return false;
+  try {
+    const hostname = new URL(source).hostname.toLowerCase();
+    return HOSTED_GIT_HOSTS.has(hostname.startsWith('www.') ? hostname.slice('www.'.length) : hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether npm reads `source` as a tarball: an http(s) URL off the git hosts, or an archive path or URL. */
 function isTarball(source: string): boolean {
+  if (source.startsWith('-')) return false;
+  if (HTTP_URL.test(source) && !isHostedGitUrl(source)) return true;
   const pathPart = source.split(/[?#]/)[0];
-  if (source.startsWith('-') || !ARCHIVE_PATH.test(pathPart)) return false;
+  if (!ARCHIVE_PATH.test(pathPart)) return false;
   return !URL_SCHEME.test(source) || TARBALL_SCHEME.test(source);
 }
 
@@ -98,7 +114,9 @@ function npmOrGitSource(source: string): InstallSource {
     return { type: 'npm', ref: source };
   }
   if (GITHUB_SHORTHAND.test(source)) return { type: 'git', ref: `github:${source}` };
-  if (GIT_URL.test(source) || SCP_REMOTE.test(source)) return { type: 'git', ref: source };
+  if (GIT_PROTOCOL_URL.test(source) || isHostedGitUrl(source) || SCP_REMOTE.test(source)) {
+    return { type: 'git', ref: source };
+  }
   throw new Error(
     `Unsupported install source "${source}". Use a package name (name or name@version), a tarball, a local path, ` +
       'github:owner/repo, or a git URL.',
