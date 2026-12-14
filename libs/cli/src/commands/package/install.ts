@@ -231,10 +231,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
   }
 }
 
-/**
- * The runtime packages, with those the project installs from local folders only once confirmed. Declined, they get the
- * default range, unless the app needs one at runtime: then the install stops before anything is written.
- */
+/** Runtime packages: local-folder ones only once confirmed; declined, optional ones get the default range. */
 async function resolveConfirmedRuntimePackages(
   packageDir: string,
   manifest: ExecManifest,

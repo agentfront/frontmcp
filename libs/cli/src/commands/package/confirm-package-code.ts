@@ -10,10 +10,7 @@ export interface PackageCodeRequest {
   refusal: string;
 }
 
-/**
- * Whether the code may run: yes with `--yes`, else the answer at the prompt. Without a terminal and without `--yes`,
- * throws `request.refusal`.
- */
+/** Yes with `--yes`, else the answer at the prompt; without a terminal, throws `request.refusal`. */
 export async function confirmPackageCode(request: PackageCodeRequest, opts: ParsedArgs): Promise<boolean> {
   if (opts.yes) return true;
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) throw new Error(request.refusal);
