@@ -2,79 +2,24 @@
  * E2E: `frontmcp install <path>` checks the manifest's native addons and installs the ones outside FrontMCP's own
  * list only once confirmed. The addon comes from a registry on 127.0.0.1 and writes a file from its postinstall.
  */
-import { execFileSync } from 'node:child_process';
-import { createServer, type Server } from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { bytesToHex, fileExists, mkdir, mkdtemp, readFile, readFileBuffer, rm, sha1, writeFile } from '@frontmcp/utils';
+import { fileExists, mkdir, mkdtemp, readFile, rm, writeFile } from '@frontmcp/utils';
 
 import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
+import { startLocalRegistry, type LocalRegistry } from './helpers/local-registry';
 
 const ADDON = 'scripted-addon';
 const ADDON_SCRIPTS = { postinstall: `node -e "require('fs').writeFileSync(process.env.ADDON_MARKER, 'ran')"` };
 const TIMEOUT = 120_000;
 
 let scratch: string | undefined;
-let server: Server | undefined;
-let registryUrl: string;
+let registry: LocalRegistry | undefined;
 
 async function writeJson(file: string, value: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(value));
-}
-
-async function startRegistry(scratchDir: string): Promise<void> {
-  const addonDir = path.join(scratchDir, 'addon-src');
-  await writeJson(path.join(addonDir, 'package.json'), {
-    name: ADDON,
-    version: '1.0.0',
-    scripts: ADDON_SCRIPTS,
-  });
-  // Node refuses to spawn a .cmd without a shell; the relative destination keeps spaces out of the command line.
-  const tarballName = execFileSync(
-    process.platform === 'win32' ? 'npm.cmd' : 'npm',
-    ['pack', '--silent', '--pack-destination', '..'],
-    { cwd: addonDir, shell: process.platform === 'win32' },
-  )
-    .toString()
-    .trim();
-  const tarball = await readFileBuffer(path.join(scratchDir, tarballName));
-
-  // npm accepts a packument without `integrity` and checks the tarball against `shasum`.
-  const shasum = bytesToHex(sha1(tarball));
-  const registry = createServer((req, res) => {
-    if (req.url === `/${ADDON}`) {
-      res.setHeader('content-type', 'application/json');
-      res.end(
-        JSON.stringify({
-          name: ADDON,
-          'dist-tags': { latest: '1.0.0' },
-          versions: {
-            '1.0.0': {
-              name: ADDON,
-              version: '1.0.0',
-              scripts: ADDON_SCRIPTS,
-              dist: {
-                tarball: `${registryUrl}${ADDON}/-/${tarballName}`,
-                shasum,
-              },
-            },
-          },
-        }),
-      );
-    } else if (req.url === `/${ADDON}/-/${tarballName}`) {
-      res.end(tarball);
-    } else {
-      res.statusCode = 404;
-      res.end('{}');
-    }
-  });
-  server = registry;
-  await new Promise<void>((resolve) => registry.listen(0, '127.0.0.1', resolve));
-  const address = registry.address();
-  if (!address || typeof address === 'string') throw new Error('no registry port');
-  registryUrl = `http://127.0.0.1:${address.port}/`;
 }
 
 interface InstallRun {
@@ -84,10 +29,10 @@ interface InstallRun {
   marker: string;
 }
 
-/** Where the project lists the `ioredis` runtime package, a file: stub whose postinstall writes the marker too. */
+/** Where the project lists the `ioredis` runtime package, a registry stub whose postinstall writes the marker too. */
 type RuntimeStub = 'dependencies' | 'optionalDependencies';
 
-/** A package with a prebuilt manifest, its runtime packages vendored as file: stubs, installed into its own HOME (`existingRoot` reinstalls). */
+/** A package with a prebuilt manifest, its runtime packages stubs from the local registry, installed into its own HOME (`existingRoot` reinstalls). */
 async function installFixture(
   appName: string,
   nativeAddons: string[],
@@ -97,23 +42,10 @@ async function installFixture(
 ): Promise<InstallRun> {
   const root = existingRoot ?? (await mkdtemp(path.join(requireScratch(), `${appName}-`)));
   const pkg = path.join(root, 'pkg');
-  await writeJson(path.join(pkg, 'stubs/sdk/package.json'), { name: '@frontmcp/sdk', version: '0.0.0' });
-  await writeJson(path.join(pkg, 'stubs/reflect-metadata/package.json'), {
-    name: 'reflect-metadata',
-    version: '0.0.0',
-  });
-  const dependencies: Record<string, string> = {
-    '@frontmcp/sdk': 'file:./stubs/sdk',
-    'reflect-metadata': 'file:./stubs/reflect-metadata',
-  };
+  const dependencies: Record<string, string> = { '@frontmcp/sdk': '0.0.1', 'reflect-metadata': '0.0.1' };
   const optionalDependencies: Record<string, string> = {};
   if (ioredisIn) {
-    await writeJson(path.join(pkg, 'stubs/ioredis/package.json'), {
-      name: 'ioredis',
-      version: '0.0.0',
-      scripts: ADDON_SCRIPTS,
-    });
-    (ioredisIn === 'dependencies' ? dependencies : optionalDependencies).ioredis = 'file:./stubs/ioredis';
+    (ioredisIn === 'dependencies' ? dependencies : optionalDependencies).ioredis = '0.0.1';
   }
   await writeJson(path.join(pkg, 'package.json'), {
     name: appName,
@@ -136,7 +68,7 @@ async function installFixture(
     HOME: root,
     USERPROFILE: root,
     ADDON_MARKER: marker,
-    npm_config_registry: registryUrl,
+    npm_config_registry: requireRegistry().url,
     npm_config_cache: path.join(root, 'npm-cache'),
     npm_config_audit: 'false',
     npm_config_fund: 'false',
@@ -150,16 +82,24 @@ function requireScratch(): string {
   return scratch;
 }
 
+function requireRegistry(): LocalRegistry {
+  if (!registry) throw new Error('the registry was not started');
+  return registry;
+}
+
 describe('frontmcp install: native addons from the manifest', () => {
   beforeAll(async () => {
     scratch = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-install-addons-'));
-    await startRegistry(scratch);
+    registry = await startLocalRegistry(scratch);
+    await registry.publish(ADDON, '1.0.0', { scripts: ADDON_SCRIPTS });
+    await registry.publish('@frontmcp/sdk', '0.0.1');
+    await registry.publish('reflect-metadata', '0.0.1');
+    await registry.publish('ioredis', '0.0.1', { scripts: ADDON_SCRIPTS });
   }, TIMEOUT);
 
   afterAll(async () => {
-    const registry = server;
     try {
-      if (registry) await new Promise<void>((resolve) => registry.close(() => resolve()));
+      await registry?.close();
     } finally {
       if (scratch) await rm(scratch, { recursive: true, force: true });
     }
