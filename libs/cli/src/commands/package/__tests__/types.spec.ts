@@ -39,6 +39,8 @@ describe('install types', () => {
       'vendor/demo-app.tar.gz',
       'https://registry.example.com/demo-app/-/demo-app-1.0.0.tgz',
       'https://example.com/demo-app.tar?token=1',
+      'https://packages.example.test/download/42',
+      'https://github.com/acme/demo-app/archive/v1.tar.gz',
       'file:../demo-app-1.0.0.tgz',
     ])('keeps %s, a registry package or a tarball, with npm', (source) => {
       expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
@@ -49,7 +51,8 @@ describe('install types', () => {
       ['acme/demo.app', 'github:acme/demo.app'],
       ['git://example.com/acme/demo-app', 'git://example.com/acme/demo-app'],
       ['ssh://git@example.com/acme/demo-app', 'ssh://git@example.com/acme/demo-app'],
-      ['https://example.com/acme/demo-app', 'https://example.com/acme/demo-app'],
+      ['https://github.com/acme/demo-app', 'https://github.com/acme/demo-app'],
+      ['https://www.gitlab.com/acme/demo-app', 'https://www.gitlab.com/acme/demo-app'],
       ['git@example.com:acme/demo-app', 'git@example.com:acme/demo-app'],
     ])('clones %s, which npm would fetch from git, as a git source', (source, ref) => {
       expect(parseInstallSource(source)).toEqual({ type: 'git', ref });
