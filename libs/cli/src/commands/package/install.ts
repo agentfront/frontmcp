@@ -36,7 +36,7 @@ import {
 import { fetchFromGit } from './sources/git';
 import { fetchFromLocal } from './sources/local';
 import { fetchFromNpm } from './sources/npm';
-import { parseInstallSource } from './types';
+import { isRegistryOrTarballSource, parseInstallSource } from './types';
 
 export async function runInstall(opts: ParsedArgs): Promise<void> {
   const sourceStr = opts._[1];
@@ -46,6 +46,12 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 
   const source = parseInstallSource(sourceStr);
   console.log(`${c('cyan', '[install]')} source: ${source.type} → ${source.ref}`);
+  if (source.type === 'npm' && !isRegistryOrTarballSource(source.ref)) {
+    console.warn(
+      `${c('yellow', '[install]')} "${source.ref}" is not a package name, a tarball, github:owner/repo or a git URL; ` +
+        'npm fetches it without running its scripts. The next major version refuses it.',
+    );
+  }
 
   // Create temp directory
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-install-'));
@@ -127,6 +133,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       manifestData,
       { type: source.type, localRoot: source.type === 'local' ? path.resolve(source.ref) : undefined },
       packageCodeConfirmed,
+      addons.skipped,
       opts,
     );
     for (const name of runtime.defaultedRanges) {
@@ -224,11 +231,14 @@ async function resolveConfirmedRuntimePackages(
   manifest: ExecManifest,
   source: RuntimePackageSource,
   packageCodeConfirmed: boolean,
+  skippedAddons: string[],
   opts: ParsedArgs,
 ): Promise<ResolvedRuntimePackages> {
   const nativeAddons = manifest.dependencies.nativeAddons;
   const runtime = resolveRuntimePackageSpecs(packageDir, nativeAddons, source);
-  const local = runtime.localPackages;
+  // A skipped native addon is never installed, so it needs no confirmation as a local package.
+  const skipped = new Set(skippedAddons.map(addonName));
+  const local = runtime.localPackages.filter((name) => !skipped.has(name));
   if (local.length === 0 || packageCodeConfirmed) return runtime;
   if (await confirmPackageCode(localPackagesRequest(manifest.name, local), opts)) return runtime;
   const needed = local.filter((name) => runtime.required.some((spec) => addonName(spec) === name));

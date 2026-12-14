@@ -198,6 +198,38 @@ describe('runInstall', () => {
       expect(fetchFromGit).toHaveBeenCalledWith('github:acme/demo-app', expect.any(String));
     });
 
+    it('clones an owner/repo source as a GitHub repository instead of handing it to npm', async () => {
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+      await install({}, 'acme/demo-app');
+
+      expect(fetchFromGit).toHaveBeenCalledWith('github:acme/demo-app', expect.any(String));
+      expect(fetchFromNpm).not.toHaveBeenCalled();
+    });
+
+    it('hands npm a source it reads as another git host, with a notice that the next major version refuses it', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+      await install({}, 'gitlab:acme/demo-app');
+
+      expect(fetchFromNpm).toHaveBeenCalledWith('gitlab:acme/demo-app', expect.any(String), undefined);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          '"gitlab:acme/demo-app" is not a package name, a tarball, github:owner/repo or a git URL; npm fetches it ' +
+            'without running its scripts. The next major version refuses it.',
+        ),
+      );
+    });
+
+    it('refuses a source npm would read as an option, before fetching anything', async () => {
+      await expect(install({}, '--prefix=/tmp/elsewhere')).rejects.toThrow(
+        'Unsupported install source "--prefix=/tmp/elsewhere".',
+      );
+      expect(fetchFromNpm).not.toHaveBeenCalled();
+      expect(runCmd).not.toHaveBeenCalled();
+    });
+
     it('refuses esm sources', async () => {
       await expect(install({}, 'esm:@acme/demo')).rejects.toThrow(/ESM sources cannot be installed/);
     });
@@ -872,9 +904,11 @@ describe('runInstall', () => {
         await install();
 
         expect(warn).toHaveBeenCalledWith(
-          `[install] ${packageDir} has no prebuilt manifest. Building it runs npm install and frontmcp build in the ` +
-            'package, which run its install scripts and its frontmcp.config. Pass --yes to confirm; with ' +
-            '--confirm-addons, the default in the next major version, the install stops unless --yes is passed.',
+          expect.stringContaining(
+            `${packageDir} has no prebuilt manifest. Building it runs npm install and frontmcp build in the ` +
+              'package, which run its install scripts and its frontmcp.config. Pass --yes to confirm; with ' +
+              '--confirm-addons, the default in the next major version, the install stops unless --yes is passed.',
+          ),
         );
         expect(confirmPrompt).not.toHaveBeenCalled();
         expect(runCmd).toHaveBeenCalledWith('npx', ['frontmcp', 'build', '--target', 'node'], { cwd: packageDir });
@@ -994,9 +1028,11 @@ describe('runInstall', () => {
         await install();
 
         expect(warn).toHaveBeenCalledWith(
-          '[install] demo-app installs @frontmcp/sdk from a local folder, which runs its install scripts. Pass --yes ' +
-            'to confirm; with --confirm-addons, the default in the next major version, the install stops unless ' +
-            '--yes is passed.',
+          expect.stringContaining(
+            'demo-app installs @frontmcp/sdk from a local folder, which runs its install scripts. Pass --yes ' +
+              'to confirm; with --confirm-addons, the default in the next major version, the install stops unless ' +
+              '--yes is passed.',
+          ),
         );
         expect(appInstallSpecs()[0]).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
       });
@@ -1253,6 +1289,62 @@ describe('runInstall', () => {
         expect(runCmd).not.toHaveBeenCalled();
         expect(fs.existsSync(path.join(appsDir, 'demo-app'))).toBe(false);
         expect(registerApp).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing about a skipped addon that the project installs from a local folder', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'ioredis'), { recursive: true });
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: 'file:./vendor/ioredis' } });
+
+        await install();
+
+        expect(confirmPrompt).toHaveBeenCalledTimes(1);
+        expect(confirmPrompt).toHaveBeenCalledWith(
+          expect.objectContaining({ message: expect.stringContaining('native addons') }),
+        );
+        expect(
+          npmInstallArgs()
+            .flat()
+            .some((arg) => arg.startsWith('ioredis')),
+        ).toBe(false);
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('without a terminal and with --confirm-addons, skips that addon without refusing the install for its local folder', async () => {
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'ioredis'), { recursive: true });
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: 'file:./vendor/ioredis' } });
+
+        await install({ confirmAddons: true } as Partial<ParsedArgs>);
+
+        expect(
+          npmInstallArgs()
+            .flat()
+            .some((arg) => arg.startsWith('ioredis')),
+        ).toBe(false);
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('still asks about the local packages that will be installed', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        for (const vendored of ['vendor/ioredis', 'vendor/sdk']) {
+          fs.mkdirSync(path.join(packageDir, vendored), { recursive: true });
+        }
+        writeApp(['ioredis'], {
+          dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' },
+          optionalDependencies: { ioredis: 'file:./vendor/ioredis' },
+        });
+
+        await expect(install()).rejects.toThrow('The app needs @frontmcp/sdk at runtime');
+
+        expect(confirmPrompt).toHaveBeenCalledTimes(2);
+        expect(confirmPrompt).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            message: 'demo-app installs @frontmcp/sdk from a local folder, which runs its install scripts. Install it?',
+          }),
+        );
+        expect(runCmd).not.toHaveBeenCalled();
       });
 
       it('with --yes, installs the addon and the runtime package as before', async () => {
