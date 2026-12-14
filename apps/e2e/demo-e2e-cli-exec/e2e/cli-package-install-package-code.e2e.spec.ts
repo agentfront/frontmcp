@@ -1,0 +1,188 @@
+/**
+ * E2E: `frontmcp install` builds a package that has no prebuilt manifest, and installs the runtime packages a local
+ * app keeps in its own folders, only once confirmed. Both run the package's install scripts, which write a file here.
+ * Packages come from a registry on 127.0.0.1; its `frontmcp` stub writes the manifest that `frontmcp build` would.
+ */
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { fileExists, mkdir, mkdtemp, rm, writeFile } from '@frontmcp/utils';
+
+import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
+import { startLocalRegistry, type LocalRegistry } from './helpers/local-registry';
+
+const MARKER_SCRIPTS = { postinstall: `node -e "require('fs').writeFileSync(process.env.PACKAGE_MARKER, 'ran')"` };
+/** Writes `dist/<name>.manifest.json` and `dist/app.js` for the package.json in the current directory. */
+const BUILD_STUB = `#!/usr/bin/env node
+const fs = require('fs');
+const { name } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('dist/app.js', 'module.exports = {};\\n');
+fs.writeFileSync('dist/' + name + '.manifest.json', JSON.stringify({
+  name, version: '1.0.0', nodeVersion: '>=22', bundle: 'app.js',
+  storage: { type: 'none', required: false }, dependencies: { system: [], nativeAddons: [] },
+}));
+`;
+const REGISTRY_RUNTIME = { '@frontmcp/sdk': '0.0.1', 'reflect-metadata': '0.0.1' };
+const TIMEOUT = 120_000;
+
+let scratch: string | undefined;
+let registry: LocalRegistry | undefined;
+
+async function writeJson(file: string, value: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(value));
+}
+
+/** A package with a frontmcp.config and no manifest, whose own postinstall writes the marker. */
+async function writeUnbuiltApp(dir: string, appName: string): Promise<void> {
+  await writeJson(path.join(dir, 'package.json'), {
+    name: appName,
+    version: '1.0.0',
+    scripts: MARKER_SCRIPTS,
+    dependencies: { frontmcp: '0.0.1', ...REGISTRY_RUNTIME },
+  });
+  await writeJson(path.join(dir, 'frontmcp.config.json'), {});
+}
+
+/** A package with a prebuilt manifest that installs `ioredis` from its own folder; its postinstall writes the marker. */
+async function writeAppWithLocalPackage(dir: string, appName: string): Promise<void> {
+  await writeJson(path.join(dir, 'stubs', 'ioredis', 'package.json'), {
+    name: 'ioredis',
+    version: '0.0.0',
+    scripts: MARKER_SCRIPTS,
+  });
+  await writeJson(path.join(dir, 'package.json'), {
+    name: appName,
+    version: '1.0.0',
+    dependencies: REGISTRY_RUNTIME,
+    optionalDependencies: { ioredis: 'file:./stubs/ioredis' },
+  });
+  await writeFile(path.join(dir, 'app.js'), 'module.exports = {};\n');
+  await writeJson(path.join(dir, `${appName}.manifest.json`), {
+    name: appName,
+    version: '1.0.0',
+    nodeVersion: '>=22',
+    bundle: 'app.js',
+    storage: { type: 'none', required: false },
+    dependencies: { system: [], nativeAddons: [] },
+  });
+}
+
+interface InstallRun {
+  result: CliResult;
+  appDir: string;
+  marker: string;
+}
+
+/** Installs the package in `<root>/pkg` into the HOME `root`, without a terminal. */
+async function install(root: string, appName: string, flags: string[]): Promise<InstallRun> {
+  const marker = path.join(root, 'postinstall-ran');
+  const result = await runFrontmcpCliAsync(['install', path.join(root, 'pkg'), ...flags], root, TIMEOUT, {
+    HOME: root,
+    USERPROFILE: root,
+    PACKAGE_MARKER: marker,
+    npm_config_registry: requireRegistry().url,
+    npm_config_cache: path.join(root, 'npm-cache'),
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_update_notifier: 'false',
+  });
+  return { result, appDir: path.join(root, '.frontmcp', 'apps', appName), marker };
+}
+
+function requireScratch(): string {
+  if (!scratch) throw new Error('the scratch directory was not created');
+  return scratch;
+}
+
+function requireRegistry(): LocalRegistry {
+  if (!registry) throw new Error('the registry was not started');
+  return registry;
+}
+
+describe('frontmcp install: code that comes with the package', () => {
+  beforeAll(async () => {
+    scratch = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-install-package-code-'));
+    registry = await startLocalRegistry(scratch);
+    await registry.publish('frontmcp', '0.0.1', { bin: { frontmcp: 'bin.js' } }, { 'bin.js': BUILD_STUB });
+    await registry.publish('@frontmcp/sdk', '0.0.1');
+    await registry.publish('reflect-metadata', '0.0.1');
+  }, TIMEOUT);
+
+  afterAll(async () => {
+    try {
+      await registry?.close();
+    } finally {
+      if (scratch) await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    'without a terminal and without --yes, refuses to build a package with no prebuilt manifest, and runs nothing',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'unbuilt-'));
+      await writeUnbuiltApp(path.join(root, 'pkg'), 'unbuilt-app');
+
+      const run = await install(root, 'unbuilt-app', []);
+
+      expect(run.result.exitCode).not.toBe(0);
+      const output = run.result.stdout + run.result.stderr;
+      expect(output).toContain('has no prebuilt manifest. Building it runs npm install and frontmcp build');
+      expect(output).toContain('To build it, pass --yes, or run frontmcp build --target node in the package first');
+      expect(await fileExists(run.marker)).toBe(false);
+      expect(await fileExists(run.appDir)).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'with --yes, builds a package with no prebuilt manifest and installs it',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'unbuilt-yes-'));
+      await writeUnbuiltApp(path.join(root, 'pkg'), 'built-app');
+
+      const run = await install(root, 'built-app', ['--yes']);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(await fileExists(run.marker)).toBe(true);
+      expect(await fileExists(path.join(run.appDir, 'app.js'))).toBe(true);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', '@frontmcp', 'sdk', 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'without a terminal and without --yes, refuses runtime packages from the local app folder, and runs nothing',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'local-'));
+      await writeAppWithLocalPackage(path.join(root, 'pkg'), 'local-package-app');
+
+      const run = await install(root, 'local-package-app', []);
+
+      expect(run.result.exitCode).not.toBe(0);
+      expect(run.result.stdout + run.result.stderr).toContain(
+        'local-package-app installs ioredis from a local folder, which runs its install scripts. Nothing was ' +
+          'installed. To install it, pass --yes.',
+      );
+      expect(await fileExists(run.marker)).toBe(false);
+      expect(await fileExists(run.appDir)).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'with --yes, installs runtime packages from the local app folder',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'local-yes-'));
+      await writeAppWithLocalPackage(path.join(root, 'pkg'), 'local-package-yes-app');
+
+      const run = await install(root, 'local-package-yes-app', ['--yes']);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(await fileExists(run.marker)).toBe(true);
+      expect(await fileExists(path.join(run.appDir, 'node_modules', 'ioredis', 'package.json'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+});
