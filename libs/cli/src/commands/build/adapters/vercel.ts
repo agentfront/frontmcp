@@ -4,7 +4,7 @@ import { mkdir, readdir, stat, cp, copyFile, readFile, writeFile } from '@frontm
 import type { AdapterBuildContext, AdapterTemplate } from '../types';
 import { c } from '../../../core/colors';
 import { packageManagerCommand, spawnTool } from '../../../shared/tool-command';
-import { isRegistryAddonSpec } from '../../package/install-manifest';
+import { registryAddonSpecOf } from '../../package/install-manifest';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
 import { entryPathEnvLine } from './http-entry-path';
 import { buildVercelJson, type VercelPackageManager } from './vercel-config';
@@ -41,8 +41,8 @@ export function runtimeDependencySpecs(runtimeDeps: readonly string[], declared:
   for (const dep of runtimeDeps) {
     const version = declared[dep];
     if (!version) continue;
-    const spec = `${dep}@${typeof version === 'string' ? version : ''}`;
-    if (typeof version === 'string' && isRegistryAddonSpec(spec)) {
+    const spec = typeof version === 'string' ? registryAddonSpecOf(`${dep}@${version}`) : undefined;
+    if (spec !== undefined) {
       specs.push(spec);
     } else {
       console.log(

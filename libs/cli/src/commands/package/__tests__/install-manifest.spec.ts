@@ -72,10 +72,6 @@ describe('isRegistryAddonSpec', () => {
     'addon@>=1 <',
     'addon@^1 ||',
     'addon@foo bar',
-    'addon@1.2.3.4',
-    'addon@01.2.3',
-    'addon@1.2.3-',
-    'addon@v1.x.y',
     'addon@^1 | ^2',
     '@scope',
     '.addon',
@@ -98,7 +94,6 @@ describe('isRegistryAddonSpec: the part after @ is a registry range or tag', () 
     'addon@./x',
     'addon@../x',
     'addon@~/x',
-    'addon@~',
     'addon@/x',
     'addon@x/y',
     'addon@\\x',
@@ -114,9 +109,20 @@ describe('isRegistryAddonSpec: the part after @ is a registry range or tag', () 
     'addon@x:1',
     'addon@x.tgz',
     'addon@x.TAR',
+    'addon@a/b',
+    'addon@git+ssh://git@example.com/acme/addon.git',
+    'addon@C:x',
   ])('rejects %p, which npm reads as a path, a URL, a git repository or an alias', (spec) => {
     expect(isRegistryAddonSpec(spec)).toBe(false);
   });
+
+  it.each(['v1-lts', '1-lts', '1.2.3.4', '01.2.3', '1.2.3-', 'v1.x.y', '~', '--global'])(
+    'accepts %p, which npm looks up in the registry as a tag or a loose version',
+    (tag) => {
+      expect(isRegistryAddonSpec(`addon@${tag}`)).toBe(true);
+      expect(isRegistryAddonSpec(`@scope/addon@${tag}`)).toBe(true);
+    },
+  );
 
   it.each(['latest', 'next', 'beta.1', 'beta', 'rc-1', 'canary_2024-12', 'v.next', 'x', 'X'])(
     'accepts the tag %p',
@@ -207,6 +213,26 @@ describe('readInstallManifest', () => {
     const file = write({ ...validManifest, dependencies: { system: [], nativeAddons: ['better-sqlite3', spec] } });
 
     expect(() => readInstallManifest(file)).toThrow(/- dependencies\.nativeAddons\.1: must be a registry package/);
+  });
+
+  it('returns a native addon whose range holds tabs or line breaks with its whitespace collapsed', () => {
+    const manifest = {
+      ...validManifest,
+      dependencies: { system: [], nativeAddons: ['addon@>=1.0.0\t<2', '@scope/addon@^1\n||\n^2', 'addon@ latest '] },
+    };
+    expect(readInstallManifest(write(manifest)).dependencies.nativeAddons).toEqual([
+      'addon@>=1.0.0 <2',
+      '@scope/addon@^1 || ^2',
+      'addon@latest',
+    ]);
+  });
+
+  it('names a native addon whose range is not a registry range once its whitespace is collapsed', () => {
+    const nativeAddons = ['addon@github:acme/addon\t', 'addon@\tnpm:other', 'addon@1.0.0\n--global'];
+    const file = write({ ...validManifest, dependencies: { system: [], nativeAddons } });
+    expect(() => readInstallManifest(file)).toThrow(
+      /dependencies\.nativeAddons\.0[\s\S]*dependencies\.nativeAddons\.1[\s\S]*dependencies\.nativeAddons\.2/,
+    );
   });
 
   it('accepts a setup step whose jsonSchema is an empty object', () => {
