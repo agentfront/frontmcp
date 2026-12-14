@@ -72,10 +72,6 @@ describe('isRegistryAddonSpec', () => {
     'addon@>=1 <',
     'addon@^1 ||',
     'addon@foo bar',
-    'addon@1.2.3.4',
-    'addon@01.2.3',
-    'addon@1.2.3-',
-    'addon@v1.x.y',
     'addon@^1 | ^2',
     '@scope',
     '.addon',
@@ -98,7 +94,6 @@ describe('isRegistryAddonSpec: the part after @ is a registry range or tag', () 
     'addon@./x',
     'addon@../x',
     'addon@~/x',
-    'addon@~',
     'addon@/x',
     'addon@x/y',
     'addon@\\x',
@@ -114,9 +109,20 @@ describe('isRegistryAddonSpec: the part after @ is a registry range or tag', () 
     'addon@x:1',
     'addon@x.tgz',
     'addon@x.TAR',
+    'addon@a/b',
+    'addon@git+ssh://git@example.com/acme/addon.git',
+    'addon@C:x',
   ])('rejects %p, which npm reads as a path, a URL, a git repository or an alias', (spec) => {
     expect(isRegistryAddonSpec(spec)).toBe(false);
   });
+
+  it.each(['v1-lts', '1-lts', '1.2.3.4', '01.2.3', '1.2.3-', 'v1.x.y', '~', '--global'])(
+    'accepts %p, which npm looks up in the registry as a tag or a loose version',
+    (tag) => {
+      expect(isRegistryAddonSpec(`addon@${tag}`)).toBe(true);
+      expect(isRegistryAddonSpec(`@scope/addon@${tag}`)).toBe(true);
+    },
+  );
 
   it.each(['latest', 'next', 'beta.1', 'beta', 'rc-1', 'canary_2024-12', 'v.next', 'x', 'X'])(
     'accepts the tag %p',

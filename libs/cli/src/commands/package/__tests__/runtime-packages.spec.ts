@@ -186,6 +186,9 @@ describe('resolveRuntimePackageSpecs', () => {
     '^1 || ^2',
     'latest',
     'next',
+    'beta.1',
+    'v1-lts',
+    '1-lts',
   ])('keeps the registry range or tag %p', (range) => {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { '@frontmcp/sdk': range } }));
     const resolved = resolveRuntimePackageSpecs(dir);
@@ -243,6 +246,11 @@ describe('resolveRuntimePackageSpecs', () => {
     '/opt/sdk',
     '~/sdk',
     'sdk-1.0.0.tgz',
+    'foo.tgz',
+    'a/b',
+    'npm:x',
+    'git+ssh://git@git.example.com/acme/sdk.git',
+    'C:x',
     '.x',
   ])('uses the default range when the declared range %p is not a registry range', (range) => {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: { '@frontmcp/sdk': range } }));
