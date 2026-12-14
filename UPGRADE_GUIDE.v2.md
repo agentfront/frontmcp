@@ -250,7 +250,7 @@ Find the entries of an area:
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                                                                    |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                     |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204                                                                                                             |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205                                                                                                    |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                     |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                              |
 
@@ -2135,6 +2135,23 @@ npm i -D jest@^30 @jest/globals@^30
 Code of your own that uses MUI follows MUI's v8 and v9 migration guides.
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for these packages, and the UI and the tests run as before.
+
+#### BC2-205: frontmcp install asks before building a package or installing its local packages
+
+**Package:** `frontmcp` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-205-frontmcp-install-asks-before-building-a-package-or-installing-its-local-packages)
+
+**Applies when:** CI or a script runs `frontmcp install` without a terminal for an app with no prebuilt manifest (a
+`frontmcp.config.*` and no `*.manifest.json` in it or its `dist/`), or for a local app whose `package.json` installs
+runtime packages from its own folders with `file:`: `rg -n -uu -g '!node_modules' 'frontmcp install'`.
+
+**Change:** pass `--yes` (it also confirms native addons and answers the setup questions with their defaults), or run
+`frontmcp build --target node` in the app first and install the result.
+
+```bash
+frontmcp install ./my-app --yes
+```
+
+**Verify:** the install log shows the build and the local packages installed, with no error that names `--yes`.
 
 ### Removals
 

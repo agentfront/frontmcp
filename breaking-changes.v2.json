@@ -1297,5 +1297,16 @@
       "jest": "^30.0.0",
       "@jest/globals": "^30.0.0"
     }
+  },
+  {
+    "id": "BC2-205",
+    "title": "frontmcp install asks before building a package or installing its local packages",
+    "package": "frontmcp",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "# 1.x: builds the app from its sources without asking\nfrontmcp install ./my-app",
+    "new": "# 2.0: without a terminal, building the app needs --yes\nfrontmcp install ./my-app --yes",
+    "migration": "In 1.x `frontmcp install` builds a package that has no prebuilt manifest without asking: it runs `npm install` and `frontmcp build --target node` in the fetched package, which run its install scripts and its `frontmcp.config`. It also installs the runtime packages that a local app's `package.json` points at with `file:` inside the folder given to `frontmcp install`, which run their install scripts. 1.15.7 asks first in a terminal; without a terminal it goes on with a notice, and `--confirm-addons` makes it stop instead. In 2.0 asking is the default. In a terminal `frontmcp install` asks before either one runs, with No as the default answer: a declined build stops the install before anything is written, and a declined local package is installed from the registry with the default range, with a notice, or stops the install when the app needs it at runtime (any runtime package not listed in `optionalDependencies`). Without a terminal and without `--yes` (CI, scripts, a pipe), the install stops with an error that says what would run and how to go on. `--yes` confirms both, as it confirms native addons (BC2-166). Unchanged: a package with a prebuilt manifest (the output of `frontmcp build --target node`, as published packages ship it), registry ranges and tags, and `file:` targets outside the local folder, which get the default range as in 1.15.6. To prepare: in CI or a script that installs an app from its sources, pass `--yes` (`frontmcp install <source> --yes`), or run `frontmcp build --target node` in it first and install the result; a local app whose `package.json` installs runtime packages from its own folders needs `--yes` too."
   }
 ]

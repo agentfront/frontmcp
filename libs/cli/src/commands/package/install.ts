@@ -26,10 +26,23 @@ import { packageManagerCommand, runTool } from '../../shared/tool-command';
 import { assertValidPluginName, isPluginContainedPath } from '../build/exec/cli-runtime/plugin-emitter';
 import { type ExecManifest } from '../build/exec/manifest';
 import { appDir, ensurePmDirs } from '../pm/paths';
+import {
+  buildDeclinedMessage,
+  buildRequest,
+  confirmPackageCode,
+  localPackagesNeededMessage,
+  localPackagesRequest,
+} from './confirm-package-code';
 import { readInstallManifest } from './install-manifest';
 import { runQuestionnaire, writeEnvFile } from './questionnaire';
 import { registerApp } from './registry';
-import { DECLARED_NATIVE_ADDONS, resolveRuntimePackageSpecs, type RuntimePackageSpecs } from './runtime-packages';
+import {
+  DECLARED_NATIVE_ADDONS,
+  resolveRuntimePackageSpecs,
+  type ResolvedRuntimePackages,
+  type RuntimePackageSource,
+  type RuntimePackageSpecs,
+} from './runtime-packages';
 import { fetchFromGit } from './sources/git';
 import { fetchFromLocal } from './sources/local';
 import { fetchFromNpm } from './sources/npm';
@@ -80,10 +93,14 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     let manifest = await findManifest(packageDir);
 
     // 3. If no manifest, check for frontmcp.config.js and build
+    // Building runs the package's install scripts, so it also confirms its local runtime packages.
+    let packageCodeConfirmed = false;
     if (!manifest) {
       const hasConfig = CONFIG_FILENAMES.some((f) => fs.existsSync(path.join(packageDir, f)));
 
       if (hasConfig) {
+        packageCodeConfirmed = await confirmPackageCode(buildRequest(source.ref), opts);
+        if (!packageCodeConfirmed) throw new Error(buildDeclinedMessage(source.ref));
         console.log(`${c('cyan', '[install]')} no manifest found, building from config...`);
         if (
           fs.existsSync(path.join(packageDir, 'package.json')) &&
@@ -122,10 +139,13 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     assertNotNpmProjectFile(manifestData.name, 'name');
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
-    const runtime = resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons, {
-      type: source.type,
-      localRoot: source.type === 'local' ? path.resolve(source.ref) : undefined,
-    });
+    const runtime = await resolveConfirmedRuntimePackages(
+      packageDir,
+      manifestData,
+      { type: source.type, localRoot: source.type === 'local' ? path.resolve(source.ref) : undefined },
+      packageCodeConfirmed,
+      opts,
+    );
     for (const name of runtime.defaultedRanges) {
       console.warn(
         `${c('yellow', '[install]')} the range package.json declares for ${name} is not a registry version range ` +
@@ -209,6 +229,27 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       // ignore cleanup errors
     }
   }
+}
+
+/**
+ * The runtime packages, with those the project installs from local folders only once confirmed. Declined, they get the
+ * default range, unless the app needs one at runtime: then the install stops before anything is written.
+ */
+async function resolveConfirmedRuntimePackages(
+  packageDir: string,
+  manifest: ExecManifest,
+  source: RuntimePackageSource,
+  packageCodeConfirmed: boolean,
+  opts: ParsedArgs,
+): Promise<ResolvedRuntimePackages> {
+  const nativeAddons = manifest.dependencies.nativeAddons;
+  const runtime = resolveRuntimePackageSpecs(packageDir, nativeAddons, source);
+  const local = runtime.localPackages;
+  if (local.length === 0 || packageCodeConfirmed) return runtime;
+  if (await confirmPackageCode(localPackagesRequest(manifest.name, local), opts)) return runtime;
+  const needed = local.filter((name) => runtime.required.some((spec) => addonName(spec) === name));
+  if (needed.length > 0) throw new Error(localPackagesNeededMessage(needed));
+  return resolveRuntimePackageSpecs(packageDir, nativeAddons, { ...source, replaceFileTargets: true });
 }
 
 /** Like npm's `optionalDependencies`: each is saved as optional, and one that fails to install is skipped. */
