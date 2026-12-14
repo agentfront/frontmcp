@@ -13,10 +13,7 @@ export interface PackageCodeRequest {
   warning: string;
 }
 
-/**
- * Whether the code may run: yes with `--yes`, else the answer at the prompt. Without a terminal, it runs with a
- * notice, or with `--confirm-addons` the install stops with `request.refusal`.
- */
+/** Yes with `--yes`, else the prompt's answer; without a terminal, a notice, or `--confirm-addons` refuses. */
 export async function confirmPackageCode(request: PackageCodeRequest, opts: ParsedArgs): Promise<boolean> {
   if (opts.yes) return true;
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {

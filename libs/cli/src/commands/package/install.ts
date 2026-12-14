@@ -218,10 +218,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
   }
 }
 
-/**
- * The runtime packages, with those the project installs from local folders only once confirmed. Declined, they get the
- * default range, unless the app needs one at runtime: then the install stops before anything is written.
- */
+/** Runtime packages: local-folder ones only once confirmed; declined, optional ones get the default range. */
 async function resolveConfirmedRuntimePackages(
   packageDir: string,
   manifest: ExecManifest,
@@ -343,7 +340,7 @@ export async function selectNativeAddons(addons: string[], opts: ParsedArgs): Pr
     if (opts.confirmAddons) return declined;
     console.warn(
       `${c('yellow', '[install]')} installing native addons ${list} from the app manifest, which run their install ` +
-        'scripts. Pass --yes to confirm them; with --confirm-addons, the default in the next minor version, ' +
+        'scripts. Pass --yes to confirm them; with --confirm-addons, the default in the next major version, ' +
         'they are skipped unless --yes is passed.',
     );
     return { install: addons, skipped: [] };
