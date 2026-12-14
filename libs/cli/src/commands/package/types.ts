@@ -117,10 +117,23 @@ function isGitLabRepositoryPath(pathname: string): boolean {
   return Boolean(segments.join('/') && project);
 }
 
+/** A GitHub `/tree/<ref>` page as `https://github.com/<user>/<repo>.git#<ref>`, the repository and ref npm reads in it. */
+function githubTreeAsRef(source: string): string {
+  const url = new URL(source);
+  const hostname = url.hostname.toLowerCase();
+  if (hostname !== 'github.com' && hostname !== 'www.github.com') return source;
+  const [user, project, kind, ...refSegments] = url.pathname.split('/').slice(1);
+  if (kind !== 'tree') return source;
+  const repository = `https://github.com/${user}/${project.replace(/\.git$/, '')}.git`;
+  const committish = refSegments.filter(Boolean).join('/');
+  return committish ? `${repository}#${committish}` : repository;
+}
+
 /** Whether npm reads `source` as a tarball: an http(s) URL that is not a hosted repository, or an archive. */
 function isTarball(source: string): boolean {
   if (source.startsWith('-')) return false;
-  if (HTTP_URL.test(source) && !isHostedGitUrl(source)) return true;
+  if (isHostedGitUrl(source) || SCP_REMOTE.test(source)) return false;
+  if (HTTP_URL.test(source)) return true;
   const pathPart = source.split(/[?#]/)[0];
   if (!ARCHIVE_PATH.test(pathPart)) return false;
   return !URL_SCHEME.test(source) || TARBALL_SCHEME.test(source);
@@ -145,7 +158,8 @@ function npmOrGitSource(source: string): InstallSource {
     return { type: 'npm', ref: source };
   }
   if (GITHUB_SHORTHAND.test(source)) return { type: 'git', ref: `github:${source}` };
-  if (GIT_PROTOCOL_URL.test(source) || isHostedGitUrl(source) || SCP_REMOTE.test(source)) {
+  if (isHostedGitUrl(source)) return { type: 'git', ref: githubTreeAsRef(source) };
+  if (GIT_PROTOCOL_URL.test(source) || SCP_REMOTE.test(source)) {
     return { type: 'git', ref: source };
   }
   throw new Error(

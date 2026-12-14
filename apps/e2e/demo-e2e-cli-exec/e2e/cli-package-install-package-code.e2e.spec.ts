@@ -237,6 +237,22 @@ describe('frontmcp install: code that comes with the package', () => {
     TIMEOUT,
   );
 
+  (process.platform === 'win32' ? it.skip : it)(
+    'with --yes, clones a GitHub /tree/<tag> URL at that tag',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'github-tree-'));
+      await writeUnbuiltApp(path.join(root, 'pkg'), 'tree-app');
+      const env = await publishToLocalGitHub(root, 'acme/tree-app', 'v1');
+
+      const run = await install(root, 'tree-app', ['--yes'], 'https://github.com/acme/tree-app/tree/v1', env);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(await fileExists(path.join(run.appDir, 'app.js'))).toBe(true);
+      expect(await fileExists(path.join(root, '.frontmcp', 'apps', 'tree-app-head'))).toBe(false);
+    },
+    TIMEOUT,
+  );
+
   it(
     'without a terminal and without --yes, refuses runtime packages from the local app folder, and runs nothing',
     async () => {
