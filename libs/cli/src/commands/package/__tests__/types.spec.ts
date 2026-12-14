@@ -46,6 +46,9 @@ describe('install types', () => {
       'https://example.com/demo-app.tar?token=1',
       'https://packages.example.test/download/42',
       'https://github.com/acme/demo-app/archive/v1.tar.gz',
+      'https://github.com/acme/demo-app/releases/download/v1/package',
+      'https://gitlab.com/acme/demo-app/-/package_files/7/download',
+      'https://bitbucket.org/acme/demo-app/get/v1',
       'file:../demo-app-1.0.0.tgz',
     ])('keeps %s, a registry package or a tarball, with npm', (source) => {
       expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
@@ -58,6 +61,9 @@ describe('install types', () => {
       ['ssh://git@example.com/acme/demo-app', 'ssh://git@example.com/acme/demo-app'],
       ['https://github.com/acme/demo-app', 'https://github.com/acme/demo-app'],
       ['https://www.gitlab.com/acme/demo-app', 'https://www.gitlab.com/acme/demo-app'],
+      ['https://github.com/acme/demo-app/tree/v1', 'https://github.com/acme/demo-app/tree/v1'],
+      ['https://github.com/acme/demo-app#v1', 'https://github.com/acme/demo-app#v1'],
+      ['git://example.com/acme/demo-app#v1.0.0', 'git://example.com/acme/demo-app#v1.0.0'],
       ['git@example.com:acme/demo-app', 'git@example.com:acme/demo-app'],
     ])('clones %s, which npm would fetch from git, as a git source', (source, ref) => {
       expect(parseInstallSource(source)).toEqual({ type: 'git', ref });

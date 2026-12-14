@@ -79,9 +79,9 @@ interface InstallRun {
 
 /**
  * Commits `<root>/pkg` to a bare repository that git reads for `https://github.com/<slug>`, offline, and returns the
- * environment that points git there.
+ * environment that points git there. With `tag`, tags that commit and commits the app renamed `<name>-head` on top.
  */
-function publishToLocalGitHub(root: string, slug: string): Record<string, string> {
+async function publishToLocalGitHub(root: string, slug: string, tag?: string): Promise<Record<string, string>> {
   const work = path.join(root, 'pkg');
   const git = (args: string[], cwd: string): void => {
     execFileSync('git', args, { cwd, stdio: 'pipe' });
@@ -89,6 +89,11 @@ function publishToLocalGitHub(root: string, slug: string): Record<string, string
   git(['init', '-q'], work);
   git(['add', '.'], work);
   git(['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', 'commit', '-q', '-m', 'app'], work);
+  if (tag) {
+    git(['-c', 'tag.gpgSign=false', 'tag', tag], work);
+    await writeUnbuiltApp(work, `${path.basename(slug)}-head`);
+    git(['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', 'commit', '-q', '-a', '-m', 'rename'], work);
+  }
   git(['clone', '-q', '--bare', work, path.join(root, 'github', `${slug}.git`)], root);
   return {
     GIT_CONFIG_COUNT: '1',
@@ -186,7 +191,7 @@ describe('frontmcp install: code that comes with the package', () => {
     async () => {
       const root = await mkdtemp(path.join(requireScratch(), 'github-'));
       await writeUnbuiltApp(path.join(root, 'pkg'), 'github-app');
-      const env = publishToLocalGitHub(root, 'acme/github-app');
+      const env = await publishToLocalGitHub(root, 'acme/github-app');
 
       const run = await install(root, 'github-app', [], 'acme/github-app', env);
 
@@ -205,13 +210,29 @@ describe('frontmcp install: code that comes with the package', () => {
     async () => {
       const root = await mkdtemp(path.join(requireScratch(), 'github-yes-'));
       await writeUnbuiltApp(path.join(root, 'pkg'), 'github-yes-app');
-      const env = publishToLocalGitHub(root, 'acme/github-yes-app');
+      const env = await publishToLocalGitHub(root, 'acme/github-yes-app');
 
       const run = await install(root, 'github-yes-app', ['--yes'], 'acme/github-yes-app', env);
 
       expect(run.result.exitCode).toBe(0);
       expect(await fileExists(run.marker)).toBe(true);
       expect(await fileExists(path.join(run.appDir, 'app.js'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  (process.platform === 'win32' ? it.skip : it)(
+    'with --yes, clones a git source at the tag after #, not at the default branch',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'github-tag-'));
+      await writeUnbuiltApp(path.join(root, 'pkg'), 'tagged-app');
+      const env = await publishToLocalGitHub(root, 'acme/tagged-app', 'v1');
+
+      const run = await install(root, 'tagged-app', ['--yes'], 'github:acme/tagged-app#v1', env);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(await fileExists(path.join(run.appDir, 'app.js'))).toBe(true);
+      expect(await fileExists(path.join(root, '.frontmcp', 'apps', 'tagged-app-head'))).toBe(false);
     },
     TIMEOUT,
   );

@@ -71,22 +71,53 @@ const TARBALL_SCHEME = /^(?:https?|file):/i;
 const GITHUB_SHORTHAND = /^[\w.-]+\/[\w.-]+$/;
 const GIT_PROTOCOL_URL = /^(?:git|ssh):\/\//i;
 const HTTP_URL = /^https?:\/\//i;
-/** The hosts whose http(s) URLs npm reads as git repositories; it reads other http(s) URLs as tarballs. */
+/** Hosts whose repository URLs npm reads as git; other http(s) URLs, release downloads included, are tarballs. */
 const HOSTED_GIT_HOSTS = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'gist.github.com', 'git.sr.ht']);
 const SCP_REMOTE = /^[\w.-]+@[\w-]+(?:\.[\w-]+)+:/;
 
-/** Whether npm reads `source` as a git repository: an http(s) URL on one of the hosts it knows. */
+/** Whether npm reads `source` as a git repository: a repository path on one of the hosts it knows. */
 function isHostedGitUrl(source: string): boolean {
   if (!HTTP_URL.test(source)) return false;
+  let url: URL;
   try {
-    const hostname = new URL(source).hostname.toLowerCase();
-    return HOSTED_GIT_HOSTS.has(hostname.startsWith('www.') ? hostname.slice('www.'.length) : hostname);
+    url = new URL(source);
   } catch {
     return false;
   }
+  const hostname = url.hostname.toLowerCase();
+  const host = hostname.startsWith('www.') ? hostname.slice('www.'.length) : hostname;
+  return HOSTED_GIT_HOSTS.has(host) && isHostedRepositoryPath(host, url.pathname);
 }
 
-/** Whether npm reads `source` as a tarball: an http(s) URL off the git hosts, or an archive path or URL. */
+/** Whether npm's hosted-git parser reads `pathname` on `host` as a repository, not as a download such as a release. */
+function isHostedRepositoryPath(host: string, pathname: string): boolean {
+  if (host === 'gitlab.com') return isGitLabRepositoryPath(pathname);
+  const [user, rawProject, kind] = pathname.split('/').slice(1);
+  const project = rawProject?.replace(/\.git$/, '');
+  switch (host) {
+    case 'github.com':
+      return Boolean(user && project) && (!kind || kind === 'tree');
+    case 'bitbucket.org':
+      return Boolean(user && project) && kind !== 'get';
+    case 'gist.github.com':
+      return Boolean(user || project) && kind !== 'raw';
+    case 'git.sr.ht':
+      return Boolean(user && project) && kind !== 'archive';
+    default:
+      return false;
+  }
+}
+
+/** GitLab's rule: a group path and a project, outside the `/-/` pages and archive downloads. */
+function isGitLabRepositoryPath(pathname: string): boolean {
+  const repositoryPath = pathname.slice(1);
+  if (repositoryPath.includes('/-/') || repositoryPath.includes('/archive.tar.gz')) return false;
+  const segments = repositoryPath.split('/');
+  const project = (segments.pop() ?? '').replace(/\.git$/, '');
+  return Boolean(segments.join('/') && project);
+}
+
+/** Whether npm reads `source` as a tarball: an http(s) URL that is not a hosted repository, or an archive. */
 function isTarball(source: string): boolean {
   if (source.startsWith('-')) return false;
   if (HTTP_URL.test(source) && !isHostedGitUrl(source)) return true;
