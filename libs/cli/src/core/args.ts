@@ -109,7 +109,10 @@ export interface ParsedArgs {
   showConflict?: boolean;
   // Install flags
   registry?: string;
-  /** `frontmcp install --confirm-addons`: without a terminal, skip unconfirmed native addons unless `--yes`. */
+  /**
+   * `frontmcp install --confirm-addons`: without a terminal, skip unconfirmed native addons, and stop before a build or
+   * local packages, unless `--yes`.
+   */
   confirmAddons?: boolean;
   // Create --nx flag
   nx?: boolean;

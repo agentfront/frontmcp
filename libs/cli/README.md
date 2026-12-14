@@ -239,12 +239,12 @@ export default defineConfig({
 
 ### Install
 
-| Flag               | Description                                                                               |
-| ------------------ | ----------------------------------------------------------------------------------------- |
-| `--registry <url>` | npm registry URL for private packages                                                     |
-| `-y, --yes`        | Silent mode (use defaults, skip questionnaire, confirm native addons)                     |
-| `-p, --port <N>`   | Override default port                                                                     |
-| `--confirm-addons` | Without a terminal, skip native addons from the app manifest unless `--yes` confirms them |
+| Flag               | Description                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `--registry <url>` | npm registry URL for private packages                                                                                                 |
+| `-y, --yes`        | Silent mode (use defaults, skip questionnaire, confirm native addons, builds and local packages)                                      |
+| `-p, --port <N>`   | Override default port                                                                                                                 |
+| `--confirm-addons` | Without a terminal, skip native addons from the app manifest, and stop before a build or local packages, unless `--yes` confirms them |
 
 The manifest's `dependencies.nativeAddons` must be registry packages (`name` or `name@range`). In a terminal,
 `frontmcp install` lists the ones other than `better-sqlite3`, which run their install scripts, and asks before
@@ -256,6 +256,15 @@ The runtime packages installed next to the bundle (`@frontmcp/sdk`, `reflect-met
 Any other range (a URL, a tarball, a git repository, an `npm:` alias or a path) is replaced by the default range, with a
 notice. A `file:` range is kept only when the source is a local path and the target is inside it. The manifest's
 `bundle` and `name` can't be `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or `node_modules`.
+
+`frontmcp install` also asks before it runs code that comes with the package. A package with no prebuilt manifest is
+built where it was fetched: `npm install` and `frontmcp build --target node` run in it, which run its install scripts
+and its `frontmcp.config`. Runtime packages that a local app's `package.json` installs from its own folders (`file:`)
+run their install scripts. In a terminal it asks first, with No as the default: a declined build stops the install
+before anything is written, and a declined local package is installed with the default range, or stops the install
+when the app needs it at runtime. Without a terminal it goes on with a notice; with `--confirm-addons` it stops unless
+`--yes` is passed, which becomes the default in the next major version. To install from sources in CI without `--yes`,
+run `frontmcp build --target node` in the app first and install the result.
 
 ### Create
 
