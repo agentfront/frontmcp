@@ -16,6 +16,7 @@ import {
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
 import { registerApp } from '../registry';
 import { fetchFromGit } from '../sources/git';
+import { fetchFromLocal } from '../sources/local';
 import { fetchFromNpm } from '../sources/npm';
 
 jest.mock('../../pm/paths', () => ({
@@ -606,6 +607,149 @@ describe('runInstall', () => {
       );
       expect(writeEnvFile).toHaveBeenCalledWith(path.join(appsDir, 'demo-app'), 'TOKEN=abc\n');
     });
+  });
+
+  describe('declared runtime package ranges', () => {
+    function npmInstallSpecs(): string[] {
+      return (runCmd as jest.Mock).mock.calls
+        .filter(([cmd, args]) => cmd === 'npm' && args[0] === 'install')
+        .flatMap(([, args]) => (args as string[]).slice((args as string[]).indexOf('--') + 1));
+    }
+
+    function writeDeclaredRanges(pkg: Record<string, unknown>): void {
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+      fs.mkdirSync(path.join(packageDir, 'vendor', 'sdk'), { recursive: true });
+      fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify(pkg), 'utf-8');
+    }
+
+    it('keeps registry ranges and tags without a notice', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writeDeclaredRanges({
+        dependencies: { '@frontmcp/sdk': '^1.8.0', 'reflect-metadata': 'latest' },
+        optionalDependencies: { ioredis: '>=5 <6' },
+      });
+
+      await install();
+
+      expect(npmInstallSpecs()).toEqual(['@frontmcp/sdk@^1.8.0', 'reflect-metadata@latest', 'ioredis@>=5 <6']);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('uses the default range when the declared range is not a registry range, and names the package', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writeDeclaredRanges({
+        dependencies: { '@frontmcp/sdk': 'github:acme/sdk', 'reflect-metadata': 'npm:other-package@1.0.0' },
+        optionalDependencies: { ioredis: 'https://registry.example.com/ioredis-5.0.0.tgz' },
+      });
+
+      await install();
+
+      const specs = npmInstallSpecs();
+      expect(specs).toEqual([
+        expect.stringMatching(/^@frontmcp\/sdk@\d+\.\d+\.\d+/),
+        'reflect-metadata@^0.2.2',
+        expect.stringMatching(/^ioredis@/),
+      ]);
+      expect(specs.some((spec) => spec.includes(':'))).toBe(false);
+      const notices = warn.mock.calls.map(([line]) => String(line));
+      for (const name of ['@frontmcp/sdk', 'reflect-metadata', 'ioredis']) {
+        expect(notices.filter((line) => line.includes(` ${name} `) && line.includes('default range'))).toHaveLength(1);
+      }
+      expect(registerApp).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['npm', 'demo-app'],
+      ['git', 'github:acme/demo-app'],
+    ])('uses the default range for a file: range of a package fetched from %s', async (_type, source) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writeDeclaredRanges({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
+
+      await install({}, source);
+
+      const specs = npmInstallSpecs();
+      expect(specs[0]).toMatch(/^@frontmcp\/sdk@\d+\.\d+\.\d+/);
+      expect(specs.some((spec) => spec.includes('file:'))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('@frontmcp/sdk'));
+    });
+
+    it('keeps a file: range inside a local source', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writeDeclaredRanges({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
+
+      await install();
+
+      expect(npmInstallSpecs()[0]).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    (process.platform === 'win32' ? it.skip : it)(
+      'keeps file: ranges that lead inside the local source the user gave, read from its copy',
+      async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { fetchFromLocal: copyLocalSource } =
+          jest.requireActual<typeof import('../sources/local')>('../sources/local');
+        (fetchFromLocal as jest.Mock).mockImplementationOnce(copyLocalSource);
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'reflect-real'), { recursive: true });
+        fs.symlinkSync('reflect-real', path.join(packageDir, 'vendor', 'reflect'));
+        writeDeclaredRanges({
+          dependencies: {
+            '@frontmcp/sdk': `file:${path.join(packageDir, 'vendor', 'sdk')}`,
+            'reflect-metadata': 'file:./vendor/reflect',
+          },
+        });
+
+        await install();
+
+        const [sdk, reflect] = npmInstallSpecs();
+        expect(sdk).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
+        expect(reflect).toMatch(/^reflect-metadata@file:.+[\\/]vendor[\\/]reflect$/);
+        expect(reflect).not.toContain(packageDir);
+        expect(warn).not.toHaveBeenCalled();
+      },
+    );
+
+    it('uses the default range for a file: range that leaves a local source', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      fs.mkdirSync(path.join(homeDir, 'sibling'), { recursive: true });
+      writeDeclaredRanges({ dependencies: { '@frontmcp/sdk': 'file:../sibling' } });
+
+      await install();
+
+      expect(npmInstallSpecs()[0]).toMatch(/^@frontmcp\/sdk@\d+\.\d+\.\d+/);
+    });
+  });
+
+  describe('files npm reads in the app directory', () => {
+    it.each([
+      'package.json',
+      'Package.JSON',
+      './package.json',
+      'package.json.',
+      'package-lock.json',
+      'npm-shrinkwrap.json',
+      '.npmrc',
+      'node_modules/demo/index.js',
+    ])('refuses the manifest bundle %p before anything is installed', async (bundle) => {
+      writePackage({ name: 'demo-app', bundle }, { 'bundle.js': '1;' });
+
+      await expect(install()).rejects.toThrow(/Invalid manifest bundle/);
+      expect(runCmd).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(appsDir, 'demo-app'))).toBe(false);
+      expect(registerApp).not.toHaveBeenCalled();
+    });
+
+    it.each(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'node_modules'])(
+      'refuses the manifest name %p before anything is installed',
+      async (name) => {
+        writePackage({ name, bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+        await expect(install()).rejects.toThrow(/Invalid manifest name/);
+        expect(runCmd).not.toHaveBeenCalled();
+        expect(fs.existsSync(appsDir)).toBe(false);
+        expect(registerApp).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('registry entry', () => {

@@ -258,6 +258,12 @@ installing them. Without a terminal (CI, scripts) it skips them unless `--yes` i
 addon that another installed package depends on is installed with it: the notice names the package that needs it.
 `--confirm-addons`, which turned this on in 1.15, is still accepted, has no effect, and prints a notice.
 
+The runtime packages installed next to the bundle (`@frontmcp/sdk`, `reflect-metadata`, and the optional SDK peers and
+`better-sqlite3` the app's `package.json` lists) take the range the app declares when it is a registry range or tag.
+Any other range (a URL, a tarball, a git repository, an `npm:` alias or a path) is replaced by the default range, with a
+notice. A `file:` range is kept only when the source is a local path and the target is inside it. The manifest's
+`bundle` and `name` can't be `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or `node_modules`.
+
 ### Create
 
 | Flag                 | Description                                                  | Default       |
