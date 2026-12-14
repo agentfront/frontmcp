@@ -49,24 +49,44 @@ export function isSemverRange(range: string): boolean {
   return range.split('||').every(isRangeAlternative);
 }
 
-/** Whether `range`, the part of a spec after `@`, is a semver range or a dist-tag that npm looks up in the registry. */
-export function isRegistryRange(range: string): boolean {
-  if (ARCHIVE_SUFFIX.test(range) || NPM_NON_REGISTRY_PART.test(range)) return false;
-  return isSemverRange(range) || DIST_TAG.test(range);
+/** `range` with each run of whitespace made one space and none at either end, as semver reads it. */
+function collapseWhitespace(range: string): string {
+  return range.split(/\s+/).filter(Boolean).join(' ');
+}
+
+/**
+ * The semver range or dist-tag that `range`, the part of a spec after `@`, names for npm to look up in the registry,
+ * its whitespace collapsed; `undefined` when npm reads it as something else.
+ */
+export function registryRangeOf(range: string): string | undefined {
+  const collapsed = collapseWhitespace(range);
+  if (ARCHIVE_SUFFIX.test(collapsed) || NPM_NON_REGISTRY_PART.test(collapsed)) return undefined;
+  return isSemverRange(collapsed) || DIST_TAG.test(collapsed) ? collapsed : undefined;
+}
+
+/**
+ * `spec` as a registry package npm reads it: `name`, `name@range` or `name@tag`, scoped or not, with the range's
+ * whitespace collapsed; `undefined` when it is anything else.
+ */
+export function registryAddonSpecOf(spec: string): string | undefined {
+  const at = spec.indexOf('@', 1);
+  const name = at > 0 ? spec.slice(0, at) : spec;
+  if (!ADDON_NAME.test(name) || ARCHIVE_SUFFIX.test(name)) return undefined;
+  if (at < 0) return spec;
+  const range = registryRangeOf(spec.slice(at + 1));
+  return range === undefined ? undefined : `${name}@${range}`;
 }
 
 /** Whether `spec` is a registry package as npm reads it: `name`, `name@range` or `name@tag`, scoped or not. */
 export function isRegistryAddonSpec(spec: string): boolean {
-  const at = spec.indexOf('@', 1);
-  const name = at > 0 ? spec.slice(0, at) : spec;
-  if (!ADDON_NAME.test(name) || ARCHIVE_SUFFIX.test(name)) return false;
-  return at < 0 || isRegistryRange(spec.slice(at + 1));
+  return registryAddonSpecOf(spec) !== undefined;
 }
 
 const addonSpecSchema = z
   .string()
   .max(256)
-  .refine(isRegistryAddonSpec, { message: 'must be a registry package, "name", "name@range" or "name@tag"' });
+  .refine(isRegistryAddonSpec, { message: 'must be a registry package, "name", "name@range" or "name@tag"' })
+  .transform((spec) => registryAddonSpecOf(spec) ?? spec);
 
 const setupStepSchema = z.looseObject({
   id: z.string(),

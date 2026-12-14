@@ -16,6 +16,7 @@ import {
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
 import { registerApp } from '../registry';
 import { fetchFromGit } from '../sources/git';
+import { fetchFromLocal } from '../sources/local';
 import { fetchFromNpm } from '../sources/npm';
 
 jest.mock('../../pm/paths', () => ({
@@ -681,6 +682,32 @@ describe('runInstall', () => {
       expect(npmInstallSpecs()[0]).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
       expect(warn).not.toHaveBeenCalled();
     });
+
+    (process.platform === 'win32' ? it.skip : it)(
+      'keeps file: ranges that lead inside the local source the user gave, read from its copy',
+      async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { fetchFromLocal: copyLocalSource } =
+          jest.requireActual<typeof import('../sources/local')>('../sources/local');
+        (fetchFromLocal as jest.Mock).mockImplementationOnce(copyLocalSource);
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'reflect-real'), { recursive: true });
+        fs.symlinkSync('reflect-real', path.join(packageDir, 'vendor', 'reflect'));
+        writeDeclaredRanges({
+          dependencies: {
+            '@frontmcp/sdk': `file:${path.join(packageDir, 'vendor', 'sdk')}`,
+            'reflect-metadata': 'file:./vendor/reflect',
+          },
+        });
+
+        await install();
+
+        const [sdk, reflect] = npmInstallSpecs();
+        expect(sdk).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
+        expect(reflect).toMatch(/^reflect-metadata@file:.+[\\/]vendor[\\/]reflect$/);
+        expect(reflect).not.toContain(packageDir);
+        expect(warn).not.toHaveBeenCalled();
+      },
+    );
 
     it('uses the default range for a file: range that leaves a local source', async () => {
       jest.spyOn(console, 'warn').mockImplementation(() => undefined);

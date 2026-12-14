@@ -57,6 +57,14 @@ describe('vercel adapter runtime dependencies', () => {
       expect(logSpy).not.toHaveBeenCalled();
     });
 
+    it('installs a range that holds tabs or line breaks with its whitespace collapsed', () => {
+      expect(runtimeDependencySpecs(RUNTIME_DEPS, { esbuild: '>=0.28.1\t<1', openai: '\nlatest' })).toEqual([
+        'esbuild@>=0.28.1 <1',
+        'openai@latest',
+      ]);
+      expect(logSpy).not.toHaveBeenCalled();
+    });
+
     it('leaves out dependencies the project does not declare, without a warning', () => {
       expect(runtimeDependencySpecs(RUNTIME_DEPS, { react: '^19.0.0', esbuild: '' })).toEqual([]);
       expect(logSpy).not.toHaveBeenCalled();
