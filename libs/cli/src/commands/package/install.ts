@@ -105,7 +105,10 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     assertNotNpmProjectFile(manifestData.name, 'name');
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
-    const runtime = resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons, source.type);
+    const runtime = resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons, {
+      type: source.type,
+      localRoot: source.type === 'local' ? path.resolve(source.ref) : undefined,
+    });
     for (const name of runtime.defaultedRanges) {
       console.warn(
         `${c('yellow', '[install]')} the range package.json declares for ${name} is not a registry version range ` +

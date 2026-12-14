@@ -8,7 +8,18 @@ import { createServer, type Server } from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { bytesToHex, fileExists, mkdir, mkdtemp, readFile, readFileBuffer, rm, sha1, writeFile } from '@frontmcp/utils';
+import {
+  bytesToHex,
+  fileExists,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readFileBuffer,
+  rm,
+  sha1,
+  symlink,
+  writeFile,
+} from '@frontmcp/utils';
 
 import { runFrontmcpCliAsync, type CliResult } from './helpers/exec-cli';
 
@@ -204,6 +215,35 @@ describe('frontmcp install: declared runtime package ranges', () => {
       expect(await fileExists(path.join(run.appDir, 'node_modules', '@frontmcp', 'sdk', 'package.json'))).toBe(true);
       // npm saves the default range, `latest`, as the version it resolved.
       expect((await savedDependencies(run.appDir)).ioredis).toBe('^1.0.0');
+    },
+    TIMEOUT,
+  );
+
+  (process.platform === 'win32' ? it.skip : it)(
+    'installs file: targets inside the local app as declared: an absolute path, and a path through a symbolic link',
+    async () => {
+      const root = await mkdtemp(path.join(requireScratch(), 'local-inside-'));
+      const appName = 'local-inside-app';
+      const pkg = path.join(root, 'pkg');
+      await writeJson(path.join(pkg, 'stubs/sdk/package.json'), { name: '@frontmcp/sdk', version: '0.0.0' });
+      await writeJson(path.join(pkg, 'stubs/reflect-metadata-real/package.json'), {
+        name: 'reflect-metadata',
+        version: '0.0.0',
+      });
+      await symlink('reflect-metadata-real', path.join(pkg, 'stubs', 'reflect-metadata'));
+      await writeApp(pkg, appName, {
+        '@frontmcp/sdk': `file:${path.join(pkg, 'stubs', 'sdk')}`,
+        'reflect-metadata': 'file:./stubs/reflect-metadata',
+      });
+
+      const run = await install(root, appName, pkg);
+
+      expect(run.result.exitCode).toBe(0);
+      expect(run.result.stderr).not.toContain('is not a registry version range or tag');
+      for (const name of ['@frontmcp/sdk', 'reflect-metadata']) {
+        const installed = JSON.parse(await readFile(path.join(run.appDir, 'node_modules', name, 'package.json')));
+        expect(installed.version).toBe('0.0.0');
+      }
     },
     TIMEOUT,
   );

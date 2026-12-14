@@ -24,7 +24,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { getSelfDependencyRange, getSelfVersion } from '../../core/version';
-import { isRegistryRange } from './install-manifest';
+import { registryRangeOf } from './install-manifest';
 import { type InstallSourceType } from './types';
 
 /** Installed for every app. */
@@ -114,30 +114,39 @@ interface NormalizedRange {
   replaced: boolean;
 }
 
+/** Where the project was fetched from. */
+export interface RuntimePackageSource {
+  type: InstallSourceType;
+  /** For a local source, the directory the user gave, which `frontmcp install` copies before reading it. */
+  localRoot?: string;
+}
+
 /**
  * Turn a declared range into something `npm install` can resolve from the install directory. Registry ranges and
  * tags are kept. A `file:` target is kept, anchored to the project, only when the project is a local path and the
- * target is inside it. workspace:, link: and missing `file:` targets use the default range, and so does any other
- * range, with `replaced` set.
+ * target, with symbolic links resolved, is inside the directory the user gave or its copy. workspace:, link: and
+ * missing `file:` targets use the default range, and so does any other range, with `replaced` set.
  */
 function normalizeRange(
   name: string,
   declared: unknown,
   packageDir: string,
-  installSourceType: InstallSourceType,
+  source: RuntimePackageSource,
 ): NormalizedRange {
   const withDefaultRange = (replaced: boolean): NormalizedRange => ({ range: defaultRange(name), replaced });
   if (typeof declared !== 'string') return withDefaultRange(true);
   if (declared.startsWith('workspace:') || declared.startsWith('link:')) return withDefaultRange(false);
   if (declared.startsWith('file:')) {
-    if (installSourceType !== 'local') return withDefaultRange(true);
+    if (source.type !== 'local') return withDefaultRange(true);
     const absolute = path.resolve(packageDir, declared.slice('file:'.length));
     if (!fs.existsSync(absolute)) return withDefaultRange(false);
-    return isInsideDirectory(packageDir, absolute)
-      ? { range: `file:${absolute}`, replaced: false }
-      : withDefaultRange(true);
+    const inSource =
+      isInsideDirectory(packageDir, absolute) ||
+      (source.localRoot !== undefined && isInsideDirectory(source.localRoot, absolute));
+    return inSource ? { range: `file:${absolute}`, replaced: false } : withDefaultRange(true);
   }
-  return isRegistryRange(declared) ? { range: declared, replaced: false } : withDefaultRange(true);
+  const registryRange = registryRangeOf(declared);
+  return registryRange === undefined ? withDefaultRange(true) : { range: registryRange, replaced: false };
 }
 
 export interface RuntimePackageSpecs {
@@ -157,17 +166,17 @@ export interface ResolvedRuntimePackages extends RuntimePackageSpecs {
  * @param packageDir - The project, whose package.json declares the ranges
  * @param nativeAddons - The build's `nativeAddons`, which the install adds as listed: a declared native addon among
  *   them is left out here, so it is installed once
- * @param installSourceType - Where the project was fetched from: `file:` ranges are kept only for a local path
+ * @param source - Where the project was fetched from: `file:` ranges are kept only for a local path
  */
 export function resolveRuntimePackageSpecs(
   packageDir: string,
   nativeAddons: readonly string[] = [],
-  installSourceType: InstallSourceType = 'npm',
+  source: RuntimePackageSource = { type: 'npm' },
 ): ResolvedRuntimePackages {
   const { ranges, optional, runtime } = readDeclaredRanges(packageDir);
   const defaultedRanges: string[] = [];
   const specOf = (name: string): string => {
-    const normalized = normalizeRange(name, ranges[name], packageDir, installSourceType);
+    const normalized = normalizeRange(name, ranges[name], packageDir, source);
     if (normalized.replaced) defaultedRanges.push(name);
     return `${name}@${normalized.range}`;
   };

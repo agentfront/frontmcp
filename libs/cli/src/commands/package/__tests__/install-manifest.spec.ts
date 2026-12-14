@@ -209,6 +209,26 @@ describe('readInstallManifest', () => {
     expect(() => readInstallManifest(file)).toThrow(/- dependencies\.nativeAddons\.1: must be a registry package/);
   });
 
+  it('returns a native addon whose range holds tabs or line breaks with its whitespace collapsed', () => {
+    const manifest = {
+      ...validManifest,
+      dependencies: { system: [], nativeAddons: ['addon@>=1.0.0\t<2', '@scope/addon@^1\n||\n^2', 'addon@ latest '] },
+    };
+    expect(readInstallManifest(write(manifest)).dependencies.nativeAddons).toEqual([
+      'addon@>=1.0.0 <2',
+      '@scope/addon@^1 || ^2',
+      'addon@latest',
+    ]);
+  });
+
+  it('names a native addon whose range is not a registry range once its whitespace is collapsed', () => {
+    const nativeAddons = ['addon@github:acme/addon\t', 'addon@\tnpm:other', 'addon@1.0.0\n--global'];
+    const file = write({ ...validManifest, dependencies: { system: [], nativeAddons } });
+    expect(() => readInstallManifest(file)).toThrow(
+      /dependencies\.nativeAddons\.0[\s\S]*dependencies\.nativeAddons\.1[\s\S]*dependencies\.nativeAddons\.2/,
+    );
+  });
+
   it('accepts a setup step whose jsonSchema is an empty object', () => {
     const manifest = {
       ...validManifest,
