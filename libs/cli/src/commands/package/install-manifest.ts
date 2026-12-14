@@ -10,11 +10,6 @@ import { type ExecManifest } from '../build/exec/manifest';
 const ADDON_NAME = /^(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*$/i;
 const ARCHIVE_SUFFIX = /\.(?:tgz|tar|tar\.gz)$/i;
 /**
- * A dist-tag such as `latest`, `next` or `beta.1`: npm reads a name that starts with a digit or `v` and a digit as a
- * version, and one that starts with `.` as a directory.
- */
-const DIST_TAG = /^(?![0-9]|v[0-9]|\.)[\w.-]+$/;
-/**
  * What npm (npm-package-arg) reads as a directory, a file, a URL, a git repository or an alias rather than a registry
  * range or tag: a part that starts with `.`, or that has a `/`, a backslash or a `:` (`~/dir`, `/dir`, `C:dir`, `file:`,
  * `npm:`, `github:`). No range or tag has any of them.
@@ -49,6 +44,14 @@ export function isSemverRange(range: string): boolean {
   return range.split('||').every(isRangeAlternative);
 }
 
+/**
+ * Whether `tag` is a dist-tag as npm (npm-package-arg) reads it, such as `latest`, `next`, `beta.1` or `v1-lts`: text
+ * that `encodeURIComponent` leaves as it is. One that starts with `.` is read as a directory.
+ */
+function isDistTag(tag: string): boolean {
+  return tag.length > 0 && !tag.startsWith('.') && encodeURIComponent(tag) === tag;
+}
+
 /** `range` with each run of whitespace made one space and none at either end, as semver reads it. */
 function collapseWhitespace(range: string): string {
   return range.split(/\s+/).filter(Boolean).join(' ');
@@ -61,7 +64,7 @@ function collapseWhitespace(range: string): string {
 export function registryRangeOf(range: string): string | undefined {
   const collapsed = collapseWhitespace(range);
   if (ARCHIVE_SUFFIX.test(collapsed) || NPM_NON_REGISTRY_PART.test(collapsed)) return undefined;
-  return isSemverRange(collapsed) || DIST_TAG.test(collapsed) ? collapsed : undefined;
+  return isSemverRange(collapsed) || isDistTag(collapsed) ? collapsed : undefined;
 }
 
 /**
