@@ -197,7 +197,11 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
     const clientCredentials = resolveClientCredentials(metadata.auth);
     const assertionGrants =
       metadata.auth && isOrchestratedMode(metadata.auth) ? metadata.auth.assertionGrants : undefined;
-    const grantProfiles = assertionGrants ? assertionGrantProfileUrns(assertionGrants.issuers) : [];
+    // Advertised only where the token endpoint redeems them: the address rule of the token request
+    const grantAuth = this.scope.auth as
+      { assertionGrantAudienceFor?: (request: ServerRequest) => string | undefined } | undefined;
+    const redeemsHere = grantAuth?.assertionGrantAudienceFor?.(request) !== undefined;
+    const grantProfiles = assertionGrants && redeemsHere ? assertionGrantProfileUrns(assertionGrants.issuers) : [];
 
     this.state.set(
       wellKnownAsStateSchema.parse({

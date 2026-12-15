@@ -492,4 +492,21 @@ describe('the issuer an assertion names', () => {
     const unlisted = await redeem(server, await idJag({ aud: 'http://other.example' }), {}, {}, 'other.example');
     expect(unlisted.body['error']).toBe('invalid_grant');
   });
+
+  it('with only allowed hosts, advertises the ID-JAG profile on a listed Host and not on another', async () => {
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
+    const server = await serverWith({ local: undefined });
+    const discovery = '/.well-known/oauth-authorization-server';
+
+    const listed = (await (await httpGet(server.handler, discovery, HOST)).json()) as Record<string, unknown>;
+    const unlisted = (await (await httpGet(server.handler, discovery, 'other.example')).json()) as Record<
+      string,
+      unknown
+    >;
+
+    expect(listed['grant_types_supported']).toContain(JWT_BEARER_GRANT_TYPE);
+    expect(listed['authorization_grant_profiles_supported']).toEqual([ID_JAG_GRANT_PROFILE]);
+    expect(unlisted['grant_types_supported']).not.toContain(JWT_BEARER_GRANT_TYPE);
+    expect(unlisted).not.toHaveProperty('authorization_grant_profiles_supported');
+  });
 });

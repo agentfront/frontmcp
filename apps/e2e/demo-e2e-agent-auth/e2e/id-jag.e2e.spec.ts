@@ -271,6 +271,27 @@ async function signInStatus(origin: string, username: string): Promise<number> {
 }
 
 /** POST to `url` with the `Host` header given, which fetch does not let a caller set. */
+/** GET `url` with the Host header set to `host`, and its JSON body. */
+function getWithHost(url: string, host: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest(url, { method: 'GET', headers: { host } }, (response) => {
+      let text = '';
+      response.on('data', (chunk) => (text += chunk));
+      response.on('end', () => {
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          parsed = {};
+        }
+        resolve({ status: response.statusCode ?? 0, body: parsed });
+      });
+    });
+    outgoing.on('error', reject);
+    outgoing.end();
+  });
+}
+
 function postWithHost(
   url: string,
   host: string,
@@ -329,6 +350,62 @@ describe('ID-JAG on a server whose issuer local.issuer pins', () => {
       Buffer.from(String(redeemed.body['access_token']).split('.')[1], 'base64url').toString(),
     ) as Record<string, unknown>;
     expect(payload).toMatchObject({ iss: localIssuer, aud: localIssuer });
+  });
+
+  it('keeps the pinned audience when the request names its Host with an explicit default port', async () => {
+    const localIssuer = pinnedByIssuer.info.baseUrl;
+    const assertion = await signIdJag({ aud: localIssuer, scope: 'chat.read' });
+    const basicAuth = `Basic ${Buffer.from(`${AGENT_ID}:${AGENT_SECRET}`).toString('base64')}`;
+
+    const redeemed = await postWithHost(
+      `${localIssuer}/oauth/token`,
+      'other.example:80',
+      { 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuth },
+      new URLSearchParams({ grant_type: JWT_BEARER_GRANT_TYPE, assertion }).toString(),
+    );
+    expect(redeemed.status).toBe(200);
+    const payload = JSON.parse(
+      Buffer.from(String(redeemed.body['access_token']).split('.')[1], 'base64url').toString(),
+    ) as Record<string, unknown>;
+    expect(payload['aud']).toBe(localIssuer);
+  });
+});
+
+describe('ID-JAG on a server with only allowed hosts', () => {
+  let hostsOnly: TestServer;
+
+  beforeAll(async () => {
+    hostsOnly = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-agent-auth',
+      startupTimeout: 60000,
+      env: {
+        IDP_JWKS: idpJwks,
+        AGENT_SECRET,
+        HOST_CHECK: 'off',
+        ISSUER_PIN: 'off',
+        FRONTMCP_ALLOWED_HOSTS: 'listed.example',
+      },
+      debug: process.env['DEBUG'] === '1',
+    });
+  }, 90000);
+
+  afterAll(async () => {
+    if (hostsOnly) await hostsOnly.stop();
+  });
+
+  it('advertises the ID-JAG profile on a listed Host only', async () => {
+    const discovery = `${hostsOnly.info.baseUrl}/.well-known/oauth-authorization-server`;
+
+    const listed = await getWithHost(discovery, 'listed.example');
+    const unlisted = await getWithHost(discovery, 'other.example');
+
+    expect(listed.status).toBe(200);
+    expect(listed.body['grant_types_supported']).toContain(JWT_BEARER_GRANT_TYPE);
+    expect(listed.body['authorization_grant_profiles_supported']).toEqual([ID_JAG_GRANT_PROFILE]);
+    expect(unlisted.status).toBe(200);
+    expect(unlisted.body['grant_types_supported']).not.toContain(JWT_BEARER_GRANT_TYPE);
+    expect(unlisted.body).not.toHaveProperty('authorization_grant_profiles_supported');
   });
 });
 

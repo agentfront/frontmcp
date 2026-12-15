@@ -425,6 +425,14 @@ function originOf(value: string): string | undefined {
   }
 }
 
+/** The part of an absolute URL after its authority, as written: its path and query, or '' when it has none. */
+function pathAfterAuthority(url: string): string {
+  const authorityStart = url.indexOf('://') + 3;
+  const pathStart = url.indexOf('/', authorityStart);
+  if (pathStart === -1) return '';
+  return url.slice(pathStart);
+}
+
 /** The normalized host of an absolute URL, or `undefined` for anything that isn't one. */
 function hostOf(value: string): string | undefined {
   try {
@@ -915,9 +923,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const pinnedByConfig = this.configuredIssuer(this.options) !== undefined || this.publicHostPinned;
     if (getPinnedPublicUrl() !== undefined || !pinnedByConfig) return resource;
     const issuerOrigin = originOf(this.issuerFor(request));
-    const requestOrigin = originOf(resource);
-    if (issuerOrigin === undefined || requestOrigin === undefined) return resource;
-    return `${issuerOrigin}${resource.slice(requestOrigin.length)}`;
+    if (issuerOrigin === undefined || originOf(resource) === undefined) return resource;
+    return `${issuerOrigin}${pathAfterAuthority(resource)}`;
   }
 
   /**
@@ -1585,6 +1592,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
+    // A code issued before a namespace was reserved for workloads or clients is not redeemed for a person
+    if (this.isReservedPersonSubject(codeRecord.userSub)) {
+      this.logger.warn('Authorization code refused: its subject is in a reserved namespace');
+      await this.authorizationStore.deleteAuthorizationCode(code);
+      return { error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' };
+    }
+
     // Mark code as used
     try {
       await this.authorizationStore.markCodeUsed(code);
@@ -1675,6 +1689,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /** Revoke the family of a refresh token that was replaced before it was presented; a failure leaves it as it was. */
+  /** End a refresh token's family: by its id when the record has one, else through the token itself. */
+  private async revokeRefreshFamilyOf(familyId: string | undefined, refreshToken: string): Promise<void> {
+    if (familyId === undefined) {
+      await this.revokeReusedRefreshToken(refreshToken);
+      return;
+    }
+    try {
+      await this.authorizationStore.revokeRefreshTokenFamily(familyId);
+    } catch (err) {
+      this.logger.warn(`Failed to revoke a refresh token family: ${err}`);
+    }
+  }
+
   private async revokeReusedRefreshToken(refreshToken: string): Promise<void> {
     try {
       await this.authorizationStore.revokeReusedRefreshToken(refreshToken);
@@ -1833,6 +1860,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (tokenRecord.dpopJkt !== undefined && tokenRecord.dpopJkt !== dpopJkt) {
       this.logger.warn('Refresh token is bound to a DPoP key the request did not prove');
       return { error: 'invalid_dpop_proof', error_description: 'The refresh token is bound to another DPoP key' };
+    }
+
+    // No grant for a reserved namespace issues refresh tokens, so a family for such a subject ends here
+    if (this.isReservedPersonSubject(tokenRecord.userSub)) {
+      this.logger.warn('Refresh token refused: its subject is in a reserved namespace');
+      await this.revokeRefreshFamilyOf(tokenRecord.familyId, refreshToken);
+      return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
     }
 
     // Generate new access token — rebuild the identity + consent/progressive-

@@ -200,6 +200,13 @@ describe('LocalPrimaryAuth.assertionGrantResource', () => {
     expect(auth.assertionGrantResource(nodeRequest('other.example'))).toBe('https://auth.example.com/mcp');
   });
 
+  it('keeps the path of a request whose Host is written longer than its canonical form', async () => {
+    const auth = await makeAuth({ mode: 'local', local: { issuer: 'https://auth.example.com' } });
+
+    expect(auth.assertionGrantResource(nodeRequest('other.example:80'))).toBe('https://auth.example.com/mcp');
+    expect(auth.assertionGrantResource(nodeRequest('[0:0:0:0:0:0:0:1]:3000'))).toBe('https://auth.example.com/mcp');
+  });
+
   it('is the request resource when nothing pins the issuer', async () => {
     const auth = await makeAuth({ mode: 'local' });
 
