@@ -845,7 +845,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     }
     const userSub = session.userInfo.sub || this.generateUserSub(session.userInfo.email ?? '');
     if (localAuth.isReservedPersonSubject?.(userSub)) {
-      this.logger.warn('Sign-in refused: the subject takes the client: namespace of client_credentials tokens');
+      this.logger.warn('Sign-in refused: the subject is in a namespace reserved for agent or workload tokens');
       this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This account cannot sign in here'), 400));
       return;
     }

@@ -1,5 +1,6 @@
 import {
   anonymousScopesOf,
+  AssertionGrantIssuerNotPinnedError,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -15,10 +16,12 @@ import {
   InMemoryFederatedAuthSessionStore,
   InMemoryOrchestratedTokenStore,
   isAnonymousSubject,
+  isAssertionGrantAddressPinned,
   isGrantRedeemedError,
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
+  isWorkloadSubject,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
@@ -38,13 +41,13 @@ import {
   verifyClientAssertion,
   verifyDpopProof,
   verifyPkce,
+  type AssertionGrantsOptions,
   type AuthorizationStore,
   type ClientAssertionInput,
   type ConsentStore,
   type DcrRegistryConfig,
   type DpopOptions,
   type FederatedAuthSessionStore,
-  type IdJagOptions,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -98,6 +101,8 @@ import {
 import { installContextExtensions } from '../../context/context-extension';
 import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import type ProviderRegistry from '../../provider/provider.registry';
+import { normalizeHost } from '../../server/security/host-validation';
+import { allowedHostsFromEnv, isLoopbackAddress } from '../../server/security/resolve-allowed-hosts';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
 import { CimdService } from '../cimd';
@@ -418,6 +423,24 @@ function originOf(value: string): string | undefined {
   }
 }
 
+/** The normalized host of an absolute URL, or `undefined` for anything that isn't one. */
+function hostOf(value: string): string | undefined {
+  try {
+    return normalizeHost(new URL(value).host);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether an issuer URL names a loopback host. */
+function isLoopbackIssuer(issuer: string): boolean {
+  try {
+    return isLoopbackAddress(new URL(issuer).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   readonly host: string;
   readonly port: number;
@@ -667,6 +690,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.issuer = this.deriveIssuer(options);
     this.publicHostPinned = !!getEnv('FRONTMCP_PUBLIC_HOST')?.trim();
     this.serverName = scope.metadata?.info?.name;
+    this.assertAssertionGrantAddress();
 
     // A whitespace-only value is not a secret; treat it as absent so it takes
     // the branches below rather than silently becoming the signing key. The key
@@ -843,11 +867,47 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   addressFollowsRequest(): boolean {
     const options = this.options;
-    if (this.configuredIssuer(options) !== undefined || getPinnedPublicUrl() !== undefined || this.publicHostPinned) {
-      return false;
-    }
+    if (this.isIssuerPinned()) return false;
     if (isOrchestratedMode(options) && options.expectedAudience !== undefined) return false;
     return !checkedAllowedHosts(this.scope)?.length;
+  }
+
+  /** Whether `local.issuer`, `FRONTMCP_PUBLIC_URL` or `FRONTMCP_PUBLIC_HOST` pins the issuer for every request. */
+  private isIssuerPinned(): boolean {
+    return (
+      this.configuredIssuer(this.options) !== undefined || getPinnedPublicUrl() !== undefined || this.publicHostPinned
+    );
+  }
+
+  /** The hosts an assertion grant may be sent to: `allowedHosts`, else `FRONTMCP_ALLOWED_HOSTS`. */
+  private assertionGrantHosts(): string[] | undefined {
+    return this.scope.metadata.http?.security?.dnsRebindingProtection?.allowedHosts ?? allowedHostsFromEnv();
+  }
+
+  /** Refuse to start with `auth.assertionGrants` unless the issuer is pinned, hosts are listed, or it is loopback. */
+  private assertAssertionGrantAddress(): void {
+    if (!this.assertionGrantsOptions) return;
+    const address = {
+      issuerPinned: this.isIssuerPinned(),
+      allowedHosts: this.assertionGrantHosts(),
+      issuer: this.issuer,
+      production: isProduction(),
+    };
+    if (!isAssertionGrantAddressPinned(address)) throw new AssertionGrantIssuerNotPinnedError();
+  }
+
+  /** The one issuer an assertion's `aud` must name: pinned, from a listed Host, or loopback outside production. */
+  assertionGrantAudienceFor(request: ServerRequest): string | undefined {
+    if (this.isIssuerPinned()) return this.issuerFor(request);
+    const issuer = this.issuerFor(request);
+    const hosts = this.assertionGrantHosts();
+    if (hosts?.length) {
+      const requestHost = hostOf(issuer);
+      return requestHost !== undefined && hosts.some((host) => normalizeHost(host) === requestHost)
+        ? issuer
+        : undefined;
+    }
+    return !isProduction() && isLoopbackIssuer(issuer) ? issuer : undefined;
   }
 
   /**
@@ -1857,11 +1917,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     };
   }
 
-  /**
-   * Whether a person's subject takes the `client:` namespace of `client_credentials` tokens, which a sign-in refuses
-   * while the grant is on, so a person never shares an agent's per-user state.
-   */
+  /** Whether a person's subject takes the workload namespace `wag:`, or `client:` while `client_credentials` is on. */
   isReservedPersonSubject(sub: string): boolean {
+    if (isWorkloadSubject(sub)) return true;
     return this.isClientCredentialsEnabled() && sub.startsWith('client:');
   }
 
@@ -1967,19 +2025,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
-  /** Whether `/oauth/token` redeems ID-JAGs (`urn:ietf:params:oauth:grant-type:jwt-bearer`): `auth.idJag` is set. */
-  isIdJagEnabled(): boolean {
-    return this.idJagOptions !== undefined;
-  }
-
-  private get idJagOptions(): IdJagOptions | undefined {
-    return (this.options as { idJag?: IdJagOptions }).idJag;
+  /** `auth.assertionGrants`: the issuers whose JWT authorization grants `/oauth/token` redeems. */
+  get assertionGrantsOptions(): AssertionGrantsOptions | undefined {
+    return isOrchestratedMode(this.options) ? this.options.assertionGrants : undefined;
   }
 
   /**
    * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4): the client authenticates as
    * registered (a public client by its id alone), the ID-JAG is verified for it, and the access token names the
-   * ID-JAG's subject (after the issuer's `subjectPrefix`), its client, and the ID-JAG's scopes within
+   * ID-JAG's subject (after its entry's `subjectPrefix`), its client, and the ID-JAG's scopes within
    * `allowedScopes`. Its audience is this server. No refresh token: the client presents the ID-JAG again (§4.4.3).
    */
   async issueIdJagToken(request: {
@@ -1993,7 +2047,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     isThisResource(resource: string): boolean;
     dpopJkt?: string;
   }): Promise<TokenResponse | { error: string; error_description: string }> {
-    const options = this.idJagOptions;
+    const options = this.assertionGrantsOptions;
     if (!options) {
       return { error: 'unsupported_grant_type', error_description: 'This server does not accept identity assertions' };
     }
@@ -2001,9 +2055,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (authenticated) return authenticated;
 
     this.idJagVerifier ??= new IdJagVerifier(options);
-    let claims: Awaited<ReturnType<IdJagVerifier['verify']>>;
+    const verifier = this.idJagVerifier;
+    let verified: Awaited<ReturnType<IdJagVerifier['verify']>>;
     try {
-      claims = await this.idJagVerifier.verify({
+      verified = await verifier.verify({
         assertion: request.assertion,
         audience: request.issuer,
         clientId: request.clientId,
@@ -2014,6 +2069,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.warn(`Identity assertion refused at token endpoint: ${err.reason}`);
       return { error: 'invalid_grant', error_description: err.message };
     }
+    const { claims, entry } = verified;
     if (claims.cnf !== undefined && (claims.cnf.jkt === undefined || claims.cnf.jkt !== request.dpopJkt)) {
       return {
         error: 'invalid_grant',
@@ -2021,7 +2077,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
-    const subject = this.idJagVerifier.subjectOf(claims);
+    const subject = verifier.subjectOf(entry, claims.sub);
     if (subject === undefined || isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
       return { error: 'invalid_grant', error_description: 'The identity assertion names a reserved subject' };
     }
