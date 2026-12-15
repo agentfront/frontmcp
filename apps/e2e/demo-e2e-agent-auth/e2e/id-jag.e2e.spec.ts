@@ -169,6 +169,41 @@ describe('ID-JAG (SEP-990)', () => {
     ).rejects.toThrow(/is not an https URL/);
   });
 
+  it('gives the caller a tenant the identity provider may name, and refuses another with invalid_grant', async () => {
+    const metadata = (await (await fetch(`${baseUrl}/.well-known/oauth-authorization-server`)).json()) as {
+      issuer: string;
+      token_endpoint: string;
+    };
+    const tokenEndpoint = metadata.token_endpoint;
+    const token = await redeemIdJag({
+      tokenEndpoint,
+      clientId: AGENT_ID,
+      clientSecret: AGENT_SECRET,
+      assertion: await signIdJag({ aud: metadata.issuer, scope: 'chat.read', tenant: 'acme' }),
+    });
+
+    const client = await McpTestClient.create({
+      baseUrl,
+      transport: 'streamable-http',
+      auth: { token: token.access_token },
+    }).buildAndConnect();
+    try {
+      const result = await client.tools.call('whoami', {});
+      expect(result).toBeSuccessful();
+      expect(result.json<{ sub: string; tenant: string | null }>()).toMatchObject({ sub: 'U-dana', tenant: 'acme' });
+    } finally {
+      await client.disconnect();
+    }
+
+    const failure = redeemIdJag({
+      tokenEndpoint,
+      clientId: AGENT_ID,
+      clientSecret: AGENT_SECRET,
+      assertion: await signIdJag({ aud: metadata.issuer, scope: 'chat.read', tenant: 'globex' }),
+    });
+    await expect(failure).rejects.toMatchObject({ error: 'invalid_grant' });
+  });
+
   it('refuses an ID-JAG issued for another authorization server with invalid_grant', async () => {
     const failure = redeemIdJag({
       tokenEndpoint: `${baseUrl}/oauth/token`,

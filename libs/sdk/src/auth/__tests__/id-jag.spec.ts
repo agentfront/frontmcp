@@ -212,17 +212,46 @@ describe('ID-JAG grant (SEP-990)', () => {
     expect(posing.body['error']).toBe('invalid_grant');
   });
 
+  it('puts the asserted tenant in the token only when its issuer may name it', async () => {
+    const server = await serverWith({
+      tenant: 'tenant',
+      idJag: {
+        issuers: [
+          { issuer: IDP, jwks: { keys: [idpJwk] }, subjectPrefix: 'acme:', tenants: ['acme'] },
+          { issuer: 'https://other.idp.example', jwks: { keys: [idpJwk] }, subjectPrefix: 'other:' },
+        ],
+      },
+    });
+
+    const issued = await redeem(server, await idJag({ tenant: 'acme' }));
+    expect(issued.status).toBe(200);
+    expect(decodeJwtPayload(issued.body['access_token'] as string)['tenant']).toBe('acme');
+
+    for (const claims of [{ tenant: 'globex' }, { iss: 'https://other.idp.example', tenant: 'acme' }]) {
+      const refused = await redeem(server, await idJag(claims));
+      expect(refused.status).toBe(400);
+      expect(refused.body['error']).toBe('invalid_grant');
+    }
+  });
+
   it.each([
     ['two issuers without a subjectPrefix', [{}, {}]],
     ['two issuers with the same subjectPrefix', [{ subjectPrefix: 'acme:' }, { subjectPrefix: 'acme:' }]],
     ['an http jwksUri off this machine', [{ jwks: undefined, jwksUri: 'http://acme.idp.example/keys' }]],
+    [
+      'two issuers listing the same tenant',
+      [
+        { subjectPrefix: 'acme:', tenants: ['acme'] },
+        { subjectPrefix: 'other:', tenants: ['acme'] },
+      ],
+    ],
   ])('refuses to start with %s', async (_case, overrides) => {
     const issuers = overrides.map((override, index) => ({
       issuer: `${IDP}/${index}`,
       jwks: { keys: [idpJwk] },
       ...override,
     }));
-    await expect(serverWith({ idJag: { issuers } })).rejects.toThrow(/subjectPrefix|jwksUri/);
+    await expect(serverWith({ idJag: { issuers } })).rejects.toThrow(/subjectPrefix|jwksUri|tenant/);
   });
 
   it('refuses a client with a wrong secret, an unknown client, and one that did not declare the grant', async () => {

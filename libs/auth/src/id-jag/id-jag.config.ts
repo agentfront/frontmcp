@@ -28,3 +28,16 @@ export function idJagSubjectOverlap(issuers: readonly IdJagIssuerConfig[]): stri
   }
   return undefined;
 }
+
+/** Why two issuers could put their users in one tenant, or undefined: no tenant is listed by more than one issuer. */
+export function idJagTenantOverlap(issuers: readonly IdJagIssuerConfig[]): string | undefined {
+  const listedBy = new Map<string, string>();
+  for (const { issuer, tenants = [] } of issuers) {
+    for (const tenant of new Set(tenants)) {
+      const other = listedBy.get(tenant);
+      if (other !== undefined) return `tenant '${tenant}' is listed by both '${other}' and '${issuer}'`;
+      listedBy.set(tenant, issuer);
+    }
+  }
+  return undefined;
+}
