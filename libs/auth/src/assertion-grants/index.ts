@@ -184,3 +184,13 @@ export {
   type WagEntryBinding,
   type WagStore,
 } from './wag/wag.store';
+export {
+  wagClientCredentials,
+  wagProofMatches,
+  wagResourceListed,
+  wagResourceOf,
+  type WagClientCredentialsDecision,
+  type WagClientCredentialsInput,
+  type WagResourceMatcher,
+} from './wag/wag.request';
+export { wagEntriesOf, wagEntryBindingOf, wagTenantClaimFor, wagTenantSetupProblem } from './wag/wag.setup';

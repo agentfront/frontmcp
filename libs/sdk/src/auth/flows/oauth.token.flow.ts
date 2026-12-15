@@ -67,7 +67,9 @@ import {
   ID_JAG_NOT_REDEEMED_DESCRIPTION,
   JWT_BEARER_GRANT_TYPE,
   redeemsIdJags,
+  wagClientCredentials,
   wagErrorResponse,
+  wagResourceOf,
   type ClientAssertionInput,
   type WagEndpointRefusal,
   type WagErrorResponse,
@@ -769,7 +771,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       return;
     }
     const audience = localAuth.assertionGrantResource(this.rawInput.request);
-    const resource = wagResourceOf(body.resource, audience);
+    const resource = wagResourceOf(body.resource, audience, resourceUriMatches);
     if ('refusal' in resource) {
       refuse(resource.refusal);
       return;
@@ -794,12 +796,13 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     body: z.infer<typeof jwtBearerGrant>,
     localAuth: LocalPrimaryAuth,
   ): Promise<boolean> {
-    const presented = body.client_secret !== undefined || body.client_assertion !== undefined;
-    if (!presented) return true;
-    if (
-      this.state.basicAndBodyClientAuth ||
-      (body.client_secret !== undefined && body.client_assertion !== undefined)
-    ) {
+    const credentials = wagClientCredentials({
+      clientSecret: body.client_secret,
+      clientAssertion: body.client_assertion,
+      basicAndBody: this.state.basicAndBodyClientAuth,
+    });
+    if (credentials === 'none') return true;
+    if (credentials === 'conflicting') {
       this.respondWithTokenError('invalid_request', 'Use one client authentication method');
       return false;
     }
@@ -941,25 +944,6 @@ function parseUrl(value: string): URL | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** The one `resource` of a WAG request, or why it is refused: missing, repeated, not an absolute URL, or not this server's. */
-function wagResourceOf(
-  value: string | string[] | undefined,
-  canonical: string,
-): { value: string } | { refusal: WagEndpointRefusal } {
-  if (Array.isArray(value) && value.length > 1) return { refusal: 'resource_repeated' };
-  const resource = Array.isArray(value) ? value[0] : value;
-  if (resource === undefined || resource === '') return { refusal: 'resource_missing' };
-  if (resource.includes('#')) return { refusal: 'resource_invalid' };
-  const url = parseUrl(resource);
-  if (url === undefined || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
-    return { refusal: 'resource_invalid' };
-  }
-  // A query is accepted only when the canonical resource has the same one
-  if (url.search !== (parseUrl(canonical)?.search ?? '')) return { refusal: 'resource_mismatch' };
-  if (!resourceUriMatches(resource, canonical)) return { refusal: 'resource_mismatch' };
-  return { value: resource };
 }
 
 export { OauthTokenFlow };

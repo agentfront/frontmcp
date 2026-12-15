@@ -11,8 +11,10 @@ import {
   wagGrantScope,
   wagJtiStorageKey,
   wagLogValue,
+  wagProofMatches,
   wagReplayKey,
   wagReplayTtlSeconds,
+  wagResourceListed,
   WagVerifier,
   type AssertionGrantsOptions,
   type WagAgentAdmission,
@@ -175,8 +177,10 @@ export class WagRedeemer {
     audit.jtiSha256 = wagJtiStorageKey(claims.jti);
     audit.keyFetchMs = verified.keyFetchMs;
 
-    if (!this.resourceListed(entry, request.resource)) throw new WagRefusalError('resource_not_listed');
-    if (!proofMatches(claims, request.dpopJkt)) throw new WagRefusalError('proof_mismatch');
+    if (!wagResourceListed(entry, request.resource, resourceUriMatches)) {
+      throw new WagRefusalError('resource_not_listed');
+    }
+    if (!wagProofMatches(claims, request.dpopJkt)) throw new WagRefusalError('proof_mismatch');
     await this.checkEntryRate(entry);
 
     const requested = parseWagScope(request.scope);
@@ -215,12 +219,6 @@ export class WagRedeemer {
       audit.keyFetchMs = error.keyFetchMs;
       throw new WagRefusalError(error.reason, { cause: error });
     }
-  }
-
-  /** An entry that lists `resources` issues tokens only for a listed one. */
-  private resourceListed(entry: WagGrantEntry, resource: string): boolean {
-    if (entry.resources === undefined) return true;
-    return entry.resources.some((listed) => resourceUriMatches(resource, listed));
   }
 
   private async checkEntryRate(entry: WagGrantEntry): Promise<void> {
@@ -333,15 +331,6 @@ export class WagRedeemer {
     if (audit.outcome === 'accepted') this.deps.logger.info('WAG redemption', fields);
     else this.deps.logger.warn('WAG redemption', fields);
   }
-}
-
-/** Whether a grant bound to a key (`cnf.jkt`) came with a DPoP proof of that key. */
-function proofMatches(claims: WagClaims, dpopJkt: string | undefined): boolean {
-  if (!Object.hasOwn(claims, 'cnf')) return true;
-  const confirmation = claims['cnf'];
-  if (typeof confirmation !== 'object' || confirmation === null) return false;
-  const jkt = (confirmation as Record<string, unknown>)['jkt'];
-  return typeof jkt === 'string' && jkt === dpopJkt;
 }
 
 /** The unverified `iss`, `sub` and `jti` hash of a grant, for the audit of a refusal. */

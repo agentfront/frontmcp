@@ -2,10 +2,8 @@ import {
   bindWagEntry,
   checkWagEntryBinding,
   claimWagKey,
-  resolveTenant,
-  WAG_PROFILE,
-  WAG_TOKEN_RESERVED_CLAIMS,
-  wagAccessTokenClaims,
+  wagEntryBindingOf,
+  wagTenantSetupProblem,
   type AssertionGrantsOptions,
   type TenantResolver,
   type WagGrantEntry,
@@ -32,30 +30,7 @@ export class WagStartupError extends Error {
   }
 }
 
-/**
- * The `wag` entries of `auth.assertionGrants`.
- * @experimental
- */
-export function wagEntriesOf(grants: AssertionGrantsOptions | undefined): WagGrantEntry[] {
-  return (grants?.issuers ?? []).filter((entry): entry is WagGrantEntry => entry.profile === WAG_PROFILE);
-}
-
-/**
- * The claim a WAG token carries its tenant in: a string `auth.tenant`, else `assertionGrants.tenantClaim`.
- * @experimental
- */
-export function wagTenantClaimFor(
-  grants: AssertionGrantsOptions,
-  tenant: TenantResolver | undefined,
-): string | undefined {
-  return typeof tenant === 'string' ? tenant : grants.tenantClaim;
-}
-
-/** Every tenant a WAG entry can give a token: its `tenant`, or each tenant `audTenants` maps to. */
-function tenantsOf(entry: WagGrantEntry): string[] {
-  if (entry.tenant !== undefined) return [entry.tenant];
-  return [...new Set(Object.values(entry.audTenants ?? {}))];
-}
+export { wagEntriesOf, wagTenantClaimFor } from '@frontmcp/auth';
 
 /**
  * Refuse a tenant setup in which the server could not read back the tenant of the WAG tokens it issues.
@@ -67,60 +42,8 @@ export function checkWagTenantSetup(
   tenant: TenantResolver | undefined,
   issuingServer: Readonly<Record<string, unknown>>,
 ): void {
-  const tenanted = wagEntriesOf(grants).filter((entry) => tenantsOf(entry).length > 0);
-  const first = tenanted[0];
-  if (first === undefined) return;
-  if (tenant === undefined) {
-    throw new WagStartupError(
-      `auth.assertionGrants entry '${first.id}' names a tenant, so auth.tenant must name the claim that carries it`,
-    );
-  }
-  const claim = wagTenantClaimFor(grants, tenant);
-  if (claim === undefined) {
-    throw new WagStartupError(
-      'auth.tenant is a function, so auth.assertionGrants.tenantClaim must name the claim WAG tokens carry the tenant in',
-    );
-  }
-  if (WAG_TOKEN_RESERVED_CLAIMS.includes(claim) || Object.hasOwn(issuingServer, claim)) {
-    throw new WagStartupError(`WAG tokens cannot carry their tenant in '${claim}', a claim they use for another value`);
-  }
-  for (const entry of tenanted) {
-    for (const value of tenantsOf(entry)) {
-      if (readBackTenant(entry, claim, value, tenant, issuingServer) !== value) {
-        throw new WagStartupError(
-          `auth.tenant does not read the tenant of auth.assertionGrants entry '${entry.id}' back from the claim ` +
-            `'${claim}' of its tokens`,
-        );
-      }
-    }
-  }
-}
-
-/** The tenant `auth.tenant` reads from a sample WAG token of `entry` carrying `value` in `claim`. */
-function readBackTenant(
-  entry: WagGrantEntry,
-  claim: string,
-  value: string,
-  tenant: TenantResolver,
-  issuingServer: Readonly<Record<string, unknown>>,
-): string | undefined {
-  const sample = wagAccessTokenClaims({
-    issuer: 'https://issuer.invalid',
-    audience: 'https://resource.invalid',
-    entry: { id: entry.id, issuer: entry.issuer },
-    grantSubject: 'startup-check',
-    scopes: [],
-    tenant: { claim, value },
-    issuingServer,
-    issuedAt: 0,
-    ttlSeconds: 1,
-    jti: 'startup-check',
-  });
-  try {
-    return resolveTenant(sample, tenant);
-  } catch {
-    return undefined;
-  }
+  const problem = wagTenantSetupProblem(grants, tenant, issuingServer);
+  if (problem !== undefined) throw new WagStartupError(problem);
 }
 
 /**
@@ -249,13 +172,7 @@ export interface WagBindingSetup {
 export async function bindStaticWagEntries(setup: WagBindingSetup, entries: readonly WagGrantEntry[]): Promise<void> {
   let warned = false;
   for (const entry of entries) {
-    const binding = {
-      id: entry.id,
-      issuer: entry.issuer,
-      ...(entry.match !== undefined && { match: entry.match }),
-      ...(entry.tenant !== undefined && { tenant: entry.tenant }),
-      ...(entry.audTenants !== undefined && { audTenants: entry.audTenants }),
-    };
+    const binding = wagEntryBindingOf(entry);
     let conflict: string | undefined;
     try {
       conflict = await bindWagEntry(setup.store, binding);
