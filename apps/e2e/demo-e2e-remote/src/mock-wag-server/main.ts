@@ -115,7 +115,7 @@ async function forward(request: IncomingMessage, response: ServerResponse): Prom
     headers.set(name, Array.isArray(value) ? value.join(', ') : value);
   }
   const method = request.method ?? 'GET';
-  const body = method === 'GET' || method === 'HEAD' ? undefined : await bodyOf(request);
+  const body = method === 'GET' || method === 'HEAD' ? undefined : new Uint8Array(await bodyOf(request));
   const upstream = await fetch(`http://localhost:${localMcpPort}/`, { method, headers, body });
   const answer: Record<string, string> = {};
   upstream.headers.forEach((value, name) => {
