@@ -334,6 +334,23 @@ describe('jwt-bearer dispatch by typ', () => {
   const remoteKeysServer = () =>
     serverWith({ assertionGrants: grants({ issuer: IDP, jwks: undefined, jwksUri: JWKS_URI }) });
 
+  it('answers a workload grant with invalid_grant, and keeps redeeming ID-JAGs next to a wag entry', async () => {
+    const wagEntry = {
+      profile: 'wag',
+      id: 'acme-agents',
+      issuer: 'https://wip.acme.example',
+      jwks: { keys: [idpJwk] },
+    };
+    const server = await serverWith({
+      assertionGrants: { issuers: [...grants({ issuer: IDP, subjectPrefix: 'acme:' }).issuers, wagEntry] },
+    });
+
+    const refused = await redeem(server, await idJag({ iss: wagEntry.issuer }, { typ: 'oauth-wag+jwt' }));
+    expect(refused.status).toBe(400);
+    expect(refused.body['error']).toBe('invalid_grant');
+    expect((await redeem(server, await idJag())).status).toBe(200);
+  });
+
   it.each(['OAUTH-ID-JAG+JWT', 'application/oauth-id-jag+jwt'])('takes typ %s as an ID-JAG', async (typ) => {
     const server = await serverWith();
     expect((await redeem(server, await idJag({}, { typ }))).status).toBe(200);

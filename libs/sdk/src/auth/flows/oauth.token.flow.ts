@@ -699,6 +699,9 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       case 'id-jag':
         await this.redeemIdJag(body, localAuth);
         return;
+      case 'wag':
+        this.respondWithTokenError('invalid_grant', 'This server does not redeem workload authorization grants');
+        return;
     }
   }
 
