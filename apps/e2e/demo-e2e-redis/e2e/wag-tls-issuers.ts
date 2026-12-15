@@ -1,22 +1,18 @@
 /**
  * Workload identity platforms served over HTTPS on this machine, reached by an e2e server the way it reaches a public
- * one. Each hostname resolves, through wag-public-hosts.cjs, to a documentation-range address that the server's
- * private-address check accepts; the server's fetch goes through a forward proxy (NODE_USE_ENV_PROXY with HTTPS_PROXY,
- * as behind a corporate proxy), which tunnels each CONNECT to the local TLS server of that hostname; and the server
- * trusts the test CA through NODE_EXTRA_CA_CERTS. No production check is turned off.
+ * one, through wag-public-hosts.cjs: each hostname resolves to a documentation-range address that the server's
+ * private-address check accepts, and the pinned fetch's connection to that address on port 443 goes to the local TLS
+ * server of that hostname. The hostname stays the SNI, and the server trusts the test CA through NODE_EXTRA_CA_CERTS,
+ * so the certificate checks run. No production check is turned off, and no proxy is involved.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import {
-  createServer as createHttpServer,
-  type Server as HttpServer,
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
-import { connect, type AddressInfo, type Socket } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createSecureContext } from 'node:tls';
 
 import type { JWK } from 'jose';
 
@@ -31,12 +27,12 @@ export const UNTRUSTED_ISSUER = 'https://wip-untrusted.wag-registry.example.test
 const PUBLIC_TEST_ADDRESS = '203.0.113.10';
 
 export interface TlsIssuers {
-  /** The server's environment: the DNS preload, the proxy and the CA. */
+  /** The server's environment: the DNS and connect preload, and the CA. */
   env: Record<string, string>;
   /** Every HTTPS request the platforms answered, as `https://host/path`. */
   requests: string[];
-  /** Every host:port the proxy was asked to tunnel to. */
-  tunnels: string[];
+  /** The SNI hostname of every TLS handshake the local platforms saw, trusted or not. */
+  handshakes: string[];
   stop(): Promise<void>;
 }
 
@@ -44,62 +40,43 @@ export interface TlsIssuers {
 export async function startTlsIssuers(jwk: JWK): Promise<TlsIssuers> {
   const folder = mkdtempSync(join(tmpdir(), 'wag-tls-issuers-'));
   const requests: string[] = [];
-  const tunnels: string[] = [];
+  const handshakes: string[] = [];
   const trustedHosts = [hostOf(TLS_ISSUER), hostOf(DOWN_ISSUER)];
   const untrustedHost = hostOf(UNTRUSTED_ISSUER);
 
   const trustedCa = makeCa(folder, 'trusted-ca');
   const untrustedCa = makeCa(folder, 'untrusted-ca');
-  const trusted = await listen(
-    createHttpsServer(makeLeaf(folder, 'trusted', trustedCa, trustedHosts), platform(jwk, requests)),
-  );
-  const untrusted = await listen(
-    createHttpsServer(makeLeaf(folder, 'untrusted', untrustedCa, [untrustedHost]), platform(jwk, requests)),
-  );
+  const serve = async (certificate: { key: Buffer; cert: Buffer }) => {
+    const context = createSecureContext(certificate);
+    const options = {
+      ...certificate,
+      SNICallback: (servername: string, done: (error: Error | null, context: typeof context) => void) => {
+        handshakes.push(servername);
+        done(null, context);
+      },
+    };
+    return listen(createHttpsServer(options, platform(jwk, requests)));
+  };
+  const trusted = await serve(makeLeaf(folder, 'trusted', trustedCa, trustedHosts));
+  const untrusted = await serve(makeLeaf(folder, 'untrusted', untrustedCa, [untrustedHost]));
   const portOf = new Map<string, number>([
     ...trustedHosts.map((host): [string, number] => [host, portOfServer(trusted)]),
     [untrustedHost, portOfServer(untrusted)],
   ]);
 
-  const proxy = createHttpServer();
-  const tunnelSockets = new Set<Socket>();
-  proxy.on('connect', (request, clientSocket: Socket, head) => {
-    const target = String(request.url);
-    tunnels.push(target);
-    const port = portOf.get(target.split(':')[0]);
-    if (port === undefined) {
-      clientSocket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
-      return;
-    }
-    const upstream = connect(port, '127.0.0.1', () => {
-      tunnelSockets.add(upstream);
-      tunnelSockets.add(clientSocket);
-      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      upstream.write(head);
-      upstream.pipe(clientSocket);
-      clientSocket.pipe(upstream);
-    });
-    upstream.on('error', () => clientSocket.destroy());
-    clientSocket.on('error', () => upstream.destroy());
-  });
-  await listen(proxy);
-
   const preload = join(__dirname, 'wag-public-hosts.cjs');
-  const publicHosts = [...portOf.keys()].map((host) => `${host}=${PUBLIC_TEST_ADDRESS}`).join(',');
+  const hosts = [...portOf.keys()];
   return {
     env: {
       NODE_OPTIONS: `${process.env['NODE_OPTIONS'] ?? ''} --require ${preload}`.trim(),
-      WAG_E2E_PUBLIC_HOSTS: publicHosts,
-      NODE_USE_ENV_PROXY: '1',
-      HTTPS_PROXY: `http://127.0.0.1:${portOfServer(proxy)}`,
-      NO_PROXY: 'localhost,127.0.0.1',
+      WAG_E2E_PUBLIC_HOSTS: hosts.map((host) => `${host}=${PUBLIC_TEST_ADDRESS}`).join(','),
+      WAG_E2E_LOCAL_TLS_PORTS: hosts.map((host) => `${host}=${portOf.get(host)}`).join(','),
       NODE_EXTRA_CA_CERTS: trustedCa.certPath,
     },
     requests,
-    tunnels,
+    handshakes,
     stop: async () => {
-      for (const socket of tunnelSockets) socket.destroy();
-      for (const server of [proxy, trusted, untrusted]) {
+      for (const server of [trusted, untrusted]) {
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
@@ -197,11 +174,11 @@ function hostOf(issuer: string): string {
   return new URL(issuer).hostname;
 }
 
-async function listen<T extends HttpServer | HttpsServer>(server: T): Promise<T> {
+async function listen(server: HttpsServer): Promise<HttpsServer> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return server;
 }
 
-function portOfServer(server: HttpServer | HttpsServer): number {
+function portOfServer(server: HttpsServer): number {
   return (server.address() as AddressInfo).port;
 }

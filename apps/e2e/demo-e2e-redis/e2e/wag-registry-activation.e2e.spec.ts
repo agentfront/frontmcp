@@ -1,7 +1,8 @@
 /**
  * E2E: a tenant administrator's pending WAG registry entry (`discovery: true`) activates on the first grant carrying
  * its activation value, once the platform's discovery document and keys are fetched over HTTPS (wag-tls-issuers.ts:
- * public DNS answer, forward proxy, test CA trusted through NODE_EXTRA_CA_CERTS); then grants from it are redeemed.
+ * public DNS answer, pinned connection redirected to a local TLS server, test CA trusted through NODE_EXTRA_CA_CERTS);
+ * then grants from it are redeemed.
  * An entry whose discovery answers 503, and one whose certificate comes from a CA the server does not trust, stay
  * pending. Runs on SQLite token storage, so it needs no Docker.
  */
@@ -67,7 +68,8 @@ describe('WAG registry pending entry activation over HTTPS discovery', () => {
 
     const activated = await redeemAt(server, await grant(key, { iss: TLS_ISSUER, aud_tenant: activationValue }));
     expect(activated.status).toBe(200);
-    expect(new Set(issuers?.tunnels)).toEqual(new Set(['wip-tls.wag-registry.example.test:443']));
+    // Every handshake came through the redirect of the pinned connection, with the hostname as SNI
+    expect(new Set(issuers?.handshakes)).toEqual(new Set(['wip-tls.wag-registry.example.test']));
     expect(issuers?.requests).toEqual([`${TLS_ISSUER}/.well-known/openid-configuration`, `${TLS_ISSUER}/jwks`]);
     expect(await registry(server, rootToken, { op: 'get', id: 'tls-platform' })).toMatchObject({
       result: { status: 'active', requiresActivationAudTenant: true, tenant: 'tenant-a' },
@@ -93,7 +95,7 @@ describe('WAG registry pending entry activation over HTTPS discovery', () => {
     const withValue = await redeemAt(server, await grant(key, { iss: issuer, aud_tenant: activationValue }));
     expect(withValue.status).toBe(503);
     expect(withValue.body['error']).toBe('temporarily_unavailable');
-    expect(issuers?.tunnels).toContain(`${new URL(issuer).hostname}:443`);
+    expect(issuers?.handshakes).toContain(new URL(issuer).hostname);
     expect(await statusOf(id)).toBe('pending');
 
     const withoutValue = await redeemAt(server, await grant(key, { iss: issuer }));
