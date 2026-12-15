@@ -111,9 +111,10 @@ const WEAK_KEY_WARNING = `
 `;
 
 export class JwksService {
-  private readonly opts: Required<Omit<JwksServiceOptions, 'logger'>>;
+  private readonly opts: Required<Omit<JwksServiceOptions, 'logger' | 'onProviderMetadata'>>;
 
   private readonly logger: AuthLogger;
+  private readonly onProviderMetadata: JwksServiceOptions['onProviderMetadata'];
   private warnedProviders = new Set<string>();
 
   // The keys this server's own tokens verify with (see setPublicJwks)
@@ -127,6 +128,7 @@ export class JwksService {
 
   constructor(opts?: JwksServiceOptions) {
     this.logger = opts?.logger ?? noopAuthLogger;
+    this.onProviderMetadata = opts?.onProviderMetadata;
     this.opts = {
       providerJwksTtlMs: opts?.providerJwksTtlMs ?? 6 * 60 * 60 * 1000, // 6h
       networkTimeoutMs: opts?.networkTimeoutMs ?? 5000, // 5s
@@ -486,6 +488,7 @@ export class JwksService {
     if (fromWellKnown?.keys?.length) return fromWellKnown;
     for (const document of ['oauth-authorization-server', 'openid-configuration']) {
       const meta = await this.tryFetchAsMeta(`${issuer}/.well-known/${document}`);
+      if (meta && typeof meta === 'object' && !Array.isArray(meta)) this.reportMetadata(meta, ref.id);
       const uri = meta && typeof meta === 'object' && meta['jwks_uri'] ? String(meta['jwks_uri']) : undefined;
       if (uri) {
         const fromMeta = await this.tryFetchJwks(ref.id, uri);
@@ -510,6 +513,15 @@ export class JwksService {
       /* empty */
     }
     return undefined;
+  }
+
+  /** Hands a fetched metadata document to `onProviderMetadata`; what that callback throws is ignored. */
+  private reportMetadata(metadata: Record<string, unknown>, providerId: string): void {
+    try {
+      this.onProviderMetadata?.(metadata, providerId);
+    } catch {
+      /* the callback only observes the document */
+    }
   }
 
   private async tryFetchAsMeta(url: string): Promise<Record<string, unknown> | undefined> {

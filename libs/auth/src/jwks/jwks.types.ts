@@ -9,6 +9,11 @@ export type JwksServiceOptions = {
   networkTimeoutMs?: number;
   /** Optional logger. If not provided, logging is disabled. */
   logger?: AuthLogger;
+  /**
+   * Called with each authorization server or OpenID metadata document fetched while looking for a provider's keys,
+   * and the provider's id. An error it throws is ignored.
+   */
+  onProviderMetadata?: (metadata: Readonly<Record<string, unknown>>, providerId: string) => void;
 };
 
 /** Rich descriptor used by verification & fetching */
