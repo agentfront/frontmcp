@@ -1,0 +1,183 @@
+import type { LookupAddress } from 'node:dns';
+
+import type { JSONWebKeySet } from 'jose';
+
+import { isRedirectResponse, readTextWithLimit, type PinnedFetch } from '@frontmcp/utils';
+
+import { fetchPinnedTo, resolveAndCheckHostname } from '../../cimd/cimd.validator';
+import { isWagLoopbackHost, wagKeyUrlProblem, wagLoopbackAllowed, type WagEntryContext } from './wag.config';
+import { WAG_FETCH_MAX_BYTES, WAG_FETCH_TIMEOUT_MS, WAG_MAX_KEYS } from './wag.constants';
+
+const ACCEPTED_MEDIA_TYPES = ['application/json', 'application/jwk-set+json'];
+
+/**
+ * A discovery or key fetch that failed; the grant it served is refused with `key_fetch_failed`.
+ * @experimental
+ */
+export class WagFetchError extends Error {
+  constructor(
+    readonly url: string,
+    detail: string,
+    options?: { cause?: unknown },
+  ) {
+    super(`Fetching ${url} failed: ${detail}`, options);
+    this.name = 'WagFetchError';
+  }
+}
+
+/**
+ * The outcome of the private-address check on a hostname.
+ * @experimental
+ */
+export interface WagHostCheck {
+  allowed: boolean;
+  reason: string;
+  /** The checked addresses: the only ones the fetch connects to. */
+  addresses?: LookupAddress[];
+}
+
+/**
+ * The network pieces the WAG fetcher uses; replaced in tests only.
+ * @experimental
+ */
+export interface WagFetchDeps {
+  /** Resolves a hostname and refuses private, loopback, link-local and shared addresses in every form. */
+  resolveHost?: (hostname: string) => Promise<WagHostCheck>;
+  /** The `fetch` that connects only to the checked addresses. */
+  fetchFor?: (addresses: readonly LookupAddress[] | undefined) => PinnedFetch;
+  timeoutMs?: number;
+}
+
+/**
+ * The entry settings a fetch obeys.
+ * @experimental
+ */
+export interface WagFetchScope extends WagEntryContext {
+  allowLoopback?: boolean;
+}
+
+/**
+ * Fetch a JSON document for a WAG entry through the pinned, address-checked fetcher, with no redirect, 5 s and 64 KiB.
+ * @experimental
+ * @throws WagFetchError on any failure
+ */
+export async function fetchWagJson(url: string, scope: WagFetchScope = {}, deps: WagFetchDeps = {}): Promise<unknown> {
+  const urlProblem = wagKeyUrlProblem(url, scope.allowLoopback, scope);
+  if (urlProblem) throw new WagFetchError(url, `the URL ${urlProblem}`);
+  const { hostname } = new URL(url);
+  const isAllowedLoopback = wagLoopbackAllowed(scope.allowLoopback, scope) && isWagLoopbackHost(hostname);
+
+  const controller = new AbortController();
+  const timeoutMs = deps.timeoutMs ?? WAG_FETCH_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let addresses: LookupAddress[] | undefined;
+    if (!isAllowedLoopback) {
+      const check = await (deps.resolveHost ?? resolveAndCheckHostname)(hostname);
+      if (!check.allowed) throw new WagFetchError(url, `the host is refused: ${check.reason}`);
+      addresses = check.addresses;
+    }
+    const fetchChecked = (deps.fetchFor ?? fetchPinnedTo)(addresses);
+    const response = await fetchChecked(url, {
+      method: 'GET',
+      headers: { accept: ACCEPTED_MEDIA_TYPES.join(', ') },
+      signal: controller.signal,
+      redirect: 'manual',
+    });
+    if (isRedirectResponse(response)) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new WagFetchError(url, `redirects are refused (HTTP ${response.status})`);
+    }
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new WagFetchError(url, `HTTP ${response.status}`);
+    }
+    const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (!ACCEPTED_MEDIA_TYPES.includes(mediaType)) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new WagFetchError(url, `content-type '${mediaType}' is not JSON`);
+    }
+    const text = await readTextWithLimit(response, WAG_FETCH_MAX_BYTES);
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    if (error instanceof WagFetchError) throw error;
+    const detail = controller.signal.aborted ? `no response within ${timeoutMs} ms` : errorMessage(error);
+    throw new WagFetchError(url, detail, { cause: error });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetch a WAG entry's key set: a JWK Set of at most 20 keys.
+ * @experimental
+ * @throws WagFetchError on any failure
+ */
+export async function fetchWagKeySet(
+  url: string,
+  scope: WagFetchScope = {},
+  deps: WagFetchDeps = {},
+): Promise<JSONWebKeySet> {
+  const document = await fetchWagJson(url, scope, deps);
+  if (!isObject(document) || !Array.isArray(document['keys'])) throw new WagFetchError(url, 'not a JWK Set');
+  const keys: unknown[] = document['keys'];
+  if (keys.length > WAG_MAX_KEYS) throw new WagFetchError(url, `${keys.length} keys, at most ${WAG_MAX_KEYS}`);
+  if (!keys.every(isObject)) throw new WagFetchError(url, 'a key is not a JSON object');
+  return { keys } as JSONWebKeySet;
+}
+
+/**
+ * The metadata URLs discovery tries, in order: OpenID Connect Discovery (appended), then RFC 8414 (inserted).
+ * @experimental
+ */
+export function wagDiscoveryUrls(issuer: string): [string, string] {
+  const { origin, pathname } = new URL(issuer);
+  const issuerWithoutSlash = issuer.endsWith('/') ? issuer.slice(0, -1) : issuer;
+  const pathWithoutSlash = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  return [
+    `${issuerWithoutSlash}/.well-known/openid-configuration`,
+    `${origin}/.well-known/oauth-authorization-server${pathWithoutSlash}`,
+  ];
+}
+
+/**
+ * The `jwks_uri` of the first metadata document whose `issuer` is byte-identical to the entry's (WAG §6.1).
+ * @experimental
+ * @throws WagFetchError when neither document qualifies
+ */
+export async function discoverWagJwksUri(
+  issuer: string,
+  scope: WagFetchScope = {},
+  deps: WagFetchDeps = {},
+): Promise<string> {
+  const failures: string[] = [];
+  for (const url of wagDiscoveryUrls(issuer)) {
+    try {
+      const document = await fetchWagJson(url, scope, deps);
+      if (!isObject(document) || document['issuer'] !== issuer) {
+        failures.push(`${url}: its issuer is not '${issuer}'`);
+        continue;
+      }
+      const jwksUri = document['jwks_uri'];
+      if (typeof jwksUri !== 'string') {
+        failures.push(`${url}: no jwks_uri`);
+        continue;
+      }
+      const urlProblem = wagKeyUrlProblem(jwksUri, scope.allowLoopback, scope);
+      if (urlProblem) throw new WagFetchError(url, `its jwks_uri ${urlProblem}`);
+      return jwksUri;
+    } catch (error) {
+      if (!(error instanceof WagFetchError)) throw error;
+      failures.push(error.message);
+    }
+  }
+  throw new WagFetchError(issuer, `no metadata document names this issuer (${failures.join('; ')})`);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
