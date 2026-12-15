@@ -43,7 +43,7 @@ export type WagPolicy = (context: WagPolicyContext) => WagPolicyResult | Promise
  * A Workload Identity Provider whose Workload Authorization Grants this server accepts.
  * @experimental
  */
-export interface WagEntryOptions {
+export interface WagGrantEntry {
   profile: 'wag';
   /** Immutable, `[a-z0-9-]{1,64}`, unique across every entry, and never reused after the entry is removed. */
   id: string;
@@ -73,4 +73,6 @@ export interface WagEntryOptions {
   accessTokenTtlSeconds?: number;
   /** The longest an accepted grant may live, `exp - iat` (default 300, max 300). */
   maxAssertionLifetimeSeconds?: number;
+  /** A stored entry's revision; a configured entry has none. */
+  version?: number;
 }

@@ -1,5 +1,6 @@
 import { classifyIpAddress, isProduction } from '@frontmcp/utils';
 
+import { WAG_PROFILE } from '../assertion-grants.constants';
 import {
   WAG_MAX_ACCESS_TOKEN_TTL_SECONDS,
   WAG_MAX_ASSERTION_LIFETIME_SECONDS,
@@ -7,7 +8,7 @@ import {
   WAG_RESERVED_MATCH_CLAIMS,
   WAG_SIGNING_ALGORITHMS,
 } from './wag.constants';
-import type { WagEntryOptions, WagMatch } from './wag.types';
+import type { WagGrantEntry, WagMatch } from './wag.types';
 
 /** @experimental */
 export const WAG_ENTRY_ID_PATTERN = /^[a-z0-9-]{1,64}$/;
@@ -133,7 +134,7 @@ export function wagScopeProblem(scope: string): string | undefined {
  * Every reason a WAG entry cannot be used, beyond its field types; empty when it can.
  * @experimental
  */
-export function wagEntryProblems(entry: WagEntryOptions, context: WagEntryContext = {}): string[] {
+export function wagEntryProblems(entry: WagGrantEntry, context: WagEntryContext = {}): string[] {
   const problems: string[] = [];
   if (!WAG_ENTRY_ID_PATTERN.test(entry.id)) problems.push('id must match [a-z0-9-]{1,64}');
   const issuerProblem = wagIssuerProblem(entry.issuer, entry.allowLoopback, context);
@@ -186,7 +187,7 @@ function wagAudTenantsProblems(audTenants: Record<string, string>): string[] {
   return [];
 }
 
-function wagLifetimeProblems(entry: WagEntryOptions): string[] {
+function wagLifetimeProblems(entry: WagGrantEntry): string[] {
   const problems: string[] = [];
   const { accessTokenTtlSeconds, maxAssertionLifetimeSeconds } = entry;
   if (accessTokenTtlSeconds !== undefined && !isWithin(accessTokenTtlSeconds, WAG_MAX_ACCESS_TOKEN_TTL_SECONDS)) {
@@ -211,9 +212,8 @@ function isWithin(value: number, max: number): boolean {
  */
 export interface WagOverlapCandidate {
   profile: string;
-  id?: string;
   issuer: string;
-  match?: WagMatch;
+  match?: unknown;
 }
 
 /**
@@ -221,36 +221,22 @@ export interface WagOverlapCandidate {
  * @experimental
  */
 export function wagEntryOverlap(entries: readonly WagOverlapCandidate[]): string | undefined {
-  const byIssuer = new Map<string, WagOverlapCandidate[]>();
+  const byIssuer = new Map<string, Array<WagMatch | undefined>>();
   for (const entry of entries) {
-    if (entry.profile !== 'wag') continue;
-    const group = byIssuer.get(entry.issuer) ?? [];
-    group.push(entry);
-    byIssuer.set(entry.issuer, group);
+    if (entry.profile !== WAG_PROFILE) continue;
+    const matches = byIssuer.get(entry.issuer) ?? [];
+    matches.push(entry.match as WagMatch | undefined);
+    byIssuer.set(entry.issuer, matches);
   }
-  for (const [issuer, group] of byIssuer) {
-    if (group.length < 2) continue;
-    if (group.some((entry) => entry.match === undefined)) {
+  for (const [issuer, matches] of byIssuer) {
+    if (matches.length < 2) continue;
+    if (matches.some((match) => match === undefined)) {
       return `entries on '${issuer}' need a match each: an entry without match must be the only one on its issuer`;
     }
-    const claims = new Set(group.map((entry) => entry.match?.claim));
+    const claims = new Set(matches.map((match) => match?.claim));
     if (claims.size > 1) return `entries on '${issuer}' must match on the same claim`;
-    const values = new Set(group.map((entry) => entry.match?.value));
-    if (values.size < group.length) return `entries on '${issuer}' must match distinct values`;
-  }
-  return undefined;
-}
-
-/**
- * Why entry ids collide, or undefined: an `id` names one entry, whatever its profile.
- * @experimental
- */
-export function duplicateWagEntryId(entries: readonly { id?: string }[]): string | undefined {
-  const seen = new Set<string>();
-  for (const { id } of entries) {
-    if (id === undefined) continue;
-    if (seen.has(id)) return `id '${id}' is used by more than one entry`;
-    seen.add(id);
+    const values = new Set(matches.map((match) => match?.value));
+    if (values.size < matches.length) return `entries on '${issuer}' must match distinct values`;
   }
   return undefined;
 }

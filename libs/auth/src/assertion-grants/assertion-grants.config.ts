@@ -26,9 +26,10 @@ export function reservedNamespaceOverlap(prefix: string): string | undefined {
   return RESERVED_SUBJECT_NAMESPACES.find((namespace) => namespace.startsWith(prefix) || prefix.startsWith(namespace));
 }
 
-/** The key source an entry verifies with, as one comparable string: its inline `jwks` digest, else its `jwksUri`. */
-export function assertionGrantKeySource(entry: AssertionGrantKeySource): string {
+/** The key source an entry verifies with, as one comparable string: its `jwks` digest, its `jwksUri`, or discovery. */
+export function assertionGrantKeySource(entry: AssertionGrantKeySource & { discovery?: boolean }): string {
   if (entry.jwks) return `jwks:${sha256Base64url(canonicalJson(entry.jwks))}`;
+  if (entry.jwksUri === undefined && entry.discovery === true) return 'discovery';
   return `jwks-uri:${entry.jwksUri ?? ''}`;
 }
 
@@ -74,7 +75,7 @@ export function assertionGrantKeySourceConflict(entries: readonly AssertionGrant
     if (first === undefined) {
       sourceOf.set(entry.issuer, { source, label: entryLabel(entry) });
     } else if (first.source !== source) {
-      return `${first.label} and ${entryLabel(entry)} share issuer '${entry.issuer}' but not their keys; give them the same jwks or jwksUri`;
+      return `${first.label} and ${entryLabel(entry)} share issuer '${entry.issuer}' but not their keys; give them the same jwks, jwksUri or discovery`;
     }
   }
   return undefined;
@@ -113,10 +114,12 @@ export function assertionGrantTenantConflict(entries: readonly AssertionGrantEnt
     }
   }
   // Once an entry of another profile names a tenant, every id-jag entry lists its own
-  const namesTenant = entries.find((entry) => entry.profile !== ID_JAG_PROFILE && entry.tenant !== undefined);
+  const namesTenant = entries.find(
+    (entry) => entry.profile !== ID_JAG_PROFILE && (entry.tenant !== undefined || entry.audTenants !== undefined),
+  );
   const unlisted = idJagEntries.find((entry) => entry.tenants === undefined);
   if (namesTenant && unlisted) {
-    return `${entryLabel(namesTenant)} names tenant '${namesTenant.tenant}', so every id-jag entry lists its tenants; ${entryLabel(unlisted)} lists none`;
+    return `${entryLabel(namesTenant)} names a tenant, so every id-jag entry lists its tenants; ${entryLabel(unlisted)} lists none`;
   }
   return undefined;
 }

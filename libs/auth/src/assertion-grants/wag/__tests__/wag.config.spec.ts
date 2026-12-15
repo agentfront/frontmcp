@@ -1,6 +1,7 @@
+import { assertionGrantsConfigSchema } from '../../../options/shared.schemas';
 import { wagEntryOverlap, wagEntryProblems, wagIssuerProblem, wagMatchClaimProblem } from '../wag.config';
 import { WAG_GRANT_PROFILE, WAG_JWT_TYPE, WAG_TOKEN_TYPE } from '../wag.constants';
-import { wagEntriesProblem, wagEntrySchema } from '../wag.schema';
+import { wagEntrySchema } from '../wag.schema';
 
 const ENTRY = {
   profile: 'wag' as const,
@@ -186,8 +187,51 @@ describe('wag entry overlap', () => {
   });
 
   it('refuses an id used by two entries of any profile', () => {
+    const result = assertionGrantsConfigSchema.safeParse({
+      issuers: [
+        { profile: 'id-jag', id: 'acme', issuer: 'https://idp.example.com', jwksUri: 'https://idp.example.com/jwks' },
+        ENTRY,
+      ],
+    });
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.issues)).toContain("id 'acme'");
+  });
+});
+
+describe('auth.assertionGrants with wag entries', () => {
+  const parse = (issuers: unknown[]) => assertionGrantsConfigSchema.safeParse({ issuers });
+  const messages = (issuers: unknown[]) => JSON.stringify(parse(issuers).error?.issues ?? []);
+  const shared = { ...ENTRY, discovery: true, jwksUri: undefined };
+
+  it('takes a wag entry next to an id-jag entry on the same issuer', () => {
+    const idJag = { profile: 'id-jag', issuer: ENTRY.issuer, tenants: ['acme'], jwksUri: ENTRY.jwksUri };
+    expect(parse([idJag, ENTRY]).success).toBe(true);
+  });
+
+  it('refuses two wag entries on one issuer that match on different claims, or that one lacks a match', () => {
+    const first = { ...shared, id: 'a', match: { claim: 'tenant', value: '1' } };
+    expect(parse([first, { ...shared, id: 'b', match: { claim: 'tenant', value: '2' } }]).success).toBe(true);
+    expect(messages([first, { ...shared, id: 'b', match: { claim: 'workspace', value: '2' } }])).toContain(
+      'same claim',
+    );
+    expect(messages([first, { ...shared, id: 'b' }])).toContain('more than one wag entry');
+  });
+
+  it('refuses entries on one issuer with discovery and a jwksUri', () => {
     expect(
-      wagEntriesProblem([{ profile: 'id-jag', id: 'acme', issuer: 'https://idp.example.com' }, wag('acme')]),
-    ).toContain("id 'acme'");
+      messages([
+        { ...shared, id: 'a', match: { claim: 'tenant', value: '1' } },
+        { ...ENTRY, id: 'b', match: { claim: 'tenant', value: '2' } },
+      ]),
+    ).toContain('not their keys');
+  });
+
+  it('needs every id-jag entry to list tenants once a wag entry maps aud_tenant values', () => {
+    const idJag = { profile: 'id-jag', issuer: 'https://idp.example.com', jwksUri: 'https://idp.example.com/jwks' };
+    expect(messages([idJag, { ...ENTRY, audTenants: { 'acme-prod': 't1' } }])).toContain('lists none');
+  });
+
+  it('refuses a profile other than id-jag or wag', () => {
+    expect(messages([{ ...ENTRY, profile: 'other' }])).toContain("'id-jag' or 'wag'");
   });
 });

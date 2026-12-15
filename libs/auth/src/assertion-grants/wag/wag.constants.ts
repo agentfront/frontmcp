@@ -49,9 +49,6 @@ export const WAG_DEFAULT_ALGORITHMS: readonly WagSigningAlgorithm[] = ['ES256', 
 export const WAG_CLOCK_TOLERANCE_SECONDS = 30;
 
 /** @experimental */
-export const WAG_MAX_ASSERTION_LENGTH = 16_384;
-
-/** @experimental */
 export const WAG_DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 300;
 
 /** @experimental */

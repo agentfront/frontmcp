@@ -19,7 +19,10 @@ export const ASSERTION_SIGNING_ALGORITHMS: readonly string[] = [
 ];
 
 /** The profile each normalized `typ` selects: the profile is a function of `typ` alone. */
-const PROFILE_OF_TYPE = new Map<string, AssertionGrantProfile>([['application/oauth-id-jag+jwt', 'id-jag']]);
+const PROFILE_OF_TYPE = new Map<string, AssertionGrantProfile>([
+  ['application/oauth-id-jag+jwt', 'id-jag'],
+  ['application/oauth-wag+jwt', 'wag'],
+]);
 
 /** Header parameters that bring their own keys, critical extensions or an unencoded payload. */
 const REFUSED_HEADER_PARAMETERS = ['crit', 'jku', 'jwk', 'x5u', 'x5c', 'b64'];

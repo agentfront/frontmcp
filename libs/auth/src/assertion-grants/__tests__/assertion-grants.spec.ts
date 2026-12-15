@@ -96,6 +96,14 @@ describe('checks across entries', () => {
     expect(assertionGrantKeySourceConflict([idJag(), wag({ issuer: IDP, jwksUri: undefined, jwks: KEYS_B })])).toMatch(
       /share issuer/,
     );
+    const discovery = { jwks: undefined, jwksUri: undefined, discovery: true };
+    expect(assertionGrantKeySourceConflict([idJag(), wag({ issuer: IDP, ...discovery })])).toMatch(/share issuer/);
+    expect(
+      assertionGrantKeySourceConflict([
+        wag({ id: 'a', ...discovery, match: { claim: 'org', value: '1' } }),
+        wag({ id: 'b', ...discovery, match: { claim: 'org', value: '2' } }),
+      ]),
+    ).toBeUndefined();
     const reordered = { keys: [{ y: 'a', x: 'a', crv: 'P-256', kty: 'EC' }] };
     expect(assertionGrantKeySourceConflict([idJag(), wag({ issuer: IDP, jwksUri: undefined, jwks: reordered })])).toBe(
       undefined,
@@ -136,6 +144,8 @@ describe('header pre-check', () => {
     expect(normalizeJwtType('Application/OAuth-ID-JAG+JWT')).toBe('application/oauth-id-jag+jwt');
     expect(grantProfileOfType('oauth-id-jag+jwt')).toBe('id-jag');
     expect(grantProfileOfType('application/oauth-id-jag+jwt')).toBe('id-jag');
+    expect(grantProfileOfType('OAUTH-WAG+JWT')).toBe('wag');
+    expect(grantProfileOfType('application/oauth-wag+jwt')).toBe('wag');
     expect(grantProfileOfType('JWT')).toBeUndefined();
     expect(grantProfileOfType('constructor')).toBeUndefined();
     expect(grantProfileOfType(undefined)).toBeUndefined();
@@ -251,7 +261,7 @@ describe('issuer pin', () => {
 });
 
 describe('@frontmcp/auth/schemas', () => {
-  it('does not import the verifier, the header check or the lookup', async () => {
+  it('does not import the verifiers, the WAG fetcher, the header check or the lookup', async () => {
     const { metafile } = await build({
       entryPoints: [resolve(__dirname, '../../schemas.ts')],
       bundle: true,
@@ -264,8 +274,13 @@ describe('@frontmcp/auth/schemas', () => {
     const loaded = Object.keys(metafile.inputs);
 
     expect(loaded.some((file) => file.endsWith('id-jag/id-jag.config.ts'))).toBe(true);
+    expect(loaded.some((file) => file.endsWith('wag/wag.config.ts'))).toBe(true);
     expect(
-      loaded.filter((file) => /id-jag\/id-jag(\.client)?\.ts$|assertion-grants\.(header|lookup)\.ts$/.test(file)),
+      loaded.filter((file) =>
+        /id-jag\/id-jag(\.client)?\.ts$|assertion-grants\.(header|lookup)\.ts$|wag\.(verifier|keys|fetcher|claims|policy)\.ts$/.test(
+          file,
+        ),
+      ),
     ).toEqual([]);
   });
 });

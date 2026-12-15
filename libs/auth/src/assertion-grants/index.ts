@@ -5,6 +5,7 @@ export {
   JWT_BEARER_GRANT_TYPE,
   MAX_ASSERTION_LENGTH,
   RESERVED_SUBJECT_NAMESPACES,
+  WAG_PROFILE,
   WORKLOAD_SUBJECT_NAMESPACE,
 } from './assertion-grants.constants';
 export {
@@ -52,3 +53,85 @@ export type {
   AssertionGrantsOptions,
   IdJagGrantEntry,
 } from './assertion-grants.types';
+export {
+  WAG_CLOCK_TOLERANCE_SECONDS,
+  WAG_DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+  WAG_DEFAULT_ALGORITHMS,
+  WAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS,
+  WAG_FETCH_MAX_BYTES,
+  WAG_FETCH_TIMEOUT_MS,
+  WAG_GRANT_PROFILE,
+  WAG_JWT_TYPE,
+  WAG_KEY_SET_MAX_AGE_MS,
+  WAG_MAX_ACCESS_TOKEN_TTL_SECONDS,
+  WAG_MAX_ASSERTION_LIFETIME_SECONDS,
+  WAG_MAX_IDENTIFIER_LENGTH,
+  WAG_MAX_KEYS,
+  WAG_METADATA_MAX_AGE_MS,
+  WAG_POLICY_TIMEOUT_MS,
+  WAG_RESERVED_MATCH_CLAIMS,
+  WAG_SIGNING_ALGORITHMS,
+  WAG_TOKEN_TYPE,
+  WAG_UNKNOWN_KID_COOLDOWN_MS,
+  type WagSigningAlgorithm,
+} from './wag/wag.constants';
+export type { WagGrantEntry, WagMatch, WagPolicy, WagPolicyContext, WagPolicyResult } from './wag/wag.types';
+export {
+  isWagLoopbackHost,
+  WAG_ENTRY_ID_PATTERN,
+  WAG_MATCH_CLAIM_PATTERN,
+  wagEntryOverlap,
+  wagEntryProblems,
+  wagIssuerProblem,
+  wagKeyUrlProblem,
+  wagLoopbackAllowed,
+  wagMatchClaimProblem,
+  wagScopeProblem,
+  type WagEntryContext,
+  type WagOverlapCandidate,
+} from './wag/wag.config';
+export { wagEntrySchema } from './wag/wag.schema';
+export {
+  WAG_REFUSAL_ACTORS,
+  WagError,
+  wagRefusalActor,
+  type WagRefusal,
+  type WagRefusalActor,
+} from './wag/wag.refusals';
+export {
+  wagAudienceRefusal,
+  wagIdentifierRefusal,
+  wagJtiStorageKey,
+  wagMatches,
+  wagTenantFor,
+  wagTimeRefusal,
+  type WagTenantResult,
+  type WagTimeLimits,
+} from './wag/wag.claims';
+export {
+  intersectWagScopes,
+  runWagPolicy,
+  wagPolicyContext,
+  type WagPolicyInput,
+  type WagPolicyOutcome,
+} from './wag/wag.policy';
+export {
+  discoverWagJwksUri,
+  fetchWagJson,
+  fetchWagKeySet,
+  wagDiscoveryUrls,
+  WagFetchError,
+  type WagFetchDeps,
+  type WagFetchScope,
+  type WagHostCheck,
+} from './wag/wag.fetcher';
+export { WagKeySource, type WagKeyEntry, type WagKeySourceDeps } from './wag/wag.keys';
+export {
+  WagVerifier,
+  type WagCheck,
+  type WagClaims,
+  type WagEntryStatus,
+  type WagVerification,
+  type WagVerifierDeps,
+  type WagVerifierOptions,
+} from './wag/wag.verifier';

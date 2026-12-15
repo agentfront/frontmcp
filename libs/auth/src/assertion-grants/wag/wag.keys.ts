@@ -11,7 +11,7 @@ import {
 } from './wag.constants';
 import { discoverWagJwksUri, fetchWagKeySet, type WagFetchDeps, type WagFetchScope } from './wag.fetcher';
 import { WagError } from './wag.refusals';
-import type { WagEntryOptions } from './wag.types';
+import type { WagGrantEntry } from './wag.types';
 
 type VerifyKey = Awaited<ReturnType<JWTVerifyGetKey>>;
 
@@ -20,7 +20,7 @@ type VerifyKey = Awaited<ReturnType<JWTVerifyGetKey>>;
  * @experimental
  */
 export type WagKeyEntry = Pick<
-  WagEntryOptions,
+  WagGrantEntry,
   'issuer' | 'jwks' | 'jwksUri' | 'discovery' | 'allowLoopback' | 'algorithms'
 >;
 

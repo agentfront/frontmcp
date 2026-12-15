@@ -2,7 +2,7 @@ import { sha256Base64url } from '@frontmcp/utils';
 
 import { WAG_CLOCK_TOLERANCE_SECONDS, WAG_MAX_IDENTIFIER_LENGTH } from './wag.constants';
 import type { WagRefusal } from './wag.refusals';
-import type { WagEntryOptions, WagMatch } from './wag.types';
+import type { WagGrantEntry, WagMatch } from './wag.types';
 
 // C0 and C1 control characters, and DEL.
 const CONTROL_CHARACTER_PATTERN = /[\x00-\x1F\x7F-\x9F]/;
@@ -98,7 +98,7 @@ export type WagTenantResult = { tenant: string | undefined } | { refusal: WagRef
  * The token's tenant: the entry's `tenant`, or the one `audTenants` maps `aud_tenant` to; never the grant's `tenant`.
  * @experimental
  */
-export function wagTenantFor(entry: Pick<WagEntryOptions, 'tenant' | 'audTenants'>, claims: Claims): WagTenantResult {
+export function wagTenantFor(entry: Pick<WagGrantEntry, 'tenant' | 'audTenants'>, claims: Claims): WagTenantResult {
   const { audTenants } = entry;
   if (audTenants === undefined) return { tenant: entry.tenant };
   const audTenant = Object.hasOwn(claims, 'aud_tenant') ? claims['aud_tenant'] : undefined;

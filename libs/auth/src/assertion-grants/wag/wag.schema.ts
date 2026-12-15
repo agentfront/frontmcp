@@ -2,9 +2,9 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { jsonWebKeySetSchema } from '../../common/jwt.types';
 import type { RawZodShape } from '../../common/zod-utils';
-import { duplicateWagEntryId, wagEntryOverlap, wagEntryProblems, type WagOverlapCandidate } from './wag.config';
+import { wagEntryProblems } from './wag.config';
 import { WAG_SIGNING_ALGORITHMS } from './wag.constants';
-import type { WagEntryOptions, WagMatch, WagPolicy } from './wag.types';
+import type { WagGrantEntry, WagMatch, WagPolicy } from './wag.types';
 
 const wagMatchSchema = z.object({
   claim: z.string(),
@@ -36,7 +36,7 @@ export const wagEntrySchema = z
     policy: wagPolicySchema.optional(),
     accessTokenTtlSeconds: z.number().optional(),
     maxAssertionLifetimeSeconds: z.number().optional(),
-  } satisfies RawZodShape<WagEntryOptions>)
+  } satisfies RawZodShape<Omit<WagGrantEntry, 'version'>>)
   .extend({
     subjectPrefix: z
       .never({ message: 'wag entries take no subjectPrefix: their subject is wag:<id>:<sub>' })
@@ -47,11 +47,3 @@ export const wagEntrySchema = z
       ctx.addIssue({ code: 'custom', message: `wag entry '${entry.id}': ${problem}` });
     }
   });
-
-/**
- * Why assertion-grant entries cannot load together under the `wag` rules: a repeated `id`, or an overlap.
- * @experimental
- */
-export function wagEntriesProblem(entries: readonly WagOverlapCandidate[]): string | undefined {
-  return duplicateWagEntryId(entries) ?? wagEntryOverlap(entries);
-}
