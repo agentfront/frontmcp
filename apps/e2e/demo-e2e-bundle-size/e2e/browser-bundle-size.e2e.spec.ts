@@ -217,8 +217,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +485 and +485: the remoteAuth mode 'wag' option check and the remote error fields of RemoteAuthError (#2011)
   // Then +660 and +661: the auth.assertionGrants.registry options schema (#2010)
   // Then +54 and +54: registry.previousSecrets in the auth.assertionGrants.registry options schema (#2010)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_497_782 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_504_970 },
+  // Then +249 and +249: the WAG entry check of subscriptions, job runs and task continuations (#2013)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_498_031 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_505_219 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
