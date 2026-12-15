@@ -211,8 +211,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +48 and +50: completion/complete looks prompts up as prompts/get does and answers a refused reference at once
   // Then +244 and +244: an ID-JAG names only a tenant its issuer lists, and issuers sharing a tenant are refused
   // Then +3,184 and +3,165: auth.assertionGrants, its startup checks, and the token endpoint's header check (#2007)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_486_229 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_493_417 },
+  // Then +27 and +27: public, static and transparent mode refuse auth.idJag by name
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_486_256 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_493_444 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
