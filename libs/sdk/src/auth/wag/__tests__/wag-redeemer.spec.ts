@@ -1,6 +1,6 @@
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
-import type { WagStore } from '@frontmcp/auth';
+import { WagRegistry, wagRegistryIssuerKey, wagRegistryMacKey, type WagStore } from '@frontmcp/auth';
 import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
 import { FrontMcpLogger } from '../../../common/interfaces/logger.interface';
@@ -111,6 +111,7 @@ function redeemerWith(
       issuingServer: {},
       now: () => deps.clock.seconds * 1000,
       tracer: capturingTracer(spans),
+      ...(deps.registry !== undefined && { registry: deps.registry }),
     },
   );
   return { redeemer, logger, spans, signed };
@@ -167,6 +168,30 @@ describe('WagRedeemer replay', () => {
     expect(signed).toEqual([]);
     expect(
       logger.lines.some((line) => line.level === 'error' && String(line.args[0]).includes('connection reset')),
+    ).toBe(true);
+  });
+
+  it('answers a registry record that fails its checks with 503, as a failed read, never invalid_grant', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const store = await memory();
+    await store.set(wagRegistryIssuerKey(WIP), '{"body":"{}","mac":"AAAA"}');
+    const registry = new WagRegistry({
+      store,
+      macKey: wagRegistryMacKey(new TextEncoder().encode('a-jwt-secret-of-at-least-thirty-two-bytes')),
+      options: { admins: [] },
+      staticEntries: [],
+      maxAccessTokenTtlSeconds: 3600,
+    });
+    const { redeemer, logger, signed } = redeemerWith({ clock: { seconds: iat }, registry });
+
+    const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
+    expect(result).toMatchObject({ refusal: { status: 503, body: { error: 'temporarily_unavailable' } } });
+    expect(signed).toEqual([]);
+    expect(
+      logger.lines.some(
+        (line) =>
+          line.level === 'error' && String(line.args[0]).includes('registry record of this issuer cannot be read'),
+      ),
     ).toBe(true);
   });
 

@@ -10,7 +10,13 @@ import {
   type WagGrantEntry,
   type WagStore,
 } from '@frontmcp/auth';
-import { MemoryStorageAdapter, randomUUID, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
+import {
+  MemoryStorageAdapter,
+  randomUUID,
+  StorageNotSupportedError,
+  timingSafeEqual,
+  type StorageAdapter,
+} from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 
@@ -272,6 +278,49 @@ export function checkWagRegistrySecret(secretConfigured: boolean): void {
     'auth.assertionGrants.registry seals its records with a key derived from JWT_SECRET; set JWT_SECRET (the random ' +
       'per-process secret differs on every instance and restart)',
   );
+}
+
+/** The `JWT_SECRET` minimum in bytes (RFC 7518 §3.2), which each of `registry.previousSecrets` is held to. */
+const MIN_REGISTRY_SECRET_BYTES = 32;
+
+/**
+ * `registry.previousSecrets`, encoded, without repeats and without the current secret. Each is held to the `JWT_SECRET`
+ * length rule: shorter than 32 bytes is refused in production and warned about elsewhere. One warning line says
+ * previous secrets are in use; no value is ever logged.
+ * @throws WagStartupError for an empty previous secret, or a short one in production
+ * @experimental
+ */
+export function wagRegistryPreviousSecrets(
+  previousSecrets: readonly string[] | undefined,
+  currentSecret: Uint8Array,
+  logger: FrontMcpLogger,
+  production: boolean,
+): Uint8Array[] {
+  const encoder = new TextEncoder();
+  const distinct: Uint8Array[] = [];
+  for (const [index, secret] of (previousSecrets ?? []).entries()) {
+    const name = `auth.assertionGrants.registry.previousSecrets[${index}]`;
+    if (secret.trim() === '') throw new WagStartupError(`${name} is empty`);
+    const bytes = encoder.encode(secret);
+    if (bytes.length < MIN_REGISTRY_SECRET_BYTES) {
+      const problem = `${name} is ${bytes.length} bytes; a JWT_SECRET needs at least ${MIN_REGISTRY_SECRET_BYTES}`;
+      if (production) throw new WagStartupError(problem);
+      logger.warn(`${problem}, which is refused in production`);
+    }
+    const repeated = [currentSecret, ...distinct].some((known) => sameBytes(known, bytes));
+    if (!repeated) distinct.push(bytes);
+  }
+  if (distinct.length > 0) {
+    logger.warn(
+      `auth.assertionGrants.registry.previousSecrets holds ${distinct.length} previous secret(s): registry records ` +
+        'sealed with one are read and sealed again with JWT_SECRET; remove them once no instance runs with them',
+    );
+  }
+  return distinct;
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 /**

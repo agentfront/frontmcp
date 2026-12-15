@@ -15,6 +15,7 @@ export {
   prepareWagRegistryStore,
   prepareWagReplayStore,
   wagEntriesOf,
+  wagRegistryPreviousSecrets,
   WagStartupError,
   wagTenantClaimFor,
 } from './wag-startup';

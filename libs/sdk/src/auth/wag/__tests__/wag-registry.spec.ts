@@ -15,6 +15,7 @@ import {
   checkWagRegistrySecret,
   checkWagRegistryTenantSetup,
   prepareWagRegistryStore,
+  wagRegistryPreviousSecrets,
   WagStartupError,
 } from '../wag-startup';
 
@@ -190,5 +191,72 @@ describe('WAG registry startup', () => {
 
     expect(() => checkWagRegistryTenantSetup(grants, () => undefined, {})).toThrow(WagStartupError);
     expect(() => checkWagRegistryTenantSetup(grants, 'org', {})).not.toThrow();
+  });
+});
+
+describe('wagRegistryPreviousSecrets', () => {
+  const current = new TextEncoder().encode(randomHex(32));
+
+  function randomHex(bytes: number): string {
+    return Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(bytes))).toString('hex');
+  }
+
+  function capturingLogger() {
+    const warnings: string[] = [];
+    const captured = { warn: (message: string) => warnings.push(message) } as unknown as FrontMcpLogger;
+    return { logger: captured, warnings };
+  }
+
+  it('returns each distinct previous secret, without the current one, with one warning line and no value', () => {
+    const previous = randomHex(32);
+    const { logger: captured, warnings } = capturingLogger();
+
+    const secrets = wagRegistryPreviousSecrets(
+      [previous, previous, new TextDecoder().decode(current)],
+      current,
+      captured,
+      true,
+    );
+
+    expect(secrets).toEqual([new TextEncoder().encode(previous)]);
+    expect(warnings).toEqual([
+      'auth.assertionGrants.registry.previousSecrets holds 1 previous secret(s): registry records sealed with one are ' +
+        'read and sealed again with JWT_SECRET; remove them once no instance runs with them',
+    ]);
+    expect(warnings.join('\n')).not.toContain(previous);
+  });
+
+  it('logs nothing without previous secrets', () => {
+    const { logger: captured, warnings } = capturingLogger();
+
+    expect(wagRegistryPreviousSecrets(undefined, current, captured, true)).toEqual([]);
+    expect(wagRegistryPreviousSecrets([], current, captured, true)).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('refuses an empty one, and one shorter than 32 bytes in production', () => {
+    const short = randomHex(8);
+    const { logger: captured } = capturingLogger();
+
+    expect(() => wagRegistryPreviousSecrets(['  '], current, captured, false)).toThrow(
+      'auth.assertionGrants.registry.previousSecrets[0] is empty',
+    );
+    expect(() => wagRegistryPreviousSecrets([randomHex(32), short], current, captured, true)).toThrow(
+      new WagStartupError(
+        'auth.assertionGrants.registry.previousSecrets[1] is 16 bytes; a JWT_SECRET needs at least 32',
+      ),
+    );
+  });
+
+  it('warns about one shorter than 32 bytes outside production, without its value', () => {
+    const short = randomHex(8);
+    const { logger: captured, warnings } = capturingLogger();
+
+    expect(wagRegistryPreviousSecrets([short], current, captured, false)).toHaveLength(1);
+    expect(warnings[0]).toBe(
+      'auth.assertionGrants.registry.previousSecrets[0] is 16 bytes; a JWT_SECRET needs at least 32, which is ' +
+        'refused in production',
+    );
+    expect(warnings.join('\n')).not.toContain(short);
   });
 });

@@ -2196,9 +2196,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const { createAuthoritiesEngine } = await import('../../front-mcp/authorities-engine.js');
     const fallbackEngine = createAuthoritiesEngine({});
     const tenantClaim = wag.wagTenantClaimFor(grants, this.tenantResolver());
+    const previousSecrets = wag.wagRegistryPreviousSecrets(
+      registryOptions.previousSecrets,
+      this.secret,
+      this.logger,
+      isProduction(),
+    );
     const registry = new WagRegistry({
       store,
       macKey: wagRegistryMacKey(this.secret),
+      previousMacKeys: previousSecrets.map((secret) => wagRegistryMacKey(secret)),
       options: registryOptions,
       staticEntries: grants.issuers,
       allowedScopes: (this.options as { allowedScopes?: string[] }).allowedScopes,
