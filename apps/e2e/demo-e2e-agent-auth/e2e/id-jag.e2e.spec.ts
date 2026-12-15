@@ -2,7 +2,7 @@
  * Enterprise-Managed Authorization (SEP-990): the client exchanges its ID token for an ID-JAG at the enterprise
  * identity provider, redeems the ID-JAG at FrontMCP's token endpoint, and calls the server as the asserted user.
  */
-import { createServer, type Server as HttpServer } from 'node:http';
+import { createServer, request as httpRequest, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
@@ -16,6 +16,7 @@ import {
   TokenEndpointError,
 } from '@frontmcp/auth';
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
+import { generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-agent-auth/src/main.ts';
 const IDP_ISSUER = 'https://idp.agent-auth.example.test';
@@ -23,6 +24,7 @@ const AGENT_ID = 'enterprise-agent';
 const AGENT_SECRET = 'agent-auth-e2e-value';
 
 let idpKey: CryptoKey;
+let idpJwks: string;
 let server: TestServer;
 let baseUrl: string;
 let idp: HttpServer;
@@ -83,13 +85,14 @@ function signIdJag(claims: Record<string, unknown>): Promise<string> {
 beforeAll(async () => {
   const pair = await generateKeyPair('ES256');
   idpKey = pair.privateKey;
+  idpJwks = JSON.stringify({ keys: [await exportJWK(pair.publicKey)] });
   await startElsewhere();
   await startIdentityProvider();
   server = await TestServer.start({
     command: `npx tsx ${SERVER_ENTRY}`,
     project: 'demo-e2e-agent-auth',
     startupTimeout: 60000,
-    env: { IDP_JWKS: JSON.stringify({ keys: [await exportJWK(pair.publicKey)] }), AGENT_SECRET },
+    env: { IDP_JWKS: idpJwks, AGENT_SECRET },
     debug: process.env['DEBUG'] === '1',
   });
   baseUrl = server.info.baseUrl;
@@ -215,6 +218,25 @@ describe('ID-JAG (SEP-990)', () => {
     await expect(failure).rejects.toMatchObject({ error: 'invalid_grant' });
   });
 
+  it('redeems the same ID-JAG twice while it is valid', async () => {
+    const assertion = await signIdJag({ aud: `${baseUrl}`, scope: 'chat.read' });
+    const redeem = () =>
+      redeemIdJag({
+        tokenEndpoint: `${baseUrl}/oauth/token`,
+        clientId: AGENT_ID,
+        clientSecret: AGENT_SECRET,
+        assertion,
+      });
+
+    await expect(redeem()).resolves.toMatchObject({ token_type: 'Bearer' });
+    await expect(redeem()).resolves.toMatchObject({ token_type: 'Bearer' });
+  });
+
+  it('refuses a person sign-in whose subject starts with wag:, and signs in another', async () => {
+    expect(await signInStatus(baseUrl, 'wag:acme:a1')).toBe(400);
+    expect(await signInStatus(baseUrl, 'dana')).toBe(302);
+  });
+
   it('refuses a client that does not authenticate with invalid_client', async () => {
     const failure = redeemIdJag({
       tokenEndpoint: `${baseUrl}/oauth/token`,
@@ -223,5 +245,125 @@ describe('ID-JAG (SEP-990)', () => {
       assertion: await signIdJag({ aud: `${baseUrl}` }),
     });
     await expect(failure).rejects.toMatchObject({ status: 401, error: 'invalid_client' });
+  });
+});
+
+/** Sign a person in on the login page as `username`, as a browser does, and return the callback's status. */
+async function signInStatus(origin: string, username: string): Promise<number> {
+  const authorize = new URL(`${origin}/oauth/authorize`);
+  authorize.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: 'desk-app',
+    redirect_uri: 'http://127.0.0.1:5555/cb',
+    code_challenge: sha256Base64url(generateCodeVerifier()),
+    code_challenge_method: 'S256',
+  }).toString();
+  const page = await fetch(authorize, { redirect: 'manual' });
+  expect(page.status).toBe(200);
+  const pendingAuthId = (await page.text()).match(/name="pending_auth_id"\s+value="([^"]+)"/)?.[1] ?? '';
+  const cookie = page.headers
+    .getSetCookie()
+    .map((setCookie) => setCookie.split(';')[0])
+    .join('; ');
+  const callback = new URL(`${origin}/oauth/callback`);
+  callback.search = new URLSearchParams({ pending_auth_id: pendingAuthId, username }).toString();
+  return (await fetch(callback, { redirect: 'manual', headers: { cookie } })).status;
+}
+
+/** POST to `url` with the `Host` header given, which fetch does not let a caller set. */
+function postWithHost(
+  url: string,
+  host: string,
+  headers: Record<string, string>,
+  body: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest(url, { method: 'POST', headers: { ...headers, host } }, (response) => {
+      let text = '';
+      response.on('data', (chunk) => (text += chunk));
+      response.on('end', () => {
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          parsed = {};
+        }
+        resolve({ status: response.statusCode ?? 0, body: parsed });
+      });
+    });
+    outgoing.on('error', reject);
+    outgoing.end(body);
+  });
+}
+
+describe('ID-JAG on a server whose issuer FRONTMCP_PUBLIC_URL pins', () => {
+  const PUBLIC_URL = 'https://mcp.example.com';
+  let pinned: TestServer;
+
+  beforeAll(async () => {
+    pinned = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-agent-auth',
+      startupTimeout: 60000,
+      env: {
+        IDP_JWKS: idpJwks,
+        AGENT_SECRET,
+        FRONTMCP_PUBLIC_URL: PUBLIC_URL,
+        HOST_CHECK: 'off',
+      },
+      debug: process.env['DEBUG'] === '1',
+    });
+  }, 90000);
+
+  afterAll(async () => {
+    if (pinned) await pinned.stop();
+  });
+
+  it('refuses an ID-JAG for another server sent with its Host, and a token sent to /mcp with that Host', async () => {
+    const assertion = await signIdJag({ aud: 'https://other.example', scope: 'chat.read' });
+    const basicAuth = `Basic ${Buffer.from(`${AGENT_ID}:${AGENT_SECRET}`).toString('base64')}`;
+
+    const redeemed = await postWithHost(
+      `${pinned.info.baseUrl}/oauth/token`,
+      'other.example',
+      { 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuth },
+      new URLSearchParams({ grant_type: JWT_BEARER_GRANT_TYPE, assertion }).toString(),
+    );
+    expect(redeemed.status).toBe(400);
+    expect(redeemed.body['error']).toBe('invalid_grant');
+
+    const called = await postWithHost(
+      `${pinned.info.baseUrl}/`,
+      'other.example',
+      {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${assertion}`,
+      },
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'id-jag-e2e', version: '1' } },
+      }),
+    );
+    expect(called.status).toBe(401);
+  });
+
+  it('redeems an ID-JAG naming the pinned issuer, for a token whose aud is the pinned resource', async () => {
+    const assertion = await signIdJag({ aud: PUBLIC_URL, scope: 'chat.read' });
+    const basicAuth = `Basic ${Buffer.from(`${AGENT_ID}:${AGENT_SECRET}`).toString('base64')}`;
+
+    const redeemed = await postWithHost(
+      `${pinned.info.baseUrl}/oauth/token`,
+      'other.example',
+      { 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuth },
+      new URLSearchParams({ grant_type: JWT_BEARER_GRANT_TYPE, assertion }).toString(),
+    );
+    expect(redeemed.status).toBe(200);
+    const payload = JSON.parse(
+      Buffer.from(String(redeemed.body['access_token']).split('.')[1], 'base64url').toString(),
+    ) as Record<string, unknown>;
+    expect(payload).toMatchObject({ iss: PUBLIC_URL, aud: PUBLIC_URL });
   });
 });
