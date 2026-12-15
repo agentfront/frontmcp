@@ -5,11 +5,15 @@
  * dev` is stopped and started again between the writes and the reads, so the reads run in a fresh isolate with empty
  * memory: only the Durable Object, the D1 database and the KV namespace, kept in wrangler's local state, carry them.
  * A tool also runs five compare-and-sets and five counts at once on the D1 and Durable Object stores; others set a
- * value and its TTL in one compare-and-set, and keep keys in a D1 table named by an SQL keyword.
+ * value and its TTL in one compare-and-set, and keep keys in a D1 table named by an SQL keyword. Another runs the WAG
+ * registry races of the Redis e2e (eight registry instances writing one issuer record at once) on D1 and the Durable
+ * Object store.
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+
+import { wagRegistryRaceExpectation } from '../fixture-stores/src/wag-registry-races';
 
 const ROOT_DIR = path.resolve(__dirname, '../../../..');
 const FIXTURE_DIR = path.resolve(__dirname, '..', 'fixture-stores');
@@ -191,6 +195,16 @@ describe('FrontMCP build target cloudflare with KV, D1 and Durable Object stores
       expect(ttl).toBeLessThanOrEqual(120);
     },
   );
+
+  it.each([
+    ['cloudflare-d1', 'd1'],
+    ['cloudflare-durable-object', 'durable-object'],
+  ])('loses no concurrent WAG registry update and lets one of two same-id adds win on %s', async (type, runId) => {
+    const answer = await callTool('wag_registry_races', { type, runId });
+
+    expect(answer.isError).toBeFalsy();
+    expect(JSON.parse(answer.text ?? '{}')).toEqual(wagRegistryRaceExpectation(runId));
+  });
 
   it('keeps keys in a D1 table whose name is an SQL keyword', async () => {
     const answer = await callTool('keyword_table');
