@@ -119,13 +119,16 @@ export interface RuntimePackageSource {
   type: InstallSourceType;
   /** For a local source, the directory the user gave, which `frontmcp install` copies before reading it. */
   localRoot?: string;
+  /** Install the `file:` targets of a local source with the default range, as for the other sources. */
+  replaceFileTargets?: boolean;
 }
 
 /**
  * Turn a declared range into something `npm install` can resolve from the install directory. Registry ranges and
- * tags are kept. A `file:` target is kept, anchored to the project, only when the project is a local path and the
- * target, with symbolic links resolved, is inside the directory the user gave or its copy. workspace:, link: and
- * missing `file:` targets use the default range, and so does any other range, with `replaced` set.
+ * tags are kept. A `file:` target is kept, anchored to the project, only when the project is a local path whose
+ * `file:` targets are not replaced, and the target, with symbolic links resolved, is inside the directory the user
+ * gave or its copy. workspace:, link: and missing `file:` targets use the default range, and so does any other range,
+ * with `replaced` set.
  */
 function normalizeRange(
   name: string,
@@ -137,7 +140,7 @@ function normalizeRange(
   if (typeof declared !== 'string') return withDefaultRange(true);
   if (declared.startsWith('workspace:') || declared.startsWith('link:')) return withDefaultRange(false);
   if (declared.startsWith('file:')) {
-    if (source.type !== 'local') return withDefaultRange(true);
+    if (source.type !== 'local' || source.replaceFileTargets) return withDefaultRange(true);
     const absolute = path.resolve(packageDir, declared.slice('file:'.length));
     if (!fs.existsSync(absolute)) return withDefaultRange(false);
     const inSource =
@@ -157,6 +160,8 @@ export interface RuntimePackageSpecs {
 export interface ResolvedRuntimePackages extends RuntimePackageSpecs {
   /** The packages whose declared range is not a registry range or tag, installed with the default range instead. */
   defaultedRanges: string[];
+  /** The packages installed from a `file:` target of a local source, which runs their install scripts. */
+  localPackages: string[];
 }
 
 /**
@@ -175,9 +180,11 @@ export function resolveRuntimePackageSpecs(
 ): ResolvedRuntimePackages {
   const { ranges, optional, runtime } = readDeclaredRanges(packageDir);
   const defaultedRanges: string[] = [];
+  const localPackages: string[] = [];
   const specOf = (name: string): string => {
     const normalized = normalizeRange(name, ranges[name], packageDir, source);
     if (normalized.replaced) defaultedRanges.push(name);
+    if (normalized.range.startsWith('file:')) localPackages.push(name);
     return `${name}@${normalized.range}`;
   };
   const required = REQUIRED_PACKAGES.map((name) => (ranges[name] ? specOf(name) : `${name}@${defaultRange(name)}`));
@@ -188,5 +195,6 @@ export function resolveRuntimePackageSpecs(
     required: [...required, ...declared.filter((name) => !optional.has(name)).map(specOf)],
     optional: declared.filter((name) => optional.has(name)).map(specOf),
     defaultedRanges,
+    localPackages,
   };
 }

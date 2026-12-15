@@ -5,6 +5,7 @@ import * as path from 'path';
 import { runCmd } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
+import { getSelfDependencyRange } from '../../../core/version';
 import { type ExecManifest } from '../../build/exec/manifest';
 import { finalInstallPackages, runInstall, selectNativeAddons } from '../install';
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
@@ -46,6 +47,26 @@ jest.mock('../../../shared/prompts', () => ({
 let homeDir: string;
 let appsDir: string;
 let packageDir: string;
+
+const ttyDescriptors = {
+  stdin: Object.getOwnPropertyDescriptor(process.stdin, 'isTTY'),
+  stdout: Object.getOwnPropertyDescriptor(process.stdout, 'isTTY'),
+};
+
+function setTerminal(isTTY: boolean): void {
+  Object.defineProperty(process.stdin, 'isTTY', { value: isTTY, configurable: true });
+  Object.defineProperty(process.stdout, 'isTTY', { value: isTTY, configurable: true });
+}
+
+function restoreTerminal(): void {
+  for (const [stream, descriptor] of [
+    [process.stdin, ttyDescriptors.stdin],
+    [process.stdout, ttyDescriptors.stdout],
+  ] as const) {
+    if (descriptor) Object.defineProperty(stream, 'isTTY', descriptor);
+    else delete (stream as { isTTY?: boolean }).isTTY;
+  }
+}
 
 function writePackage(
   manifest: Partial<ExecManifest>,
@@ -177,12 +198,49 @@ describe('runInstall', () => {
       expect(fetchFromGit).toHaveBeenCalledWith('github:acme/demo-app', expect.any(String));
     });
 
+    it('clones an owner/repo source as a GitHub repository instead of handing it to npm', async () => {
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+      await install({}, 'acme/demo-app');
+
+      expect(fetchFromGit).toHaveBeenCalledWith('github:acme/demo-app', expect.any(String));
+      expect(fetchFromNpm).not.toHaveBeenCalled();
+    });
+
+    it('hands npm a source it reads as another git host, with a notice that the next major version refuses it', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+      await install({}, 'gitlab:acme/demo-app');
+
+      expect(fetchFromNpm).toHaveBeenCalledWith('gitlab:acme/demo-app', expect.any(String), undefined);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          '"gitlab:acme/demo-app" is not a package name, a tarball, github:owner/repo or a git URL; npm fetches it ' +
+            'without running its scripts. The next major version refuses it.',
+        ),
+      );
+    });
+
+    it('refuses a source npm would read as an option, before fetching anything', async () => {
+      await expect(install({}, '--prefix=/tmp/elsewhere')).rejects.toThrow(
+        'Unsupported install source "--prefix=/tmp/elsewhere".',
+      );
+      expect(fetchFromNpm).not.toHaveBeenCalled();
+      expect(runCmd).not.toHaveBeenCalled();
+    });
+
     it('refuses esm sources', async () => {
       await expect(install({}, 'esm:@acme/demo')).rejects.toThrow(/ESM sources cannot be installed/);
     });
   });
 
   describe('manifest discovery', () => {
+    beforeEach(() => {
+      // Without a terminal, a build prints a notice before it runs.
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
     it('finds a manifest nested in dist/', async () => {
       writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' }, path.join(packageDir, 'dist'));
 
@@ -437,7 +495,7 @@ describe('runInstall', () => {
         'utf-8',
       );
 
-      await install();
+      await install({ yes: true } as Partial<ParsedArgs>);
 
       const installCalls = (runCmd as jest.Mock).mock.calls.filter(
         ([cmd, args]) => cmd === 'npm' && args[0] === 'install',
@@ -649,7 +707,7 @@ describe('runInstall', () => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       writeDeclaredRanges({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
 
-      await install();
+      await install({ yes: true } as Partial<ParsedArgs>);
 
       expect(npmInstallSpecs()[0]).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
       expect(warn).not.toHaveBeenCalled();
@@ -671,7 +729,7 @@ describe('runInstall', () => {
           },
         });
 
-        await install();
+        await install({ yes: true } as Partial<ParsedArgs>);
 
         const [sdk, reflect] = npmInstallSpecs();
         expect(sdk).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
@@ -759,17 +817,259 @@ describe('runInstall', () => {
     });
   });
 
-  describe('native addons from the manifest', () => {
-    const ttyDescriptors = {
-      stdin: Object.getOwnPropertyDescriptor(process.stdin, 'isTTY'),
-      stdout: Object.getOwnPropertyDescriptor(process.stdout, 'isTTY'),
-    };
+  describe('code that comes with the package', () => {
+    beforeEach(() => {
+      confirmPrompt.mockReset();
+      setTerminal(false);
+    });
 
-    function setTerminal(isTTY: boolean): void {
-      Object.defineProperty(process.stdin, 'isTTY', { value: isTTY, configurable: true });
-      Object.defineProperty(process.stdout, 'isTTY', { value: isTTY, configurable: true });
+    afterEach(() => {
+      restoreTerminal();
+    });
+
+    /** The packages every `npm install` in the app directory names, after `--`. */
+    function appInstallSpecs(): string[] {
+      return (runCmd as jest.Mock).mock.calls
+        .filter(([cmd, args]) => cmd === 'npm' && args[0] === 'install' && args.includes('--'))
+        .flatMap(([, args]) => (args as string[]).slice((args as string[]).indexOf('--') + 1));
     }
 
+    /** A package with a frontmcp.config and no manifest; the mocked `frontmcp build` writes one. */
+    function writeUnbuiltPackage(project: Record<string, unknown> = { name: 'unbuilt-app' }): void {
+      fs.writeFileSync(path.join(packageDir, 'frontmcp.config.json'), '{}', 'utf-8');
+      fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify(project), 'utf-8');
+      (runCmd as jest.Mock).mockImplementation(async (cmd: string) => {
+        if (cmd === 'npx') {
+          writePackage(
+            { name: 'built-app', bundle: 'bundle.js' },
+            { 'bundle.js': '1;' },
+            path.join(packageDir, 'dist'),
+          );
+        }
+      });
+    }
+
+    /** A package with a prebuilt manifest whose package.json installs runtime packages from its own folders. */
+    function writeLocalPackages(project: Record<string, Record<string, string>>): void {
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+      for (const vendored of ['vendor/sdk', 'vendor/ioredis']) {
+        fs.mkdirSync(path.join(packageDir, vendored), { recursive: true });
+      }
+      fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify(project), 'utf-8');
+    }
+
+    describe('a package with no prebuilt manifest', () => {
+      it('asks before building it, with No as the default, and builds it once confirmed', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(true);
+        writeUnbuiltPackage();
+
+        await install();
+
+        expect(confirmPrompt).toHaveBeenCalledWith({
+          message:
+            `${packageDir} has no prebuilt manifest. Building it runs npm install and frontmcp build in the package, ` +
+            'which run its install scripts and its frontmcp.config. Continue?',
+          initialValue: false,
+        });
+        expect(runCmd).toHaveBeenCalledWith('npm', ['install', '--silent'], { cwd: packageDir });
+        expect(runCmd).toHaveBeenCalledWith('npx', ['frontmcp', 'build', '--target', 'node'], { cwd: packageDir });
+        expect(registerApp).toHaveBeenCalledWith('built-app', expect.anything());
+      });
+
+      it('runs nothing and writes nothing when the build is declined', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writeUnbuiltPackage();
+
+        await expect(install()).rejects.toThrow(`${packageDir} was not built, and nothing was installed.`);
+        expect(runCmd).not.toHaveBeenCalled();
+        expect(fs.existsSync(appsDir)).toBe(false);
+        expect(registerApp).not.toHaveBeenCalled();
+      });
+
+      it('stops when the prompt is cancelled', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(Symbol('cancel'));
+        writeUnbuiltPackage();
+
+        await expect(install()).rejects.toThrow('Install cancelled.');
+        expect(runCmd).not.toHaveBeenCalled();
+      });
+
+      it('without a terminal, builds it with a notice that names --yes and --confirm-addons', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        writeUnbuiltPackage();
+
+        await install();
+
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `${packageDir} has no prebuilt manifest. Building it runs npm install and frontmcp build in the ` +
+              'package, which run its install scripts and its frontmcp.config. Pass --yes to confirm; with ' +
+              '--confirm-addons, the default in the next major version, the install stops unless --yes is passed.',
+          ),
+        );
+        expect(confirmPrompt).not.toHaveBeenCalled();
+        expect(runCmd).toHaveBeenCalledWith('npx', ['frontmcp', 'build', '--target', 'node'], { cwd: packageDir });
+      });
+
+      it('without a terminal and with --confirm-addons, refuses to build it unless --yes is passed', async () => {
+        writeUnbuiltPackage();
+
+        await expect(install({ confirmAddons: true } as Partial<ParsedArgs>)).rejects.toThrow(
+          `${packageDir} has no prebuilt manifest. Building it runs npm install and frontmcp build in the package, ` +
+            'which run its install scripts and its frontmcp.config. Nothing was installed. To build it, pass --yes, ' +
+            'or run frontmcp build --target node in the package first and install it again.',
+        );
+        expect(confirmPrompt).not.toHaveBeenCalled();
+        expect(runCmd).not.toHaveBeenCalled();
+        expect(fs.existsSync(appsDir)).toBe(false);
+      });
+
+      it.each([
+        ['npm', 'demo-app'],
+        ['git', 'github:acme/demo-app'],
+      ])(
+        'without a terminal and with --confirm-addons, refuses to build a package fetched from %s',
+        async (_type, source) => {
+          writeUnbuiltPackage();
+
+          await expect(install({ confirmAddons: true } as Partial<ParsedArgs>, source)).rejects.toThrow(
+            `${source} has no prebuilt manifest.`,
+          );
+          expect(runCmd).not.toHaveBeenCalled();
+        },
+      );
+
+      it('with --yes, builds it without asking, also with --confirm-addons', async () => {
+        writeUnbuiltPackage();
+
+        await install({ yes: true, confirmAddons: true } as Partial<ParsedArgs>);
+
+        expect(confirmPrompt).not.toHaveBeenCalled();
+        expect(runCmd).toHaveBeenCalledWith('npx', ['frontmcp', 'build', '--target', 'node'], { cwd: packageDir });
+      });
+
+      it('asks once: a confirmed build installs its local runtime packages without a second question', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(true);
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'sdk'), { recursive: true });
+        writeUnbuiltPackage({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
+
+        await install();
+
+        expect(confirmPrompt).toHaveBeenCalledTimes(1);
+        expect(appInstallSpecs()[0]).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
+      });
+    });
+
+    describe('runtime packages from local folders', () => {
+      it('asks before installing them, with No as the default, and keeps them once confirmed', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(true);
+        writeLocalPackages({
+          dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' },
+          optionalDependencies: { ioredis: 'file:./vendor/ioredis' },
+        });
+
+        await install();
+
+        expect(confirmPrompt).toHaveBeenCalledWith({
+          message:
+            'demo-app installs @frontmcp/sdk, ioredis from local folders, which runs their install scripts. ' +
+            'Install them?',
+          initialValue: false,
+        });
+        expect(appInstallSpecs()).toEqual([
+          `@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`,
+          'reflect-metadata@^0.2.2',
+          `ioredis@file:${path.join(packageDir, 'vendor', 'ioredis')}`,
+        ]);
+      });
+
+      it('installs a declined optional one with the default range, and says so', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        writeLocalPackages({ optionalDependencies: { ioredis: 'file:./vendor/ioredis' } });
+
+        await install();
+
+        expect(confirmPrompt).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: 'demo-app installs ioredis from a local folder, which runs its install scripts. Install it?',
+          }),
+        );
+        expect(appInstallSpecs().some((spec) => spec.includes('file:'))).toBe(false);
+        expect(appInstallSpecs()).toContain(`ioredis@${getSelfDependencyRange('ioredis') ?? 'latest'}`);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('for ioredis is not a registry version range'));
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('stops before anything is written when a declined one is a package the app needs', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writeLocalPackages({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
+
+        await expect(install()).rejects.toThrow(
+          'The app needs @frontmcp/sdk at runtime, and its package.json installs @frontmcp/sdk from a local folder, ' +
+            'which was not confirmed. Nothing was installed. To install the app, confirm it: answer yes at the ' +
+            'prompt, or pass --yes.',
+        );
+        expect(runCmd).not.toHaveBeenCalled();
+        expect(fs.existsSync(appsDir)).toBe(false);
+      });
+
+      it('without a terminal, installs them with a notice that names --yes and --confirm-addons', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        writeLocalPackages({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
+
+        await install();
+
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            'demo-app installs @frontmcp/sdk from a local folder, which runs its install scripts. Pass --yes ' +
+              'to confirm; with --confirm-addons, the default in the next major version, the install stops unless ' +
+              '--yes is passed.',
+          ),
+        );
+        expect(appInstallSpecs()[0]).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
+      });
+
+      it('without a terminal and with --confirm-addons, refuses them unless --yes is passed', async () => {
+        writeLocalPackages({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
+
+        await expect(install({ confirmAddons: true } as Partial<ParsedArgs>)).rejects.toThrow(
+          'demo-app installs @frontmcp/sdk from a local folder, which runs its install scripts. Nothing was ' +
+            'installed. To install it, pass --yes.',
+        );
+        expect(confirmPrompt).not.toHaveBeenCalled();
+        expect(runCmd).not.toHaveBeenCalled();
+        expect(fs.existsSync(appsDir)).toBe(false);
+      });
+
+      it('with --yes, installs them without asking', async () => {
+        writeLocalPackages({ dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' } });
+
+        await install({ yes: true } as Partial<ParsedArgs>);
+
+        expect(confirmPrompt).not.toHaveBeenCalled();
+        expect(appInstallSpecs()[0]).toBe(`@frontmcp/sdk@file:${path.join(packageDir, 'vendor', 'sdk')}`);
+      });
+
+      it('asks nothing for registry ranges', async () => {
+        setTerminal(true);
+        writeLocalPackages({ dependencies: { '@frontmcp/sdk': '^2.0.0' } });
+
+        await install();
+
+        expect(confirmPrompt).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('native addons from the manifest', () => {
     function npmInstallArgs(): string[][] {
       return (runCmd as jest.Mock).mock.calls
         .filter(([cmd, args]) => cmd === 'npm' && args[0] === 'install')
@@ -783,13 +1083,7 @@ describe('runInstall', () => {
     });
 
     afterEach(() => {
-      for (const [stream, descriptor] of [
-        [process.stdin, ttyDescriptors.stdin],
-        [process.stdout, ttyDescriptors.stdout],
-      ] as const) {
-        if (descriptor) Object.defineProperty(stream, 'isTTY', descriptor);
-        else delete (stream as { isTTY?: boolean }).isTTY;
-      }
+      restoreTerminal();
     });
 
     it.each(['--prefix=/tmp/elsewhere', '-g', 'file:../addon', 'github:user/addon', 'addon@npm:other', 'addon.tgz'])(
@@ -995,6 +1289,62 @@ describe('runInstall', () => {
         expect(runCmd).not.toHaveBeenCalled();
         expect(fs.existsSync(path.join(appsDir, 'demo-app'))).toBe(false);
         expect(registerApp).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing about a skipped addon that the project installs from a local folder', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'ioredis'), { recursive: true });
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: 'file:./vendor/ioredis' } });
+
+        await install();
+
+        expect(confirmPrompt).toHaveBeenCalledTimes(1);
+        expect(confirmPrompt).toHaveBeenCalledWith(
+          expect.objectContaining({ message: expect.stringContaining('native addons') }),
+        );
+        expect(
+          npmInstallArgs()
+            .flat()
+            .some((arg) => arg.startsWith('ioredis')),
+        ).toBe(false);
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('without a terminal and with --confirm-addons, skips that addon without refusing the install for its local folder', async () => {
+        fs.mkdirSync(path.join(packageDir, 'vendor', 'ioredis'), { recursive: true });
+        writeApp(['ioredis'], { optionalDependencies: { ioredis: 'file:./vendor/ioredis' } });
+
+        await install({ confirmAddons: true } as Partial<ParsedArgs>);
+
+        expect(
+          npmInstallArgs()
+            .flat()
+            .some((arg) => arg.startsWith('ioredis')),
+        ).toBe(false);
+        expect(registerApp).toHaveBeenCalled();
+      });
+
+      it('still asks about the local packages that will be installed', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        for (const vendored of ['vendor/ioredis', 'vendor/sdk']) {
+          fs.mkdirSync(path.join(packageDir, vendored), { recursive: true });
+        }
+        writeApp(['ioredis'], {
+          dependencies: { '@frontmcp/sdk': 'file:./vendor/sdk' },
+          optionalDependencies: { ioredis: 'file:./vendor/ioredis' },
+        });
+
+        await expect(install()).rejects.toThrow('The app needs @frontmcp/sdk at runtime');
+
+        expect(confirmPrompt).toHaveBeenCalledTimes(2);
+        expect(confirmPrompt).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            message: 'demo-app installs @frontmcp/sdk from a local folder, which runs its install scripts. Install it?',
+          }),
+        );
+        expect(runCmd).not.toHaveBeenCalled();
       });
 
       it('with --yes, installs the addon and the runtime package as before', async () => {

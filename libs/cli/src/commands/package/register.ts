@@ -8,11 +8,15 @@ export function registerPackageCommands(program: Command): void {
     .description('Install an MCP app from npm, local path, or git')
     .argument('<source>', 'Package source (npm package, local path, or github:user/repo)')
     .option('--registry <url>', 'npm registry URL for private packages')
-    .option('-y, --yes', 'Silent mode (use defaults, skip questionnaire, confirm native addons)')
+    .option(
+      '-y, --yes',
+      'Silent mode (use defaults, skip questionnaire, confirm native addons, builds and local packages)',
+    )
     .option('-p, --port <N>', 'Override default port', parseInt)
     .option(
       '--confirm-addons',
-      'Without a terminal, skip native addons from the app manifest unless --yes confirms them (default in the next minor)',
+      'Without a terminal, skip native addons from the app manifest, and stop before building the package or installing ' +
+        'its local packages, unless --yes confirms them (default in the next major)',
     )
     .action(
       async (source: string, options: { registry?: string; yes?: boolean; port?: number; confirmAddons?: boolean }) => {

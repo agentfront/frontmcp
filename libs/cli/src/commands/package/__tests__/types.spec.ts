@@ -27,6 +27,62 @@ describe('install types', () => {
       },
     );
 
+    it.each([
+      'demo-app',
+      'demo-app@1.2.3',
+      'demo-app@^1.2.0',
+      'demo-app@>=1 <2',
+      'demo-app@latest',
+      '@acme/demo-app@next',
+      'demo@npm:@acme/demo-app@1.0.0',
+      'demo-app-1.0.0.tgz',
+      'vendor/demo-app.tar.gz',
+      'https://registry.example.com/demo-app/-/demo-app-1.0.0.tgz',
+      'https://example.com/demo-app.tar?token=1',
+      'https://packages.example.test/download/42',
+      'https://github.com/acme/demo-app/archive/v1.tar.gz',
+      'https://github.com/acme/demo-app/releases/download/v1/package',
+      'https://gitlab.com/acme/demo-app/-/package_files/7/download',
+      'https://bitbucket.org/acme/demo-app/get/v1',
+      'file:../demo-app-1.0.0.tgz',
+    ])('keeps %s, a registry package or a tarball, with npm', (source) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
+    });
+
+    it.each([
+      ['acme/demo-app', 'github:acme/demo-app'],
+      ['acme/demo.app', 'github:acme/demo.app'],
+      ['git://example.com/acme/demo-app', 'git://example.com/acme/demo-app'],
+      ['ssh://git@example.com/acme/demo-app', 'ssh://git@example.com/acme/demo-app'],
+      ['https://github.com/acme/demo-app', 'https://github.com/acme/demo-app'],
+      ['https://www.gitlab.com/acme/demo-app', 'https://www.gitlab.com/acme/demo-app'],
+      ['https://github.com/acme/demo-app/tree/v1', 'https://github.com/acme/demo-app.git#v1'],
+      ['https://www.github.com/acme/demo-app/tree/release/1.x/', 'https://github.com/acme/demo-app.git#release/1.x'],
+      ['https://github.com/acme/demo-app/tree/release%2F1.x', 'https://github.com/acme/demo-app.git#release/1.x'],
+      ['https://github.com/acme/demo-app.tgz', 'https://github.com/acme/demo-app.tgz'],
+      ['git@github.com:acme/demo-app.tgz', 'git@github.com:acme/demo-app.tgz'],
+      ['https://github.com/acme/demo-app#v1', 'https://github.com/acme/demo-app#v1'],
+      ['git://example.com/acme/demo-app#v1.0.0', 'git://example.com/acme/demo-app#v1.0.0'],
+      ['git@example.com:acme/demo-app', 'git@example.com:acme/demo-app'],
+    ])('clones %s, which npm would fetch from git, as a git source', (source, ref) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'git', ref });
+    });
+
+    it.each([
+      'acme/demo-app#main',
+      'gitlab:acme/demo-app',
+      'demo-app@git+https://example.com/acme/demo-app.git#v1',
+      'demo-app@file:../demo-app',
+      'file:../demo-app',
+      '~/demo-app',
+    ])('leaves %s, which npm reads as another git host, a ref or a directory, to npm', (source) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
+    });
+
+    it.each(['-x.tgz', '--prefix=/tmp/elsewhere'])('refuses %s, which npm would read as an option', (source) => {
+      expect(() => parseInstallSource(source)).toThrow(`Unsupported install source "${source}".`);
+    });
+
     it('should keep dotted npm package names as npm', () => {
       expect(parseInstallSource('.hidden-pkg').type).toBe('npm');
       expect(parseInstallSource('..pkg').type).toBe('npm');

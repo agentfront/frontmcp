@@ -16,14 +16,27 @@ import { packageManagerCommand, runTool } from '../../shared/tool-command';
 import { assertValidPluginName, isPluginContainedPath } from '../build/exec/cli-runtime/plugin-emitter';
 import { type ExecManifest } from '../build/exec/manifest';
 import { appDir, ensurePmDirs } from '../pm/paths';
+import {
+  buildDeclinedMessage,
+  buildRequest,
+  confirmPackageCode,
+  localPackagesNeededMessage,
+  localPackagesRequest,
+} from './confirm-package-code';
 import { readInstallManifest } from './install-manifest';
 import { runQuestionnaire, writeEnvFile } from './questionnaire';
 import { registerApp } from './registry';
-import { DECLARED_NATIVE_ADDONS, resolveRuntimePackageSpecs, type RuntimePackageSpecs } from './runtime-packages';
+import {
+  DECLARED_NATIVE_ADDONS,
+  resolveRuntimePackageSpecs,
+  type ResolvedRuntimePackages,
+  type RuntimePackageSource,
+  type RuntimePackageSpecs,
+} from './runtime-packages';
 import { fetchFromGit } from './sources/git';
 import { fetchFromLocal } from './sources/local';
 import { fetchFromNpm } from './sources/npm';
-import { parseInstallSource } from './types';
+import { isRegistryOrTarballSource, parseInstallSource } from './types';
 
 export async function runInstall(opts: ParsedArgs): Promise<void> {
   const sourceStr = opts._[1];
@@ -33,6 +46,12 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 
   const source = parseInstallSource(sourceStr);
   console.log(`${c('cyan', '[install]')} source: ${source.type} → ${source.ref}`);
+  if (source.type === 'npm' && !isRegistryOrTarballSource(source.ref)) {
+    console.warn(
+      `${c('yellow', '[install]')} "${source.ref}" is not a package name, a tarball, github:owner/repo or a git URL; ` +
+        'npm fetches it without running its scripts. The next major version refuses it.',
+    );
+  }
 
   // Create temp directory
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-install-'));
@@ -63,10 +82,14 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     let manifest = findManifest(packageDir);
 
     // 3. If no manifest, check for frontmcp.config.js and build
+    // Building runs the package's install scripts, so it also confirms its local runtime packages.
+    let packageCodeConfirmed = false;
     if (!manifest) {
       const hasConfig = CONFIG_FILENAMES.some((f) => fs.existsSync(path.join(packageDir, f)));
 
       if (hasConfig) {
+        packageCodeConfirmed = await confirmPackageCode(buildRequest(source.ref), opts);
+        if (!packageCodeConfirmed) throw new Error(buildDeclinedMessage(source.ref));
         console.log(`${c('cyan', '[install]')} no manifest found, building from config...`);
         if (
           fs.existsSync(path.join(packageDir, 'package.json')) &&
@@ -105,10 +128,14 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     assertNotNpmProjectFile(manifestData.name, 'name');
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
-    const runtime = resolveRuntimePackageSpecs(packageDir, manifestData.dependencies.nativeAddons, {
-      type: source.type,
-      localRoot: source.type === 'local' ? path.resolve(source.ref) : undefined,
-    });
+    const runtime = await resolveConfirmedRuntimePackages(
+      packageDir,
+      manifestData,
+      { type: source.type, localRoot: source.type === 'local' ? path.resolve(source.ref) : undefined },
+      packageCodeConfirmed,
+      addons.skipped,
+      opts,
+    );
     for (const name of runtime.defaultedRanges) {
       console.warn(
         `${c('yellow', '[install]')} the range package.json declares for ${name} is not a registry version range ` +
@@ -196,6 +223,27 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       // ignore cleanup errors
     }
   }
+}
+
+/** Runtime packages: local-folder ones only once confirmed; declined, optional ones get the default range. */
+async function resolveConfirmedRuntimePackages(
+  packageDir: string,
+  manifest: ExecManifest,
+  source: RuntimePackageSource,
+  packageCodeConfirmed: boolean,
+  skippedAddons: string[],
+  opts: ParsedArgs,
+): Promise<ResolvedRuntimePackages> {
+  const nativeAddons = manifest.dependencies.nativeAddons;
+  const runtime = resolveRuntimePackageSpecs(packageDir, nativeAddons, source);
+  // A skipped native addon is never installed, so it needs no confirmation as a local package.
+  const skipped = new Set(skippedAddons.map(addonName));
+  const local = runtime.localPackages.filter((name) => !skipped.has(name));
+  if (local.length === 0 || packageCodeConfirmed) return runtime;
+  if (await confirmPackageCode(localPackagesRequest(manifest.name, local), opts)) return runtime;
+  const needed = local.filter((name) => runtime.required.some((spec) => addonName(spec) === name));
+  if (needed.length > 0) throw new Error(localPackagesNeededMessage(needed));
+  return resolveRuntimePackageSpecs(packageDir, nativeAddons, { ...source, replaceFileTargets: true });
 }
 
 /** Like npm's `optionalDependencies`: each is saved as optional, and one that fails to install is skipped. */
@@ -302,7 +350,7 @@ export async function selectNativeAddons(addons: string[], opts: ParsedArgs): Pr
     if (opts.confirmAddons) return declined;
     console.warn(
       `${c('yellow', '[install]')} installing native addons ${list} from the app manifest, which run their install ` +
-        'scripts. Pass --yes to confirm them; with --confirm-addons, the default in the next minor version, ' +
+        'scripts. Pass --yes to confirm them; with --confirm-addons, the default in the next major version, ' +
         'they are skipped unless --yes is passed.',
     );
     return { install: addons, skipped: [] };
