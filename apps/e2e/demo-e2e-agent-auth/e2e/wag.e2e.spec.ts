@@ -472,6 +472,31 @@ describe('WAG redemption', () => {
   }, 60000);
 });
 
+describe('WAG on a server with no id-jag entry', () => {
+  let wagOnly: TestServer;
+
+  beforeAll(async () => {
+    wagOnly = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-agent-auth',
+      startupTimeout: 60000,
+      env: { AGENT_SECRET, WAG_PLATFORM: platformUrl },
+      debug: process.env['DEBUG'] === '1',
+    });
+  }, 90000);
+
+  afterAll(async () => {
+    if (wagOnly) await wagOnly.stop();
+  });
+
+  it('refuses an ID-JAG with invalid_grant before it checks the client', async () => {
+    const answer = await redeemAt(wagOnly.info.baseUrl, await idJag(), [], { authorization: basic('not-the-secret') });
+    expect(answer.status).toBe(400);
+    expect(answer.body['error']).toBe('invalid_grant');
+    expect(answer.body['error_description']).toBe('This server does not redeem ID-JAGs');
+  });
+});
+
 describe('WAG on a server with auth.dpop.required', () => {
   let strict: TestServer;
 

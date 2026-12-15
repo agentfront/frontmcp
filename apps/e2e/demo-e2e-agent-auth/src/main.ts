@@ -3,10 +3,10 @@
  * JSON) adds an `id-jag` entry to auth.assertionGrants for `enterprise-agent`, which authenticates with AGENT_SECRET
  * and may also use the client_credentials grant; the identity provider may name the tenant `acme`, the caller's
  * tenant. The issuer is pinned: FRONTMCP_PUBLIC_URL when set, else local.issuer on localhost, unless ISSUER_PIN=off
- * (then FRONTMCP_ALLOWED_HOSTS names the addresses). HOST_CHECK=off turns
- * DNS-rebinding protection off. People sign in as the `username` they type. DPoP-bound tokens are on; DPOP_REQUIRED=1
- * refuses bearer tokens. WAG_PLATFORM (the base URL of a workload identity platform) adds the wag entries of its
- * issuers, and with IDP_JWKS a wag entry on the identity provider's issuer and an id-jag-only partner issuer.
+ * (then FRONTMCP_ALLOWED_HOSTS names the addresses). HOST_CHECK=off turns DNS-rebinding protection off. People sign
+ * in as the `username` they type. DPoP-bound tokens are on; DPOP_REQUIRED=1 refuses bearer tokens. WAG_PLATFORM
+ * (the base URL of a workload identity platform) adds the wag entries of its issuers, and with IDP_JWKS a wag entry on
+ * the identity provider's issuer and an id-jag-only partner issuer.
  */
 import type { AssertionGrantEntry } from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
