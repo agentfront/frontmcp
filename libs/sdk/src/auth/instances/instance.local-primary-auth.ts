@@ -54,10 +54,12 @@ import {
   type RegisteredClient,
   type SecureStoreBackend,
   type SecureStoreConfig,
+  type TenantResolver,
   type TokenRefreshCallback,
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
   type VerifyResult,
+  type WagStore,
 } from '@frontmcp/auth';
 import {
   acceptsIssuingServer,
@@ -68,6 +70,7 @@ import {
 import { createGuardManager, type GuardManager, type RateLimitResult } from '@frontmcp/guard';
 import {
   getEnv,
+  getRuntimeContext,
   isProduction,
   MemoryStorageAdapter,
   randomBytes,
@@ -107,6 +110,7 @@ import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
+import { isIncrementalAuthEnabled } from '../authorized-apps.utils';
 import { CimdService } from '../cimd';
 import { createCredentialsProviders } from '../credentials';
 import { credentialsContextExtension } from '../credentials/credentials.context-extension';
@@ -116,6 +120,16 @@ import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/w
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
+import { redactingLogger } from '../wag/wag-log-redaction';
+import { WagRedeemer, type WagRedemptionRequest, type WagRedemptionResult } from '../wag/wag-redeemer';
+import {
+  announceWagSupport,
+  bindStaticWagEntries,
+  checkWagTenantSetup,
+  prepareWagReplayStore,
+  wagEntriesOf,
+  wagTenantClaimFor,
+} from '../wag/wag-startup';
 
 let jose: Promise<typeof import('jose')> | undefined;
 
@@ -633,14 +647,20 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return !isProduction();
   }
 
-  /** The limiter of `dcr.rateLimit` for a server without a scope guard, on `throttle.storage`; destroyed with it. */
-  private dcrRateLimiter?: Promise<GuardManager>;
+  /** The limiter of this server's own limits for a server without a scope guard, on `throttle.storage`. */
+  private ownRateLimiterImpl?: Promise<GuardManager>;
+
+  /** The scope guard, else a limiter of this server's own limits (`dcr.rateLimit`, the jwt-bearer limits). */
+  private ownRateLimiter(): Promise<GuardManager> {
+    if (this.scope.rateLimitManager) return Promise.resolve(this.scope.rateLimitManager);
+    return (this.ownRateLimiterImpl ??= this.createOwnRateLimiter());
+  }
 
   /** Count a registration request against `dcr.rateLimit`, per client IP; `undefined` when no limit is set. */
   async checkDcrRegistrationRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
     const limit = this.getDcrConfig()?.rateLimit;
     if (!limit) return undefined;
-    const manager = this.scope.rateLimitManager ?? (await (this.dcrRateLimiter ??= this.createDcrRateLimiter()));
+    const manager = await this.ownRateLimiter();
     return manager.checkRateLimit(
       'oauth:register',
       { maxRequests: limit.maxRequests, windowMs: limit.windowMs ?? 60_000, partitionBy: 'ip' },
@@ -649,16 +669,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * A guard for `dcr.rateLimit` alone, counting on `throttle.storage` (so instances that share it share the limit), or
-   * in memory without one; it enables no other limit.
+   * A guard for this server's own limits alone, counting on `throttle.storage` (so instances that share it share the
+   * limit), or in memory without one; it enables no other limit.
    */
-  private createDcrRateLimiter(): Promise<GuardManager> {
+  private createOwnRateLimiter(): Promise<GuardManager> {
     const storage = this.scope.metadata.throttle?.storage ?? { type: 'memory' as const };
     const created = createGuardManager({ config: { enabled: true, storage }, logger: this.logger });
     const close = async () => (await created).destroy();
     this.storageClosers.push(close);
     created.catch(() => {
-      this.dcrRateLimiter = undefined;
+      this.ownRateLimiterImpl = undefined;
       const index = this.storageClosers.indexOf(close);
       if (index !== -1) this.storageClosers.splice(index, 1);
     });
@@ -709,6 +729,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.publicHostPinned = !!getEnv('FRONTMCP_PUBLIC_HOST')?.trim();
     this.serverName = scope.metadata?.info?.name;
     this.assertAssertionGrantAddress();
+    this.prepareWagSupport();
 
     // A whitespace-only value is not a secret; treat it as absent so it takes
     // the branches below rather than silently becoming the signing key. The key
@@ -2096,6 +2117,138 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return isOrchestratedMode(this.options) ? this.options.assertionGrants : undefined;
   }
 
+  /** Whether `auth.assertionGrants` has a `wag` entry, so the token endpoint redeems workload grants. */
+  hasWagEntries(): boolean {
+    return wagEntriesOf(this.assertionGrantsOptions).length > 0;
+  }
+
+  /** `auth.tenant`: how the caller's tenant is read from a verified token. */
+  private tenantResolver(): TenantResolver | undefined {
+    return (this.options as { tenant?: TenantResolver }).tenant;
+  }
+
+  /** With a `wag` entry: refuse a tenant setup the server could not read back, and say WAG support is experimental. */
+  private prepareWagSupport(): void {
+    const grants = this.assertionGrantsOptions;
+    if (!grants || !this.hasWagEntries()) return;
+    checkWagTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
+    announceWagSupport(this.logger, this.dpopOptions?.required === true);
+  }
+
+  /** The store used WAG `jti` values and admitted agents are recorded in; set at startup. */
+  private wagStore?: WagStore;
+  private wagRedeemerImpl?: WagRedeemer;
+
+  /** Probe the replay store, choose where `jti` records live, and bind each static WAG entry id. */
+  private async initializeWagStore(): Promise<void> {
+    const grants = this.assertionGrantsOptions;
+    const entries = wagEntriesOf(grants);
+    if (!grants || entries.length === 0) return;
+    const store = await prepareWagReplayStore({
+      persistent: this.storageAdapter,
+      allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
+      deployment: getRuntimeContext().deployment,
+      logger: this.logger,
+      createMemory: () => this.createWagMemoryStore(),
+    });
+    await bindStaticWagEntries(this.storageAdapter ?? store, entries);
+    this.wagStore = store;
+  }
+
+  /** A dedicated in-memory store that never drops a live key before its TTL. */
+  private async createWagMemoryStore(): Promise<StorageAdapter> {
+    const memory = new MemoryStorageAdapter();
+    await memory.connect();
+    this.storageClosers.push(() => memory.disconnect());
+    return memory;
+  }
+
+  private get wagRedeemer(): WagRedeemer {
+    const grants = this.assertionGrantsOptions ?? { issuers: [] };
+    this.wagRedeemerImpl ??= new WagRedeemer(
+      {
+        grants,
+        allowedScopes: (this.options as { allowedScopes?: string[] }).allowedScopes,
+        tenantClaim: wagTenantClaimFor(grants, this.tenantResolver()),
+        incrementalAuth: isIncrementalAuthEnabled(this.options as Parameters<typeof isIncrementalAuthEnabled>[0]),
+      },
+      {
+        logger: redactingLogger(this.logger),
+        store: async () => {
+          await this.ready;
+          if (!this.wagStore) throw new Error('The WAG replay store is not ready');
+          return this.wagStore;
+        },
+        limiter: () => this.ownRateLimiter(),
+        sign: (claims) => this.signWagToken(claims),
+        issuingServer: issuingServerClaim(this.serverName),
+      },
+    );
+    return this.wagRedeemerImpl;
+  }
+
+  /**
+   * Redeem a Workload Authorization Grant (draft-carleton-workload-authz-grant-02) for an access token naming
+   * `wag:<entry id>:<sub>`, with no client and no refresh token.
+   * @experimental
+   */
+  redeemWag(request: WagRedemptionRequest): Promise<WagRedemptionResult> {
+    return this.wagRedeemer.redeem(request);
+  }
+
+  /** Sign a WAG access token whose claims, `iss`, `iat`, `exp` and `jti` included, are already built. */
+  private async signWagToken(claims: Record<string, unknown>): Promise<string> {
+    const { SignJWT } = await loadJose();
+    return new SignJWT({ ...claims })
+      .setProtectedHeader(this.tokenKeys.protectedHeader())
+      .sign(await this.tokenKeys.signingKey());
+  }
+
+  /**
+   * Whether client credentials sent with a WAG authenticate a registered client by its registered method; they never
+   * bind the token to it.
+   */
+  async authenticatesWagClient(request: {
+    clientId: string | undefined;
+    clientSecret?: string;
+    clientAssertion: ClientAssertionInput;
+  }): Promise<boolean> {
+    if (request.clientId === undefined) return false;
+    const registered = await this.dcrClientRegistry.load(request.clientId);
+    if (!registered || registered.token_endpoint_auth_method === 'none') return false;
+    return this.authenticatesClient(registered, request);
+  }
+
+  /**
+   * Count a jwt-bearer request against `assertionGrants.rateLimit.perIp` (default 600 per minute); undefined when off.
+   * @throws GuardStorageUnavailableError when the limit's store cannot be reached
+   */
+  async checkJwtBearerRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
+    const perIp = this.assertionGrantsOptions?.rateLimit?.perIp;
+    if (perIp === false) return undefined;
+    const limit = perIp ?? { maxRequests: 600, windowMs: 60_000 };
+    const manager = await this.ownRateLimiter();
+    return manager.checkRateLimit(
+      'oauth:jwt-bearer',
+      { maxRequests: limit.maxRequests, windowMs: limit.windowMs ?? 60_000, partitionBy: 'ip' },
+      { sessionId: 'anonymous', clientIp },
+    );
+  }
+
+  /**
+   * The canonical resource of a WAG token for `request`: from the pinned issuer's origin when `local.issuer` or
+   * `FRONTMCP_PUBLIC_HOST` pins it, else the request's own resource (pinned by `FRONTMCP_PUBLIC_URL` when set).
+   */
+  wagCanonicalResource(request: ServerRequest): string {
+    const resource = computeResource(request, this.scope.entryPath, this.scope.routeBase);
+    const pinnedByConfig = this.configuredIssuer(this.options) !== undefined || this.publicHostPinned;
+    if (getPinnedPublicUrl() !== undefined || !pinnedByConfig) return resource;
+    const issuerOrigin = originOf(this.issuerFor(request));
+    const requestOrigin = originOf(resource);
+    if (issuerOrigin === undefined || requestOrigin === undefined) return resource;
+    return `${issuerOrigin}${resource.slice(requestOrigin.length)}`;
+  }
+
   /**
    * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4): the client authenticates as
    * registered (a public client by its id alone), the ID-JAG is verified for it, and the access token names the
@@ -2311,6 +2464,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Swap in persistent (Redis/SQLite) stores when configured. Runs before the
     // server signals ready, so flows always see the final store instances.
     await this.initializeStores();
+    await this.initializeWagStore();
 
     // Bridge declarative `auth.providers` (local-mode multi-provider
     // orchestration) into the upstream-provider registry so the federated

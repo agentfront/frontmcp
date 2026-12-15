@@ -1,0 +1,321 @@
+import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
+
+import type { WagStore } from '@frontmcp/auth';
+import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
+
+import { FrontMcpLogger } from '../../../common/interfaces/logger.interface';
+import { WagRedeemer, type WagRedeemerDeps } from '../wag-redeemer';
+import { bindStaticWagEntries, prepareWagReplayStore, WagStartupError } from '../wag-startup';
+import type { WagSpan, WagTracer } from '../wag-telemetry';
+
+const ISSUER = 'https://mcp.example.com';
+const WIP = 'https://wip.example.com';
+
+class CapturingLogger extends FrontMcpLogger {
+  readonly lines: Array<{ level: string; args: unknown[] }> = [];
+
+  child(): FrontMcpLogger {
+    return this;
+  }
+
+  private capture(level: string) {
+    return (...args: unknown[]) => this.lines.push({ level, args });
+  }
+
+  get verbose() {
+    return this.capture('verbose');
+  }
+
+  get debug() {
+    return this.capture('debug');
+  }
+
+  get info() {
+    return this.capture('info');
+  }
+
+  get warn() {
+    return this.capture('warn');
+  }
+
+  get error() {
+    return this.capture('error');
+  }
+}
+
+interface CapturedSpan {
+  name: string;
+  attributes: Record<string, unknown>;
+  status?: { code: number; message?: string };
+  ended: boolean;
+}
+
+function capturingTracer(spans: CapturedSpan[]): WagTracer {
+  return {
+    startSpan(name): WagSpan {
+      const span: CapturedSpan = { name, attributes: {}, ended: false };
+      spans.push(span);
+      return {
+        setAttribute: (key, value) => (span.attributes[key] = value),
+        setStatus: (status) => (span.status = status),
+        end: () => (span.ended = true),
+      };
+    },
+  };
+}
+
+let key: CryptoKey;
+let jwk: JWK;
+
+beforeAll(async () => {
+  const pair = await generateKeyPair('ES256');
+  key = pair.privateKey;
+  jwk = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'ES256' };
+});
+
+async function memory(): Promise<MemoryStorageAdapter> {
+  const store = new MemoryStorageAdapter();
+  await store.connect();
+  return store;
+}
+
+function grantAt(iat: number, exp: number, claims: Record<string, unknown> = {}): Promise<string> {
+  return new SignJWT({ iss: WIP, sub: 'agent-7', aud: ISSUER, jti: 'jti-1', iat, exp, ...claims })
+    .setProtectedHeader({ alg: 'ES256', kid: 'k1', typ: 'oauth-wag+jwt' })
+    .sign(key);
+}
+
+function redeemerWith(deps: Partial<WagRedeemerDeps> & { clock: { seconds: number } }) {
+  const logger = new CapturingLogger();
+  const spans: CapturedSpan[] = [];
+  const signed: Array<Record<string, unknown>> = [];
+  const redeemer = new WagRedeemer(
+    {
+      grants: { issuers: [{ profile: 'wag', id: 'acme-agents', issuer: WIP, jwks: { keys: [jwk] }, scopes: ['a'] }] },
+      incrementalAuth: false,
+    },
+    {
+      logger,
+      store: deps.store ?? (() => memory()),
+      limiter: () => Promise.reject(new Error('no limiter in this test')),
+      sign: async (claims) => {
+        signed.push({ ...claims });
+        return 'signed-token';
+      },
+      issuingServer: {},
+      now: () => deps.clock.seconds * 1000,
+      tracer: capturingTracer(spans),
+    },
+  );
+  return { redeemer, logger, spans, signed };
+}
+
+const request = (assertion: string) => ({ assertion, resource: ISSUER, audience: ISSUER, issuer: ISSUER });
+
+describe('WagRedeemer replay', () => {
+  it('accepts at exp - 5 and refuses the replay at exp + 20, inside the clock tolerance', async () => {
+    const store = await memory();
+    const iat = Math.floor(Date.now() / 1000);
+    const exp = iat + 60;
+    const clock = { seconds: exp - 5 };
+    const { redeemer } = redeemerWith({ clock, store: async () => store });
+    const assertion = await grantAt(iat, exp);
+
+    expect(await redeemer.redeem(request(assertion))).toEqual({
+      token: { access_token: 'signed-token', token_type: 'Bearer', expires_in: 300, scope: 'a' },
+    });
+    clock.seconds = exp + 20;
+    const replay = await redeemer.redeem(request(assertion));
+    expect(replay).toMatchObject({ refusal: { status: 400, body: { error: 'invalid_grant' } } });
+    expect(JSON.stringify(replay)).toContain('already redeemed');
+  });
+
+  it('keeps the record at least until exp + 30', async () => {
+    const store = await memory();
+    const iat = Math.floor(Date.now() / 1000);
+    const exp = iat + 60;
+    const clock = { seconds: exp - 5 };
+    const { redeemer } = redeemerWith({ clock, store: async () => store });
+    await redeemer.redeem(request(await grantAt(iat, exp)));
+
+    const keys = await store.keys('wag-jti:*');
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^wag-jti:[a-z0-9-]{1,64}:[A-Za-z0-9_-]{43}$/);
+    expect(await store.ttl(keys[0])).toBeGreaterThanOrEqual(exp + 30 - clock.seconds);
+  });
+
+  it('answers 503 with Retry-After and issues nothing when the store fails', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const failing = await memory();
+    jest.spyOn(failing, 'setIfAbsent').mockRejectedValue(new Error('connection reset'));
+    const { redeemer, logger, signed } = redeemerWith({ clock: { seconds: iat }, store: async () => failing });
+
+    const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
+    expect(result).toEqual({
+      refusal: {
+        status: 503,
+        body: { error: 'temporarily_unavailable', error_description: expect.any(String) },
+        retryAfterSeconds: 5,
+      },
+    });
+    expect(signed).toEqual([]);
+    expect(
+      logger.lines.some((line) => line.level === 'error' && String(line.args[0]).includes('connection reset')),
+    ).toBe(true);
+  });
+
+  it('never falls back to memory when the store has no conditional write', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const kv = await memory();
+    const noConditionalWrite: WagStore = {
+      get: (name) => kv.get(name),
+      exists: (name) => kv.exists(name),
+      incr: (name) => kv.incr(name),
+      decr: (name) => kv.decr(name),
+      set: async () => {
+        throw new StorageNotSupportedError('set ifNotExists', 'kv');
+      },
+    };
+    const { redeemer } = redeemerWith({ clock: { seconds: iat }, store: async () => noConditionalWrite });
+    const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
+    expect(result).toMatchObject({ refusal: { status: 503 } });
+  });
+});
+
+describe('WagRedeemer telemetry', () => {
+  it('records one span and one audit line per redemption', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const { redeemer, spans, logger } = redeemerWith({ clock: { seconds: iat } });
+    await redeemer.redeem(request(await grantAt(iat, iat + 60)));
+
+    expect(spans).toHaveLength(1);
+    expect(spans[0]).toMatchObject({
+      name: 'frontmcp.auth.wag.redeem',
+      ended: true,
+      attributes: {
+        'frontmcp.wag.outcome': 'accepted',
+        'frontmcp.wag.entry': 'acme-agents',
+        'frontmcp.wag.iss': WIP,
+        'frontmcp.wag.sub': 'agent-7',
+        'frontmcp.wag.resource': ISSUER,
+        'frontmcp.wag.jti_sha256': expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        'frontmcp.wag.key_fetch_ms': expect.any(Number),
+      },
+    });
+    const audits = logger.lines.filter((line) => line.args[0] === 'WAG redemption');
+    expect(audits).toHaveLength(1);
+    expect(audits[0].level).toBe('info');
+  });
+
+  it('marks the span of a refusal as an error, with its reason', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const { redeemer, spans, logger } = redeemerWith({ clock: { seconds: iat } });
+    await redeemer.redeem(request(await grantAt(iat, iat + 60, { aud: 'https://elsewhere.example' })));
+
+    expect(spans[0].status).toEqual({ code: 2, message: 'wrong_audience' });
+    expect(spans[0].attributes['frontmcp.wag.reason']).toBe('wrong_audience');
+    expect(logger.lines.filter((line) => line.args[0] === 'WAG redemption').map((line) => line.level)).toEqual([
+      'warn',
+    ]);
+  });
+
+  it('writes the unverified sub escaped and cut to 256 characters', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const { redeemer, logger } = redeemerWith({ clock: { seconds: iat } });
+    await redeemer.redeem(request(await grantAt(iat, iat + 60, { sub: `a\nb${'x'.repeat(400)}`, aud: 'https://x' })));
+    const audit = logger.lines.find((line) => line.args[0] === 'WAG redemption');
+    const sub = (audit?.args[1] as Record<string, string>)['sub'];
+    expect(sub.startsWith('a\\nb')).toBe(true);
+    expect(sub.length).toBeLessThanOrEqual(259);
+  });
+});
+
+describe('prepareWagReplayStore', () => {
+  const kvAdapter = async (): Promise<StorageAdapter> => {
+    const kv = await memory();
+    jest.spyOn(kv, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
+    jest.spyOn(kv, 'set').mockRejectedValue(new StorageNotSupportedError('set ifNotExists', 'kv'));
+    return kv;
+  };
+
+  it('refuses a store without a conditional write unless allowPerInstanceReplay is set', async () => {
+    const logger = new CapturingLogger();
+    await expect(
+      prepareWagReplayStore({
+        persistent: await kvAdapter(),
+        allowPerInstanceReplay: false,
+        deployment: 'standalone',
+        logger,
+        createMemory: memory,
+      }),
+    ).rejects.toBeInstanceOf(WagStartupError);
+  });
+
+  it('uses memory with one warning when allowPerInstanceReplay is set for a store without a conditional write', async () => {
+    const logger = new CapturingLogger();
+    const store = await prepareWagReplayStore({
+      persistent: await kvAdapter(),
+      allowPerInstanceReplay: true,
+      deployment: 'standalone',
+      logger,
+      createMemory: memory,
+    });
+    expect(store).toBeInstanceOf(MemoryStorageAdapter);
+    expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
+  });
+
+  it.each(['serverless', 'distributed'])('refuses memory in a %s deployment unless allowed', async (deployment) => {
+    const logger = new CapturingLogger();
+    const setup = { persistent: undefined, deployment, logger, createMemory: memory };
+    await expect(prepareWagReplayStore({ ...setup, allowPerInstanceReplay: false })).rejects.toThrow(deployment);
+    await prepareWagReplayStore({ ...setup, allowPerInstanceReplay: true });
+    expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
+  });
+
+  it('warns once, naming the deployment, for memory in a single-instance deployment', async () => {
+    const logger = new CapturingLogger();
+    await prepareWagReplayStore({
+      persistent: undefined,
+      allowPerInstanceReplay: false,
+      deployment: 'standalone',
+      logger,
+      createMemory: memory,
+    });
+    const warnings = logger.lines.filter((line) => line.level === 'warn');
+    expect(warnings).toHaveLength(1);
+    expect(String(warnings[0].args[0])).toContain('standalone');
+  });
+
+  it('keeps a persistent store with a conditional write, silently', async () => {
+    const logger = new CapturingLogger();
+    const persistent = await memory();
+    // A shared store (Redis, SQLite) with a conditional write
+    const shared = {
+      get: (name: string) => persistent.get(name),
+      set: (name: string, value: string, options?: { ttlSeconds?: number; ifNotExists?: boolean }) =>
+        persistent.set(name, value, options),
+      setIfAbsent: (name: string, value: string, options?: { ttlSeconds?: number }) =>
+        persistent.setIfAbsent(name, value, options),
+    } as unknown as StorageAdapter;
+    const store = await prepareWagReplayStore({
+      persistent: shared,
+      allowPerInstanceReplay: false,
+      deployment: 'distributed',
+      logger,
+      createMemory: memory,
+    });
+    expect(store).toBe(shared);
+    expect(logger.lines).toEqual([]);
+  });
+});
+
+describe('bindStaticWagEntries', () => {
+  it('refuses an id bound to another issuer', async () => {
+    const store = await memory();
+    const entry = { profile: 'wag' as const, id: 'acme', issuer: WIP, jwks: { keys: [] } };
+    await bindStaticWagEntries(store, [entry]);
+    await expect(bindStaticWagEntries(store, [{ ...entry, issuer: 'https://other.example.com' }])).rejects.toThrow(
+      /already bound/,
+    );
+  });
+});

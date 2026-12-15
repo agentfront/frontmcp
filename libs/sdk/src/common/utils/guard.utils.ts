@@ -1,4 +1,4 @@
-import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
+import { isAnonymousSubject, isAuthPrincipal, tenantOf } from '@frontmcp/auth';
 import {
   ConcurrencyLimitError,
   GuardStorageUnavailableError,
@@ -43,7 +43,11 @@ export interface PartitionSource {
   /** The session the server verified for the request (`FrontMcpContext.verifiedSessionId`). */
   verifiedSessionId?: string;
   metadata?: { clientIp?: string };
-  authInfo?: { clientId?: unknown; sessionId?: unknown; extra?: { sessionId?: unknown; tenant?: unknown } };
+  authInfo?: {
+    clientId?: unknown;
+    sessionId?: unknown;
+    extra?: { sessionId?: unknown; tenant?: unknown; principal?: unknown };
+  };
 }
 
 /**
@@ -53,7 +57,7 @@ export interface PartitionSource {
  * it sends, and a request without one gets a per-request placeholder (`anon:…`), so keying on
  * either would give each request a fresh budget. Other requests fall back to the signed-in
  * user, or to one shared `anonymous` partition. An anonymous subject is never a user id. The caller's tenant
- * (`auth.tenant`) is given when its token names one.
+ * (`auth.tenant`) is given when its token names one, and the grant entry when this server issued it a workload token.
  */
 export function buildPartitionContext(source: PartitionSource | undefined): PartitionKeyContext | undefined {
   if (!source) return undefined;
@@ -61,12 +65,21 @@ export function buildPartitionContext(source: PartitionSource | undefined): Part
   const userId = isAnonymousSubject(clientId) ? undefined : String(clientId);
   const callerKey = userId ? `user:${userId}` : 'anonymous';
   const tenant = tenantOf(source.authInfo);
+  const grantEntry = grantEntryOf(source.authInfo?.extra?.principal);
   return {
     sessionId: verifiedSessionOf(source) ?? callerKey,
     clientIp: source.metadata?.clientIp,
     userId,
     ...(tenant !== undefined && { tenant }),
+    ...(grantEntry !== undefined && { grantEntry }),
   };
+}
+
+/** The `auth.assertionGrants` entry of a workload principal session verification resolved. */
+function grantEntryOf(principal: unknown): string | undefined {
+  if (!isAuthPrincipal(principal)) return undefined;
+  const entry = principal.workload?.entry;
+  return typeof entry === 'string' && entry !== '' ? entry : undefined;
 }
 
 /**
@@ -90,6 +103,7 @@ export function partitionsByIdentity(partitionBy: PartitionKey | undefined): boo
     partitionBy === 'userId' ||
     partitionBy === 'tenant' ||
     partitionBy === 'caller' ||
+    partitionBy === 'grantEntry' ||
     typeof partitionBy === 'function'
   );
 }
@@ -110,7 +124,9 @@ export async function enforceGlobalRateLimit(
   const globalConfig = manager?.config?.global;
   const partitionBy = globalConfig?.partitionBy;
   if (!manager || !globalConfig) return;
-  if (!options.callerVerified && (partitionBy === 'session' || partitionBy === 'userId' || partitionBy === 'tenant')) {
+  const byVerifiedCaller =
+    partitionBy === 'session' || partitionBy === 'userId' || partitionBy === 'tenant' || partitionBy === 'grantEntry';
+  if (!options.callerVerified && byVerifiedCaller) {
     return;
   }
   let result: Awaited<ReturnType<typeof manager.checkGlobalRateLimit>>;
