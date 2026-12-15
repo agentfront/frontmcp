@@ -14,6 +14,7 @@ import {
   WorkflowStepNotFoundError,
   WorkflowTimeoutError,
 } from '../../errors/workflow.errors';
+import { WorkloadEntryDisabledError } from '../../errors/workload.errors';
 import { toJobError } from '../../job/job-attempt';
 import { type JobRegistryInterface } from '../../job/job.registry';
 import { WorkflowStepExecutor, type WorkflowStepExecutorExtra } from './workflow-step.executor';
@@ -191,7 +192,12 @@ export class WorkflowEngine {
         // The step's result says why it failed, as a failed job run's `error` does
         const { name, message } = toJobError(err);
         record(step, { outputs: {}, state: 'failed', error: { name, message } }, stepStartedAt);
-        if (step.continueOnError) {
+        if (err instanceof WorkloadEntryDisabledError) {
+          // An owner or registrant whose WAG entry is no longer live ends the run, whatever continueOnError says
+          failed.add(step.id);
+          this.logger.error(`Step "${step.id}" was refused: ${message}`);
+          stop.abort(err);
+        } else if (step.continueOnError) {
           completed.add(step.id);
           this.logger.warn(`Step "${step.id}" failed but continueOnError=true: ${err}`);
         } else {
