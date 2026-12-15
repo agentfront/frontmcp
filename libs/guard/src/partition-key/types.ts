@@ -9,9 +9,10 @@
  * - 'userId': partition by authenticated user ID (with the caller's tenant, when the server sets `auth.tenant`)
  * - 'tenant': partition by the caller's tenant (`auth.tenant`); callers without one share one partition
  * - 'caller': partition by the authenticated user (with the tenant), else by client IP
+ * - 'grantEntry': partition by the `auth.assertionGrants` entry a workload token was issued under; other callers share one
  * - 'global': no partition — shared limit across all callers
  */
-export type PartitionKeyStrategy = 'ip' | 'session' | 'userId' | 'tenant' | 'caller' | 'global';
+export type PartitionKeyStrategy = 'ip' | 'session' | 'userId' | 'tenant' | 'caller' | 'grantEntry' | 'global';
 
 /**
  * Custom partition key resolver function.
@@ -27,6 +28,8 @@ export interface PartitionKeyContext {
   userId?: string;
   /** The caller's tenant, when the server sets `auth.tenant` and the caller's token names one */
   tenant?: string;
+  /** The `auth.assertionGrants` entry id of a workload token this server issued */
+  grantEntry?: string;
 }
 
 /**
