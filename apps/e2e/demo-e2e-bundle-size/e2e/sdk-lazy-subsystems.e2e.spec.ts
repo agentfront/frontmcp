@@ -220,3 +220,51 @@ describe('the OAuth flows of a public-mode server', () => {
     expect(oauthFlows(token)).toEqual(['libs/sdk/src/auth/flows/oauth.token.flow.ts']);
   });
 });
+
+describe('the WAG redemption chunk of the CommonJS build (#2009)', () => {
+  function wagChunkLoaded(serverAuth: 'none' | 'local' | 'local-with-wag'): boolean {
+    const script = [
+      `const { dirname, join } = require('node:path');`,
+      `const { generateKeyPairSync } = require('node:crypto');`,
+      `const entry = ${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))};`,
+      `const serverAuth = ${JSON.stringify(serverAuth)};`,
+      `const sdk = require(entry);`,
+      `const chunksDir = join(dirname(require.resolve(entry)), 'chunks');`,
+      `const wagLoaded = () => Object.keys(require.cache).includes(join(chunksDir, 'wag.js'));`,
+      `const report = (loaded) => process.stdout.write(JSON.stringify({ loaded }), () => process.exit(0));`,
+      `void sdk.FrontMcpInstance;`,
+      `require(join(chunksDir, 'http.js'));`,
+      `if (serverAuth === 'none') { report(wagLoaded()); } else {`,
+      `  class EchoTool extends sdk.ToolContext { async execute({ text }) { return text; } }`,
+      `  sdk.Tool({ name: 'echo', description: 'Echo', inputSchema: { text: sdk.z.string() } })(EchoTool);`,
+      `  class EchoApp {}`,
+      `  sdk.App({ name: 'echo', tools: [EchoTool] })(EchoApp);`,
+      `  const publicKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' });`,
+      `  const wagEntry = { profile: 'wag', id: 'platform', issuer: 'https://wip.platform.example', jwks: { keys: [{ ...publicKey, kid: 'wip-1', alg: 'ES256' }] }, scopes: ['read'] };`,
+      `  const assertionGrants = serverAuth === 'local-with-wag' ? { assertionGrants: { allowPerInstanceReplay: true, issuers: [wagEntry] } } : {};`,
+      `  const auth = { mode: 'local', local: { issuer: 'http://localhost' }, ...assertionGrants };`,
+      `  sdk.FrontMcpInstance.createFetchHandler({ info: { name: 'wag-chunk', version: '1.0.0' }, apps: [EchoApp], auth, logging: { level: sdk.LogLevel.Off } })`,
+      `    .then(() => report(wagLoaded()), (error) => { process.stderr.write(String(error && error.stack)); process.exit(1); });`,
+      `}`,
+    ].join('\n');
+    const result = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_ENV: 'test', MCP_SESSION_SECRET: 'a'.repeat(64) },
+      }),
+    );
+    return result.loaded;
+  }
+
+  it('is not read with the SDK and its HTTP chunk', () => {
+    expect(wagChunkLoaded('none')).toBe(false);
+  });
+
+  it('is not read by a local-mode server without a wag entry', () => {
+    expect(wagChunkLoaded('local')).toBe(false);
+  });
+
+  it('is read at startup by a local-mode server with a wag entry', () => {
+    expect(wagChunkLoaded('local-with-wag')).toBe(true);
+  });
+});
