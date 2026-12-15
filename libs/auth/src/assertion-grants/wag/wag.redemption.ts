@@ -87,6 +87,20 @@ export function parseWagScope(value: unknown): string[] | undefined {
 }
 
 /**
+ * The scope tokens a grant's `scope` claim limits the token to: undefined when the claim is absent or empty, and
+ * `invalid_claim` when it is present but not a string, so a malformed claim never widens the token.
+ * @experimental
+ */
+export function wagGrantScope(
+  claims: Readonly<Record<string, unknown>>,
+): { scopes?: string[] } | { refusal: 'invalid_claim' } {
+  const claim = claims['scope'];
+  if (claim === undefined) return {};
+  if (typeof claim !== 'string') return { refusal: 'invalid_claim' };
+  return { scopes: parseWagScope(claim) };
+}
+
+/**
  * Where the scopes of a WAG token come from; an undefined source does not narrow, except `entry` (default none).
  * @experimental
  */

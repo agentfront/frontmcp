@@ -80,22 +80,38 @@ export interface WagEntryBinding {
 }
 
 /**
- * Record a static entry's binding, or compare it with the one recorded; undefined when they agree.
+ * Record a static entry's binding with one conditional write, or compare it with the one recorded; undefined when they
+ * agree.
  * @returns a description of the recorded binding when it differs
+ * @throws StorageNotSupportedError when the store has no conditional write (see {@link checkWagEntryBinding})
+ * @throws Error when the binding cannot be read back after it was recorded
  * @experimental
  */
 export async function bindWagEntry(store: WagStore, binding: WagEntryBinding): Promise<string | undefined> {
   const key = `${WAG_ENTRY_BINDING_KEY_PREFIX}${binding.id}`;
   const value = canonicalBinding(binding);
-  try {
-    await claimWagKeyWithValue(store, key, value);
-  } catch (error) {
-    if (!(error instanceof StorageNotSupportedError)) throw error;
-    // A store without a conditional write (KV) is read, then written
-    if ((await store.get(key)) === null) await store.set(key, value);
-  }
+  await claimWagKeyWithValue(store, key, value);
   const recorded = await store.get(key);
-  return recorded === null || recorded === value ? undefined : recorded;
+  if (recorded === null)
+    throw new Error(`The binding of WAG entry '${binding.id}' was not found after it was recorded`);
+  return recorded === value ? undefined : recorded;
+}
+
+/**
+ * For a store without a conditional write: compare a static entry's binding with the recorded one, and record it where
+ * there is none. Not atomic: two instances that start at once with other settings for one id are not told apart.
+ * @returns a description of the recorded binding when it differs
+ * @experimental
+ */
+export async function checkWagEntryBinding(store: WagStore, binding: WagEntryBinding): Promise<string | undefined> {
+  const key = `${WAG_ENTRY_BINDING_KEY_PREFIX}${binding.id}`;
+  const value = canonicalBinding(binding);
+  const recorded = await store.get(key);
+  if (recorded === null) {
+    await store.set(key, value);
+    return undefined;
+  }
+  return recorded === value ? undefined : recorded;
 }
 
 async function claimWagKeyWithValue(store: WagStore, key: string, value: string): Promise<void> {

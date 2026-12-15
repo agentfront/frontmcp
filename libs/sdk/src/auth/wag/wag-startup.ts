@@ -1,5 +1,6 @@
 import {
   bindWagEntry,
+  checkWagEntryBinding,
   claimWagKey,
   resolveTenant,
   WAG_PROFILE,
@@ -202,19 +203,52 @@ async function hasConditionalWrite(store: StorageAdapter): Promise<boolean> {
 }
 
 /**
- * Record each static WAG entry's id with its issuer, match and tenant, and refuse an id recorded with other values.
- * @throws WagStartupError naming the entry
+ * Where static WAG entry ids are bound, and whether a store without a conditional write may bind them.
  * @experimental
  */
-export async function bindStaticWagEntries(store: WagStore, entries: readonly WagGrantEntry[]): Promise<void> {
+export interface WagBindingSetup {
+  store: WagStore;
+  /** `auth.assertionGrants.allowPerInstanceReplay`: also lets a store without a conditional write bind, not atomically. */
+  allowPerInstanceReplay: boolean;
+  logger: FrontMcpLogger;
+}
+
+/**
+ * Record each static WAG entry's id with its issuer, match and tenant, and refuse an id recorded with other values.
+ * @throws WagStartupError naming the entry, or when the store has no conditional write and nothing allows that
+ * @experimental
+ */
+export async function bindStaticWagEntries(setup: WagBindingSetup, entries: readonly WagGrantEntry[]): Promise<void> {
+  let warned = false;
   for (const entry of entries) {
-    const conflict = await bindWagEntry(store, {
+    const binding = {
       id: entry.id,
       issuer: entry.issuer,
       ...(entry.match !== undefined && { match: entry.match }),
       ...(entry.tenant !== undefined && { tenant: entry.tenant }),
       ...(entry.audTenants !== undefined && { audTenants: entry.audTenants }),
-    });
+    };
+    let conflict: string | undefined;
+    try {
+      conflict = await bindWagEntry(setup.store, binding);
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      if (!setup.allowPerInstanceReplay) {
+        throw new WagStartupError(
+          'The token storage has no conditional write, so WAG entry ids cannot be bound once for every instance; use ' +
+            'Redis or SQLite token storage, or set auth.assertionGrants.allowPerInstanceReplay: true',
+        );
+      }
+      if (!warned) {
+        warned = true;
+        setup.logger.warn(
+          'auth.assertionGrants.allowPerInstanceReplay: the token storage has no conditional write, so WAG entry ids ' +
+            'are checked against their recorded settings but not bound atomically; two instances that start at once ' +
+            'with other settings for one id are not told apart',
+        );
+      }
+      conflict = await checkWagEntryBinding(setup.store, binding);
+    }
     if (conflict !== undefined) {
       throw new WagStartupError(
         `auth.assertionGrants entry id '${entry.id}' is already bound to another issuer, match or tenant in the ` +

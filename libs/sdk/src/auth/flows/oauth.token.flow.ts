@@ -169,11 +169,12 @@ function parseRawTokenBody(raw: string): Record<string, unknown> {
   }
   // OAuth token requests are urlencoded by spec; a repeated parameter keeps every value, as a body parser does.
   if (raw.includes('=') || raw.includes('&')) {
-    const params = new URLSearchParams(raw);
     const out: Record<string, string | string[]> = {};
-    for (const key of new Set(params.keys())) {
-      const values = params.getAll(key);
-      out[key] = values.length === 1 ? values[0] : values;
+    for (const [key, value] of new URLSearchParams(raw)) {
+      const earlier = Object.hasOwn(out, key) ? out[key] : undefined;
+      if (earlier === undefined) out[key] = value;
+      else if (Array.isArray(earlier)) earlier.push(value);
+      else out[key] = [earlier, value];
     }
     if (Object.keys(out).length > 0) return out;
   }
@@ -702,7 +703,6 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.respondWithTokenError('unsupported_grant_type', 'This server does not accept identity assertions');
       return;
     }
-    if (!(await this.withinJwtBearerRate(localAuth))) return;
     // The assertion's typ alone chooses the profile, before any client check, entry lookup or key fetch
     const checked = await checkAssertionHeader(body.assertion);
     if ('refusal' in checked) {
@@ -719,6 +719,8 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
         await this.redeemIdJag(body, localAuth);
         return;
       case 'wag':
+        // Only workload grants count against the per-IP limit, so an ID-JAG never depends on the limit's store
+        if (!(await this.withinJwtBearerRate(localAuth))) return;
         await this.redeemWag(body, localAuth);
         return;
     }

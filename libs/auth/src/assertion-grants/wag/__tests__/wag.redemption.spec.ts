@@ -5,12 +5,13 @@ import {
   parseWagScope,
   wagAccessTokenClaims,
   wagGrantedScopes,
+  wagGrantScope,
   wagLogValue,
   wagReplayKey,
   wagReplayTtlSeconds,
   wagTokenSubject,
 } from '../wag.redemption';
-import { admitWagAgent, bindWagEntry, claimWagKey, type WagStore } from '../wag.store';
+import { admitWagAgent, bindWagEntry, checkWagEntryBinding, claimWagKey, type WagStore } from '../wag.store';
 
 async function memoryStore(): Promise<MemoryStorageAdapter> {
   const store = new MemoryStorageAdapter();
@@ -57,6 +58,18 @@ describe('parseWagScope', () => {
 
   it('drops tokens outside the RFC 6749 scope-token syntax', () => {
     expect(parseWagScope('read "quoted" back\\slash café write')).toEqual(['read', 'write']);
+  });
+});
+
+describe('wagGrantScope', () => {
+  it('reads an absent or empty claim as no limit, and a string as its tokens', () => {
+    expect(wagGrantScope({})).toEqual({});
+    expect(wagGrantScope({ scope: '' })).toEqual({ scopes: undefined });
+    expect(wagGrantScope({ scope: 'read read write' })).toEqual({ scopes: ['read', 'write'] });
+  });
+
+  it.each([[['read']], [{ read: true }], [42], [null], [true]])('refuses a scope claim of %j', (claim) => {
+    expect(wagGrantScope({ scope: claim })).toEqual({ refusal: 'invalid_claim' });
   });
 });
 
@@ -336,5 +349,30 @@ describe('bindWagEntry', () => {
     expect(await bindWagEntry(store, { ...binding, issuer: 'https://other.example.com' })).toBeDefined();
     expect(await bindWagEntry(store, { ...binding, tenant: 'other' })).toBeDefined();
     expect(await bindWagEntry(store, { ...binding, match: { claim: 'team', value: 'a' } })).toBeDefined();
+  });
+
+  it('never binds through a read and a separate write on a store without a conditional write', async () => {
+    const store = await memoryStore();
+    jest.spyOn(store, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
+    jest.spyOn(store, 'set').mockRejectedValue(new StorageNotSupportedError('set ifNotExists', 'kv'));
+    await expect(bindWagEntry(store, binding)).rejects.toBeInstanceOf(StorageNotSupportedError);
+    expect(await store.get('wag-entry:acme')).toBeNull();
+  });
+
+  it('refuses a binding that cannot be read back after it was recorded', async () => {
+    const store = await memoryStore();
+    jest.spyOn(store, 'get').mockResolvedValue(null);
+    await expect(bindWagEntry(store, binding)).rejects.toThrow(/not found after it was recorded/);
+  });
+});
+
+describe('checkWagEntryBinding', () => {
+  const binding = { id: 'acme', issuer: 'https://wip.example.com', tenant: 'acme' };
+
+  it('records a binding where there is none, and refuses the id with other settings', async () => {
+    const store = await memoryStore();
+    expect(await checkWagEntryBinding(store, binding)).toBeUndefined();
+    expect(await checkWagEntryBinding(store, binding)).toBeUndefined();
+    expect(await checkWagEntryBinding(store, { ...binding, tenant: 'other' })).toBeDefined();
   });
 });

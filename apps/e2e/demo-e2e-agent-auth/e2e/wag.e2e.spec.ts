@@ -312,6 +312,13 @@ describe('WAG redemption', () => {
     expect(repeated.body['error']).toBe('invalid_target');
   });
 
+  it('refuses a grant whose scope claim is not a string, and issues nothing', async () => {
+    const answer = await redeem(await wag('iss_x', { scope: ['chat.read'] }));
+    expect(answer.status).toBe(400);
+    expect(answer.body['error']).toBe('invalid_grant');
+    expect(answer.body).not.toHaveProperty('access_token');
+  });
+
   it('issues a token with no scope under an entry that lists none', async () => {
     const answer = await redeem(await wag('shared', { tenant: 'a' }), [['scope', 'chat.read']]);
     expect(answer.status).toBe(200);
@@ -438,10 +445,20 @@ describe('WAG redemption', () => {
     expect(answer.status).toBe(200);
   }, 60000);
 
-  it('answers the default per-IP limit with 429, an OAuth body and Retry-After', async () => {
+  it('answers the default per-IP limit with 429, an OAuth body and Retry-After, and still redeems an ID-JAG', async () => {
+    const untrusted = await new SignJWT({
+      iss: 'https://unknown-wip.agent-auth.example.test',
+      sub: 'agent-7',
+      aud: audience,
+    })
+      .setProtectedHeader({ alg: 'ES256', typ: 'oauth-wag+jwt' })
+      .setJti('untrusted-1')
+      .setIssuedAt()
+      .setExpirationTime('2m')
+      .sign(idpKey);
     let limited: TokenAnswer | undefined;
     for (let batch = 0; batch < 30 && !limited; batch++) {
-      const answers = await Promise.all(Array.from({ length: 50 }, () => redeem('not-a-grant')));
+      const answers = await Promise.all(Array.from({ length: 50 }, () => redeem(untrusted)));
       limited = answers.find((answer) => answer.status === 429);
     }
     expect(limited?.body).toEqual({
@@ -449,6 +466,9 @@ describe('WAG redemption', () => {
       error_description: 'Too many token requests; retry later',
     });
     expect(Number(limited?.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await redeem('not-a-grant')).status).toBe(400);
+    const idJagAnswer = await redeem(await idJag(), [], { authorization: basic(AGENT_SECRET) });
+    expect(idJagAnswer.status).toBe(200);
   }, 60000);
 });
 

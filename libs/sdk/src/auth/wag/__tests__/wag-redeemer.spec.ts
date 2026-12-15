@@ -4,7 +4,7 @@ import type { WagStore } from '@frontmcp/auth';
 import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
 import { FrontMcpLogger } from '../../../common/interfaces/logger.interface';
-import { WagRedeemer, type WagRedeemerDeps } from '../wag-redeemer';
+import { WagRedeemer, type WagRedeemerDeps, type WagRedeemerOptions } from '../wag-redeemer';
 import { bindStaticWagEntries, prepareWagReplayStore, WagStartupError } from '../wag-startup';
 import type { WagSpan, WagTracer } from '../wag-telemetry';
 
@@ -85,13 +85,19 @@ function grantAt(iat: number, exp: number, claims: Record<string, unknown> = {})
     .sign(key);
 }
 
-function redeemerWith(deps: Partial<WagRedeemerDeps> & { clock: { seconds: number } }) {
+function redeemerWith(
+  deps: Partial<WagRedeemerDeps> & { clock: { seconds: number }; entry?: Record<string, unknown> },
+) {
   const logger = new CapturingLogger();
   const spans: CapturedSpan[] = [];
   const signed: Array<Record<string, unknown>> = [];
   const redeemer = new WagRedeemer(
     {
-      grants: { issuers: [{ profile: 'wag', id: 'acme-agents', issuer: WIP, jwks: { keys: [jwk] }, scopes: ['a'] }] },
+      grants: {
+        issuers: [
+          { profile: 'wag', id: 'acme-agents', issuer: WIP, jwks: { keys: [jwk] }, scopes: ['a'], ...deps.entry },
+        ],
+      } as WagRedeemerOptions['grants'],
       incrementalAuth: false,
     },
     {
@@ -219,6 +225,47 @@ describe('WagRedeemer telemetry', () => {
     ]);
   });
 
+  it('audits the refusal of a grant whose iss and sub are not strings, without them', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const { redeemer, spans, logger, signed } = redeemerWith({ clock: { seconds: iat } });
+    const assertion = await grantAt(iat, iat + 60, { sub: { toString: 0 }, iss: ['x'] });
+
+    const answer = await redeemer.redeem(request(assertion));
+
+    expect(answer).toMatchObject({ refusal: { status: 400, body: { error: 'invalid_grant' } } });
+    expect(signed).toEqual([]);
+    expect(spans[0].ended).toBe(true);
+    const audit = logger.lines.find((line) => String(line.args[0]).startsWith('WAG redemption'));
+    expect(audit?.args[1]).toEqual(expect.objectContaining({ outcome: 'refused' }));
+    expect(audit?.args[1]).not.toHaveProperty('sub');
+    expect(audit?.args[1]).not.toHaveProperty('iss');
+  });
+
+  it('refuses a grant whose scope claim is not a string with invalid_claim, and issues nothing', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const { redeemer, spans, signed } = redeemerWith({ clock: { seconds: iat } });
+
+    const answer = await redeemer.redeem(request(await grantAt(iat, iat + 60, { scope: ['a'] })));
+
+    expect(answer).toMatchObject({ refusal: { status: 400, body: { error: 'invalid_grant' } } });
+    expect(spans[0].attributes['frontmcp.wag.reason']).toBe('invalid_claim');
+    expect(signed).toEqual([]);
+  });
+
+  it('answers a policy that rejects with null as policy_failed, with 503 and nothing issued', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const { redeemer, spans, signed } = redeemerWith({
+      clock: { seconds: iat },
+      entry: { policy: () => Promise.reject(null) },
+    });
+
+    const answer = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
+
+    expect(answer).toMatchObject({ refusal: { status: 503 } });
+    expect(spans[0].attributes['frontmcp.wag.reason']).toBe('policy_failed');
+    expect(signed).toEqual([]);
+  });
+
   it('writes the unverified sub escaped and cut to 256 characters', async () => {
     const iat = Math.floor(Date.now() / 1000);
     const { redeemer, logger } = redeemerWith({ clock: { seconds: iat } });
@@ -310,11 +357,39 @@ describe('prepareWagReplayStore', () => {
 });
 
 describe('bindStaticWagEntries', () => {
+  const entry = { profile: 'wag' as const, id: 'acme', issuer: WIP, jwks: { keys: [] } };
+
+  /** A KV-like store: no conditional write, but plain reads and writes. */
+  const kvBindingStore = async (): Promise<StorageAdapter> => {
+    const kv = await memory();
+    const plainSet = kv.set.bind(kv);
+    jest.spyOn(kv, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
+    jest.spyOn(kv, 'set').mockImplementation(async (name, value, options) => {
+      if (options?.ifNotExists) throw new StorageNotSupportedError('set ifNotExists', 'kv');
+      return plainSet(name, value, options);
+    });
+    return kv;
+  };
+
   it('refuses an id bound to another issuer', async () => {
-    const store = await memory();
-    const entry = { profile: 'wag' as const, id: 'acme', issuer: WIP, jwks: { keys: [] } };
-    await bindStaticWagEntries(store, [entry]);
-    await expect(bindStaticWagEntries(store, [{ ...entry, issuer: 'https://other.example.com' }])).rejects.toThrow(
+    const setup = { store: await memory(), allowPerInstanceReplay: false, logger: new CapturingLogger() };
+    await bindStaticWagEntries(setup, [entry]);
+    await expect(bindStaticWagEntries(setup, [{ ...entry, issuer: 'https://other.example.com' }])).rejects.toThrow(
+      /already bound/,
+    );
+  });
+
+  it('refuses a store without a conditional write unless allowPerInstanceReplay is set', async () => {
+    const setup = { store: await kvBindingStore(), allowPerInstanceReplay: false, logger: new CapturingLogger() };
+    await expect(bindStaticWagEntries(setup, [entry])).rejects.toThrow(/no conditional write/);
+  });
+
+  it('with allowPerInstanceReplay, says once that the binding is not atomic and still refuses a changed id', async () => {
+    const logger = new CapturingLogger();
+    const setup = { store: await kvBindingStore(), allowPerInstanceReplay: true, logger };
+    await bindStaticWagEntries(setup, [entry, { ...entry, id: 'other' }]);
+    expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
+    await expect(bindStaticWagEntries(setup, [{ ...entry, issuer: 'https://other.example.com' }])).rejects.toThrow(
       /already bound/,
     );
   });

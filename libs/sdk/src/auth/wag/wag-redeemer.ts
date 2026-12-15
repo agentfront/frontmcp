@@ -8,6 +8,7 @@ import {
   WagError,
   wagErrorResponse,
   wagGrantedScopes,
+  wagGrantScope,
   wagJtiStorageKey,
   wagLogValue,
   wagReplayKey,
@@ -187,9 +188,11 @@ export class WagRedeemer {
     if ('refusal' in policy) {
       throw new WagRefusalError(policy.refusal, policy.refusal === 'policy_failed' ? { cause: policy.cause } : {});
     }
+    const grantScope = wagGrantScope(claims);
+    if ('refusal' in grantScope) throw new WagRefusalError(grantScope.refusal);
     const scopes = wagGrantedScopes({
       requested,
-      grant: parseWagScope(claims.scope),
+      grant: grantScope.scopes,
       entry: entry.scopes,
       allowed: this.options.allowedScopes,
       policy: policy.scopes,
@@ -344,8 +347,8 @@ function unverifiedAuditFields(request: WagRedemptionRequest): Partial<WagAuditR
   if (!claims) return {};
   const { iss, sub, jti } = claims;
   return {
-    ...(iss !== undefined && { iss: String(iss) }),
-    ...(sub !== undefined && { sub: String(sub) }),
+    ...(typeof iss === 'string' && { iss }),
+    ...(typeof sub === 'string' && { sub }),
     ...(typeof jti === 'string' && { jtiSha256: wagJtiStorageKey(jti) }),
   };
 }
@@ -368,6 +371,7 @@ function auditFields(audit: WagAuditRecord): Record<string, string | number | st
 function rootCauseMessage(error: Error): string {
   let current: unknown = error;
   for (let depth = 0; depth < 4; depth++) {
+    if (typeof current !== 'object' || current === null) break;
     const cause = (current as { cause?: unknown }).cause;
     if (cause === undefined) break;
     current = cause;

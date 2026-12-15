@@ -591,6 +591,40 @@ describe('WAG redemption at the token endpoint', () => {
     });
   });
 
+  describe('raw form bodies', () => {
+    it('answers a body of many distinct parameters in linear time', async () => {
+      const server = await serverWith();
+      const parameters = Array.from({ length: 100_000 }, (_, index) => `p${index}=v`).join('&');
+      const started = Date.now();
+
+      const answer = await postRaw(
+        server,
+        `grant_type=${encodeURIComponent(JWT_BEARER_GRANT_TYPE)}&${parameters}`,
+        'text/plain',
+      );
+
+      expect(answer.status).toBe(400);
+      expect(Date.now() - started).toBeLessThan(5000);
+    }, 30000);
+
+    it('keeps every value of a repeated parameter, and ignores a __proto__ parameter', async () => {
+      const server = await serverWith();
+      const assertion = await wag();
+      const body = new URLSearchParams([
+        ['__proto__', 'x'],
+        ['grant_type', JWT_BEARER_GRANT_TYPE],
+        ['assertion', assertion],
+        ['resource', ISSUER],
+        ['resource', ISSUER],
+      ]).toString();
+
+      const answer = await postRaw(server, body, 'text/plain');
+
+      expect(answer.status).toBe(400);
+      expect(answer.body['error']).toBe('invalid_target');
+    });
+  });
+
   describe('limits', () => {
     it('answers the per-IP limit with 429, an OAuth body and Retry-After', async () => {
       const server = await serverWith({
@@ -607,12 +641,30 @@ describe('WAG redemption at the token endpoint', () => {
       expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
     });
 
-    it('limits each IP to 600 jwt-bearer requests a minute by default on a server with a wag entry', async () => {
+    it('limits each IP to 600 workload grants a minute by default on a server with a wag entry', async () => {
       const server = await serverWith();
+      const untrusted = await wag({ iss: 'https://unknown-wip.example' });
       for (let index = 0; index < 600; index++) {
+        expect((await redeem(server, untrusted)).status).toBe(400);
+      }
+      expect((await redeem(server, untrusted)).status).toBe(429);
+    });
+
+    it('counts no ID-JAG and no unreadable assertion against the per-IP limit', async () => {
+      const server = await serverWith({
+        assertionGrants: {
+          issuers: [{ profile: 'id-jag', issuer: 'https://idp.example', jwks: { keys: [wipJwk] } }, wagEntry()],
+          rateLimit: { perIp: { maxRequests: 2, windowMs: 60_000 } },
+        },
+      });
+      const idJag = await wag({ iss: 'https://idp.example' }, { typ: 'oauth-id-jag+jwt' });
+      for (let index = 0; index < 3; index++) {
+        expect((await redeem(server, idJag)).status).not.toBe(429);
         expect((await redeem(server, 'not.a.grant')).status).toBe(400);
       }
-      expect((await redeem(server, 'not.a.grant')).status).toBe(429);
+      expect((await redeem(server, await wag())).status).toBe(200);
+      expect((await redeem(server, await wag())).status).toBe(200);
+      expect((await redeem(server, await wag())).status).toBe(429);
     });
 
     it('sets no default per-IP limit on a server with only ID-JAG entries', async () => {

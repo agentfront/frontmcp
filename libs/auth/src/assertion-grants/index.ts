@@ -146,6 +146,7 @@ export {
 } from './wag/wag.verifier';
 export {
   parseWagScope,
+  wagGrantScope,
   WAG_LOG_VALUE_MAX_LENGTH,
   WAG_REPLAY_KEY_PREFIX,
   WAG_TOKEN_RESERVED_CLAIMS,
@@ -170,6 +171,7 @@ export {
 export {
   admitWagAgent,
   bindWagEntry,
+  checkWagEntryBinding,
   claimWagKey,
   WAG_AGENT_COUNT_KEY_PREFIX,
   WAG_AGENT_KEY_PREFIX,

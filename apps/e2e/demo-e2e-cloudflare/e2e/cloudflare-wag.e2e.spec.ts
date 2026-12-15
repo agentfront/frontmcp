@@ -267,6 +267,17 @@ describe('FrontMCP build target cloudflare redeems workload grants with the auth
     expect(whoami.text).toBe('wag:platform-x:agent-7');
   });
 
+  it('answers a raw body of many distinct parameters within the request deadline', async () => {
+    const parameters = Array.from({ length: 50_000 }, (_, index) => `p${index}=v`).join('&');
+    const response = await fetch(tokenEndpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: `grant_type=${encodeURIComponent(JWT_BEARER_GRANT_TYPE)}&${parameters}`,
+      signal: AbortSignal.timeout(10000),
+    });
+    expect(response.status).toBe(400);
+  }, 30000);
+
   it('refuses the same grant in a fresh isolate, from the jti the Durable Object recorded', async () => {
     expect(grant).not.toBe('');
     await restartIsolate();

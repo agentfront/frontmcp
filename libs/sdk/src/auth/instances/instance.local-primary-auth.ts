@@ -2150,7 +2150,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       logger: this.logger,
       createMemory: () => this.createWagMemoryStore(),
     });
-    await wag.bindStaticWagEntries(this.storageAdapter ?? store, entries);
+    await wag.bindStaticWagEntries(
+      {
+        store: this.storageAdapter ?? store,
+        allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
+        logger: this.logger,
+      },
+      entries,
+    );
     this.wagStore = store;
   }
 
