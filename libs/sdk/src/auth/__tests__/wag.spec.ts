@@ -607,6 +607,23 @@ describe('WAG redemption at the token endpoint', () => {
       expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
     });
 
+    it('limits each IP to 600 jwt-bearer requests a minute by default on a server with a wag entry', async () => {
+      const server = await serverWith();
+      for (let index = 0; index < 600; index++) {
+        expect((await redeem(server, 'not.a.grant')).status).toBe(400);
+      }
+      expect((await redeem(server, 'not.a.grant')).status).toBe(429);
+    });
+
+    it('sets no default per-IP limit on a server with only ID-JAG entries', async () => {
+      const server = await serverWith({
+        assertionGrants: { issuers: [{ profile: 'id-jag', issuer: 'https://idp.example', jwks: { keys: [wipJwk] } }] },
+      });
+      for (let index = 0; index < 601; index++) {
+        expect((await redeem(server, 'not.a.grant')).status).toBe(400);
+      }
+    });
+
     it('counts only grants whose signature verified against an entry budget', async () => {
       const server = await serverWith({
         assertionGrants: { issuers: [wagEntry({ rateLimit: { maxRequests: 2 } })], rateLimit: { perIp: false } },

@@ -766,7 +766,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       refuse('unknown_host');
       return;
     }
-    const audience = localAuth.wagCanonicalResource(this.rawInput.request);
+    const audience = localAuth.assertionGrantResource(this.rawInput.request);
     const resource = wagResourceOf(body.resource, audience);
     if ('refusal' in resource) {
       refuse(resource.refusal);

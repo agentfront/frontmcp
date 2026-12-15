@@ -2226,6 +2226,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   async checkJwtBearerRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
     const perIp = this.assertionGrantsOptions?.rateLimit?.perIp;
     if (perIp === false) return undefined;
+    // The default limit comes with wag entries; a server with only ID-JAG entries keeps none unless one is set
+    if (perIp === undefined && !this.hasWagEntries()) return undefined;
     const limit = perIp ?? { maxRequests: 600, windowMs: 60_000 };
     const manager = await this.ownRateLimiter();
     return manager.checkRateLimit(
@@ -2233,20 +2235,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       { maxRequests: limit.maxRequests, windowMs: limit.windowMs ?? 60_000, partitionBy: 'ip' },
       { sessionId: 'anonymous', clientIp },
     );
-  }
-
-  /**
-   * The canonical resource of a WAG token for `request`: from the pinned issuer's origin when `local.issuer` or
-   * `FRONTMCP_PUBLIC_HOST` pins it, else the request's own resource (pinned by `FRONTMCP_PUBLIC_URL` when set).
-   */
-  wagCanonicalResource(request: ServerRequest): string {
-    const resource = computeResource(request, this.scope.entryPath, this.scope.routeBase);
-    const pinnedByConfig = this.configuredIssuer(this.options) !== undefined || this.publicHostPinned;
-    if (getPinnedPublicUrl() !== undefined || !pinnedByConfig) return resource;
-    const issuerOrigin = originOf(this.issuerFor(request));
-    const requestOrigin = originOf(resource);
-    if (issuerOrigin === undefined || requestOrigin === undefined) return resource;
-    return `${issuerOrigin}${resource.slice(requestOrigin.length)}`;
   }
 
   /**
