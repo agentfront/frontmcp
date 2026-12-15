@@ -2,55 +2,50 @@
  * A gateway whose remote app has `remoteAuth: { mode: 'wag' }`: it presents a Workload Authorization Grant from its
  * assertion callback at the remote's authorization server, and calls the remote with the token it gets back.
  *
- * The remote is a mock that publishes the metadata, redeems grants and checks tokens the way a FrontMCP server
- * accepting WAGs does, in front of the local MCP server.
+ * Each remote is a FrontMCP server in local mode whose `wag` entry trusts the gateway's Workload Identity Provider key,
+ * generated here; one of them requires DPoP. The remote claims each grant's `jti` once, so a token request never
+ * succeeds with a grant sent before.
  */
+import { exportJWK, generateKeyPair } from 'jose';
+
 import { expect, test, TestServer } from '@frontmcp/testing';
 
-let localMcpServer: TestServer | null = null;
+const WORKLOAD_SUBJECT = 'wag:gateway-wip:agent-gateway';
+
 let bearerRemote: TestServer | null = null;
 let dpopRemote: TestServer | null = null;
 const bearerGatewayEnv: Record<string, string> = {};
 const dpopGatewayEnv: Record<string, string> = { WAG_GATEWAY_DPOP: '1' };
 
-async function statsOf(remote: TestServer | null): Promise<{
-  tokenRequests: number;
-  refusedGrants: number;
-  mcpSchemes: Record<string, number>;
-}> {
-  const response = await fetch(`${remote?.info.baseUrl}/stats`);
-  return response.json();
+interface TokenInfo {
+  sub: string;
+  scheme: string;
+  tokenId: string | null;
 }
 
 function startRemote(env: Record<string, string>): Promise<TestServer> {
   return TestServer.start({
-    command: 'npx tsx apps/e2e/demo-e2e-remote/src/mock-wag-server/main.ts',
+    command: 'npx tsx apps/e2e/demo-e2e-remote/src/wag-remote/main.ts',
     project: 'demo-e2e-remote',
     port: 0,
     startupTimeout: 60000,
-    healthCheckPath: '/health',
     env,
   });
 }
 
 beforeAll(async () => {
-  localMcpServer = await TestServer.start({
-    command: 'npx tsx apps/e2e/demo-e2e-remote/src/local-mcp-server/main.ts',
-    project: 'demo-e2e-remote',
-    port: 0,
-    startupTimeout: 60000,
-    healthCheckPath: '/',
-  });
-  const localMcpPort = String(localMcpServer.info.port);
-  bearerRemote = await startRemote({ LOCAL_MCP_PORT: localMcpPort });
-  dpopRemote = await startRemote({ LOCAL_MCP_PORT: localMcpPort, WAG_DPOP_REQUIRED: '1' });
-  bearerGatewayEnv['WAG_REMOTE_PORT'] = String(bearerRemote.info.port);
-  dpopGatewayEnv['WAG_REMOTE_PORT'] = String(dpopRemote.info.port);
+  const provider = await generateKeyPair('ES256', { extractable: true });
+  const publicJwk = { ...(await exportJWK(provider.publicKey)), kid: 'wip-1', alg: 'ES256' };
+  const providerJwks = JSON.stringify({ keys: [publicJwk] });
+  const providerKey = JSON.stringify(await exportJWK(provider.privateKey));
+  bearerRemote = await startRemote({ WAG_PROVIDER_JWKS: providerJwks });
+  dpopRemote = await startRemote({ WAG_PROVIDER_JWKS: providerJwks, WAG_DPOP_REQUIRED: '1' });
+  Object.assign(bearerGatewayEnv, { WAG_REMOTE_PORT: String(bearerRemote.info.port), WAG_PROVIDER_KEY: providerKey });
+  Object.assign(dpopGatewayEnv, { WAG_REMOTE_PORT: String(dpopRemote.info.port), WAG_PROVIDER_KEY: providerKey });
 }, 180000);
 
 afterAll(async () => {
-  await Promise.all([localMcpServer?.stop(), bearerRemote?.stop(), dpopRemote?.stop()]);
-  localMcpServer = null;
+  await Promise.all([bearerRemote?.stop(), dpopRemote?.stop()]);
   bearerRemote = null;
   dpopRemote = null;
 }, 30000);
@@ -67,17 +62,19 @@ test.describe('remoteAuth wag: a gateway calls a remote that accepts workload gr
 
   test('lists and calls the remote tools with a Bearer token from one grant', async ({ mcp }) => {
     const tools = (await mcp.tools.list()).map((tool) => tool.name);
-    expect(tools).toEqual(expect.arrayContaining(['wag.echo']));
+    expect(tools).toEqual(expect.arrayContaining(['wag.echo', 'wag.token-info']));
 
     const result = await mcp.tools.call('wag.echo', { message: 'over a workload grant' });
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('over a workload grant');
 
-    const stats = await statsOf(bearerRemote);
-    expect(stats.tokenRequests).toBe(1);
-    expect(stats.refusedGrants).toBe(0);
-    expect(stats.mcpSchemes['Bearer']).toBeGreaterThan(0);
-    expect(stats.mcpSchemes['DPoP']).toBeUndefined();
+    const first = (await mcp.tools.call('wag.token-info', {})).json<TokenInfo>();
+    const second = (await mcp.tools.call('wag.token-info', {})).json<TokenInfo>();
+    expect(first).toMatchObject({ sub: WORKLOAD_SUBJECT, scheme: 'Bearer' });
+    expect(second.tokenId).toBe(first.tokenId);
+
+    const grants = (await mcp.tools.call('grants-signed', {})).json<{ audiences: string[] }>();
+    expect(grants.audiences).toEqual([`http://localhost:${bearerRemote?.info.port}`]);
   });
 });
 
@@ -96,9 +93,12 @@ test.describe('remoteAuth wag: a gateway with a DPoP key calls a remote that req
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('over a bound token');
 
-    const stats = await statsOf(dpopRemote);
-    expect(stats.tokenRequests).toBe(1);
-    expect(stats.mcpSchemes['DPoP']).toBeGreaterThan(0);
-    expect(stats.mcpSchemes['Bearer']).toBeUndefined();
+    const first = (await mcp.tools.call('wag.token-info', {})).json<TokenInfo>();
+    const second = (await mcp.tools.call('wag.token-info', {})).json<TokenInfo>();
+    expect(first).toMatchObject({ sub: WORKLOAD_SUBJECT, scheme: 'DPoP' });
+    expect(second.tokenId).toBe(first.tokenId);
+
+    const grants = (await mcp.tools.call('grants-signed', {})).json<{ audiences: string[] }>();
+    expect(grants.audiences).toEqual([`http://localhost:${dpopRemote?.info.port}`]);
   });
 });
