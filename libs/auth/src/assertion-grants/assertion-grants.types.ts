@@ -28,10 +28,45 @@ export type AssertionGrantEntry = IdJagGrantEntry | WagGrantEntry;
 /** The suffix of a grant profile URN that an entry names: `id-jag` or `wag`. */
 export type AssertionGrantProfile = AssertionGrantEntry['profile'];
 
+/**
+ * The limits on jwt-bearer token requests.
+ * @experimental
+ */
+export interface AssertionGrantsRateLimit {
+  /** Requests per client IP (default 600 per minute); `false` turns the limit off. */
+  perIp?: false | { maxRequests: number; windowMs?: number };
+}
+
 /** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems (RFC 7523). */
 export interface AssertionGrantsOptions {
   /** One entry per issuer and profile. */
   issuers: AssertionGrantEntry[];
+  /**
+   * Accept a replay store that holds a used `jti` in this instance only (no conditional write, or memory in a
+   * distributed or serverless deployment); logs one warning (default false: such a store fails startup).
+   * @experimental
+   */
+  allowPerInstanceReplay?: boolean;
+  /**
+   * The claim a WAG token carries its tenant in, needed when `auth.tenant` is a function.
+   * @experimental
+   */
+  tenantClaim?: string;
+  /**
+   * A static documentation URL added as `error_uri` to the refusals an administrator of this server must act on.
+   * @experimental
+   */
+  errorUri?: string;
+  /**
+   * Answer every refused WAG with one body; the reason goes to the server log only (default false).
+   * @experimental
+   */
+  genericErrors?: boolean;
+  /**
+   * Limits on jwt-bearer token requests.
+   * @experimental
+   */
+  rateLimit?: AssertionGrantsRateLimit;
 }
 
 /** The fields of an entry of any profile that the checks across entries, the lookup and the caches read. */

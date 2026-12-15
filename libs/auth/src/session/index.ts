@@ -295,8 +295,10 @@ export type {
   AuthPrincipal,
   InProcessAuthInfo,
   InProcessCaller,
+  PrincipalDetectionOptions,
   PrincipalKind,
   PrincipalResolver,
+  WorkloadPrincipal,
 } from './utils';
 
 // Storage-backed implementations (using @frontmcp/utils/storage)

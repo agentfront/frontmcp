@@ -1,0 +1,241 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`wagErrorResponse answers each reason from the fixed catalogue 1`] = `
+{
+  "agent_limit": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The provider entry admits no more agents; an administrator of this server must raise the limit",
+      "error_uri": "https://docs.example.com/wag",
+    },
+    "status": 400,
+  },
+  "alg_not_allowed": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion is signed with an algorithm this server does not accept for its issuer; the platform must sign with an allowed algorithm",
+    },
+    "status": 400,
+  },
+  "ambiguous_entry": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion matches more than one trusted provider entry; an administrator of this server must correct the entries",
+      "error_uri": "https://docs.example.com/wag",
+    },
+    "status": 400,
+  },
+  "denied_by_policy": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "This server's policy did not accept the assertion; an administrator of this server must allow this agent",
+      "error_uri": "https://docs.example.com/wag",
+    },
+    "status": 400,
+  },
+  "entry_disabled": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion's provider entry is disabled; an administrator of this server must enable it",
+      "error_uri": "https://docs.example.com/wag",
+    },
+    "status": 400,
+  },
+  "entry_pending": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion's provider entry awaits approval; an administrator of this server must approve it",
+      "error_uri": "https://docs.example.com/wag",
+    },
+    "status": 400,
+  },
+  "expired": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion has expired; the platform must issue a new grant",
+    },
+    "status": 400,
+  },
+  "iat_in_future": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion was issued in the future (iat); the platform must check its clock",
+    },
+    "status": 400,
+  },
+  "invalid_claim": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion carries an invalid claim value; the platform must issue a valid grant",
+    },
+    "status": 400,
+  },
+  "invalid_client": {
+    "body": {
+      "error": "invalid_client",
+      "error_description": "Client authentication failed",
+    },
+    "status": 401,
+  },
+  "invalid_signature": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion's signature does not verify under its issuer's keys; the platform must sign with a published key",
+    },
+    "status": 400,
+  },
+  "key_fetch_failed": {
+    "body": {
+      "error": "temporarily_unavailable",
+      "error_description": "The issuer's keys could not be fetched; retry later",
+    },
+    "retryAfterSeconds": 30,
+    "status": 503,
+  },
+  "lifetime_exceeded": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion lives longer than this server accepts; the platform must issue shorter-lived grants",
+    },
+    "status": 400,
+  },
+  "malformed": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion is not a well-formed workload authorization grant; the platform must issue a valid one",
+    },
+    "status": 400,
+  },
+  "missing_claim": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion lacks a required claim; the platform must issue a complete grant",
+    },
+    "status": 400,
+  },
+  "not_yet_valid": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion is not valid yet (nbf); the platform must check its clock",
+    },
+    "status": 400,
+  },
+  "policy_failed": {
+    "body": {
+      "error": "temporarily_unavailable",
+      "error_description": "This server's policy could not decide; retry later",
+    },
+    "retryAfterSeconds": 5,
+    "status": 503,
+  },
+  "proof_mismatch": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion is bound to a key the request did not prove; the platform must send a DPoP proof for that key",
+    },
+    "status": 400,
+  },
+  "proof_required": {
+    "body": {
+      "error": "invalid_dpop_proof",
+      "error_description": "This server requires a DPoP proof; the platform must send one",
+    },
+    "status": 400,
+  },
+  "rate_limited": {
+    "body": {
+      "error": "temporarily_unavailable",
+      "error_description": "Too many token requests; retry later",
+    },
+    "retryAfterSeconds": 5,
+    "status": 429,
+  },
+  "replay_store_failed": {
+    "body": {
+      "error": "temporarily_unavailable",
+      "error_description": "This server cannot record the assertion now; retry later",
+    },
+    "retryAfterSeconds": 5,
+    "status": 503,
+  },
+  "replayed": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion was already redeemed; the platform must issue a new grant for each token request",
+    },
+    "status": 400,
+  },
+  "resource_invalid": {
+    "body": {
+      "error": "invalid_target",
+      "error_description": "The resource must be an absolute URL without a fragment; the platform must name this server's resource",
+    },
+    "status": 400,
+  },
+  "resource_mismatch": {
+    "body": {
+      "error": "invalid_target",
+      "error_description": "The resource is not this server's; the platform must name this server's resource",
+    },
+    "status": 400,
+  },
+  "resource_missing": {
+    "body": {
+      "error": "invalid_target",
+      "error_description": "A resource is required; the platform must name this server's resource",
+    },
+    "status": 400,
+  },
+  "resource_not_listed": {
+    "body": {
+      "error": "invalid_target",
+      "error_description": "The resource is not one this provider's tokens may be issued for; the platform must name a listed resource",
+    },
+    "status": 400,
+  },
+  "resource_repeated": {
+    "body": {
+      "error": "invalid_target",
+      "error_description": "Send exactly one resource; the platform must name one resource",
+    },
+    "status": 400,
+  },
+  "unknown_host": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The request's Host is not an address of this server; the platform must send the request to this server's issuer",
+    },
+    "status": 400,
+  },
+  "untrusted_issuer": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "This server does not trust the assertion's issuer; an administrator of this server must trust this provider",
+      "error_uri": "https://docs.example.com/wag",
+    },
+    "status": 400,
+  },
+  "wrong_aud_tenant": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion's aud_tenant names no tenant this server maps; an administrator of this server must map it",
+      "error_uri": "https://docs.example.com/wag",
+    },
+    "status": 400,
+  },
+  "wrong_audience": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion's aud does not name this server; the platform must issue the grant for this server's issuer",
+    },
+    "status": 400,
+  },
+  "wrong_type": {
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The assertion's typ is not oauth-wag+jwt; the platform must issue a typed workload authorization grant",
+    },
+    "status": 400,
+  },
+}
+`;

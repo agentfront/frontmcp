@@ -235,3 +235,45 @@ describe('auth.assertionGrants with wag entries', () => {
     expect(messages([{ ...ENTRY, profile: 'other' }])).toContain("'id-jag' or 'wag'");
   });
 });
+
+describe('auth.assertionGrants token endpoint options', () => {
+  const parse = (options: Record<string, unknown>) =>
+    assertionGrantsConfigSchema.safeParse({ issuers: [ENTRY], ...options });
+
+  it('takes allowPerInstanceReplay, tenantClaim, genericErrors, errorUri and the per-IP limit', () => {
+    expect(
+      parse({
+        allowPerInstanceReplay: true,
+        tenantClaim: 'org',
+        genericErrors: true,
+        errorUri: 'https://docs.example.com/wag-errors',
+        rateLimit: { perIp: { maxRequests: 100, windowMs: 60_000 } },
+      }).success,
+    ).toBe(true);
+    expect(parse({ rateLimit: { perIp: false } }).success).toBe(true);
+  });
+
+  it('refuses an errorUri that is not http(s) or carries a fragment', () => {
+    expect(parse({ errorUri: 'javascript:alert(1)' }).success).toBe(false);
+    expect(parse({ errorUri: 'https://docs.example.com/wag#errors' }).success).toBe(false);
+  });
+
+  it('takes per-entry resources, apps, rateLimit and maxAgents', () => {
+    expect(
+      issuesOf({
+        ...ENTRY,
+        resources: ['https://mcp.example.com/mcp'],
+        apps: ['chat'],
+        rateLimit: { maxRequests: 60 },
+        maxAgents: 5,
+      }),
+    ).toEqual([]);
+  });
+
+  it('refuses a resource with a fragment or another scheme, and maxAgents 0', () => {
+    const problems = (fields: Record<string, unknown>) => wagEntryProblems({ ...ENTRY, ...fields } as never);
+    expect(problems({ resources: ['https://mcp.example.com/#a'] }).length).toBeGreaterThan(0);
+    expect(problems({ resources: ['ftp://mcp.example.com'] }).length).toBeGreaterThan(0);
+    expect(issuesOf({ ...ENTRY, maxAgents: 0 }).length).toBeGreaterThan(0);
+  });
+});

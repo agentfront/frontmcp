@@ -2,6 +2,7 @@
  * Who a token speaks for: a person who signed in, or a machine (an OAuth client acting for itself), told apart from
  * the token's claims, and how a server says so itself where its identity provider marks machines another way.
  */
+import { WAG_GRANT_PROFILE } from '../../assertion-grants/wag/wag.constants';
 
 /**
  * `'person'`: a person signed in. `'machine'`: a client acting for itself. `'anonymous'`: no one signed in, or the
@@ -20,6 +21,33 @@ export interface AuthPrincipal {
   readonly authTime?: number;
   /** How the token was obtained, when it says (`client_credentials` from Auth0's `gty`). */
   readonly grantType?: string;
+  /**
+   * The workload a token this server issued for a Workload Authorization Grant speaks for.
+   * @experimental
+   */
+  readonly workload?: WorkloadPrincipal;
+}
+
+/**
+ * The workload behind a token this server issued for a Workload Authorization Grant.
+ * @experimental
+ */
+export interface WorkloadPrincipal {
+  /** The Workload Identity Provider's issuer. */
+  readonly issuer: string;
+  /** The grant's `sub`, unique within the entry. */
+  readonly subject: string;
+  /** The id of the `auth.assertionGrants` entry that trusted the provider. */
+  readonly entry: string;
+}
+
+/**
+ * Where a token came from, as the caller verified it.
+ * @experimental
+ */
+export interface PrincipalDetectionOptions {
+  /** The token was issued by this server (its own `iss`, local or remote mode); only then is a WAG `gty` a workload. */
+  issuedHere?: boolean;
 }
 
 /**
@@ -77,7 +105,28 @@ function invalidPrincipalField(value: unknown): string | undefined {
     return `authTime ${shown(authTime)}`;
   }
   if (grantType !== undefined && typeof grantType !== 'string') return `grantType ${shown(grantType)}`;
+  const { workload } = value as Record<string, unknown>;
+  if (workload !== undefined && workloadOf(workload) === undefined) return `workload ${shown(workload)}`;
   return undefined;
+}
+
+/** A workload principal with only its three string fields, or undefined when `value` is not one. */
+function workloadOf(value: unknown): WorkloadPrincipal | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { issuer, subject, entry } = value as Record<string, unknown>;
+  if (typeof issuer !== 'string' || typeof subject !== 'string' || typeof entry !== 'string') return undefined;
+  return Object.freeze({ issuer, subject, entry });
+}
+
+/** The workload a WAG token's `wag` claim names: `{ iss, sub, entry }`, each a non-empty string. */
+function workloadOfClaim(claims: Readonly<Record<string, unknown>>): WorkloadPrincipal | undefined {
+  const claim = claims['wag'];
+  if (typeof claim !== 'object' || claim === null || Array.isArray(claim)) return undefined;
+  const iss = stringClaim(claim as Record<string, unknown>, 'iss');
+  const sub = stringClaim(claim as Record<string, unknown>, 'sub');
+  const entry = stringClaim(claim as Record<string, unknown>, 'entry');
+  if (iss === undefined || sub === undefined || entry === undefined) return undefined;
+  return Object.freeze({ issuer: iss, subject: sub, entry });
 }
 
 /**
@@ -116,13 +165,14 @@ function authTimeOf(claims: Readonly<Record<string, unknown>>): number | undefin
 
 /** The fields of a principal, without anything else a resolver answered. */
 function principalFields(value: Partial<AuthPrincipal>): Partial<AuthPrincipal> {
-  const { kind, sub, clientId, authTime, grantType } = value;
+  const { kind, sub, clientId, authTime, grantType, workload } = value;
   return {
     kind,
     sub,
     ...(clientId !== undefined ? { clientId } : {}),
     ...(authTime !== undefined ? { authTime } : {}),
     ...(grantType !== undefined ? { grantType } : {}),
+    ...(workload !== undefined ? { workload } : {}),
   };
 }
 
@@ -133,12 +183,17 @@ function principalFields(value: Partial<AuthPrincipal>): Partial<AuthPrincipal> 
  * and as it is for a client's own token without `sub`, see {@link tokenSubject}). Anonymous when it names no subject
  * (`sub` missing, empty or `anon:…`, and not a client's own token). A person otherwise.
  */
-export function detectPrincipal(claims: Readonly<Record<string, unknown>>): AuthPrincipal {
+export function detectPrincipal(
+  claims: Readonly<Record<string, unknown>>,
+  options: PrincipalDetectionOptions = {},
+): AuthPrincipal {
+  const workload = stringClaim(claims, 'gty') === WAG_GRANT_PROFILE ? workloadPrincipalOf(claims, options) : undefined;
+  if (workload !== undefined) return workload;
   const sub = tokenSubject(claims);
   const clientId = stringClaim(claims, 'client_id') ?? stringClaim(claims, 'azp') ?? stringClaim(claims, 'cid');
   const authTime = authTimeOf(claims);
   const gty = stringClaim(claims, 'gty');
-  const grantType = gty && CLIENT_CREDENTIALS_GRANTS.has(gty) ? 'client_credentials' : gty;
+  const grantType = grantTypeOf(gty);
   const details = {
     sub,
     ...(clientId !== undefined ? { clientId } : {}),
@@ -149,6 +204,27 @@ export function detectPrincipal(claims: Readonly<Record<string, unknown>>): Auth
   const subjectIsClient = ['client_id', 'azp', 'cid', 'appid'].some((key) => stringClaim(claims, key) === sub);
   const machine = namesClientToken(claims) || subjectIsClient;
   return { kind: machine ? 'machine' : 'person', ...details };
+}
+
+/** The grant a token's `gty` names; a WAG `gty` names one only on a token this server issued. */
+function grantTypeOf(gty: string | undefined): string | undefined {
+  if (gty === undefined || gty === WAG_GRANT_PROFILE) return undefined;
+  return CLIENT_CREDENTIALS_GRANTS.has(gty) ? 'client_credentials' : gty;
+}
+
+/**
+ * The machine principal of a WAG token this server issued: its `wag` claim names the workload, and it has no client.
+ * Undefined for a token from another issuer, or one without a well-formed `wag` claim.
+ */
+function workloadPrincipalOf(
+  claims: Readonly<Record<string, unknown>>,
+  options: PrincipalDetectionOptions,
+): AuthPrincipal | undefined {
+  if (options.issuedHere !== true) return undefined;
+  const workload = workloadOfClaim(claims);
+  const sub = stringClaim(claims, 'sub');
+  if (workload === undefined || sub === undefined) return undefined;
+  return { kind: 'machine', sub, grantType: WAG_GRANT_PROFILE, workload };
 }
 
 /** The principal of a caller the server's `mode` admitted: {@link detectPrincipal}'s, but a static key names a machine. */
@@ -167,8 +243,9 @@ export async function resolvePrincipal(
   claims: Readonly<Record<string, unknown>>,
   resolver?: PrincipalResolver,
   onError?: (message: string) => void,
+  options: PrincipalDetectionOptions = {},
 ): Promise<AuthPrincipal> {
-  const detected = detectPrincipal(claims);
+  const detected = detectPrincipal(claims, options);
   if (!resolver) return detected;
   let problem: string;
   try {

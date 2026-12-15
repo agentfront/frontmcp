@@ -5,9 +5,13 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { StorageAdapter } from '@frontmcp/utils';
 
 import { assertionGrantsConfigProblem, isAssertionGrantEntryId } from '../assertion-grants/assertion-grants.config';
-import type { AssertionGrantsOptions, IdJagGrantEntry } from '../assertion-grants/assertion-grants.types';
+import type {
+  AssertionGrantsOptions,
+  AssertionGrantsRateLimit,
+  IdJagGrantEntry,
+} from '../assertion-grants/assertion-grants.types';
 import { wagEntryOverlap } from '../assertion-grants/wag/wag.config';
-import { wagEntrySchema } from '../assertion-grants/wag/wag.schema';
+import { wagEntrySchema, wagRateLimitSchema } from '../assertion-grants/wag/wag.schema';
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
@@ -984,6 +988,21 @@ export const assertionGrantsConfigSchema = z.object({
       const problem = assertionGrantsConfigProblem(issuers) ?? wagEntryOverlap(issuers);
       if (problem) ctx.addIssue({ code: 'custom', message: `auth.assertionGrants.issuers: ${problem}` });
     }),
+  allowPerInstanceReplay: z.boolean().optional(),
+  tenantClaim: z.string().min(1).optional(),
+  errorUri: z
+    .string()
+    .url()
+    .refine((value) => /^https?:\/\//.test(value) && !value.includes('#'), {
+      message: 'auth.assertionGrants.errorUri must be an http(s) URL without a fragment',
+    })
+    .optional(),
+  genericErrors: z.boolean().optional(),
+  rateLimit: z
+    .object({
+      perIp: z.union([z.literal(false), wagRateLimitSchema]).optional(),
+    } satisfies RawZodShape<AssertionGrantsRateLimit>)
+    .optional(),
 } satisfies RawZodShape<AssertionGrantsOptions>);
 
 /** The removed `auth.idJag`, refused by name. */

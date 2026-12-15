@@ -69,6 +69,10 @@ export function wagRefusalActor(reason: WagRefusal): WagRefusalActor {
  */
 export class WagError extends Error {
   readonly actor: WagRefusalActor;
+  /** The entry the grant matched, when the refusal came after the lookup. */
+  entryId?: string;
+  /** Milliseconds spent getting the entry's keys, when the refusal came after the lookup. */
+  keyFetchMs?: number;
 
   constructor(
     readonly reason: WagRefusal,

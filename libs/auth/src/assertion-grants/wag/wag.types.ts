@@ -40,6 +40,17 @@ export type WagPolicyResult = readonly string[] | false | undefined;
 export type WagPolicy = (context: WagPolicyContext) => WagPolicyResult | Promise<WagPolicyResult>;
 
 /**
+ * A request budget per window.
+ * @experimental
+ */
+export interface WagRateLimit {
+  /** The most requests per window. */
+  maxRequests: number;
+  /** The window, in milliseconds (default 60000). */
+  windowMs?: number;
+}
+
+/**
  * A Workload Identity Provider whose Workload Authorization Grants this server accepts.
  * @experimental
  */
@@ -73,6 +84,14 @@ export interface WagGrantEntry {
   accessTokenTtlSeconds?: number;
   /** The longest an accepted grant may live, `exp - iat` (default 300, max 300). */
   maxAssertionLifetimeSeconds?: number;
+  /** The resources a token for this entry may be issued for, each this server's canonical resource (default it alone). */
+  resources?: string[];
+  /** The apps a token for this entry reaches when incremental authorization is on (default none). */
+  apps?: string[];
+  /** The most token requests per window with grants of this entry whose signature verified. */
+  rateLimit?: WagRateLimit;
+  /** The most distinct agents (`sub` values) this entry admits; an agent already admitted is always accepted. */
+  maxAgents?: number;
   /** A stored entry's revision; a configured entry has none. */
   version?: number;
 }

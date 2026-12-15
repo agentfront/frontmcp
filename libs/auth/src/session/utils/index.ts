@@ -18,8 +18,10 @@ export {
   PRINCIPAL_KIND_CLAIMS,
   resolvePrincipal,
   type AuthPrincipal,
+  type PrincipalDetectionOptions,
   type PrincipalKind,
   type PrincipalResolver,
+  type WorkloadPrincipal,
 } from './principal';
 export { reservePrincipalClaims } from './reserved-claims';
 export {
