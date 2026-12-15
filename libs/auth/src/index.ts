@@ -572,6 +572,7 @@ export {
 // Options Module
 // ============================================
 export * from './options';
+export * from './assertion-grants';
 export * from './id-jag';
 export * from './dpop';
 

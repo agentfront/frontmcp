@@ -1,6 +1,4 @@
 // The ID-JAG grant names, kept apart from the verifier so a server reads them without loading it (#948).
-/** The grant a client redeems an ID-JAG with (RFC 7523). */
-export const JWT_BEARER_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
 /** The grant profile an authorization server that accepts ID-JAGs advertises in `authorization_grant_profiles_supported`. */
 export const ID_JAG_GRANT_PROFILE = 'urn:ietf:params:oauth:grant-profile:id-jag';
 /** The `requested_token_type` of the token exchange that asks an identity provider for an ID-JAG. */

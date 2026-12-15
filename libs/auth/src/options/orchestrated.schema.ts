@@ -12,18 +12,19 @@ import type {
   RemoteAuthOptionsInterface,
 } from './interfaces';
 import {
+  assertionGrantsConfigSchema,
   cimdConfigSchema,
   connectLinkConfigSchema,
   consentConfigSchema,
   dpopConfigSchema,
   federatedAuthConfigSchema,
   flatRemoteProviderFields,
-  idJagConfigSchema,
   incrementalAuthConfigSchema,
   localDcrConfigSchema,
   localSigningConfigSchema,
   principalResolverSchema,
   publicAccessConfigSchema,
+  removedIdJagSchema,
   secureStoreConfigSchema,
   stdioIdentitySchema,
   tenantResolverSchema,
@@ -112,8 +113,9 @@ const sharedAuthFields = {
   ui: authUiMapSchema.optional(),
   extras: authExtrasMapSchema.optional(),
   stdio: stdioIdentitySchema.optional(),
-  // Redeem enterprise ID-JAGs at the token endpoint (SEP-990)
-  idJag: idJagConfigSchema.optional(),
+  // Redeem JWT authorization grants at the token endpoint, one entry per issuer and profile (RFC 7523)
+  assertionGrants: assertionGrantsConfigSchema.optional(),
+  idJag: removedIdJagSchema,
   // Verify DPoP proofs, and bind issued tokens to the client's key (RFC 9449, SEP-1932)
   dpop: dpopConfigSchema.optional(),
 };

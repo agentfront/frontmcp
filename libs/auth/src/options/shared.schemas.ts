@@ -4,12 +4,13 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { StorageAdapter } from '@frontmcp/utils';
 
+import { assertionGrantsConfigProblem, isAssertionGrantEntryId } from '../assertion-grants/assertion-grants.config';
+import type { AssertionGrantsOptions, IdJagGrantEntry } from '../assertion-grants/assertion-grants.types';
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
-import type { IdJagIssuerConfig, IdJagOptions } from '../id-jag/id-jag';
-import { idJagSubjectOverlap, idJagTenantOverlap, isSecureIdJagUrl } from '../id-jag/id-jag.config';
+import { isSecureIdJagUrl } from '../id-jag/id-jag.config';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 import type {
@@ -390,7 +391,7 @@ export const localDcrClientSchema = z
     /**
      * Allowed grant types; without `refresh_token`, the client gets no refresh token. Defaults to
      * `authorization_code` and `refresh_token`. `client_credentials` also needs `auth.clientCredentials: true`, and
-     * the jwt-bearer grant (ID-JAG) `auth.idJag`.
+     * the jwt-bearer grant (ID-JAG) an `auth.assertionGrants` entry.
      */
     grantTypes: z
       .array(
@@ -946,32 +947,56 @@ export const stdioIdentitySchema = z.object({
   token: z.string().min(1).optional(),
 } satisfies RawZodShape<StdioIdentityOptions>);
 
-/** `auth.idJag`: the enterprise identity providers whose ID-JAGs the token endpoint redeems (SEP-990). */
-export const idJagConfigSchema = z.object({
+/** An `auth.assertionGrants.issuers` entry of the `id-jag` profile: an enterprise identity provider (SEP-990). */
+const idJagGrantEntrySchema = z
+  .object({
+    profile: z.literal('id-jag'),
+    id: z
+      .string()
+      .refine(isAssertionGrantEntryId, { message: 'auth.assertionGrants entry ids are 1-64 of a-z, 0-9 and -' })
+      .optional(),
+    issuer: z.string().min(1),
+    jwks: jsonWebKeySetSchema.optional(),
+    jwksUri: z
+      .string()
+      .url()
+      .refine(isSecureIdJagUrl, { message: 'auth.assertionGrants jwksUri must be https, or http on a loopback host' })
+      .optional(),
+    subjectPrefix: z.string().optional(),
+    tenants: z.array(z.string().min(1)).optional(),
+  } satisfies RawZodShape<IdJagGrantEntry>)
+  .refine((entry) => !!entry.jwks || !!entry.jwksUri, {
+    message: 'auth.assertionGrants.issuers entries need jwks or jwksUri',
+  });
+
+/** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems, one entry per profile. */
+export const assertionGrantsConfigSchema = z.object({
   issuers: z
     .array(
-      z
-        .object({
-          issuer: z.string().min(1),
-          jwks: jsonWebKeySetSchema.optional(),
-          jwksUri: z
-            .string()
-            .url()
-            .refine(isSecureIdJagUrl, { message: 'auth.idJag jwksUri must be https, or http on a loopback host' })
-            .optional(),
-          subjectPrefix: z.string().optional(),
-          tenants: z.array(z.string().min(1)).optional(),
-        } satisfies RawZodShape<IdJagIssuerConfig>)
-        .refine((issuer) => !!issuer.jwks || !!issuer.jwksUri, {
-          message: 'auth.idJag.issuers entries need jwks or jwksUri',
-        }),
+      z.discriminatedUnion('profile', [idJagGrantEntrySchema], {
+        error: "auth.assertionGrants.issuers entries need a profile: 'id-jag'",
+      }),
     )
     .min(1)
     .superRefine((issuers, ctx) => {
-      const overlap = idJagSubjectOverlap(issuers) ?? idJagTenantOverlap(issuers);
-      if (overlap) ctx.addIssue({ code: 'custom', message: `auth.idJag.issuers: ${overlap}` });
+      const problem = assertionGrantsConfigProblem(issuers);
+      if (problem) ctx.addIssue({ code: 'custom', message: `auth.assertionGrants.issuers: ${problem}` });
     }),
-} satisfies RawZodShape<IdJagOptions>);
+} satisfies RawZodShape<AssertionGrantsOptions>);
+
+/** The removed `auth.idJag`, refused by name. */
+export const removedIdJagSchema = z
+  .never({ error: "auth.idJag was replaced by auth.assertionGrants.issuers with profile: 'id-jag'" })
+  .optional();
+
+/** `auth.assertionGrants` outside local and remote mode, refused with where such grants are redeemed instead. */
+export const assertionGrantsOutsideTokenEndpointSchema = z
+  .never({
+    error:
+      'auth.assertionGrants needs local or remote mode, where this server runs the token endpoint; in transparent ' +
+      'mode the upstream authorization server redeems assertion grants (see the transparent-mode assertion grants recipe)',
+  })
+  .optional();
 
 /** `auth.dpop`: DPoP-bound access tokens (RFC 9449, SEP-1932). */
 export const dpopConfigSchema = z.object({

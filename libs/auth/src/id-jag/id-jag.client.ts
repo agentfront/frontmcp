@@ -3,13 +3,9 @@
  * enterprise identity provider (RFC 8693), then redeem the ID-JAG for an access token at the MCP server's
  * authorization server (RFC 7523).
  */
-import {
-  ID_JAG_TOKEN_TYPE,
-  ID_TOKEN_TYPE,
-  isSecureIdJagUrl,
-  JWT_BEARER_GRANT_TYPE,
-  TOKEN_EXCHANGE_GRANT_TYPE,
-} from './id-jag';
+import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
+import { isSecureIdJagUrl } from './id-jag.config';
+import { ID_JAG_TOKEN_TYPE, ID_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT_TYPE } from './id-jag.constants';
 
 /** How a client authenticates at a token endpoint: `client_secret_basic` with a secret, else its `client_id` only. */
 export interface TokenEndpointClient {

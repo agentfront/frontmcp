@@ -1,14 +1,16 @@
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
-import { idJagConfigSchema } from '../../options/shared.schemas';
+import { JWT_BEARER_GRANT_TYPE } from '../../assertion-grants/assertion-grants.constants';
+import type { AssertionGrantEntryFields, IdJagGrantEntry } from '../../assertion-grants/assertion-grants.types';
+import { authOptionsSchema } from '../../options/schema';
+import { assertionGrantsConfigSchema } from '../../options/shared.schemas';
 import {
   ID_JAG_TOKEN_TYPE,
   ID_TOKEN_TYPE,
   IdJagError,
   IdJagVerifier,
-  JWT_BEARER_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
-  type IdJagIssuerConfig,
+  type IdJagCheck,
 } from '../id-jag';
 import { redeemIdJag, requestIdJag, TokenEndpointError } from '../id-jag.client';
 
@@ -33,27 +35,45 @@ function idJag(claims: Record<string, unknown> = {}, typ = 'oauth-id-jag+jwt'): 
     .sign(key);
 }
 
-async function verify(assertion: string) {
-  const verifier = new IdJagVerifier({ issuers: [{ issuer: IDP, jwks: { keys: [jwk] } }] });
-  return verifier.verify({ assertion, audience: AS, clientId: 'agent', isThisResource: (r) => r === RESOURCE });
-}
+const entry = (fields: Partial<AssertionGrantEntryFields> = {}): AssertionGrantEntryFields => ({
+  profile: 'id-jag',
+  issuer: IDP,
+  jwks: { keys: [jwk] },
+  ...fields,
+});
 
-async function refusal(assertion: string): Promise<string | undefined> {
+const check = (assertion: string, fields: Partial<IdJagCheck> = {}): IdJagCheck => ({
+  assertion,
+  audience: AS,
+  clientId: 'agent',
+  isThisResource: (r) => r === RESOURCE,
+  ...fields,
+});
+
+async function refusalOf(verifier: IdJagVerifier, assertion: string, fields: Partial<IdJagCheck> = {}) {
   try {
-    await verify(assertion);
+    await verifier.verify(check(assertion, fields));
     return undefined;
   } catch (error) {
     return error instanceof IdJagError ? error.reason : String(error);
   }
 }
 
+const verifierOf = (...issuers: AssertionGrantEntryFields[]) => new IdJagVerifier({ issuers });
+
+async function verify(assertion: string) {
+  return verifierOf(entry()).verify(check(assertion));
+}
+
+async function refusal(assertion: string): Promise<string | undefined> {
+  return refusalOf(verifierOf(entry()), assertion);
+}
+
 describe('IdJagVerifier', () => {
-  it('returns the claims of a valid ID-JAG, with a resource naming this server', async () => {
-    await expect(verify(await idJag({ resource: [RESOURCE], scope: 'chat.read' }))).resolves.toMatchObject({
-      sub: 'U1',
-      client_id: 'agent',
-      scope: 'chat.read',
-    });
+  it('returns the claims of a valid ID-JAG and its entry, with a resource naming this server', async () => {
+    const verified = await verify(await idJag({ resource: [RESOURCE], scope: 'chat.read' }));
+    expect(verified.claims).toMatchObject({ sub: 'U1', client_id: 'agent', scope: 'chat.read' });
+    expect(verified.entry).toMatchObject({ profile: 'id-jag', issuer: IDP });
   });
 
   it.each([
@@ -68,53 +88,72 @@ describe('IdJagVerifier', () => {
     expect(await refusal(await make())).toBe(reason);
   });
 
-  it('names the subject after its issuer prefix, and refuses an unprefixed subject that looks like another issuer', () => {
-    const verifier = new IdJagVerifier({
-      issuers: [
-        { issuer: IDP, jwks: { keys: [jwk] } },
-        { issuer: 'https://other.idp', jwks: { keys: [jwk] }, subjectPrefix: 'other:' },
-      ],
+  it('names the subject after its entry prefix, and refuses one that looks like another entry or a workload', () => {
+    const own = entry() as IdJagGrantEntry;
+    const other = entry({ issuer: 'https://other.idp', subjectPrefix: 'other:' }) as IdJagGrantEntry;
+    const verifier = verifierOf(own, other);
+
+    expect(verifier.subjectOf(own, 'U1')).toBe('U1');
+    expect(verifier.subjectOf(other, 'U1')).toBe('other:U1');
+    expect(verifier.subjectOf(own, 'other:U1')).toBeUndefined();
+    expect(verifier.subjectOf(own, 'wag:acme:a1')).toBeUndefined();
+  });
+
+  it('verifies one issuer under two profiles only under its id-jag keys, and gives it its own prefix', async () => {
+    const workloadPair = await generateKeyPair('RS256');
+    const workloadJwk = { ...(await exportJWK(workloadPair.publicKey)), kid: 'idp', alg: 'RS256' };
+    const verifier = verifierOf(entry({ subjectPrefix: 'acme:' }), {
+      profile: 'wag',
+      id: 'acme-agents',
+      issuer: IDP,
+      jwks: { keys: [workloadJwk] },
     });
 
-    expect(verifier.subjectOf({ iss: IDP, sub: 'U1' })).toBe('U1');
-    expect(verifier.subjectOf({ iss: 'https://other.idp', sub: 'U1' })).toBe('other:U1');
-    expect(verifier.subjectOf({ iss: IDP, sub: 'other:U1' })).toBeUndefined();
+    const verified = await verifier.verify(check(await idJag()));
+    expect(verifier.subjectOf(verified.entry, verified.claims.sub)).toBe('acme:U1');
+    const signedByWorkloadKey = await new SignJWT({ iss: IDP, sub: 'U1', aud: AS, jti: 'j', client_id: 'agent' })
+      .setProtectedHeader({ alg: 'RS256', kid: 'idp', typ: 'oauth-id-jag+jwt' })
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(workloadPair.privateKey);
+    expect(await refusalOf(verifier, signedByWorkloadKey)).toBe('invalid_signature');
+  });
+
+  it('refuses an issuer with two id-jag entries rather than pick one', async () => {
+    const verifier = verifierOf(entry(), entry({ subjectPrefix: 'b:' }));
+    expect(await refusalOf(verifier, await idJag())).toBe('untrusted_issuer');
   });
 
   describe('tenant', () => {
     const OTHER = 'https://other.idp';
 
-    async function tenantRefusal(issuers: IdJagIssuerConfig[], claims: Record<string, unknown>) {
-      const verifier = new IdJagVerifier({ issuers });
-      try {
-        await verifier.verify({
-          assertion: await idJag(claims),
-          audience: AS,
-          clientId: 'agent',
-          isThisResource: () => true,
-        });
-        return undefined;
-      } catch (error) {
-        return error instanceof IdJagError ? error.reason : String(error);
-      }
+    async function tenantRefusal(issuers: AssertionGrantEntryFields[], claims: Record<string, unknown>) {
+      return refusalOf(new IdJagVerifier({ issuers }), await idJag(claims), { isThisResource: () => true });
     }
 
     it('lets a sole issuer that lists no tenants name any tenant', async () => {
-      expect(await tenantRefusal([{ issuer: IDP, jwks: { keys: [jwk] } }], { tenant: 'acme' })).toBeUndefined();
+      expect(await tenantRefusal([entry()], { tenant: 'acme' })).toBeUndefined();
+    });
+
+    it('counts id-jag entries only for the sole-issuer rule', async () => {
+      const workload = {
+        profile: 'wag',
+        id: 'agents',
+        issuer: 'https://wip.example',
+        jwksUri: 'https://wip.example/k',
+      };
+      expect(await tenantRefusal([entry(), workload], { tenant: 'acme' })).toBeUndefined();
     });
 
     it('lets an issuer name only the tenants it lists', async () => {
-      const issuers = [{ issuer: IDP, jwks: { keys: [jwk] }, tenants: ['acme'] }];
+      const issuers = [entry({ tenants: ['acme'] })];
 
       expect(await tenantRefusal(issuers, { tenant: 'acme' })).toBeUndefined();
       expect(await tenantRefusal(issuers, { tenant: 'globex' })).toBe('wrong_tenant');
     });
 
     it('refuses a tenant from an issuer that lists none when there are several issuers', async () => {
-      const issuers = [
-        { issuer: IDP, jwks: { keys: [jwk] }, tenants: ['acme'] },
-        { issuer: OTHER, jwks: { keys: [jwk] }, subjectPrefix: 'other:' },
-      ];
+      const issuers = [entry({ tenants: ['acme'] }), entry({ issuer: OTHER, subjectPrefix: 'other:' })];
 
       expect(await tenantRefusal(issuers, { tenant: 'acme' })).toBeUndefined();
       expect(await tenantRefusal(issuers, { iss: OTHER, tenant: 'acme' })).toBe('wrong_tenant');
@@ -127,14 +166,184 @@ describe('IdJagVerifier', () => {
       ['an empty string', ''],
       ['an object', { id: 'acme' }],
     ])('refuses a tenant that is %s', async (_case, tenant) => {
-      expect(await tenantRefusal([{ issuer: IDP, jwks: { keys: [jwk] } }], { tenant })).toBe('wrong_tenant');
+      expect(await tenantRefusal([entry()], { tenant })).toBe('wrong_tenant');
     });
   });
 });
 
-describe('auth.idJag options', () => {
+describe('ID-JAG JWT parsing', () => {
+  const TABLE_IDP = 'https://idp.example';
+  const TABLE_AS = 'https://as.example';
+  let ecKey: CryptoKey;
+  let ecJwk: JWK;
+
+  beforeAll(async () => {
+    const pair = await generateKeyPair('ES256', { extractable: true });
+    ecKey = pair.privateKey;
+    ecJwk = { ...(await exportJWK(pair.publicKey)), alg: 'ES256' };
+  });
+
+  const base64url = (text: string) => Buffer.from(text).toString('base64url');
+  const claims = (overrides: Record<string, unknown> = {}) => ({
+    iss: TABLE_IDP,
+    sub: 'U1',
+    aud: TABLE_AS,
+    jti: 'j1',
+    client_id: 'agent',
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + 300,
+    ...overrides,
+  });
+  const header = (overrides: Record<string, unknown> = {}) => ({ alg: 'ES256', typ: 'oauth-id-jag+jwt', ...overrides });
+
+  /** An ES256 JWS over any header and payload text, signed with the issuer's key. */
+  async function signed(protectedHeader: Record<string, unknown>, payload: string | Record<string, unknown>) {
+    const input = `${base64url(JSON.stringify(protectedHeader))}.${base64url(typeof payload === 'string' ? payload : JSON.stringify(payload))}`;
+    const signature = await crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      ecKey,
+      new TextEncoder().encode(input),
+    );
+    return `${input}.${Buffer.from(signature).toString('base64url')}`;
+  }
+
+  async function tableRefusal(assertion: string, keys: JWK[] = [ecJwk]) {
+    const verifier = verifierOf(entry({ issuer: TABLE_IDP, jwks: { keys } }));
+    return refusalOf(verifier, assertion, { audience: TABLE_AS });
+  }
+
+  it.each([
+    [
+      'alg none',
+      'unsupported_algorithm',
+      async () => `${base64url(JSON.stringify(header({ alg: 'none' })))}.${base64url(JSON.stringify(claims()))}.`,
+    ],
+    [
+      "HS256 keyed with the issuer's public key",
+      'unsupported_algorithm',
+      async () =>
+        new SignJWT(claims())
+          .setProtectedHeader(header({ alg: 'HS256' }))
+          .sign(new TextEncoder().encode(JSON.stringify(ecJwk))),
+    ],
+    ['crit: [exp]', 'unsupported_header', () => signed(header({ crit: ['exp'] }), claims())],
+    [
+      'b64: false with crit: [b64]',
+      'unsupported_header',
+      () => signed(header({ b64: false, crit: ['b64'] }), claims()),
+    ],
+    [
+      'a 5-part JWE',
+      'malformed',
+      async () => `${base64url(JSON.stringify(header({ alg: 'RSA-OAEP', enc: 'A256GCM' })))}.a.b.c.d`,
+    ],
+    ['a nested JWT', 'unsupported_header', () => signed(header({ cty: 'JWT' }), claims())],
+    ['keys from jku', 'unsupported_header', () => signed(header({ jku: 'https://attacker.example/jwks' }), claims())],
+    ['keys from jwk', 'unsupported_header', () => signed(header({ jwk: ecJwk }), claims())],
+    ['keys from x5u', 'unsupported_header', () => signed(header({ x5u: 'https://attacker.example/cert' }), claims())],
+    [
+      'an assertion over 16,384 characters',
+      'malformed',
+      () => signed(header(), claims({ padding: 'x'.repeat(16_384) })),
+    ],
+    ['two audiences', 'wrong_audience', () => signed(header(), claims({ aud: [TABLE_AS, 'https://other.example'] }))],
+    ['an audience with a trailing slash', 'wrong_audience', () => signed(header(), claims({ aud: `${TABLE_AS}/` }))],
+    ['an audience in capitals', 'wrong_audience', () => signed(header(), claims({ aud: TABLE_AS.toUpperCase() }))],
+    ['an iss with a trailing slash', 'untrusted_issuer', () => signed(header(), claims({ iss: `${TABLE_IDP}/` }))],
+    ['a sub that is a number', 'missing_claim', () => signed(header(), claims({ sub: 123 }))],
+    ['an empty sub', 'missing_claim', () => signed(header(), claims({ sub: '' }))],
+    [
+      'an exp that is a string',
+      'missing_claim',
+      () => signed(header(), claims({ exp: String(Math.floor(Date.now() / 1000) + 300) })),
+    ],
+  ])('refuses %s with %s', async (_case, reason, make) => {
+    expect(await tableRefusal(await make())).toBe(reason);
+  });
+
+  it('refuses an iss in another Unicode normalization than its entry', async () => {
+    const verifier = verifierOf(entry({ issuer: 'https://idp.example/caf\u00e9', jwks: { keys: [ecJwk] } }));
+    const assertion = await signed(header(), claims({ iss: 'https://idp.example/cafe\u0301' }));
+    expect(await refusalOf(verifier, assertion, { audience: TABLE_AS })).toBe('untrusted_issuer');
+  });
+
+  it('refuses a key of another type, curve or algorithm than the header names', async () => {
+    const rsa = await generateKeyPair('RS256');
+    const rsAgainstEc = await new SignJWT(claims()).setProtectedHeader(header({ alg: 'RS256' })).sign(rsa.privateKey);
+    expect(await tableRefusal(rsAgainstEc)).toBe('invalid_signature');
+
+    const p384 = await generateKeyPair('ES384');
+    expect(await tableRefusal(await signed(header(), claims()), [await exportJWK(p384.publicKey)])).toBe(
+      'invalid_signature',
+    );
+
+    const pss = await generateKeyPair('PS256', { extractable: true });
+    const rsaJwk = { ...(await exportJWK(pss.publicKey)), alg: 'RS256' };
+    const psAgainstRs = await new SignJWT(claims()).setProtectedHeader(header({ alg: 'PS256' })).sign(pss.privateKey);
+    expect(await tableRefusal(psAgainstRs, [rsaJwk])).toBe('invalid_signature');
+  });
+
+  it('accepts an assertion without kid when one key fits, and aud as a one-item array', async () => {
+    expect(await tableRefusal(await signed(header(), claims({ aud: [TABLE_AS] })))).toBeUndefined();
+  });
+
+  it('resolves duplicate tenant members to the same entry before and after verification, or refuses them', async () => {
+    const verifier = verifierOf(entry({ issuer: TABLE_IDP, jwks: { keys: [ecJwk] }, tenants: ['acme'] }));
+    const body = JSON.stringify(claims()).slice(0, -1);
+    const lastIsListed = await signed(header(), `${body},"tenant":"globex","tenant":"acme"}`);
+    const lastIsNot = await signed(header(), `${body},"tenant":"acme","tenant":"globex"}`);
+
+    const verified = await verifier.verify(check(lastIsListed, { audience: TABLE_AS }));
+    expect(verified.claims.tenant).toBe('acme');
+    expect(await refusalOf(verifier, lastIsNot, { audience: TABLE_AS })).toBe('wrong_tenant');
+  });
+});
+
+describe('auth.assertionGrants options', () => {
   const keys = { keys: [{ kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }] };
-  const parse = (issuers: Array<Record<string, unknown>>) => idJagConfigSchema.safeParse({ issuers });
+  const parse = (issuers: Array<Record<string, unknown>>) =>
+    assertionGrantsConfigSchema.safeParse({
+      issuers: issuers.map((issuer) => ({ profile: 'id-jag', ...issuer })),
+    });
+  const messagesOf = (result: { error?: { issues: Array<{ message: string }> } }) =>
+    (result.error?.issues ?? []).map((issue) => issue.message).join('; ');
+
+  it('needs a profile on every entry', () => {
+    const result = assertionGrantsConfigSchema.safeParse({ issuers: [{ issuer: IDP, jwks: keys }] });
+    expect(result.success).toBe(false);
+    expect(messagesOf(result)).toContain("need a profile: 'id-jag'");
+  });
+
+  it('refuses auth.idJag by name, and auth.assertionGrants outside local and remote mode', () => {
+    const idJagConfig = { issuers: [{ issuer: IDP, jwks: keys }] };
+    const leftover = authOptionsSchema.safeParse({ mode: 'local', idJag: idJagConfig });
+    expect(leftover.success).toBe(false);
+    expect(JSON.stringify(leftover.error?.issues)).toContain(
+      "auth.idJag was replaced by auth.assertionGrants.issuers with profile: 'id-jag'",
+    );
+
+    const assertionGrants = { issuers: [{ profile: 'id-jag', issuer: IDP, jwks: keys }] };
+    expect(authOptionsSchema.safeParse({ mode: 'local', assertionGrants }).success).toBe(true);
+    const transparent = authOptionsSchema.safeParse({
+      mode: 'transparent',
+      provider: 'https://upstream.example',
+      assertionGrants,
+    });
+    expect(transparent.success).toBe(false);
+    expect(JSON.stringify(transparent.error?.issues)).toContain('transparent-mode assertion grants recipe');
+    expect(authOptionsSchema.safeParse({ mode: 'public', assertionGrants }).success).toBe(false);
+  });
+
+  it('takes entry ids of a-z, 0-9 and -', () => {
+    expect(parse([{ id: 'acme-idp', issuer: IDP, jwks: keys }]).success).toBe(true);
+    expect(parse([{ id: 'Acme', issuer: IDP, jwks: keys }]).success).toBe(false);
+    expect(
+      parse([
+        { id: 'a', issuer: IDP, jwks: keys, subjectPrefix: 'acme:' },
+        { id: 'a', issuer: 'https://other.idp', jwks: keys, subjectPrefix: 'other:' },
+      ]).success,
+    ).toBe(false);
+  });
 
   it('takes remote keys only over https, or http on a loopback host', () => {
     expect(parse([{ issuer: IDP, jwksUri: 'https://acme.idp.example/keys' }]).success).toBe(true);
@@ -142,7 +351,7 @@ describe('auth.idJag options', () => {
     expect(parse([{ issuer: IDP, jwksUri: 'http://acme.idp.example/keys' }]).success).toBe(false);
   });
 
-  it('keeps the subjects of several issuers apart', () => {
+  it('keeps the subjects of several issuers apart, and out of the reserved namespaces', () => {
     const second = { issuer: 'https://other.idp', jwks: keys };
     expect(parse([{ issuer: IDP, jwks: keys }]).success).toBe(true);
     expect(
@@ -165,6 +374,17 @@ describe('auth.idJag options', () => {
         { ...second, subjectPrefix: 'a:b:' },
       ]).success,
     ).toBe(false);
+    expect(parse([{ issuer: IDP, jwks: keys, subjectPrefix: 'cli' }]).success).toBe(false);
+    expect(parse([{ issuer: IDP, jwks: keys, subjectPrefix: 'wag:x:' }]).success).toBe(false);
+  });
+
+  it('refuses two entries on one issuer with different key sources', () => {
+    const result = parse([
+      { issuer: IDP, jwks: keys },
+      { issuer: IDP, jwksUri: 'https://acme.idp.example/keys', subjectPrefix: 'b:' },
+    ]);
+    expect(result.success).toBe(false);
+    expect(messagesOf(result)).toMatch(/share issuer|more than one id-jag entry/);
   });
 
   it('keeps the tenants of several issuers apart', () => {
