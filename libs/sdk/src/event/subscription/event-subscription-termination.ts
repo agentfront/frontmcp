@@ -1,6 +1,7 @@
 import { generateWebhookMessageId } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
+import { WORKLOAD_ENTRY_DISABLED } from '../../common/utils/workload-owner.utils';
 import { type EventMetrics } from '../delivery/event-metrics';
 import { type EventOutbox } from '../delivery/event-outbox';
 import { EVENT_DIALECTS, type EventDialect } from '../event-dialect';
@@ -30,6 +31,12 @@ export function accessRevokedError(dialect: EventDialect): EventTerminationError
     message: 'Forbidden',
     data: { reason: 'Access revoked' },
   };
+}
+
+/** The error of a subscription whose owner was refused for `reason`: `entry_disabled` says so, any other is revoked. */
+export function refusedAccessError(dialect: EventDialect, reason: string): EventTerminationError {
+  if (reason !== WORKLOAD_ENTRY_DISABLED) return accessRevokedError(dialect);
+  return { ...accessRevokedError(dialect), data: { reason: WORKLOAD_ENTRY_DISABLED } };
 }
 
 /**

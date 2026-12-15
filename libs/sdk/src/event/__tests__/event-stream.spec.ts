@@ -11,6 +11,7 @@ const NOW = 1_800_000_000_000;
 const META = { 'io.modelcontextprotocol/subscriptionId': 7 };
 const HEARTBEAT_MS = 25_000;
 const accessRevoked = { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } };
+const entryDisabled = { code: -32024, message: 'Forbidden', data: { reason: 'entry_disabled' } };
 const granted = { outcome: 'granted' };
 const refused = { outcome: 'refused', reason: 'vault closed' };
 const failed = { outcome: 'failed', error: new Error('the upstream timed out') };
@@ -63,7 +64,7 @@ function openable(context: Partial<EventContext> = {}, overrides: Partial<EventS
     checkMaxEvents: 100,
     reauthorizeEveryMs: 300_000,
     reauthorize,
-    accessRevoked,
+    refusalError: (reason) => (reason === 'entry_disabled' ? entryDisabled : accessRevoked),
     signal: controller.signal,
     logger: { warn } as never,
     ...overrides,

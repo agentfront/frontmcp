@@ -34,8 +34,8 @@ export interface EventReplaysOptions {
   reauthorizeEveryMs: number;
   /** Check a subscription's owner again: the event's `authorities`, then its `authorize()`. */
   reauthorize: (event: EventEntry, record: EventSubscriptionRecord) => Promise<EventReauthorization>;
-  /** End a subscription whose owner was refused, as a publish does. */
-  terminate: (record: EventSubscriptionRecord) => Promise<void>;
+  /** End a subscription whose owner was refused for `reason`, as a publish does. */
+  terminate: (record: EventSubscriptionRecord, reason: string) => Promise<void>;
   logger: FrontMcpLogger;
 }
 
@@ -226,7 +226,7 @@ export class EventReplays {
       return false;
     }
     this.nextCheckAt.delete(record.id);
-    await this.options.terminate(record);
+    await this.options.terminate(record, check.reason);
     return false;
   }
 

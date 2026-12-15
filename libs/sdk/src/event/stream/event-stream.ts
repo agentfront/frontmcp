@@ -48,8 +48,8 @@ export interface EventStreamOptions {
   reauthorizeEveryMs: number;
   /** Check the reader again: its event's `authorities`, then its `authorize()`. */
   reauthorize: () => Promise<EventReauthorization>;
-  /** The error a stream whose reader lost access ends with. */
-  accessRevoked: EventError;
+  /** The error a stream whose reader was refused ends with, for the refusal's reason. */
+  refusalError: (reason: string) => EventError;
   /** Ends the stream when the client cancels the request or disconnects. */
   signal: AbortSignal | undefined;
   logger: FrontMcpLogger;
@@ -320,7 +320,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
         .reauthorize()
         .catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
       if (check.outcome === 'refused') {
-        this.terminate(this.options.accessRevoked);
+        this.terminate(this.options.refusalError(check.reason));
         return;
       }
       if (check.outcome === 'failed') {

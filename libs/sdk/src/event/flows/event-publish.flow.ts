@@ -23,7 +23,7 @@ import { hasReauthorization, reauthorizeSubscriber, reauthorizeWorkloadOwner } f
 import type EventRegistry from '../event.registry';
 import { type BufferedEvent } from '../poll/event-buffer';
 import {
-  accessRevokedError,
+  refusedAccessError,
   terminateEventSubscription,
   type EventTerminationError,
 } from '../subscription/event-subscription-termination';
@@ -253,7 +253,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
         );
         continue;
       }
-      await this.terminate(subscription, accessRevokedError(subscription.dialect));
+      await this.terminate(subscription, refusedAccessError(subscription.dialect, check.reason));
     }
     this.state.set('subscriptions', allowed);
   }

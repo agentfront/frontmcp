@@ -560,7 +560,7 @@ describe('EventReplays', () => {
       await jest.advanceTimersByTimeAsync(INTERVAL_MS);
 
       expect(terminate).toHaveBeenCalledTimes(1);
-      expect(terminate).toHaveBeenCalledWith(refused);
+      expect(terminate).toHaveBeenCalledWith(refused, 'vault closed');
       expect(check).not.toHaveBeenCalled();
       expect(enqueue).not.toHaveBeenCalled();
       await replays.stop();

@@ -26,6 +26,7 @@ import { reauthorizeSubscriber } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { EventStream } from '../stream/event-stream';
 import { type EventStreams } from '../stream/event-streams';
+import { refusedAccessError } from '../subscription/event-subscription-termination';
 
 const inputSchema = z.object({
   request: StreamEventsRequestSchema,
@@ -165,7 +166,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     const { event, context, reader, subscription, authInfo } = this.state.required;
     const { config } = this.events;
     const subscriptionArguments = this.state.required.arguments;
-    const codes = this.codes;
+    const { dialect } = this.state.required;
     const stream = new EventStream({
       requestId: this.input.requestId,
       event,
@@ -188,7 +189,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
           arguments: subscriptionArguments,
           authInfo,
         }),
-      accessRevoked: { code: codes.forbidden, message: 'Forbidden', data: { reason: 'Access revoked' } },
+      refusalError: (reason) => refusedAccessError(dialect, reason),
       signal: this.input.signal,
       logger: this.logger,
     });

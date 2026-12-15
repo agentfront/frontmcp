@@ -36,7 +36,7 @@ import { EventReplays } from './replay/event-replays';
 import { EventStreams } from './stream/event-streams';
 import { EventCallbackVerifier } from './subscription/event-callback-verifier';
 import { createEventSubscriptionStore } from './subscription/event-subscription-store.factory';
-import { accessRevokedError, terminateEventSubscription } from './subscription/event-subscription-termination';
+import { refusedAccessError, terminateEventSubscription } from './subscription/event-subscription-termination';
 import { EventSubscriptions } from './subscription/event-subscriptions';
 
 export interface RegisterEventCapabilitiesArgs {
@@ -213,14 +213,14 @@ async function enableWebhookDelivery(
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
     reauthorize: (event, record) =>
       reauthorizeSubscriber({ scope, event, subscriber: record.subscriber, arguments: record.arguments }),
-    terminate: (record) =>
+    terminate: (record, reason) =>
       terminateEventSubscription({
         subscriptions,
         outbox,
         metrics: eventRegistry.metrics,
         logger,
         subscription: record,
-        error: accessRevokedError(record.dialect),
+        error: refusedAccessError(record.dialect, reason),
       }),
     logger,
   });

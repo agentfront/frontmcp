@@ -743,7 +743,10 @@ describe('events:publish', () => {
         expect(result.matched).toBe(0);
         expect(live).toHaveBeenCalledWith(expect.objectContaining({ sub: 'wag:acme-agents:agent-7', workload: entry }));
         await expect(subscriptions().store.get(refused.id)).resolves.toBeUndefined();
-        expect((await deliveries(1))[0].json['type']).toBe('terminated');
+        expect((await deliveries(1))[0].json).toEqual({
+          type: 'terminated',
+          error: { code: -32024, message: 'Forbidden', data: { reason: 'entry_disabled' } },
+        });
         live.mockRestore();
       });
 
