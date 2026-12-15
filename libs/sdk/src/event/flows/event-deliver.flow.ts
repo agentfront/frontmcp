@@ -15,7 +15,9 @@ import {
   type EventDeliveryTarget,
 } from '../delivery/event-outbox';
 import { eventOutboundTargetOptions } from '../event-outbound';
+import { reauthorizeWorkloadOwner } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
+import { refusedAccessError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
@@ -39,7 +41,7 @@ const stateSchema = z.object({
 });
 
 const plan = {
-  pre: ['loadSubscription', 'buildHeaders'],
+  pre: ['loadSubscription', 'checkOwner', 'buildHeaders'],
   execute: ['send', 'classify'],
   post: ['buildResult'],
 } as const satisfies FlowPlan<string>;
@@ -103,6 +105,27 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       return;
     }
     this.state.set({ subscription, target: subscription.delivery });
+  }
+
+  /**
+   * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
+   * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery for a later attempt.
+   */
+  @Stage('checkOwner')
+  async checkOwner() {
+    const { subscription } = this.state;
+    if (this.state.outcome || !subscription) return;
+    const check = await reauthorizeWorkloadOwner(this.scope, subscription.subscriber);
+    if (check.outcome === 'granted') return;
+    if (check.outcome === 'failed') {
+      this.logger.warn(`checkOwner: the owner of subscription ${subscription.id} could not be checked`, check.error);
+      this.state.set('outcome', { result: 'waiting' });
+      return;
+    }
+    const { subscriptions, outbox, metrics } = this.events;
+    const error = refusedAccessError(subscription.dialect, check.reason);
+    await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
+    this.state.set('outcome', { result: 'dropped', reason: 'gone' });
   }
 
   /** Sign the stored body for this attempt: the same `webhook-id`, a fresh timestamp, every secret in use. */

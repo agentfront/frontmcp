@@ -342,6 +342,63 @@ describe('events:deliver', () => {
     });
   });
 
+  describe("a queued delivery to a WAG principal's subscription", () => {
+    const entry = { entry: 'acme-agents', issuer: 'https://wip.acme.example' };
+    const agent = {
+      sub: 'wag:acme-agents:agent-7',
+      roles: [],
+      permissions: [],
+      scopes: [],
+      claims: {},
+      workload: entry,
+    };
+    const auth = () => scope.auth as unknown as { isWorkloadOwnerLive(owner: unknown): Promise<boolean> };
+
+    it('is sent while the entry is live', async () => {
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+      const subscription = await storedSubscription({ subscriber: agent });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'delivered' });
+      expect(live).toHaveBeenCalledWith(expect.objectContaining({ sub: agent.sub, workload: entry }));
+      expect(received.map((request) => request.body)).toEqual([BODY]);
+      live.mockRestore();
+    });
+
+    it('is not sent once the entry is disabled, and its subscription ends with entry_disabled', async () => {
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(false);
+      const subscription = await storedSubscription({ subscriber: agent });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
+      await expect(subscriptions().store.get(subscription.id)).resolves.toBeUndefined();
+      for (let waited = 0; received.length === 0 && waited < 2_000; waited += 20) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(received.map((request) => JSON.parse(request.body))).toEqual([
+        { type: 'terminated', error: { code: -32024, message: 'Forbidden', data: { reason: 'entry_disabled' } } },
+      ]);
+      live.mockRestore();
+    });
+
+    it('is neither sent nor ended, and waits for a later attempt, when the registry cannot be read', async () => {
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockRejectedValueOnce(new Error('registry down'));
+      const subscription = await storedSubscription({ subscriber: agent });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'waiting' });
+      await expect(subscriptions().store.get(subscription.id)).resolves.toBeDefined();
+      expect(received).toHaveLength(0);
+      live.mockRestore();
+    });
+
+    it('is not checked against the registry for a person-owned subscription', async () => {
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive');
+      const subscription = await storedSubscription();
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'delivered' });
+      expect(live).not.toHaveBeenCalled();
+      live.mockRestore();
+    });
+  });
+
   it('runs the hooks of a plugin on each attempt', async () => {
     const subscription = await storedSubscription();
 
