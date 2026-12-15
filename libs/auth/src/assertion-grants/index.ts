@@ -39,8 +39,10 @@ export {
 } from './assertion-grants.lookup';
 export {
   AssertionGrantIssuerNotPinnedError,
+  assertionGrantAudience,
   isAssertionGrantAddressPinned,
   type AssertionGrantAddress,
+  type AssertionGrantRequestAddress,
 } from './assertion-grants.pin';
 export type {
   AssertionGrantEntry,

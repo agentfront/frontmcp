@@ -334,6 +334,18 @@ describe('auth.assertionGrants options', () => {
     expect(authOptionsSchema.safeParse({ mode: 'public', assertionGrants }).success).toBe(false);
   });
 
+  it.each([
+    { mode: 'public' },
+    { mode: 'static', tokens: ['static-test-value'] },
+    { mode: 'transparent', provider: 'https://upstream.example' },
+  ])('refuses auth.idJag by name in $mode mode', (modeOptions) => {
+    const leftover = authOptionsSchema.safeParse({ ...modeOptions, idJag: { issuers: [{ issuer: IDP, jwks: keys }] } });
+    expect(leftover.success).toBe(false);
+    expect(JSON.stringify(leftover.error?.issues)).toContain(
+      "auth.idJag was replaced by auth.assertionGrants.issuers with profile: 'id-jag'",
+    );
+  });
+
   it('takes entry ids of a-z, 0-9 and -', () => {
     expect(parse([{ id: 'acme-idp', issuer: IDP, jwks: keys }]).success).toBe(true);
     expect(parse([{ id: 'Acme', issuer: IDP, jwks: keys }]).success).toBe(false);

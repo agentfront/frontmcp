@@ -11,6 +11,7 @@ import {
   flatRemoteProviderFields,
   principalResolverSchema,
   publicAccessConfigSchema,
+  removedIdJagSchema,
   stdioIdentitySchema,
   tenantResolverSchema,
 } from './shared.schemas';
@@ -94,6 +95,7 @@ export const transparentAuthOptionsSchema = z.object({
   stdio: stdioIdentitySchema.optional(),
   dpop: dpopConfigSchema.optional(),
   assertionGrants: assertionGrantsOutsideTokenEndpointSchema,
+  idJag: removedIdJagSchema,
 } satisfies RawZodShape<TransparentAuthOptionsInterface>);
 
 // ============================================

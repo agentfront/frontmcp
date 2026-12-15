@@ -471,6 +471,19 @@ describe('the issuer an assertion names', () => {
     });
   });
 
+  it('with local.issuer pinned, gives the token the pinned audience whatever Host the request names', async () => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    const server = await serverWith();
+    const assertion = await idJag();
+
+    const onPinnedHost = await redeem(server, assertion);
+    const onOtherHost = await redeem(server, assertion, {}, {}, 'other.example');
+    expect(onPinnedHost.status).toBe(200);
+    expect(onOtherHost.status).toBe(200);
+    expect(decodeJwtPayload(onPinnedHost.body['access_token'] as string)['aud']).toBe(ISSUER);
+    expect(decodeJwtPayload(onOtherHost.body['access_token'] as string)['aud']).toBe(ISSUER);
+  });
+
   it('with only allowed hosts, takes an ID-JAG sent on a listed Host and refuses one on another', async () => {
     process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
     const server = await serverWith({ local: undefined });

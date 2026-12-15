@@ -1,5 +1,6 @@
 import {
   anonymousScopesOf,
+  assertionGrantAudience,
   AssertionGrantIssuerNotPinnedError,
   clientAuthMethodToRecord,
   createSecureStore,
@@ -102,7 +103,7 @@ import { installContextExtensions } from '../../context/context-extension';
 import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { normalizeHost } from '../../server/security/host-validation';
-import { allowedHostsFromEnv, isLoopbackAddress } from '../../server/security/resolve-allowed-hosts';
+import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
 import { CimdService } from '../cimd';
@@ -432,13 +433,11 @@ function hostOf(value: string): string | undefined {
   }
 }
 
-/** Whether an issuer URL names a loopback host. */
-function isLoopbackIssuer(issuer: string): boolean {
-  try {
-    return isLoopbackAddress(new URL(issuer).hostname);
-  } catch {
-    return false;
-  }
+/** Whether the host of an issuer URL is one of `hosts`, compared as normalized hosts. */
+function isHostListed(issuer: string, hosts: readonly string[] | undefined): boolean {
+  const issuerHost = hostOf(issuer);
+  if (issuerHost === undefined || !hosts) return false;
+  return hosts.some((host) => normalizeHost(host) === issuerHost);
 }
 
 export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
@@ -896,18 +895,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (!isAssertionGrantAddressPinned(address)) throw new AssertionGrantIssuerNotPinnedError();
   }
 
-  /** The one issuer an assertion's `aud` must name: pinned, from a listed Host, or loopback outside production. */
+  /** The one address an assertion's `aud` must name, and the token's audience: pinned, a listed Host, or loopback. */
   assertionGrantAudienceFor(request: ServerRequest): string | undefined {
-    if (this.isIssuerPinned()) return this.issuerFor(request);
-    const issuer = this.issuerFor(request);
-    const hosts = this.assertionGrantHosts();
-    if (hosts?.length) {
-      const requestHost = hostOf(issuer);
-      return requestHost !== undefined && hosts.some((host) => normalizeHost(host) === requestHost)
-        ? issuer
-        : undefined;
-    }
-    return !isProduction() && isLoopbackIssuer(issuer) ? issuer : undefined;
+    const requestIssuer = this.issuerFor(request);
+    const allowedHosts = this.assertionGrantHosts();
+    return assertionGrantAudience({
+      issuerPinned: this.isIssuerPinned(),
+      requestIssuer,
+      allowedHosts,
+      requestHostListed: isHostListed(requestIssuer, allowedHosts),
+      production: isProduction(),
+    });
   }
 
   /**

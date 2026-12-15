@@ -296,6 +296,42 @@ function postWithHost(
   });
 }
 
+describe('ID-JAG on a server whose issuer local.issuer pins', () => {
+  let pinnedByIssuer: TestServer;
+
+  beforeAll(async () => {
+    pinnedByIssuer = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-agent-auth',
+      startupTimeout: 60000,
+      env: { IDP_JWKS: idpJwks, AGENT_SECRET, HOST_CHECK: 'off' },
+      debug: process.env['DEBUG'] === '1',
+    });
+  }, 90000);
+
+  afterAll(async () => {
+    if (pinnedByIssuer) await pinnedByIssuer.stop();
+  });
+
+  it('gives the token the pinned audience when the request names another Host', async () => {
+    const localIssuer = pinnedByIssuer.info.baseUrl;
+    const assertion = await signIdJag({ aud: localIssuer, scope: 'chat.read' });
+    const basicAuth = `Basic ${Buffer.from(`${AGENT_ID}:${AGENT_SECRET}`).toString('base64')}`;
+
+    const redeemed = await postWithHost(
+      `${localIssuer}/oauth/token`,
+      'other.example',
+      { 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuth },
+      new URLSearchParams({ grant_type: JWT_BEARER_GRANT_TYPE, assertion }).toString(),
+    );
+    expect(redeemed.status).toBe(200);
+    const payload = JSON.parse(
+      Buffer.from(String(redeemed.body['access_token']).split('.')[1], 'base64url').toString(),
+    ) as Record<string, unknown>;
+    expect(payload).toMatchObject({ iss: localIssuer, aud: localIssuer });
+  });
+});
+
 describe('ID-JAG on a server whose issuer FRONTMCP_PUBLIC_URL pins', () => {
   const PUBLIC_URL = 'https://mcp.example.com';
   let pinned: TestServer;

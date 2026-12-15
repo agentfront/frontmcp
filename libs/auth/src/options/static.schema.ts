@@ -8,6 +8,7 @@ import type { StaticAuthOptionsInterface } from './interfaces';
 import {
   assertionGrantsOutsideTokenEndpointSchema,
   publicAccessConfigSchema,
+  removedIdJagSchema,
   stdioIdentitySchema,
 } from './shared.schemas';
 
@@ -67,6 +68,7 @@ export const staticAuthOptionsSchema = z.object({
   publicAccess: publicAccessConfigSchema.optional(),
   stdio: stdioIdentitySchema.optional(),
   assertionGrants: assertionGrantsOutsideTokenEndpointSchema,
+  idJag: removedIdJagSchema,
 } satisfies RawZodShape<StaticAuthOptionsInterface>);
 
 // ============================================

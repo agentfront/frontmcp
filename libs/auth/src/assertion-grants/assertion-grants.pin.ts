@@ -20,6 +20,29 @@ export function isAssertionGrantAddressPinned(address: AssertionGrantAddress): b
   return !address.production && isLoopbackRedirectUri(address.issuer);
 }
 
+/** What a token request tells the address rule. */
+export interface AssertionGrantRequestAddress {
+  /** Whether `local.issuer`, `FRONTMCP_PUBLIC_URL` or `FRONTMCP_PUBLIC_HOST` pins the issuer. */
+  issuerPinned: boolean;
+  /** The issuer this server names for the request: the pinned one, else the request's own. */
+  requestIssuer: string;
+  /** `http.security.dnsRebindingProtection.allowedHosts`, else `FRONTMCP_ALLOWED_HOSTS`. */
+  allowedHosts: readonly string[] | undefined;
+  /** Whether the request's Host is one of `allowedHosts`. */
+  requestHostListed: boolean;
+  /** Whether `NODE_ENV` is `production`. */
+  production: boolean;
+}
+
+/** The one address an assertion's `aud` must name for a request, and the issued token's audience; undefined refuses it. */
+export function assertionGrantAudience(address: AssertionGrantRequestAddress): string | undefined {
+  if (address.issuerPinned) return address.requestIssuer;
+  if ((address.allowedHosts?.length ?? 0) > 0) {
+    return address.requestHostListed ? address.requestIssuer : undefined;
+  }
+  return !address.production && isLoopbackRedirectUri(address.requestIssuer) ? address.requestIssuer : undefined;
+}
+
 /** Thrown at startup when a server with `auth.assertionGrants` has no pinned issuer and no allowed hosts. */
 export class AssertionGrantIssuerNotPinnedError extends AuthInternalError {
   constructor() {

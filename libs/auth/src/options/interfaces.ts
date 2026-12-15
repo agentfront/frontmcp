@@ -1042,6 +1042,8 @@ export interface PublicAuthOptionsInterface {
   stdio?: StdioIdentityOptions;
   /** Local and remote mode only: there this server runs the token endpoint that redeems assertion grants. */
   assertionGrants?: never;
+  /** Replaced by `auth.assertionGrants` in local and remote mode. */
+  idJag?: never;
 }
 
 /**
@@ -1068,6 +1070,8 @@ export interface StaticAuthOptionsInterface {
   stdio?: StdioIdentityOptions;
   /** Local and remote mode only: there this server runs the token endpoint that redeems assertion grants. */
   assertionGrants?: never;
+  /** Replaced by `auth.assertionGrants` in local and remote mode. */
+  idJag?: never;
 }
 
 export interface TransparentAuthOptionsInterface {
@@ -1141,6 +1145,8 @@ export interface TransparentAuthOptionsInterface {
   dpop?: DpopOptions;
   /** Local and remote mode only: there this server runs the token endpoint that redeems assertion grants. */
   assertionGrants?: never;
+  /** Replaced by `auth.assertionGrants` in local and remote mode. */
+  idJag?: never;
 }
 
 /** The sign-in details a transparent-mode server publishes in its protected resource metadata. */

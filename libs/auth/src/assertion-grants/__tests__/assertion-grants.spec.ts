@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { build } from 'esbuild';
 
 import {
+  assertionGrantAudience,
   assertionGrantCacheKey,
   assertionGrantIdConflict,
   assertionGrantIssuerConflict,
@@ -221,6 +222,27 @@ describe('issuer pin', () => {
       true,
     );
     expect(isAssertionGrantAddressPinned({ ...unpinned, production: false })).toBe(false);
+  });
+
+  it('takes the pinned issuer, a listed Host, or loopback outside production as the one audience', () => {
+    const request = {
+      issuerPinned: false,
+      requestIssuer: 'https://other.example',
+      allowedHosts: undefined,
+      requestHostListed: false,
+      production: true,
+    };
+    expect(assertionGrantAudience({ ...request, issuerPinned: true, requestIssuer: 'https://mcp.example.com' })).toBe(
+      'https://mcp.example.com',
+    );
+    expect(assertionGrantAudience({ ...request, allowedHosts: ['other.example'], requestHostListed: true })).toBe(
+      'https://other.example',
+    );
+    expect(assertionGrantAudience({ ...request, allowedHosts: ['mcp.example.com'] })).toBeUndefined();
+    expect(assertionGrantAudience(request)).toBeUndefined();
+    const loopback = { ...request, requestIssuer: 'http://localhost:3000' };
+    expect(assertionGrantAudience({ ...loopback, production: false })).toBe('http://localhost:3000');
+    expect(assertionGrantAudience(loopback)).toBeUndefined();
   });
 
   it('names FRONTMCP_PUBLIC_URL in its startup error', () => {
