@@ -31,15 +31,15 @@ export function startServer(env: Record<string, string>): Promise<TestServer> {
   });
 }
 
-/** A token this server issued to a person who signed in, with roles and a tenant (`org`). */
-export function personToken(sub: string, claims: Record<string, unknown> = {}): Promise<string> {
+/** A token this server issued to a person who signed in, with roles and a tenant (`org`), signed with `secret`. */
+export function personToken(sub: string, claims: Record<string, unknown> = {}, secret = JWT_SECRET): Promise<string> {
   return new SignJWT({ sub, email: `${sub}@example.test`, ...claims })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(PUBLIC_URL)
     .setAudience(PUBLIC_URL)
     .setIssuedAt()
     .setExpirationTime('10m')
-    .sign(new TextEncoder().encode(JWT_SECRET));
+    .sign(new TextEncoder().encode(secret));
 }
 
 export function grant(key: PlatformKey, claims: Record<string, unknown> = {}): Promise<string> {
