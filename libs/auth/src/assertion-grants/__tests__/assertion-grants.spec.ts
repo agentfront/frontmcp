@@ -22,6 +22,7 @@ import {
   reservedNamespaceOverlap,
   type AssertionGrantEntryFields,
 } from '..';
+import * as assertionGrants from '..';
 
 const IDP = 'https://idp.example';
 const KEYS_A = { keys: [{ kty: 'EC', crv: 'P-256', x: 'a', y: 'a' }] };
@@ -244,5 +245,35 @@ describe('@frontmcp/auth/schemas', () => {
     expect(
       loaded.filter((file) => /id-jag\/id-jag(\.client)?\.ts$|assertion-grants\.(header|lookup)\.ts$/.test(file)),
     ).toEqual([]);
+  });
+});
+
+describe('the ES module build of @frontmcp/auth', () => {
+  const workspaceRoot = resolve(__dirname, '../../../../..');
+
+  it('lists every assertion-grants name among its exports', async () => {
+    const startedIn = process.cwd();
+    process.chdir(workspaceRoot);
+    try {
+      const { schemasSubpath } = require(resolve(workspaceRoot, 'libs/auth/esbuild.schemas-subpath.js'));
+      const { metafile } = await build({
+        entryPoints: [resolve(__dirname, '../../index.ts')],
+        bundle: true,
+        packages: 'external',
+        format: 'esm',
+        platform: 'node',
+        outdir: 'esm-exports-check',
+        write: false,
+        metafile: true,
+        logLevel: 'silent',
+        tsconfig: resolve(workspaceRoot, 'libs/auth/tsconfig.lib.json'),
+        plugins: [schemasSubpath],
+      });
+      const exported = Object.values(metafile.outputs).flatMap((output) => output.exports);
+
+      expect(Object.keys(assertionGrants).filter((name) => !exported.includes(name))).toEqual([]);
+    } finally {
+      process.chdir(startedIn);
+    }
   });
 });
