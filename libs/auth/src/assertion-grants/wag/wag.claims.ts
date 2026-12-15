@@ -4,9 +4,6 @@ import { WAG_CLOCK_TOLERANCE_SECONDS, WAG_MAX_IDENTIFIER_LENGTH } from './wag.co
 import type { WagRefusal } from './wag.refusals';
 import type { WagGrantEntry, WagMatch } from './wag.types';
 
-// C0 and C1 control characters, and DEL.
-const CONTROL_CHARACTER_PATTERN = /[\x00-\x1F\x7F-\x9F]/;
-
 type Claims = Readonly<Record<string, unknown>>;
 
 /**
@@ -85,7 +82,16 @@ export function wagIdentifierRefusal(claims: Claims): WagRefusal | undefined {
 function isIdentifier(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   if (value.length === 0 || value.length > WAG_MAX_IDENTIFIER_LENGTH) return false;
-  return !CONTROL_CHARACTER_PATTERN.test(value);
+  return !hasControlCharacter(value);
+}
+
+/** Whether a string holds a C0 or C1 control character, or DEL. */
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
 }
 
 /**
