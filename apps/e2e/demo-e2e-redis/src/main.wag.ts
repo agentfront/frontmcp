@@ -1,12 +1,14 @@
 /**
  * A local-mode server that redeems Workload Authorization Grants with its token storage on Redis (REDIS_URL), so
- * several instances share one record of the used grants. WAG_JWKS holds the platform's public keys (JSON).
+ * several instances share one record of the used grants. WAG_JWKS holds the platform's public keys (JSON), and
+ * WAG_MAX_AGENTS, when set, the entry's maxAgents.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 import { SessionsApp } from './apps/sessions';
 
 const port = parseInt(process.env['PORT'] ?? '50300', 10);
+const maxAgents = process.env['WAG_MAX_AGENTS'];
 
 @FrontMcp({
   info: { name: 'Demo E2E Redis WAG', version: '0.1.0' },
@@ -25,6 +27,7 @@ const port = parseInt(process.env['PORT'] ?? '50300', 10);
           issuer: 'https://wip.wag-e2e.example.test',
           jwks: JSON.parse(process.env['WAG_JWKS'] ?? '{"keys":[]}'),
           scopes: ['chat.read'],
+          ...(maxAgents !== undefined && { maxAgents: Number(maxAgents) }),
         },
       ],
     },
