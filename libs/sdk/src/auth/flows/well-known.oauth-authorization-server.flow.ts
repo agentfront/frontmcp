@@ -6,6 +6,7 @@ import {
   assertionGrantProfileUrns,
   CLIENT_ASSERTION_SIGNING_ALGORITHMS,
   JWT_BEARER_GRANT_TYPE,
+  type AssertionGrantProfile,
 } from '@frontmcp/auth';
 import { trimSlash } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -99,6 +100,9 @@ const AuthServerMetadataSchema = z.object({
 });
 
 export const outputSchema = z.union([AuthServerMetadataSchema, HttpRedirectSchema, HttpTextSchema]);
+
+// The grant profiles the token endpoint redeems; a 'wag' entry parses but its grants are refused
+const REDEEMED_GRANT_PROFILES: ReadonlySet<AssertionGrantProfile> = new Set<AssertionGrantProfile>(['id-jag']);
 
 export const wellKnownAsStateSchema = z.object({
   baseUrl: z.string().min(1), // baseUrl + entryPrefix (unsuffixed)
@@ -201,7 +205,8 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
     const grantAuth = this.scope.auth as
       { assertionGrantAudienceFor?: (request: ServerRequest) => string | undefined } | undefined;
     const redeemsHere = grantAuth?.assertionGrantAudienceFor?.(request) !== undefined;
-    const grantProfiles = assertionGrants && redeemsHere ? assertionGrantProfileUrns(assertionGrants.issuers) : [];
+    const redeemedEntries = assertionGrants?.issuers.filter((entry) => REDEEMED_GRANT_PROFILES.has(entry.profile));
+    const grantProfiles = redeemedEntries && redeemsHere ? assertionGrantProfileUrns(redeemedEntries) : [];
 
     this.state.set(
       wellKnownAsStateSchema.parse({
