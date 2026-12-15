@@ -4,9 +4,13 @@
  * public DNS answer, pinned connection redirected to a local TLS server, test CA trusted through NODE_EXTRA_CA_CERTS);
  * then grants from it are redeemed.
  * An entry whose discovery answers 503, and one whose certificate comes from a CA the server does not trust, stay
- * pending. Runs on SQLite token storage, so it needs no Docker.
+ * pending. A server whose fetch goes through a proxy (NODE_USE_ENV_PROXY with HTTPS_PROXY) fetches nothing for a
+ * pending entry: the proxy would pick the address, so the private-address check could not hold.
+ * Runs on SQLite token storage, so it needs no Docker.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -108,5 +112,62 @@ describe('WAG registry pending entry activation over HTTPS discovery', () => {
     const hosts = (issuers?.requests ?? []).map((url) => new URL(url).origin);
     expect(hosts).not.toContain(UNTRUSTED_ISSUER);
     expect(hosts).toContain(DOWN_ISSUER);
+  });
+});
+
+describe('WAG registry pending entry on a server whose fetch goes through a proxy', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'wag-registry-proxy-'));
+  let issuers: TlsIssuers | undefined;
+  let server: TestServer | undefined;
+  let proxy: Server | undefined;
+  let key: PlatformKey;
+  const proxyRequests: string[] = [];
+
+  beforeAll(async () => {
+    key = await platformKey();
+    issuers = await startTlsIssuers(key.jwk);
+    proxy = createServer((request, response) => {
+      proxyRequests.push(`${request.method} ${request.url}`);
+      response.writeHead(502).end();
+    });
+    proxy.on('connect', (request, socket) => {
+      proxyRequests.push(`CONNECT ${request.url}`);
+      socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+    });
+    await new Promise<void>((resolve) => proxy?.listen(0, '127.0.0.1', resolve));
+    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    server = await startServer({
+      SQLITE_PATH: join(folder, 'tokens.db'),
+      ...issuers.env,
+      NODE_USE_ENV_PROXY: '1',
+      HTTPS_PROXY: proxyUrl,
+      NO_PROXY: '127.0.0.1,localhost',
+    });
+  }, 120000);
+
+  afterAll(async () => {
+    await server?.stop();
+    await issuers?.stop();
+    await new Promise((resolve) => proxy?.close(resolve));
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  it('refuses the activation grant with 503, keeps the entry pending, and sends nothing through the proxy', async () => {
+    const tenantAToken = await personToken('alice', { org: 'tenant-a' });
+    const rootToken = await personToken('root', { roles: ['registry-admin'] });
+    const added = await registry(server, tenantAToken, {
+      op: 'add',
+      entry: { id: 'proxied-platform', issuer: TLS_ISSUER, discovery: true },
+    });
+    const activationValue = String((added.result as { activationValue?: unknown }).activationValue);
+
+    const answer = await redeemAt(server, await grant(key, { iss: TLS_ISSUER, aud_tenant: activationValue }));
+    expect(answer.status).toBe(503);
+    expect(answer.body['error']).toBe('temporarily_unavailable');
+    expect(proxyRequests).toEqual([]);
+    expect(issuers?.handshakes).toEqual([]);
+    expect((await registry(server, rootToken, { op: 'get', id: 'proxied-platform' })).result?.['status']).toBe(
+      'pending',
+    );
   });
 });
