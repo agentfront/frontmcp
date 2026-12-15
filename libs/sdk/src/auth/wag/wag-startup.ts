@@ -2,6 +2,7 @@ import {
   bindWagEntry,
   checkWagEntryBinding,
   claimWagKey,
+  WAG_PROFILE,
   wagEntryBindingOf,
   wagTenantSetupProblem,
   type AssertionGrantsOptions,
@@ -201,4 +202,94 @@ export async function bindStaticWagEntries(setup: WagBindingSetup, entries: read
       );
     }
   }
+}
+
+/**
+ * Where the WAG registry keeps its records, and the deployment it runs in.
+ * @experimental
+ */
+export interface WagRegistryStoreSetup {
+  /** The persistent token storage, when one is configured. */
+  persistent: StorageAdapter | undefined;
+  /** `getRuntimeContext().deployment`. */
+  deployment: string;
+  logger: FrontMcpLogger;
+  /** The store used when no persistent token storage is configured. */
+  memory: () => Promise<StorageAdapter>;
+}
+
+/**
+ * Probe the registry store's compare-and-set and choose it; a store without one (Cloudflare KV) fails startup.
+ * @throws WagStartupError naming the storage to use
+ * @experimental
+ */
+export async function prepareWagRegistryStore(setup: WagRegistryStoreSetup): Promise<StorageAdapter> {
+  const { persistent, deployment, logger } = setup;
+  const store = persistent ?? (await setup.memory());
+  if (!(await hasCompareAndSet(store))) {
+    throw new WagStartupError(
+      'auth.assertionGrants.registry needs a token storage with compare-and-set (Redis, Upstash, SQLite, Cloudflare D1 ' +
+        'or Durable Objects); this one has none (Cloudflare KV, for one)',
+    );
+  }
+  if (persistent !== undefined && !(persistent instanceof MemoryStorageAdapter)) return store;
+  if (deployment === 'distributed' || deployment === 'serverless') {
+    throw new WagStartupError(
+      `auth.assertionGrants.registry would keep its entries in memory in a ${deployment} deployment, once per ` +
+        'instance; use Redis, Upstash, SQLite, D1 or Durable Objects token storage',
+    );
+  }
+  logger.warn(
+    'auth.assertionGrants.registry keeps its entries in memory: they are lost on restart; configure Redis or SQLite ' +
+      'token storage to keep them',
+  );
+  return store;
+}
+
+/** Whether one insert and one compare-and-set succeed; false when the store has neither. */
+async function hasCompareAndSet(store: StorageAdapter): Promise<boolean> {
+  const key = `wag-registry-probe:${randomUUID()}`;
+  try {
+    if (!store.setIfAbsent || !store.setIfEquals) return false;
+    if (!(await store.setIfAbsent(key, 'a', { ttlSeconds: 5 }))) return false;
+    return await store.setIfEquals(key, 'a', 'b', { ttlSeconds: 1 });
+  } catch (error) {
+    if (error instanceof StorageNotSupportedError) return false;
+    throw new WagStartupError(
+      `The WAG registry store could not be probed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
+ * Refuse a registry that would need `JWT_SECRET` to seal its records but runs on the random per-process secret.
+ * @throws WagStartupError naming JWT_SECRET
+ * @experimental
+ */
+export function checkWagRegistrySecret(secretConfigured: boolean): void {
+  if (secretConfigured) return;
+  throw new WagStartupError(
+    'auth.assertionGrants.registry seals its records with a key derived from JWT_SECRET; set JWT_SECRET (the random ' +
+      'per-process secret differs on every instance and restart)',
+  );
+}
+
+/**
+ * Refuse a registry whose stored entries' tenant the server could not read back from the tokens it issues.
+ * @throws WagStartupError naming the setting to change
+ * @experimental
+ */
+export function checkWagRegistryTenantSetup(
+  grants: AssertionGrantsOptions,
+  tenant: TenantResolver | undefined,
+  issuingServer: Readonly<Record<string, unknown>>,
+): void {
+  if (!grants.registry || tenant === undefined) return;
+  const sample: WagGrantEntry = {
+    profile: WAG_PROFILE,
+    id: 'registry-check',
+    issuer: 'https://wip.invalid',
+    tenant: 'registry-check',
+  };
+  checkWagTenantSetup({ ...grants, issuers: [sample] }, tenant, issuingServer);
 }

@@ -2,10 +2,19 @@
 export { redactingLogger } from './wag-log-redaction';
 export { WagRedeemer } from './wag-redeemer';
 export {
+  createWagRegistryProviders,
+  wagRegistryContextExtension,
+  wagRegistryElicitationCheck,
+} from './wag-registry.context';
+export {
   announceWagSupport,
   bindStaticWagEntries,
+  checkWagRegistrySecret,
+  checkWagRegistryTenantSetup,
   checkWagTenantSetup,
+  prepareWagRegistryStore,
   prepareWagReplayStore,
   wagEntriesOf,
+  WagStartupError,
   wagTenantClaimFor,
 } from './wag-startup';

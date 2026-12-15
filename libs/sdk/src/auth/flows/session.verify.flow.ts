@@ -939,12 +939,31 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       });
       return;
     }
+    const principal = await this.principalOf(this.state.required.jwtPayload ?? {});
+    if (principal.workload && !(await this.workloadEntryIsLive(principal.workload))) {
+      this.logger.warn('deriveUser: the workload entry of a WAG token is disabled or removed, returning 401');
+      this.respond({
+        kind: 'unauthorized',
+        prmMetadataHeader: buildInvalidTokenHeader(
+          this.state.required.prmUrl,
+          'The workload identity provider entry of this token was disabled or removed',
+        ),
+      });
+      return;
+    }
     this.state.set('user', user);
-    this.state.set('principal', await this.principalOf(this.state.required.jwtPayload ?? {}));
+    this.state.set('principal', principal);
     const tenantResolver = (this.scope.auth?.options as { tenant?: TenantResolver } | undefined)?.tenant;
     if (tenantResolver !== undefined) {
       this.state.set('tenant', resolveTenant(this.state.required.jwtPayload ?? {}, tenantResolver));
     }
+  }
+
+  /** Whether the entry a WAG token this server issued names is static, or stored and active. */
+  private async workloadEntryIsLive(workload: { entry: string; issuer: string }): Promise<boolean> {
+    const auth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
+    if (!auth?.isWorkloadEntryLive) return false;
+    return auth.isWorkloadEntryLive(workload);
   }
 
   /** Who the verified token speaks for: as its claims name it, or as the auth options' `principal` resolver decides. */
