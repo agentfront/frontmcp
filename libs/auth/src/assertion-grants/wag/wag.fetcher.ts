@@ -4,7 +4,7 @@ import type { JSONWebKeySet } from 'jose';
 
 import { isRedirectResponse, readTextWithLimit, type PinnedFetch } from '@frontmcp/utils';
 
-import { fetchPinnedTo, resolveAndCheckHostname } from '../../cimd/cimd.validator';
+import { fetchHasOwnDispatcher, fetchPinnedTo, resolveAndCheckHostname } from '../../cimd/cimd.validator';
 import { isWagLoopbackHost, wagKeyUrlProblem, wagLoopbackAllowed, type WagEntryContext } from './wag.config';
 import { WAG_FETCH_MAX_BYTES, WAG_FETCH_TIMEOUT_MS, WAG_MAX_KEYS } from './wag.constants';
 
@@ -57,7 +57,8 @@ export interface WagFetchScope extends WagEntryContext {
 }
 
 /**
- * Fetch a JSON document for a WAG entry through the pinned, address-checked fetcher, with no redirect, 5 s and 64 KiB.
+ * Fetch a JSON document for a WAG entry through the pinned, address-checked fetcher, with no redirect, 5 s (the host
+ * lookup included) and 64 KiB. Refused where the connection cannot be pinned to the checked addresses.
  * @experimental
  * @throws WagFetchError on any failure
  */
@@ -73,11 +74,12 @@ export async function fetchWagJson(url: string, scope: WagFetchScope = {}, deps:
   try {
     let addresses: LookupAddress[] | undefined;
     if (!isAllowedLoopback) {
-      const check = await (deps.resolveHost ?? resolveAndCheckHostname)(hostname);
+      const resolving = (deps.resolveHost ?? resolveAndCheckHostname)(hostname);
+      const check = await beforeAbort(resolving, controller.signal);
       if (!check.allowed) throw new WagFetchError(url, `the host is refused: ${check.reason}`);
       addresses = check.addresses;
     }
-    const fetchChecked = (deps.fetchFor ?? fetchPinnedTo)(addresses);
+    const fetchChecked = deps.fetchFor ? deps.fetchFor(addresses) : fetchOnlyTo(url, addresses);
     const response = await fetchChecked(url, {
       method: 'GET',
       headers: { accept: ACCEPTED_MEDIA_TYPES.join(', ') },
@@ -172,6 +174,40 @@ export async function discoverWagJwksUri(
     }
   }
   throw new WagFetchError(issuer, `no metadata document names this issuer (${failures.join('; ')})`);
+}
+
+/** The `fetch` that connects only to `addresses`; refused where Node's `fetch` has a dispatcher that resolves again. */
+function fetchOnlyTo(url: string, addresses: readonly LookupAddress[] | undefined): PinnedFetch {
+  if (addresses?.length && fetchHasOwnDispatcher()) {
+    throw new WagFetchError(
+      url,
+      'fetch goes through a dispatcher of its own (a proxy or a custom Agent), which may connect to an address the ' +
+        'private-address check did not approve; give this entry a static jwks instead',
+    );
+  }
+  return fetchPinnedTo(addresses);
+}
+
+/** Settle with `work`, or reject as soon as `signal` aborts; a later result of `work` is dropped. */
+function beforeAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('aborted'));
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

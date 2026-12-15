@@ -137,6 +137,29 @@ describe('fetchWagJson', () => {
     await expect(fetchWagJson(JWKS_URI, {}, { timeoutMs: 20 })).rejects.toThrow('no response within 20 ms');
   });
 
+  it('gives up after the timeout while the host is still being resolved, and never connects', async () => {
+    mockDnsLookup.mockImplementation(() => new Promise<never>(() => undefined));
+    routes[JWKS_URI] = () => json({ keys: [] });
+
+    await expect(fetchWagJson(JWKS_URI, {}, { timeoutMs: 20 })).rejects.toThrow('no response within 20 ms');
+    expect(requests).toEqual([]);
+  });
+
+  it('refuses to connect when fetch goes through a dispatcher of its own, such as a proxy', async () => {
+    const dispatcherKey = Symbol.for('undici.globalDispatcher.1');
+    const globals = globalThis as unknown as Record<symbol, unknown>;
+    const installed = globals[dispatcherKey];
+    class ProxyAgent {}
+    globals[dispatcherKey] = new ProxyAgent();
+    routes[JWKS_URI] = () => json({ keys: [] });
+    try {
+      await expect(fetchWagJson(JWKS_URI)).rejects.toThrow('dispatcher of its own');
+      expect(requests).toEqual([]);
+    } finally {
+      globals[dispatcherKey] = installed;
+    }
+  });
+
   it('allows an http loopback URL only with allowLoopback outside production, without the address check', async () => {
     const loopbackUrl = 'http://127.0.0.1:9100/jwks';
     const plainFetch = jest.spyOn(global, 'fetch').mockResolvedValue(json({ keys: [] }));

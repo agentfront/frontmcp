@@ -697,6 +697,11 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     }
     switch (checked.header.profile) {
       case 'id-jag':
+        // Refused before client authentication, so a client's proof is not spent on a grant nothing redeems
+        if (!localAuth.assertionGrantsOptions.issuers.some((entry) => entry.profile === 'id-jag')) {
+          this.respondWithTokenError('invalid_grant', 'This server does not redeem ID-JAGs');
+          return;
+        }
         await this.redeemIdJag(body, localAuth);
         return;
       case 'wag':
