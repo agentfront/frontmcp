@@ -8,7 +8,10 @@ export function registerPackageCommands(program: Command): void {
     .description('Install an MCP app from npm, local path, or git')
     .argument('<source>', 'Package source (npm package, local path, or github:user/repo)')
     .option('--registry <url>', 'npm registry URL for private packages')
-    .option('-y, --yes', 'Silent mode (use defaults, skip questionnaire, confirm native addons)')
+    .option(
+      '-y, --yes',
+      'Silent mode (use defaults, skip questionnaire, confirm native addons, builds and local packages)',
+    )
     .option('-p, --port <N>', 'Override default port', parseInt)
     // No effect since 2.0, where skipping unconfirmed addons without a terminal is the default: accepted with a notice.
     .addOption(new Option('--confirm-addons').hideHelp())

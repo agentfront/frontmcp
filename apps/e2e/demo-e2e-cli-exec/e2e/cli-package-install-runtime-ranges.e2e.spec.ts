@@ -136,9 +136,9 @@ interface InstallRun {
   marker: string;
 }
 
-async function install(root: string, appName: string, source: string): Promise<InstallRun> {
+async function install(root: string, appName: string, source: string, flags: string[] = []): Promise<InstallRun> {
   const marker = path.join(root, 'postinstall-ran');
-  const result = await runFrontmcpCliAsync(['install', source], root, TIMEOUT, {
+  const result = await runFrontmcpCliAsync(['install', source, ...flags], root, TIMEOUT, {
     HOME: root,
     USERPROFILE: root,
     RUNTIME_MARKER: marker,
@@ -204,7 +204,8 @@ describe('frontmcp install: declared runtime package ranges', () => {
         ioredis: declared,
       });
 
-      const run = await install(root, appName, pkg);
+      // The app installs its stubs from its own folders, which needs confirming.
+      const run = await install(root, appName, pkg, ['--yes']);
 
       expect(run.result.exitCode).toBe(0);
       expect(await fileExists(run.marker)).toBe(false);
@@ -236,7 +237,8 @@ describe('frontmcp install: declared runtime package ranges', () => {
         'reflect-metadata': 'file:./stubs/reflect-metadata',
       });
 
-      const run = await install(root, appName, pkg);
+      // The app installs its stubs from its own folders, which needs confirming.
+      const run = await install(root, appName, pkg, ['--yes']);
 
       expect(run.result.exitCode).toBe(0);
       expect(run.result.stderr).not.toContain('is not a registry version range or tag');
