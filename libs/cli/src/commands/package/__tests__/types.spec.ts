@@ -63,6 +63,7 @@ describe('install types', () => {
       ['https://www.gitlab.com/acme/demo-app', 'https://www.gitlab.com/acme/demo-app'],
       ['https://github.com/acme/demo-app/tree/v1', 'https://github.com/acme/demo-app.git#v1'],
       ['https://www.github.com/acme/demo-app/tree/release/1.x/', 'https://github.com/acme/demo-app.git#release/1.x'],
+      ['https://github.com/acme/demo-app/tree/release%2F1.x', 'https://github.com/acme/demo-app.git#release/1.x'],
       ['https://github.com/acme/demo-app.tgz', 'https://github.com/acme/demo-app.tgz'],
       ['git@github.com:acme/demo-app.tgz', 'git@github.com:acme/demo-app.tgz'],
       ['https://github.com/acme/demo-app#v1', 'https://github.com/acme/demo-app#v1'],
