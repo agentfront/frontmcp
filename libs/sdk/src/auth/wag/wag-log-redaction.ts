@@ -38,19 +38,22 @@ function isJwtShaped(run: string): boolean {
  */
 export function redactJwtShapedText(text: string): string {
   let result = '';
-  let start = 0;
-  let index = 0;
-  while (index <= text.length) {
-    const atEnd = index === text.length;
-    if (atEnd || !isTokenCharacter(text.charCodeAt(index))) {
-      const run = text.slice(start, index);
-      result += isJwtShaped(run) ? REDACTED : run;
-      if (!atEnd) result += text[index];
-      start = index + 1;
+  let runStart = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (isTokenCharacter(text.charCodeAt(index))) {
+      continue;
     }
-    index++;
+    result += redactRun(text.slice(runStart, index));
+    result += text[index];
+    runStart = index + 1;
   }
+  result += redactRun(text.slice(runStart));
   return result;
+}
+
+/** `run` itself, or the redaction marker when it has the shape of a JWT. */
+function redactRun(run: string): string {
+  return isJwtShaped(run) ? REDACTED : run;
 }
 
 /**

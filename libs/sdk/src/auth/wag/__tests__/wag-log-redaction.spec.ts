@@ -9,6 +9,13 @@ describe('redactJwtShapedText', () => {
     expect(redactJwtShapedText(`assertion=${JWS}&x=${JWE} done`)).toBe('assertion=[REDACTED]&x=[REDACTED] done');
   });
 
+  it('replaces a JWT that ends the text, and keeps separators at either end', () => {
+    expect(redactJwtShapedText(JWS)).toBe('[REDACTED]');
+    expect(redactJwtShapedText(` ${JWS}`)).toBe(' [REDACTED]');
+    expect(redactJwtShapedText(`${JWS} `)).toBe('[REDACTED] ');
+    expect(redactJwtShapedText('')).toBe('');
+  });
+
   it('keeps text without a JWT-shaped run', () => {
     expect(redactJwtShapedText('eyJ only, a.b.c and https://wip.example.com')).toBe(
       'eyJ only, a.b.c and https://wip.example.com',
