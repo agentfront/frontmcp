@@ -34,7 +34,7 @@ export interface AssertionGrantRequestAddress {
   production: boolean;
 }
 
-/** The one address an assertion's `aud` must name for a request, and the issued token's audience; undefined refuses it. */
+/** The one address an assertion's `aud` must name for a request; undefined refuses the request. */
 export function assertionGrantAudience(address: AssertionGrantRequestAddress): string | undefined {
   if (address.issuerPinned) return address.requestIssuer;
   if ((address.allowedHosts?.length ?? 0) > 0) {

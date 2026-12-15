@@ -79,6 +79,7 @@ import {
 
 import {
   computeIssuer,
+  computeResource,
   defaultHttpPort,
   FrontMcpAuth,
   getPinnedPublicUrl,
@@ -895,7 +896,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (!isAssertionGrantAddressPinned(address)) throw new AssertionGrantIssuerNotPinnedError();
   }
 
-  /** The one address an assertion's `aud` must name, and the token's audience: pinned, a listed Host, or loopback. */
+  /** The one address an assertion's `aud` must name: the pinned issuer, a listed Host's, or a loopback one. */
   assertionGrantAudienceFor(request: ServerRequest): string | undefined {
     const requestIssuer = this.issuerFor(request);
     const allowedHosts = this.assertionGrantHosts();
@@ -906,6 +907,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       requestHostListed: isHostListed(requestIssuer, allowedHosts),
       production: isProduction(),
     });
+  }
+
+  /** The resource an assertion grant's token is for: the request's resource, on the pinned issuer's origin if pinned. */
+  assertionGrantResource(request: ServerRequest): string {
+    const resource = computeResource(request, this.scope.entryPath, this.scope.routeBase);
+    const pinnedByConfig = this.configuredIssuer(this.options) !== undefined || this.publicHostPinned;
+    if (getPinnedPublicUrl() !== undefined || !pinnedByConfig) return resource;
+    const issuerOrigin = originOf(this.issuerFor(request));
+    const requestOrigin = originOf(resource);
+    if (issuerOrigin === undefined || requestOrigin === undefined) return resource;
+    return `${issuerOrigin}${resource.slice(requestOrigin.length)}`;
   }
 
   /**

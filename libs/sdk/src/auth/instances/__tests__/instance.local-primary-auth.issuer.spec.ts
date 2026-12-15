@@ -188,3 +188,30 @@ describe('LocalPrimaryAuth.issuerFor', () => {
     expect((await auth.verifyGatewayToken(token, desk)).ok).toBe(false);
   });
 });
+
+describe('LocalPrimaryAuth.assertionGrantResource', () => {
+  it('is the request resource on the pinned issuer origin, keeping the scope path', async () => {
+    const auth = await makeAuth({ mode: 'local', local: { issuer: 'https://auth.example.com' } });
+
+    expect(auth.assertionGrantResource(webRequest('https://auth.example.com/mcp'))).toBe(
+      'https://auth.example.com/mcp',
+    );
+    expect(auth.assertionGrantResource(webRequest('https://other.example/mcp'))).toBe('https://auth.example.com/mcp');
+    expect(auth.assertionGrantResource(nodeRequest('other.example'))).toBe('https://auth.example.com/mcp');
+  });
+
+  it('is the request resource when nothing pins the issuer', async () => {
+    const auth = await makeAuth({ mode: 'local' });
+
+    expect(auth.assertionGrantResource(webRequest('https://desk.example.com/mcp'))).toBe(
+      'https://desk.example.com/mcp',
+    );
+  });
+
+  it('is the FRONTMCP_PUBLIC_URL resource when it pins the base URL', async () => {
+    process.env['FRONTMCP_PUBLIC_URL'] = 'https://mcp.example.com';
+    const auth = await makeAuth({ mode: 'local' });
+
+    expect(auth.assertionGrantResource(webRequest('https://other.example/mcp'))).toBe('https://mcp.example.com/mcp');
+  });
+});

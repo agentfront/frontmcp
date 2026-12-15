@@ -721,16 +721,17 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.respondWithTokenError('invalid_grant', "The request's Host is not an address of this server");
       return;
     }
-    // The token's audience is the address the assertion named, never one taken from another request Host
+    // The token's audience is this resource on the pinned issuer's origin, never one taken from another request Host
+    const audience = localAuth.assertionGrantResource(this.rawInput.request);
     const result = await localAuth.issueIdJagToken({
       clientId,
       clientSecret: body.client_secret,
       clientAssertion: this.clientAssertion(body, localAuth),
       assertion: body.assertion,
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
-      audience: issuer,
+      audience,
       issuer,
-      isThisResource: (resource) => resourceUriMatches(resource, issuer),
+      isThisResource: (resource) => resourceUriMatches(resource, audience),
       dpopJkt: this.state.dpopJkt,
     });
     if ('error' in result) {
