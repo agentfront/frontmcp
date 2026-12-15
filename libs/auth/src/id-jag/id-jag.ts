@@ -42,6 +42,8 @@ export interface IdJagIssuerConfig {
    * issuers, every issuer but at most one needs one, and no prefix may start another; else the server does not start.
    */
   subjectPrefix?: string;
+  /** The tenants its ID-JAGs may name in `tenant`, none shared with another issuer; unset, only a sole issuer may. */
+  tenants?: string[];
 }
 
 /** `auth.idJag`: the identity providers whose ID-JAGs the token endpoint redeems. */
@@ -59,7 +61,8 @@ export type IdJagRefusal =
   | 'wrong_audience'
   | 'missing_claim'
   | 'client_mismatch'
-  | 'wrong_resource';
+  | 'wrong_resource'
+  | 'wrong_tenant';
 
 export class IdJagError extends Error {
   constructor(readonly reason: IdJagRefusal) {
@@ -121,7 +124,8 @@ export class IdJagVerifier {
   /**
    * Verify an ID-JAG (draft §4.4.1): `typ` `oauth-id-jag+jwt`, an asymmetric signature by a trusted issuer's key,
    * `aud` exactly this server's issuer, `exp`, `iat`, `jti`, `sub` and a `client_id` naming the authenticated
-   * client, and a `resource`, if any, naming this server. It may be presented again until it expires (§4.4.3).
+   * client, a `resource`, if any, naming this server, and a `tenant`, if any, its issuer may name. It may be
+   * presented again until it expires (§4.4.3).
    *
    * @throws IdJagError naming the check that refused it
    */
@@ -162,7 +166,17 @@ export class IdJagVerifier {
     if (resources.some((resource) => typeof resource !== 'string' || !check.isThisResource(resource))) {
       throw new IdJagError('wrong_resource');
     }
+    if (payload['tenant'] !== undefined && !this.mayNameTenant(issuer, payload['tenant'])) {
+      throw new IdJagError('wrong_tenant');
+    }
     return payload as IdJagClaims;
+  }
+
+  /** Whether `issuer` may name `tenant`: one it lists, or any when it is the only issuer and lists none. */
+  private mayNameTenant(issuer: IdJagIssuerConfig, tenant: unknown): boolean {
+    if (!nonEmpty(tenant)) return false;
+    if (issuer.tenants !== undefined) return issuer.tenants.includes(tenant);
+    return this.options.issuers.length === 1;
   }
 
   private async keysOf(issuer: IdJagIssuerConfig): Promise<JWTVerifyGetKey> {

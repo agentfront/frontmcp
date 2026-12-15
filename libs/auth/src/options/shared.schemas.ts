@@ -9,7 +9,7 @@ import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
 import type { IdJagIssuerConfig, IdJagOptions } from '../id-jag/id-jag';
-import { idJagSubjectOverlap, isSecureIdJagUrl } from '../id-jag/id-jag.config';
+import { idJagSubjectOverlap, idJagTenantOverlap, isSecureIdJagUrl } from '../id-jag/id-jag.config';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 import type {
@@ -960,6 +960,7 @@ export const idJagConfigSchema = z.object({
             .refine(isSecureIdJagUrl, { message: 'auth.idJag jwksUri must be https, or http on a loopback host' })
             .optional(),
           subjectPrefix: z.string().optional(),
+          tenants: z.array(z.string().min(1)).optional(),
         } satisfies RawZodShape<IdJagIssuerConfig>)
         .refine((issuer) => !!issuer.jwks || !!issuer.jwksUri, {
           message: 'auth.idJag.issuers entries need jwks or jwksUri',
@@ -967,7 +968,7 @@ export const idJagConfigSchema = z.object({
     )
     .min(1)
     .superRefine((issuers, ctx) => {
-      const overlap = idJagSubjectOverlap(issuers);
+      const overlap = idJagSubjectOverlap(issuers) ?? idJagTenantOverlap(issuers);
       if (overlap) ctx.addIssue({ code: 'custom', message: `auth.idJag.issuers: ${overlap}` });
     }),
 } satisfies RawZodShape<IdJagOptions>);

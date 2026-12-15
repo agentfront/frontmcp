@@ -8,6 +8,7 @@ import {
   IdJagVerifier,
   JWT_BEARER_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
+  type IdJagIssuerConfig,
 } from '../id-jag';
 import { redeemIdJag, requestIdJag, TokenEndpointError } from '../id-jag.client';
 
@@ -79,6 +80,56 @@ describe('IdJagVerifier', () => {
     expect(verifier.subjectOf({ iss: 'https://other.idp', sub: 'U1' })).toBe('other:U1');
     expect(verifier.subjectOf({ iss: IDP, sub: 'other:U1' })).toBeUndefined();
   });
+
+  describe('tenant', () => {
+    const OTHER = 'https://other.idp';
+
+    async function tenantRefusal(issuers: IdJagIssuerConfig[], claims: Record<string, unknown>) {
+      const verifier = new IdJagVerifier({ issuers });
+      try {
+        await verifier.verify({
+          assertion: await idJag(claims),
+          audience: AS,
+          clientId: 'agent',
+          isThisResource: () => true,
+        });
+        return undefined;
+      } catch (error) {
+        return error instanceof IdJagError ? error.reason : String(error);
+      }
+    }
+
+    it('lets a sole issuer that lists no tenants name any tenant', async () => {
+      expect(await tenantRefusal([{ issuer: IDP, jwks: { keys: [jwk] } }], { tenant: 'acme' })).toBeUndefined();
+    });
+
+    it('lets an issuer name only the tenants it lists', async () => {
+      const issuers = [{ issuer: IDP, jwks: { keys: [jwk] }, tenants: ['acme'] }];
+
+      expect(await tenantRefusal(issuers, { tenant: 'acme' })).toBeUndefined();
+      expect(await tenantRefusal(issuers, { tenant: 'globex' })).toBe('wrong_tenant');
+    });
+
+    it('refuses a tenant from an issuer that lists none when there are several issuers', async () => {
+      const issuers = [
+        { issuer: IDP, jwks: { keys: [jwk] }, tenants: ['acme'] },
+        { issuer: OTHER, jwks: { keys: [jwk] }, subjectPrefix: 'other:' },
+      ];
+
+      expect(await tenantRefusal(issuers, { tenant: 'acme' })).toBeUndefined();
+      expect(await tenantRefusal(issuers, { iss: OTHER, tenant: 'acme' })).toBe('wrong_tenant');
+      expect(await tenantRefusal(issuers, { iss: OTHER, tenant: 'other-tenant' })).toBe('wrong_tenant');
+      expect(await tenantRefusal(issuers, { iss: OTHER })).toBeUndefined();
+    });
+
+    it.each([
+      ['a number', 42],
+      ['an empty string', ''],
+      ['an object', { id: 'acme' }],
+    ])('refuses a tenant that is %s', async (_case, tenant) => {
+      expect(await tenantRefusal([{ issuer: IDP, jwks: { keys: [jwk] } }], { tenant })).toBe('wrong_tenant');
+    });
+  });
 });
 
 describe('auth.idJag options', () => {
@@ -114,6 +165,23 @@ describe('auth.idJag options', () => {
         { ...second, subjectPrefix: 'a:b:' },
       ]).success,
     ).toBe(false);
+  });
+
+  it('keeps the tenants of several issuers apart', () => {
+    const second = { issuer: 'https://other.idp', jwks: keys, subjectPrefix: 'other:' };
+    expect(
+      parse([
+        { issuer: IDP, jwks: keys, tenants: ['acme'] },
+        { ...second, tenants: ['globex'] },
+      ]).success,
+    ).toBe(true);
+    expect(
+      parse([
+        { issuer: IDP, jwks: keys, tenants: ['acme'] },
+        { ...second, tenants: ['acme'] },
+      ]).success,
+    ).toBe(false);
+    expect(parse([{ issuer: IDP, jwks: keys, tenants: [''] }]).success).toBe(false);
   });
 });
 
