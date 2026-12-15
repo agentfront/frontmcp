@@ -728,6 +728,70 @@ describe('events:publish', () => {
       });
     });
 
+    describe("a WAG principal's subscription", () => {
+      const agent = (workload?: { entry: string; issuer: string }) =>
+        owner('wag:acme-agents:agent-7', workload ? { workload } : {});
+      const entry = { entry: 'acme-agents', issuer: 'https://wip.acme.example' };
+      const auth = () => scope.auth as unknown as { isWorkloadOwnerLive(owner: unknown): Promise<boolean> };
+
+      it('is refused on the next delivery once its entry is disabled, within reauthorizeEveryMs of its last check', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(false);
+        const refused = await subscribed({ subscriber: agent(entry) });
+
+        const result = await publisher().publish(orderCreated, { orderId: 'o-wag', status: 'paid' });
+
+        expect(result.matched).toBe(0);
+        expect(live).toHaveBeenCalledWith(expect.objectContaining({ sub: 'wag:acme-agents:agent-7', workload: entry }));
+        await expect(subscriptions().store.get(refused.id)).resolves.toBeUndefined();
+        expect((await deliveries(1))[0].json['type']).toBe('terminated');
+        live.mockRestore();
+      });
+
+      it('is delivered to while its entry is live', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        await subscribed({ subscriber: agent(entry) });
+
+        await expect(publisher().publish(orderCreated, { orderId: 'o-live', status: 'paid' })).resolves.toMatchObject({
+          matched: 1,
+        });
+        expect(live).toHaveBeenCalledTimes(1);
+        await deliveries(1);
+        live.mockRestore();
+      });
+
+      it('is refused when written without an entry id', async () => {
+        const legacy = await subscribed({ subscriber: agent() });
+
+        await expect(publisher().publish(orderCreated, { orderId: 'o-legacy', status: 'paid' })).resolves.toMatchObject(
+          { matched: 0 },
+        );
+        await expect(subscriptions().store.get(legacy.id)).resolves.toBeUndefined();
+      });
+
+      it('leaves a person-owned subscription alone, with no registry read', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive');
+        await subscribed();
+
+        await expect(publisher().publish(orderCreated, { orderId: 'o-person', status: 'paid' })).resolves.toMatchObject(
+          { matched: 1 },
+        );
+        expect(live).not.toHaveBeenCalled();
+        await deliveries(1);
+        live.mockRestore();
+      });
+
+      it('neither delivers to nor ends a subscription whose entry could not be read', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockRejectedValueOnce(new Error('registry down'));
+        const kept = await subscribed({ subscriber: agent(entry) });
+
+        await expect(publisher().publish(orderCreated, { orderId: 'o-down', status: 'paid' })).resolves.toMatchObject({
+          matched: 0,
+        });
+        await expect(subscriptions().store.get(kept.id)).resolves.toBeDefined();
+        live.mockRestore();
+      });
+    });
+
     it('neither delivers to nor ends a subscription whose check could not be made', async () => {
       const unchecked = await subscribed({
         eventName: 'audit.logged',

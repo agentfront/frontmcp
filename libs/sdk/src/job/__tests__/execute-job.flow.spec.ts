@@ -12,7 +12,7 @@ import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.help
 import { App, FlowControl, Job, JobContext, LogLevel, Plugin, Workflow, type FlowCtxOf } from '../../common';
 import { FrontMcpContextStorage } from '../../context';
 import { type DirectMcpServer } from '../../direct/direct.types';
-import { InvalidOutputError, JobNotAuthorizedError } from '../../errors';
+import { InvalidOutputError, JobNotAuthorizedError, WorkloadEntryDisabledError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { JobHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
@@ -537,6 +537,32 @@ describe('jobs:execute-job flow (#700)', () => {
     ]);
     const [run] = await manager.listRuns({ jobId: 'guarded_job' });
     expect(run).toEqual(expect.objectContaining({ state: 'failed', attempt: 1 }));
+  });
+
+  it("does not start the next attempt of a WAG principal's run once its entry is disabled", async () => {
+    const sub = 'wag:acme-agents:agent-7';
+    const workload = { issuer: 'https://wip.acme.example', subject: 'agent-7', entry: 'acme-agents' };
+    const authInfo = { clientId: sub, user: { sub }, extra: { principal: { kind: 'machine', sub, workload } } };
+    // The entry is live for the start and the first attempt, and disabled before the second
+    const live = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
+    const auth = scope.auth as unknown as { isWorkloadOwnerLive?: typeof live };
+    auth.isWorkloadOwnerLive = live;
+
+    await expect(manager.executeJob(jobNamed('flaky_job'), {}, { authInfo })).rejects.toBeInstanceOf(
+      WorkloadEntryDisabledError,
+    );
+
+    expect(trace.filter((entry) => entry.startsWith('will:execute'))).toEqual(['will:execute:flaky_job:1']);
+    const [run] = (await manager.listRuns({ jobId: 'flaky_job' })).filter((record) => record.ownerSub === sub);
+    expect(run).toEqual(
+      expect.objectContaining({
+        state: 'failed',
+        attempt: 2,
+        ownerWorkload: { entry: 'acme-agents', issuer: 'https://wip.acme.example' },
+        error: expect.objectContaining({ name: 'WorkloadEntryDisabledError' }),
+      }),
+    );
+    delete auth.isWorkloadOwnerLive;
   });
 
   it("records a hook's answer as the job's result", async () => {
