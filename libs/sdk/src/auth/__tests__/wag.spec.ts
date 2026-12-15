@@ -611,8 +611,9 @@ describe('WAG redemption at the token endpoint', () => {
       const server = await serverWith({
         assertionGrants: { issuers: [wagEntry({ rateLimit: { maxRequests: 2 } })], rateLimit: { perIp: false } },
       });
-      for (let index = 0; index < 50; index++) {
-        expect((await redeem(server, await wag({}, { key: strangerKey }))).body['error']).toBe('invalid_grant');
+      const unverified = await wag({}, { key: strangerKey });
+      for (let index = 0; index < 1000; index++) {
+        expect((await redeem(server, unverified)).body['error']).toBe('invalid_grant');
       }
       expect((await redeem(server, await wag())).status).toBe(200);
       expect((await redeem(server, await wag())).status).toBe(200);
