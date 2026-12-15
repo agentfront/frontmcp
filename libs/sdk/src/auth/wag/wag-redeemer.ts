@@ -127,6 +127,7 @@ class WagRefusalError extends Error {
 
 /**
  * Redeems Workload Authorization Grants at the token endpoint: verify, check, claim the `jti`, and sign the token.
+ * A grant is used once its `jti` is claimed, so after a lost response the platform retries with a new grant.
  * @experimental
  */
 export class WagRedeemer {

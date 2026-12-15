@@ -33,7 +33,10 @@ export type AssertionGrantProfile = AssertionGrantEntry['profile'];
  * @experimental
  */
 export interface AssertionGrantsRateLimit {
-  /** Requests per client IP (default 600 per minute); `false` turns the limit off. */
+  /**
+   * Requests per client IP (default 600 per minute); `false` turns the limit off. A hosted platform's agents can share
+   * egress IPs, so raise it or turn it off for such a platform and rely on the per-entry `rateLimit`.
+   */
   perIp?: false | { maxRequests: number; windowMs?: number };
 }
 
