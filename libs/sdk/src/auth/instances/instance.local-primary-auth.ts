@@ -120,16 +120,18 @@ import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/w
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
-import { redactingLogger } from '../wag/wag-log-redaction';
-import { WagRedeemer, type WagRedemptionRequest, type WagRedemptionResult } from '../wag/wag-redeemer';
-import {
-  announceWagSupport,
-  bindStaticWagEntries,
-  checkWagTenantSetup,
-  prepareWagReplayStore,
-  wagEntriesOf,
-  wagTenantClaimFor,
-} from '../wag/wag-startup';
+import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';
+
+let wagModules: Promise<typeof import('../wag/wag-modules')> | undefined;
+
+/** The WAG redemption modules, loaded by a server with a wag entry rather than when the SDK loads. */
+function loadWagModules(): Promise<typeof import('../wag/wag-modules')> {
+  wagModules ??= import('../wag/wag-modules.js').catch((error: unknown) => {
+    wagModules = undefined;
+    throw error;
+  });
+  return wagModules;
+}
 
 let jose: Promise<typeof import('jose')> | undefined;
 
@@ -729,7 +731,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.publicHostPinned = !!getEnv('FRONTMCP_PUBLIC_HOST')?.trim();
     this.serverName = scope.metadata?.info?.name;
     this.assertAssertionGrantAddress();
-    this.prepareWagSupport();
 
     // A whitespace-only value is not a secret; treat it as absent so it takes
     // the branches below rather than silently becoming the signing key. The key
@@ -2119,7 +2120,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** Whether `auth.assertionGrants` has a `wag` entry, so the token endpoint redeems workload grants. */
   hasWagEntries(): boolean {
-    return wagEntriesOf(this.assertionGrantsOptions).length > 0;
+    return (this.assertionGrantsOptions?.issuers ?? []).some((entry) => entry.profile === 'wag');
   }
 
   /** `auth.tenant`: how the caller's tenant is read from a verified token. */
@@ -2127,31 +2128,29 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return (this.options as { tenant?: TenantResolver }).tenant;
   }
 
-  /** With a `wag` entry: refuse a tenant setup the server could not read back, and say WAG support is experimental. */
-  private prepareWagSupport(): void {
-    const grants = this.assertionGrantsOptions;
-    if (!grants || !this.hasWagEntries()) return;
-    checkWagTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
-    announceWagSupport(this.logger, this.dpopOptions?.required === true);
-  }
-
   /** The store used WAG `jti` values and admitted agents are recorded in; set at startup. */
   private wagStore?: WagStore;
   private wagRedeemerImpl?: WagRedeemer;
 
-  /** Probe the replay store, choose where `jti` records live, and bind each static WAG entry id. */
+  /**
+   * With a `wag` entry: refuse a tenant setup the server could not read back, say WAG support is experimental, probe
+   * the replay store, choose where `jti` records live, and bind each static WAG entry id.
+   */
   private async initializeWagStore(): Promise<void> {
     const grants = this.assertionGrantsOptions;
-    const entries = wagEntriesOf(grants);
-    if (!grants || entries.length === 0) return;
-    const store = await prepareWagReplayStore({
+    if (!grants || !this.hasWagEntries()) return;
+    const wag = await loadWagModules();
+    wag.checkWagTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
+    wag.announceWagSupport(this.logger, this.dpopOptions?.required === true);
+    const entries = wag.wagEntriesOf(grants);
+    const store = await wag.prepareWagReplayStore({
       persistent: this.storageAdapter,
       allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
       deployment: getRuntimeContext().deployment,
       logger: this.logger,
       createMemory: () => this.createWagMemoryStore(),
     });
-    await bindStaticWagEntries(this.storageAdapter ?? store, entries);
+    await wag.bindStaticWagEntries(this.storageAdapter ?? store, entries);
     this.wagStore = store;
   }
 
@@ -2163,17 +2162,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return memory;
   }
 
-  private get wagRedeemer(): WagRedeemer {
+  private async wagRedeemer(): Promise<WagRedeemer> {
+    if (this.wagRedeemerImpl) return this.wagRedeemerImpl;
+    const wag = await loadWagModules();
     const grants = this.assertionGrantsOptions ?? { issuers: [] };
-    this.wagRedeemerImpl ??= new WagRedeemer(
+    this.wagRedeemerImpl ??= new wag.WagRedeemer(
       {
         grants,
         allowedScopes: (this.options as { allowedScopes?: string[] }).allowedScopes,
-        tenantClaim: wagTenantClaimFor(grants, this.tenantResolver()),
+        tenantClaim: wag.wagTenantClaimFor(grants, this.tenantResolver()),
         incrementalAuth: isIncrementalAuthEnabled(this.options as Parameters<typeof isIncrementalAuthEnabled>[0]),
       },
       {
-        logger: redactingLogger(this.logger),
+        logger: wag.redactingLogger(this.logger),
         store: async () => {
           await this.ready;
           if (!this.wagStore) throw new Error('The WAG replay store is not ready');
@@ -2192,8 +2193,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * `wag:<entry id>:<sub>`, with no client and no refresh token.
    * @experimental
    */
-  redeemWag(request: WagRedemptionRequest): Promise<WagRedemptionResult> {
-    return this.wagRedeemer.redeem(request);
+  async redeemWag(request: WagRedemptionRequest): Promise<WagRedemptionResult> {
+    return (await this.wagRedeemer()).redeem(request);
   }
 
   /** Sign a WAG access token whose claims, `iss`, `iat`, `exp` and `jti` included, are already built. */
