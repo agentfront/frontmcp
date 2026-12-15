@@ -1,4 +1,5 @@
 import type { JSONWebKeySet } from '../common/jwt.types';
+import type { WagRegistryOptions } from './wag/wag.registry.types';
 import type { WagGrantEntry } from './wag/wag.types';
 
 /** Where an entry's signing keys are: inline, or at a URL. */
@@ -43,8 +44,15 @@ export interface AssertionGrantsRateLimit {
 
 /** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems (RFC 7523). */
 export interface AssertionGrantsOptions {
-  /** One entry per issuer and profile. */
+  /** One entry per issuer and profile; may be empty when `registry` is set. */
   issuers: AssertionGrantEntry[];
+  /**
+   * Keep `wag` entries in the token storage and write them at runtime through the `WagRegistry` service; its presence
+   * enables WAG. Needs `JWT_SECRET` and a token storage with compare-and-set (Redis, Upstash, SQLite, D1 or Durable
+   * Objects).
+   * @experimental
+   */
+  registry?: WagRegistryOptions;
   /**
    * Accept a replay store that holds a used `jti` in this instance only (no conditional write, or memory in a
    * distributed or serverless deployment); logs one warning (default false: such a store fails startup).

@@ -15,6 +15,8 @@ import type { WagEntryContext } from './wag.config';
 import { WAG_CLOCK_TOLERANCE_SECONDS, WAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS, WAG_JWT_TYPE } from './wag.constants';
 import { WagKeySource, type WagKeySourceDeps } from './wag.keys';
 import { WagError, type WagRefusal } from './wag.refusals';
+import { wagAudTenantActivates } from './wag.registry.record';
+import type { WagActivationRule } from './wag.registry.types';
 import type { WagGrantEntry } from './wag.types';
 
 type Claims = Readonly<Record<string, unknown>>;
@@ -51,6 +53,20 @@ export interface WagVerification {
 }
 
 /**
+ * The stored entries the verifier looks up next to the static ones, with their status and activation rule.
+ * @experimental
+ */
+export interface WagVerifierRegistry {
+  /** The stored entries on an issuer, of any status. */
+  entriesFor(issuer: string): Promise<readonly WagGrantEntry[]>;
+  statusOf(entry: WagGrantEntry): WagEntryStatus;
+  /** The `aud_tenant` rule of a stored entry with an activation value. */
+  activationOf(entry: WagGrantEntry): WagActivationRule | undefined;
+  /** Activate a pending entry for a grant that passed every check; false when it stays pending. */
+  activate(entry: WagGrantEntry, grantSubject: string): Promise<boolean>;
+}
+
+/**
  * What the verifier reads: every `auth.assertionGrants` entry, of which it uses the `wag` ones.
  * @experimental
  */
@@ -58,6 +74,8 @@ export interface WagVerifierOptions {
   issuers: readonly AssertionGrantEntryFields[];
   /** The status of an entry, read before the key fetch and again after it; every entry is active when unset. */
   entryStatus?: (entry: WagGrantEntry) => WagEntryStatus;
+  /** Stored entries, looked up on the grant's issuer through the same lookup as `issuers`. */
+  registry?: WagVerifierRegistry;
   logger?: AuthLogger;
   /** Where the entries come from and where the server runs. */
   context?: WagEntryContext;
@@ -85,7 +103,7 @@ export type WagVerifierDeps = WagKeySourceDeps;
  * @experimental
  */
 export class WagVerifier {
-  private readonly keySources = new Map<string, WagKeySource>();
+  private readonly keySources = new Map<string, { entryId: string; source: WagKeySource }>();
   private readonly logger: AuthLogger;
   private readonly now: () => number;
 
@@ -116,10 +134,11 @@ export class WagVerifier {
     } catch {
       throw new WagError('malformed');
     }
-    const found = this.entryFor(unverified);
+    const { candidates, disabled } = await this.candidatesFor(unverified['iss']);
+    const found = this.entryFor(unverified, candidates, disabled);
     const timing = { keyFetchMs: 0 };
     try {
-      return await this.verifyUnder(found, check, timing);
+      return await this.verifyUnder(found, candidates, check, timing, unverified);
     } catch (error) {
       const refusal = toWagError(error);
       refusal.entryId = found.entry.id;
@@ -128,20 +147,55 @@ export class WagVerifier {
     }
   }
 
+  /** Drop the key sets and metadata cached for these entries; their next grant fetches them again. */
+  dropEntryKeys(entryIds: readonly string[]): void {
+    for (const [cacheKey, cached] of this.keySources) {
+      if (entryIds.includes(cached.entryId)) this.keySources.delete(cacheKey);
+    }
+  }
+
+  /** The static entries and the stored entries on the grant's issuer; disabled stored entries apart, matched last. */
+  private async candidatesFor(
+    iss: unknown,
+  ): Promise<{ candidates: readonly AssertionGrantEntryFields[]; disabled: readonly AssertionGrantEntryFields[] }> {
+    const { registry, issuers } = this.options;
+    if (!registry || typeof iss !== 'string') return { candidates: issuers, disabled: [] };
+    const stored = await registry.entriesFor(iss);
+    if (stored.length === 0) return { candidates: issuers, disabled: [] };
+    const disabled = stored.filter((entry) => registry.statusOf(entry as WagGrantEntry) === 'disabled');
+    const live = stored.filter((entry) => !disabled.includes(entry));
+    return { candidates: [...issuers, ...live], disabled };
+  }
+
+  private statusOf(entry: WagGrantEntry): WagEntryStatus {
+    return this.options.registry?.statusOf(entry) ?? this.options.entryStatus?.(entry) ?? 'active';
+  }
+
   /** Checks 3 (status) to 10 for the entry the unverified claims reached. */
   private async verifyUnder(
     found: { entry: WagGrantEntry; position: number },
+    candidates: readonly AssertionGrantEntryFields[],
     check: WagCheck,
     timing: { keyFetchMs: number },
+    unverified: Claims,
   ): Promise<WagVerification> {
-    this.refuseUnlessActive(found.entry);
+    const status = this.statusOf(found.entry);
+    const activation = this.options.registry?.activationOf(found.entry);
+    if (status === 'disabled') throw new WagError('entry_disabled');
+    // A pending entry fetches no keys unless the grant carries its activation value; the full check follows
+    if (
+      status === 'pending' &&
+      (activation === undefined || !wagAudTenantActivates(activation, unverified['aud_tenant']))
+    ) {
+      throw new WagError('entry_pending');
+    }
 
     // 4-5: the signature under that entry's keys only, and the registered claims
     const payload = await this.verifySignature(check.assertion, found.entry, found.position, timing);
 
-    // 6: the verified claims reach the same entry, still active after the key fetch
-    if (this.entryFor(payload).entry !== found.entry) throw new WagError('untrusted_issuer');
-    this.refuseUnlessActive(found.entry);
+    // 6: the verified claims reach the same entry, not disabled or made pending while its keys were fetched
+    if (this.entryFor(payload, candidates).entry !== found.entry) throw new WagError('untrusted_issuer');
+    this.refuseChangedDuringFetch(found.entry, status);
 
     // 7-10: audience, times, identifiers and tenant
     const lifetime = found.entry.maxAssertionLifetimeSeconds ?? WAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS;
@@ -153,6 +207,7 @@ export class WagVerifier {
     if (refusal) throw new WagError(refusal);
     const tenant = wagTenantFor(found.entry, payload);
     if ('refusal' in tenant) throw new WagError(tenant.refusal);
+    await this.checkActivation(found.entry, status, activation, payload);
     return {
       entry: found.entry,
       claims: payload as WagClaims,
@@ -161,16 +216,43 @@ export class WagVerifier {
     };
   }
 
-  /** Refuse an entry that may not take grants now; read before the key fetch and again after it. */
-  private refuseUnlessActive(entry: WagGrantEntry): void {
-    const status = this.options.entryStatus?.(entry) ?? 'active';
-    if (status === 'disabled') throw new WagError('entry_disabled');
-    if (status === 'pending') throw new WagError('entry_pending');
+  /** Refuse an entry disabled, or made pending, while its keys were fetched; a pending one may still activate. */
+  private refuseChangedDuringFetch(entry: WagGrantEntry, statusBefore: WagEntryStatus): void {
+    const statusAfter = this.statusOf(entry);
+    if (statusAfter === 'disabled') throw new WagError('entry_disabled');
+    if (statusAfter === 'pending' && statusBefore !== 'pending') throw new WagError('entry_pending');
   }
 
-  private entryFor(claims: Claims): { entry: WagGrantEntry; position: number } {
-    const found = findAssertionGrantEntry(this.options.issuers, WAG_PROFILE, claims, matchesWagEntry);
+  /** A pending entry activates on a grant carrying its value; one activated so keeps requiring that `aud_tenant`. */
+  private async checkActivation(
+    entry: WagGrantEntry,
+    status: WagEntryStatus,
+    activation: WagActivationRule | undefined,
+    payload: Claims,
+  ): Promise<void> {
+    if (activation === undefined) return;
+    const carriesValue = wagAudTenantActivates(activation, payload['aud_tenant']);
+    if (status === 'pending') {
+      if (!carriesValue) throw new WagError('entry_pending');
+      const activated = await this.options.registry?.activate(entry, String(payload['sub']));
+      if (activated !== true) throw new WagError('entry_pending');
+      return;
+    }
+    if (activation.required && !carriesValue) throw new WagError('wrong_aud_tenant');
+  }
+
+  private entryFor(
+    claims: Claims,
+    candidates: readonly AssertionGrantEntryFields[],
+    disabled: readonly AssertionGrantEntryFields[] = [],
+  ): { entry: WagGrantEntry; position: number } {
+    const found = findAssertionGrantEntry(candidates, WAG_PROFILE, claims, matchesWagEntry);
     if ('refusal' in found) {
+      // A grant only a disabled stored entry matches is told so; a disabled entry never takes a live one's grants
+      if (found.refusal === 'untrusted_issuer' && disabled.length > 0) {
+        const reached = findAssertionGrantEntry(disabled, WAG_PROFILE, claims, matchesWagEntry);
+        if (!('refusal' in reached)) throw new WagError('entry_disabled');
+      }
       if (found.refusal === 'ambiguous_entry') {
         this.logger.error('A workload authorization grant matched more than one wag entry; refusing it');
       }
@@ -233,11 +315,12 @@ export class WagVerifier {
 
   private keysOf(entry: WagGrantEntry, position: number): WagKeySource {
     const cacheKey = assertionGrantCacheKey(entry, position);
-    let source = this.keySources.get(cacheKey);
-    if (!source) {
-      source = new WagKeySource(entry, this.options.context, this.deps);
-      this.keySources.set(cacheKey, source);
-    }
+    const cached = this.keySources.get(cacheKey);
+    if (cached) return cached.source;
+    // A stored entry (one with a version) never fetches over http or from a loopback host
+    const stored = entry.version !== undefined || this.options.context?.stored === true;
+    const source = new WagKeySource(entry, { ...this.options.context, stored }, this.deps);
+    this.keySources.set(cacheKey, { entryId: entry.id, source });
     return source;
   }
 }

@@ -4,6 +4,7 @@ import { jsonWebKeySetSchema } from '../../common/jwt.types';
 import type { RawZodShape } from '../../common/zod-utils';
 import { wagEntryProblems } from './wag.config';
 import { WAG_SIGNING_ALGORITHMS } from './wag.constants';
+import type { WagRegistryOptions, WagRegistryPolicy, WagRegistryScopesFor } from './wag.registry.types';
 import type { WagGrantEntry, WagMatch, WagPolicy, WagRateLimit } from './wag.types';
 
 const wagMatchSchema = z.object({
@@ -60,3 +61,31 @@ export const wagEntrySchema = z
       ctx.addIssue({ code: 'custom', message: `wag entry '${entry.id}': ${problem}` });
     }
   });
+
+/**
+ * The longest `registry.maxStalenessSeconds`: a disabled entry stops issued tokens within it.
+ * @experimental
+ */
+export const WAG_REGISTRY_MAX_STALENESS_SECONDS = 300;
+
+/**
+ * `auth.assertionGrants.registry`; `admins` is checked against the server's authorities engine at startup.
+ * @experimental
+ */
+export const wagRegistryOptionsSchema = z.object({
+  maxStalenessSeconds: z.number().int().min(0).max(WAG_REGISTRY_MAX_STALENESS_SECONDS).optional(),
+  admins: z.custom<WagRegistryOptions['admins']>(
+    (value) => typeof value === 'string' || Array.isArray(value) || (typeof value === 'object' && value !== null),
+    { message: 'auth.assertionGrants.registry.admins must be an authorities rule' },
+  ),
+  policy: z
+    .custom<WagRegistryPolicy>((value) => typeof value === 'function', {
+      message: 'registry.policy must be a function',
+    })
+    .optional(),
+  scopesFor: z
+    .custom<WagRegistryScopesFor>((value) => typeof value === 'function', {
+      message: 'registry.scopesFor must be a function',
+    })
+    .optional(),
+} satisfies RawZodShape<WagRegistryOptions>);

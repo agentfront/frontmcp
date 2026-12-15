@@ -99,7 +99,12 @@ export {
   type WagEntryContext,
   type WagOverlapCandidate,
 } from './wag/wag.config';
-export { wagEntrySchema, wagRateLimitSchema } from './wag/wag.schema';
+export {
+  WAG_REGISTRY_MAX_STALENESS_SECONDS,
+  wagEntrySchema,
+  wagRateLimitSchema,
+  wagRegistryOptionsSchema,
+} from './wag/wag.schema';
 export {
   WAG_REFUSAL_ACTORS,
   WagError,
@@ -149,6 +154,7 @@ export {
 } from './wag/wag.client';
 export {
   WagVerifier,
+  type WagVerifierRegistry,
   type WagCheck,
   type WagClaims,
   type WagEntryStatus,
@@ -206,3 +212,60 @@ export {
   type WagResourceMatcher,
 } from './wag/wag.request';
 export { wagEntriesOf, wagEntryBindingOf, wagTenantClaimFor, wagTenantSetupProblem } from './wag/wag.setup';
+export type {
+  WagActivationRule,
+  WagRegistryAction,
+  WagRegistryActor,
+  WagRegistryAddResult,
+  WagRegistryApi,
+  WagRegistryAuditRecord,
+  WagRegistryEntryInput,
+  WagRegistryEntryPatch,
+  WagRegistryOptions,
+  WagRegistryPage,
+  WagRegistryPolicy,
+  WagRegistryRule,
+  WagRegistryScopesFor,
+  WagRegistryWriter,
+  WagStoredEntry,
+  WagStoredEntryStatus,
+} from './wag/wag.registry.types';
+export {
+  RegistryConflictError,
+  RegistryForbiddenError,
+  RegistryValidationError,
+  WAG_REGISTRY_INVALID_ENTRY_MESSAGE,
+} from './wag/wag.registry.errors';
+export {
+  migrateWagRegistryRecord,
+  openWagRegistryIdRecord,
+  openWagRegistryRecord,
+  sealWagRegistryValue,
+  WAG_REGISTRY_ID_KEY_PREFIX,
+  WAG_REGISTRY_ISSUER_KEY_PREFIX,
+  WAG_REGISTRY_MAC_LABEL,
+  WAG_REGISTRY_SCHEMA_VERSION,
+  wagAudTenantActivates,
+  wagRegistryIdKey,
+  wagRegistryIssuerKey,
+  wagRegistryMacKey,
+  type WagRegistryIdRecord,
+  type WagRegistryOpened,
+  type WagRegistryRecord,
+  type WagRegistryRecordProblem,
+} from './wag/wag.registry.record';
+export {
+  grantFieldsOf,
+  inputFieldsOf,
+  WAG_REGISTRY_IMMUTABLE_FIELDS,
+  WAG_REGISTRY_MAX_AGENTS,
+  WAG_REGISTRY_MAX_RATE_LIMIT_REQUESTS,
+  WAG_REGISTRY_RATE_LIMIT_WINDOW_MS,
+  wagRegistryAddInput,
+  wagRegistryEntryProblems,
+  wagRegistryPatchedInput,
+  wagRegistryRuleScopes,
+  wagStoredEntryPolicy,
+  type WagRegistryWriteLimits,
+} from './wag/wag.registry.rules';
+export { WagRegistry, type WagRegistryDeps } from './wag/wag.registry';

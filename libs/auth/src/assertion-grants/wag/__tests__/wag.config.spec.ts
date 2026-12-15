@@ -277,3 +277,24 @@ describe('auth.assertionGrants token endpoint options', () => {
     expect(issuesOf({ ...ENTRY, maxAgents: 0 }).length).toBeGreaterThan(0);
   });
 });
+
+describe('auth.assertionGrants.registry', () => {
+  const admins = { roles: { any: ['registry-admin'] } };
+
+  it('lets issuers be empty only with the registry', () => {
+    expect(assertionGrantsConfigSchema.safeParse({ issuers: [], registry: { admins } }).success).toBe(true);
+    const without = assertionGrantsConfigSchema.safeParse({ issuers: [] });
+    expect(without.success).toBe(false);
+    expect(JSON.stringify(without.error?.issues)).toContain('unless auth.assertionGrants.registry is set');
+  });
+
+  it('takes maxStalenessSeconds from 0 to 300, policy and scopesFor functions, and needs admins', () => {
+    const parse = (registry: Record<string, unknown>) =>
+      assertionGrantsConfigSchema.safeParse({ issuers: [], registry }).success;
+    expect(parse({ admins, maxStalenessSeconds: 300, policy: () => undefined, scopesFor: () => [] })).toBe(true);
+    expect(parse({ admins, maxStalenessSeconds: 301 })).toBe(false);
+    expect(parse({ admins, maxStalenessSeconds: -1 })).toBe(false);
+    expect(parse({ admins, policy: { allow: true } })).toBe(false);
+    expect(parse({})).toBe(false);
+  });
+});
