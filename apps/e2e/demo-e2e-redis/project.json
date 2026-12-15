@@ -4,6 +4,7 @@
   "sourceRoot": "apps/e2e/demo-e2e-redis/src",
   "projectType": "application",
   "tags": ["scope:demo", "type:e2e", "feature:redis"],
+  "implicitDependencies": ["storage-sqlite"],
   "targets": {
     "build": {
       "defaultConfiguration": "development",
