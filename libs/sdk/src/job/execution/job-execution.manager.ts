@@ -19,6 +19,7 @@ import {
   JobRunNotFoundError,
   JobTimeoutError,
   WorkflowTimeoutError,
+  WorkloadEntryDisabledError,
 } from '../../errors';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { isAlive } from '../../task/helpers/process-liveness';
@@ -44,7 +45,15 @@ import {
 } from '../job-attempt';
 import { detachedRunContext, jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
-import { assertRunOwnerLive, assertWorkloadCallerLive, jobRunUri, runOwnerOf, runWorkloadOf } from '../job-run-access';
+import {
+  assertRunOwnerLive,
+  assertWorkloadCallerLive,
+  jobRunUri,
+  runOwnerOf,
+  runOwnerRefOf,
+  runWorkloadOf,
+  type RunOwnerRef,
+} from '../job-run-access';
 import { type JobRegistryInterface } from '../job.registry';
 import { runnerOf, spawnDetachedRunner, type DetachedRunnerProcess } from '../runner/job-runner';
 import { LatestValueFlusher, RunnerHeartbeat } from '../runner/run-flusher';
@@ -156,6 +165,11 @@ export interface ExecuteJobOptions {
   progressTarget?: JobProgressTarget;
   /** The hash of the run token ({@link issueRunToken}) a caller without a subject reads its run with. */
   runTokenHash?: string;
+  /**
+   * The stored owner of a detached run, which runs with no caller credentials: as data, never a credential, its WAG
+   * entry is checked before each attempt and each workflow step.
+   */
+  runOwner?: RunOwnerRef;
 }
 
 export interface ExecuteWorkflowOptions extends ExecuteJobOptions {
@@ -244,7 +258,7 @@ export class JobExecutionManager {
     // escape hatch. Each attempt's `jobs:execute-job` flow checks the execute
     // permissions again in its `checkJobAuthorization` stage, which is also
     // where workflow STEPS are checked (#700); `create` is checked here only.
-    await this.assertMaySubmit(job.metadata.permissions, job.name, opts);
+    await this.assertMaySubmit(job, opts);
 
     const runId = randomUUID();
     const retryConfig = job.metadata.retry ?? {};
@@ -383,7 +397,7 @@ export class JobExecutionManager {
     runId: string,
     opts: ExecuteWorkflowOptions,
   ): Promise<PreparedWorkflowRun> {
-    await this.assertMaySubmit(workflow.metadata.permissions, workflow.name, opts);
+    await this.assertMaySubmit(workflow, opts);
     // Checked before the run exists, so bad input leaves no run behind
     const workflowInput = await parseWorkflowInput(workflow, opts.workflowInput);
     // A detached run's runner parses the input itself, once, as a detached job's attempt does: it gets the caller's
@@ -440,24 +454,28 @@ export class JobExecutionManager {
   }
 
   /**
-   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules.
+   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules, and a WAG
+   * caller's entry.
    *
    * Uses the same error for "not authorized" as the tools use for "not found",
    * so a caller cannot enumerate which restricted jobs exist by comparing
    * responses.
    */
-  private async assertMaySubmit(
-    permissions: JobPermission[] | undefined,
-    name: string,
-    opts: ExecuteJobOptions,
-  ): Promise<void> {
+  private async assertMaySubmit(entry: JobEntry | WorkflowEntry, opts: ExecuteJobOptions): Promise<void> {
+    const { name } = entry;
+    const permissions: JobPermission[] | undefined = entry.metadata.permissions;
     for (const action of ['create', 'execute'] as const) {
       if (!(await JobPermissionGuard.check(permissions, action, opts.authInfo, opts.authoritiesContextBuilder))) {
         this.logger.warn(`Execution of "${name}" denied: caller does not satisfy its ${action} permissions`);
         throw new JobNotAuthorizedError(name);
       }
     }
-    await assertWorkloadCallerLive(this.scope?.auth, opts.authInfo);
+    await assertWorkloadCallerLive(this.authOf(entry), opts.authInfo);
+  }
+
+  /** The auth instance the WAG checks of an entry's runs read: the manager's scope, else the entry's own, as runs use. */
+  private authOf(entry: JobEntry | WorkflowEntry): unknown {
+    return (this.scope ?? entry.providers.getActiveScope()).auth;
   }
 
   /**
@@ -573,7 +591,7 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no job named "${record.jobName}"`);
       return;
     }
-    if (await this.refusesRunOwner(record)) return;
+    if (await this.refusesRunOwner(record, job)) return;
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, record.runner.id, warn).hold();
     const flusher = new LatestValueFlusher<JobRunProgress>(
@@ -586,7 +604,7 @@ export class JobExecutionManager {
       const runner = { ...record.runner, pid: currentPid(), hostname: getHostname() };
       if (!(await this.updateState(runId, { runner }))) return;
       const opts = withBackgroundContext<ExecuteJobOptions>(
-        { sessionId: record.sessionId, authInfo: {} },
+        { sessionId: record.sessionId, authInfo: {}, runOwner: runOwnerRefOf(record) },
         this.scope ?? job.providers.getActiveScope(),
       );
       await this.executeJobInline(job, record.input, runId, opts).catch(() => undefined);
@@ -606,7 +624,7 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no workflow named "${record.workflowName}"`);
       return;
     }
-    if (await this.refusesRunOwner(record)) return;
+    if (await this.refusesRunOwner(record, workflow)) return;
     // Held from here, so the boot lease cannot lapse while an asynchronous validator checks the input
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, runner.id, warn).hold();
@@ -626,7 +644,7 @@ export class JobExecutionManager {
       if (!(await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } })))
         return;
       const opts = withBackgroundContext<ExecuteWorkflowOptions>(
-        { sessionId: record.sessionId, authInfo: {}, workflowInput },
+        { sessionId: record.sessionId, authInfo: {}, runOwner: runOwnerRefOf(record), workflowInput },
         this.scope ?? workflow.providers.getActiveScope(),
       );
       const jobs = this.options.workflows?.jobs;
@@ -970,19 +988,28 @@ export class JobExecutionManager {
     return job.create(input, { authInfo: {}, contextProviders, attempt: record.attempt, runId: record.runId });
   }
 
-  /** End a detached run whose runner did not start, with `JobRunnerBootError`; why goes to the log only. */
-  /** End a stored run, before it starts, whose owner's WAG entry is disabled or removed; true when it did. */
-  private async refusesRunOwner(record: JobRunRecord): Promise<boolean> {
+  /**
+   * Whether a stored run must not start: its owner's WAG entry is disabled or removed, which ends the run, or the
+   * registry cannot be read, which leaves it pending, as a runner that did not boot leaves it, for reconciliation.
+   */
+  private async refusesRunOwner(record: JobRunRecord, entry: JobEntry | WorkflowEntry): Promise<boolean> {
     try {
-      await assertRunOwnerLive(this.scope?.auth, record);
+      await assertRunOwnerLive(this.authOf(entry), record);
       return false;
     } catch (error) {
-      this.logger.warn(`Run ${record.runId} did not start: ${toJobError(error).message}`);
-      await this.endRun(record, toJobError(error));
+      if (!(error instanceof WorkloadEntryDisabledError)) {
+        this.logger.warn(
+          `Run ${record.runId} did not start: its owner could not be checked: ${toJobError(error).message}`,
+        );
+        return true;
+      }
+      this.logger.warn(`Run ${record.runId} did not start: ${error.message}`);
+      await this.endRun(record, error);
       return true;
     }
   }
 
+  /** End a detached run whose runner did not start, with `JobRunnerBootError`; why goes to the log only. */
   private async failToBoot(record: JobRunRecord, reason: string): Promise<void> {
     this.logger.error(`The detached runner of run ${record.runId} did not start: ${reason}`);
     try {
@@ -1110,6 +1137,7 @@ export class JobExecutionManager {
           context: opts.context,
           contextProviders: opts.contextProviders,
           authoritiesContextBuilder: opts.authoritiesContextBuilder,
+          runOwner: opts.runOwner,
           run,
           signal,
           timeoutMs,
@@ -1303,6 +1331,7 @@ export class JobExecutionManager {
           contextProviders: opts.contextProviders,
           context: opts.context,
           authoritiesContextBuilder: opts.authoritiesContextBuilder,
+          runOwner: opts.runOwner,
           workflowRunId: runId,
           admission: this.options.admission,
           defaultTimeoutMs: this.options.defaultTimeoutMs,

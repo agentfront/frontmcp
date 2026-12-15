@@ -39,7 +39,7 @@ import {
 } from '../job-attempt';
 import { jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
-import { assertWorkloadCallerLive } from '../job-run-access';
+import { assertRunOwnerLive, assertWorkloadCallerLive, type RunOwnerRef } from '../job-run-access';
 import { runnerOf } from '../runner/job-runner';
 import { type JobRunProgress } from '../store/job-state.interface';
 
@@ -68,6 +68,8 @@ const inputSchema = z.object({
     authInfo: z.record(z.string(), z.unknown()),
     contextProviders: z.unknown().optional(),
     authoritiesContextBuilder: z.custom<AuthoritiesContextBuilder>().optional(),
+    /** The stored owner of a detached run, checked as data: its WAG entry must be live. */
+    runOwner: z.custom<RunOwnerRef>().optional(),
     run: z.custom<JobRunRecorder>().optional(),
     workflow: workflowStepSchema.optional(),
     signal: z.instanceof(AbortSignal).optional(),
@@ -201,8 +203,8 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
 
   /**
    * The job's `permissions` for `execute`, checked on every attempt, and the WAG entry of a caller that is a WAG
-   * principal. A denial is not retried. The job execution manager also checks them when a run starts, before any run
-   * record exists, so a caller that may not run the job leaves no state behind.
+   * principal, or of the stored owner of a detached run. A denial is not retried. The job execution manager also checks
+   * them when a run starts, before any run record exists, so a caller that may not run the job leaves no state behind.
    */
   @Stage('checkJobAuthorization')
   async checkJobAuthorization() {
@@ -218,6 +220,8 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
       throw new JobNotAuthorizedError(job.name);
     }
     await assertWorkloadCallerLive(this.scope.auth, this.state.authInfo);
+    const { runOwner } = this.input.ctx;
+    if (runOwner) await assertRunOwnerLive(this.scope.auth, runOwner);
   }
 
   /**

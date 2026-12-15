@@ -7,6 +7,7 @@ import 'reflect-metadata';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
 import { JWT_BEARER_GRANT_TYPE, type WagRegistry, type WagRegistryActor } from '@frontmcp/auth';
+import { z } from '@frontmcp/lazy-zod';
 
 import {
   createTestFetchServer,
@@ -14,13 +15,23 @@ import {
   type TestFetchServer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers, postForm } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, Tool, ToolContext, type EventEntry, type FrontMcpConfigInput, type JobEntry } from '../../common';
+import {
+  App,
+  Job,
+  JobContext,
+  Tool,
+  ToolContext,
+  Workflow,
+  type EventEntry,
+  type FrontMcpConfigInput,
+  type JobEntry,
+} from '../../common';
 import { WorkloadEntryDisabledError } from '../../errors';
 import { reauthorizeSubscriber, reauthorizeWorkloadOwner } from '../../event/event-reauthorization';
 import { eventSubscriberOf } from '../../event/event-subscriber';
 import { JobExecutionManager } from '../../job/execution/job-execution.manager';
 import { assertRunOwnerLive, runWorkloadOf } from '../../job/job-run-access';
-import { type JobRunRecord } from '../../job/store/job-state.interface';
+import { type JobRunRecord, type WorkflowRunRecord } from '../../job/store/job-state.interface';
 import { MemoryJobStateStore } from '../../job/store/memory-job-state.store';
 import { type Scope } from '../../scope/scope.instance';
 import { type TaskRecord } from '../../task/task.types';
@@ -41,7 +52,46 @@ class LongReportTool extends ToolContext {
   }
 }
 
-@App({ id: 'work', name: 'Work', tools: [NoopTool, LongReportTool] })
+/** The attempts and steps of the jobs below that started, in order. */
+const started: string[] = [];
+/** What an attempt or step does as it starts: the tests remove or disable an entry there. */
+let onStart: (label: string) => Promise<void> = async () => undefined;
+
+@Job({ name: 'flaky_report', inputSchema: {}, outputSchema: {}, retry: { maxAttempts: 2, backoffMs: 0 } })
+class FlakyReportJob extends JobContext {
+  async execute(): Promise<Record<string, never>> {
+    started.push(`flaky:${this.attempt}`);
+    await onStart(`flaky:${this.attempt}`);
+    throw new Error(`attempt ${this.attempt} failed`);
+  }
+}
+
+@Job({ name: 'report_step', inputSchema: { tag: z.string() }, outputSchema: {} })
+class ReportStepJob extends JobContext {
+  async execute({ tag }: { tag: string }) {
+    started.push(tag);
+    await onStart(tag);
+    return {};
+  }
+}
+
+@Workflow({
+  name: 'two_reports',
+  steps: [
+    { id: 'first', jobName: 'report_step', input: { tag: 'first' } },
+    { id: 'second', jobName: 'report_step', input: { tag: 'second' }, dependsOn: ['first'], continueOnError: true },
+    { id: 'third', jobName: 'report_step', input: { tag: 'third' }, dependsOn: ['second'] },
+  ],
+})
+class TwoReportsWorkflow {}
+
+@App({
+  id: 'work',
+  name: 'Work',
+  tools: [NoopTool, LongReportTool],
+  jobs: [FlakyReportJob, ReportStepJob],
+  workflows: [TwoReportsWorkflow],
+})
 class WorkApp {}
 
 const HOST = 'work.example.com';
@@ -98,7 +148,12 @@ async function scopeWithRegistry(): Promise<{
       registry: { admins: { roles: { any: ['registry-admin'] } } },
     },
   } as NonNullable<FrontMcpConfigInput['auth']>;
-  const server = await createTestFetchServer({ info: { name: 'wag-work', version: '1.0.0' }, apps: [WorkApp], auth });
+  const server = await createTestFetchServer({
+    info: { name: 'wag-work', version: '1.0.0' },
+    apps: [WorkApp],
+    auth,
+    jobs: { enabled: true },
+  });
   servers.push(server);
   const scope = server.instance.getScopes()[0] as Scope;
   const scopeAuth = scope.auth as unknown as WorkloadAuth;
@@ -278,6 +333,129 @@ describe('work a WAG principal owns', () => {
       await expect(assertRunOwnerLive(scope.auth, run)).rejects.toBeInstanceOf(WorkloadEntryDisabledError);
       await expect(assertRunOwnerLive(scope.auth, { ...run, ownerWorkload: STORED })).resolves.toBeUndefined();
       await expect(assertRunOwnerLive(scope.auth, { ...run, ownerSub: 'ada' })).resolves.toBeUndefined();
+    });
+  });
+
+  describe('detached runs, which run with no caller credentials', () => {
+    const runner = { kind: 'detached' as const, id: 'runner-1', pid: 0, hostname: 'spec-host' };
+
+    beforeEach(() => {
+      started.length = 0;
+      onStart = async () => undefined;
+    });
+
+    function storedRun(jobName: string, overrides: Partial<JobRunRecord> = {}): JobRunRecord {
+      return {
+        runId: `run-${Math.random()}`,
+        jobId: jobName,
+        jobName,
+        ownerSub: 'wag:acme-agents:agent-7',
+        ownerIss: ISSUER,
+        ownerWorkload: STORED,
+        state: 'pending',
+        input: {},
+        startedAt: Date.now(),
+        attempt: 1,
+        maxAttempts: 2,
+        logs: [],
+        background: true,
+        runner,
+        ...overrides,
+      };
+    }
+
+    function managerFor(store: MemoryJobStateStore, managerScope: Scope | undefined = scope) {
+      const jobs = scope.jobs;
+      const workflows = scope.workflows;
+      if (!jobs || !workflows) throw new Error('jobs are not enabled');
+      return new JobExecutionManager(store, scope.logger, undefined, managerScope, {
+        findJob: (name) => jobs.findByName(name),
+        workflows: { find: (name) => workflows.findByName(name), jobs },
+      });
+    }
+
+    it('do not run the next attempt of a job once the entry is removed between attempts', async () => {
+      await registry.add(ADMIN, {
+        id: 'retry-agents',
+        issuer: 'https://retry.wip.example',
+        jwks: { keys: [platformJwk] },
+      });
+      const workload = { entry: 'retry-agents', issuer: 'https://retry.wip.example' };
+      onStart = async () => void (await registry.remove(ADMIN, 'retry-agents'));
+      const store = new MemoryJobStateStore();
+      const run = storedRun('flaky_report', { ownerSub: 'wag:retry-agents:agent-7', ownerWorkload: workload });
+      await store.createRun(run);
+
+      await managerFor(store).runDetached(run.runId);
+
+      expect(started).toEqual(['flaky:1']);
+      await expect(store.getRun(run.runId)).resolves.toMatchObject({
+        state: 'failed',
+        attempt: 2,
+        error: { name: 'WorkloadEntryDisabledError', message: expect.stringContaining('entry_disabled') },
+      });
+    });
+
+    it('do not run the next step of a workflow once the entry is disabled, whatever continueOnError says', async () => {
+      onStart = async (tag) => {
+        if (tag === 'first') await registry.disable(ADMIN, STORED.entry);
+      };
+      const store = new MemoryJobStateStore();
+      const run: WorkflowRunRecord = {
+        ...storedRun('two_reports', { maxAttempts: 1 }),
+        workflowName: 'two_reports',
+        stepResults: {},
+      };
+      await store.createRun(run);
+
+      await managerFor(store).runDetached(run.runId);
+
+      expect(started).toEqual(['first']);
+      const ended = (await store.getRun(run.runId)) as WorkflowRunRecord;
+      expect(ended).toMatchObject({ state: 'failed', error: { name: 'WorkloadEntryDisabledError' } });
+      expect(ended.stepResults['second']).toMatchObject({
+        state: 'failed',
+        error: { name: 'WorkloadEntryDisabledError' },
+      });
+      expect(ended.stepResults['third']).toBeUndefined();
+    });
+
+    it('stay pending when the registry cannot be read as the run starts, and end only once the entry is refused', async () => {
+      const isLive = jest.spyOn(registry, 'isLive').mockRejectedValueOnce(new Error('store down'));
+      const store = new MemoryJobStateStore();
+      const run = storedRun('flaky_report');
+      await store.createRun(run);
+      const manager = managerFor(store);
+
+      await manager.runDetached(run.runId);
+      expect(started).toEqual([]);
+      await expect(store.getRun(run.runId)).resolves.toMatchObject({ state: 'pending' });
+
+      await registry.disable(ADMIN, STORED.entry);
+      await manager.runDetached(run.runId);
+      expect(started).toEqual([]);
+      await expect(store.getRun(run.runId)).resolves.toMatchObject({
+        state: 'failed',
+        error: { name: 'WorkloadEntryDisabledError' },
+      });
+      isLive.mockRestore();
+    });
+
+    it("check the run's own scope when the manager has none, so a live WAG caller is not refused", async () => {
+      const jobs = scope.jobs;
+      if (!jobs) throw new Error('jobs are not enabled');
+      const job = jobs.findByName('report_step');
+      if (!job) throw new Error('no job');
+      const manager = new JobExecutionManager(new MemoryJobStateStore(), scope.logger);
+
+      await expect(
+        manager.executeJob(job, { tag: 'unscoped' }, { authInfo: workloadAuthInfo() }),
+      ).resolves.toMatchObject({ state: 'completed' });
+      await registry.disable(ADMIN, STORED.entry);
+      await expect(
+        manager.executeJob(job, { tag: 'unscoped-disabled' }, { authInfo: workloadAuthInfo() }),
+      ).rejects.toBeInstanceOf(WorkloadEntryDisabledError);
+      expect(started).toEqual(['unscoped']);
     });
   });
 

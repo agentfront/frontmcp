@@ -48,10 +48,24 @@ export async function assertWorkloadCallerLive(
   if (!(await isWorkloadOwnerLive(auth, workloadOwnerOf(authInfo)))) throw new WorkloadEntryDisabledError();
 }
 
-/** Throw `WorkloadEntryDisabledError` when a stored run's owner is a WAG principal whose entry is no longer live. */
-export async function assertRunOwnerLive(auth: unknown, record: JobRunRecord): Promise<void> {
-  const owner = { sub: record.ownerSub, workload: record.ownerWorkload };
-  if (!(await isWorkloadOwnerLive(auth, owner))) throw new WorkloadEntryDisabledError();
+/** The stored owner of a run, as its WAG checks read it: its subject and its entry. */
+export type RunOwnerRef = Pick<JobRunRecord, 'ownerSub' | 'ownerWorkload'>;
+
+/** The owner of a stored run, as data its attempts and steps are checked against; never a credential. */
+export function runOwnerRefOf(record: RunOwnerRef): RunOwnerRef {
+  return {
+    ...(record.ownerSub !== undefined && { ownerSub: record.ownerSub }),
+    ...(record.ownerWorkload && { ownerWorkload: record.ownerWorkload }),
+  };
+}
+
+/**
+ * Throw `WorkloadEntryDisabledError` when a stored run's owner is a WAG principal whose entry is no longer live. Throws
+ * the registry's error when it cannot be read.
+ */
+export async function assertRunOwnerLive(auth: unknown, owner: RunOwnerRef): Promise<void> {
+  const workloadOwner = { sub: owner.ownerSub, workload: owner.ownerWorkload };
+  if (!(await isWorkloadOwnerLive(auth, workloadOwner))) throw new WorkloadEntryDisabledError();
 }
 
 /**

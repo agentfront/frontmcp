@@ -24,6 +24,7 @@ import {
 } from '../errors';
 import { outlasts } from '../provider/provider.lifecycle';
 import { type JobAdmissionGate, type JobAdmissionSlot } from './job-admission';
+import { type RunOwnerRef } from './job-run-access';
 import { type JobRunProgress } from './store/job-state.interface';
 
 /** The flow that runs one attempt of a job. */
@@ -85,6 +86,8 @@ export interface JobAttemptRequest {
   contextProviders?: unknown;
   /** The scope's authorities context builder, so the permission check reads roles as the server maps them. */
   authoritiesContextBuilder?: AuthoritiesContextBuilder;
+  /** The stored owner of a detached run, whose WAG entry is checked before the attempt; never a credential. */
+  runOwner?: RunOwnerRef;
   /** The run the attempt records its outcome on; a workflow step has none. */
   run?: JobRunRecorder;
   /** The workflow step the attempt runs for, if any. */
@@ -141,6 +144,7 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
         authInfo: request.authInfo,
         contextProviders: context ? undefined : request.contextProviders,
         authoritiesContextBuilder: request.authoritiesContextBuilder,
+        runOwner: request.runOwner,
         run: request.run,
         workflow: request.workflow,
         signal: request.signal,
