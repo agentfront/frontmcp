@@ -14,11 +14,12 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { EventNotRegisteredError } from '../../errors';
 import { type RegisteredServer } from '../../notification/notification.service';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
-import { hasReauthorization, reauthorizeSubscriber } from '../event-reauthorization';
+import { hasReauthorization, reauthorizeSubscriber, reauthorizeWorkloadOwner } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { type BufferedEvent } from '../poll/event-buffer';
 import {
@@ -219,32 +220,29 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Check an owner whose last check is old against the event's `authorities`, then its `authorize()`, again. A refusal
-   * ends the subscription; a check that could not be made neither delivers nor ends it, and is made again next time.
+   * Check an owner whose last check is old against the event's `authorities`, then its `authorize()`, again, and a WAG
+   * principal's entry on every delivery. A refusal ends the subscription; a check that could not be made neither
+   * delivers nor ends it, and is made again next time.
    */
   @Stage('reauthorize')
   async reauthorize() {
     const { event, context } = this.state.required;
-    if (!hasReauthorization(this.scope, event, context.authorize !== undefined)) return;
+    const checksEvent = hasReauthorization(this.scope, event, context.authorize !== undefined);
+    const hasWorkloadOwner = this.state.required.subscriptions.some(({ subscriber }) => isWorkloadOwned(subscriber));
+    if (!checksEvent && !hasWorkloadOwner) return;
 
     const { subscriptions } = this.events;
     const { reauthorizeEveryMs } = this.events.config.subscriptions;
     const now = Date.now();
     const allowed: EventSubscriptionRecord[] = [];
     for (const subscription of this.state.required.subscriptions) {
-      if (now - subscription.lastAuthorizedAt <= reauthorizeEveryMs) {
-        allowed.push(subscription);
-        continue;
-      }
       const { subscriber, arguments: subscriptionArguments } = subscription;
-      const check = await reauthorizeSubscriber({
-        scope: this.scope,
-        event,
-        subscriber,
-        arguments: subscriptionArguments,
-      });
+      const isDue = checksEvent && now - subscription.lastAuthorizedAt > reauthorizeEveryMs;
+      const check = isDue
+        ? await reauthorizeSubscriber({ scope: this.scope, event, subscriber, arguments: subscriptionArguments })
+        : await reauthorizeWorkloadOwner(this.scope, subscriber);
       if (check.outcome === 'granted') {
-        await subscriptions?.store.update(subscription.id, { lastAuthorizedAt: now });
+        if (isDue) await subscriptions?.store.update(subscription.id, { lastAuthorizedAt: now });
         allowed.push(subscription);
         continue;
       }

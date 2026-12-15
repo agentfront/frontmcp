@@ -65,6 +65,7 @@ import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-po
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
 import { countBuiltin, errorCodeLabel } from '../../common/utils/builtin-counters';
 import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
+import { workloadEntryOf } from '../../common/utils/workload-owner.utils';
 import { runOnSurface } from '../../context/call-surface';
 import { getRunningTool, runAsTool, runningToolOf } from '../../context/running-tool';
 import { canDeliverNotifications, handleWaitingFallback, type FallbackHandlerDeps } from '../../elicitation/helpers';
@@ -805,6 +806,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // A detached worker re-runs the call on the surface it arrived on (see `TaskRecord.surface`).
     const callSurface = callSurfaceOf(this.input.ctx);
     if (callSurface !== undefined) record.surface = callSurface;
+    const workload = workloadEntryOf(authInfo as unknown as Partial<Record<string, unknown>>);
+    if (workload) record.workload = workload;
     if (this.state.progressToken !== undefined) {
       record.progressToken = this.state.progressToken;
     }

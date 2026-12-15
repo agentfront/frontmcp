@@ -2235,6 +2235,27 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * @experimental
    */
   async isWorkloadEntryLive(workload: { entry: string; issuer: string }): Promise<boolean> {
+    try {
+      return await this.readWorkloadEntryLive(workload);
+    } catch (error) {
+      this.logger.error(`The WAG registry could not be read to check a workload token: ${String(error)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Whether work a WAG principal owns (a subscription, run or task) may go on: its entry is live. A record without an
+   * entry whose subject is in the `wag:` namespace is owned by a removed entry. Throws when the registry cannot be read.
+   * @experimental
+   */
+  async isWorkloadOwnerLive(owner: { sub?: string; workload?: { entry: string; issuer: string } }): Promise<boolean> {
+    if (owner.workload) return this.readWorkloadEntryLive(owner.workload);
+    const ownerSubject = owner.sub ?? '';
+    return !(isOrchestratedMode(this.options) && isWorkloadSubject(ownerSubject));
+  }
+
+  /** {@link isWorkloadEntryLive}, throwing when the registry cannot be read. */
+  private async readWorkloadEntryLive(workload: { entry: string; issuer: string }): Promise<boolean> {
     const grants = this.assertionGrantsOptions;
     const isStatic = (grants?.issuers ?? []).some(
       (entry) => entry.profile === 'wag' && entry.id === workload.entry && entry.issuer === workload.issuer,
@@ -2243,12 +2264,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     await this.ready;
     const registry = this.wagRegistryImpl;
     if (!registry) return false;
-    try {
-      return await registry.isLive(workload.entry, workload.issuer);
-    } catch (error) {
-      this.logger.error(`The WAG registry could not be read to check a workload token: ${String(error)}`);
-      return false;
-    }
+    return registry.isLive(workload.entry, workload.issuer);
   }
 
   /** A dedicated in-memory store that never drops a live key before its TTL. */

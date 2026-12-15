@@ -5,6 +5,8 @@ import { type ScopeEntry } from '../common';
 import { type JobPermission } from '../common/metadata/job.metadata';
 import { resolveIssuer } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
+import { isWorkloadOwnerLive, workloadEntryOf, workloadOwnerOf } from '../common/utils/workload-owner.utils';
+import { WorkloadEntryDisabledError } from '../errors';
 import type { JobExecutionManager } from './execution/job-execution.manager';
 import { JobPermissionGuard } from './job-permission.guard';
 import { type JobRunRecord, type WorkflowRunRecord } from './store/job-state.interface';
@@ -28,6 +30,28 @@ export function runOwnerOf(
   if (!sub) return {};
   const iss = resolveIssuer(authInfo);
   return iss ? { ownerSub: sub, ownerIss: iss } : { ownerSub: sub };
+}
+
+/** The WAG entry of the owner of a run the caller starts; none for a caller that is not a WAG principal. */
+export function runWorkloadOf(
+  authInfo: Partial<Record<string, unknown>> | undefined,
+): Pick<JobRunRecord, 'ownerWorkload'> {
+  const workload = workloadEntryOf(authInfo);
+  return workload ? { ownerWorkload: workload } : {};
+}
+
+/** Throw `WorkloadEntryDisabledError` when the caller is a WAG principal whose entry is disabled, pending or removed. */
+export async function assertWorkloadCallerLive(
+  auth: unknown,
+  authInfo: Partial<Record<string, unknown>> | undefined,
+): Promise<void> {
+  if (!(await isWorkloadOwnerLive(auth, workloadOwnerOf(authInfo)))) throw new WorkloadEntryDisabledError();
+}
+
+/** Throw `WorkloadEntryDisabledError` when a stored run's owner is a WAG principal whose entry is no longer live. */
+export async function assertRunOwnerLive(auth: unknown, record: JobRunRecord): Promise<void> {
+  const owner = { sub: record.ownerSub, workload: record.ownerWorkload };
+  if (!(await isWorkloadOwnerLive(auth, owner))) throw new WorkloadEntryDisabledError();
 }
 
 /**

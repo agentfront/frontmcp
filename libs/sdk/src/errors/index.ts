@@ -426,6 +426,7 @@ export {
   MissingPackageError,
 } from './sdk.errors';
 export * from './job.errors';
+export * from './workload.errors';
 export * from './idempotency.errors';
 export * from './discovery.errors';
 export * from './plugin.errors';

@@ -20,6 +20,11 @@ export interface EventSubscriber {
   permissions: string[];
   scopes: string[];
   claims: Record<string, unknown>;
+  /**
+   * The Workload Identity Provider entry of a WAG principal: the token's `wag.entry` and the provider's issuer.
+   * @experimental
+   */
+  workload?: { entry: string; issuer: string };
 }
 
 /** An occurrence whose `data` has the type of the event's `payloadSchema`. */

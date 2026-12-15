@@ -39,6 +39,7 @@ import {
 } from '../job-attempt';
 import { jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
+import { assertWorkloadCallerLive } from '../job-run-access';
 import { runnerOf } from '../runner/job-runner';
 import { type JobRunProgress } from '../store/job-state.interface';
 
@@ -199,9 +200,9 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * The job's `permissions` for `execute`, checked on every attempt. A denial is not retried. The job
-   * execution manager also checks them when a run starts, before any run record exists, so a caller
-   * that may not run the job leaves no state behind.
+   * The job's `permissions` for `execute`, checked on every attempt, and the WAG entry of a caller that is a WAG
+   * principal. A denial is not retried. The job execution manager also checks them when a run starts, before any run
+   * record exists, so a caller that may not run the job leaves no state behind.
    */
   @Stage('checkJobAuthorization')
   async checkJobAuthorization() {
@@ -216,6 +217,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
       this.logger.warn(`checkJobAuthorization: caller does not satisfy the execute permissions of "${job.name}"`);
       throw new JobNotAuthorizedError(job.name);
     }
+    await assertWorkloadCallerLive(this.scope.auth, this.state.authInfo);
   }
 
   /**
