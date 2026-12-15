@@ -2,6 +2,7 @@ import { base64Encode } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
+import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
 /** The client credentials a remote app authenticates with (`remoteAuth: { mode: 'oauth', clientId, clientSecret }`). */
 export interface RemoteOAuthClientCredentials {
@@ -34,7 +35,7 @@ interface TokenEndpoint {
  * remote as its `resource` (RFC 8707): the remote's URL, or its origin when the remote's metadata names that.
  * Metadata requests follow redirects only within the origin they were sent to.
  */
-export class RemoteOAuthTokenSource {
+export class RemoteOAuthTokenSource implements RemoteTokenSource {
   private endpoint?: Promise<TokenEndpoint>;
   private token?: Promise<CachedToken>;
 
@@ -60,6 +61,23 @@ export class RemoteOAuthTokenSource {
   /** Drops the cached token, after the remote refused it. */
   invalidate(): void {
     this.token = undefined;
+  }
+
+  /** Sends a request with the token; a request the remote refuses with 401 is sent once more with a new token. */
+  async send(
+    input: string | URL | Request,
+    init: RequestInit | undefined,
+    extra: Record<string, string>,
+  ): Promise<Response> {
+    const sendOnce = async () =>
+      fetch(input, withHeaders(init, { authorization: await this.authorization(), ...extra }));
+    let response = await sendOnce();
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
+      this.invalidate();
+      response = await sendOnce();
+    }
+    return response;
   }
 
   private async requestToken(): Promise<CachedToken> {
@@ -158,7 +176,7 @@ function isOnOrigin(value: string, origin: string): boolean {
 }
 
 /** True when `resource` is the remote's URL, or its origin (the resource of metadata at the origin's root). */
-function isResourceOf(resource: string, remote: URL): boolean {
+export function isResourceOf(resource: string, remote: URL): boolean {
   return isSameUrl(resource, remote.href) || isSameUrl(resource, remote.origin);
 }
 
@@ -181,14 +199,14 @@ function isFresh(token: CachedToken): boolean {
 }
 
 /** `/.well-known/<name>` for `url`: with its path appended, then at its origin's root. */
-function wellKnownUrls(url: URL, name: string): URL[] {
+export function wellKnownUrls(url: URL, name: string): URL[] {
   const path = url.pathname.replace(/\/$/, '');
   const root = new URL(`/.well-known/${name}`, url.origin);
   return path ? [new URL(`/.well-known/${name}${path}`, url.origin), root] : [root];
 }
 
 /** The JSON object of the first of `urls` that answers with one that `accept` takes. */
-async function firstJson(
+export async function firstJson(
   urls: URL[],
   accept: (json: Record<string, unknown>) => boolean = () => true,
 ): Promise<Record<string, unknown> | undefined> {

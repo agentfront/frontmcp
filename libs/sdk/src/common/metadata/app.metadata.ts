@@ -354,6 +354,57 @@ export interface RemoteStaticCredentials {
 }
 
 /**
+ * What a `remoteAuth: { mode: 'wag' }` assertion callback is asked for.
+ * @experimental
+ */
+export interface RemoteWagAssertionRequest {
+  /** The issuer of the remote's authorization server, exactly as its metadata names it: the grant's `aud`. */
+  audience: string;
+  /** The remote's resource identifier (RFC 8707), as its protected resource metadata names it. */
+  resource: string;
+  /** The token cache identity of the call: `remoteAuth.identity` of its caller, else `'gateway'`. */
+  identity: string;
+  /** The calling user's auth info, when the request is made for a call. */
+  authInfo?: AuthInfo;
+}
+
+/**
+ * A grant from the gateway's Workload Identity Provider, with the token cache identity it was signed for.
+ * @experimental
+ */
+export type RemoteWagAssertion = string | { assertion: string; identity: string };
+
+/**
+ * A key the gateway signs DPoP proofs with (a `DpopKey` from `@frontmcp/auth`).
+ * @experimental
+ */
+export interface RemoteDpopKey {
+  readonly thumbprint: string;
+  proof(method: string, url: string, options?: { accessToken?: string; nonce?: string }): Promise<string>;
+}
+
+/**
+ * Workload Authorization Grants: the gateway presents a grant from its own Workload Identity Provider instead of
+ * stored client credentials.
+ * @experimental
+ */
+export interface RemoteWagAuthConfig {
+  mode: 'wag';
+  /** Returns a new grant for `audience`; called for every token request, so a grant is never sent twice. */
+  assertion: (request: RemoteWagAssertionRequest) => RemoteWagAssertion | Promise<RemoteWagAssertion>;
+  /** Space-separated scopes to ask for */
+  scope?: string;
+  /** The issuer the remote's authorization server must have; a remote naming another one gets no grant. */
+  issuer?: string;
+  /** Refuse an authorization server that does not list the WAG grant profile, instead of logging a warning. */
+  requireAdvertisedProfile?: boolean;
+  /** The token cache identity of a call's caller, for callbacks that sign per caller; default `'gateway'`. */
+  identity?: (authInfo: AuthInfo | undefined) => string;
+  /** Send DPoP proofs: `true` for a new in-memory key, or a key of your own; tokens may then be DPoP-bound. */
+  dpop?: boolean | RemoteDpopKey;
+}
+
+/**
  * Authentication configuration for remote MCP connections.
  * This controls how the gateway authenticates with the remote server.
  */
@@ -417,7 +468,8 @@ export type RemoteAuthConfig =
        * used. Needed when the remote's authorization server is not on the remote's own origin and `tokenUrl` is not set.
        */
       issuer?: string;
-    };
+    }
+  | RemoteWagAuthConfig;
 
 /**
  * Unified loader configuration for npm/ESM package resolution and bundle fetching.
@@ -620,6 +672,26 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
     .refine((auth) => (auth.clientId === undefined) === (auth.clientSecret === undefined), {
       message: 'remoteAuth oauth needs both clientId and clientSecret, or neither',
     }),
+  z.object({
+    mode: z.literal('wag'),
+    assertion: z.custom<RemoteWagAuthConfig['assertion']>((value) => typeof value === 'function', {
+      message: 'remoteAuth.assertion must be a function',
+    }),
+    scope: z.string().optional(),
+    issuer: z.string().url().optional(),
+    requireAdvertisedProfile: z.boolean().optional(),
+    identity: z
+      .custom<NonNullable<RemoteWagAuthConfig['identity']>>((value) => typeof value === 'function', {
+        message: 'remoteAuth.identity must be a function',
+      })
+      .optional(),
+    dpop: z
+      .custom<NonNullable<RemoteWagAuthConfig['dpop']>>(
+        (value) => typeof value === 'boolean' || typeof (value as RemoteDpopKey | null)?.proof === 'function',
+        { message: 'remoteAuth.dpop must be true, false or a DpopKey' },
+      )
+      .optional(),
+  }),
 ]);
 
 export const frontMcpRemoteAppMetadataSchema = z
