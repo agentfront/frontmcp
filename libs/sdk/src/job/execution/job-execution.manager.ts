@@ -49,6 +49,7 @@ import {
   assertRunOwnerLive,
   assertWorkloadCallerLive,
   jobRunUri,
+  registrantRefOf,
   runOwnerOf,
   runOwnerRefOf,
   runWorkloadOf,
@@ -471,6 +472,13 @@ export class JobExecutionManager {
       }
     }
     await assertWorkloadCallerLive(this.authOf(entry), opts.authInfo);
+    await this.assertRegistrantLive(entry);
+  }
+
+  /** Throw `WorkloadEntryDisabledError` for a runtime job or workflow whose registrant's WAG entry is not live. */
+  private async assertRegistrantLive(entry: JobEntry | WorkflowEntry): Promise<void> {
+    const registrant = registrantRefOf(entry);
+    if (registrant) await assertRunOwnerLive(this.authOf(entry), registrant);
   }
 
   /** The auth instance the WAG checks of an entry's runs read: the manager's scope, else the entry's own, as runs use. */
@@ -989,12 +997,14 @@ export class JobExecutionManager {
   }
 
   /**
-   * Whether a stored run must not start: its owner's WAG entry is disabled or removed, which ends the run, or the
-   * registry cannot be read, which leaves it pending, as a runner that did not boot leaves it, for reconciliation.
+   * Whether a stored run must not start: the WAG entry of its owner, or of a runtime entry's registrant, is disabled or
+   * removed, which ends the run, or the registry cannot be read, which leaves it pending, as a runner that did not boot
+   * leaves it, for reconciliation.
    */
   private async refusesRunOwner(record: JobRunRecord, entry: JobEntry | WorkflowEntry): Promise<boolean> {
     try {
       await assertRunOwnerLive(this.authOf(entry), record);
+      await this.assertRegistrantLive(entry);
       return false;
     } catch (error) {
       if (!(error instanceof WorkloadEntryDisabledError)) {
@@ -1332,6 +1342,7 @@ export class JobExecutionManager {
           context: opts.context,
           authoritiesContextBuilder: opts.authoritiesContextBuilder,
           runOwner: opts.runOwner,
+          workflowRegistrant: registrantRefOf(workflow),
           workflowRunId: runId,
           admission: this.options.admission,
           defaultTimeoutMs: this.options.defaultTimeoutMs,

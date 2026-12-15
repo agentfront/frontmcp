@@ -26,11 +26,13 @@ import {
   type FrontMcpConfigInput,
   type JobEntry,
 } from '../../common';
+import { JobKind } from '../../common/records/job.record';
+import { WorkflowKind } from '../../common/records/workflow.record';
 import { WorkloadEntryDisabledError } from '../../errors';
 import { reauthorizeSubscriber, reauthorizeWorkloadOwner } from '../../event/event-reauthorization';
 import { eventSubscriberOf } from '../../event/event-subscriber';
 import { JobExecutionManager } from '../../job/execution/job-execution.manager';
-import { assertRunOwnerLive, runWorkloadOf } from '../../job/job-run-access';
+import { assertRunOwnerLive, registrantOf, runWorkloadOf } from '../../job/job-run-access';
 import { type JobRunRecord, type WorkflowRunRecord } from '../../job/store/job-state.interface';
 import { MemoryJobStateStore } from '../../job/store/memory-job-state.store';
 import { type Scope } from '../../scope/scope.instance';
@@ -456,6 +458,89 @@ describe('work a WAG principal owns', () => {
         manager.executeJob(job, { tag: 'unscoped-disabled' }, { authInfo: workloadAuthInfo() }),
       ).rejects.toBeInstanceOf(WorkloadEntryDisabledError);
       expect(started).toEqual(['unscoped']);
+    });
+  });
+
+  describe('jobs and workflows a WAG principal registers at runtime', () => {
+    const registrant = { ownerSub: 'wag:acme-agents:agent-7', ownerIss: ISSUER, ownerWorkload: STORED };
+
+    beforeEach(() => {
+      started.length = 0;
+      onStart = async () => undefined;
+    });
+
+    afterEach(() => {
+      scope.jobs?.removeDynamic('agent_script');
+      scope.workflows?.removeDynamic('agent_reports');
+    });
+
+    function registerAgentJob(owner: Record<string, unknown> = registrant) {
+      scope.jobs?.registerDynamic({
+        kind: JobKind.DYNAMIC,
+        provide: 'agent_script',
+        metadata: { id: 'agent_script', name: 'agent_script', inputSchema: {}, outputSchema: {} },
+        script: 'return {};',
+        registeredAt: Date.now(),
+        ...owner,
+      });
+      const job = scope.jobs?.findByName('agent_script');
+      if (!job) throw new Error('the job was not registered');
+      return job;
+    }
+
+    it("record the registrant's entry, and none for a person", () => {
+      expect(registrantOf(workloadAuthInfo(), undefined)).toEqual({ ...registrant, ownerIss: ISSUER });
+      expect(registrantOf(personAuthInfo, undefined)).toEqual({ ownerSub: 'ada', ownerIss: ISSUER });
+    });
+
+    it("are run by others while the registrant's entry is live, and refused once it is disabled", async () => {
+      const job = registerAgentJob();
+      const manager = new JobExecutionManager(new MemoryJobStateStore(), scope.logger, undefined, scope);
+      const runAsAda = () => manager.executeJob(job, {}, { authInfo: personAuthInfo, background: true });
+
+      await expect(runAsAda()).resolves.toMatchObject({ state: 'pending' });
+      await registry.disable(ADMIN, STORED.entry);
+      await expect(runAsAda()).rejects.toBeInstanceOf(WorkloadEntryDisabledError);
+    });
+
+    it('refuse a stored definition of a wag: registrant without an entry id, as owned by a removed entry', async () => {
+      const { ownerWorkload: _ownerWorkload, ...legacy } = registrant;
+      const job = registerAgentJob(legacy);
+      const manager = new JobExecutionManager(new MemoryJobStateStore(), scope.logger, undefined, scope);
+
+      await expect(manager.executeJob(job, {}, { authInfo: personAuthInfo })).rejects.toBeInstanceOf(
+        WorkloadEntryDisabledError,
+      );
+    });
+
+    it("stop a runtime workflow at its next step once the registrant's entry is disabled", async () => {
+      scope.workflows?.registerDynamic({
+        kind: WorkflowKind.DYNAMIC,
+        provide: 'agent_reports',
+        metadata: {
+          id: 'agent_reports',
+          name: 'agent_reports',
+          trigger: 'manual',
+          steps: [
+            { id: 'first', jobName: 'report_step', input: { tag: 'first' } },
+            { id: 'second', jobName: 'report_step', input: { tag: 'second' }, dependsOn: ['first'] },
+          ],
+        },
+        registeredAt: Date.now(),
+        ...registrant,
+      });
+      const workflow = scope.workflows?.findByName('agent_reports');
+      const jobs = scope.jobs;
+      if (!workflow || !jobs) throw new Error('the workflow was not registered');
+      onStart = async (tag) => {
+        if (tag === 'first') await registry.disable(ADMIN, STORED.entry);
+      };
+      const manager = new JobExecutionManager(new MemoryJobStateStore(), scope.logger, undefined, scope);
+
+      await expect(manager.executeWorkflow(workflow, jobs, { authInfo: personAuthInfo })).rejects.toBeInstanceOf(
+        WorkloadEntryDisabledError,
+      );
+      expect(started).toEqual(['first']);
     });
   });
 

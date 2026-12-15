@@ -88,6 +88,8 @@ export interface JobAttemptRequest {
   authoritiesContextBuilder?: AuthoritiesContextBuilder;
   /** The stored owner of a detached run, whose WAG entry is checked before the attempt; never a credential. */
   runOwner?: RunOwnerRef;
+  /** The registrant of a runtime workflow whose step the attempt runs, whose WAG entry is checked before it. */
+  workflowRegistrant?: RunOwnerRef;
   /** The run the attempt records its outcome on; a workflow step has none. */
   run?: JobRunRecorder;
   /** The workflow step the attempt runs for, if any. */
@@ -145,6 +147,7 @@ export async function runJobAttemptFlow(request: JobAttemptRequest): Promise<Job
         contextProviders: context ? undefined : request.contextProviders,
         authoritiesContextBuilder: request.authoritiesContextBuilder,
         runOwner: request.runOwner,
+        workflowRegistrant: request.workflowRegistrant,
         run: request.run,
         workflow: request.workflow,
         signal: request.signal,

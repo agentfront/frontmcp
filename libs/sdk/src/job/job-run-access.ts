@@ -2,6 +2,8 @@ import { isAnonymousSubject, type AuthoritiesContextBuilder } from '@frontmcp/au
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
 import { type ScopeEntry } from '../common';
+import { type JobEntry } from '../common/entries/job.entry';
+import { type WorkflowEntry } from '../common/entries/workflow.entry';
 import { type JobPermission } from '../common/metadata/job.metadata';
 import { resolveIssuer } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
@@ -118,13 +120,16 @@ export async function mayAccessRun(
   return JobPermissionGuard.check(permissions, action, authInfo, builder);
 }
 
-/** Who registered a runtime job or workflow: their subject and issuer, or their session for an anonymous caller. */
+/**
+ * Who registered a runtime job or workflow: their subject and issuer, with the entry of a WAG principal, or their
+ * session for an anonymous caller.
+ */
 export function registrantOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
   builder: AuthoritiesContextBuilder | undefined,
 ): RuntimeEntryOwner {
   const owner = runOwnerOf(authInfo, builder);
-  if (owner.ownerSub) return owner;
+  if (owner.ownerSub) return { ...owner, ...runWorkloadOf(authInfo) };
   const sessionId = authInfo?.['sessionId'];
   return typeof sessionId === 'string' && sessionId ? { ownerSessionId: sessionId } : {};
 }
@@ -133,7 +138,14 @@ export function registrantOf(
 export interface RuntimeEntryOwner {
   ownerSub?: string;
   ownerIss?: string;
+  ownerWorkload?: { entry: string; issuer: string };
   ownerSessionId?: string;
+}
+
+/** The registrant of a job or workflow registered at runtime, as its WAG checks read it; none for a declared one. */
+export function registrantRefOf(entry: JobEntry | WorkflowEntry): RunOwnerRef | undefined {
+  if (!entry.isDynamic()) return undefined;
+  return runOwnerRefOf(entry.record as RuntimeEntryOwner);
 }
 
 /** Whether the caller may update or remove a runtime entry: its registrant, or a caller its declared rules admit. */
