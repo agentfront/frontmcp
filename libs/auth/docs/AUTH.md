@@ -10,6 +10,7 @@ This document describes the FrontMCP authentication architecture, flows, and imp
 - [OAuth 2.1 Flows](#oauth-21-flows)
 - [Dynamic Client Registration (DCR)](#dynamic-client-registration-dcr)
 - [Nested Application Authentication](#nested-application-authentication)
+- [Assertion Grants (ID-JAG and WAG)](#assertion-grants-id-jag-and-wag)
 - [JWT and JWKS](#jwt-and-jwks)
 - [Session Management](#session-management)
 - [Configuration](#configuration)
@@ -834,6 +835,92 @@ sequenceDiagram
 
 ---
 
+## Assertion Grants (ID-JAG and WAG)
+
+In local and remote mode, `/oauth/token` redeems JWT authorization grants (RFC 7523,
+`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`) from the issuers listed in `auth.assertionGrants.issuers`,
+one entry per issuer and profile. The assertion's `typ` picks the profile before any client check or key fetch.
+Remote mode redeems them at FrontMCP's own token endpoint; a grant is never forwarded to the upstream IdP. In
+transparent, public and static mode `assertionGrants` is a config error.
+
+| Profile                              | `typ`              | Who the token speaks for                                         | Client registration                            |
+| ------------------------------------ | ------------------ | ---------------------------------------------------------------- | ---------------------------------------------- |
+| `id-jag` (SEP-990)                   | `oauth-id-jag+jwt` | A person an enterprise identity provider vouches for             | Required (`client_id`)                         |
+| `wag` (experimental, from 2.0.x)     | `oauth-wag+jwt`    | A workload its platform's Workload Identity Provider vouches for | None: credentials, when sent, are only checked |
+| `client_credentials` (not a profile) | -                  | A service registered here (`dcr.clients`)                        | Required, with a secret or key                 |
+
+Both profiles need the issuer pinned (`local.issuer`, `FRONTMCP_PUBLIC_URL`) or `allowedHosts` set, else the server
+does not start (a loopback issuer outside production is exempt). An assertion matches at most one entry, and key and
+metadata caches are keyed by entry, never by issuer string.
+
+### Workload Authorization Grants
+
+[draft-carleton-workload-authz-grant-02](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/), as the
+MCP Workload Identity Federation extension profiles it. The entry types, options and the startup line carry
+`@experimental`; startup logs once "WAG support is experimental (draft-carleton-workload-authz-grant-02)".
+
+```mermaid
+sequenceDiagram
+  participant Agent
+  participant WIP as Workload Identity Provider
+  participant FrontMCP as FrontMCP /oauth/token
+  participant MCP as FrontMCP /mcp
+  Agent ->> WIP: Ask for a grant (audience: this server)
+  WIP -->> Agent: WAG (typ oauth-wag+jwt, at most 300 s)
+  Agent ->> FrontMCP: jwt-bearer, assertion, resource, scope
+  FrontMCP ->> WIP: Keys (pinned, address-checked, cached per entry)
+  FrontMCP ->> FrontMCP: Verify, match one wag entry, intersect scopes, claim jti
+  FrontMCP -->> Agent: access_token (300 s, no refresh token)
+  Agent ->> MCP: Bearer token
+  MCP ->> MCP: principal: machine, workload { issuer, subject, entry }
+```
+
+```typescript
+const auth: AuthOptionsInput = {
+  mode: 'local',
+  local: { issuer: 'https://mcp.example.com' },
+  tenant: 'org_id',
+  assertionGrants: {
+    issuers: [
+      {
+        profile: 'wag',
+        id: 'agents-acme', // required, immutable, never reused
+        issuer: 'https://wip.platform.example/workspaces/acme',
+        discovery: true, // or jwks / jwksUri
+        tenant: 'acme', // or audTenants: { '<aud_tenant>': '<tenant>' }
+        scopes: ['tickets.read'], // default none
+        maxAgents: 50,
+      },
+    ],
+  },
+};
+```
+
+| Topic     | Behaviour                                                                                                                                                                                                                                                                                                                          |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Entries   | `id` (`[a-z0-9-]{1,64}`) is bound to `issuer`, `match` and `tenant` in the token storage at startup. `match: { claim, value }` tells apart entries on one issuer, from a claim the platform sets (such as `tenant`). `policy` narrows scopes per grant or denies it.                                                               |
+| Request   | `resource` is required and must name this server (`invalid_target` otherwise). A bare `client_id` is ignored; client credentials that are present are validated (`401 invalid_client`) and never bind the token. A grant with `cnf.jkt` needs a DPoP proof by that key.                                                            |
+| Scopes    | Request `scope` ∩ grant `scope` ∩ entry `scopes` ∩ `allowedScopes` ∩ `policy` result, each when present. Never `offline_access`. A mismatch issues the subset (possibly `""`), never `invalid_scope`; tools then answer `insufficient_scope`.                                                                                      |
+| Token     | Exactly `iss`, `sub` (`wag:<entry id>:<grant sub>`), `aud` (this resource on the pinned issuer's origin), `iat`, `exp`, `jti`, `scope`, the tenant claim, `cnf`, `gty` (the WAG profile URN), the issuing-server claim, `wag: { iss, sub, entry }` and `authorized_apps`. No other grant claim.                                    |
+| Principal | `detectPrincipal` reads the WAG `gty` only on a token this server issued: `{ kind: 'machine', grantType, workload: { issuer, subject, entry } }`, with no `clientId`. The same `gty` in another issuer's token stays a person.                                                                                                     |
+| Replay    | The `jti` is claimed last, under `wag-jti:<entry id>:<sha256(jti)>`, until `exp` plus the clock tolerance. A lost response burns the grant; the platform retries with a new one. Startup refuses a replay store without a conditional write, or memory in a distributed or serverless deployment, unless `allowPerInstanceReplay`. |
+| Limits    | `assertionGrants.rateLimit.perIp` (600 per minute by default on a server with a `wag` entry; hosted platforms share egress IPs), the entry's `rateLimit` and `maxAgents`, and the `grantEntry` throttle partition.                                                                                                                 |
+| Errors    | A fixed description per refusal naming who must act (the platform or this server's administrator); `errorUri` and `genericErrors` change the body. Key fetch, policy and storage failures answer `503` with `Retry-After`.                                                                                                         |
+| Registry  | `assertionGrants.registry` keeps `wag` entries in storage (Redis, Upstash, SQLite, D1, Durable Objects), written through `WagRegistry` by `person` callers only, with confirmation and an audit record; tenant admins' entries start `pending`. Disabling takes effect within `maxStalenessSeconds`.                               |
+| Client    | A remote MCP app presents WAGs with `remoteAuth: { mode: 'wag', assertion }`; `requestWag()` and `redeemWag()` make the provider and token endpoint requests.                                                                                                                                                                      |
+
+### Transparent mode
+
+The upstream authorization server redeems the grant; FrontMCP verifies the upstream's token as any other. When the
+upstream's metadata lists `urn:ietf:params:oauth:grant-profile:wag`, the server logs one info line, on the first
+metadata fetch `JwksService` makes for the upstream's keys (its `onProviderMetadata` option); startup makes no extra
+request. The upstream's workload tokens are `person` principals unless `auth.principal` marks them machines from a
+claim the upstream sets itself (never `platform`, `gty` or `agent_id`, which it copies from the grant), and per-caller
+state stays apart only when the upstream issues a provider-qualified `sub`. See `configure-auth` (Workload tokens in
+transparent mode) for the resolver.
+
+---
+
 ## JWT and JWKS
 
 ### JwksService
@@ -844,7 +931,8 @@ The `JwksService` manages cryptographic keys for token signing and verification.
 
 - Serves the public keys the server's own tokens verify with (`setPublicJwks`, from `LocalTokenKeys`); none while tokens are HS256
 - Provider JWKS caching with TTL (default: 6 hours)
-- Discovery via `.well-known/oauth-authorization-server`
+- Discovery via `.well-known/oauth-authorization-server`, then `.well-known/openid-configuration`
+- `onProviderMetadata`: a callback that observes each metadata document fetched for a provider (the transparent-mode WAG notice)
 
 **Key Methods:**
 
