@@ -88,4 +88,5 @@ export const wagRegistryOptionsSchema = z.object({
       message: 'registry.scopesFor must be a function',
     })
     .optional(),
+  previousSecrets: z.array(z.string().min(1)).optional(),
 } satisfies RawZodShape<WagRegistryOptions>);

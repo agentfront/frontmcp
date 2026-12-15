@@ -66,10 +66,16 @@ export interface WagRegistryIdRecord {
 export type WagRegistryRecordProblem = 'malformed' | 'newer_schema' | 'bad_mac' | 'wrong_key';
 
 /**
- * A stored value read back: its content, or why it was not used.
+ * A stored value read back: its content and whether a previous key sealed it, or why it was not used.
  * @experimental
  */
-export type WagRegistryOpened<T> = { value: T } | { problem: WagRegistryRecordProblem };
+export type WagRegistryOpened<T> = { value: T; sealedWithPreviousKey: boolean } | { problem: WagRegistryRecordProblem };
+
+/**
+ * The keys a stored value may be sealed with: one key, or the current key first and then previous ones.
+ * @experimental
+ */
+export type WagRegistryMacKeys = Uint8Array | readonly Uint8Array[];
 
 /**
  * The storage key of an issuer's record.
@@ -106,22 +112,36 @@ export function sealWagRegistryValue(storageKey: string, value: object, macKey: 
 }
 
 /**
- * Read a sealed record back: refused when its MAC fails, it names another issuer, or its schema is newer.
+ * Sealed again with `macKey`, with the same body (so the same revision); undefined when the value is malformed.
+ * @experimental
+ */
+export function resealWagRegistryValue(storageKey: string, raw: string, macKey: Uint8Array): string | undefined {
+  const sealed = sealedPartsOf(raw);
+  if (sealed === undefined) return undefined;
+  return JSON.stringify({ body: sealed.body, mac: macOf(storageKey, sealed.body, macKey) });
+}
+
+/**
+ * Read a sealed record back: refused when its MAC fails under every key, it names another issuer, or its schema is
+ * newer.
  * @experimental
  */
 export function openWagRegistryRecord(
   storageKey: string,
   raw: string,
-  macKey: Uint8Array,
+  macKeys: WagRegistryMacKeys,
 ): WagRegistryOpened<WagRegistryRecord> {
-  const opened = openSealed(storageKey, raw, macKey);
+  const opened = openSealed(storageKey, raw, macKeys);
   if ('problem' in opened) return opened;
   const record = opened.value as Partial<WagRegistryRecord>;
   if (typeof record.schemaVersion !== 'number' || typeof record.issuer !== 'string') return { problem: 'malformed' };
   if (record.schemaVersion > WAG_REGISTRY_SCHEMA_VERSION) return { problem: 'newer_schema' };
   if (wagRegistryIssuerKey(record.issuer) !== storageKey) return { problem: 'wrong_key' };
   if (!Array.isArray(record.entries) || typeof record.revision !== 'number') return { problem: 'malformed' };
-  return { value: migrateWagRegistryRecord(record as WagRegistryRecord) };
+  return {
+    value: migrateWagRegistryRecord(record as WagRegistryRecord),
+    sealedWithPreviousKey: opened.sealedWithPreviousKey,
+  };
 }
 
 /**
@@ -131,15 +151,18 @@ export function openWagRegistryRecord(
 export function openWagRegistryIdRecord(
   storageKey: string,
   raw: string,
-  macKey: Uint8Array,
+  macKeys: WagRegistryMacKeys,
 ): WagRegistryOpened<WagRegistryIdRecord> {
-  const opened = openSealed(storageKey, raw, macKey);
+  const opened = openSealed(storageKey, raw, macKeys);
   if ('problem' in opened) return opened;
   const record = opened.value as Partial<WagRegistryIdRecord>;
   if (typeof record.schemaVersion !== 'number' || typeof record.id !== 'string') return { problem: 'malformed' };
   if (record.schemaVersion > WAG_REGISTRY_SCHEMA_VERSION) return { problem: 'newer_schema' };
   if (wagRegistryIdKey(record.id) !== storageKey || typeof record.issuer !== 'string') return { problem: 'wrong_key' };
-  return { value: { ...(record as WagRegistryIdRecord), schemaVersion: WAG_REGISTRY_SCHEMA_VERSION } };
+  return {
+    value: { ...(record as WagRegistryIdRecord), schemaVersion: WAG_REGISTRY_SCHEMA_VERSION },
+    sealedWithPreviousKey: opened.sealedWithPreviousKey,
+  };
 }
 
 /**
@@ -162,28 +185,41 @@ export function wagAudTenantActivates(rule: WagActivationRule, audTenant: unknow
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-function openSealed(storageKey: string, raw: string, macKey: Uint8Array): WagRegistryOpened<unknown> {
-  let sealed: unknown;
-  try {
-    sealed = JSON.parse(raw);
-  } catch {
-    return { problem: 'malformed' };
-  }
-  const { body, mac } = (sealed ?? {}) as { body?: unknown; mac?: unknown };
-  if (typeof body !== 'string' || typeof mac !== 'string') return { problem: 'malformed' };
-  const expected = base64urlDecode(macOf(storageKey, body, macKey));
+function openSealed(storageKey: string, raw: string, macKeys: WagRegistryMacKeys): WagRegistryOpened<unknown> {
+  const sealed = sealedPartsOf(raw);
+  if (sealed === undefined) return { problem: 'malformed' };
+  const { body, mac } = sealed;
   let given: Uint8Array;
   try {
     given = base64urlDecode(mac);
   } catch {
     return { problem: 'bad_mac' };
   }
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return { problem: 'bad_mac' };
+  const keys = macKeys instanceof Uint8Array ? [macKeys] : macKeys;
+  const keyIndex = keys.findIndex((macKey) => macMatches(storageKey, body, macKey, given));
+  if (keyIndex < 0) return { problem: 'bad_mac' };
   try {
-    return { value: JSON.parse(body) };
+    return { value: JSON.parse(body), sealedWithPreviousKey: keyIndex > 0 };
   } catch {
     return { problem: 'malformed' };
   }
+}
+
+function sealedPartsOf(raw: string): { body: string; mac: string } | undefined {
+  let sealed: unknown;
+  try {
+    sealed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const { body, mac } = (sealed ?? {}) as { body?: unknown; mac?: unknown };
+  if (typeof body !== 'string' || typeof mac !== 'string') return undefined;
+  return { body, mac };
+}
+
+function macMatches(storageKey: string, body: string, macKey: Uint8Array, given: Uint8Array): boolean {
+  const expected = base64urlDecode(macOf(storageKey, body, macKey));
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 function macOf(storageKey: string, body: string, macKey: Uint8Array): string {

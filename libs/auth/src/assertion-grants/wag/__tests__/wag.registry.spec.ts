@@ -14,12 +14,17 @@ import { WagRegistry, type WagRegistryDeps } from '../wag.registry';
 import {
   RegistryConflictError,
   RegistryForbiddenError,
+  RegistryUnreadableError,
   RegistryValidationError,
   WAG_REGISTRY_INVALID_ENTRY_MESSAGE,
 } from '../wag.registry.errors';
 import {
+  openWagRegistryIdRecord,
+  openWagRegistryRecord,
+  resealWagRegistryValue,
   sealWagRegistryValue,
   WAG_REGISTRY_SCHEMA_VERSION,
+  wagRegistryIdKey,
   wagRegistryIssuerKey,
   wagRegistryMacKey,
 } from '../wag.registry.record';
@@ -79,6 +84,7 @@ interface Harness {
   store: StorageAdapter;
   audits: WagRegistryAuditRecord[];
   errors: string[];
+  warnings: string[];
 }
 
 async function harness(overrides: Partial<WagRegistryDeps> = {}, store?: StorageAdapter): Promise<Harness> {
@@ -86,6 +92,7 @@ async function harness(overrides: Partial<WagRegistryDeps> = {}, store?: Storage
   if (!store) await storage.connect();
   const audits: WagRegistryAuditRecord[] = [];
   const errors: string[] = [];
+  const warnings: string[] = [];
   const registry = new WagRegistry({
     store: storage,
     macKey: MAC_KEY,
@@ -94,11 +101,16 @@ async function harness(overrides: Partial<WagRegistryDeps> = {}, store?: Storage
     allowedScopes: ['tickets:read', 'tickets:write'],
     maxAccessTokenTtlSeconds: 3600,
     audit: (record) => audits.push(record),
-    logger: { debug: () => {}, info: () => {}, warn: () => {}, error: (message: string) => errors.push(message) },
+    logger: {
+      debug: () => {},
+      info: () => {},
+      warn: (message: string) => warnings.push(message),
+      error: (message: string) => errors.push(message),
+    },
     production: false,
     ...overrides,
   });
-  return { registry, store: storage, audits, errors };
+  return { registry, store: storage, audits, errors, warnings };
 }
 
 async function problemsOf(promise: Promise<unknown>): Promise<readonly string[] | string> {
@@ -394,7 +406,7 @@ describe('WagRegistry records', () => {
     const record = { schemaVersion: WAG_REGISTRY_SCHEMA_VERSION + 1, issuer: WIP, revision: 1, entries: [] };
     await store.set(key, sealWagRegistryValue(key, record, MAC_KEY));
 
-    expect(await registry.entriesFor(WIP)).toEqual([]);
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
     expect(errors.join('\n')).toContain('newer_schema');
     await expect(registry.add(admin(), adminEntry())).rejects.toBeInstanceOf(RegistryConflictError);
   });
@@ -408,11 +420,11 @@ describe('WagRegistry records', () => {
     const flipped = raw.replace('\\"tenant\\":\\"acme\\"', '\\"tenant\\":\\"acmf\\"');
     expect(flipped).not.toBe(raw);
     await store.set(wagRegistryIssuerKey(WIP), flipped);
-    expect(await registry.entriesFor(WIP)).toEqual([]);
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
 
     const unsealed = JSON.stringify({ body: JSON.parse(raw).body, mac: 'AAAA' });
     await store.set(wagRegistryIssuerKey(WIP), unsealed);
-    expect(await registry.entriesFor(WIP)).toEqual([]);
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
     expect(errors.filter((message) => message.includes('bad_mac'))).toHaveLength(2);
   });
 
@@ -421,7 +433,7 @@ describe('WagRegistry records', () => {
     await registry.add(admin(), adminEntry());
     const other = await harness({ macKey: wagRegistryMacKey(new TextEncoder().encode('another-secret')) }, store);
 
-    expect(await other.registry.entriesFor(WIP)).toEqual([]);
+    await expect(other.registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
   });
 
   it('reads the record again on every request, or after maxStalenessSeconds', async () => {
@@ -447,6 +459,237 @@ describe('WagRegistry records', () => {
 
     expect(changed).toEqual([['acme']]);
     expect(await registry.isLive('acme', WIP)).toBe(false);
+  });
+});
+
+const OTHER_WIP = 'https://other-wip.example.com';
+const PREVIOUS_MAC_KEY = wagRegistryMacKey(new TextEncoder().encode('the-previous-jwt-secret-of-thirty-two-bytes'));
+
+function revisionOf(raw: string | null, macKey = MAC_KEY): number | undefined {
+  const opened = openWagRegistryRecord(wagRegistryIssuerKey(WIP), raw ?? '', macKey);
+  return 'value' in opened ? opened.value.revision : undefined;
+}
+
+describe('WagRegistry revisions', () => {
+  it('refuses a record older than one it read, as unknown, and keeps reading other issuers', async () => {
+    const { registry, store, errors } = await harness();
+    await registry.add(admin(), adminEntry());
+    await registry.add(admin(), adminEntry({ id: 'other', issuer: OTHER_WIP }));
+    const active = await store.get(wagRegistryIssuerKey(WIP));
+    await registry.disable(admin(), 'acme');
+    expect(await registry.isLive('acme', WIP)).toBe(false);
+
+    await store.set(wagRegistryIssuerKey(WIP), active ?? '');
+
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+    await expect(registry.isLive('acme', WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+    expect(errors).toEqual([
+      `The WAG registry record of issuer '${WIP}' was not used (rollback): it holds revision 1, below revision 2 this ` +
+        'instance read or wrote; its entries are unknown, and token requests for them fail. Restart the instances ' +
+        'after restoring or flushing the token storage',
+    ]);
+    expect(await registry.isLive('other', OTHER_WIP)).toBe(true);
+    await expect(registry.approve(admin(), 'acme')).rejects.toBeInstanceOf(RegistryConflictError);
+  });
+
+  it('refuses the record it held before its own write when that record is put back', async () => {
+    const { registry, store } = await harness();
+    await registry.add(admin(), adminEntry());
+    expect(await registry.entriesFor(WIP)).toHaveLength(1);
+    const active = await store.get(wagRegistryIssuerKey(WIP));
+    await registry.disable(admin(), 'acme');
+
+    await store.set(wagRegistryIssuerKey(WIP), active ?? '');
+
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+  });
+
+  it('never refuses its own writes or those of another instance', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    const first = await harness({}, store);
+    const second = await harness({}, store);
+    await first.registry.add(admin(), adminEntry());
+    expect(await second.registry.isLive('acme', WIP)).toBe(true);
+    await first.registry.disable(admin(), 'acme');
+    expect(await second.registry.isLive('acme', WIP)).toBe(false);
+    await second.registry.approve(admin(), 'acme');
+
+    expect(await first.registry.isLive('acme', WIP)).toBe(true);
+    expect(revisionOf(await store.get(wagRegistryIssuerKey(WIP)))).toBe(3);
+    expect([...first.errors, ...second.errors]).toEqual([]);
+  });
+
+  it('reads a missing record as no entries, writes above the revision it saw, and still refuses an older one', async () => {
+    const { registry, store, warnings } = await harness();
+    await registry.add(admin(), adminEntry());
+    const first = await store.get(wagRegistryIssuerKey(WIP));
+    await registry.disable(admin(), 'acme');
+    expect(await registry.entriesFor(WIP)).toHaveLength(1);
+
+    await store.delete(wagRegistryIssuerKey(WIP));
+    expect(await registry.entriesFor(WIP)).toEqual([]);
+    expect(await registry.entriesFor(WIP)).toEqual([]);
+    expect(warnings.filter((message) => message.includes('is missing after this instance read or wrote'))).toEqual([
+      `The WAG registry record ${wagRegistryIssuerKey(WIP)} is missing after this instance read or wrote revision 2: ` +
+        'its issuer has no stored entries until it is written again',
+    ]);
+
+    await registry.add(admin(), adminEntry({ id: 'acme-2' }));
+    expect(revisionOf(await store.get(wagRegistryIssuerKey(WIP)))).toBe(3);
+    expect(await registry.isLive('acme-2', WIP)).toBe(true);
+
+    await store.set(wagRegistryIssuerKey(WIP), first ?? '');
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+  });
+});
+
+describe('WagRegistry previous secrets', () => {
+  async function addedWithPreviousSecret(): Promise<StorageAdapter> {
+    const before = await harness({ macKey: PREVIOUS_MAC_KEY });
+    await before.registry.add(admin(), adminEntry());
+    return before.store;
+  }
+
+  it('opens a value with the current key or a previous one, and seals it again with the same body', () => {
+    const key = wagRegistryIssuerKey(WIP);
+    const record = { schemaVersion: WAG_REGISTRY_SCHEMA_VERSION, issuer: WIP, revision: 4, entries: [] };
+    const sealed = sealWagRegistryValue(key, record, PREVIOUS_MAC_KEY);
+
+    expect(openWagRegistryRecord(key, sealed, [MAC_KEY, PREVIOUS_MAC_KEY])).toEqual({
+      value: record,
+      sealedWithPreviousKey: true,
+    });
+    expect(openWagRegistryRecord(key, sealed, MAC_KEY)).toEqual({ problem: 'bad_mac' });
+    const resealed = resealWagRegistryValue(key, sealed, MAC_KEY) ?? '';
+    expect(JSON.parse(resealed).body).toBe(JSON.parse(sealed).body);
+    expect(openWagRegistryRecord(key, resealed, [MAC_KEY, PREVIOUS_MAC_KEY])).toEqual({
+      value: record,
+      sealedWithPreviousKey: false,
+    });
+    expect(resealWagRegistryValue(key, 'not json', MAC_KEY)).toBeUndefined();
+  });
+
+  it('reads a record and id claim sealed with a previous secret, seals both again, and warns once', async () => {
+    const store = await addedWithPreviousSecret();
+    const before = await store.get(wagRegistryIssuerKey(WIP));
+    const rotated = await harness({ previousMacKeys: [PREVIOUS_MAC_KEY] }, store);
+
+    expect(await rotated.registry.entriesFor(WIP)).toHaveLength(1);
+    expect(await rotated.registry.isLive('acme', WIP)).toBe(true);
+
+    const after = await store.get(wagRegistryIssuerKey(WIP));
+    expect(JSON.parse(after ?? '').body).toBe(JSON.parse(before ?? '').body);
+    expect(revisionOf(after)).toBe(1);
+    const idKey = wagRegistryIdKey('acme');
+    expect(openWagRegistryIdRecord(idKey, (await store.get(idKey)) ?? '', MAC_KEY)).toMatchObject({
+      value: { id: 'acme', issuer: WIP },
+    });
+    expect(rotated.warnings).toEqual([
+      `The WAG registry record of issuer '${WIP}' was sealed with one of registry.previousSecrets; it is sealed again ` +
+        'with JWT_SECRET',
+    ]);
+    const current = await harness({}, store);
+    expect(await current.registry.get(admin(), 'acme')).toMatchObject({ id: 'acme', status: 'active' });
+  });
+
+  it('seals a record and its id claims again on its next write', async () => {
+    const store = await addedWithPreviousSecret();
+    const rotated = await harness({ previousMacKeys: [PREVIOUS_MAC_KEY] }, store);
+
+    await rotated.registry.disable(admin(), 'acme');
+
+    expect(revisionOf(await store.get(wagRegistryIssuerKey(WIP)))).toBe(2);
+    const idKey = wagRegistryIdKey('acme');
+    expect(openWagRegistryIdRecord(idKey, (await store.get(idKey)) ?? '', MAC_KEY)).toMatchObject({
+      value: { id: 'acme' },
+    });
+    const current = await harness({}, store);
+    expect(await current.registry.isLive('acme', WIP)).toBe(false);
+    expect(await current.registry.get(admin(), 'acme')).toMatchObject({ status: 'disabled' });
+  });
+
+  it('keeps reading when sealing again loses a race or fails', async () => {
+    const store = await addedWithPreviousSecret();
+    const rotated = await harness({ previousMacKeys: [PREVIOUS_MAC_KEY] }, store);
+    jest.spyOn(store, 'setIfEquals').mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('connection reset'));
+
+    expect(await rotated.registry.entriesFor(WIP)).toHaveLength(1);
+
+    expect(revisionOf(await store.get(wagRegistryIssuerKey(WIP)))).toBeUndefined();
+    expect(rotated.warnings).toContain(
+      'A WAG registry value was not sealed again with the current secret: connection reset',
+    );
+    expect(rotated.errors).toEqual([]);
+  });
+
+  it('seals every record and its id claims again at startup', async () => {
+    const before = await harness({ macKey: PREVIOUS_MAC_KEY });
+    await before.registry.add(admin(), adminEntry());
+    await before.registry.add(admin(), adminEntry({ id: 'other', issuer: OTHER_WIP }));
+    const rotated = await harness({ previousMacKeys: [PREVIOUS_MAC_KEY] }, before.store);
+
+    expect(await rotated.registry.disableOverlapsWithStatic()).toEqual([]);
+
+    const current = await harness({}, before.store);
+    expect(await current.registry.isLive('acme', WIP)).toBe(true);
+    expect(await current.registry.isLive('other', OTHER_WIP)).toBe(true);
+    expect((await current.registry.list(admin())).entries.map((entry) => entry.id)).toEqual(['acme', 'other']);
+    expect(current.errors).toEqual([]);
+  });
+});
+
+describe('WagRegistry unreadable records', () => {
+  it('answers a record that fails its checks as unknown, not as no entries, and logs it once', async () => {
+    const { registry, store, errors } = await harness();
+    await registry.add(admin(), adminEntry());
+    await registry.add(admin(), adminEntry({ id: 'other', issuer: OTHER_WIP }));
+    await store.set(wagRegistryIssuerKey(WIP), '{"body":"{}","mac":"AAAA"}');
+
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+    await expect(registry.isLive('acme', WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+    expect(errors).toEqual([
+      `The WAG registry record ${wagRegistryIssuerKey(WIP)} was not used (bad_mac): its entries are unknown, and ` +
+        'token requests for them fail',
+    ]);
+    expect(await registry.isLive('other', OTHER_WIP)).toBe(true);
+    expect(await registry.entriesFor('https://unknown.example.com')).toEqual([]);
+  });
+
+  it('keeps an unreadable record unknown within maxStalenessSeconds', async () => {
+    const { registry, store } = await harness({ options: { admins: [], maxStalenessSeconds: 10 } });
+    await store.set(wagRegistryIssuerKey(WIP), 'not json');
+
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+    await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
+  });
+
+  it('leaves it out of the list with a log, refuses get with an error, and refuses writes', async () => {
+    const { registry, store, errors } = await harness();
+    await registry.add(admin(), adminEntry());
+    await registry.add(admin(), adminEntry({ id: 'other', issuer: OTHER_WIP }));
+    await store.set(wagRegistryIssuerKey(WIP), 'not json');
+
+    expect((await registry.list(admin())).entries.map((entry) => entry.id)).toEqual(['other']);
+    expect(errors).toContain(
+      `The WAG registry record ${wagRegistryIssuerKey(WIP)} was not used (malformed): its entries are left out of the list`,
+    );
+    await expect(registry.get(admin(), 'acme')).rejects.toBeInstanceOf(RegistryUnreadableError);
+    await expect(registry.update(admin(), 'acme', { scopes: [] })).rejects.toBeInstanceOf(RegistryConflictError);
+    await expect(registry.disable(admin(), 'acme')).rejects.toBeInstanceOf(RegistryConflictError);
+    expect(await registry.disableOverlapsWithStatic()).toEqual([]);
+  });
+
+  it('lets the verifier fail with the error, never answering the grant as untrusted', async () => {
+    const { registry, store } = await harness();
+    await store.set(wagRegistryIssuerKey(WIP), 'not json');
+    const verifier = new WagVerifier({ issuers: [], registry });
+    const now = Math.floor(Date.now() / 1000);
+    const assertion = await new SignJWT({ iss: WIP, sub: 'agent-7', aud: AS, jti: 'j1', iat: now, exp: now + 60 })
+      .setProtectedHeader({ alg: 'ES256', kid: 'k1', typ: 'oauth-wag+jwt' })
+      .sign(signingKey);
+
+    await expect(verifier.verify({ assertion, audience: AS })).rejects.toBeInstanceOf(RegistryUnreadableError);
   });
 });
 

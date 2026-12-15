@@ -297,4 +297,17 @@ describe('auth.assertionGrants.registry', () => {
     expect(parse({ admins, policy: { allow: true } })).toBe(false);
     expect(parse({})).toBe(false);
   });
+
+  it('keeps previousSecrets, a list of non-empty strings', () => {
+    const previous = 'p'.repeat(40);
+    const parsed = assertionGrantsConfigSchema.safeParse({
+      issuers: [],
+      registry: { admins, previousSecrets: [previous] },
+    });
+    expect(parsed.data?.registry?.previousSecrets).toEqual([previous]);
+    const parse = (previousSecrets: unknown) =>
+      assertionGrantsConfigSchema.safeParse({ issuers: [], registry: { admins, previousSecrets } }).success;
+    expect(parse([''])).toBe(false);
+    expect(parse(previous)).toBe(false);
+  });
 });

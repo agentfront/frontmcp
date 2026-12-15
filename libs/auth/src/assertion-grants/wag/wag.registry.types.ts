@@ -45,6 +45,12 @@ export interface WagRegistryOptions {
   policy?: WagRegistryPolicy;
   /** The scopes each tenant's entries may name; unset, `allowedScopes`; with neither, stored entries get no scopes. */
   scopesFor?: WagRegistryScopesFor;
+  /**
+   * Earlier values of `JWT_SECRET`, after a rotation: records and id claims sealed with one are still read, and sealed
+   * again with `JWT_SECRET` when read or written (every instance reads every record at startup). Each is held to the
+   * `JWT_SECRET` length rule. Remove one once no instance runs with it and an instance has started since.
+   */
+  previousSecrets?: string[];
 }
 
 /**

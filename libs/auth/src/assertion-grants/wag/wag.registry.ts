@@ -13,10 +13,16 @@ import { assertionGrantsConfigProblem } from '../assertion-grants.config';
 import { WAG_PROFILE } from '../assertion-grants.constants';
 import type { AssertionGrantEntry, AssertionGrantEntryFields } from '../assertion-grants.types';
 import { wagEntryOverlap } from './wag.config';
-import { RegistryConflictError, RegistryForbiddenError, RegistryValidationError } from './wag.registry.errors';
+import {
+  RegistryConflictError,
+  RegistryForbiddenError,
+  RegistryUnreadableError,
+  RegistryValidationError,
+} from './wag.registry.errors';
 import {
   openWagRegistryIdRecord,
   openWagRegistryRecord,
+  resealWagRegistryValue,
   sealWagRegistryValue,
   WAG_REGISTRY_ISSUER_KEY_PREFIX,
   WAG_REGISTRY_SCHEMA_VERSION,
@@ -67,8 +73,10 @@ const MAX_PAGE_SIZE = 200;
 export interface WagRegistryDeps {
   /** The token storage; it must offer `setIfEquals` and `setIfAbsent`. */
   store: StorageAdapter;
-  /** The record MAC key ({@link wagRegistryMacKey}). */
+  /** The record MAC key ({@link wagRegistryMacKey}); every write is sealed with it. */
   macKey: Uint8Array;
+  /** The MAC keys of `registry.previousSecrets`: a value sealed with one is read, and sealed again with `macKey`. */
+  previousMacKeys?: readonly Uint8Array[];
   options: WagRegistryOptions;
   /** Every static `auth.assertionGrants` entry, of any profile. */
   staticEntries: readonly AssertionGrantEntry[];
@@ -88,8 +96,17 @@ export interface WagRegistryDeps {
 
 interface CachedIssuer {
   raw: string | null;
+  /** The revision of the record read; unset for a missing or unreadable record. */
+  revision?: number;
+  /** Set when the record failed its checks: its entries are unknown. */
+  unreadable?: true;
   checkedAt: number;
   entries: WagGrantEntry[];
+}
+
+interface OpenedRecord {
+  record: WagRegistryRecord;
+  sealedWithPreviousKey: boolean;
 }
 
 interface Change<T> {
@@ -101,6 +118,10 @@ interface Change<T> {
 /**
  * The `wag` entries kept in the token storage: one sealed record per issuer, written by compare-and-set, read through
  * {@link entriesFor} on every token request, and written by person callers with confirmation and one audit record.
+ *
+ * Each instance remembers the highest revision it read or wrote per issuer and refuses a record with a lower one. A
+ * record that goes missing after that reads as no entries (the registry never deletes one, so the store lost it), and
+ * the revision is kept: a lower one put back later is still refused, and this instance writes above it.
  * @experimental
  */
 export class WagRegistry {
@@ -110,28 +131,50 @@ export class WagRegistry {
   private readonly staticWagEntries: readonly WagGrantEntry[];
   private readonly logger: AuthLogger;
   private readonly now: () => number;
+  /** The current MAC key first, then those of the previous secrets. */
+  private readonly macKeys: readonly Uint8Array[];
+  /** The highest revision this instance read or wrote, per issuer record key. */
+  private readonly newestRevisions = new Map<string, number>();
+  /** The issuers whose record was found sealed with a previous secret, each warned about once. */
+  private readonly previousKeyIssuers = new Set<string>();
 
   constructor(private readonly deps: WagRegistryDeps) {
     this.logger = deps.logger ?? noopAuthLogger;
     this.now = deps.now ?? Date.now;
     this.staticWagEntries = deps.staticEntries.filter((entry): entry is WagGrantEntry => entry.profile === WAG_PROFILE);
+    this.macKeys = [deps.macKey, ...(deps.previousMacKeys ?? [])];
   }
 
   // Lookup, per token request and per session verification
 
-  /** The stored entries on `issuer`, of any status, read again once `maxStalenessSeconds` passed. */
+  /**
+   * The stored entries on `issuer`, of any status, read again once `maxStalenessSeconds` passed; none when it has no
+   * record.
+   * @throws RegistryUnreadableError when the record fails its checks, so its entries are unknown
+   */
   async entriesFor(issuer: string): Promise<readonly WagGrantEntry[]> {
     const cached = this.cache.get(issuer);
     const staleAfterMs = (this.deps.options.maxStalenessSeconds ?? 0) * 1000;
-    if (cached && staleAfterMs > 0 && this.now() - cached.checkedAt < staleAfterMs) return cached.entries;
+    if (cached && staleAfterMs > 0 && this.now() - cached.checkedAt < staleAfterMs) return entriesOf(cached);
     const key = wagRegistryIssuerKey(issuer);
     const raw = await this.deps.store.get(key);
-    if (cached && cached.raw === raw) {
+    if (cached && cached.raw === raw && !this.olderThanSeen(key, cached.revision)) {
       cached.checkedAt = this.now();
-      return cached.entries;
+      return entriesOf(cached);
     }
-    const entries = raw === null ? [] : this.readableEntries(key, raw).map((stored) => this.grantEntryOf(stored));
-    this.remember(issuer, { raw, checkedAt: this.now(), entries }, cached?.entries ?? []);
+    const previous = cached?.entries ?? [];
+    if (raw === null) {
+      this.noteMissing(key);
+      this.remember(issuer, { raw, checkedAt: this.now(), entries: [] }, previous);
+      return [];
+    }
+    const read = await this.readStored(key, raw, 'its entries are unknown, and token requests for them fail');
+    if (read === undefined) {
+      this.remember(issuer, { raw, unreadable: true, checkedAt: this.now(), entries: [] }, previous);
+      throw new RegistryUnreadableError();
+    }
+    const entries = read.record.entries.map((stored) => this.grantEntryOf(stored));
+    this.remember(issuer, { raw: read.raw, revision: read.record.revision, checkedAt: this.now(), entries }, previous);
     return entries;
   }
 
@@ -183,7 +226,10 @@ export class WagRegistry {
     }
   }
 
-  /** Whether a token issued for `entryId` on `issuer` is still good: a static entry, or an active stored one. */
+  /**
+   * Whether a token issued for `entryId` on `issuer` is still good: a static entry, or an active stored one.
+   * @throws RegistryUnreadableError when the issuer's record fails its checks: liveness is unknown, not revoked
+   */
   async isLive(entryId: string, issuer: string): Promise<boolean> {
     if (this.staticWagEntries.some((entry) => entry.id === entryId && entry.issuer === issuer)) return true;
     const entries = await this.entriesFor(issuer);
@@ -336,7 +382,10 @@ export class WagRegistry {
     await this.tombstone(id, issuer);
   }
 
-  /** The entry with `id`, when the caller may see it: a registry admin any, a tenant admin their tenant's. */
+  /**
+   * The entry with `id`, when the caller may see it: a registry admin any, a tenant admin their tenant's.
+   * @throws RegistryUnreadableError when its issuer's record fails its checks
+   */
   async get(actor: WagRegistryActor, id: string): Promise<WagStoredEntry | undefined> {
     this.assertPerson(actor);
     const index = await this.readId(id);
@@ -346,7 +395,10 @@ export class WagRegistry {
     return entry && this.visibleTo(actor, entry) ? entry : undefined;
   }
 
-  /** The entries the caller may see, by id, `limit` (default 50, max 200) at a time. */
+  /**
+   * The entries the caller may see, by id, `limit` (default 50, max 200) at a time; a record that fails its checks is
+   * logged and left out.
+   */
   async list(actor: WagRegistryActor, options: { cursor?: string; limit?: number } = {}): Promise<WagRegistryPage> {
     this.assertPerson(actor);
     const limit = Math.min(Math.max(Math.trunc(options.limit ?? DEFAULT_PAGE_SIZE), 1), MAX_PAGE_SIZE);
@@ -356,7 +408,8 @@ export class WagRegistry {
     for (const key of keys) {
       const raw = await this.deps.store.get(key);
       if (raw === null) continue;
-      visible.push(...this.readableEntries(key, raw).filter((entry) => this.visibleTo(actor, entry)));
+      const read = await this.readStored(key, raw, 'its entries are left out of the list');
+      if (read) visible.push(...read.record.entries.filter((entry) => this.visibleTo(actor, entry)));
     }
     const sorted = visible.filter((entry) => after === undefined || entry.id > after).sort(byId);
     const page = sorted.slice(0, limit);
@@ -366,14 +419,19 @@ export class WagRegistry {
 
   // Startup
 
-  /** Disable every stored entry that overlaps a static one, with an error log naming both; returns their ids. */
+  /**
+   * Disable every stored entry that overlaps a static one, with an error log naming both; returns their ids. It reads
+   * every record, so one sealed with a previous secret is sealed again with the current one.
+   */
   async disableOverlapsWithStatic(): Promise<string[]> {
     const disabled: string[] = [];
     const keys = await this.deps.store.keys(`${WAG_REGISTRY_ISSUER_KEY_PREFIX}*`);
     for (const key of keys) {
       const raw = await this.deps.store.get(key);
       if (raw === null) continue;
-      const overlapping = this.readableEntries(key, raw).filter(
+      const read = await this.readStored(key, raw, 'its entries are not checked against the static entries');
+      if (read === undefined) continue;
+      const overlapping = read.record.entries.filter(
         (entry) => entry.status !== 'disabled' && this.staticOverlapOf(entry) !== undefined,
       );
       const first = overlapping[0];
@@ -451,17 +509,18 @@ export class WagRegistry {
     const key = wagRegistryIssuerKey(issuer);
     for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
       const raw = await this.deps.store.get(key);
-      const current = raw === null ? emptyRecord(issuer) : this.openForWrite(key, raw);
+      const opened = raw === null ? undefined : this.openForWrite(key, raw);
+      const current = opened?.record ?? emptyRecord(issuer);
       const { record, result, audit } = change(current);
       if (attempt === 0 && beforeFirstWrite) await beforeFirstWrite();
-      const next: WagRegistryRecord = {
-        ...record,
-        schemaVersion: WAG_REGISTRY_SCHEMA_VERSION,
-        revision: current.revision + 1,
-      };
+      // Above the newest revision seen, so a record that went missing is never written below it
+      const revision = Math.max(current.revision, this.newestRevisions.get(key) ?? 0) + 1;
+      const next: WagRegistryRecord = { ...record, schemaVersion: WAG_REGISTRY_SCHEMA_VERSION, revision };
       const sealed = sealWagRegistryValue(key, next, this.deps.macKey);
       const written = raw === null ? await this.setIfAbsent(key, sealed) : await this.setIfEquals(key, raw, sealed);
       if (!written) continue;
+      this.noteRevision(key, revision);
+      if (opened?.sealedWithPreviousKey) await this.resealIdClaims(next.entries);
       // The next lookup reads the record again and compares it with the entries this instance held
       const cached = this.cache.get(issuer);
       if (cached) cached.checkedAt = Number.NEGATIVE_INFINITY;
@@ -483,39 +542,120 @@ export class WagRegistry {
     return store.setIfAbsent(key, value);
   }
 
-  private openForWrite(key: string, raw: string): WagRegistryRecord {
-    const opened = openWagRegistryRecord(key, raw, this.deps.macKey);
-    if ('value' in opened) return opened.value;
-    this.logger.error(`A WAG registry record was not used (${opened.problem}); writes to its issuer are refused`);
+  private openForWrite(key: string, raw: string): OpenedRecord {
+    const opened = this.openStored(key, raw, 'writes to its issuer are refused');
+    if (opened) return opened;
     throw new RegistryConflictError('The registry record of this issuer cannot be read; see the server log');
   }
 
-  /** The entries of a stored record that passes its checks; a record that fails them is ignored and logged. */
-  private readableEntries(key: string, raw: string): WagStoredEntry[] {
-    const opened = openWagRegistryRecord(key, raw, this.deps.macKey);
-    if ('value' in opened) return opened.value.entries;
-    this.logger.error(`A WAG registry record was not used (${opened.problem}): its entries are ignored`);
-    return [];
+  /**
+   * Open a stored record with the current or a previous key, and refuse one with a lower revision than this instance
+   * read or wrote; undefined, with an error log ending in `consequence`, when it is not used.
+   */
+  private openStored(key: string, raw: string, consequence: string): OpenedRecord | undefined {
+    const opened = openWagRegistryRecord(key, raw, this.macKeys);
+    if ('problem' in opened) {
+      this.logger.error(`The WAG registry record ${key} was not used (${opened.problem}): ${consequence}`);
+      return undefined;
+    }
+    const record = opened.value;
+    const newest = this.newestRevisions.get(key) ?? 0;
+    if (record.revision < newest) {
+      this.logger.error(
+        `The WAG registry record of issuer '${record.issuer}' was not used (rollback): it holds revision ` +
+          `${record.revision}, below revision ${newest} this instance read or wrote; ${consequence}. Restart the ` +
+          'instances after restoring or flushing the token storage',
+      );
+      return undefined;
+    }
+    this.noteRevision(key, record.revision);
+    if (opened.sealedWithPreviousKey) this.warnPreviousKey(record.issuer);
+    return { record, sealedWithPreviousKey: opened.sealedWithPreviousKey };
   }
 
+  /** A stored record that passes its checks, sealed again when a previous key sealed it, with the value now stored. */
+  private async readStored(
+    key: string,
+    raw: string,
+    consequence: string,
+  ): Promise<{ record: WagRegistryRecord; raw: string } | undefined> {
+    const opened = this.openStored(key, raw, consequence);
+    if (opened === undefined) return undefined;
+    if (!opened.sealedWithPreviousKey) return { record: opened.record, raw };
+    const resealed = await this.resealValue(key, raw);
+    await this.resealIdClaims(opened.record.entries);
+    return { record: opened.record, raw: resealed ?? raw };
+  }
+
+  /** The stored record of `issuer`, or undefined when it has none. */
   private async readRecord(issuer: string): Promise<WagRegistryRecord | undefined> {
     const key = wagRegistryIssuerKey(issuer);
     const raw = await this.deps.store.get(key);
     if (raw === null) return undefined;
-    const opened = openWagRegistryRecord(key, raw, this.deps.macKey);
-    if ('value' in opened) return opened.value;
-    this.logger.error(`A WAG registry record was not used (${opened.problem}): its entries are ignored`);
-    return undefined;
+    const read = await this.readStored(key, raw, 'its entries are unknown');
+    if (read === undefined) throw new RegistryUnreadableError();
+    return read.record;
   }
 
   private async readId(id: string): Promise<WagRegistryIdRecord | undefined> {
     const key = wagRegistryIdKey(id);
     const raw = await this.deps.store.get(key);
     if (raw === null) return undefined;
-    const opened = openWagRegistryIdRecord(key, raw, this.deps.macKey);
-    if ('value' in opened) return opened.value;
-    this.logger.error(`A WAG registry id record was not used (${opened.problem})`);
-    return undefined;
+    const opened = openWagRegistryIdRecord(key, raw, this.macKeys);
+    if ('problem' in opened) {
+      this.logger.error(`A WAG registry id record was not used (${opened.problem})`);
+      return undefined;
+    }
+    if (opened.sealedWithPreviousKey) await this.resealValue(key, raw);
+    return opened.value;
+  }
+
+  /** Seal a value again with the current key, keeping its body and revision; a lost race or failed write keeps it. */
+  private async resealValue(key: string, raw: string): Promise<string | undefined> {
+    const resealed = resealWagRegistryValue(key, raw, this.deps.macKey);
+    if (resealed === undefined) return undefined;
+    try {
+      return (await this.setIfEquals(key, raw, resealed)) ? resealed : undefined;
+    } catch (error) {
+      this.logger.warn(`A WAG registry value was not sealed again with the current secret: ${errorText(error)}`);
+      return undefined;
+    }
+  }
+
+  /** Read the id claims of these entries, which seals one found under a previous key again; a failure is logged. */
+  private async resealIdClaims(entries: readonly WagStoredEntry[]): Promise<void> {
+    try {
+      for (const entry of entries) await this.readId(entry.id);
+    } catch (error) {
+      this.logger.warn(`The id claims of a WAG registry record were not sealed again: ${errorText(error)}`);
+    }
+  }
+
+  private noteRevision(key: string, revision: number): void {
+    if (revision > (this.newestRevisions.get(key) ?? 0)) this.newestRevisions.set(key, revision);
+  }
+
+  private olderThanSeen(key: string, revision: number | undefined): boolean {
+    return revision !== undefined && revision < (this.newestRevisions.get(key) ?? 0);
+  }
+
+  /** A missing record reads as no entries; after this instance saw a revision of it, that is logged. */
+  private noteMissing(key: string): void {
+    const newest = this.newestRevisions.get(key);
+    if (newest === undefined) return;
+    this.logger.warn(
+      `The WAG registry record ${key} is missing after this instance read or wrote revision ${newest}: its issuer ` +
+        'has no stored entries until it is written again',
+    );
+  }
+
+  private warnPreviousKey(issuer: string): void {
+    if (this.previousKeyIssuers.has(issuer)) return;
+    this.previousKeyIssuers.add(issuer);
+    this.logger.warn(
+      `The WAG registry record of issuer '${issuer}' was sealed with one of registry.previousSecrets; it is sealed ` +
+        'again with JWT_SECRET',
+    );
   }
 
   private async assertIdUnused(id: string): Promise<void> {
@@ -575,8 +715,10 @@ export class WagRegistry {
   }
 
   private async writableEntry(actor: WagRegistryActor, issuer: string, id: string): Promise<WagStoredEntry> {
-    const record = await this.readRecord(issuer);
-    return this.entryForWrite(actor, record ?? emptyRecord(issuer), id);
+    const key = wagRegistryIssuerKey(issuer);
+    const raw = await this.deps.store.get(key);
+    const record = raw === null ? emptyRecord(issuer) : this.openForWrite(key, raw).record;
+    return this.entryForWrite(actor, record, id);
   }
 
   private entryForWrite(actor: WagRegistryActor, record: WagRegistryRecord, id: string): WagStoredEntry {
@@ -669,6 +811,11 @@ export class WagRegistry {
   private isoNow(): string {
     return new Date(this.now()).toISOString();
   }
+}
+
+function entriesOf(cached: CachedIssuer): readonly WagGrantEntry[] {
+  if (cached.unreadable) throw new RegistryUnreadableError();
+  return cached.entries;
 }
 
 /** The tenant an `add` input is for: its own, else the caller's. */

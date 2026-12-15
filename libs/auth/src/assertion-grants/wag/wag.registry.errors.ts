@@ -29,6 +29,18 @@ export class RegistryConflictError extends Error {
 }
 
 /**
+ * A stored registry record that failed its checks (its seal, schema, key or revision): its entries are unknown, so a
+ * token request for them is answered as a storage failure and a liveness check fails without reading as revoked.
+ * @experimental
+ */
+export class RegistryUnreadableError extends Error {
+  constructor() {
+    super('The registry record of this issuer cannot be read; see the server log');
+    this.name = 'RegistryUnreadableError';
+  }
+}
+
+/**
  * A registry call the caller may not make.
  * @experimental
  */

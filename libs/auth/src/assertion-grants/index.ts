@@ -233,6 +233,7 @@ export type {
 export {
   RegistryConflictError,
   RegistryForbiddenError,
+  RegistryUnreadableError,
   RegistryValidationError,
   WAG_REGISTRY_INVALID_ENTRY_MESSAGE,
 } from './wag/wag.registry.errors';
@@ -240,6 +241,7 @@ export {
   migrateWagRegistryRecord,
   openWagRegistryIdRecord,
   openWagRegistryRecord,
+  resealWagRegistryValue,
   sealWagRegistryValue,
   WAG_REGISTRY_ID_KEY_PREFIX,
   WAG_REGISTRY_ISSUER_KEY_PREFIX,
@@ -250,6 +252,7 @@ export {
   wagRegistryIssuerKey,
   wagRegistryMacKey,
   type WagRegistryIdRecord,
+  type WagRegistryMacKeys,
   type WagRegistryOpened,
   type WagRegistryRecord,
   type WagRegistryRecordProblem,
