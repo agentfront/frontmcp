@@ -5,16 +5,69 @@
  * tenant. The issuer is pinned: FRONTMCP_PUBLIC_URL when set, else local.issuer on localhost, unless ISSUER_PIN=off
  * (then FRONTMCP_ALLOWED_HOSTS names the addresses). HOST_CHECK=off turns
  * DNS-rebinding protection off. People sign in as the `username` they type. DPoP-bound tokens are on; DPOP_REQUIRED=1
- * refuses bearer tokens.
+ * refuses bearer tokens. WAG_PLATFORM (the base URL of a workload identity platform) adds the wag entries of its
+ * issuers, and with IDP_JWKS a wag entry on the identity provider's issuer and an id-jag-only partner issuer.
  */
+import type { AssertionGrantEntry } from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 import { ChatApp } from './apps/chat';
 
 const port = parseInt(process.env['PORT'] ?? '50720', 10);
 const idpJwks = process.env['IDP_JWKS'];
+const wagPlatform = process.env['WAG_PLATFORM'];
 const publicUrlPinned = !!process.env['FRONTMCP_PUBLIC_URL'];
 const localIssuerPinned = !publicUrlPinned && process.env['ISSUER_PIN'] !== 'off';
+const IDP_ISSUER = 'https://idp.agent-auth.example.test';
+
+function idJagEntries(jwks: string): AssertionGrantEntry[] {
+  const entries: AssertionGrantEntry[] = [
+    { profile: 'id-jag', id: 'agent-auth-idp', issuer: IDP_ISSUER, jwks: JSON.parse(jwks), tenants: ['acme'] },
+  ];
+  if (wagPlatform) {
+    entries.push(
+      { profile: 'wag', id: 'idp-workloads', issuer: IDP_ISSUER, jwks: JSON.parse(jwks), scopes: ['chat.read'] },
+      {
+        profile: 'id-jag',
+        id: 'partner-idp',
+        issuer: 'https://partner-idp.agent-auth.example.test',
+        jwks: JSON.parse(jwks),
+        subjectPrefix: 'partner:',
+        tenants: ['partner'],
+      },
+    );
+  }
+  return entries;
+}
+
+/** The wag entries of a workload identity platform whose issuers live under `platform`/issuers/. */
+function wagEntries(platform: string): AssertionGrantEntry[] {
+  const issuer = (name: string) => `${platform}/issuers/${name}`;
+  const keys = (name: string) => ({ issuer: issuer(name), jwksUri: `${issuer(name)}/jwks`, allowLoopback: true });
+  return [
+    {
+      profile: 'wag',
+      id: 'platform-x',
+      issuer: issuer('iss_x'),
+      discovery: true,
+      allowLoopback: true,
+      scopes: ['chat.read', 'chat.history'],
+    },
+    { profile: 'wag', id: 'platform-y', ...keys('iss_y'), scopes: ['chat.read'], maxAgents: 1 },
+    { profile: 'wag', id: 'team-a', ...keys('shared'), match: { claim: 'tenant', value: 'a' }, tenant: 'a' },
+    { profile: 'wag', id: 'team-b', ...keys('shared'), match: { claim: 'tenant', value: 'b' }, tenant: 'b' },
+    { profile: 'wag', id: 'accounts', ...keys('accounts'), audTenants: { 'acct-1': 'acme', 'acct-2': 'globex' } },
+    { profile: 'wag', id: 'denied', ...keys('denied'), policy: () => false },
+    { profile: 'wag', id: 'moved', ...keys('moved') },
+  ];
+}
+
+function assertionGrantIssuers(): AssertionGrantEntry[] | undefined {
+  const issuers = [...(idpJwks ? idJagEntries(idpJwks) : []), ...(wagPlatform ? wagEntries(wagPlatform) : [])];
+  return issuers.length > 0 ? issuers : undefined;
+}
+
+const grantIssuers = assertionGrantIssuers();
 
 @FrontMcp({
   info: { name: 'Demo E2E Agent Auth', version: '0.1.0' },
@@ -24,6 +77,8 @@ const localIssuerPinned = !publicUrlPinned && process.env['ISSUER_PIN'] !== 'off
     port,
     ...(process.env['HOST_CHECK'] === 'off' && { security: { dnsRebindingProtection: { enabled: false } } }),
   },
+  throttle: { enabled: true },
+  authorities: { claimsMapping: { roles: 'roles' } },
   auth: {
     mode: 'local',
     ...(localIssuerPinned && { local: { issuer: `http://localhost:${port}` } }),
@@ -31,19 +86,8 @@ const localIssuerPinned = !publicUrlPinned && process.env['ISSUER_PIN'] !== 'off
     clientCredentials: true,
     tenant: 'tenant',
     dpop: { required: process.env['DPOP_REQUIRED'] === '1' },
-    ...(idpJwks && {
-      assertionGrants: {
-        issuers: [
-          {
-            profile: 'id-jag',
-            id: 'agent-auth-idp',
-            issuer: 'https://idp.agent-auth.example.test',
-            jwks: JSON.parse(idpJwks),
-            tenants: ['acme'],
-          },
-        ],
-      },
-    }),
+    ...(grantIssuers && { assertionGrants: { issuers: grantIssuers } }),
+    secureStore: { scope: 'user' },
     login: { fields: { username: { type: 'text', label: 'Username', required: true } } },
     authenticate: async (input) => ({ ok: true, sub: input.fields['username'] }),
     dcr: {
