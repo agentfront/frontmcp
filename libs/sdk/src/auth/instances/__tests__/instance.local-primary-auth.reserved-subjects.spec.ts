@@ -87,6 +87,28 @@ describe('LocalPrimaryAuth: reserved subjects at code exchange and refresh', () 
     expect(await auth.authorizationStore.getRefreshToken(issued.refresh_token)).toBeNull();
   });
 
+  it('refuses a refresh token stored without a family for a reserved subject, and revokes the token itself', async () => {
+    const auth = await makeAuth();
+    const { code, verifier } = await codeFor(auth, 'person-1');
+    const issued = await auth.exchangeCode(code, CLIENT_ID, REDIRECT_URI, verifier);
+    if (!('refresh_token' in issued) || !issued.refresh_token) throw new Error('no refresh token');
+    const record = await auth.authorizationStore.getRefreshToken(issued.refresh_token);
+    if (!record) throw new Error('refresh token not stored');
+    const legacyToken = 'legacy-refresh-token-without-a-family';
+    await auth.authorizationStore.storeRefreshToken({
+      ...record,
+      token: legacyToken,
+      familyId: undefined,
+      userSub: 'wag:acme:a1',
+    });
+
+    const refused = await auth.refreshAccessToken(legacyToken, CLIENT_ID);
+
+    expect(refused).toEqual({ error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' });
+    expect(await auth.authorizationStore.getRefreshToken(legacyToken)).toBeNull();
+    expect(await auth.authorizationStore.getRefreshToken(issued.refresh_token)).not.toBeNull();
+  });
+
   it('refreshes a token for any other subject', async () => {
     const auth = await makeAuth();
     const { code, verifier } = await codeFor(auth, 'person-1');

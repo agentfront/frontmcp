@@ -1,11 +1,19 @@
 /**
  * A code or refresh token issued to a person before the client credentials grant reserved the `client:` namespace is not
- * redeemed once a restart turns the grant on; the SQLite auth.tokenStorage keeps both across the restart.
+ * redeemed once a restart turns the grant on; the SQLite auth.tokenStorage keeps both across the restart. A refused
+ * refresh token stays refused after a later restart turns the grant off, also one stored without a family.
  */
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import {
+  buildRefreshTokenRecord,
+  createTokenStorageAdapter,
+  StorageAuthorizationStore,
+  tokenStorageKeyHashSecret,
+} from '@frontmcp/auth';
 import { expect, TestServer } from '@frontmcp/testing';
 import { generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
 
@@ -62,6 +70,28 @@ async function codeFor(baseUrl: string, username: string): Promise<PendingCode> 
   const code = new URL(callback.headers.get('location') ?? baseUrl).searchParams.get('code') ?? '';
   expect(code).not.toBe('');
   return { code, codeVerifier };
+}
+
+/** Store a refresh token for `userSub` as a server before 1.14 did: no family, and no family prefix on the token. */
+async function seedRefreshTokenWithoutFamily(sqlitePath: string, userSub: string): Promise<string> {
+  const tokenStorage = { sqlite: { path: sqlitePath } };
+  const adapter = await createTokenStorageAdapter(tokenStorage);
+  try {
+    const store = new StorageAuthorizationStore(adapter, {
+      keyHashSecret: tokenStorageKeyHashSecret(tokenStorage, new TextEncoder().encode(JWT_SECRET)),
+    });
+    const record = buildRefreshTokenRecord({
+      clientId: CLIENT_ID,
+      userSub,
+      scopes: ['read'],
+      clientAuthMethod: 'none',
+    });
+    const token = `legacy-${randomUUID()}`;
+    await store.storeRefreshToken({ ...record, token, familyId: undefined });
+    return token;
+  } finally {
+    await adapter.disconnect();
+  }
 }
 
 async function exchange(
@@ -129,6 +159,29 @@ describe('reserved subjects across a restart that turns the client credentials g
       expect((await exchange(after.info.baseUrl, otherUnusedCode)).status).toBe(200);
     } finally {
       await after.stop();
+    }
+  }, 180000);
+
+  it('keeps a refused refresh token stored without a family refused after a restart turns the grant off', async () => {
+    const sqlitePath = join(directory, 'reserved-subjects-without-family.sqlite');
+    const refreshToken = await seedRefreshTokenWithoutFamily(sqlitePath, 'client:old');
+
+    const reserved = await startServer(sqlitePath, true);
+    try {
+      const refused = await refreshAt(reserved.info.baseUrl, CLIENT_ID, refreshToken);
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as Record<string, unknown>)['error']).toBe('invalid_grant');
+    } finally {
+      await reserved.stop();
+    }
+
+    const unreserved = await startServer(sqlitePath, false);
+    try {
+      const refusedAgain = await refreshAt(unreserved.info.baseUrl, CLIENT_ID, refreshToken);
+      expect(refusedAgain.status).toBe(400);
+      expect(((await refusedAgain.json()) as Record<string, unknown>)['error']).toBe('invalid_grant');
+    } finally {
+      await unreserved.stop();
     }
   }, 180000);
 });

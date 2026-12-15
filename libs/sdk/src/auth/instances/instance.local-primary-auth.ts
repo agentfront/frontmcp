@@ -1688,20 +1688,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return { ...tokens, refresh_token: refreshTokenRecord.token };
   }
 
-  /** Revoke the family of a refresh token that was replaced before it was presented; a failure leaves it as it was. */
-  /** End a refresh token's family: by its id when the record has one, else through the token itself. */
-  private async revokeRefreshFamilyOf(familyId: string | undefined, refreshToken: string): Promise<void> {
-    if (familyId === undefined) {
-      await this.revokeReusedRefreshToken(refreshToken);
-      return;
-    }
+  /** Revoke a refresh token, and its family when the record has one; a failure leaves them as they were. */
+  private async revokeRefreshTokenAndFamily(refreshToken: string): Promise<void> {
     try {
-      await this.authorizationStore.revokeRefreshTokenFamily(familyId);
+      await this.authorizationStore.revokeRefreshToken(refreshToken);
     } catch (err) {
-      this.logger.warn(`Failed to revoke a refresh token family: ${err}`);
+      this.logger.warn(`Failed to revoke a refresh token: ${err}`);
     }
   }
 
+  /** Revoke the family of a refresh token that was replaced before it was presented; a failure leaves it as it was. */
   private async revokeReusedRefreshToken(refreshToken: string): Promise<void> {
     try {
       await this.authorizationStore.revokeReusedRefreshToken(refreshToken);
@@ -1865,7 +1861,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // No grant for a reserved namespace issues refresh tokens, so a family for such a subject ends here
     if (this.isReservedPersonSubject(tokenRecord.userSub)) {
       this.logger.warn('Refresh token refused: its subject is in a reserved namespace');
-      await this.revokeRefreshFamilyOf(tokenRecord.familyId, refreshToken);
+      await this.revokeRefreshTokenAndFamily(refreshToken);
       return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
     }
 
