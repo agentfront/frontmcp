@@ -37,6 +37,8 @@ const COLD_CHUNKS = {
     'metrics/',
     'landing-page/',
     'auth/',
+    // The transparent-mode WAG notice RemotePrimaryAuth imports, kept out of the wag chunk (#2012)
+    'auth/wag/wag-upstream-notice.ts',
     'tool/ui/',
     'mcp-registry/',
     'workflow/trigger/workflow-webhook.',
