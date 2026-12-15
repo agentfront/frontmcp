@@ -125,8 +125,17 @@ function githubTreeAsRef(source: string): string {
   const [user, project, kind, ...refSegments] = url.pathname.split('/').slice(1);
   if (kind !== 'tree') return source;
   const repository = `https://github.com/${user}/${project.replace(/\.git$/, '')}.git`;
-  const committish = refSegments.filter(Boolean).join('/');
+  const committish = refSegments.filter(Boolean).map(decodePathSegment).join('/');
   return committish ? `${repository}#${committish}` : repository;
+}
+
+/** Decodes a percent-encoded path segment once; a malformed one is kept as is, so the git ref check refuses it. */
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 /** Whether npm reads `source` as a tarball: an http(s) URL that is not a hosted repository, or an archive. */
