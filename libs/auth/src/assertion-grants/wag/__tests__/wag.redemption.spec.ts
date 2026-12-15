@@ -1,4 +1,4 @@
-import { MemoryStorageAdapter, StorageNotSupportedError } from '@frontmcp/utils';
+import { MemoryStorageAdapter, sha256Base64url, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { WAG_GENERIC_ERROR_DESCRIPTION, wagErrorResponse, type WagEndpointRefusal } from '../wag.messages';
 import {
@@ -11,7 +11,15 @@ import {
   wagReplayTtlSeconds,
   wagTokenSubject,
 } from '../wag.redemption';
-import { admitWagAgent, bindWagEntry, checkWagEntryBinding, claimWagKey, type WagStore } from '../wag.store';
+import {
+  admitWagAgent,
+  bindWagEntry,
+  checkWagEntryBinding,
+  claimWagKey,
+  repairWagAgentCount,
+  WAG_AGENT_RESERVATION_TTL_SECONDS,
+  type WagStore,
+} from '../wag.store';
 
 async function memoryStore(): Promise<MemoryStorageAdapter> {
   const store = new MemoryStorageAdapter();
@@ -221,6 +229,7 @@ describe('wagErrorResponse', () => {
     'policy_failed',
     'replayed',
     'agent_limit',
+    'agent_pending',
     'rate_limited',
     'replay_store_failed',
     'proof_required',
@@ -267,6 +276,7 @@ describe('wagErrorResponse', () => {
       retryAfterSeconds: 12,
     });
     expect(wagErrorResponse('replay_store_failed')).toMatchObject({ status: 503, retryAfterSeconds: 5 });
+    expect(wagErrorResponse('agent_pending')).toMatchObject({ status: 503, retryAfterSeconds: 5 });
     expect(wagErrorResponse('key_fetch_failed')).toMatchObject({ status: 503, retryAfterSeconds: 30 });
   });
 });
@@ -286,6 +296,8 @@ describe('claimWagKey', () => {
       exists: (key) => store.exists(key),
       incr: (key) => store.incr(key),
       decr: (key) => store.decr(key),
+      keys: (pattern) => store.keys(pattern),
+      mget: (keys) => store.mget(keys),
       set: async () => {
         throw new StorageNotSupportedError('set ifNotExists', 'kv');
       },
@@ -301,36 +313,180 @@ describe('claimWagKey', () => {
 });
 
 describe('admitWagAgent', () => {
-  it('admits at most maxAgents of ten agents arriving at once', async () => {
+  const countKey = 'wag-agent-count:acme';
+  const agentKeyOf = (sub: string) => `wag-agent:acme:${sha256Base64url(sub)}`;
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('admits exactly maxAgents of ten agents arriving at once', async () => {
     const store = await memoryStore();
-    const admitted = await Promise.all(
+    const admissions = await Promise.all(
       Array.from({ length: 10 }, (_, index) => admitWagAgent(store, 'acme', `agent-${index}`, 2)),
     );
-    expect(admitted.filter(Boolean)).toHaveLength(2);
+    expect(admissions.filter((admission) => admission === 'admitted')).toHaveLength(2);
+    expect(admissions.filter((admission) => admission === 'limit')).toHaveLength(8);
+  });
+
+  it('never admits more than maxAgents at once when the count has leaked', async () => {
+    const store = await memoryStore();
+    await store.set(countKey, '2');
+    const admissions = await Promise.all(
+      Array.from({ length: 10 }, (_, index) => admitWagAgent(store, 'acme', `agent-${index}`, 3)),
+    );
+    expect(admissions.filter((admission) => admission === 'admitted').length).toBeLessThanOrEqual(3);
+    expect(await store.keys('wag-agent:acme:*')).toHaveLength(
+      admissions.filter((admission) => admission === 'admitted').length,
+    );
   });
 
   it('keeps admitting a known agent', async () => {
     const store = await memoryStore();
-    expect(await admitWagAgent(store, 'acme', 'first', 1)).toBe(true);
-    expect(await admitWagAgent(store, 'acme', 'second', 1)).toBe(false);
-    expect(await admitWagAgent(store, 'acme', 'first', 1)).toBe(true);
+    expect(await admitWagAgent(store, 'acme', 'first', 1)).toBe('admitted');
+    expect(await admitWagAgent(store, 'acme', 'second', 1)).toBe('limit');
+    expect(await admitWagAgent(store, 'acme', 'first', 1)).toBe('admitted');
   });
 
-  it('counts the same new agent arriving twice at once as one', async () => {
+  it('admits an agent recorded before reservations existed', async () => {
     const store = await memoryStore();
-    const results = await Promise.all([
+    await claimWagKey(store, agentKeyOf('legacy'));
+    expect(await admitWagAgent(store, 'acme', 'legacy', 1)).toBe('admitted');
+  });
+
+  it('counts the same new agent arriving twice at once as one, the other told to retry', async () => {
+    const store = await memoryStore();
+    const admissions = await Promise.all([
       admitWagAgent(store, 'acme', 'same', 2),
       admitWagAgent(store, 'acme', 'same', 2),
     ]);
-    expect(results).toEqual([true, true]);
-    expect(await admitWagAgent(store, 'acme', 'other', 2)).toBe(true);
-    expect(await admitWagAgent(store, 'acme', 'third', 2)).toBe(false);
+    expect(admissions).toContain('admitted');
+    expect(admissions).not.toContain('limit');
+    expect(await store.get(countKey)).toBe('1');
+    expect(await admitWagAgent(store, 'acme', 'same', 2)).toBe('admitted');
+    expect(await admitWagAgent(store, 'acme', 'other', 2)).toBe('admitted');
+    expect(await admitWagAgent(store, 'acme', 'third', 2)).toBe('limit');
+  });
+
+  it('tells an agent another request is admitting to retry, never that the entry is full', async () => {
+    const store = await memoryStore();
+    await store.set(agentKeyOf('busy'), 'reserving:other-request', { ttlSeconds: WAG_AGENT_RESERVATION_TTL_SECONDS });
+    expect(await admitWagAgent(store, 'acme', 'busy', 1)).toBe('pending');
+  });
+
+  it('admits the same agent after the reservation TTL when a write failed after the count', async () => {
+    jest.useFakeTimers({ now: 1_000_000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    const store = await memoryStore();
+    jest.spyOn(store, 'setIfEquals').mockRejectedValueOnce(new Error('connection reset'));
+    jest.spyOn(store, 'deleteIfEquals').mockRejectedValueOnce(new Error('connection reset'));
+    await expect(admitWagAgent(store, 'acme', 'agent', 1)).rejects.toThrow('connection reset');
+    expect(await store.get(countKey)).toBe('1');
+    expect(await admitWagAgent(store, 'acme', 'agent', 1)).toBe('pending');
+
+    jest.advanceTimersByTime((WAG_AGENT_RESERVATION_TTL_SECONDS + 1) * 1000);
+    expect(await admitWagAgent(store, 'acme', 'agent', 1)).toBe('admitted');
+    expect(await store.get(countKey)).toBe('1');
+    expect(await admitWagAgent(store, 'acme', 'another', 1)).toBe('limit');
+  });
+
+  it('lets go of the reservation when the count fails, and never decrements', async () => {
+    const store = await memoryStore();
+    const incr = jest.spyOn(store, 'incr').mockRejectedValueOnce(new Error('connection reset'));
+    const decr = jest.spyOn(store, 'decr');
+    await expect(admitWagAgent(store, 'acme', 'agent', 1)).rejects.toThrow('connection reset');
+    expect(await store.keys('wag-agent:acme:*')).toEqual([]);
+    incr.mockRestore();
+    expect(await admitWagAgent(store, 'acme', 'agent', 1)).toBe('admitted');
+    expect(decr).not.toHaveBeenCalled();
+  });
+
+  it('keeps the count of a reservation that expired before it was finished, for a recount', async () => {
+    const store = await memoryStore();
+    jest.spyOn(store, 'setIfEquals').mockResolvedValueOnce(false);
+    expect(await admitWagAgent(store, 'acme', 'slow', 2)).toBe('pending');
+    expect(await store.get(countKey)).toBe('1');
+  });
+
+  it('admits a new agent once a recount takes back a leaked count', async () => {
+    const store = await memoryStore();
+    await store.set(countKey, '1');
+    expect(await admitWagAgent(store, 'acme', 'new', 1)).toBe('admitted');
+    expect(await store.get(countKey)).toBe('1');
+    expect(await admitWagAgent(store, 'acme', 'second', 1)).toBe('limit');
+  });
+
+  it('recounts at most once per interval', async () => {
+    jest.useFakeTimers({ now: 1_000_000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    const store = await memoryStore();
+    const keys = jest.spyOn(store, 'keys');
+    await store.set(countKey, '3');
+    expect(await admitWagAgent(store, 'acme', 'first', 1)).toBe('admitted');
+    expect(keys).toHaveBeenCalledTimes(1);
+
+    await store.set(countKey, '3');
+    expect(await admitWagAgent(store, 'acme', 'second', 1)).toBe('limit');
+    expect(keys).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(31_000);
+    expect(await admitWagAgent(store, 'acme', 'second', 1)).toBe('limit');
+    expect(keys).toHaveBeenCalledTimes(2);
+    expect(await store.get(countKey)).toBe('1');
   });
 
   it('keeps budgets per entry', async () => {
     const store = await memoryStore();
-    expect(await admitWagAgent(store, 'a', 'agent', 1)).toBe(true);
-    expect(await admitWagAgent(store, 'b', 'agent', 1)).toBe(true);
+    expect(await admitWagAgent(store, 'a', 'agent', 1)).toBe('admitted');
+    expect(await admitWagAgent(store, 'b', 'agent', 1)).toBe('admitted');
+  });
+
+  it('throws when the store has no compare-and-set', async () => {
+    const store = await memoryStore();
+    const noCompareAndSet: WagStore = {
+      get: (key) => store.get(key),
+      set: (key, value, options) => store.set(key, value, options),
+      exists: (key) => store.exists(key),
+      incr: (key) => store.incr(key),
+      decr: (key) => store.decr(key),
+      keys: (pattern) => store.keys(pattern),
+      mget: (keys) => store.mget(keys),
+      setIfAbsent: (key, value, options) => store.setIfAbsent(key, value, options),
+    };
+    await expect(admitWagAgent(noCompareAndSet, 'acme', 'agent', 1)).rejects.toBeInstanceOf(StorageNotSupportedError);
+  });
+});
+
+describe('repairWagAgentCount', () => {
+  it('never lowers the count below the live agent records, reservations included', async () => {
+    const store = await memoryStore();
+    await store.set('wag-agent-count:acme', '5');
+    await store.set('wag-agent:acme:a', 'admitted');
+    await store.set('wag-agent:acme:b', 'reserving:x', { ttlSeconds: 60 });
+    await store.set('wag-agent:acme-other:c', 'admitted');
+    expect(await repairWagAgentCount(store, 'acme', 3)).toBe(true);
+    expect(await store.get('wag-agent-count:acme')).toBe('2');
+  });
+
+  it('takes back only the leaked increments when the count moves during the recount', async () => {
+    const store = await memoryStore();
+    await store.set('wag-agent-count:acme', '4');
+    await store.set('wag-agent:acme:a', 'admitted');
+    const mget = store.mget.bind(store);
+    jest.spyOn(store, 'mget').mockImplementationOnce(async (keys) => {
+      const values = await mget(keys);
+      await store.incr('wag-agent-count:acme');
+      return values;
+    });
+    expect(await repairWagAgentCount(store, 'acme', 3)).toBe(true);
+    expect(await store.get('wag-agent-count:acme')).toBe('2');
+  });
+
+  it('leaves a count that is not above the records', async () => {
+    const store = await memoryStore();
+    await store.set('wag-agent-count:acme', '1');
+    await store.set('wag-agent:acme:a', 'admitted');
+    expect(await repairWagAgentCount(store, 'acme', 3)).toBe(false);
+    expect(await store.get('wag-agent-count:acme')).toBe('1');
   });
 });
 

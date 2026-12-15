@@ -10,6 +10,7 @@ export type WagEndpointRefusal =
   | WagRefusal
   | 'replayed'
   | 'agent_limit'
+  | 'agent_pending'
   | 'rate_limited'
   | 'replay_store_failed'
   | 'proof_required'
@@ -160,6 +161,10 @@ const WAG_ERROR_CATALOGUE: Readonly<Record<WagEndpointRefusal, WagErrorEntry>> =
   ),
   agent_limit: adminGrant(
     'The provider entry admits no more agents; an administrator of this server must raise the limit',
+  ),
+  agent_pending: unavailable(
+    'This server is still admitting this agent for another request; retry later',
+    RETRY_SOON_SECONDS,
   ),
   rate_limited: {
     status: 429,

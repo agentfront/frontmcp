@@ -4,7 +4,10 @@ import { randomUUID, sha256Base64url, StorageNotSupportedError, type StorageAdap
  * The storage operations the WAG replay record, agent cap and entry binding use.
  * @experimental
  */
-export type WagStore = Pick<StorageAdapter, 'get' | 'set' | 'exists' | 'incr' | 'decr' | 'setIfAbsent'>;
+export type WagStore = Pick<
+  StorageAdapter,
+  'get' | 'set' | 'exists' | 'incr' | 'decr' | 'keys' | 'mget' | 'setIfAbsent' | 'setIfEquals' | 'deleteIfEquals'
+>;
 
 /**
  * Where an entry's admitted agents are recorded: `wag-agent:<entry id>:<sha256(sub)>`.
@@ -19,10 +22,35 @@ export const WAG_AGENT_KEY_PREFIX = 'wag-agent:';
 export const WAG_AGENT_COUNT_KEY_PREFIX = 'wag-agent-count:';
 
 /**
+ * Where an entry's last recount of its agents is recorded: `wag-agent-repair:<entry id>`.
+ * @experimental
+ */
+export const WAG_AGENT_REPAIR_KEY_PREFIX = 'wag-agent-repair:';
+
+/**
+ * How long a new agent's reservation lives before it is finished, in seconds.
+ * @experimental
+ */
+export const WAG_AGENT_RESERVATION_TTL_SECONDS = 60;
+
+/**
+ * How often an entry's agent count may be recounted from its agent records, in seconds.
+ * @experimental
+ */
+export const WAG_AGENT_REPAIR_INTERVAL_SECONDS = 30;
+
+/**
  * Where a static entry's id is bound to its issuer, match and tenant: `wag-entry:<entry id>`.
  * @experimental
  */
 export const WAG_ENTRY_BINDING_KEY_PREFIX = 'wag-entry:';
+
+/** The value of an agent record once the agent is admitted. */
+const ADMITTED = 'admitted';
+/** The value prefix of an agent record a request is still admitting. */
+const RESERVING_PREFIX = 'reserving:';
+/** How many times a recount retries when the count moves under it. */
+const REPAIR_ATTEMPTS = 3;
 
 /**
  * Store `key` only where it is absent, and say whether this call stored it; a storage failure throws.
@@ -30,22 +58,21 @@ export const WAG_ENTRY_BINDING_KEY_PREFIX = 'wag-entry:';
  * @experimental
  */
 export async function claimWagKey(store: WagStore, key: string, ttlSeconds?: number): Promise<boolean> {
-  const value = randomUUID();
-  const options = ttlSeconds === undefined ? undefined : { ttlSeconds };
-  if (store.setIfAbsent) {
-    try {
-      return await store.setIfAbsent(key, value, options);
-    } catch (error) {
-      if (!(error instanceof StorageNotSupportedError)) throw error;
-    }
-  }
-  await store.set(key, value, { ifNotExists: true, ...options });
-  return (await store.get(key)) === value;
+  return claimWagKeyWithValue(store, key, randomUUID(), ttlSeconds);
 }
 
 /**
+ * The outcome of admitting an agent: admitted; refused at the entry's `maxAgents`; or pending, while another request
+ * is admitting the same agent, which the caller answers as a retry.
+ * @experimental
+ */
+export type WagAgentAdmission = 'admitted' | 'limit' | 'pending';
+
+/**
  * Admit an agent of an entry under `maxAgents`: a known agent always, a new one while fewer than `maxAgents` are known.
- * At most `maxAgents` distinct agents are admitted, however many requests run at once.
+ * A new agent is reserved with a TTL, counted, then recorded as admitted; a count left by a request that died between
+ * those steps is taken back by a later recount. At most `maxAgents` distinct agents are admitted.
+ * @throws StorageNotSupportedError when the store has no compare-and-set
  * @experimental
  */
 export async function admitWagAgent(
@@ -53,18 +80,95 @@ export async function admitWagAgent(
   entryId: string,
   sub: string,
   maxAgents: number,
-): Promise<boolean> {
+): Promise<WagAgentAdmission> {
   const agentKey = `${WAG_AGENT_KEY_PREFIX}${entryId}:${sha256Base64url(sub)}`;
+  const first = await reserveAndCount(store, entryId, agentKey, maxAgents);
+  if (first !== 'over') return first;
+  if (!(await repairWagAgentCount(store, entryId, maxAgents))) return 'limit';
+  const second = await reserveAndCount(store, entryId, agentKey, maxAgents);
+  return second === 'over' ? 'limit' : second;
+}
+
+/**
+ * Take back the increments of an entry's agent count that have no live agent record, at most once per
+ * {@link WAG_AGENT_REPAIR_INTERVAL_SECONDS}; the count never drops below the agents admitted or being admitted.
+ * @returns whether the count was lowered below `maxAgents`
+ * @experimental
+ */
+export async function repairWagAgentCount(store: WagStore, entryId: string, maxAgents: number): Promise<boolean> {
+  const repairKey = `${WAG_AGENT_REPAIR_KEY_PREFIX}${entryId}`;
+  if (!(await claimWagKey(store, repairKey, WAG_AGENT_REPAIR_INTERVAL_SECONDS))) return false;
+  const startedAt = Date.now();
   const countKey = `${WAG_AGENT_COUNT_KEY_PREFIX}${entryId}`;
-  if (await store.exists(agentKey)) return true;
-  const count = await store.incr(countKey);
-  if (count > maxAgents) {
-    await store.decr(countKey);
-    return store.exists(agentKey);
+  // The count is read before the records: an increment it holds has its record written already
+  const observed = parseCount(await store.get(countKey));
+  if (observed === undefined) return false;
+  const recordKeys = await store.keys(`${WAG_AGENT_KEY_PREFIX}${entryId}:*`);
+  const records = recordKeys.length === 0 ? [] : await store.mget(recordKeys);
+  const leaked = observed - records.filter((value) => value !== null).length;
+  if (leaked <= 0) return false;
+  for (let attempt = 0; attempt < REPAIR_ATTEMPTS; attempt++) {
+    // A recount that outlives its period could overlap the next one and take the same increments back twice
+    if (Date.now() - startedAt > (WAG_AGENT_REPAIR_INTERVAL_SECONDS * 1000) / 2) return false;
+    const current = attempt === 0 ? observed : parseCount(await store.get(countKey));
+    if (current === undefined || current < observed) return false;
+    const repaired = current - leaked;
+    if (await compareAndSet(store, countKey, String(current), String(repaired))) return repaired < maxAgents;
   }
-  // A request for the same new agent may have recorded it first; then this request's count is returned
-  if (!(await claimWagKey(store, agentKey))) await store.decr(countKey);
-  return true;
+  return false;
+}
+
+/** Reserve a new agent and count it; 'over' when the count passed `maxAgents` and the reservation was let go. */
+async function reserveAndCount(
+  store: WagStore,
+  entryId: string,
+  agentKey: string,
+  maxAgents: number,
+): Promise<WagAgentAdmission | 'over'> {
+  const recorded = await store.get(agentKey);
+  if (recorded !== null) return isReservation(recorded) ? 'pending' : 'admitted';
+  const reservation = `${RESERVING_PREFIX}${randomUUID()}`;
+  if (!(await claimWagKeyWithValue(store, agentKey, reservation, WAG_AGENT_RESERVATION_TTL_SECONDS))) {
+    const holder = await store.get(agentKey);
+    return holder !== null && !isReservation(holder) ? 'admitted' : 'pending';
+  }
+  const countKey = `${WAG_AGENT_COUNT_KEY_PREFIX}${entryId}`;
+  try {
+    const count = await store.incr(countKey);
+    if (count > maxAgents) {
+      await releaseReservation(store, agentKey, reservation);
+      return 'over';
+    }
+    // False when the reservation expired first: its increment stays for a recount to take back
+    return (await compareAndSet(store, agentKey, reservation, ADMITTED)) ? 'admitted' : 'pending';
+  } catch (error) {
+    // A failed write may have been applied: an increment left behind stays for a recount to take back
+    await releaseReservation(store, agentKey, reservation);
+    throw error;
+  }
+}
+
+function isReservation(value: string): boolean {
+  return value.startsWith(RESERVING_PREFIX);
+}
+
+function parseCount(value: string | null): number | undefined {
+  if (value === null || !/^-?\d+$/.test(value)) return undefined;
+  return Number(value);
+}
+
+async function compareAndSet(store: WagStore, key: string, expected: string, value: string): Promise<boolean> {
+  if (!store.setIfEquals) throw new StorageNotSupportedError('setIfEquals', 'WAG store');
+  return store.setIfEquals(key, expected, value);
+}
+
+/** Let go of a reservation where the write can fail: one left behind expires. */
+async function releaseReservation(store: WagStore, agentKey: string, reservation: string): Promise<void> {
+  try {
+    if (store.deleteIfEquals) await store.deleteIfEquals(agentKey, reservation);
+  } catch {
+    // The reservation expires after WAG_AGENT_RESERVATION_TTL_SECONDS
+  }
 }
 
 /**
@@ -114,16 +218,22 @@ export async function checkWagEntryBinding(store: WagStore, binding: WagEntryBin
   return recorded === value ? undefined : recorded;
 }
 
-async function claimWagKeyWithValue(store: WagStore, key: string, value: string): Promise<void> {
+async function claimWagKeyWithValue(
+  store: WagStore,
+  key: string,
+  value: string,
+  ttlSeconds?: number,
+): Promise<boolean> {
+  const options = ttlSeconds === undefined ? undefined : { ttlSeconds };
   if (store.setIfAbsent) {
     try {
-      await store.setIfAbsent(key, value);
-      return;
+      return await store.setIfAbsent(key, value, options);
     } catch (error) {
       if (!(error instanceof StorageNotSupportedError)) throw error;
     }
   }
-  await store.set(key, value, { ifNotExists: true });
+  await store.set(key, value, { ifNotExists: true, ...options });
+  return (await store.get(key)) === value;
 }
 
 function canonicalBinding(binding: WagEntryBinding): string {

@@ -15,6 +15,7 @@ import {
   wagReplayTtlSeconds,
   WagVerifier,
   type AssertionGrantsOptions,
+  type WagAgentAdmission,
   type WagClaims,
   type WagEndpointRefusal,
   type WagErrorResponse,
@@ -252,13 +253,15 @@ export class WagRedeemer {
   }
 
   private async admitAgent(store: WagStore, entry: WagGrantEntry, sub: string): Promise<void> {
-    let admitted: boolean;
+    let admission: WagAgentAdmission;
     try {
-      admitted = await admitWagAgent(store, entry.id, sub, entry.maxAgents ?? Number.POSITIVE_INFINITY);
+      admission = await admitWagAgent(store, entry.id, sub, entry.maxAgents ?? Number.POSITIVE_INFINITY);
     } catch (error) {
       throw new WagRefusalError('replay_store_failed', { cause: error });
     }
-    if (!admitted) throw new WagRefusalError('agent_limit');
+    if (admission === 'limit') throw new WagRefusalError('agent_limit');
+    // Another request is admitting this agent; the grant is not used yet, so the platform retries it
+    if (admission === 'pending') throw new WagRefusalError('agent_pending');
   }
 
   /** Claim the `jti` once per entry, after every other check and right before signing. */
@@ -311,7 +314,7 @@ export class WagRedeemer {
       genericErrors,
       ...(refusal.retryAfterSeconds !== undefined && { retryAfterSeconds: refusal.retryAfterSeconds }),
     });
-    if (response.status >= 500) {
+    if (response.status >= 500 && refusal.reason !== 'agent_pending') {
       this.deps.logger.error(`WAG redemption failed (${refusal.reason}): ${wagLogValue(rootCauseMessage(refusal))}`);
     }
     return response;

@@ -178,6 +178,8 @@ describe('WagRedeemer replay', () => {
       exists: (name) => kv.exists(name),
       incr: (name) => kv.incr(name),
       decr: (name) => kv.decr(name),
+      keys: (pattern) => kv.keys(pattern),
+      mget: (names) => kv.mget(names),
       set: async () => {
         throw new StorageNotSupportedError('set ifNotExists', 'kv');
       },
@@ -185,6 +187,39 @@ describe('WagRedeemer replay', () => {
     const { redeemer } = redeemerWith({ clock: { seconds: iat }, store: async () => noConditionalWrite });
     const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
     expect(result).toMatchObject({ refusal: { status: 503 } });
+  });
+});
+
+describe('WagRedeemer agent cap', () => {
+  it('asks the platform to retry while another request admits the same agent, and logs no error', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const store = await memory();
+    const { redeemer, logger, signed } = redeemerWith({
+      clock: { seconds: iat },
+      store: async () => store,
+      entry: { maxAgents: 1 },
+    });
+    jest.spyOn(store, 'get').mockImplementation(async (name) => (name.startsWith('wag-agent:') ? 'reserving:x' : null));
+
+    const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
+    expect(result).toMatchObject({
+      refusal: { status: 503, body: { error: 'temporarily_unavailable' }, retryAfterSeconds: 5 },
+    });
+    expect(signed).toEqual([]);
+    expect(await store.keys('wag-jti:*')).toEqual([]);
+    expect(logger.lines.some((line) => line.level === 'error')).toBe(false);
+  });
+
+  it('admits a new agent after a leaked count and refuses the next one at the limit', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const store = await memory();
+    await store.set('wag-agent-count:acme-agents', '1');
+    const { redeemer } = redeemerWith({ clock: { seconds: iat }, store: async () => store, entry: { maxAgents: 1 } });
+
+    expect(await redeemer.redeem(request(await grantAt(iat, iat + 60)))).toHaveProperty('token');
+    const second = await redeemer.redeem(request(await grantAt(iat, iat + 60, { sub: 'agent-8', jti: 'jti-2' })));
+    expect(second).toMatchObject({ refusal: { status: 400, body: { error: 'invalid_grant' } } });
+    expect(JSON.stringify(second)).toContain('raise the limit');
   });
 });
 
@@ -331,6 +366,19 @@ describe('prepareWagReplayStore', () => {
     const warnings = logger.lines.filter((line) => line.level === 'warn');
     expect(warnings).toHaveLength(1);
     expect(String(warnings[0].args[0])).toContain('standalone');
+  });
+
+  it('refuses a store without compare-and-set when an entry sets maxAgents', async () => {
+    const logger = new CapturingLogger();
+    const persistent = await memory();
+    jest
+      .spyOn(persistent, 'setIfEquals')
+      .mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'custom adapter'));
+    const setup = { persistent, allowPerInstanceReplay: false, deployment: 'standalone', logger, createMemory: memory };
+    await expect(prepareWagReplayStore({ ...setup, agentCapEntry: 'acme' })).rejects.toThrow(
+      "auth.assertionGrants entry 'acme' sets maxAgents",
+    );
+    await expect(prepareWagReplayStore(setup)).resolves.toBe(persistent);
   });
 
   it('keeps a persistent store with a conditional write, silently', async () => {

@@ -2149,6 +2149,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       deployment: getRuntimeContext().deployment,
       logger: this.logger,
       createMemory: () => this.createWagMemoryStore(),
+      agentCapEntry: entries.find((entry) => entry.maxAgents !== undefined)?.id,
     });
     await wag.bindStaticWagEntries(
       {

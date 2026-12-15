@@ -10,6 +10,14 @@ exports[`wagErrorResponse answers each reason from the fixed catalogue 1`] = `
     },
     "status": 400,
   },
+  "agent_pending": {
+    "body": {
+      "error": "temporarily_unavailable",
+      "error_description": "This server is still admitting this agent for another request; retry later",
+    },
+    "retryAfterSeconds": 5,
+    "status": 503,
+  },
   "alg_not_allowed": {
     "body": {
       "error": "invalid_grant",

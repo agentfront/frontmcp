@@ -149,6 +149,8 @@ export interface WagReplayStoreSetup {
   logger: FrontMcpLogger;
   /** A dedicated in-memory store, closed with the server. */
   createMemory: () => Promise<StorageAdapter>;
+  /** The id of an entry that sets `maxAgents`, whose agents are counted with compare-and-set writes. */
+  agentCapEntry?: string;
 }
 
 /**
@@ -172,6 +174,7 @@ export async function prepareWagReplayStore(setup: WagReplayStoreSetup): Promise
     );
     return setup.createMemory();
   }
+  if (setup.agentCapEntry !== undefined) await checkCompareAndSet(candidate, setup.agentCapEntry);
   const inMemory = persistent === undefined || persistent instanceof MemoryStorageAdapter;
   if (!inMemory) return candidate;
   const multiInstance = deployment === 'distributed' || deployment === 'serverless';
@@ -198,6 +201,31 @@ async function hasConditionalWrite(store: StorageAdapter): Promise<boolean> {
     if (error instanceof StorageNotSupportedError) return false;
     throw new WagStartupError(
       `The WAG replay store could not be probed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/** Refuse a store without compare-and-set when an entry counts its agents. */
+async function checkCompareAndSet(store: WagStore, entryId: string): Promise<void> {
+  const key = `wag-probe:${randomUUID()}`;
+  let swapped: boolean;
+  try {
+    await store.set(key, 'reserved', { ttlSeconds: 5 });
+    if (!store.setIfEquals || !store.deleteIfEquals) throw new StorageNotSupportedError('setIfEquals', 'WAG store');
+    swapped = await store.setIfEquals(key, 'reserved', 'admitted', { ttlSeconds: 5 });
+    await store.deleteIfEquals(key, 'admitted');
+  } catch (error) {
+    if (!(error instanceof StorageNotSupportedError)) {
+      throw new WagStartupError(
+        `The WAG replay store could not be probed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    swapped = false;
+  }
+  if (!swapped) {
+    throw new WagStartupError(
+      `auth.assertionGrants entry '${entryId}' sets maxAgents, and the token storage has no compare-and-set to count ` +
+        'its agents; use Redis or SQLite token storage, or remove maxAgents',
     );
   }
 }
