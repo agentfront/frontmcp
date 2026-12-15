@@ -11,6 +11,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import {
@@ -22,7 +23,7 @@ import {
   readerSubscriptionOf,
   type EventReader,
 } from '../event-gates';
-import { reauthorizeSubscriber } from '../event-reauthorization';
+import { reauthorizeSubscriber, reauthorizeWorkloadOwner } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { EventStream } from '../stream/event-stream';
 import { type EventStreams } from '../stream/event-streams';
@@ -189,6 +190,9 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
           arguments: subscriptionArguments,
           authInfo,
         }),
+      ...(isWorkloadOwned(reader.subscriber) && {
+        checkOwner: () => reauthorizeWorkloadOwner(this.scope, reader.subscriber),
+      }),
       refusalError: (reason) => refusedAccessError(dialect, reason),
       signal: this.input.signal,
       logger: this.logger,

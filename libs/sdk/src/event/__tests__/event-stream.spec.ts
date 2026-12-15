@@ -336,6 +336,73 @@ describe('EventStream', () => {
     });
   });
 
+  describe("of a WAG principal's reader", () => {
+    const entryRefused = { outcome: 'refused', reason: 'entry_disabled' };
+
+    it('checks the entry before every delivery, and ends with entry_disabled once it is not live', async () => {
+      const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValueOnce(entryRefused);
+      const { stream, buffer, received, reauthorize } = openable({}, { checkOwner });
+      await stream.open();
+
+      await stream.offer(buffer.append(occurrence('evt_live')));
+      await stream.offer(buffer.append(occurrence('evt_after_disable')));
+      await settle();
+
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(reauthorize).not.toHaveBeenCalled();
+      expect(methodsOf(received)).toEqual(['active', 'event', 'terminated']);
+      expect(received[1].params).toMatchObject({ eventId: 'evt_live' });
+      expect(received[2].params).toEqual({ error: entryDisabled, _meta: META });
+      expect(stream.isClosed).toBe(true);
+    });
+
+    it('neither delivers nor ends while the entry cannot be checked, and reports the gap once it can', async () => {
+      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValueOnce(granted);
+      const { stream, buffer, received, warn } = openable({}, { checkOwner });
+      await stream.open();
+
+      await stream.offer(buffer.append(occurrence('evt_unchecked')));
+      expect(stream.isClosed).toBe(false);
+      expect(warn).toHaveBeenCalledWith('The owner of stream sub_stream could not be checked', failed.error);
+      await stream.offer(buffer.append(occurrence('evt_checked')));
+      await settle();
+
+      expect(methodsOf(received)).toEqual(['active', 'active', 'event']);
+      expect(received[1].params).toMatchObject({ truncated: true });
+      expect(received[2].params).toMatchObject({ eventId: 'evt_checked' });
+    });
+
+    it('checks the entry before each replayed occurrence of a cursor', async () => {
+      const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValueOnce(entryRefused);
+      const { buffer } = openable();
+      const from = buffer.currentCursor();
+      buffer.append(occurrence('evt_replay_1'));
+      buffer.append(occurrence('evt_replay_2'));
+      const { stream, received } = openable({}, { checkOwner, buffer, cursor: from });
+
+      await stream.open();
+      await settle();
+
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(methodsOf(received)).toEqual(['active', 'event', 'terminated']);
+      expect(received[1].params).toMatchObject({ eventId: 'evt_replay_1' });
+    });
+
+    it('does not call check() once the entry is not live', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      const checkOwner = jest.fn().mockResolvedValue(entryRefused);
+      const { stream, received } = openable({ check }, { checkOwner });
+      await stream.open();
+      const callsAtOpen = check.mock.calls.length;
+
+      await settle(30_000);
+
+      expect(check.mock.calls.length).toBe(callsAtOpen);
+      expect(received[received.length - 1].params).toEqual({ error: entryDisabled, _meta: META });
+      expect(stream.isClosed).toBe(true);
+    });
+  });
+
   describe('of an event with check()', () => {
     it('keeps the cursor of check() when an occurrence published by name is offered', async () => {
       const check = jest.fn().mockResolvedValue({ events: [], cursor: 'upstream-5' });

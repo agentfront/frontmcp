@@ -48,6 +48,8 @@ export interface EventStreamOptions {
   reauthorizeEveryMs: number;
   /** Check the reader again: its event's `authorities`, then its `authorize()`. */
   reauthorize: () => Promise<EventReauthorization>;
+  /** Check a WAG reader's entry before each delivery; unset for a reader that is not a WAG principal. */
+  checkOwner?: () => Promise<EventReauthorization>;
   /** The error a stream whose reader was refused ends with, for the refusal's reason. */
   refusalError: (reason: string) => EventError;
   /** Ends the stream when the client cancels the request or disconnects. */
@@ -71,7 +73,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private lastAuthorizedAt = Date.now();
   /** The last check of the reader's access could not be made: nothing is delivered until one is. */
   private accessUnchecked = false;
-  /** Published events were held back while the access was unchecked. */
+  /** Published events were held back while the access or the reader's entry was unchecked. */
   private withheld = false;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private checkTimer?: ReturnType<typeof setTimeout>;
@@ -223,6 +225,14 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       this.withheld = true;
       return;
     }
+    if (!(await this.ownerAllows())) {
+      this.withheld = true;
+      return;
+    }
+    if (this.withheld) {
+      this.withheld = false;
+      this.pushActive(true);
+    }
     this.lastSequence = buffered.sequence;
     const occurrence = await this.occurrenceFor(buffered);
     if (!occurrence) return;
@@ -266,7 +276,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
 
   /** One turn of the `check()` loop: deliver what it found, report a gap, and schedule the next turn. */
   private async runCheck(): Promise<void> {
-    if (this.accessUnchecked) {
+    if (this.accessUnchecked || !(await this.ownerAllows())) {
       this.scheduleCheck(undefined);
       return;
     }
@@ -332,6 +342,23 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       }
     }
     this.push(EVENTS_NOTIFICATIONS.heartbeat, { cursor: this.cursor });
+  }
+
+  /**
+   * Whether the reader's WAG entry lets the stream deliver now. An entry no longer live ends the stream; one that could
+   * not be checked delivers nothing this time and ends nothing.
+   */
+  private async ownerAllows(): Promise<boolean> {
+    const { checkOwner } = this.options;
+    if (!checkOwner) return true;
+    const check = await checkOwner().catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
+    if (check.outcome === 'granted') return !this.closed;
+    if (check.outcome === 'refused') {
+      this.terminate(this.options.refusalError(check.reason));
+    } else {
+      this.options.logger.warn(`The owner of stream ${this.subscription.id} could not be checked`, check.error);
+    }
+    return false;
   }
 
   /** Deliver again after a check that could not be made; held-back events are reported as a gap from the cursor. */

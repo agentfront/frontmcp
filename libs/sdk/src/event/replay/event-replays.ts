@@ -34,6 +34,8 @@ export interface EventReplaysOptions {
   reauthorizeEveryMs: number;
   /** Check a subscription's owner again: the event's `authorities`, then its `authorize()`. */
   reauthorize: (event: EventEntry, record: EventSubscriptionRecord) => Promise<EventReauthorization>;
+  /** Check the WAG entry of a subscription's owner, on every turn; an owner that is not a WAG principal is granted. */
+  checkOwner: (record: EventSubscriptionRecord) => Promise<EventReauthorization>;
   /** End a subscription whose owner was refused for `reason`, as a publish does. */
   terminate: (record: EventSubscriptionRecord, reason: string) => Promise<void>;
   logger: FrontMcpLogger;
@@ -208,17 +210,17 @@ export class EventReplays {
   }
 
   /**
-   * Whether the owner of a subscription may still be read for: checked again once `reauthorizeEveryMs` passed. A
-   * refusal ends the subscription; a check that could not be made skips it this turn, its cursor where it was.
+   * Whether the owner of a subscription may still be read for: checked again once `reauthorizeEveryMs` passed, and a
+   * WAG principal's entry on every turn. A refusal ends the subscription; a check that could not be made skips it this
+   * turn, its cursor where it was.
    */
   private async isStillAuthorized(event: EventEntry, record: EventSubscriptionRecord): Promise<boolean> {
     const now = Date.now();
-    if (now - record.lastAuthorizedAt <= this.options.reauthorizeEveryMs) return true;
-    const check = await this.options
-      .reauthorize(event, record)
-      .catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
+    const isDue = now - record.lastAuthorizedAt > this.options.reauthorizeEveryMs;
+    const checking = isDue ? this.options.reauthorize(event, record) : this.options.checkOwner(record);
+    const check = await checking.catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
     if (check.outcome === 'granted') {
-      await this.options.store.update(record.id, { lastAuthorizedAt: now });
+      if (isDue) await this.options.store.update(record.id, { lastAuthorizedAt: now });
       return true;
     }
     if (check.outcome === 'failed') {

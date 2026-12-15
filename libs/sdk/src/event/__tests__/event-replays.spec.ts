@@ -63,6 +63,7 @@ async function harness(storage?: NamespacedStorage) {
   const warn = jest.fn();
   const logger = { child: () => ({ warn, info: jest.fn() }) };
   const reauthorize = jest.fn().mockResolvedValue({ outcome: 'granted' });
+  const checkOwner = jest.fn().mockResolvedValue({ outcome: 'granted' });
   const terminate = jest.fn(async (record: EventSubscriptionRecord) => {
     records.delete(record.id);
   });
@@ -75,6 +76,7 @@ async function harness(storage?: NamespacedStorage) {
     maxBodyBytes: 500,
     reauthorizeEveryMs: REAUTHORIZE_EVERY_MS,
     reauthorize,
+    checkOwner,
     terminate,
     logger: logger as never,
   });
@@ -89,6 +91,7 @@ async function harness(storage?: NamespacedStorage) {
     warn,
     acknowledge,
     reauthorize,
+    checkOwner,
     terminate,
     storage: leaseStorage,
   };
@@ -586,6 +589,49 @@ describe('EventReplays', () => {
       await jest.advanceTimersByTimeAsync(INTERVAL_MS);
       expect(reauthorize).toHaveBeenCalledTimes(3);
       expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 });
+      expect(records.get('sub_0001')?.replay?.cursor).toBe('2');
+      await replays.stop();
+    });
+  });
+
+  describe("checking a WAG principal's entry", () => {
+    const position = { cursor: '1', watermark: '1', pending: [] };
+
+    it('is done on every turn, within reauthorizeEveryMs too, and ends the subscription once it is not live', async () => {
+      const { replays, event, check, records, reauthorize, checkOwner, terminate } = await harness();
+      const agent = subscription({ replay: position });
+      records.set(agent.id, agent);
+      checkOwner
+        .mockResolvedValueOnce({ outcome: 'granted' })
+        .mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      check.mockResolvedValue({ events: [], cursor: '1' });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(check).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(INTERVAL_MS);
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(reauthorize).not.toHaveBeenCalled();
+      expect(terminate).toHaveBeenCalledWith(agent, 'entry_disabled');
+      expect(check).toHaveBeenCalledTimes(1);
+      await replays.stop();
+    });
+
+    it('skips the turn, its cursor where it was, while the entry cannot be checked', async () => {
+      const { replays, event, check, records, checkOwner, terminate } = await harness();
+      records.set('sub_0001', subscription({ replay: position }));
+      checkOwner.mockResolvedValueOnce({ outcome: 'failed', error: new Error('registry down') });
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(terminate).not.toHaveBeenCalled();
+      expect(records.get('sub_0001')?.replay).toEqual(position);
+
+      await jest.advanceTimersByTimeAsync(INTERVAL_MS);
       expect(records.get('sub_0001')?.replay?.cursor).toBe('2');
       await replays.stop();
     });
