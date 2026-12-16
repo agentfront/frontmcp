@@ -633,6 +633,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.providerConfigs.size > 0 ? 'sign_in_again' : {};
   }
 
+  /** Whether a grant naming its subject this way is used rather than refused so its user signs in again. */
+  acceptsGrantSubject(grant: GrantSubject): boolean {
+    return this.grantSubject(grant) !== 'sign_in_again';
+  }
+
   /** Whether a provider's users may be named by an issuer other than its own (`additionalIssuers`, `verifyIssuer`). */
   providerNamesOtherIssuers(providerId: string): boolean {
     const config = this.providerConfigs.get(providerId);

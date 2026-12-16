@@ -3,7 +3,7 @@ import 'reflect-metadata';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
-import { issuerSubjectIdentifier, serverSubjectIdentifier } from '@frontmcp/auth';
+import { issuerSubjectIdentifier, serverSubjectIdentifier, signIncrementalAuthTicket } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -503,5 +503,86 @@ describe('a local server with an upstream provider', () => {
     expect((await callerOf(server, refreshed.body['access_token'])).identity).toBe(
       `issuer-principal:${encodeURIComponent(PARTNER)}:${SUBJECT}`,
     );
+  });
+});
+
+describe('an incremental authorization started with a ticket', () => {
+  const githubProvider = {
+    id: 'github',
+    authorizeUrl: `${IDP}/github/authorize`,
+    tokenUrl: `${IDP}/token`,
+    userInfoEndpoint: `${IDP}/userinfo`,
+    clientId: 'desk-github',
+  };
+
+  function incrementalServer(providers: unknown[]) {
+    return serverWith({
+      mode: 'local',
+      ...(providers.length > 0 && { providers }),
+      incrementalAuth: { enabled: true },
+      consent: { enabled: true },
+      ...listedClient,
+    } as AuthConfig);
+  }
+
+  /** Authorize incrementally with a ticket for `SUBJECT`, then submit the page; returns the pending authorization. */
+  async function authorizeIncrementally(
+    scope: Scope,
+    server: TestFetchServer,
+    provenance: { subjectIssuer?: string; subjectOrigin?: 'issuer' | 'server' },
+  ) {
+    const auth = localAuthOf(scope);
+    const ticket = signIncrementalAuthTicket({ sub: SUBJECT, appId: 'desk', ...provenance }, auth.signingSecret ?? '');
+    const page = await httpGet(
+      server.handler,
+      authorizePath({
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT_URI,
+        scope: 'openid',
+        state: 'client-state',
+        mode: 'incremental',
+        app: 'desk',
+        ticket,
+      }),
+      HOST,
+    );
+    const pendingAuthId = /name="pending_auth_id" value="([^"]+)"/.exec(await page.text())?.[1] ?? '';
+    const pending = await auth.authorizationStore.getPendingAuthorization(pendingAuthId);
+    await postForm(server.handler, '/oauth/callback', { pending_auth_id: pendingAuthId }, HOST, {
+      origin: `http://${HOST}`,
+    });
+    return pending;
+  }
+
+  it('without who named its user is a full sign-in where such a grant is refused, and reads no consent', async () => {
+    const { server, scope } = await incrementalServer([githubProvider]);
+    const consentStore = localAuthOf(scope).consentStore;
+    const read = jest.spyOn(consentStore, 'get');
+    const written = jest.spyOn(consentStore, 'set');
+
+    const pending = await authorizeIncrementally(scope, server, {});
+
+    expect(pending?.isIncremental).toBe(false);
+    expect(pending?.incrementalSub).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('that names who named its user stays incremental', async () => {
+    const { server, scope } = await incrementalServer([githubProvider]);
+
+    const pending = await authorizeIncrementally(scope, server, { subjectOrigin: 'server' });
+
+    expect(pending?.isIncremental).toBe(true);
+    expect(pending?.incrementalSub).toBe(SUBJECT);
+  });
+
+  it('without who named its user stays incremental in local mode without providers', async () => {
+    const { server, scope } = await incrementalServer([]);
+
+    const pending = await authorizeIncrementally(scope, server, {});
+
+    expect(pending?.isIncremental).toBe(true);
+    expect(pending?.incrementalSub).toBe(SUBJECT);
   });
 });
