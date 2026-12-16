@@ -543,6 +543,24 @@ describe('EventStream', () => {
       expect(methodsOf(received)).toEqual(['active', 'event']);
     });
 
+    it('reports the gap once a check() turn finds the entry live after a published event was held back', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      let ownerCheck: typeof granted | typeof failed = granted;
+      const checkOwner = jest.fn().mockImplementation(async () => ownerCheck);
+      const { stream, buffer, received } = openable({ check }, { checkOwner, heartbeatMs: 60_000 });
+      await stream.open();
+      await settle();
+
+      ownerCheck = failed;
+      await stream.offer(buffer.append(occurrence('evt_unchecked')));
+      await settle();
+      ownerCheck = granted;
+      await settle(30_000);
+
+      expect(methodsOf(received)).toEqual(['active', 'event', 'active', 'event']);
+      expect(received[2].params).toMatchObject({ truncated: true });
+    });
+
     describe('whose entry cannot be checked, with events queued for a slow reader', () => {
       async function slowReader(checkOwner: jest.Mock) {
         const { stream, buffer } = openable({}, { checkOwner });

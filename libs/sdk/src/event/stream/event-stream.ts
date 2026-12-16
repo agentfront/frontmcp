@@ -344,7 +344,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** The heartbeat: the cursor to persist while nothing happens, and the moment access is checked again. */
   private async beat(): Promise<void> {
     if (this.closed) return;
-    if (this.ownerUnknown && (await this.ownerAllows())) this.reportWithheld();
+    if (this.ownerUnknown) await this.ownerAllows();
     if (this.closed) return;
     const now = Date.now();
     if (now - this.lastAuthorizedAt > this.options.reauthorizeEveryMs) {
@@ -375,7 +375,9 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     if (!checkOwner) return true;
     const check = await checkOwner().catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
     if (check.outcome === 'granted') {
+      const wasUnknown = this.ownerUnknown;
       this.ownerUnknown = false;
+      if (wasUnknown) this.reportWithheld();
       this.wake?.();
       return !this.closed;
     }
