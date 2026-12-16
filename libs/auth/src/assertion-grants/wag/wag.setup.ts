@@ -41,13 +41,9 @@ export function wagTenantSetupProblem(
   if (tenant === undefined) {
     return `auth.assertionGrants entry '${first.id}' names a tenant, so auth.tenant must name the claim that carries it`;
   }
-  const claim = wagTenantClaimFor(grants, tenant);
-  if (claim === undefined) {
-    return 'auth.tenant is a function, so auth.assertionGrants.tenantClaim must name the claim WAG tokens carry the tenant in';
-  }
-  if (WAG_TOKEN_RESERVED_CLAIMS.includes(claim) || Object.hasOwn(issuingServer, claim)) {
-    return `WAG tokens cannot carry their tenant in '${claim}', a claim they use for another value`;
-  }
+  const claimProblem = wagTenantClaimProblem(grants, tenant, issuingServer);
+  if (claimProblem !== undefined) return claimProblem;
+  const claim = wagTenantClaimFor(grants, tenant) as string;
   for (const entry of tenanted) {
     for (const value of tenantsOf(entry)) {
       if (readBackTenant(entry, claim, value, tenant, issuingServer) !== value) {
@@ -59,6 +55,33 @@ export function wagTenantSetupProblem(
     }
   }
   return undefined;
+}
+
+/** Why WAG tokens cannot carry a tenant in the claim `auth.tenant` names, or undefined when they can. */
+export function wagTenantClaimProblem(
+  grants: AssertionGrantsOptions,
+  tenant: TenantResolver,
+  issuingServer: Readonly<Record<string, unknown>>,
+): string | undefined {
+  const claim = wagTenantClaimFor(grants, tenant);
+  if (claim === undefined) {
+    return 'auth.tenant is a function, so auth.assertionGrants.tenantClaim must name the claim WAG tokens carry the tenant in';
+  }
+  if (WAG_TOKEN_RESERVED_CLAIMS.includes(claim) || Object.hasOwn(issuingServer, claim)) {
+    return `WAG tokens cannot carry their tenant in '${claim}', a claim they use for another value`;
+  }
+  return undefined;
+}
+
+/** Whether `auth.tenant` reads `value` back from a token of `entry` that carries it in `claim`. */
+export function wagTenantReadsBack(
+  entry: Pick<WagGrantEntry, 'id' | 'issuer'>,
+  claim: string,
+  value: string,
+  tenant: TenantResolver,
+  issuingServer: Readonly<Record<string, unknown>>,
+): boolean {
+  return readBackTenant(entry, claim, value, tenant, issuingServer) === value;
 }
 
 /**
@@ -83,7 +106,7 @@ function tenantsOf(entry: WagGrantEntry): string[] {
 
 /** The tenant `auth.tenant` reads from a sample WAG token of `entry` carrying `value` in `claim`. */
 function readBackTenant(
-  entry: WagGrantEntry,
+  entry: Pick<WagGrantEntry, 'id' | 'issuer'>,
   claim: string,
   value: string,
   tenant: TenantResolver,

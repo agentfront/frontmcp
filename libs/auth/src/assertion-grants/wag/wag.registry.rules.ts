@@ -74,6 +74,8 @@ export interface WagRegistryWriteLimits {
   production?: boolean;
   /** Whether the server writes a tenant into WAG tokens (`auth.tenant`); without it, entries name no tenant. */
   tenantsAllowed?: boolean;
+  /** Whether `auth.tenant` reads a tenant back from the WAG tokens that carry it; unset reads every tenant back. */
+  tenantReadsBack?: (tenant: string) => boolean;
 }
 
 /**
@@ -90,7 +92,8 @@ export function wagRegistryAddInput(
   const given = withoutUndefined(input as Record<string, unknown>) as unknown as WagRegistryEntryInput;
   const tenantProblems = tenantRuleProblems(given, actor);
   if (tenantProblems.length > 0) return { problems: tenantProblems };
-  const tenant = given.tenant ?? actor.tenant;
+  // An entry that maps aud_tenant values to tenants names no tenant of its own
+  const tenant = given.tenant ?? (given.audTenants === undefined ? actor.tenant : undefined);
   const entry: WagRegistryEntryInput = { ...given, ...(tenant !== undefined && { tenant }) };
   const problems = wagRegistryEntryProblems(entry, actor, limits);
   return problems.length > 0 ? { problems } : { entry };
@@ -149,6 +152,12 @@ export function wagRegistryEntryProblems(
   const problems = wagEntryProblems(asGrantEntry, { stored: true, production: limits.production });
   if (limits.tenantsAllowed === false && (entry.tenant !== undefined || entry.audTenants !== undefined)) {
     problems.push('tenant and audTenants need auth.tenant, the claim WAG tokens carry their tenant in');
+  }
+  const entryTenants = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
+  for (const tenant of new Set(entryTenants)) {
+    if (limits.tenantReadsBack?.(tenant) === false) {
+      problems.push(`auth.tenant does not read the tenant '${tenant}' back from the tokens of this entry`);
+    }
   }
   const ttlCap = Math.min(limits.maxAccessTokenTtlSeconds, WAG_MAX_ACCESS_TOKEN_TTL_SECONDS);
   if (entry.accessTokenTtlSeconds !== undefined && entry.accessTokenTtlSeconds > ttlCap) {

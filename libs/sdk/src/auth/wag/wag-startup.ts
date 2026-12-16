@@ -2,12 +2,15 @@ import {
   bindWagEntry,
   checkWagEntryBinding,
   claimWagKey,
-  WAG_PROFILE,
   wagEntryBindingOf,
+  wagTenantClaimFor,
+  wagTenantClaimProblem,
+  wagTenantReadsBack,
   wagTenantSetupProblem,
   type AssertionGrantsOptions,
   type TenantResolver,
   type WagGrantEntry,
+  type WagRegistry,
   type WagStore,
 } from '@frontmcp/auth';
 import {
@@ -234,8 +237,8 @@ export async function prepareWagRegistryStore(setup: WagRegistryStoreSetup): Pro
   const store = persistent ?? (await setup.memory());
   if (!(await hasCompareAndSet(store))) {
     throw new WagStartupError(
-      'auth.assertionGrants.registry needs a token storage with compare-and-set (Redis, Upstash, SQLite, Cloudflare D1 ' +
-        'or Durable Objects); this one has none (Cloudflare KV, for one)',
+      'auth.assertionGrants.registry needs a token storage with compare-and-set and conditional delete (Redis, ' +
+        'Upstash, SQLite, Cloudflare D1 or Durable Objects); this one has neither (Cloudflare KV, for one)',
     );
   }
   if (persistent !== undefined && !(persistent instanceof MemoryStorageAdapter)) return store;
@@ -252,13 +255,14 @@ export async function prepareWagRegistryStore(setup: WagRegistryStoreSetup): Pro
   return store;
 }
 
-/** Whether one insert and one compare-and-set succeed; false when the store has neither. */
+/** Whether one insert, one compare-and-set and one conditional delete succeed; false when the store lacks one. */
 async function hasCompareAndSet(store: StorageAdapter): Promise<boolean> {
   const key = `wag-registry-probe:${randomUUID()}`;
   try {
-    if (!store.setIfAbsent || !store.setIfEquals) return false;
+    if (!store.setIfAbsent || !store.setIfEquals || !store.deleteIfEquals) return false;
     if (!(await store.setIfAbsent(key, 'a', { ttlSeconds: 5 }))) return false;
-    return await store.setIfEquals(key, 'a', 'b', { ttlSeconds: 1 });
+    if (!(await store.setIfEquals(key, 'a', 'b', { ttlSeconds: 1 }))) return false;
+    return await store.deleteIfEquals(key, 'b');
   } catch (error) {
     if (error instanceof StorageNotSupportedError) return false;
     throw new WagStartupError(
@@ -313,7 +317,8 @@ export function wagRegistryPreviousSecrets(
   if (distinct.length > 0) {
     logger.warn(
       `auth.assertionGrants.registry.previousSecrets holds ${distinct.length} previous secret(s): registry records ` +
-        'sealed with one are read and sealed again with JWT_SECRET; remove them once no instance runs with them',
+        'sealed with one are read and sealed again with JWT_SECRET; remove them once startup logs that every record ' +
+        'is sealed with JWT_SECRET',
     );
   }
   return distinct;
@@ -324,7 +329,7 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 /**
- * Refuse a registry whose stored entries' tenant the server could not read back from the tokens it issues.
+ * Refuse a registry whose tenant claim WAG tokens cannot carry; each stored tenant is read back before its write.
  * @throws WagStartupError naming the setting to change
  * @experimental
  */
@@ -334,11 +339,41 @@ export function checkWagRegistryTenantSetup(
   issuingServer: Readonly<Record<string, unknown>>,
 ): void {
   if (!grants.registry || tenant === undefined) return;
-  const sample: WagGrantEntry = {
-    profile: WAG_PROFILE,
-    id: 'registry-check',
-    issuer: 'https://wip.invalid',
-    tenant: 'registry-check',
-  };
-  checkWagTenantSetup({ ...grants, issuers: [sample] }, tenant, issuingServer);
+  const problem = wagTenantClaimProblem(grants, tenant, issuingServer);
+  if (problem !== undefined) throw new WagStartupError(problem);
+}
+
+/** @experimental The check each registry write runs: `auth.tenant` reads the stored tenant back from a token. */
+export function wagRegistryTenantReadsBack(
+  grants: AssertionGrantsOptions,
+  tenant: TenantResolver | undefined,
+  issuingServer: Readonly<Record<string, unknown>>,
+): ((value: string) => boolean) | undefined {
+  const claim = tenant === undefined ? undefined : wagTenantClaimFor(grants, tenant);
+  if (tenant === undefined || claim === undefined) return undefined;
+  const writtenEntry = { id: 'registry-write', issuer: 'https://wip.invalid' };
+  return (value) => wagTenantReadsBack(writtenEntry, claim, value, tenant, issuingServer);
+}
+
+/** @experimental Refuse static WAG entries whose id a stored registry entry holds or held; ids are never reused. */
+export async function checkStaticIdsNotStored(registry: WagRegistry, entries: readonly WagGrantEntry[]): Promise<void> {
+  const taken = await registry.storedIdsAmong(entries.map((entry) => entry.id));
+  if (taken.length === 0) return;
+  throw new WagStartupError(
+    `auth.assertionGrants entry id '${taken.join("', '")}' is the id of a WAG registry entry; an entry id is never ` +
+      'reused, so give the static entry a new id',
+  );
+}
+
+/** @experimental Seal registry values found under `registry.previousSecrets` again, and log whether any remain. */
+export async function resealWagRegistry(registry: WagRegistry, logger: FrontMcpLogger): Promise<void> {
+  const notResealed = await registry.resealWithCurrentSecret();
+  if (notResealed === 0) {
+    logger.info('Every WAG registry record is sealed with JWT_SECRET; registry.previousSecrets can be removed');
+    return;
+  }
+  logger.warn(
+    `${notResealed} WAG registry value(s) are not sealed with JWT_SECRET yet: keep registry.previousSecrets, and ` +
+      'restart an instance once no instance runs an old secret',
+  );
 }

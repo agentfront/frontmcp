@@ -2211,11 +2211,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       allowedScopes: (this.options as { allowedScopes?: string[] }).allowedScopes,
       maxAccessTokenTtlSeconds: this.accessTokenTtlSeconds,
       tenantsAllowed: tenantClaim !== undefined,
+      tenantReadsBack: wag.wagRegistryTenantReadsBack(
+        grants,
+        this.tenantResolver(),
+        issuingServerClaim(this.serverName),
+      ),
       logger: this.logger,
       audit: (record) => this.logger.info('WAG registry write', { ...record }),
     });
     registry.onEntriesChanged((entryIds) => this.wagRedeemerImpl?.dropEntryKeys(entryIds));
+    await wag.checkStaticIdsNotStored(registry, wag.wagEntriesOf(grants));
     await registry.disableOverlapsWithStatic();
+    if (previousSecrets.length > 0) await wag.resealWagRegistry(registry, this.logger);
     this.wagRegistryImpl = registry;
     await this.providers.addDynamicProviders(
       wag.createWagRegistryProviders({

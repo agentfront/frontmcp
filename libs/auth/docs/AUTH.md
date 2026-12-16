@@ -924,7 +924,9 @@ secret:
 
 1. Deploy with the new secret in `previousSecrets`.
 2. Deploy with the new secret as `JWT_SECRET` and the old one in `previousSecrets`.
-3. Remove `previousSecrets` once no instance runs the old secret.
+3. Once no instance runs the old secret, start or restart one instance. Its startup seals every issuer and id record
+   again and logs whether any is still not sealed with `JWT_SECRET`; remove `previousSecrets` only after it logs that
+   every registry record is sealed with `JWT_SECRET`.
 
 ### Transparent mode
 

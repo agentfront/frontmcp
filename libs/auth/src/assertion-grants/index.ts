@@ -211,7 +211,14 @@ export {
   type WagClientCredentialsInput,
   type WagResourceMatcher,
 } from './wag/wag.request';
-export { wagEntriesOf, wagEntryBindingOf, wagTenantClaimFor, wagTenantSetupProblem } from './wag/wag.setup';
+export {
+  wagEntriesOf,
+  wagEntryBindingOf,
+  wagTenantClaimFor,
+  wagTenantClaimProblem,
+  wagTenantReadsBack,
+  wagTenantSetupProblem,
+} from './wag/wag.setup';
 export type {
   WagActivationRule,
   WagRegistryAction,

@@ -3,19 +3,23 @@ import {
   RegistryForbiddenError,
   WagRegistry,
   wagRegistryMacKey,
+  type WagRegistryActor,
   type WagRegistryAuditRecord,
 } from '@frontmcp/auth';
-import { CloudflareKvStorageAdapter, MemoryStorageAdapter } from '@frontmcp/utils';
+import { CloudflareKvStorageAdapter, MemoryStorageAdapter, StorageNotSupportedError } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../../common';
 import type { FrontMcpContext } from '../../../context/frontmcp-context';
 import { createAuthoritiesEngine } from '../../../front-mcp/authorities-engine';
 import { ContextWagRegistry, type WagRegistryContextDeps } from '../wag-registry.context';
 import {
+  checkStaticIdsNotStored,
   checkWagRegistrySecret,
   checkWagRegistryTenantSetup,
   prepareWagRegistryStore,
+  resealWagRegistry,
   wagRegistryPreviousSecrets,
+  wagRegistryTenantReadsBack,
   WagStartupError,
 } from '../wag-startup';
 
@@ -24,6 +28,8 @@ const ENTRY = {
   issuer: 'https://wip.example.com',
   jwks: { keys: [{ kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }] },
 };
+
+const ADMIN: WagRegistryActor = { sub: 'root', kind: 'person', registryAdmin: true, confirm: async () => true };
 
 const logger = { warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as FrontMcpLogger;
 
@@ -89,6 +95,29 @@ describe('ContextWagRegistry', () => {
     expect(elicit).toHaveBeenCalledTimes(1);
     expect(elicit.mock.calls[0]?.[0]).toContain("registry entry 'acme'");
     expect(audits).toMatchObject([{ action: 'add', actor: 'root', requestId: 'req-9' }]);
+  });
+
+  it('asks again for a second write in one MRTR exchange, with an answer key of its own', async () => {
+    const { deps } = await registryDeps();
+    const inputKeys: string[] = [];
+    const exchange = {
+      resolveElicitation: (_pending: unknown, inputKey: string) => {
+        inputKeys.push(inputKey);
+        return { status: 'accept' };
+      },
+    };
+    const ctx = contextOf({ sub: 'root', roles: ['registry-admin'], email: 'root@example.com' }, { kind: 'person' });
+    const registry = new ContextWagRegistry(
+      { ...ctx, getMrtrExchange: () => exchange } as unknown as FrontMcpContext,
+      deps,
+    );
+
+    await registry.add(ENTRY);
+    await registry.disable('acme');
+
+    expect(inputKeys).toHaveLength(2);
+    expect(new Set(inputKeys).size).toBe(2);
+    expect(inputKeys.every((inputKey) => inputKey.startsWith('wag-registry-confirm:'))).toBe(true);
   });
 
   it('refuses a machine caller', async () => {
@@ -192,6 +221,55 @@ describe('WAG registry startup', () => {
     expect(() => checkWagRegistryTenantSetup(grants, () => undefined, {})).toThrow(WagStartupError);
     expect(() => checkWagRegistryTenantSetup(grants, 'org', {})).not.toThrow();
   });
+
+  it('starts with a tenant function that knows only real tenants, and checks each tenant a write stores', () => {
+    const grants = { issuers: [], registry: { admins: [] }, tenantClaim: 'org' };
+    const knownTenants = (claims: Record<string, unknown>) => (claims['org'] === 'acme' ? 'acme' : undefined);
+
+    expect(() => checkWagRegistryTenantSetup(grants, knownTenants, {})).not.toThrow();
+    const readsBack = wagRegistryTenantReadsBack(grants, knownTenants, {});
+    expect(readsBack?.('acme')).toBe(true);
+    expect(readsBack?.('globex')).toBe(false);
+    expect(wagRegistryTenantReadsBack(grants, undefined, {})).toBeUndefined();
+  });
+
+  it('fails with a store that has compare-and-set but no conditional delete', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    jest.spyOn(store, 'deleteIfEquals').mockRejectedValue(new StorageNotSupportedError('deleteIfEquals', 'test'));
+
+    await expect(
+      prepareWagRegistryStore({ persistent: store, deployment: 'standalone', logger, memory: async () => store }),
+    ).rejects.toThrow('conditional delete');
+  });
+
+  it('refuses a static entry whose id a stored entry holds or held', async () => {
+    const { deps } = await registryDeps();
+    await deps.registry.add(ADMIN, ENTRY);
+
+    await expect(
+      checkStaticIdsNotStored(deps.registry, [{ profile: 'wag', id: 'acme', issuer: ENTRY.issuer }]),
+    ).rejects.toThrow("entry id 'acme' is the id of a WAG registry entry");
+    await expect(
+      checkStaticIdsNotStored(deps.registry, [{ profile: 'wag', id: 'fresh', issuer: ENTRY.issuer }]),
+    ).resolves.toBeUndefined();
+  });
+
+  it('says whether registry.previousSecrets can be removed after sealing values again', async () => {
+    const info = jest.fn();
+    const warn = jest.fn();
+    const sweepLogger = { info, warn } as unknown as FrontMcpLogger;
+    const { deps } = await registryDeps();
+
+    jest.spyOn(deps.registry, 'resealWithCurrentSecret').mockResolvedValueOnce(0).mockResolvedValueOnce(2);
+    await resealWagRegistry(deps.registry, sweepLogger);
+    await resealWagRegistry(deps.registry, sweepLogger);
+
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('registry.previousSecrets can be removed'));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('2 WAG registry value(s) are not sealed with JWT_SECRET'),
+    );
+  });
 });
 
 describe('wagRegistryPreviousSecrets', () => {
@@ -221,7 +299,8 @@ describe('wagRegistryPreviousSecrets', () => {
     expect(secrets).toEqual([new TextEncoder().encode(previous)]);
     expect(warnings).toEqual([
       'auth.assertionGrants.registry.previousSecrets holds 1 previous secret(s): registry records sealed with one are ' +
-        'read and sealed again with JWT_SECRET; remove them once no instance runs with them',
+        'read and sealed again with JWT_SECRET; remove them once startup logs that every record is sealed with ' +
+        'JWT_SECRET',
     ]);
     expect(warnings.join('\n')).not.toContain(previous);
   });

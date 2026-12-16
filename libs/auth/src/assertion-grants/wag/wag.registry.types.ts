@@ -48,7 +48,8 @@ export interface WagRegistryOptions {
   /**
    * Earlier values of `JWT_SECRET`, after a rotation: records and id claims sealed with one are still read, and sealed
    * again with `JWT_SECRET` when read or written (every instance reads every record at startup). Each is held to the
-   * `JWT_SECRET` length rule. Remove one once no instance runs with it and an instance has started since.
+   * `JWT_SECRET` length rule. Remove one once an instance started after the last one running it logs that every
+   * registry record is sealed with JWT_SECRET.
    */
   previousSecrets?: string[];
 }
@@ -145,8 +146,8 @@ export interface WagRegistryActor {
   registryAdmin: boolean;
   /** The request the call belongs to, for the audit record. */
   requestId?: string;
-  /** Asks the person to confirm a write; refused when it answers false. */
-  confirm?: (prompt: string) => Promise<boolean>;
+  /** Asks the person to confirm a write, `writeKey` naming that write and version; refused when it answers false. */
+  confirm?: (prompt: string, writeKey: string) => Promise<boolean>;
 }
 
 /**
