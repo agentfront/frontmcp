@@ -644,10 +644,16 @@ describe('WAG redemption at the token endpoint', () => {
     it('limits each IP to 600 workload grants a minute by default on a server with a wag entry', async () => {
       const server = await serverWith();
       const untrusted = await wag({ iss: 'https://unknown-wip.example' });
-      for (let index = 0; index < 600; index++) {
-        expect((await redeem(server, untrusted)).status).toBe(400);
+      // One instant, so the limiter never blends in a previous minute's count
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+      try {
+        for (let index = 0; index < 600; index++) {
+          expect((await redeem(server, untrusted)).status).toBe(400);
+        }
+        expect((await redeem(server, untrusted)).status).toBe(429);
+      } finally {
+        clock.mockRestore();
       }
-      expect((await redeem(server, untrusted)).status).toBe(429);
     });
 
     it('counts no ID-JAG and no unreadable assertion against the per-IP limit', async () => {
