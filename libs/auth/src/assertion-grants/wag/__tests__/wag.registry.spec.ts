@@ -217,6 +217,19 @@ describe('WagRegistry tenant rules', () => {
     expect(await problemsOf(registry.add(admin(), adminEntry({ tenant: 'A' })))).toBe('accepted');
   });
 
+  it('updates an entry whose stored tenant is no longer read back, and refuses a tenant the patch adds', async () => {
+    let readable = ['A'];
+    const { registry } = await harness({ tenantReadsBack: (tenant) => readable.includes(tenant) });
+    await registry.add(admin(), adminEntry({ audTenants: { 'acme-prod': 'A' } }));
+    readable = [];
+
+    expect(await problemsOf(registry.update(admin(), 'acme', { scopes: ['tickets:read'] }))).toBe('accepted');
+    const addsTenant = { audTenants: { 'acme-prod': 'A', 'acme-stage': 'B' } };
+    expect(await problemsOf(registry.update(admin(), 'acme', addsTenant))).toEqual([
+      "auth.tenant does not read the tenant 'B' back from the tokens of this entry",
+    ]);
+  });
+
   it("hides another tenant's entry from a tenant admin", async () => {
     const { registry } = await harness();
     await registry.add(tenantAdmin('A'), tenantEntry());

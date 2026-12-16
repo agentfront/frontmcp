@@ -118,13 +118,30 @@ export function wagRegistryPatchedInput(
   }
   const shapeProblems = inputShapeProblems(patch, true);
   if (shapeProblems.length > 0) return { problems: shapeProblems };
-  const merged = { ...inputFieldsOf(stored), ...(patch as WagRegistryEntryPatch) } as Record<string, unknown>;
+  const storedFields = inputFieldsOf(stored);
+  const merged = { ...storedFields, ...(patch as WagRegistryEntryPatch) } as Record<string, unknown>;
   // A field the patch sets to undefined is cleared
   const entry = withoutUndefined(merged) as unknown as WagRegistryEntryInput;
   const tenantProblems = tenantRuleProblems(entry, actor);
   if (tenantProblems.length > 0) return { problems: tenantProblems };
-  const problems = wagRegistryEntryProblems(entry, actor, limits);
+  const problems = wagRegistryEntryProblems(entry, actor, keepingStoredTenants(limits, storedFields));
   return problems.length > 0 ? { problems } : { entry };
+}
+
+/** The limits of an update, under which a tenant the entry already names is not read back again. */
+function keepingStoredTenants(
+  limits: WagRegistryWriteLimits,
+  storedFields: WagRegistryEntryInput,
+): WagRegistryWriteLimits {
+  const readsBack = limits.tenantReadsBack;
+  if (readsBack === undefined) return limits;
+  const storedTenants = new Set(entryTenantsOf(storedFields));
+  return { ...limits, tenantReadsBack: (tenant) => storedTenants.has(tenant) || readsBack(tenant) };
+}
+
+/** The tenants an entry names: its tenant, else the values of its audTenants. */
+function entryTenantsOf(entry: WagRegistryEntryInput): string[] {
+  return entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
 }
 
 /**
@@ -153,8 +170,7 @@ export function wagRegistryEntryProblems(
   if (limits.tenantsAllowed === false && (entry.tenant !== undefined || entry.audTenants !== undefined)) {
     problems.push('tenant and audTenants need auth.tenant, the claim WAG tokens carry their tenant in');
   }
-  const entryTenants = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
-  for (const tenant of new Set(entryTenants)) {
+  for (const tenant of new Set(entryTenantsOf(entry))) {
     if (limits.tenantReadsBack?.(tenant) === false) {
       problems.push(`auth.tenant does not read the tenant '${tenant}' back from the tokens of this entry`);
     }
