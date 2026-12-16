@@ -687,6 +687,30 @@ describe('EventReplays', () => {
       expect(records.get(agent.id)?.replay?.cursor).toBe('2');
       await replays.stop();
     });
+
+    it('keeps the maxAgeMs of a new subscription for the first read the loop makes once the entry can be checked', async () => {
+      const { replays, event, check, records, checkOwner, enqueue } = await harness();
+      const agent = subscription();
+      records.set(agent.id, agent);
+      checkOwner.mockResolvedValueOnce({ outcome: 'failed', error: new Error('registry down') });
+      const hourAgo = new Date(NOW - 3_600_000).toISOString();
+      check.mockResolvedValue({
+        events: [{ data: { ticketId: 't-old' }, timestamp: hourAgo }, { data: { ticketId: 't-new' } }],
+        cursor: '2',
+      });
+
+      await replays.begin(event, agent, '1', 60_000);
+      await jest.advanceTimersByTimeAsync(10_000);
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100, maxAgeMs: 70_000 });
+      expect(enqueue).toHaveBeenCalledTimes(2);
+      expect(bodyOf(enqueue, 0)).toMatchObject({ data: { ticketId: 't-new' } });
+      expect(enqueue.mock.calls[1][0]).toMatchObject({ kind: 'gap' });
+      expect(records.get(agent.id)?.replay?.notBefore).toBeUndefined();
+      await replays.stop();
+    });
   });
 
   describe('a refresh', () => {

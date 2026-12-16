@@ -134,9 +134,10 @@ export class EventReplays {
     maxAgeMs: number | undefined,
   ): Promise<EventReplayStep> {
     const start: EventReplayState = { cursor, watermark: cursor, pending: [] };
+    const deferred = cursor !== null && maxAgeMs !== undefined ? { ...start, notBefore: Date.now() - maxAgeMs } : start;
     const step = (await this.ownerAllows(record))
       ? await this.advance(event, record, start, maxAgeMs)
-      : { replay: start, truncated: false, hasMore: false };
+      : { replay: deferred, truncated: false, hasMore: false };
     await this.options.store.update(record.id, { replay: step.replay });
     if (step.failure) throw step.failure;
     return step;
@@ -306,8 +307,9 @@ export class EventReplays {
     const settled = await this.settled(replay);
     if (settled.pending.length >= MAX_PENDING_BATCHES) return { replay: settled, truncated: false, hasMore: false };
 
-    const floor = settled.cursor !== null && maxAgeMs !== undefined ? Date.now() - maxAgeMs : undefined;
-    const checked = await this.check(event, record, settled.cursor, floor === undefined ? undefined : maxAgeMs);
+    const now = Date.now();
+    const floor = settled.cursor !== null && maxAgeMs !== undefined ? now - maxAgeMs : settled.notBefore;
+    const checked = await this.check(event, record, settled.cursor, floor === undefined ? undefined : now - floor);
     if (!checked) return { replay: settled, truncated: false, hasMore: false };
 
     const alreadyQueued = settled.queuedAtCursor ?? 0;
@@ -327,7 +329,7 @@ export class EventReplays {
         return { replay: this.partlyQueued(settled, index, deliveryIds), truncated: false, hasMore: false, failure };
       }
     }
-    const { queuedAtCursor: _queued, ...read } = settled;
+    const { queuedAtCursor: _queued, notBefore: _floor, ...read } = settled;
     const batches = [...read.pending, { cursor: checked.cursor, deliveryIds }];
     return {
       replay: await this.settled({ ...read, cursor: checked.cursor, pending: batches }),
