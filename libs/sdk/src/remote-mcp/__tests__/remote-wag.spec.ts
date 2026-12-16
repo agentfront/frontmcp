@@ -37,6 +37,12 @@ interface FakeOptions {
   remoteAccepts?: (token: string) => boolean;
   /** The first MCP request a DPoP token makes is answered with `use_dpop_nonce`. */
   remoteAsksNonce?: boolean;
+  /** Serves the protected resource metadata at the origin's root instead of the remote's path. */
+  metadataAtRoot?: boolean;
+  /** The `resource` the protected resource metadata names; default: the remote's URL. */
+  resource?: string;
+  /** `grant_types_supported` of the authorization server, when it is not a list. */
+  grantTypesValue?: unknown;
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -75,15 +81,16 @@ function fakeNetwork(options: FakeOptions = {}) {
     const sent = await sentOf(input, init);
     asked.push(sent.url);
     const url = new URL(sent.url);
-    if (sent.url === 'https://mcp.example/.well-known/oauth-protected-resource/mcp') {
-      return json({ resource: REMOTE, authorization_servers: [named] });
+    const metadataPath = options.metadataAtRoot ? '' : '/mcp';
+    if (sent.url === `https://mcp.example/.well-known/oauth-protected-resource${metadataPath}`) {
+      return json({ resource: options.resource ?? REMOTE, authorization_servers: [named] });
     }
     if (url.pathname.startsWith('/.well-known/oauth-authorization-server')) {
       const issuer = `${url.origin}${url.pathname.slice('/.well-known/oauth-authorization-server'.length)}`;
       return json({
         issuer: options.metadataIssuer ?? issuer,
         token_endpoint: tokenEndpoint,
-        grant_types_supported: options.grantTypes ?? [JWT_BEARER_GRANT_TYPE],
+        grant_types_supported: options.grantTypesValue ?? options.grantTypes ?? [JWT_BEARER_GRANT_TYPE],
         ...(options.profiles !== null && {
           authorization_grant_profiles_supported: options.profiles ?? [WAG_GRANT_PROFILE],
         }),
@@ -254,6 +261,51 @@ describe('RemoteWagTokenSource: the authorization server a grant is for', () => 
     await expect(call(source)).rejects.toThrow(/does not list the jwt-bearer grant type/);
     expect(assertion).not.toHaveBeenCalled();
     expect(tokenRequests).toHaveLength(0);
+  });
+
+  it('refuses a grant_types_supported that is not a list, before calling the callback', async () => {
+    const { tokenRequests } = fakeNetwork({ grantTypesValue: JWT_BEARER_GRANT_TYPE });
+    const { source, assertion } = sourceOf();
+
+    await expect(call(source)).rejects.toThrow(/does not list the jwt-bearer grant type/);
+    expect(assertion).not.toHaveBeenCalled();
+    expect(tokenRequests).toHaveLength(0);
+  });
+
+  it("refuses metadata at the remote's path that names the origin as its resource", async () => {
+    const { tokenRequests } = fakeNetwork({ resource: 'https://mcp.example' });
+    const { source, assertion } = sourceOf();
+
+    await expect(call(source)).rejects.toThrow(/names no resource that is https:\/\/mcp\.example\/mcp/);
+    expect(assertion).not.toHaveBeenCalled();
+    expect(tokenRequests).toHaveLength(0);
+  });
+
+  it("asks for the origin when the origin's root metadata names it, and refuses root metadata naming the path", async () => {
+    const atOrigin = fakeNetwork({ metadataAtRoot: true, resource: 'https://mcp.example' });
+    await expect(call(sourceOf().source)).resolves.toMatchObject({ status: 200 });
+    expect(atOrigin.tokenRequests[0]?.form['resource']).toBe('https://mcp.example');
+    jest.restoreAllMocks();
+
+    const atPath = fakeNetwork({ metadataAtRoot: true });
+    await expect(call(sourceOf().source)).rejects.toThrow(/names no resource that is https:\/\/mcp\.example,/);
+    expect(atPath.tokenRequests).toHaveLength(0);
+  });
+
+  it.each([
+    ['a plain http remote in production', 'http://mcp.example/mcp', true],
+    ['a plain http loopback remote in production', 'http://127.0.0.1:4000/mcp', true],
+    ['a plain http remote on another host', 'http://mcp.example/mcp', false],
+  ])('refuses %s before any request', async (_case, remoteUrl, production) => {
+    const { asked } = fakeNetwork();
+    const assertion = grantCallback();
+    const source = new RemoteWagTokenSource('status', remoteUrl, { mode: 'wag', assertion }, { production });
+
+    await expect(source.send(remoteUrl, { method: 'POST' }, {})).rejects.toThrow(
+      /the remote URL must be an https URL.*, so no grant is asked for it/,
+    );
+    expect(asked).toHaveLength(0);
+    expect(assertion).not.toHaveBeenCalled();
   });
 
   it('refuses a remote without protected resource metadata', async () => {

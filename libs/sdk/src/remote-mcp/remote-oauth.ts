@@ -181,7 +181,7 @@ export function isResourceOf(resource: string, remote: URL): boolean {
 }
 
 /** True when `value` and `expected` are the same URL, but for a trailing slash and a fragment. */
-function isSameUrl(value: unknown, expected: string): boolean {
+export function isSameUrl(value: unknown, expected: string): boolean {
   if (typeof value !== 'string') return false;
   const spelling = (url: string) => {
     const parsed = new URL(url);

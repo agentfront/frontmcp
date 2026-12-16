@@ -15,7 +15,7 @@ import { isProduction } from '@frontmcp/utils';
 import type { FrontMcpLogger } from '../common';
 import type { RemoteDpopKey, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import { RemoteAuthError } from '../errors/remote.errors';
-import { firstJson, isResourceOf, wellKnownUrls } from './remote-oauth';
+import { firstJson, isSameUrl, wellKnownUrls } from './remote-oauth';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
 /** The identity a token is cached under when the config names none. */
@@ -338,20 +338,14 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     return this.server;
   }
 
-  /** Protected resource metadata, then the authorization server metadata whose `issuer` is the named one exactly. */
+  /** The remote URL under the token endpoint's https rule, its resource metadata, then the named server's metadata. */
   private async discoverServer(): Promise<WagServer> {
+    const remoteProblem = wagTokenEndpointProblem(this.remoteUrl, this.production());
+    if (remoteProblem) {
+      throw new RemoteAuthError(this.appId, `the remote URL ${remoteProblem}, so no grant is asked for it`);
+    }
     const remote = new URL(this.remoteUrl);
-    const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'));
-    if (!resourceMetadata) {
-      throw new RemoteAuthError(this.appId, 'the remote publishes no protected resource metadata, so no grant is sent');
-    }
-    const resource = resourceMetadata['resource'];
-    if (typeof resource !== 'string' || !isResourceOf(resource, remote)) {
-      throw new RemoteAuthError(
-        this.appId,
-        `the remote's protected resource metadata names no resource that is ${this.remoteUrl} or ${remote.origin}, so no grant is sent`,
-      );
-    }
+    const { resourceMetadata, resource } = await this.findResourceMetadata(remote);
     const servers = resourceMetadata['authorization_servers'];
     const named = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
     const configured = this.config.issuer;
@@ -394,7 +388,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       throw new RemoteAuthError(this.appId, `the token endpoint ${tokenEndpoint} ${endpointProblem}`);
     }
     const grantTypes = serverMetadata['grant_types_supported'];
-    if (Array.isArray(grantTypes) && !grantTypes.includes(JWT_BEARER_GRANT_TYPE)) {
+    if (grantTypes !== undefined && !(Array.isArray(grantTypes) && grantTypes.includes(JWT_BEARER_GRANT_TYPE))) {
       throw new RemoteAuthError(
         this.appId,
         `the authorization server ${issuer} does not list the jwt-bearer grant type, so no grant is sent`,
@@ -416,5 +410,26 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       }
     }
     return { tokenEndpoint, audience: issuer, resource };
+  }
+
+  /** The first resource metadata found; its `resource` must be the identifier its URL was built from (RFC 9728). */
+  private async findResourceMetadata(
+    remote: URL,
+  ): Promise<{ resourceMetadata: Record<string, unknown>; resource: string }> {
+    const metadataUrls = wellKnownUrls(remote, 'oauth-protected-resource');
+    for (const [index, metadataUrl] of metadataUrls.entries()) {
+      const resourceMetadata = await firstJson([metadataUrl]);
+      if (!resourceMetadata) continue;
+      const identifier = index === metadataUrls.length - 1 ? remote.origin : remote.href;
+      const resource = resourceMetadata['resource'];
+      if (typeof resource !== 'string' || !isSameUrl(resource, identifier)) {
+        throw new RemoteAuthError(
+          this.appId,
+          `the protected resource metadata at ${metadataUrl.href} names no resource that is ${identifier}, so no grant is sent`,
+        );
+      }
+      return { resourceMetadata, resource };
+    }
+    throw new RemoteAuthError(this.appId, 'the remote publishes no protected resource metadata, so no grant is sent');
   }
 }
