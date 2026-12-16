@@ -153,7 +153,7 @@ export interface PendingElicitFallback {
 
   /**
    * The only caller whose `sendElicitationResult` is accepted: `session:<id>` for the session the
-   * server verified, else `principal:<sub>` (see `resolveElicitationOwner`). A record without one
+   * server verified, else `caller:` and the signed-in principal (see `resolveElicitationOwner`). A record without one
    * (written before the field existed) accepts no result.
    */
   owner?: string;

@@ -45,13 +45,15 @@ export interface FallbackHandlerDeps {
  *
  * The session the server verified for the request (`authInfo.sessionId` from the transport,
  * `authInfo.extra.sessionId` from session verification, the same rule CONTEXT providers are cached
- * by), else the signed-in principal with its issuer and tenant (`principalScopeIdentity`). Never the
- * session id a request merely carries: under MCP 2026-07-28 that is whatever `mcp-session-id` the
- * caller sent, and the stateless transport gives every caller the same `__stateless__` id.
+ * by), else the signed-in principal with its issuer and tenant (`principalScopeIdentity`) behind
+ * `caller:`, which no `principal:<clientId>` owner recorded before callers had their issuer starts
+ * with. Never the session id a request merely carries: under MCP 2026-07-28 that is whatever
+ * `mcp-session-id` the caller sent, and the stateless transport gives every caller the same
+ * `__stateless__` id.
  *
  * @param requestContext - The request's `FrontMcpContext` (only its verified auth info is read)
- * @returns `session:<id>` or the principal's identity; undefined for an anonymous caller without a
- *   verified session, whom no later request can be tied to
+ * @returns `session:<id>` or `caller:<principal's identity>`; undefined for an anonymous caller
+ *   without a verified session, whom no later request can be tied to
  */
 export function resolveElicitationOwner(
   requestContext: { readonly authInfo?: Partial<AuthInfo> } | undefined,
@@ -67,7 +69,8 @@ export function resolveElicitationOwner(
     return `session:${session}`;
   }
 
-  return principalScopeIdentity(authInfo);
+  const principal = principalScopeIdentity(authInfo);
+  return principal === undefined ? undefined : `caller:${principal}`;
 }
 
 /**
