@@ -112,9 +112,13 @@ export class RemotePromptNotFoundError extends PublicMcpError {
 export class RemoteAuthError extends PublicMcpError {
   readonly appId: string;
   readonly details?: string;
+  /** The OAuth error code the remote's authorization server answered with, when well formed. */
+  readonly error?: string;
+  /** The remote authorization server's `error_description`: untrusted text, cleaned and cut to 200 characters. */
+  readonly errorDescription?: string;
   readonly mcpErrorCode = MCP_ERROR_CODES.UNAUTHORIZED;
 
-  constructor(appId: string, details?: string) {
+  constructor(appId: string, details?: string, remote: { error?: string; errorDescription?: string } = {}) {
     super(
       `Authentication failed for remote server "${appId}"${details ? `: ${details}` : ''}`,
       'REMOTE_AUTH_ERROR',
@@ -122,6 +126,8 @@ export class RemoteAuthError extends PublicMcpError {
     );
     this.appId = appId;
     this.details = details;
+    this.error = remote.error;
+    this.errorDescription = remote.errorDescription;
   }
 }
 

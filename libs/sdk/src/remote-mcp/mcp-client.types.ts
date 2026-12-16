@@ -28,6 +28,7 @@ import {
   type Transport,
 } from '@frontmcp/protocol';
 
+import type { RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import type { RemoteRequestScopes } from './remote-request-headers';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -221,7 +222,8 @@ export type McpRemoteAuthConfig =
       tokenUrl?: string;
       /** The authorization server the client credentials are for, whose published token endpoint is used */
       issuer?: string;
-    };
+    }
+  | RemoteWagAuthConfig;
 
 /**
  * Resolved authentication context for a remote call

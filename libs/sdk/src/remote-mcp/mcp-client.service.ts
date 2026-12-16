@@ -62,7 +62,9 @@ import {
   createRemoteRequestScopes,
   withRemoteRequestHeaders,
   type RemoteRequestScopes,
+  type RemoteTokenSource,
 } from './remote-request-headers';
+import { RemoteWagTokenSource } from './remote-wag';
 import {
   CircuitBreakerManager,
   CircuitOpenError,
@@ -136,7 +138,7 @@ export class McpClientService {
   private readonly connections: Map<string, McpClientConnection> = new Map();
   private readonly capabilities: Map<string, McpRemoteCapabilities> = new Map();
   private readonly configs: Map<string, McpConnectRequest> = new Map();
-  private readonly oauthSources: Map<string, RemoteOAuthTokenSource> = new Map();
+  private readonly tokenSources: Map<string, RemoteTokenSource> = new Map();
   private readonly options: Required<McpClientServiceOptions>;
   private readonly logger: FrontMcpLogger;
 
@@ -198,7 +200,7 @@ export class McpClientService {
 
     // Store config for reconnection
     this.configs.set(appId, request);
-    this.setUpOAuth(request);
+    this.setUpTokenSource(request);
 
     // Update status
     this.updateConnectionStatus(appId, 'connecting');
@@ -330,7 +332,7 @@ export class McpClientService {
     this.connections.delete(appId);
     this.capabilities.delete(appId);
     this.configs.delete(appId);
-    this.oauthSources.delete(appId);
+    this.tokenSources.delete(appId);
 
     this.updateConnectionStatus(appId, 'disconnected');
 
@@ -531,8 +533,11 @@ export class McpClientService {
         }
 
         const result = await this.withinTimeout(appId, toolName, () =>
-          withRemoteRequestHeaders(connection.requestScopes, callerHeaders, () =>
-            connection.client.callTool({ name: toolName, arguments: args }),
+          withRemoteRequestHeaders(
+            connection.requestScopes,
+            callerHeaders,
+            () => connection.client.callTool({ name: toolName, arguments: args }),
+            authContext?.authInfo,
           ),
         );
 
@@ -604,8 +609,11 @@ export class McpClientService {
     try {
       const callerHeaders = await this.callerHeaders(appId, authContext);
       const result = await this.withinTimeout(appId, uri, () =>
-        withRemoteRequestHeaders(connection.requestScopes, callerHeaders, () =>
-          connection.client.readResource({ uri }),
+        withRemoteRequestHeaders(
+          connection.requestScopes,
+          callerHeaders,
+          () => connection.client.readResource({ uri }),
+          authContext?.authInfo,
         ),
       );
 
@@ -651,8 +659,11 @@ export class McpClientService {
 
       const callerHeaders = await this.callerHeaders(appId, authContext);
       const result = await this.withinTimeout(appId, promptName, () =>
-        withRemoteRequestHeaders(connection.requestScopes, callerHeaders, () =>
-          connection.client.getPrompt({ name: promptName, arguments: args }),
+        withRemoteRequestHeaders(
+          connection.requestScopes,
+          callerHeaders,
+          () => connection.client.getPrompt({ name: promptName, arguments: args }),
+          authContext?.authInfo,
         ),
       );
 
@@ -736,9 +747,13 @@ export class McpClientService {
         }
 
       case 'oauth': {
-        const oauth = this.oauthSources.get(appId);
-        return oauth ? { Authorization: await oauth.authorization() } : {};
+        const oauth = this.tokenSources.get(appId);
+        return oauth instanceof RemoteOAuthTokenSource ? { Authorization: await oauth.authorization() } : {};
       }
+
+      case 'wag':
+        // The connection's fetch adds the token to each request, in the scheme it is bound to
+        return {};
 
       default:
         return {};
@@ -826,29 +841,34 @@ export class McpClientService {
     };
   }
 
-  /** Client credentials for a remote with `remoteAuth: { mode: 'oauth', clientId, clientSecret }`. */
-  private setUpOAuth(request: McpConnectRequest): void {
+  /** The token source of a remote with `remoteAuth` mode `oauth` or `wag`. */
+  private setUpTokenSource(request: McpConnectRequest): void {
     const { appId, auth } = request;
+    if (auth?.mode === 'wag') {
+      if (this.tokenSources.has(appId)) return;
+      this.tokenSources.set(appId, new RemoteWagTokenSource(appId, request.url, auth, { logger: this.logger }));
+      return;
+    }
     if (auth?.mode !== 'oauth') return;
     if (auth.clientId === undefined || auth.clientSecret === undefined) {
       this.logger.warn(`remoteAuth oauth for ${appId} has no clientId and clientSecret, so no credentials are sent`);
       return;
     }
-    if (this.oauthSources.has(appId)) return;
+    if (this.tokenSources.has(appId)) return;
     const { clientId, clientSecret, scope, tokenUrl, issuer } = auth;
-    this.oauthSources.set(
+    this.tokenSources.set(
       appId,
       new RemoteOAuthTokenSource(appId, request.url, { clientId, clientSecret, scope, tokenUrl, issuer }),
     );
   }
 
-  /** The `fetch` a transport to the remote sends through, with the connection's OAuth token when it has one. */
+  /** The `fetch` a transport to the remote sends through, with the connection's access token when it has one. */
   private remoteFetchOf(
     request: McpConnectRequest,
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
   ): typeof fetch {
-    return createRemoteRequestFetch(requestScopes, headers !== undefined, this.oauthSources.get(request.appId));
+    return createRemoteRequestFetch(requestScopes, headers !== undefined, this.tokenSources.get(request.appId));
   }
 
   /** Milliseconds one request to `appId` may take: its `transportOptions.timeout`, else 30 seconds. */

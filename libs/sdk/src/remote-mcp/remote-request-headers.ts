@@ -1,12 +1,24 @@
+import { type AuthInfo } from '@frontmcp/protocol';
 import { AsyncLocalStorage } from '@frontmcp/utils';
 
 import { retryAfterMsOf } from '../transport/mcp-20260728/client/mcp-stateless.client';
-import { type RemoteOAuthTokenSource } from './remote-oauth';
 import { remoteHttpFailureOf, type RemoteHttpFailure } from './resilience/retry';
 
 export interface RemoteRequestScope {
   headers: Record<string, string>;
+  /** The calling user's auth info, for a token source that keeps tokens per caller. */
+  authInfo?: Partial<AuthInfo>;
   refusal?: RemoteHttpFailure;
+}
+
+/** The access tokens of a remote: sends a request with a token, and handles the remote refusing it (HTTP 401). */
+export interface RemoteTokenSource {
+  send(
+    input: string | URL | Request,
+    init: RequestInit | undefined,
+    extra: Record<string, string>,
+    authInfo?: Partial<AuthInfo>,
+  ): Promise<Response>;
 }
 
 /**
@@ -29,8 +41,9 @@ export async function withRemoteRequestHeaders<T>(
   requestScopes: RemoteRequestScopes,
   headers: Record<string, string>,
   operation: () => Promise<T>,
+  authInfo?: Partial<AuthInfo>,
 ): Promise<T> {
-  const scope: RemoteRequestScope = { headers };
+  const scope: RemoteRequestScope = { headers, authInfo };
   try {
     return await requestScopes.run(scope, operation);
   } catch (error) {
@@ -54,27 +67,20 @@ function withRefusal(error: unknown, refusal: RemoteHttpFailure | undefined): un
  *
  * @param requestScopes - The connection's scopes, whose calls' headers the requests carry
  * @param connectionCarriesHeaders - Whether the connection sends its own headers (`transportOptions.headers`, static `remoteAuth`)
- * @param oauth - The OAuth token every request carries; a request the remote refuses with 401 is sent once more with a new token
+ * @param tokens - The access token every request carries, which handles the remote refusing it
  */
 export function createRemoteRequestFetch(
   requestScopes: RemoteRequestScopes,
   connectionCarriesHeaders: boolean,
-  oauth?: RemoteOAuthTokenSource,
+  tokens?: RemoteTokenSource,
 ): typeof fetch {
   return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const scope = requestScopes.getStore();
     const extra = scope?.headers ?? {};
-    const carriesCredentials = connectionCarriesHeaders || oauth !== undefined || Object.keys(extra).length > 0;
-    const send = async () => {
-      const credentials: Record<string, string> = oauth ? { authorization: await oauth.authorization() } : {};
-      return carriesCredentials ? fetch(input, withHeaders(init, { ...credentials, ...extra })) : fetch(input, init);
-    };
-    let response = await send();
-    if (oauth && response.status === 401) {
-      await response.body?.cancel().catch(() => undefined);
-      oauth.invalidate();
-      response = await send();
-    }
+    const carriesCredentials = connectionCarriesHeaders || tokens !== undefined || Object.keys(extra).length > 0;
+    let response: Response;
+    if (tokens) response = await tokens.send(input, init, extra, scope?.authInfo);
+    else response = carriesCredentials ? await fetch(input, withHeaders(init, extra)) : await fetch(input, init);
     if (scope && response.status >= 400) {
       scope.refusal = { status: response.status, retryAfterMs: retryAfterMsOf(response.headers.get('retry-after')) };
     }
@@ -82,7 +88,8 @@ export function createRemoteRequestFetch(
   };
 }
 
-function withHeaders(init: RequestInit | undefined, extra: Record<string, string>): RequestInit {
+/** `init` with `extra` headers set, following no redirect unless it already refuses them. */
+export function withHeaders(init: RequestInit | undefined, extra: Record<string, string>): RequestInit {
   const headers = new Headers(init?.headers);
   for (const [name, value] of Object.entries(extra)) headers.set(name, value);
   const redirect = init?.redirect === 'error' ? 'error' : 'manual';

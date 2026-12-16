@@ -136,6 +136,18 @@ export {
 } from './wag/wag.fetcher';
 export { WagKeySource, type WagKeyEntry, type WagKeySourceDeps } from './wag/wag.keys';
 export {
+  redeemWag,
+  requestWag,
+  WAG_REMOTE_TEXT_MAX_LENGTH,
+  WagTokenEndpointError,
+  wagRemoteErrorCode,
+  wagRemoteErrorText,
+  wagTokenEndpointProblem,
+  type WagRedemption,
+  type WagRequest,
+  type WagTokenEndpointRequest,
+} from './wag/wag.client';
+export {
   WagVerifier,
   type WagCheck,
   type WagClaims,
