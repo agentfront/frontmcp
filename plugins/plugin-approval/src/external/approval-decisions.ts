@@ -8,6 +8,7 @@ import type { FrontMcpLogger } from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { ApprovalError } from '../approval';
+import { isPrincipalFormId } from '../approval.identity';
 import { checkGrantAgainstPolicy } from '../approval/policy';
 import type { ApprovalRequirementLookup } from '../services/approval.service';
 import type { ApprovalStore, GrantApprovalOptions } from '../stores/approval-store.interface';
@@ -53,7 +54,10 @@ export interface ExternalDecision {
 
 /** A request's id: the same for every call of one caller to one tool, and naming neither. */
 export function pendingRequestKey(subject: Pick<DecisionSubject, 'toolId' | 'sessionId' | 'userId'>): string {
-  return sha256Hex(JSON.stringify([subject.toolId, subject.sessionId, subject.userId ?? null]));
+  const parts = [subject.toolId, subject.sessionId, subject.userId ?? null];
+  // A principal-form user's request id is tagged, so no request id from before it had that form can equal it.
+  const tagged = subject.userId !== undefined && isPrincipalFormId(subject.userId) ? ['caller', ...parts] : parts;
+  return sha256Hex(JSON.stringify(tagged));
 }
 
 /** The session, user and context a grant of `scope` is stored for, as `this.approval` stores it. */

@@ -22,6 +22,7 @@ import {
   normalizeGrantor,
   normalizeRevoker,
 } from '../approval';
+import { isPrincipalFormId } from '../approval.identity';
 import { grantorDelegationProblem } from '../approval/delegation';
 import { assertValidTtl } from '../approval/policy';
 import { auditFieldsOf, type ApprovalAuditSink } from '../audit/approval-audit';
@@ -70,6 +71,14 @@ const SINGLE_USE_STORAGE_MESSAGE =
 
 /** Suffix of the key of a time-limited approval granted without a context. */
 const TIME_LIMITED_KEY_SEGMENT = `scope:${ApprovalScope.TIME_LIMITED}`;
+
+/** The key part of a principal-form user id: no record kept before user ids had that form is under it. */
+const CALLER_KEY_SEGMENT = 'caller';
+
+/** The key part a user id is stored under: `caller` for a principal-form id, else `user` as always. */
+function userKeySegmentOf(userId: string): string {
+  return isPrincipalFormId(userId) ? CALLER_KEY_SEGMENT : 'user';
+}
 
 /** The session, user and context a key is built for, and whether it holds a time-limited approval. */
 interface KeyOwner {
@@ -225,7 +234,7 @@ export class ApprovalStorageStore implements ApprovalStore {
   private buildKey(toolId: string, owner: KeyOwner, encode = encodeKeyPart): string {
     const parts = [toolId];
     if (owner.sessionId) parts.push(`session:${encode(owner.sessionId)}`);
-    if (owner.userId) parts.push(`user:${encode(owner.userId)}`);
+    if (owner.userId) parts.push(`${userKeySegmentOf(owner.userId)}:${encode(owner.userId)}`);
     if (owner.context) parts.push(`ctx:${encode(owner.context.type)}:${encode(owner.context.identifier)}`);
     if (owner.timeLimited) parts.push(TIME_LIMITED_KEY_SEGMENT);
     return parts.join(':');
@@ -243,6 +252,11 @@ export class ApprovalStorageStore implements ApprovalStore {
       context,
       timeLimited: scope === ApprovalScope.TIME_LIMITED && !context,
     });
+  }
+
+  /** Whether a record with a principal-form user id was read from the key it is stored under now, not an earlier one. */
+  private isUnderItsOwnKey(key: string, record: ApprovalRecord): boolean {
+    return record.userId === undefined || !isPrincipalFormId(record.userId) || key === this.recordKey(record);
   }
 
   /** Whether `record` names exactly the session, user and context of `owner`, the owner of the key it was read from. */
@@ -312,7 +326,12 @@ export class ApprovalStorageStore implements ApprovalStore {
   private callerKeys(toolId: string, sessionId: string, userId?: string, context?: ApprovalContext): OwnedKey[] {
     const owners = new Map<string, KeyOwner>();
     for (const owner of this.callerOwners(sessionId, userId, context)) {
-      for (const key of [this.buildKey(toolId, owner), this.buildKey(toolId, owner, legacyKeyPart)]) {
+      const keys = [this.buildKey(toolId, owner)];
+      // A principal-form user id was never in a key written up to 1.12.0.
+      if (owner.userId === undefined || !isPrincipalFormId(owner.userId)) {
+        keys.push(this.buildKey(toolId, owner, legacyKeyPart));
+      }
+      for (const key of keys) {
         if (!owners.has(key)) owners.set(key, owner);
       }
     }
@@ -370,9 +389,9 @@ export class ApprovalStorageStore implements ApprovalStore {
     const keys = await this.storage.keys(pattern);
     const values = await this.storage.mget(keys);
 
-    for (const value of values) {
-      const approval = this.parseRecord(value);
-      if (!approval) continue;
+    for (let i = 0; i < keys.length; i++) {
+      const approval = this.parseRecord(values[i]);
+      if (!approval || !this.isUnderItsOwnKey(keys[i], approval)) continue;
 
       if (!query.includeExpired && this.isExpired(approval)) {
         continue;
@@ -471,6 +490,7 @@ export class ApprovalStorageStore implements ApprovalStore {
       const value = values[i];
       const record = this.parseRecord(value);
       if (value === null || !record || record.toolId !== toolId || record.state === ApprovalState.DENIED) continue;
+      if (!this.isUnderItsOwnKey(keys[i], record)) continue;
       if (context) {
         const sameSession = sessionId !== undefined && record.sessionId === sessionId;
         if (
