@@ -588,6 +588,47 @@ describe('EventStream', () => {
       expect(stream.isClosed).toBe(true);
     });
 
+    it('drops the events still queued for a reader whose entry is refused, and still sends terminated', async () => {
+      const checkOwner = jest
+        .fn()
+        .mockResolvedValueOnce(granted)
+        .mockResolvedValueOnce(granted)
+        .mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      const { stream, buffer } = openable({}, { checkOwner });
+      const unread = new EventStream({
+        ...(stream as unknown as { options: EventStreamOptions }).options,
+        signal: undefined,
+      });
+      await unread.open();
+
+      await unread.offer(buffer.append(occurrence('evt_queued_1')));
+      await unread.offer(buffer.append(occurrence('evt_queued_2')));
+      await unread.offer(buffer.append(occurrence('evt_after_disable')));
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+      expect(queued[1].params).toEqual({ error: entryDisabled, _meta: META });
+    });
+
+    it('drops the events still queued for a reader whose access is revoked, and still sends terminated', async () => {
+      const { stream, buffer, reauthorize } = openable({}, { heartbeatMs: 310_000 });
+      reauthorize.mockResolvedValue(refused);
+      const unread = new EventStream({
+        ...(stream as unknown as { options: EventStreamOptions }).options,
+        signal: undefined,
+      });
+      await unread.open();
+
+      await unread.offer(buffer.append(occurrence('evt_queued')));
+      await settle(310_000);
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+      expect(queued[1].params).toEqual({ error: accessRevoked, _meta: META });
+    });
+
     it('ends when the request is cancelled, and tells who listens once', async () => {
       const { stream, buffer, received, abort } = openable();
       const closed = jest.fn();

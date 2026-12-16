@@ -147,9 +147,13 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     return this.delivering;
   }
 
-  /** End the stream on the server's side: the client gets `terminated` with the reason, then the final frame. */
+  /** End a refused reader's stream: queued events are dropped, then `terminated` with the reason and the final frame. */
   terminate(error: EventError): void {
     if (this.closed) return;
+    const controlNotifications = this.queue.filter(
+      (notification) => notification.method !== EVENTS_NOTIFICATIONS.event,
+    );
+    this.queue.splice(0, this.queue.length, ...controlNotifications);
     this.push(EVENTS_NOTIFICATIONS.terminated, { error });
     this.close();
   }
