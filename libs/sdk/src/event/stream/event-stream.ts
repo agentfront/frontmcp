@@ -192,8 +192,12 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private async nextNotification(): Promise<IteratorResult<EventStreamNotification>> {
     for (;;) {
       const head = this.queue[0];
-      const isHeld = (this.accessUnchecked || this.ownerUnknown) && head?.method === EVENTS_NOTIFICATIONS.event;
+      const isEvent = head?.method === EVENTS_NOTIFICATIONS.event;
+      const isHeld = (this.accessUnchecked || this.ownerUnknown) && isEvent;
       if (head && !isHeld) {
+        // A queued event leaves only while the reader's WAG entry is still live; a refusal replaces the queue
+        if (isEvent && !this.closed && !(await this.ownerAllows())) continue;
+        if (this.queue[0] !== head) continue;
         this.queue.shift();
         return { value: head, done: false };
       }
@@ -229,7 +233,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.cursor = read.events.length === 0 ? endCursor : cursor;
     this.pushActive(read.truncated || replayed.length < read.events.length);
     for (const buffered of replayed) await this.deliver(buffered);
-    this.cursor = endCursor;
+    // Events held back while the reader's entry was unchecked stay after the cursor, so a reconnect replays them
+    if (!this.withheld) this.cursor = endCursor;
     this.lastSequence = endSequence;
   }
 
@@ -339,7 +344,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** The heartbeat: the cursor to persist while nothing happens, and the moment access is checked again. */
   private async beat(): Promise<void> {
     if (this.closed) return;
-    if (this.ownerUnknown) await this.ownerAllows();
+    if (this.ownerUnknown && (await this.ownerAllows())) this.reportWithheld();
     if (this.closed) return;
     const now = Date.now();
     if (now - this.lastAuthorizedAt > this.options.reauthorizeEveryMs) {
@@ -387,6 +392,12 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private resumeAfterCheck(): void {
     if (!this.accessUnchecked) return;
     this.accessUnchecked = false;
+    this.reportWithheld();
+  }
+
+  /** Report the events held back as a gap from the cursor, once both the access and the owner are checked. */
+  private reportWithheld(): void {
+    if (this.accessUnchecked || this.ownerUnknown) return;
     if (this.withheld) this.pushActive(true);
     this.withheld = false;
     this.wake?.();

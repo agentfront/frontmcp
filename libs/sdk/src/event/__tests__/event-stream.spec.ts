@@ -399,15 +399,18 @@ describe('EventStream', () => {
     const entryRefused = { outcome: 'refused', reason: 'entry_disabled' };
 
     it('checks the entry before every delivery, and ends with entry_disabled once it is not live', async () => {
-      const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValueOnce(entryRefused);
+      let live = true;
+      const checkOwner = jest.fn().mockImplementation(async () => (live ? granted : entryRefused));
       const { stream, buffer, received, reauthorize } = openable({}, { checkOwner });
       await stream.open();
 
       await stream.offer(buffer.append(occurrence('evt_live')));
+      await settle();
+      live = false;
       await stream.offer(buffer.append(occurrence('evt_after_disable')));
       await settle();
 
-      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(checkOwner).toHaveBeenCalledTimes(3);
       expect(reauthorize).not.toHaveBeenCalled();
       expect(methodsOf(received)).toEqual(['active', 'event', 'terminated']);
       expect(received[1].params).toMatchObject({ eventId: 'evt_live' });
@@ -416,7 +419,7 @@ describe('EventStream', () => {
     });
 
     it('neither delivers nor ends while the entry cannot be checked, and reports the gap once it can', async () => {
-      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValueOnce(granted);
+      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue(granted);
       const { stream, buffer, received, warn } = openable({}, { checkOwner });
       await stream.open();
 
@@ -433,6 +436,52 @@ describe('EventStream', () => {
 
     it('checks the entry before each replayed occurrence of a cursor', async () => {
       const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValueOnce(entryRefused);
+      const { stream: template, buffer } = openable();
+      const from = buffer.currentCursor();
+      buffer.append(occurrence('evt_replay_1'));
+      buffer.append(occurrence('evt_replay_2'));
+      const options = (template as unknown as { options: EventStreamOptions }).options;
+      const unread = new EventStream({ ...options, checkOwner, cursor: from, signal: undefined });
+
+      await unread.open();
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+    });
+
+    it('drops an event queued while the entry was live once a check before it is read refuses', async () => {
+      let live = true;
+      const checkOwner = jest.fn().mockImplementation(async () => (live ? granted : entryRefused));
+      const { stream: template, buffer } = openable();
+      const options = (template as unknown as { options: EventStreamOptions }).options;
+      const unread = new EventStream({ ...options, checkOwner, signal: undefined });
+      await unread.open();
+      await unread.offer(buffer.append(occurrence('evt_queued_while_live')));
+
+      live = false;
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+      expect(queued[1].params).toEqual({ error: entryDisabled, _meta: META });
+    });
+
+    it('reports the gap at the heartbeat whose check of the entry grants after one that could not be made', async () => {
+      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue(granted);
+      const { stream, buffer, received } = openable({}, { checkOwner });
+      await stream.open();
+
+      await stream.offer(buffer.append(occurrence('evt_unchecked')));
+      await settle(HEARTBEAT_MS);
+
+      expect(methodsOf(received)).toEqual(['active', 'active', 'heartbeat']);
+      expect(received[1].params).toMatchObject({ truncated: true });
+    });
+
+    it('keeps the cursor before replayed occurrences held back while the entry cannot be checked', async () => {
+      const checkOwner = jest.fn().mockResolvedValue(failed);
       const { buffer } = openable();
       const from = buffer.currentCursor();
       buffer.append(occurrence('evt_replay_1'));
@@ -440,11 +489,11 @@ describe('EventStream', () => {
       const { stream, received } = openable({}, { checkOwner, buffer, cursor: from });
 
       await stream.open();
-      await settle();
+      await settle(HEARTBEAT_MS);
 
-      expect(checkOwner).toHaveBeenCalledTimes(2);
-      expect(methodsOf(received)).toEqual(['active', 'event', 'terminated']);
-      expect(received[1].params).toMatchObject({ eventId: 'evt_replay_1' });
+      expect(methodsOf(received)).toEqual(['active', 'heartbeat']);
+      expect(received[1].params).toMatchObject({ cursor: from });
+      expect(buffer.currentCursor()).not.toBe(from);
     });
 
     it('does not call check() once the entry is not live', async () => {
@@ -538,8 +587,9 @@ describe('EventStream', () => {
         expect(await isAnswered(held)).toBe(false);
 
         await settle(HEARTBEAT_MS);
-        expect(checkOwner).toHaveBeenCalledTimes(3);
+        expect(checkOwner).toHaveBeenCalledTimes(4);
         expect((await held).value?.params).toMatchObject({ eventId: 'evt_queued' });
+        expect((await reader.next()).value?.params).toMatchObject({ truncated: true });
         expect((await reader.next()).value?.method).toBe('notifications/events/heartbeat');
       });
 
