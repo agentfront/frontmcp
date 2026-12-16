@@ -607,6 +607,46 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     }
   }, 60_000);
 
+  it('holds the events queued for a slow stream reader while its access cannot be checked, then sends them all', async () => {
+    const stream = await openStream(second, await agentToken(), 'ledger.changed', { tag: 'flood-policy' });
+    const messages: StreamMessage[] = [];
+    const eventNumbers = () =>
+      messages
+        .filter((message) => message.method === 'notifications/events/event')
+        .map((message) => (message.params?.['data'] as { n: number }).n);
+    let reading: Promise<void> | undefined;
+    try {
+      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(250)) {
+        if ((await ledgerChecks('flood-policy')).includes('9')) break;
+      }
+      expect(await ledgerChecks('flood-policy')).toContain('9');
+
+      // authorize() throws a plain error: the next check of the reader's access cannot be made
+      await callTool(second, rootToken, 'policy-service', { down: true });
+      try {
+        await sleep(4_500);
+        reading = (async () => {
+          for (let message = await stream.next(); message; message = await stream.next()) messages.push(message);
+        })().catch(() => undefined);
+        await sleep(3_000);
+        const whileUnchecked = eventNumbers().length;
+        expect(whileUnchecked).toBeLessThan(200);
+        await sleep(1_000);
+        expect(eventNumbers()).toHaveLength(whileUnchecked);
+      } finally {
+        await callTool(second, rootToken, 'policy-service', { down: false });
+      }
+
+      for (let deadline = Date.now() + 15_000; eventNumbers().length < 200 && Date.now() < deadline;) {
+        await sleep(250);
+      }
+      expect(eventNumbers()).toEqual(Array.from({ length: 200 }, (_, index) => index));
+    } finally {
+      await stream.close();
+      await reading;
+    }
+  }, 60_000);
+
   it('does not start the next run of an agent job once its entry is removed', async () => {
     const started = (
       await callTool(second, await agentToken(), 'execute_job', {

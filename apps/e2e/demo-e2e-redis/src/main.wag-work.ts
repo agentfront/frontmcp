@@ -23,6 +23,9 @@ const redisUrl = process.env['REDIS_URL'] ?? 'redis://localhost:6379';
     webhook: { unsafeAllowLocalCallbacks: true, delivery: { backoffMs: 6_000, maxBackoffMs: 12_000 } },
     // An upstream read by check() is read every second
     poll: { nextPollMs: 1_000 },
+    // A stream checks its reader's access again at the first heartbeat 2 s after the last check
+    push: { heartbeatMs: 1_000 },
+    subscriptions: { reauthorizeEveryMs: 2_000 },
   },
   // The runs live on Redis, where a detached run's own process reads and writes them
   jobs: {

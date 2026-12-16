@@ -12,6 +12,9 @@ export const reportReady = event({
 const ledgerChecks: Array<{ tag: string; cursor: string | null }> = [];
 const FLOOD_FILLER = 'x'.repeat(100_000);
 
+/** Whether the policy service authorize() asks is down: a check of a reader's access cannot then be made. */
+let policyServiceDown = false;
+
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -44,6 +47,9 @@ export const ledgerChanged = event({
     }
     if (args.tag === 'rounds' && position > 1) return { events: [], cursor };
     return { events: [{ data: { n: position } }], cursor: String(position + 1) };
+  },
+  async authorize(args) {
+    if (policyServiceDown && args.tag.endsWith('-policy')) throw new Error('the policy service is down');
   },
   async onSubscribe(args) {
     if (args.tag.startsWith('slow-')) await pause(3_000);
@@ -137,12 +143,24 @@ class LedgerChecksTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'policy-service',
+  description: "Take down or bring back the policy service ledger.changed's authorize() asks",
+  inputSchema: { down: z.boolean() },
+})
+class PolicyServiceTool extends ToolContext {
+  async execute({ down }: { down: boolean }) {
+    policyServiceDown = down;
+    return { down };
+  }
+}
+
 @App({
   id: 'wag-work',
   name: 'WAG work',
   events: [reportReady, ledgerChanged],
   jobs: [NightlyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
-  tools: [PublishReportTool, ReportAttemptsTool, LedgerChecksTool],
+  tools: [PublishReportTool, ReportAttemptsTool, LedgerChecksTool, PolicyServiceTool],
 })
 export class WagWorkApp {}

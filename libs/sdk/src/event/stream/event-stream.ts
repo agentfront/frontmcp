@@ -71,7 +71,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private closed = false;
   private cursor: string | null;
   private lastAuthorizedAt = Date.now();
-  /** The last check of the reader's access could not be made: nothing is delivered until one is. */
+  /** The last check of the reader's access could not be made: nothing is delivered or dequeued until one is. */
   private accessUnchecked = false;
   /** Published events were held back while the access or the reader's entry was unchecked. */
   private withheld = false;
@@ -188,18 +188,18 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     };
   }
 
-  /** The next queued notification, waiting while the stream is open; an event waits while the entry is unknown. */
+  /** The next queued notification, waiting while the stream is open; an event waits while the reader is unchecked. */
   private async nextNotification(): Promise<IteratorResult<EventStreamNotification>> {
     for (;;) {
       const head = this.queue[0];
-      const isHeld = this.ownerUnknown && head?.method === EVENTS_NOTIFICATIONS.event;
+      const isHeld = (this.accessUnchecked || this.ownerUnknown) && head?.method === EVENTS_NOTIFICATIONS.event;
       if (head && !isHeld) {
         this.queue.shift();
         return { value: head, done: false };
       }
       if (this.closed) {
         if (!head) return { value: undefined, done: true };
-        // A stream that ends while its reader's entry is unknown sends none of the events it held
+        // A stream that ends while its reader is unchecked sends none of the events it held
         this.queue.shift();
         continue;
       }
@@ -389,6 +389,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.accessUnchecked = false;
     if (this.withheld) this.pushActive(true);
     this.withheld = false;
+    this.wake?.();
   }
 
   /** Queue the confirmation of the stream, or of a gap in it, with the cursor delivery continues from. */

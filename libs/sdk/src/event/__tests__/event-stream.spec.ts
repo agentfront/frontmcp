@@ -80,6 +80,14 @@ async function settle(ms = 0): Promise<void> {
   await jest.advanceTimersByTimeAsync(ms);
 }
 
+/** Whether a pending read of the stream was answered once the timers and promises settled. */
+async function isAnswered(next: Promise<unknown>): Promise<boolean> {
+  let answered = false;
+  void next.then(() => (answered = true));
+  await settle();
+  return answered;
+}
+
 function methodsOf(received: EventStreamNotification[]): string[] {
   return received.map((notification) => notification.method.replace('notifications/events/', ''));
 }
@@ -334,6 +342,57 @@ describe('EventStream', () => {
       expect(reauthorize).toHaveBeenCalledTimes(2);
       expect(methodsOf(received).filter((method) => method === 'active')).toHaveLength(1);
     });
+
+    describe('whose access cannot be checked, with events queued for a slow reader', () => {
+      async function slowReader(nextCheck: object) {
+        const { stream, buffer, reauthorize } = openable({}, { heartbeatMs: 310_000 });
+        reauthorize.mockResolvedValueOnce(failed).mockResolvedValueOnce(nextCheck);
+        const unread = new EventStream({
+          ...(stream as unknown as { options: EventStreamOptions }).options,
+          signal: undefined,
+        });
+        await unread.open();
+        await unread.offer(buffer.append(occurrence('evt_queued')));
+        await settle(310_000);
+        const reader = unread[Symbol.asyncIterator]();
+        expect((await reader.next()).value?.method).toBe('notifications/events/active');
+        return { unread, reader };
+      }
+
+      it('holds the queued events, and sends them in order once a later check grants', async () => {
+        const { reader } = await slowReader(granted);
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await settle(310_000);
+        expect((await held).value?.params).toMatchObject({ eventId: 'evt_queued' });
+        expect((await reader.next()).value?.method).toBe('notifications/events/heartbeat');
+      });
+
+      it('drops the held events and sends terminated once a later check refuses', async () => {
+        const { reader } = await slowReader(refused);
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await settle(310_000);
+        expect((await held).value?.method).toBe('notifications/events/heartbeat');
+        expect((await reader.next()).value).toMatchObject({
+          method: 'notifications/events/terminated',
+          params: { error: accessRevoked },
+        });
+        expect((await reader.next()).done).toBe(true);
+      });
+
+      it('drops the held events when the stream ends before a check grants', async () => {
+        const { unread } = await slowReader(granted);
+
+        unread.close();
+        const queued: EventStreamNotification[] = [];
+        for await (const notification of unread) queued.push(notification);
+
+        expect(methodsOf(queued)).toEqual(['heartbeat']);
+      });
+    });
   });
 
   describe("of a WAG principal's reader", () => {
@@ -446,13 +505,6 @@ describe('EventStream', () => {
         await unread.offer(buffer.append(occurrence('evt_queued')));
         await unread.offer(buffer.append(occurrence('evt_unchecked')));
         return { unread, buffer, reader: unread[Symbol.asyncIterator]() };
-      }
-
-      async function isAnswered(next: Promise<unknown>): Promise<boolean> {
-        let answered = false;
-        void next.then(() => (answered = true));
-        await settle();
-        return answered;
       }
 
       it('holds the queued events, and sends them once a check of the next delivery grants', async () => {
