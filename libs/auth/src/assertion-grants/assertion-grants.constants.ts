@@ -9,6 +9,12 @@ export const GRANT_PROFILE_URN_PREFIX = 'urn:ietf:params:oauth:grant-profile:';
 /** The profile of Identity Assertion JWT Authorization Grants (ID-JAG, SEP-990). */
 export const ID_JAG_PROFILE = 'id-jag';
 
+/**
+ * The profile of Workload Authorization Grants (WAG, MCP Workload Identity Federation).
+ * @experimental
+ */
+export const WAG_PROFILE = 'wag';
+
 /** The longest assertion the token endpoint reads, in characters. */
 export const MAX_ASSERTION_LENGTH = 16_384;
 

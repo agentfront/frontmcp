@@ -334,6 +334,52 @@ describe('jwt-bearer dispatch by typ', () => {
   const remoteKeysServer = () =>
     serverWith({ assertionGrants: grants({ issuer: IDP, jwks: undefined, jwksUri: JWKS_URI }) });
 
+  it('answers a workload grant with invalid_grant, and keeps redeeming ID-JAGs next to a wag entry', async () => {
+    const wagEntry = {
+      profile: 'wag',
+      id: 'acme-agents',
+      issuer: 'https://wip.acme.example',
+      jwks: { keys: [idpJwk] },
+    };
+    const server = await serverWith({
+      assertionGrants: { issuers: [...grants({ issuer: IDP, subjectPrefix: 'acme:' }).issuers, wagEntry] },
+    });
+
+    const refused = await redeem(server, await idJag({ iss: wagEntry.issuer }, { typ: 'oauth-wag+jwt' }));
+    expect(refused.status).toBe(400);
+    expect(refused.body['error']).toBe('invalid_grant');
+    expect((await redeem(server, await idJag())).status).toBe(200);
+
+    const metadataResponse = await httpGet(server.handler, '/.well-known/oauth-authorization-server', HOST);
+    const metadata = (await metadataResponse.json()) as Record<string, unknown>;
+    expect(metadata['authorization_grant_profiles_supported']).toEqual([ID_JAG_GRANT_PROFILE]);
+  });
+
+  it('advertises no jwt-bearer grant when its only entries are wag entries', async () => {
+    const server = await serverWith({
+      assertionGrants: {
+        issuers: [{ profile: 'wag', id: 'acme-agents', issuer: 'https://wip.acme.example', jwks: { keys: [idpJwk] } }],
+      },
+    });
+    const metadataResponse = await httpGet(server.handler, '/.well-known/oauth-authorization-server', HOST);
+    const metadata = (await metadataResponse.json()) as Record<string, unknown>;
+    expect(metadata['grant_types_supported']).not.toContain(JWT_BEARER_GRANT_TYPE);
+    expect(metadata).not.toHaveProperty('authorization_grant_profiles_supported');
+  });
+
+  it('refuses an ID-JAG before client authentication when its only entries are wag entries', async () => {
+    const server = await serverWith({
+      assertionGrants: {
+        issuers: [{ profile: 'wag', id: 'acme-agents', issuer: 'https://wip.acme.example', jwks: { keys: [idpJwk] } }],
+      },
+    });
+
+    const refused = await redeem(server, await idJag(), {}, { authorization: basic(AGENT_ID, 'not-the-secret') });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({ error: 'invalid_grant', error_description: 'This server does not redeem ID-JAGs' });
+  });
+
   it.each(['OAUTH-ID-JAG+JWT', 'application/oauth-id-jag+jwt'])('takes typ %s as an ID-JAG', async (typ) => {
     const server = await serverWith();
     expect((await redeem(server, await idJag({}, { typ }))).status).toBe(200);

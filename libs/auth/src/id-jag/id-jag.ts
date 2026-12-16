@@ -183,6 +183,14 @@ function isIdJagEntry(entry: AssertionGrantEntryFields): entry is IdJagGrantEntr
   return entry.profile === ID_JAG_PROFILE;
 }
 
+/** The `error_description` for an ID-JAG sent to a server with no id-jag entry. */
+export const ID_JAG_NOT_REDEEMED_DESCRIPTION = 'This server does not redeem ID-JAGs';
+
+/** Whether a configured issuer entry redeems ID-JAGs; without one an ID-JAG is refused before client authentication. */
+export function redeemsIdJags(issuers: readonly AssertionGrantEntryFields[]): boolean {
+  return issuers.some(isIdJagEntry);
+}
+
 function refusalOfHeader(refusal: AssertionHeaderRefusal): IdJagRefusal {
   return refusal === 'untyped' ? 'wrong_type' : refusal;
 }

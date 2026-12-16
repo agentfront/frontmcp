@@ -6,6 +6,8 @@ import type { StorageAdapter } from '@frontmcp/utils';
 
 import { assertionGrantsConfigProblem, isAssertionGrantEntryId } from '../assertion-grants/assertion-grants.config';
 import type { AssertionGrantsOptions, IdJagGrantEntry } from '../assertion-grants/assertion-grants.types';
+import { wagEntryOverlap } from '../assertion-grants/wag/wag.config';
+import { wagEntrySchema } from '../assertion-grants/wag/wag.schema';
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
@@ -973,13 +975,13 @@ const idJagGrantEntrySchema = z
 export const assertionGrantsConfigSchema = z.object({
   issuers: z
     .array(
-      z.discriminatedUnion('profile', [idJagGrantEntrySchema], {
-        error: "auth.assertionGrants.issuers entries need a profile: 'id-jag'",
+      z.discriminatedUnion('profile', [idJagGrantEntrySchema, wagEntrySchema], {
+        error: "auth.assertionGrants.issuers entries need a profile: 'id-jag' or 'wag'",
       }),
     )
     .min(1)
     .superRefine((issuers, ctx) => {
-      const problem = assertionGrantsConfigProblem(issuers);
+      const problem = assertionGrantsConfigProblem(issuers) ?? wagEntryOverlap(issuers);
       if (problem) ctx.addIssue({ code: 'custom', message: `auth.assertionGrants.issuers: ${problem}` });
     }),
 } satisfies RawZodShape<AssertionGrantsOptions>);

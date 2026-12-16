@@ -64,7 +64,9 @@
 import {
   assertionHeaderRefusalDescription,
   checkAssertionHeader,
+  ID_JAG_NOT_REDEEMED_DESCRIPTION,
   JWT_BEARER_GRANT_TYPE,
+  redeemsIdJags,
   type ClientAssertionInput,
 } from '@frontmcp/auth';
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
@@ -697,7 +699,15 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     }
     switch (checked.header.profile) {
       case 'id-jag':
+        // Refused before client authentication, so a client's proof is not spent on a grant nothing redeems
+        if (!redeemsIdJags(localAuth.assertionGrantsOptions.issuers)) {
+          this.respondWithTokenError('invalid_grant', ID_JAG_NOT_REDEEMED_DESCRIPTION);
+          return;
+        }
         await this.redeemIdJag(body, localAuth);
+        return;
+      case 'wag':
+        this.respondWithTokenError('invalid_grant', 'This server does not redeem workload authorization grants');
         return;
     }
   }

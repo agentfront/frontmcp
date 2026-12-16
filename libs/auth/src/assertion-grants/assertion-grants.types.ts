@@ -1,4 +1,5 @@
 import type { JSONWebKeySet } from '../common/jwt.types';
+import type { WagGrantEntry } from './wag/wag.types';
 
 /** Where an entry's signing keys are: inline, or at a URL. */
 export interface AssertionGrantKeySource {
@@ -22,9 +23,9 @@ export interface IdJagGrantEntry extends AssertionGrantKeySource {
 }
 
 /** One trusted issuer of JWT authorization grants under one profile, discriminated by `profile`. */
-export type AssertionGrantEntry = IdJagGrantEntry;
+export type AssertionGrantEntry = IdJagGrantEntry | WagGrantEntry;
 
-/** The suffix of a grant profile URN that an entry names: `id-jag`. */
+/** The suffix of a grant profile URN that an entry names: `id-jag` or `wag`. */
 export type AssertionGrantProfile = AssertionGrantEntry['profile'];
 
 /** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems (RFC 7523). */
@@ -40,10 +41,14 @@ export interface AssertionGrantEntryFields extends AssertionGrantKeySource {
   issuer: string;
   /** A stored entry's revision; a configured entry has none. */
   version?: number;
+  /** Find the keys through the issuer's metadata (a `wag` entry). */
+  discovery?: boolean;
   subjectPrefix?: string;
   tenants?: readonly string[];
   /** The one tenant an entry of another profile gives every token it issues. */
   tenant?: string;
+  /** The tenants an entry of another profile maps `aud_tenant` values to. */
+  audTenants?: Readonly<Record<string, string>>;
   /** The claim that tells apart the entries of one profile on one issuer. */
   match?: unknown;
 }
