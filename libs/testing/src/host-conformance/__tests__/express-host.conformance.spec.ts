@@ -1,13 +1,16 @@
-// The Express host of @frontmcp/host-express on Express 4, the workspace's own, passes the host conformance cases but for its listed deviations.
+// The Express host of @frontmcp/host-express on Express 4 passes the host conformance cases but for its listed deviations.
 import { ExpressHostAdapter } from '@frontmcp/host-express';
 
 import { describeHostConformance } from '../host-conformance';
 import { quietServerLogs } from './quiet-server-logs';
 
+// The workspace's own Express is 5; express-v4 is Express 4 under another name
+jest.mock('express', () => jest.requireActual('express-v4'));
+
 quietServerLogs();
 
 it('runs the Express host on Express 4', () => {
-  expect((jest.requireActual('express') as { query?: unknown }).query).toBeInstanceOf(Function);
+  expect((jest.requireMock('express') as { query?: unknown }).query).toBeInstanceOf(Function);
 });
 
 describeHostConformance('the Express host on Express 4', {

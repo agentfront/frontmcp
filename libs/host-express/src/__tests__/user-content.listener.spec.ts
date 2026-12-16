@@ -101,7 +101,7 @@ describe('UserContentListener', () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toBe('<p>frame</p>');
-      expect(res.headers['content-type']).toBe('text/html; charset=UTF-8');
+      expect(res.headers['content-type']).toBe('text/html; charset=utf-8');
       expect(res.headers['x-content-type-options']).toBe('nosniff');
       expect(res.headers['x-powered-by']).toBeUndefined();
       expect((await request(target, { path: '/app.js' })).headers['content-type']).toMatch(/javascript/);

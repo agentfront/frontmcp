@@ -137,7 +137,7 @@ describe('User-content listener (#1364)', () => {
 
       expect(res.status).toBe(200);
       expect(await res.text()).toBe('<!doctype html><p>user frame</p>');
-      expect(res.headers.get('content-type')).toBe('text/html; charset=UTF-8');
+      expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
       expect(res.headers.get('content-security-policy')).toBe(
         "default-src 'none'; img-src 'self'; sandbox allow-scripts",
       );
