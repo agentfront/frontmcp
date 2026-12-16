@@ -788,6 +788,9 @@ export type { default as SubscribeResourceFlow } from './resource/flows/subscrib
 export type { default as UnsubscribeResourceFlow } from './resource/flows/unsubscribe-resource.flow';
 export type { default as HttpIpFilterFlow } from './scope/flows/http.ip-filter.flow';
 export type { default as HandleMcp20260728Flow } from './transport/flows/handle.mcp-20260728.flow';
+
+// `this.wagRegistry` (`auth.assertionGrants.registry`): a type export, so its augmentation is public and its code stays lazy
+export type { ContextWagRegistry } from './auth/wag/wag-registry.context';
 export type { default as HandleSseFlow } from './transport/flows/handle.sse.flow';
 export type { default as HandleStatelessHttpFlow } from './transport/flows/handle.stateless-http.flow';
 export type { default as HandleStreamableHttpFlow } from './transport/flows/handle.streamable-http.flow';

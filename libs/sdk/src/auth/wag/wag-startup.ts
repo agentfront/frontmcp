@@ -2,6 +2,7 @@ import {
   bindWagEntry,
   checkWagEntryBinding,
   claimWagKey,
+  WAG_PROFILE,
   wagEntryBindingOf,
   wagTenantSetupProblem,
   type AssertionGrantsOptions,
@@ -9,7 +10,13 @@ import {
   type WagGrantEntry,
   type WagStore,
 } from '@frontmcp/auth';
-import { MemoryStorageAdapter, randomUUID, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
+import {
+  MemoryStorageAdapter,
+  randomUUID,
+  StorageNotSupportedError,
+  timingSafeEqual,
+  type StorageAdapter,
+} from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 
@@ -201,4 +208,137 @@ export async function bindStaticWagEntries(setup: WagBindingSetup, entries: read
       );
     }
   }
+}
+
+/**
+ * Where the WAG registry keeps its records, and the deployment it runs in.
+ * @experimental
+ */
+export interface WagRegistryStoreSetup {
+  /** The persistent token storage, when one is configured. */
+  persistent: StorageAdapter | undefined;
+  /** `getRuntimeContext().deployment`. */
+  deployment: string;
+  logger: FrontMcpLogger;
+  /** The store used when no persistent token storage is configured. */
+  memory: () => Promise<StorageAdapter>;
+}
+
+/**
+ * Probe the registry store's compare-and-set and choose it; a store without one (Cloudflare KV) fails startup.
+ * @throws WagStartupError naming the storage to use
+ * @experimental
+ */
+export async function prepareWagRegistryStore(setup: WagRegistryStoreSetup): Promise<StorageAdapter> {
+  const { persistent, deployment, logger } = setup;
+  const store = persistent ?? (await setup.memory());
+  if (!(await hasCompareAndSet(store))) {
+    throw new WagStartupError(
+      'auth.assertionGrants.registry needs a token storage with compare-and-set (Redis, Upstash, SQLite, Cloudflare D1 ' +
+        'or Durable Objects); this one has none (Cloudflare KV, for one)',
+    );
+  }
+  if (persistent !== undefined && !(persistent instanceof MemoryStorageAdapter)) return store;
+  if (deployment === 'distributed' || deployment === 'serverless') {
+    throw new WagStartupError(
+      `auth.assertionGrants.registry would keep its entries in memory in a ${deployment} deployment, once per ` +
+        'instance; use Redis, Upstash, SQLite, D1 or Durable Objects token storage',
+    );
+  }
+  logger.warn(
+    'auth.assertionGrants.registry keeps its entries in memory: they are lost on restart; configure Redis or SQLite ' +
+      'token storage to keep them',
+  );
+  return store;
+}
+
+/** Whether one insert and one compare-and-set succeed; false when the store has neither. */
+async function hasCompareAndSet(store: StorageAdapter): Promise<boolean> {
+  const key = `wag-registry-probe:${randomUUID()}`;
+  try {
+    if (!store.setIfAbsent || !store.setIfEquals) return false;
+    if (!(await store.setIfAbsent(key, 'a', { ttlSeconds: 5 }))) return false;
+    return await store.setIfEquals(key, 'a', 'b', { ttlSeconds: 1 });
+  } catch (error) {
+    if (error instanceof StorageNotSupportedError) return false;
+    throw new WagStartupError(
+      `The WAG registry store could not be probed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
+ * Refuse a registry that would need `JWT_SECRET` to seal its records but runs on the random per-process secret.
+ * @throws WagStartupError naming JWT_SECRET
+ * @experimental
+ */
+export function checkWagRegistrySecret(secretConfigured: boolean): void {
+  if (secretConfigured) return;
+  throw new WagStartupError(
+    'auth.assertionGrants.registry seals its records with a key derived from JWT_SECRET; set JWT_SECRET (the random ' +
+      'per-process secret differs on every instance and restart)',
+  );
+}
+
+/** The `JWT_SECRET` minimum in bytes (RFC 7518 §3.2), which each of `registry.previousSecrets` is held to. */
+const MIN_REGISTRY_SECRET_BYTES = 32;
+
+/**
+ * `registry.previousSecrets`, encoded, without repeats and without the current secret. Each is held to the `JWT_SECRET`
+ * length rule: shorter than 32 bytes is refused in production and warned about elsewhere. One warning line says
+ * previous secrets are in use; no value is ever logged.
+ * @throws WagStartupError for an empty previous secret, or a short one in production
+ * @experimental
+ */
+export function wagRegistryPreviousSecrets(
+  previousSecrets: readonly string[] | undefined,
+  currentSecret: Uint8Array,
+  logger: FrontMcpLogger,
+  production: boolean,
+): Uint8Array[] {
+  const encoder = new TextEncoder();
+  const distinct: Uint8Array[] = [];
+  for (const [index, secret] of (previousSecrets ?? []).entries()) {
+    const name = `auth.assertionGrants.registry.previousSecrets[${index}]`;
+    if (secret.trim() === '') throw new WagStartupError(`${name} is empty`);
+    const bytes = encoder.encode(secret);
+    if (bytes.length < MIN_REGISTRY_SECRET_BYTES) {
+      const problem = `${name} is ${bytes.length} bytes; a JWT_SECRET needs at least ${MIN_REGISTRY_SECRET_BYTES}`;
+      if (production) throw new WagStartupError(problem);
+      logger.warn(`${problem}, which is refused in production`);
+    }
+    const repeated = [currentSecret, ...distinct].some((known) => sameBytes(known, bytes));
+    if (!repeated) distinct.push(bytes);
+  }
+  if (distinct.length > 0) {
+    logger.warn(
+      `auth.assertionGrants.registry.previousSecrets holds ${distinct.length} previous secret(s): registry records ` +
+        'sealed with one are read and sealed again with JWT_SECRET; remove them once no instance runs with them',
+    );
+  }
+  return distinct;
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+/**
+ * Refuse a registry whose stored entries' tenant the server could not read back from the tokens it issues.
+ * @throws WagStartupError naming the setting to change
+ * @experimental
+ */
+export function checkWagRegistryTenantSetup(
+  grants: AssertionGrantsOptions,
+  tenant: TenantResolver | undefined,
+  issuingServer: Readonly<Record<string, unknown>>,
+): void {
+  if (!grants.registry || tenant === undefined) return;
+  const sample: WagGrantEntry = {
+    profile: WAG_PROFILE,
+    id: 'registry-check',
+    issuer: 'https://wip.invalid',
+    tenant: 'registry-check',
+  };
+  checkWagTenantSetup({ ...grants, issuers: [sample] }, tenant, issuingServer);
 }

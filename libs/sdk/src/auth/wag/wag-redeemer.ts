@@ -25,6 +25,7 @@ import {
   type WagStore,
   type WagVerification,
   type WagVerifierDeps,
+  type WagVerifierRegistry,
 } from '@frontmcp/auth';
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import { GuardStorageUnavailableError, type GuardManager } from '@frontmcp/guard';
@@ -100,6 +101,8 @@ export interface WagRedeemerDeps {
   now?: () => number;
   tracer?: WagTracer;
   verifierDeps?: WagVerifierDeps;
+  /** The stored entries (`auth.assertionGrants.registry`), looked up next to the static ones. */
+  registry?: WagVerifierRegistry;
 }
 
 /** What one audit line and span record of a redemption. */
@@ -146,9 +149,18 @@ export class WagRedeemer {
     this.now = deps.now ?? Date.now;
     this.tracer = deps.tracer ?? defaultWagTracer();
     this.verifier = new WagVerifier(
-      { issuers: options.grants.issuers, logger: deps.logger },
+      {
+        issuers: options.grants.issuers,
+        logger: deps.logger,
+        ...(deps.registry !== undefined && { registry: storageFailuresRefused(deps.registry) }),
+      },
       { now: this.now, ...deps.verifierDeps },
     );
+  }
+
+  /** Drop the key sets and metadata cached for entries that changed or went. */
+  dropEntryKeys(entryIds: readonly string[]): void {
+    this.verifier.dropEntryKeys(entryIds);
   }
 
   /** Redeem one grant; every refusal is answered, logged once and traced. */
@@ -331,6 +343,22 @@ export class WagRedeemer {
     if (audit.outcome === 'accepted') this.deps.logger.info('WAG redemption', fields);
     else this.deps.logger.warn('WAG redemption', fields);
   }
+}
+
+/** The registry with a failed read answered as a storage failure (503), never as an untrusted issuer. */
+function storageFailuresRefused(registry: WagVerifierRegistry): WagVerifierRegistry {
+  return {
+    entriesFor: async (issuer) => {
+      try {
+        return await registry.entriesFor(issuer);
+      } catch (error) {
+        throw new WagRefusalError('replay_store_failed', { cause: error });
+      }
+    },
+    statusOf: (entry) => registry.statusOf(entry),
+    activationOf: (entry) => registry.activationOf(entry),
+    activate: (entry, grantSubject) => registry.activate(entry, grantSubject),
+  };
 }
 
 /** The unverified `iss`, `sub` and `jti` hash of a grant, for the audit of a refusal. */

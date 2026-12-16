@@ -11,7 +11,7 @@ import type {
   IdJagGrantEntry,
 } from '../assertion-grants/assertion-grants.types';
 import { wagEntryOverlap } from '../assertion-grants/wag/wag.config';
-import { wagEntrySchema, wagRateLimitSchema } from '../assertion-grants/wag/wag.schema';
+import { wagEntrySchema, wagRateLimitSchema, wagRegistryOptionsSchema } from '../assertion-grants/wag/wag.schema';
 import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
@@ -976,34 +976,39 @@ const idJagGrantEntrySchema = z
   });
 
 /** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems, one entry per profile. */
-export const assertionGrantsConfigSchema = z.object({
-  issuers: z
-    .array(
-      z.discriminatedUnion('profile', [idJagGrantEntrySchema, wagEntrySchema], {
-        error: "auth.assertionGrants.issuers entries need a profile: 'id-jag' or 'wag'",
+export const assertionGrantsConfigSchema = z
+  .object({
+    issuers: z
+      .array(
+        z.discriminatedUnion('profile', [idJagGrantEntrySchema, wagEntrySchema], {
+          error: "auth.assertionGrants.issuers entries need a profile: 'id-jag' or 'wag'",
+        }),
+      )
+      .superRefine((issuers, ctx) => {
+        const problem = assertionGrantsConfigProblem(issuers) ?? wagEntryOverlap(issuers);
+        if (problem) ctx.addIssue({ code: 'custom', message: `auth.assertionGrants.issuers: ${problem}` });
       }),
-    )
-    .min(1)
-    .superRefine((issuers, ctx) => {
-      const problem = assertionGrantsConfigProblem(issuers) ?? wagEntryOverlap(issuers);
-      if (problem) ctx.addIssue({ code: 'custom', message: `auth.assertionGrants.issuers: ${problem}` });
-    }),
-  allowPerInstanceReplay: z.boolean().optional(),
-  tenantClaim: z.string().min(1).optional(),
-  errorUri: z
-    .string()
-    .url()
-    .refine((value) => /^https?:\/\//.test(value) && !value.includes('#'), {
-      message: 'auth.assertionGrants.errorUri must be an http(s) URL without a fragment',
-    })
-    .optional(),
-  genericErrors: z.boolean().optional(),
-  rateLimit: z
-    .object({
-      perIp: z.union([z.literal(false), wagRateLimitSchema]).optional(),
-    } satisfies RawZodShape<AssertionGrantsRateLimit>)
-    .optional(),
-} satisfies RawZodShape<AssertionGrantsOptions>);
+    registry: wagRegistryOptionsSchema.optional(),
+    allowPerInstanceReplay: z.boolean().optional(),
+    tenantClaim: z.string().min(1).optional(),
+    errorUri: z
+      .string()
+      .url()
+      .refine((value) => /^https?:\/\//.test(value) && !value.includes('#'), {
+        message: 'auth.assertionGrants.errorUri must be an http(s) URL without a fragment',
+      })
+      .optional(),
+    genericErrors: z.boolean().optional(),
+    rateLimit: z
+      .object({
+        perIp: z.union([z.literal(false), wagRateLimitSchema]).optional(),
+      } satisfies RawZodShape<AssertionGrantsRateLimit>)
+      .optional(),
+  } satisfies RawZodShape<AssertionGrantsOptions>)
+  .refine((grants) => grants.issuers.length > 0 || grants.registry !== undefined, {
+    message: 'auth.assertionGrants.issuers needs at least one entry, unless auth.assertionGrants.registry is set',
+    path: ['issuers'],
+  });
 
 /** The removed `auth.idJag`, refused by name. */
 export const removedIdJagSchema = z

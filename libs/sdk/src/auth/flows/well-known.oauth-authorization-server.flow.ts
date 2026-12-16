@@ -6,6 +6,7 @@ import {
   assertionGrantProfileUrns,
   CLIENT_ASSERTION_SIGNING_ALGORITHMS,
   JWT_BEARER_GRANT_TYPE,
+  WAG_PROFILE,
   type AssertionGrantProfile,
 } from '@frontmcp/auth';
 import { trimSlash } from '@frontmcp/auth/schemas';
@@ -206,7 +207,11 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
       { assertionGrantAudienceFor?: (request: ServerRequest) => string | undefined } | undefined;
     const redeemsHere = grantAuth?.assertionGrantAudienceFor?.(request) !== undefined;
     const redeemedEntries = assertionGrants?.issuers.filter((entry) => REDEEMED_GRANT_PROFILES.has(entry.profile));
-    const grantProfiles = redeemedEntries && redeemsHere ? assertionGrantProfileUrns(redeemedEntries) : [];
+    // The registry enables WAG with no static wag entry
+    const registryProfile = assertionGrants?.registry ? [{ profile: WAG_PROFILE, issuer: '' }] : [];
+    const grantProfiles = redeemsHere
+      ? assertionGrantProfileUrns([...(redeemedEntries ?? []), ...registryProfile])
+      : [];
 
     this.state.set(
       wellKnownAsStateSchema.parse({

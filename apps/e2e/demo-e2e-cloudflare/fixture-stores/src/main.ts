@@ -5,6 +5,8 @@ import RememberPlugin from '@frontmcp/plugin-remember';
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
 import { createStorage } from '@frontmcp/utils';
 
+import { runWagRegistryRaces } from './wag-registry-races';
+
 const text = (value: string) => ({ content: [{ type: 'text' as const, text: value }] });
 
 @Tool({
@@ -86,10 +88,31 @@ class KeywordTableTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'wag_registry_races',
+  description: 'Concurrent WAG registry writes from eight registry instances on one store; answers what each race did',
+  inputSchema: { type: z.enum(['cloudflare-d1', 'cloudflare-durable-object']), runId: z.string() },
+})
+class WagRegistryRacesTool extends ToolContext {
+  async execute(input: { type: 'cloudflare-d1' | 'cloudflare-durable-object'; runId: string }) {
+    const storage = await createStorage({ type: input.type, fallback: 'error' });
+    return text(JSON.stringify(await runWagRegistryRaces(storage, input.runId)));
+  }
+}
+
 @App({
   id: 'cf-stores-app',
   name: 'cf-stores-app',
-  tools: [LimitedTool, NoteSetTool, NoteGetTool, StampTool, RaceTool, ExpiringSetTool, KeywordTableTool],
+  tools: [
+    LimitedTool,
+    NoteSetTool,
+    NoteGetTool,
+    StampTool,
+    RaceTool,
+    ExpiringSetTool,
+    KeywordTableTool,
+    WagRegistryRacesTool,
+  ],
 })
 class CfStoresApp {}
 

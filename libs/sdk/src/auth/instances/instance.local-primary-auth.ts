@@ -2,6 +2,7 @@ import {
   anonymousScopesOf,
   assertionGrantAudience,
   AssertionGrantIssuerNotPinnedError,
+  AuthoritiesContextBuilder,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -9,6 +10,7 @@ import {
   deriveAuthorizationId,
   discoversRemoteEndpoints,
   DpopProofError,
+  findAuthoritiesRuleProblems,
   grantScopes,
   IdJagError,
   IdJagVerifier,
@@ -42,6 +44,8 @@ import {
   verifyClientAssertion,
   verifyDpopProof,
   verifyPkce,
+  WagRegistry,
+  wagRegistryMacKey,
   type AssertionGrantsOptions,
   type AuthorizationStore,
   type ClientAssertionInput,
@@ -2118,9 +2122,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return isOrchestratedMode(this.options) ? this.options.assertionGrants : undefined;
   }
 
-  /** Whether `auth.assertionGrants` has a `wag` entry, so the token endpoint redeems workload grants. */
+  /** Whether `auth.assertionGrants` has a `wag` entry or the registry, so the token endpoint redeems workload grants. */
   hasWagEntries(): boolean {
-    return (this.assertionGrantsOptions?.issuers ?? []).some((entry) => entry.profile === 'wag');
+    const grants = this.assertionGrantsOptions;
+    return grants?.registry !== undefined || (grants?.issuers ?? []).some((entry) => entry.profile === 'wag');
   }
 
   /** `auth.tenant`: how the caller's tenant is read from a verified token. */
@@ -2131,16 +2136,20 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** The store used WAG `jti` values and admitted agents are recorded in; set at startup. */
   private wagStore?: WagStore;
   private wagRedeemerImpl?: WagRedeemer;
+  /** The store-backed registry of `wag` entries (`auth.assertionGrants.registry`); set at startup. */
+  private wagRegistryImpl?: WagRegistry;
 
   /**
-   * With a `wag` entry: refuse a tenant setup the server could not read back, say WAG support is experimental, probe
-   * the replay store, choose where `jti` records live, and bind each static WAG entry id.
+   * With a `wag` entry or the registry: refuse a tenant setup the server could not read back, say WAG support is
+   * experimental, probe the replay store, choose where `jti` records live, bind each static WAG entry id, and open the
+   * registry.
    */
   private async initializeWagStore(): Promise<void> {
     const grants = this.assertionGrantsOptions;
     if (!grants || !this.hasWagEntries()) return;
     const wag = await loadWagModules();
     wag.checkWagTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
+    wag.checkWagRegistryTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
     wag.announceWagSupport(this.logger, this.dpopOptions?.required === true);
     const entries = wag.wagEntriesOf(grants);
     const store = await wag.prepareWagReplayStore({
@@ -2160,6 +2169,86 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       entries,
     );
     this.wagStore = store;
+    if (grants.registry) await this.initializeWagRegistry(wag, grants, store);
+  }
+
+  /** Open the registry on a store with compare-and-set, disable stored entries that overlap static ones, expose it. */
+  private async initializeWagRegistry(
+    wag: Awaited<ReturnType<typeof loadWagModules>>,
+    grants: AssertionGrantsOptions,
+    replayStore: WagStore,
+  ): Promise<void> {
+    const registryOptions = grants.registry;
+    if (!registryOptions) return;
+    wag.checkWagRegistrySecret(this.secretConfigured);
+    const scope = this.providers.getActiveScope();
+    // The scope's authorities engine may be built after this; profile names in admins are checked when evaluated
+    const ruleProblems = findAuthoritiesRuleProblems(registryOptions.admins);
+    if (ruleProblems.length > 0) {
+      throw new wag.WagStartupError(`auth.assertionGrants.registry.admins: ${ruleProblems.join('; ')}`);
+    }
+    const store = await wag.prepareWagRegistryStore({
+      persistent: this.storageAdapter,
+      deployment: getRuntimeContext().deployment,
+      logger: this.logger,
+      memory: async () => (replayStore instanceof MemoryStorageAdapter ? replayStore : this.createWagMemoryStore()),
+    });
+    const { createAuthoritiesEngine } = await import('../../front-mcp/authorities-engine.js');
+    const fallbackEngine = createAuthoritiesEngine({});
+    const tenantClaim = wag.wagTenantClaimFor(grants, this.tenantResolver());
+    const previousSecrets = wag.wagRegistryPreviousSecrets(
+      registryOptions.previousSecrets,
+      this.secret,
+      this.logger,
+      isProduction(),
+    );
+    const registry = new WagRegistry({
+      store,
+      macKey: wagRegistryMacKey(this.secret),
+      previousMacKeys: previousSecrets.map((secret) => wagRegistryMacKey(secret)),
+      options: registryOptions,
+      staticEntries: grants.issuers,
+      allowedScopes: (this.options as { allowedScopes?: string[] }).allowedScopes,
+      maxAccessTokenTtlSeconds: this.accessTokenTtlSeconds,
+      tenantsAllowed: tenantClaim !== undefined,
+      logger: this.logger,
+      audit: (record) => this.logger.info('WAG registry write', { ...record }),
+    });
+    registry.onEntriesChanged((entryIds) => this.wagRedeemerImpl?.dropEntryKeys(entryIds));
+    await registry.disableOverlapsWithStatic();
+    this.wagRegistryImpl = registry;
+    await this.providers.addDynamicProviders(
+      wag.createWagRegistryProviders({
+        registry,
+        admins: registryOptions.admins,
+        engine: () => scope.authoritiesEngine ?? fallbackEngine,
+        contextBuilder: () => scope.authoritiesContextBuilder ?? new AuthoritiesContextBuilder(),
+        asksByFormElicitation: wag.wagRegistryElicitationCheck(() => scope.notifications),
+      }),
+    );
+    installContextExtensions('wagRegistry', [wag.wagRegistryContextExtension]);
+  }
+
+  /**
+   * Whether a WAG token this server issued is still good: its entry is static, or stored and active, on its issuer.
+   * Fails closed when the registry cannot be read.
+   * @experimental
+   */
+  async isWorkloadEntryLive(workload: { entry: string; issuer: string }): Promise<boolean> {
+    const grants = this.assertionGrantsOptions;
+    const isStatic = (grants?.issuers ?? []).some(
+      (entry) => entry.profile === 'wag' && entry.id === workload.entry && entry.issuer === workload.issuer,
+    );
+    if (isStatic || !grants?.registry) return isStatic;
+    await this.ready;
+    const registry = this.wagRegistryImpl;
+    if (!registry) return false;
+    try {
+      return await registry.isLive(workload.entry, workload.issuer);
+    } catch (error) {
+      this.logger.error(`The WAG registry could not be read to check a workload token: ${String(error)}`);
+      return false;
+    }
   }
 
   /** A dedicated in-memory store that never drops a live key before its TTL. */
@@ -2191,6 +2280,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         limiter: () => this.ownRateLimiter(),
         sign: (claims) => this.signWagToken(claims),
         issuingServer: issuingServerClaim(this.serverName),
+        ...(grants.registry !== undefined && {
+          registry: {
+            entriesFor: async (issuer: string) => {
+              await this.ready;
+              if (!this.wagRegistryImpl) throw new Error('The WAG registry is not ready');
+              return this.wagRegistryImpl.entriesFor(issuer);
+            },
+            statusOf: (entry) => this.wagRegistryImpl?.statusOf(entry) ?? 'active',
+            activationOf: (entry) => this.wagRegistryImpl?.activationOf(entry),
+            activate: async (entry, grantSubject) =>
+              (await this.wagRegistryImpl?.activate(entry, grantSubject)) === true,
+          },
+        }),
       },
     );
     return this.wagRedeemerImpl;
@@ -2235,7 +2337,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   async checkJwtBearerRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
     const perIp = this.assertionGrantsOptions?.rateLimit?.perIp;
     if (perIp === false) return undefined;
-    // The default limit comes with wag entries; a server with only ID-JAG entries keeps none unless one is set
+    // The default limit comes with wag entries or the registry; a server with only ID-JAG entries keeps none unless set
     if (perIp === undefined && !this.hasWagEntries()) return undefined;
     const limit = perIp ?? { maxRequests: 600, windowMs: 60_000 };
     const manager = await this.ownRateLimiter();
