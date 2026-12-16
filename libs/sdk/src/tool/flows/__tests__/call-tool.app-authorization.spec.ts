@@ -148,6 +148,30 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     expect(otherSubject).not.toHaveProperty('subjectIssuer');
   });
 
+  it('carries who named the token user in the ticket: an issuer, this server, or none for a token naming neither', async () => {
+    const ticketFor = async (user: Record<string, unknown>) => {
+      const flow = makeFlow({
+        tool: TASKS_TOOL,
+        apps: APPS,
+        incrementalAuth: { enabled: true },
+        authInfo: { extra: { user: { sub: 'u1', authorized_apps: ['notes'], ...user } } },
+      });
+      const error = (await flow
+        .checkToolAuthorization()
+        .catch((caught: unknown) => caught)) as AuthorizationRequiredError;
+      const ticket = new URL(String(error.authUrl), 'http://localhost').searchParams.get('ticket') ?? '';
+      return verifyIncrementalAuthTicket(ticket, MOCK_SIGNING_SECRET);
+    };
+
+    const ofIssuer = await ticketFor({ sub_id: { format: 'iss_sub', iss: 'https://partner.example.com', sub: 'u1' } });
+    const ofServer = await ticketFor({ sub_id: { format: 'opaque', id: 'u1' } });
+    const ofOlderToken = await ticketFor({});
+
+    expect(ofIssuer?.subjectOrigin).toBe('issuer');
+    expect(ofServer?.subjectOrigin).toBe('server');
+    expect(ofOlderToken).not.toHaveProperty('subjectOrigin');
+  });
+
   it('names the scopes the tool asks of its auth providers in required_scopes', async () => {
     const flow = makeFlow({
       tool: {

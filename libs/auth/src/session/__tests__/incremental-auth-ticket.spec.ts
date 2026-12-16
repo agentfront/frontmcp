@@ -43,6 +43,14 @@ describe('signIncrementalAuthTicket / verifyIncrementalAuthTicket', () => {
     expect(verifyIncrementalAuthTicket(unnamed, SECRET)).not.toHaveProperty('subjectIssuer');
   });
 
+  it('carries who named the subject, and refuses a ticket naming anyone else', () => {
+    const named = signIncrementalAuthTicket({ sub: 'u', subjectOrigin: 'server', appId: 'B' }, SECRET);
+    const unknown = signIncrementalAuthTicket({ sub: 'u', subjectOrigin: 'someone' as never, appId: 'B' }, SECRET);
+
+    expect(verifyIncrementalAuthTicket(named, SECRET)?.subjectOrigin).toBe('server');
+    expect(verifyIncrementalAuthTicket(unknown, SECRET)).toBeNull();
+  });
+
   it('carries prior app ids forward', () => {
     const token = signIncrementalAuthTicket({ sub: 'u', appId: 'B', priorAppIds: ['A'] }, SECRET);
     expect(verifyIncrementalAuthTicket(token, SECRET)?.priorAppIds).toEqual(['A']);

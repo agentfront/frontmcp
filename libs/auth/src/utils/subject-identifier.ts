@@ -22,3 +22,24 @@ export function subjectIdIssuerOf(claims: Readonly<Record<string, unknown>>): st
   if (typeof sub !== 'string' || sub !== claims['sub']) return undefined;
   return iss;
 }
+
+/** A subject identifier of the `opaque` format (RFC 9493 §3.2.4): a subject this server named itself. */
+export interface OpaqueSubjectIdentifier {
+  format: 'opaque';
+  id: string;
+}
+
+/** The `sub_id` value naming `sub` as a subject this server named, with no upstream issuer. */
+export function serverSubjectIdentifier(sub: string): OpaqueSubjectIdentifier {
+  return { format: 'opaque', id: sub };
+}
+
+/** Who a token's `sub_id` says named its own `sub`: an upstream issuer, or this server; undefined without one. */
+export function subjectIdOriginOf(claims: Readonly<Record<string, unknown>>): 'issuer' | 'server' | undefined {
+  if (subjectIdIssuerOf(claims) !== undefined) return 'issuer';
+  const identifier = claims[SUBJECT_ID_CLAIM];
+  if (identifier === null || typeof identifier !== 'object') return undefined;
+  const { format, id } = identifier as Record<string, unknown>;
+  const namesOwnSub = format === 'opaque' && typeof id === 'string' && id === claims['sub'];
+  return namesOwnSub ? 'server' : undefined;
+}

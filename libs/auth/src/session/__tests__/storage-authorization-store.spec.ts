@@ -79,6 +79,27 @@ describe('StorageAuthorizationStore', () => {
     });
   });
 
+  describe('who named the user', () => {
+    it('is kept by a code, a refresh token and an incremental pending authorization', async () => {
+      const code = makeCodeRecord({ subjectOrigin: 'server' });
+      const refresh = makeRefreshRecord({ subjectOrigin: 'server' });
+      const pending = makePendingRecord({ incrementalSubjectOrigin: 'issuer' });
+      await store.storeAuthorizationCode(code);
+      await store.storeRefreshToken(refresh);
+      await store.storePendingAuthorization(pending);
+
+      expect((await store.getAuthorizationCode(code.code))?.subjectOrigin).toBe('server');
+      expect((await store.getRefreshToken(refresh.token))?.subjectOrigin).toBe('server');
+      expect((await store.getPendingAuthorization(pending.id))?.incrementalSubjectOrigin).toBe('issuer');
+    });
+
+    it('is absent from records that name none, as from every record of an earlier release', () => {
+      expect(makeCodeRecord()).not.toHaveProperty('subjectOrigin');
+      expect(makeRefreshRecord()).not.toHaveProperty('subjectOrigin');
+      expect(makePendingRecord()).not.toHaveProperty('incrementalSubjectOrigin');
+    });
+  });
+
   describe('generators / record builders', () => {
     it('generateCode returns a non-empty string', () => {
       expect(store.generateCode().length).toBeGreaterThan(0);

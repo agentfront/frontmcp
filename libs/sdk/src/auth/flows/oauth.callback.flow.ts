@@ -110,6 +110,8 @@ const stateSchema = z.object({
   userSub: z.string().optional(),
   // The issuer that named `userSub`, as an incremental authorization's ticket carried it
   subjectIssuer: z.string().optional(),
+  // Who named `userSub`: this server's login, or as an incremental authorization's ticket carried it
+  subjectOrigin: z.enum(['issuer', 'server']).optional(),
   // Checkpoint 3a — custom verification (authenticate()) results.
   // Submitted login fields (built-in email/name + any custom `login.fields`).
   loginFields: z.record(z.string(), z.string()).optional(),
@@ -635,6 +637,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       ? { sub: userSub, email, name, claims: this.state.customClaims, credentials: this.state.credentials }
       : undefined;
     const subjectIssuer = isIncremental ? pendingAuth.incrementalSubjectIssuer : undefined;
+    const subjectOrigin = isIncremental ? pendingAuth.incrementalSubjectOrigin : 'server';
     const consentUser = userSub ? this.rememberedUserOf(localAuth, userSub, subjectIssuer) : undefined;
 
     let finalSelectedTools = availableToolIds;
@@ -771,6 +774,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       resource: pendingAuth.resource,
       userSub,
       subjectIssuer,
+      subjectOrigin,
       // Progressive/Incremental Authorization — from the pending record ONLY.
       // `isIncremental` was derived above from the record plus its proven
       // subject; OR-ing a client-supplied flag in here is what let a caller
@@ -868,6 +872,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       name,
       userSub,
       subjectIssuer,
+      subjectOrigin,
       codeChallenge,
       clientId,
       redirectUri,
@@ -947,6 +952,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         name,
         sub: userSub,
         ...(subjectIssuer !== undefined && { subjectIssuer }),
+        ...(subjectOrigin !== undefined && { subjectOrigin }),
       },
       frontmcpPkce: {
         challenge: codeChallenge,
@@ -1026,6 +1032,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       name,
       userSub,
       subjectIssuer,
+      subjectOrigin,
       // Consent and Federated Login
       consentEnabled,
       selectedTools,
@@ -1086,6 +1093,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       codeChallenge,
       userSub,
       subjectIssuer,
+      subjectOrigin,
       userEmail: email,
       userName: name,
       state: originalState,

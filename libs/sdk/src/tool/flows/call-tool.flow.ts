@@ -4,6 +4,7 @@ import {
   resolveRequiredScopes,
   signIncrementalAuthTicket,
   subjectIdIssuerOf,
+  subjectIdOriginOf,
 } from '@frontmcp/auth';
 import { ExecutionTimeoutError, withTimeout, type SemaphoreTicket } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -1015,11 +1016,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!secret) return undefined;
     // Only a server with a signing secret verified this token with its own key, so its `sub_id` is its own claim.
     const subjectIssuer = subjectIdIssuerOf(user as Record<string, unknown>);
+    const subjectOrigin = subjectIdOriginOf(user as Record<string, unknown>);
 
     return signIncrementalAuthTicket(
       {
         sub,
         ...(subjectIssuer !== undefined && { subjectIssuer }),
+        ...(subjectOrigin !== undefined && { subjectOrigin }),
         appId,
         toolId,
         audience: incrementalTicketAudience(this.scope),

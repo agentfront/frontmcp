@@ -364,7 +364,7 @@ sequenceDiagram
   end
 ```
 
-A token FrontMCP signs in local and remote mode names the issuer of a user a provider named in `sub_id` (RFC 9493, `iss_sub` format), beside the unchanged `sub`. Verification reads it only from such a token: a user of another issuer than remote mode's `provider` gets `principalIssuer`, which keys per-caller state by issuer and subject. In transparent mode `principalIssuer` comes from the token's `iss` as before, and `sub_id` is ignored.
+A token FrontMCP signs in local and remote mode names the issuer of a user a provider named in `sub_id` (RFC 9493, `iss_sub` format), beside the unchanged `sub`, and a user local mode named itself in `sub_id` of the `opaque` format. Verification reads it only from such a token: a user of another issuer than remote mode's `provider` gets `principalIssuer`, which keys per-caller state by issuer and subject. In transparent mode `principalIssuer` comes from the token's `iss` as before, and `sub_id` is ignored.
 
 ---
 

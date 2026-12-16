@@ -110,8 +110,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +275 and +276: remembered approvals and per-caller state name a user of another issuer by issuer and subject
   // Then +47 and +47: a pending elicitation fallback names a signed-in caller apart from the owners recorded before
   // Then +372 and +374: the token names the issuer of a user from another issuer (sub_id), and per-caller keys use it
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_399_611 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_406_797 },
+  // Then +293 and +295: grants record who named their user, and local mode names its own users in sub_id
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_399_904 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_407_092 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

@@ -34,6 +34,7 @@ import {
   type ProviderPkce,
   type ProviderTokens,
   type ProviderUserInfo,
+  type SubjectOrigin,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -978,6 +979,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       codeChallenge: session.frontmcpPkce.challenge,
       userSub,
       subjectIssuer,
+      subjectOrigin: this.subjectOriginOf(session, userSub),
       userEmail: session.userInfo.email,
       userName: session.userInfo.name,
       state: session.state,
@@ -1042,6 +1044,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   /** The issuer that named `userSub`, when a provider of this sign-in named it. */
   private subjectIssuerOf(session: FederatedAuthSession, userSub: string): string | undefined {
     return session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
+  }
+
+  /** Who named `userSub`: a provider, or this server (its login form, or a subject made from the email). */
+  private subjectOriginOf(session: FederatedAuthSession, userSub: string): SubjectOrigin | undefined {
+    if (session.userInfo.sub !== userSub) return 'server';
+    if (session.userInfo.subjectIssuer !== undefined) return 'issuer';
+    return session.userInfo.subjectOrigin;
   }
 
   /** Whether remote mode asks the user to approve the client; a submitted approval or consent page approves it. */

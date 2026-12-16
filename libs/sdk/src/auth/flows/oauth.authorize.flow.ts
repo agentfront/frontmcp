@@ -914,6 +914,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       isIncremental: effectiveIncremental,
       incrementalSub: effectiveIncremental ? incrementalTicket?.sub : undefined,
       incrementalSubjectIssuer: effectiveIncremental ? incrementalTicket?.subjectIssuer : undefined,
+      incrementalSubjectOrigin: effectiveIncremental ? incrementalTicket?.subjectOrigin : undefined,
       targetAppId: effectiveIncremental ? targetAppId : undefined,
       targetToolId: effectiveIncremental ? targetToolId : undefined,
       existingSessionId,

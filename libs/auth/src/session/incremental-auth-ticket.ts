@@ -32,6 +32,8 @@ export interface IncrementalAuthTicketPayload {
   sub: string;
   /** The issuer that named `sub`, as the caller's token names it (`sub_id`). */
   subjectIssuer?: string;
+  /** Who named `sub`, as the caller's token names it (`sub_id`); absent for a token that names neither. */
+  subjectOrigin?: 'issuer' | 'server';
   /** App id the grant is being expanded to include. */
   appId: string;
   /** Tool whose call triggered the authorization requirement. */
@@ -70,6 +72,7 @@ export function signIncrementalAuthTicket(
   input: {
     sub: string;
     subjectIssuer?: string;
+    subjectOrigin?: 'issuer' | 'server';
     appId: string;
     toolId?: string;
     priorAppIds?: string[];
@@ -86,6 +89,7 @@ export function signIncrementalAuthTicket(
   const payload: IncrementalAuthTicketPayload = {
     sub: input.sub,
     ...(input.subjectIssuer !== undefined ? { subjectIssuer: input.subjectIssuer } : {}),
+    ...(input.subjectOrigin !== undefined ? { subjectOrigin: input.subjectOrigin } : {}),
     appId: input.appId,
     ...(input.toolId !== undefined ? { toolId: input.toolId } : {}),
     ...(input.priorAppIds !== undefined ? { priorAppIds: input.priorAppIds } : {}),
@@ -145,6 +149,9 @@ export function verifyIncrementalAuthTicket(
   if (payload.profile !== undefined && typeof payload.profile !== 'string') return null;
   if (payload.aud !== undefined && typeof payload.aud !== 'string') return null;
   if (payload.subjectIssuer !== undefined && (typeof payload.subjectIssuer !== 'string' || !payload.subjectIssuer)) {
+    return null;
+  }
+  if (payload.subjectOrigin !== undefined && payload.subjectOrigin !== 'issuer' && payload.subjectOrigin !== 'server') {
     return null;
   }
   if (

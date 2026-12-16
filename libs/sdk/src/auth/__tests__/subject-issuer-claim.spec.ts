@@ -3,7 +3,7 @@ import 'reflect-metadata';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
-import { issuerSubjectIdentifier } from '@frontmcp/auth';
+import { issuerSubjectIdentifier, serverSubjectIdentifier } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -70,6 +70,7 @@ beforeAll(async () => {
       .sign(privateKey);
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (url.origin === IDP && url.pathname === '/userinfo') return Response.json({ sub: 'github-77' });
     if (url.origin !== IDP || url.pathname !== '/token') return realFetch(input, init);
     return Response.json({
       access_token: 'idp-access-token',
@@ -135,8 +136,8 @@ function localAuthOf(scope: Scope): LocalPrimaryAuth {
   return scope.auth as unknown as LocalPrimaryAuth;
 }
 
-/** A code for `SUBJECT`, stored as the sign-in would store it. */
-function codeFor(scope: Scope, subjectIssuer?: string): Promise<string> {
+/** A code for `SUBJECT`, stored as the sign-in would store it; with no origin, as a release before this one did. */
+function codeFor(scope: Scope, subjectIssuer?: string, subjectOrigin?: 'issuer' | 'server'): Promise<string> {
   return localAuthOf(scope).createAuthorizationCode({
     clientId: clientOf.get(scope) ?? CLIENT_ID,
     redirectUri: REDIRECT_URI,
@@ -144,6 +145,7 @@ function codeFor(scope: Scope, subjectIssuer?: string): Promise<string> {
     codeChallenge: PKCE_CHALLENGE,
     userSub: SUBJECT,
     ...(subjectIssuer !== undefined && { subjectIssuer }),
+    ...(subjectOrigin !== undefined && { subjectOrigin }),
     federatedLoginUsed: true,
     clientAuthMethod: undefined,
   });
@@ -283,10 +285,34 @@ describe('the access token names the issuer that named its user', () => {
 
   it('local mode names no issuer for a user of its own login page', async () => {
     const { server, scope } = await localServer();
-    const tokens = await tokensFor(server, await codeFor(scope));
+    const tokens = await tokensFor(server, await codeFor(scope, undefined, 'server'));
 
-    expect(decodeJwtPayload(String(tokens.body['access_token']))).not.toHaveProperty('sub_id');
+    expect(decodeJwtPayload(String(tokens.body['access_token']))['sub_id']).toEqual(serverSubjectIdentifier(SUBJECT));
     expect((await callerOf(server, tokens.body['access_token'])).identity).toBe(`principal:${SUBJECT}`);
+  });
+
+  it('local mode names a user of its login page as its own, across refresh', async () => {
+    const { server } = await localServer();
+    const page = await httpGet(
+      server.handler,
+      authorizePath({ client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'client-state' }),
+      HOST,
+    );
+    const pendingAuthId = /name="pending_auth_id" value="([^"]+)"/.exec(await page.text())?.[1] ?? '';
+    const signedIn = await postForm(
+      server.handler,
+      '/oauth/callback',
+      { pending_auth_id: pendingAuthId, email: 'ana@desk.example.com', name: 'Ana' },
+      HOST,
+      { origin: `http://${HOST}` },
+    );
+    expect(signedIn.status).toBe(302);
+    const tokens = await tokensFor(server, redirectParams(signedIn).get('code') ?? '');
+    const refreshed = await refresh(server, String(tokens.body['refresh_token']));
+
+    const claims = decodeJwtPayload(String(refreshed.body['access_token']));
+    expect(claims['sub_id']).toEqual(serverSubjectIdentifier(String(claims['sub'])));
+    expect((await callerOf(server, refreshed.body['access_token'])).identity).toBe(`principal:${claims['sub']}`);
   });
 
   it("local mode names a provider's issuer for a user that provider named", async () => {
@@ -345,5 +371,99 @@ describe('a grant stored before its records named the issuer of their user', () 
 
     expect(refreshed.status).toBe(200);
     expect(decodeJwtPayload(String(refreshed.body['access_token']))).not.toHaveProperty('sub_id');
+  });
+});
+
+describe('a local server with an upstream provider', () => {
+  const GITHUB = `${IDP}/github`;
+
+  function localServerWithProvider() {
+    return serverWith({
+      mode: 'local',
+      providers: [
+        {
+          id: 'github',
+          authorizeUrl: `${GITHUB}/authorize`,
+          tokenUrl: `${IDP}/token`,
+          userInfoEndpoint: `${IDP}/userinfo`,
+          clientId: 'desk-github',
+        },
+      ],
+      ...listedClient,
+    } as AuthConfig);
+  }
+
+  /** Sign `SUBJECT`'s email in on the login form, link the provider, and exchange the code; returns the tokens. */
+  async function signInWithLoginForm(scope: Scope, server: TestFetchServer) {
+    const picker = await httpGet(
+      server.handler,
+      authorizePath({ client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'client-state' }),
+      HOST,
+    );
+    const pendingAuthId = /name="pending_auth_id" value="([^"]+)"/.exec(await picker.text())?.[1] ?? '';
+    const toProvider = await postForm(
+      server.handler,
+      '/oauth/callback',
+      { pending_auth_id: pendingAuthId, federated: 'true', email: 'ana@desk.example.com', providers: 'github' },
+      HOST,
+      { origin: `http://${HOST}` },
+    );
+    expect(toProvider.status).toBe(302);
+    const state = new URL(toProvider.headers.get('location') ?? '').searchParams.get('state') ?? '';
+    idTokenForNextExchange = undefined;
+    const toClient = await runProviderCallback(scope, 'github', { code: 'github-code', state }, HOST);
+    expect(toClient.status).toBe(302);
+    const tokens = await tokensFor(server, redirectParams(toClient).get('code') ?? '');
+    expect(tokens.status).toBe(200);
+    return tokens.body;
+  }
+
+  it('refuses a refresh token or code stored before its records named who named their user', async () => {
+    const { server, scope } = await localServerWithProvider();
+    const store = localAuthOf(scope).authorizationStore;
+    const stored = store.createRefreshTokenRecord({
+      clientId: CLIENT_ID,
+      userSub: SUBJECT,
+      scopes: ['openid'],
+      federatedLoginUsed: true,
+    });
+    await store.storeRefreshToken(stored);
+
+    const refreshed = await refresh(server, stored.token);
+    const exchanged = await tokensFor(server, await codeFor(scope));
+
+    expect(refreshed.status).toBe(400);
+    expect(refreshed.body).toEqual({
+      error: 'invalid_grant',
+      error_description: 'Sign in again: the grant does not name the issuer of its user',
+    });
+    expect(exchanged.status).toBe(400);
+    expect(exchanged.body['error']).toBe('invalid_grant');
+  });
+
+  it('keeps a user its login form named working across refreshes', async () => {
+    const { server, scope } = await localServerWithProvider();
+    const tokens = await signInWithLoginForm(scope, server);
+
+    const first = await refresh(server, String(tokens['refresh_token']));
+    const second = await refresh(server, String(first.body['refresh_token']));
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const claims = decodeJwtPayload(String(second.body['access_token']));
+    expect(claims['sub_id']).toEqual(serverSubjectIdentifier(String(claims['sub'])));
+    expect((await callerOf(server, second.body['access_token'])).identity).toBe(`principal:${claims['sub']}`);
+  });
+
+  it('keeps a user a provider named on it working across refreshes, by issuer and subject', async () => {
+    const { server, scope } = await localServerWithProvider();
+    const tokens = await tokensFor(server, await codeFor(scope, PARTNER));
+
+    const refreshed = await refresh(server, String(tokens.body['refresh_token']));
+
+    expect(refreshed.status).toBe(200);
+    expect((await callerOf(server, refreshed.body['access_token'])).identity).toBe(
+      `issuer-principal:${encodeURIComponent(PARTNER)}:${SUBJECT}`,
+    );
   });
 });

@@ -58,6 +58,7 @@ async function seedIncrementalPending(
     federatedProviderIds?: string[];
     consentToolIds?: string[];
     subjectIssuer?: string;
+    subjectOrigin?: 'issuer' | 'server';
   },
 ): Promise<string> {
   const store = scope.auth.authorizationStore;
@@ -74,6 +75,7 @@ async function seedIncrementalPending(
     // the identity the credential-free code will be minted for.
     incrementalSub: 'user-1',
     incrementalSubjectIssuer: opts.subjectIssuer,
+    incrementalSubjectOrigin: opts.subjectOrigin,
     targetAppId: opts.targetAppId,
     priorAuthorizedAppIds: opts.priorAuthorizedAppIds,
     federatedLogin: opts.federatedProviderIds
@@ -511,6 +513,21 @@ describe('OAuth Callback Flow — an incremental authorization of a user of anot
     await runFlowStages(makeCallback(scope, pendingAuthId), MINT_STAGES);
 
     expect(captured.params).toEqual(expect.objectContaining({ userSub: 'user-1', subjectIssuer: PARTNER }));
+  });
+
+  it('mints the code with who named the subject, as the ticket carried it, and none for a ticket without it', async () => {
+    const named = incrementalScope();
+    const unnamed = incrementalScope();
+    const capturedNamed = captureMint(named);
+    const capturedUnnamed = captureMint(unnamed);
+    const namedPending = await seedIncrementalPending(named, { targetAppId: 'tasks', subjectOrigin: 'server' });
+    const unnamedPending = await seedIncrementalPending(unnamed, { targetAppId: 'tasks' });
+
+    await runFlowStages(makeCallback(named, namedPending), MINT_STAGES);
+    await runFlowStages(makeCallback(unnamed, unnamedPending), MINT_STAGES);
+
+    expect(capturedNamed.params).toEqual(expect.objectContaining({ subjectOrigin: 'server' }));
+    expect(capturedUnnamed.params?.['subjectOrigin']).toBeUndefined();
   });
 
   it('does not reuse tools remembered for the same subject of the own issuer', async () => {

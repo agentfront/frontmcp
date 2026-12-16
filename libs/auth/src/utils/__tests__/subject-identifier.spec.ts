@@ -1,4 +1,10 @@
-import { issuerSubjectIdentifier, SUBJECT_ID_CLAIM, subjectIdIssuerOf } from '../subject-identifier';
+import {
+  issuerSubjectIdentifier,
+  serverSubjectIdentifier,
+  SUBJECT_ID_CLAIM,
+  subjectIdIssuerOf,
+  subjectIdOriginOf,
+} from '../subject-identifier';
 
 const PARTNER = 'https://partner.example.com';
 
@@ -20,5 +26,20 @@ describe('the sub_id claim (RFC 9493)', () => {
     expect(subjectIdIssuerOf({ sub: '1001', sub_id: 'https://partner.example.com' })).toBeUndefined();
     expect(subjectIdIssuerOf({ sub: '1001', sub_id: null })).toBeUndefined();
     expect(subjectIdIssuerOf({ sub: '1001' })).toBeUndefined();
+  });
+});
+
+describe('who a sub_id says named the subject', () => {
+  it('is an issuer for the iss_sub format, and this server for the opaque format naming the same sub', () => {
+    expect(serverSubjectIdentifier('1001')).toEqual({ format: 'opaque', id: '1001' });
+    expect(subjectIdOriginOf({ sub: '1001', sub_id: issuerSubjectIdentifier(PARTNER, '1001') })).toBe('issuer');
+    expect(subjectIdOriginOf({ sub: '1001', sub_id: serverSubjectIdentifier('1001') })).toBe('server');
+  });
+
+  it('is unknown without the claim, or for a sub_id naming another subject', () => {
+    expect(subjectIdOriginOf({ sub: '1001' })).toBeUndefined();
+    expect(subjectIdOriginOf({ sub: '1001', sub_id: serverSubjectIdentifier('2002') })).toBeUndefined();
+    expect(subjectIdOriginOf({ sub: '1001', sub_id: issuerSubjectIdentifier(PARTNER, '2002') })).toBeUndefined();
+    expect(subjectIdOriginOf({ sub: '1001', sub_id: { format: 'email', email: 'a@b.example' } })).toBeUndefined();
   });
 });
