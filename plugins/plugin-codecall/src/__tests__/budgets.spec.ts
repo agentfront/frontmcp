@@ -52,7 +52,7 @@ async function sharedStorage(): Promise<NamespacedStorage> {
 }
 
 function callerContext(subject: string | undefined, session?: string) {
-  const authInfo = subject === undefined ? {} : { clientId: subject, user: { sub: subject } };
+  const authInfo = subject === undefined ? {} : { clientId: subject };
   return {
     auth: { isAnonymous: subject === undefined, user: { sub: subject ?? '' } },
     tryGetContext: () => ({ authInfo, ...(session && { verifiedSessionId: session }) }),
