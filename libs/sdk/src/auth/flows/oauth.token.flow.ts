@@ -251,8 +251,8 @@ const jwtBearerGrant = z.object({
   client_assertion: z.string().optional(),
   /** Space-delimited scopes, within those the ID-JAG names */
   scope: z.string().optional(),
-  /** The protected resource a workload token is for (RFC 8707); required for a WAG, ignored for an ID-JAG */
-  resource: z.union([z.string(), z.array(z.string())]).optional(),
+  /** The protected resource a workload token is for (RFC 8707); checked for a WAG only, ignored for an ID-JAG */
+  resource: z.unknown().optional(),
 });
 
 const tokenRequestSchema = z.discriminatedUnion('grant_type', [

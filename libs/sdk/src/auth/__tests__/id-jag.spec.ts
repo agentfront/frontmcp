@@ -180,6 +180,19 @@ describe('ID-JAG grant (SEP-990)', () => {
     expect((await redeem(server, assertion)).status).toBe(200);
   });
 
+  it('ignores a resource that is not a string, as an ID-JAG takes none', async () => {
+    const server = await serverWith();
+    const response = await server.handler(
+      new Request(`http://${HOST}/oauth/token`, {
+        method: 'POST',
+        headers: { host: HOST, 'content-type': 'application/json', authorization: basic(AGENT_ID, AGENT_SECRET) },
+        body: JSON.stringify({ grant_type: JWT_BEARER_GRANT_TYPE, assertion: await idJag(), resource: null }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+  });
+
   it('narrows to the requested scopes', async () => {
     const server = await serverWith();
     const issued = await redeem(server, await idJag(), { scope: 'chat.read' });
@@ -532,6 +545,26 @@ describe('the issuer an assertion names', () => {
     expect(onOtherHost.status).toBe(200);
     expect(decodeJwtPayload(onPinnedHost.body['access_token'] as string)['aud']).toBe(ISSUER);
     expect(decodeJwtPayload(onOtherHost.body['access_token'] as string)['aud']).toBe(ISSUER);
+  });
+
+  it('accepts its own token on an MCP request that reached it over http behind a TLS proxy it does not trust', async () => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    const pinnedIssuer = `https://${HOST}`;
+    const server = await serverWith({ local: { issuer: pinnedIssuer } });
+
+    const issued = await redeem(server, await idJag({ aud: pinnedIssuer }));
+    expect(issued.status).toBe(200);
+    const accessToken = issued.body['access_token'] as string;
+    expect(decodeJwtPayload(accessToken)['aud']).toBe(pinnedIssuer);
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'whoami', arguments: {} },
+      { headers: { host: HOST, authorization: `Bearer ${accessToken}` } },
+    );
+    expect((message.result as { structuredContent?: unknown }).structuredContent).toMatchObject({
+      sub: 'acme:U019488227',
+    });
   });
 
   it('with only allowed hosts, takes an ID-JAG sent on a listed Host and refuses one on another', async () => {

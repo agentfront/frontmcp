@@ -51,12 +51,15 @@ afterAll(async () => {
   else process.env['JWT_SECRET'] = previousSecret;
 });
 
-async function serverWithRegistry(): Promise<{ server: TestFetchServer; registry: WagRegistry }> {
+async function serverWithRegistry(
+  extra: Record<string, unknown> = {},
+): Promise<{ server: TestFetchServer; registry: WagRegistry }> {
   const auth = {
     mode: 'local',
     local: { issuer: ISSUER },
     tenant: 'org',
     assertionGrants: { issuers: [], registry: { admins: { roles: { any: ['registry-admin'] } } } },
+    ...extra,
   } as NonNullable<FrontMcpConfigInput['auth']>;
   const server = await createTestFetchServer({
     info: { name: 'wag-registry', version: '1.0.0' },
@@ -137,6 +140,17 @@ describe('WAG registry at the token endpoint', () => {
     await registry.approve(ADMIN, 'acme-agents');
     expect(await callWhoAmI(server, token)).toBe(200);
     await registry.remove(ADMIN, 'acme-agents');
+    expect(await callWhoAmI(server, token)).toBe(401);
+  });
+
+  it("checks the entry the token names even when a principal resolver drops the caller's workload", async () => {
+    const { server, registry } = await serverWithRegistry({ principal: () => ({ workload: undefined }) });
+    await registry.add(ADMIN, { id: 'acme-agents', issuer: WIP, jwks: { keys: [wipJwk] } });
+    const token = String((await redeem(server, await wag())).body['access_token']);
+    expect(await callWhoAmI(server, token)).toBe(200);
+
+    await registry.disable(ADMIN, 'acme-agents');
+
     expect(await callWhoAmI(server, token)).toBe(401);
   });
 

@@ -23,8 +23,11 @@ describe('wagResourceOf', () => {
     ['not http(s)', 'urn:example:mcp', 'resource_invalid'],
     ['another server', 'https://other.example.com/mcp', 'resource_mismatch'],
     ['with a query the canonical lacks', `${CANONICAL}?tenant=a`, 'resource_mismatch'],
+    ['that is null', null, 'resource_invalid'],
+    ['that is a number', 42, 'resource_invalid'],
+    ['in a list that holds a number', [42], 'resource_invalid'],
   ])('refuses a resource %s', (_name, value, refusal) => {
-    expect(wagResourceOf(value as string | string[] | undefined, CANONICAL, sameUrl)).toEqual({ refusal });
+    expect(wagResourceOf(value, CANONICAL, sameUrl)).toEqual({ refusal });
   });
 
   it('accepts a query the canonical resource has too', () => {

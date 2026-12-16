@@ -14,14 +14,14 @@ export type WagResourceMatcher = (provided: string, canonical: string) => boolea
  * @experimental
  */
 export function wagResourceOf(
-  value: string | string[] | undefined,
+  value: unknown,
   canonical: string,
   matches: WagResourceMatcher,
 ): { value: string } | { refusal: WagEndpointRefusal } {
   if (Array.isArray(value) && value.length > 1) return { refusal: 'resource_repeated' };
-  const resource = Array.isArray(value) ? value[0] : value;
+  const resource: unknown = Array.isArray(value) ? value[0] : value;
   if (resource === undefined || resource === '') return { refusal: 'resource_missing' };
-  if (resource.includes('#')) return { refusal: 'resource_invalid' };
+  if (typeof resource !== 'string' || resource.includes('#')) return { refusal: 'resource_invalid' };
   const url = parseUrl(resource);
   if (url === undefined || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
     return { refusal: 'resource_invalid' };
