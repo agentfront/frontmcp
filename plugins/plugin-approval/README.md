@@ -153,7 +153,8 @@ To grant or revoke for someone other than the caller, like a lead approving a te
 and `revokeApproval(...)`.
 
 A user's approvals belong to its `sub`. A user whose token comes from another issuer than the server's own (transparent
-mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`) is named by issuer and subject,
+mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`), or whose token from local or remote mode names
+another issuer in `sub_id`, is named by issuer and subject,
 `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the same `sub`
 at two issuers is two users. That id is the `userId` of its records and of webhook and recheck requests. To grant
 through the store for such a user, pass `userId: approvalUserId(sub, { principalIssuer, tenant })`. An own-issuer `sub`
