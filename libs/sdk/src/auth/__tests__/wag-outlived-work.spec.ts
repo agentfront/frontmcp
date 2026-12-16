@@ -464,6 +464,30 @@ describe('work a WAG principal owns', () => {
       }
     });
 
+    it('do not start a run whose manager is disposed while its entry is read, though the entry is live', async () => {
+      let answerRead: (live: boolean) => void = () => undefined;
+      const isLive = jest
+        .spyOn(registry, 'isLive')
+        .mockImplementationOnce(() => new Promise<boolean>((resolve) => (answerRead = resolve)));
+      try {
+        const store = new MemoryJobStateStore();
+        const run = storedRun('report_step', { input: { tag: 'after-dispose' } });
+        await store.createRun(run);
+        const manager = managerFor(store);
+
+        const running = manager.runDetached(run.runId);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await manager.dispose();
+        answerRead(true);
+        await running;
+
+        expect(started).toEqual([]);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({ state: 'pending' });
+      } finally {
+        isLive.mockRestore();
+      }
+    });
+
     it('stop waiting for the registry once the run is cancelled, or the manager is disposed', async () => {
       const isLive = jest.spyOn(registry, 'isLive').mockRejectedValue(new Error('store down'));
       try {

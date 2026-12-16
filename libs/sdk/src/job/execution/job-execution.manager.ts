@@ -1015,7 +1015,8 @@ export class JobExecutionManager {
       try {
         await assertRunOwnerLive(this.authOf(entry), record);
         await this.assertRegistrantLive(entry);
-        return false;
+        // A manager disposed while the entry was read starts nothing: its shutdown would not stop the run
+        return this.disposal.signal.aborted;
       } catch (error) {
         if (error instanceof WorkloadEntryDisabledError) {
           this.logger.warn(`Run ${record.runId} did not start: ${error.message}`);
