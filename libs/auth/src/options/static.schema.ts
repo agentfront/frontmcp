@@ -5,7 +5,12 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import type { RawZodShape } from '../common/zod-utils';
 import type { StaticAuthOptionsInterface } from './interfaces';
-import { publicAccessConfigSchema, stdioIdentitySchema } from './shared.schemas';
+import {
+  assertionGrantsOutsideTokenEndpointSchema,
+  publicAccessConfigSchema,
+  removedIdJagSchema,
+  stdioIdentitySchema,
+} from './shared.schemas';
 
 // ============================================
 // STATIC MODE
@@ -62,6 +67,8 @@ export const staticAuthOptionsSchema = z.object({
    */
   publicAccess: publicAccessConfigSchema.optional(),
   stdio: stdioIdentitySchema.optional(),
+  assertionGrants: assertionGrantsOutsideTokenEndpointSchema,
+  idJag: removedIdJagSchema,
 } satisfies RawZodShape<StaticAuthOptionsInterface>);
 
 // ============================================

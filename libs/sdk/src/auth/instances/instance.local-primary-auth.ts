@@ -1,5 +1,7 @@
 import {
   anonymousScopesOf,
+  assertionGrantAudience,
+  AssertionGrantIssuerNotPinnedError,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -15,10 +17,12 @@ import {
   InMemoryFederatedAuthSessionStore,
   InMemoryOrchestratedTokenStore,
   isAnonymousSubject,
+  isAssertionGrantAddressPinned,
   isGrantRedeemedError,
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
+  isWorkloadSubject,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
@@ -38,13 +42,13 @@ import {
   verifyClientAssertion,
   verifyDpopProof,
   verifyPkce,
+  type AssertionGrantsOptions,
   type AuthorizationStore,
   type ClientAssertionInput,
   type ConsentStore,
   type DcrRegistryConfig,
   type DpopOptions,
   type FederatedAuthSessionStore,
-  type IdJagOptions,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -75,6 +79,7 @@ import {
 
 import {
   computeIssuer,
+  computeResource,
   defaultHttpPort,
   FrontMcpAuth,
   getPinnedPublicUrl,
@@ -98,6 +103,8 @@ import {
 import { installContextExtensions } from '../../context/context-extension';
 import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import type ProviderRegistry from '../../provider/provider.registry';
+import { normalizeHost } from '../../server/security/host-validation';
+import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
 import { CimdService } from '../cimd';
@@ -418,6 +425,40 @@ function originOf(value: string): string | undefined {
   }
 }
 
+/** The part of an absolute URL after its authority, as written: its path and query, or '' when it has none. */
+function pathAfterAuthority(url: string): string {
+  const authorityStart = url.indexOf('://') + 3;
+  const pathStart = url.indexOf('/', authorityStart);
+  if (pathStart === -1) return '';
+  return url.slice(pathStart);
+}
+
+/** The normalized host of an absolute URL, or `undefined` for anything that isn't one. */
+function hostOf(value: string): string | undefined {
+  try {
+    return normalizeHost(new URL(value).host);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A listed host as an issuer's host is spelled: normalized, with an IP address in its canonical form. */
+function canonicalListedHost(host: string): string {
+  const normalized = normalizeHost(host);
+  try {
+    return normalizeHost(new URL(`http://${normalized}`).host);
+  } catch {
+    return normalized;
+  }
+}
+
+/** Whether the host of an issuer URL is one of `hosts`, compared in canonical form. */
+function isHostListed(issuer: string, hosts: readonly string[] | undefined): boolean {
+  const issuerHost = hostOf(issuer);
+  if (issuerHost === undefined || !hosts) return false;
+  return hosts.some((host) => canonicalListedHost(host) === issuerHost);
+}
+
 export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   readonly host: string;
   readonly port: number;
@@ -667,6 +708,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.issuer = this.deriveIssuer(options);
     this.publicHostPinned = !!getEnv('FRONTMCP_PUBLIC_HOST')?.trim();
     this.serverName = scope.metadata?.info?.name;
+    this.assertAssertionGrantAddress();
 
     // A whitespace-only value is not a secret; treat it as absent so it takes
     // the branches below rather than silently becoming the signing key. The key
@@ -843,11 +885,56 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   addressFollowsRequest(): boolean {
     const options = this.options;
-    if (this.configuredIssuer(options) !== undefined || getPinnedPublicUrl() !== undefined || this.publicHostPinned) {
-      return false;
-    }
+    if (this.isIssuerPinned()) return false;
     if (isOrchestratedMode(options) && options.expectedAudience !== undefined) return false;
     return !checkedAllowedHosts(this.scope)?.length;
+  }
+
+  /** Whether `local.issuer`, `FRONTMCP_PUBLIC_URL` or `FRONTMCP_PUBLIC_HOST` pins the issuer for every request. */
+  private isIssuerPinned(): boolean {
+    return (
+      this.configuredIssuer(this.options) !== undefined || getPinnedPublicUrl() !== undefined || this.publicHostPinned
+    );
+  }
+
+  /** The hosts an assertion grant may be sent to: `allowedHosts`, else `FRONTMCP_ALLOWED_HOSTS`. */
+  private assertionGrantHosts(): string[] | undefined {
+    return this.scope.metadata.http?.security?.dnsRebindingProtection?.allowedHosts ?? allowedHostsFromEnv();
+  }
+
+  /** Refuse to start with `auth.assertionGrants` unless the issuer is pinned, hosts are listed, or it is loopback. */
+  private assertAssertionGrantAddress(): void {
+    if (!this.assertionGrantsOptions) return;
+    const address = {
+      issuerPinned: this.isIssuerPinned(),
+      allowedHosts: this.assertionGrantHosts(),
+      issuer: this.issuer,
+      production: isProduction(),
+    };
+    if (!isAssertionGrantAddressPinned(address)) throw new AssertionGrantIssuerNotPinnedError();
+  }
+
+  /** The one address an assertion's `aud` must name: the pinned issuer, a listed Host's, or a loopback one. */
+  assertionGrantAudienceFor(request: ServerRequest): string | undefined {
+    const requestIssuer = this.issuerFor(request);
+    const allowedHosts = this.assertionGrantHosts();
+    return assertionGrantAudience({
+      issuerPinned: this.isIssuerPinned(),
+      requestIssuer,
+      allowedHosts,
+      requestHostListed: isHostListed(requestIssuer, allowedHosts),
+      production: isProduction(),
+    });
+  }
+
+  /** The resource an assertion grant's token is for: the request's resource, on the pinned issuer's origin if pinned. */
+  assertionGrantResource(request: ServerRequest): string {
+    const resource = computeResource(request, this.scope.entryPath, this.scope.routeBase);
+    const pinnedByConfig = this.configuredIssuer(this.options) !== undefined || this.publicHostPinned;
+    if (getPinnedPublicUrl() !== undefined || !pinnedByConfig) return resource;
+    const issuerOrigin = originOf(this.issuerFor(request));
+    if (issuerOrigin === undefined || originOf(resource) === undefined) return resource;
+    return `${issuerOrigin}${pathAfterAuthority(resource)}`;
   }
 
   /**
@@ -1515,6 +1602,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
+    // A code issued before a namespace was reserved for workloads or clients is not redeemed for a person
+    if (this.isReservedPersonSubject(codeRecord.userSub)) {
+      this.logger.warn('Authorization code refused: its subject is in a reserved namespace');
+      await this.authorizationStore.deleteAuthorizationCode(code);
+      if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {
+        await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
+      }
+      return { error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' };
+    }
+
     // Mark code as used
     try {
       await this.authorizationStore.markCodeUsed(code);
@@ -1604,6 +1701,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return { ...tokens, refresh_token: refreshTokenRecord.token };
   }
 
+  /** Revoke a refresh token, and its family when the record has one; a failure leaves them as they were. */
+  private async revokeRefreshTokenAndFamily(refreshToken: string): Promise<void> {
+    try {
+      await this.authorizationStore.revokeRefreshToken(refreshToken);
+    } catch (err) {
+      this.logger.warn(`Failed to revoke a refresh token: ${err}`);
+    }
+  }
+
   /** Revoke the family of a refresh token that was replaced before it was presented; a failure leaves it as it was. */
   private async revokeReusedRefreshToken(refreshToken: string): Promise<void> {
     try {
@@ -1666,6 +1772,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * `fromAuthorizationId` when the move failed, so the next refresh tries again (the token is still
    * issued; its tools find no provider token until then).
    */
+  /** Delete the upstream provider tokens a federated sign-in stored before it ended; a failure is logged. */
+  async discardPendingProviderTokens(pendingAuthId: string): Promise<void> {
+    const authorizationId = `pending:${pendingAuthId}`;
+    try {
+      const providerIds = await this.orchestratedTokenStore.getProviderIds(authorizationId);
+      for (const providerId of providerIds) {
+        await this.orchestratedTokenStore.deleteTokens(authorizationId, providerId);
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to delete the provider tokens of an ended sign-in: ${err}`);
+    }
+  }
+
   private async moveProviderTokens(fromAuthorizationId: string, accessToken: string): Promise<string> {
     const toAuthorizationId = deriveAuthorizationId(accessToken);
     try {
@@ -1765,6 +1884,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return { error: 'invalid_dpop_proof', error_description: 'The refresh token is bound to another DPoP key' };
     }
 
+    // No grant for a reserved namespace issues refresh tokens, so a family for such a subject ends here
+    if (this.isReservedPersonSubject(tokenRecord.userSub)) {
+      this.logger.warn('Refresh token refused: its subject is in a reserved namespace');
+      await this.revokeRefreshTokenAndFamily(refreshToken);
+      return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
+    }
+
     // Generate new access token — rebuild the identity + consent/progressive-
     // auth metadata from the stored refresh record so the refreshed token keeps
     // its `consent` / `authorized_apps` / custom claims. Without this the tool
@@ -1857,11 +1983,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     };
   }
 
-  /**
-   * Whether a person's subject takes the `client:` namespace of `client_credentials` tokens, which a sign-in refuses
-   * while the grant is on, so a person never shares an agent's per-user state.
-   */
+  /** Whether a person's subject takes the workload namespace `wag:`, or `client:` while `client_credentials` is on. */
   isReservedPersonSubject(sub: string): boolean {
+    if (isWorkloadSubject(sub)) return true;
     return this.isClientCredentialsEnabled() && sub.startsWith('client:');
   }
 
@@ -1967,19 +2091,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
-  /** Whether `/oauth/token` redeems ID-JAGs (`urn:ietf:params:oauth:grant-type:jwt-bearer`): `auth.idJag` is set. */
-  isIdJagEnabled(): boolean {
-    return this.idJagOptions !== undefined;
-  }
-
-  private get idJagOptions(): IdJagOptions | undefined {
-    return (this.options as { idJag?: IdJagOptions }).idJag;
+  /** `auth.assertionGrants`: the issuers whose JWT authorization grants `/oauth/token` redeems. */
+  get assertionGrantsOptions(): AssertionGrantsOptions | undefined {
+    return isOrchestratedMode(this.options) ? this.options.assertionGrants : undefined;
   }
 
   /**
    * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4): the client authenticates as
    * registered (a public client by its id alone), the ID-JAG is verified for it, and the access token names the
-   * ID-JAG's subject (after the issuer's `subjectPrefix`), its client, and the ID-JAG's scopes within
+   * ID-JAG's subject (after its entry's `subjectPrefix`), its client, and the ID-JAG's scopes within
    * `allowedScopes`. Its audience is this server. No refresh token: the client presents the ID-JAG again (§4.4.3).
    */
   async issueIdJagToken(request: {
@@ -1993,7 +2113,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     isThisResource(resource: string): boolean;
     dpopJkt?: string;
   }): Promise<TokenResponse | { error: string; error_description: string }> {
-    const options = this.idJagOptions;
+    const options = this.assertionGrantsOptions;
     if (!options) {
       return { error: 'unsupported_grant_type', error_description: 'This server does not accept identity assertions' };
     }
@@ -2001,9 +2121,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (authenticated) return authenticated;
 
     this.idJagVerifier ??= new IdJagVerifier(options);
-    let claims: Awaited<ReturnType<IdJagVerifier['verify']>>;
+    const verifier = this.idJagVerifier;
+    let verified: Awaited<ReturnType<IdJagVerifier['verify']>>;
     try {
-      claims = await this.idJagVerifier.verify({
+      verified = await verifier.verify({
         assertion: request.assertion,
         audience: request.issuer,
         clientId: request.clientId,
@@ -2014,6 +2135,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.warn(`Identity assertion refused at token endpoint: ${err.reason}`);
       return { error: 'invalid_grant', error_description: err.message };
     }
+    const { claims, entry } = verified;
     if (claims.cnf !== undefined && (claims.cnf.jkt === undefined || claims.cnf.jkt !== request.dpopJkt)) {
       return {
         error: 'invalid_grant',
@@ -2021,7 +2143,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
-    const subject = this.idJagVerifier.subjectOf(claims);
+    const subject = verifier.subjectOf(entry, claims.sub);
     if (subject === undefined || isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
       return { error: 'invalid_grant', error_description: 'The identity assertion names a reserved subject' };
     }

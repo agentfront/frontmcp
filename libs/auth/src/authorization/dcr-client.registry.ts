@@ -23,9 +23,9 @@ import {
   type StorageAdapter,
 } from '@frontmcp/utils';
 
+import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
 import type { JSONWebKeySet } from '../common/jwt.types';
 import { AuthInvalidInputError } from '../errors/auth-internal.errors';
-import { JWT_BEARER_GRANT_TYPE } from '../id-jag/id-jag';
 import { REFRESH_TOKEN_TTL_MS } from '../session/authorization.store';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
 import { storedClientSchema } from './dcr-client.metadata';

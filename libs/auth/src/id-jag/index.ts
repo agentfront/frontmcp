@@ -5,13 +5,12 @@ export {
   ID_TOKEN_TYPE,
   IdJagError,
   IdJagVerifier,
-  JWT_BEARER_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
   type IdJagCheck,
   type IdJagClaims,
-  type IdJagIssuerConfig,
-  type IdJagOptions,
+  type IdJagEntries,
   type IdJagRefusal,
+  type IdJagVerification,
 } from './id-jag';
 export {
   redeemIdJag,

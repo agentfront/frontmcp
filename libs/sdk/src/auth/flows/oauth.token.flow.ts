@@ -18,8 +18,8 @@
  *
  * For a client acting for itself (`auth.clientCredentials`): grant_type=client_credentials, client auth, scope, resource
  *
- * For an enterprise identity assertion (`auth.idJag`, SEP-990): grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer,
- * assertion (the ID-JAG), client auth, scope
+ * For a JWT authorization grant (`auth.assertionGrants`, RFC 7523):
+ * grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer, assertion, and for an ID-JAG (SEP-990) client auth and scope
  */
 /**
  * Quick checklist (security & correctness)
@@ -61,7 +61,12 @@
  * That's it. No pages with complex consent screens are required; reuse your normal /oauth/authorize
  */
 
-import { JWT_BEARER_GRANT_TYPE, type ClientAssertionInput } from '@frontmcp/auth';
+import {
+  assertionHeaderRefusalDescription,
+  checkAssertionHeader,
+  JWT_BEARER_GRANT_TYPE,
+  type ClientAssertionInput,
+} from '@frontmcp/auth';
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { parseAuthorizationCredentials, randomUUID } from '@frontmcp/utils';
@@ -224,9 +229,10 @@ const clientCredentialsGrant = z.object({
 
 const jwtBearerGrant = z.object({
   grant_type: z.literal(JWT_BEARER_GRANT_TYPE),
-  /** The ID-JAG an enterprise identity provider issued for this server (SEP-990) */
+  /** The JWT authorization grant, such as an ID-JAG an enterprise identity provider issued for this server */
   assertion: z.string().min(1, 'assertion is required'),
-  client_id: z.string().min(1),
+  /** Required by the ID-JAG profile, checked once the assertion's typ has chosen it */
+  client_id: z.string().min(1).optional(),
   client_secret: z.string().optional(),
   client_assertion_type: z.string().optional(),
   client_assertion: z.string().optional(),
@@ -679,8 +685,28 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     if (body?.grant_type !== JWT_BEARER_GRANT_TYPE) return;
 
     const localAuth = this.scope.auth as LocalPrimaryAuth | undefined;
-    if (!localAuth?.isIdJagEnabled?.()) {
+    if (!localAuth?.assertionGrantsOptions) {
       this.respondWithTokenError('unsupported_grant_type', 'This server does not accept identity assertions');
+      return;
+    }
+    // The assertion's typ alone chooses the profile, before any client check, entry lookup or key fetch
+    const checked = await checkAssertionHeader(body.assertion);
+    if ('refusal' in checked) {
+      this.respondWithTokenError('invalid_grant', assertionHeaderRefusalDescription(checked.refusal));
+      return;
+    }
+    switch (checked.header.profile) {
+      case 'id-jag':
+        await this.redeemIdJag(body, localAuth);
+        return;
+    }
+  }
+
+  /** Redeem an ID-JAG: `client_id` and client authentication are required, and run before any key retrieval. */
+  private async redeemIdJag(body: z.infer<typeof jwtBearerGrant>, localAuth: LocalPrimaryAuth): Promise<void> {
+    const clientId = body.client_id;
+    if (clientId === undefined) {
+      this.respondWithTokenError('invalid_request', 'client_id is required');
       return;
     }
     if (
@@ -690,16 +716,22 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.respondWithTokenError('invalid_request', 'Use one client authentication method');
       return;
     }
-    const canonicalResource = this.canonicalResource();
+    const issuer = localAuth.assertionGrantAudienceFor(this.rawInput.request);
+    if (issuer === undefined) {
+      this.respondWithTokenError('invalid_grant', "The request's Host is not an address of this server");
+      return;
+    }
+    // The token's audience is this resource on the pinned issuer's origin, never one taken from another request Host
+    const audience = localAuth.assertionGrantResource(this.rawInput.request);
     const result = await localAuth.issueIdJagToken({
-      clientId: body.client_id,
+      clientId,
       clientSecret: body.client_secret,
       clientAssertion: this.clientAssertion(body, localAuth),
       assertion: body.assertion,
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
-      audience: canonicalResource,
-      issuer: localAuth.issuerFor(this.rawInput.request),
-      isThisResource: (resource) => resourceUriMatches(resource, canonicalResource),
+      audience,
+      issuer,
+      isThisResource: (resource) => resourceUriMatches(resource, audience),
       dpopJkt: this.state.dpopJkt,
     });
     if ('error' in result) {

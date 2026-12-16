@@ -56,6 +56,9 @@ const requireEmail = process.env['REQUIRE_EMAIL'] === 'true';
 // A login page whose custom fields replace the email input, with no authenticate verifier
 // (e2e/local-auth-login-fields.e2e.spec.ts).
 const apiKeyLoginFields = process.env['LOGIN_API_KEY_FIELDS'] === '1';
+// People sign in as the username they type, and CLIENT_CREDENTIALS=1 reserves client: (e2e/local-auth-reserved-subjects)
+const usernameLogin = process.env['USERNAME_LOGIN'] === '1';
+const clientCredentials = process.env['CLIENT_CREDENTIALS'] === '1';
 
 @FrontMcp({
   info: { name: 'Demo E2E Local Auth', version: '0.1.0' },
@@ -76,6 +79,14 @@ const apiKeyLoginFields = process.env['LOGIN_API_KEY_FIELDS'] === '1';
     ...(apiKeyLoginFields && {
       login: { fields: { apiKey: { type: 'password' as const, label: 'API Key', required: true } } },
     }),
+    ...(usernameLogin && {
+      login: { fields: { username: { type: 'text' as const, label: 'Username', required: true } } },
+      authenticate: async (input: { fields: Record<string, string> }) => ({
+        ok: true as const,
+        sub: input.fields['username'],
+      }),
+    }),
+    ...(clientCredentials && { clientCredentials: true }),
   },
   transport: {
     protocol: {

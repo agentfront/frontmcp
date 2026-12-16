@@ -52,7 +52,8 @@ async function serverWith(dpop: Record<string, unknown> | null = {}) {
     clientCredentials: true,
     allowedScopes: ['reports:read'],
     ...(dpop && { dpop }),
-    idJag: { issuers: [{ issuer: IDP, jwks: { keys: [idpJwk] } }] },
+    local: { issuer: ORIGIN },
+    assertionGrants: { issuers: [{ profile: 'id-jag', issuer: IDP, jwks: { keys: [idpJwk] } }] },
     dcr: {
       clients: [
         {

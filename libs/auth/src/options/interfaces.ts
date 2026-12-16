@@ -10,12 +10,13 @@
 
 import type { StorageAdapter } from '@frontmcp/utils';
 
+import type { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
+import type { AssertionGrantsOptions } from '../assertion-grants/assertion-grants.types';
 import type { TenantResolver } from '../authorities/authorities.context';
 import type { CimdConfigInput } from '../cimd';
 import type { AuthLogger } from '../common';
 import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
 import type { DpopSigningAlgorithm } from '../dpop/dpop.constants';
-import type { IdJagOptions, JWT_BEARER_GRANT_TYPE } from '../id-jag/id-jag';
 import type { RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 
@@ -495,7 +496,7 @@ export interface LocalDcrClient {
   /**
    * Allowed grant types, enforced at the token endpoint: without `refresh_token`, the client gets no refresh token.
    * `client_credentials` (RFC 6749 §4.4) also needs {@link LocalAuthOptionsInterface.clientCredentials}, and a client
-   * that authenticates. The jwt-bearer grant (an ID-JAG, SEP-990) also needs {@link LocalAuthOptionsInterface.idJag}.
+   * that authenticates. The jwt-bearer grant (an ID-JAG, SEP-990) also needs an `auth.assertionGrants` entry.
    * @default ['authorization_code', 'refresh_token']
    */
   grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials' | typeof JWT_BEARER_GRANT_TYPE>;
@@ -1039,6 +1040,10 @@ export interface PublicAuthOptionsInterface {
    * @default none: stdio callers are anonymous
    */
   stdio?: StdioIdentityOptions;
+  /** Local and remote mode only: there this server runs the token endpoint that redeems assertion grants. */
+  assertionGrants?: never;
+  /** Replaced by `auth.assertionGrants` in local and remote mode. */
+  idJag?: never;
 }
 
 /**
@@ -1063,6 +1068,10 @@ export interface StaticAuthOptionsInterface {
    * @default none: stdio callers are anonymous
    */
   stdio?: StdioIdentityOptions;
+  /** Local and remote mode only: there this server runs the token endpoint that redeems assertion grants. */
+  assertionGrants?: never;
+  /** Replaced by `auth.assertionGrants` in local and remote mode. */
+  idJag?: never;
 }
 
 export interface TransparentAuthOptionsInterface {
@@ -1134,6 +1143,10 @@ export interface TransparentAuthOptionsInterface {
    * @default none: a DPoP-bound token is refused
    */
   dpop?: DpopOptions;
+  /** Local and remote mode only: there this server runs the token endpoint that redeems assertion grants. */
+  assertionGrants?: never;
+  /** Replaced by `auth.assertionGrants` in local and remote mode. */
+  idJag?: never;
 }
 
 /** The sign-in details a transparent-mode server publishes in its protected resource metadata. */
@@ -1330,13 +1343,10 @@ export interface LocalAuthOptionsInterface {
    * @default none: stdio callers are anonymous
    */
   stdio?: StdioIdentityOptions;
-  /**
-   * Redeem Identity Assertion JWT Authorization Grants (ID-JAG, SEP-990) at `/oauth/token`: an enterprise identity
-   * provider listed here vouches for a user, and the client gets an access token for this server without a sign-in.
-   * Advertised as `authorization_grant_profiles_supported`.
-   * @default none: the jwt-bearer grant is refused
-   */
-  idJag?: IdJagOptions;
+  /** JWT authorization grants `/oauth/token` redeems (RFC 7523), one entry per issuer and profile; unset, none. */
+  assertionGrants?: AssertionGrantsOptions;
+  /** Replaced by {@link LocalAuthOptionsInterface.assertionGrants}, with `profile: 'id-jag'` on each issuer. */
+  idJag?: never;
   /**
    * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
    * @default none: a DPoP-bound token is refused
@@ -1406,13 +1416,10 @@ export interface RemoteAuthOptionsInterface {
    * @default none: stdio callers are anonymous
    */
   stdio?: StdioIdentityOptions;
-  /**
-   * Redeem Identity Assertion JWT Authorization Grants (ID-JAG, SEP-990) at `/oauth/token`: an enterprise identity
-   * provider listed here vouches for a user, and the client gets an access token for this server without a sign-in.
-   * Advertised as `authorization_grant_profiles_supported`.
-   * @default none: the jwt-bearer grant is refused
-   */
-  idJag?: IdJagOptions;
+  /** JWT authorization grants redeemed at `/oauth/token`. See {@link LocalAuthOptionsInterface.assertionGrants}. */
+  assertionGrants?: AssertionGrantsOptions;
+  /** Replaced by {@link LocalAuthOptionsInterface.assertionGrants}, with `profile: 'id-jag'` on each issuer. */
+  idJag?: never;
   /**
    * DPoP-bound access tokens (RFC 9449, SEP-1932): verify the `DPoP` proof of a request whose token is bound to a key.
    * @default none: a DPoP-bound token is refused

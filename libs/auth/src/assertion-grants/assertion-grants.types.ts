@@ -1,0 +1,49 @@
+import type { JSONWebKeySet } from '../common/jwt.types';
+
+/** Where an entry's signing keys are: inline, or at a URL. */
+export interface AssertionGrantKeySource {
+  /** Its public keys inline. */
+  jwks?: JSONWebKeySet;
+  /** Where its public keys are, when not inline: an https URL, or http on a loopback host; anything else fails startup. */
+  jwksUri?: string;
+}
+
+/** An enterprise identity provider whose ID-JAGs (SEP-990) the token endpoint redeems. */
+export interface IdJagGrantEntry extends AssertionGrantKeySource {
+  profile: 'id-jag';
+  /** Names the entry in logs and caches: `[a-z0-9-]{1,64}`, unique across entries. */
+  id?: string;
+  /** The identity provider's issuer identifier, exactly as its ID-JAGs' `iss`. */
+  issuer: string;
+  /** Put before the ID-JAG's `sub` in the token's `sub`; needed on all but one of several `id-jag` entries. */
+  subjectPrefix?: string;
+  /** The tenants its ID-JAGs may name in `tenant`, none shared with another `id-jag` entry; unset, only a sole one may. */
+  tenants?: string[];
+}
+
+/** One trusted issuer of JWT authorization grants under one profile, discriminated by `profile`. */
+export type AssertionGrantEntry = IdJagGrantEntry;
+
+/** The suffix of a grant profile URN that an entry names: `id-jag`. */
+export type AssertionGrantProfile = AssertionGrantEntry['profile'];
+
+/** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems (RFC 7523). */
+export interface AssertionGrantsOptions {
+  /** One entry per issuer and profile. */
+  issuers: AssertionGrantEntry[];
+}
+
+/** The fields of an entry of any profile that the checks across entries, the lookup and the caches read. */
+export interface AssertionGrantEntryFields extends AssertionGrantKeySource {
+  profile: string;
+  id?: string;
+  issuer: string;
+  /** A stored entry's revision; a configured entry has none. */
+  version?: number;
+  subjectPrefix?: string;
+  tenants?: readonly string[];
+  /** The one tenant an entry of another profile gives every token it issues. */
+  tenant?: string;
+  /** The claim that tells apart the entries of one profile on one issuer. */
+  match?: unknown;
+}

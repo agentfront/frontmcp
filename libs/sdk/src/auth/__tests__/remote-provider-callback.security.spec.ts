@@ -27,6 +27,7 @@ import {
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
@@ -288,5 +289,25 @@ describe("the provider's identity is checked (#271)", () => {
     const callback = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
 
     expect(await subjectFromCallback(server, clientId, callback)).toBe('idt|nour');
+  });
+});
+
+describe('a sign-in refused for a subject in a reserved namespace', () => {
+  it('deletes the provider tokens, the pending authorization and the sign-in session', async () => {
+    const key = await idpKey('idp-1');
+    const { server, scope } = await remoteServer({ keys: [key.jwk] });
+    const localAuth = scope.auth as unknown as LocalPrimaryAuth;
+    const { providerState } = await startSignIn(server);
+    const sessionId = providerState.split(':')[1] ?? '';
+    const session = await localAuth.federatedSessionStore.get(sessionId);
+    if (!session) throw new Error('no sign-in session');
+    idTokenForNextExchange = await key.sign({ iss: IDP, aud: UPSTREAM_CLIENT_ID, sub: 'wag:acme:a1' });
+
+    const callback = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
+
+    expect(callback.status).toBe(400);
+    expect(await localAuth.orchestratedTokenStore.getProviderIds(`pending:${session.pendingAuthId}`)).toEqual([]);
+    expect(await localAuth.authorizationStore.getPendingAuthorization(session.pendingAuthId)).toBeNull();
+    expect(await localAuth.federatedSessionStore.get(sessionId)).toBeNull();
   });
 });

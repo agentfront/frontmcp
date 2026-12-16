@@ -845,7 +845,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     }
     const userSub = session.userInfo.sub || this.generateUserSub(session.userInfo.email ?? '');
     if (localAuth.isReservedPersonSubject?.(userSub)) {
-      this.logger.warn('Sign-in refused: the subject takes the client: namespace of client_credentials tokens');
+      this.logger.warn('Sign-in refused: the subject is in a namespace reserved for agent or workload tokens');
+      await this.abandon(session);
       this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This account cannot sign in here'), 400));
       return;
     }
@@ -1192,6 +1193,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         `Failed to clean up an abandoned federated sign-in: ${err instanceof Error ? err.message : err}`,
       );
     }
+    await localAuth.discardPendingProviderTokens(session.pendingAuthId);
   }
 
   /**

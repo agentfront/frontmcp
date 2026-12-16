@@ -2554,6 +2554,9 @@ Optional 2.0 features, none of which an upgrade needs. Turn them on in their own
   of running the tool twice.
 - **File-based registration:** `discover` in frontmcp.config and `frontmcp discover` register the tools, resources and
   prompts found in their folders.
+- **Agent grants:** `auth.assertionGrants` (local and remote mode) redeems JWT authorization grants at `/oauth/token`,
+  one entry per issuer and grant profile; `profile: 'id-jag'` takes enterprise identity assertions (ID-JAG, SEP-990).
+  It needs a pinned issuer (`FRONTMCP_PUBLIC_URL` or `local.issuer`) or `allowedHosts`.
 - **Credentials:** several accounts per provider (`connections: true`, BC2-075), upstream revocation (`onRevoke`,
   `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`, BC2-070), and DPoP
   (`auth.dpop`, BC2-080).

@@ -9,7 +9,10 @@ const STAR_EXPORT = /^export \* from '(\.[^']+)';$/gm;
 const RESOLVING = { resolving: true };
 
 async function schemaModulesOf(tsconfig) {
+  // esbuild otherwise names inputs relative to the directory its service started in, not the current one
+  const workingDir = process.cwd();
   const { metafile } = await esbuild.build({
+    absWorkingDir: workingDir,
     entryPoints: [SCHEMAS_ENTRY],
     bundle: true,
     packages: 'external',
@@ -19,7 +22,7 @@ async function schemaModulesOf(tsconfig) {
     metafile: true,
     logLevel: 'silent',
   });
-  const loaded = Object.keys(metafile.inputs).map((file) => path.resolve(file));
+  const loaded = Object.keys(metafile.inputs).map((file) => path.resolve(workingDir, file));
   const starExported = [...readFileSync(SCHEMAS_ENTRY, 'utf8').matchAll(STAR_EXPORT)].map(([, specifier]) =>
     path.resolve(path.dirname(SCHEMAS_ENTRY), `${specifier}.ts`),
   );
