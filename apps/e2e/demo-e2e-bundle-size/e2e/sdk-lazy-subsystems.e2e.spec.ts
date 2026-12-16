@@ -222,7 +222,7 @@ describe('the OAuth flows of a public-mode server', () => {
 });
 
 describe('the WAG redemption chunk of the CommonJS build (#2009)', () => {
-  function wagChunkLoaded(serverAuth: 'none' | 'local' | 'local-with-wag'): boolean {
+  function wagChunkLoaded(serverAuth: 'none' | 'local' | 'local-with-wag' | 'transparent'): boolean {
     const script = [
       `const { dirname, join } = require('node:path');`,
       `const { generateKeyPairSync } = require('node:crypto');`,
@@ -242,8 +242,9 @@ describe('the WAG redemption chunk of the CommonJS build (#2009)', () => {
       `  const publicKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' });`,
       `  const wagEntry = { profile: 'wag', id: 'platform', issuer: 'https://wip.platform.example', jwks: { keys: [{ ...publicKey, kid: 'wip-1', alg: 'ES256' }] }, scopes: ['read'] };`,
       `  const assertionGrants = serverAuth === 'local-with-wag' ? { assertionGrants: { allowPerInstanceReplay: true, issuers: [wagEntry] } } : {};`,
-      `  const auth = { mode: 'local', local: { issuer: 'http://localhost' }, ...assertionGrants };`,
-      `  sdk.FrontMcpInstance.createFetchHandler({ info: { name: 'wag-chunk', version: '1.0.0' }, apps: [EchoApp], auth, logging: { level: sdk.LogLevel.Off } })`,
+      `  const localAuth = { mode: 'local', local: { issuer: 'http://localhost' }, ...assertionGrants };`,
+      `  const transparentAuth = { mode: 'transparent', provider: 'https://upstream.wip.example', expectedAudience: 'https://upstream.wip.example' };`,
+      `  sdk.FrontMcpInstance.createFetchHandler({ info: { name: 'wag-chunk', version: '1.0.0' }, apps: [EchoApp], auth: serverAuth === 'transparent' ? transparentAuth : localAuth, logging: { level: sdk.LogLevel.Off } })`,
       `    .then(() => report(wagLoaded()), (error) => { process.stderr.write(String(error && error.stack)); process.exit(1); });`,
       `}`,
     ].join('\n');
@@ -262,6 +263,10 @@ describe('the WAG redemption chunk of the CommonJS build (#2009)', () => {
 
   it('is not read by a local-mode server without a wag entry', () => {
     expect(wagChunkLoaded('local')).toBe(false);
+  });
+
+  it('is not read by a transparent server, which imports the WAG upstream notice (#2012)', () => {
+    expect(wagChunkLoaded('transparent')).toBe(false);
   });
 
   it('is read at startup by a local-mode server with a wag entry', () => {

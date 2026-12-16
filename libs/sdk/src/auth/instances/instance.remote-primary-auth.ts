@@ -7,10 +7,14 @@ import { oauthConnectFlow } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
 import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
 import { acceptsLoopbackAudience, checkedAllowedHosts } from '../transparent-audience';
+import { wagUpstreamNotice } from '../wag/wag-upstream-notice';
 
 export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
   override ready: Promise<void>;
-  private jwks = new JwksService();
+  // Metadata is read only when the upstream's keys are looked up, so startup makes no request for the WAG notice
+  private jwks = new JwksService({
+    onProviderMetadata: wagUpstreamNotice((message) => this.scope.logger.info(message)),
+  });
 
   constructor(
     private readonly scope: ScopeEntry,
