@@ -63,11 +63,11 @@ export function messageOf(decision: Exclude<ReviewDecision, { decision: 'allow' 
   return finding?.suggestion ? `${said} (${finding.suggestion})` : said;
 }
 
-/** Who budgets count for: the signed-in user or API key, else the verified session, else one shared anonymous bucket. */
+/** Who budgets count for: the signed-in caller (a `caller:` bucket, apart from older counts), the session, or anonymous. */
 export function budgetCallerOf(context: ReviewCallerContext): string {
   const request = context.tryGetContext();
   const caller = context.auth.isAnonymous ? undefined : callerIdentityOf(request?.authInfo, context.auth.user.sub);
-  if (caller) return `subject:${caller}`;
+  if (caller) return `caller:${caller}`;
   const session = request?.verifiedSessionId;
   return session ? `session:${session}` : 'anonymous';
 }

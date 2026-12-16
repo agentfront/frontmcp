@@ -7,15 +7,23 @@ const port = parseInt(process.env['PORT'] ?? '3111', 10);
 const issuer = process.env['CODECALL_E2E_ISSUER'] ?? 'https://auth.codecall-e2e.test';
 const partnerIssuer = process.env['CODECALL_E2E_PARTNER_ISSUER'] ?? 'https://partner.codecall-e2e.test';
 const jwks = JSON.parse(process.env['CODECALL_E2E_JWKS'] ?? '{"keys":[]}');
+const sqlitePath = process.env['CODECALL_E2E_SQLITE'];
+const storage = sqlitePath ? { type: 'sqlite' as const, sqlite: { path: sqlitePath } } : { type: 'memory' as const };
 
-/** CodeCall with keep, for callers signed in with a token of `CODECALL_E2E_ISSUER` or of the partner issuer. */
+/** CodeCall with keep for `CODECALL_E2E_ISSUER` and partner callers; `CODECALL_E2E_SQLITE` keeps its state in SQLite. */
 @App({
   name: 'CRM',
   plugins: [
     CodeCallPlugin.init({
       mode: 'codecall_only',
       vm: { preset: 'secure', runtime: 'interpreter', timeoutMs: 20000 },
-      keep: { ttlSeconds: 60, maxBytes: 1024 * 1024, storage: { type: 'memory' } },
+      keep: { ttlSeconds: 60, maxBytes: 1024 * 1024, storage },
+      ...(sqlitePath && {
+        budgets: {
+          limits: [{ name: 'calls', counts: 'toolCalls', limit: 5, windowSeconds: 3600, onExceeded: 'denied' }],
+          storage,
+        },
+      }),
     }),
   ],
   tools: [UsersListTool],

@@ -1,7 +1,16 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { createMemoryStorage, createStorage, mkdtemp, rm } from '@frontmcp/utils';
+import {
+  base64urlEncode,
+  createMemoryStorage,
+  createStorage,
+  encryptAndSerialize,
+  hkdfSha256,
+  mkdtemp,
+  rm,
+  type NamespacedStorage,
+} from '@frontmcp/utils';
 
 import { createResultHandleStore } from '../result-handle-store.factory';
 import {
@@ -437,5 +446,57 @@ describe('resultOwnerOf', () => {
 
     expect(await store.read(handle, own)).toEqual({ value: answer });
     expect(await store.read(handle, resultOwnerOf(callOf('alice', PARTNER)))).toBeUndefined();
+  });
+});
+
+describe('answers saved before callers were named with their issuer', () => {
+  const encoder = new TextEncoder();
+
+  /** The storage and AES keys every answer had before: one salt for every owner, `caller` a bare subject. */
+  function earlierKeyOf(purpose: 'id' | 'key', handle: string, owner: ResultOwner): Uint8Array {
+    const info = encoder.encode(JSON.stringify([purpose, owner.session ?? null, owner.caller ?? null]));
+    return hkdfSha256(encoder.encode(handle), encoder.encode('frontmcp-result-handles-v1'), info, 32);
+  }
+
+  async function saveAsBefore(storage: NamespacedStorage, handle: string, owner: ResultOwner): Promise<void> {
+    const encrypted = encryptAndSerialize({ answer, savedAt: Date.now() }, earlierKeyOf('key', handle, owner));
+    await storage.set(base64urlEncode(earlierKeyOf('id', handle, owner)), encrypted);
+  }
+
+  async function storeAndStorage(): Promise<{ store: ResultHandleStore; storage: NamespacedStorage }> {
+    const root = createMemoryStorage();
+    await root.connect();
+    const storage = root.namespace('result-handles');
+    return { store: new ResultHandleStore(storage, 60), storage };
+  }
+
+  it('does not open an answer a subject saved for the caller whose name is that subject now', async () => {
+    const { store, storage } = await storeAndStorage();
+    const handle = store.newHandle();
+    const caller = resultOwnerOf({
+      auth: { isAnonymous: false, user: { sub: 'alice' } },
+      tryGetContext: () => ({ authInfo: { clientId: 'alice', user: { sub: 'alice' } } }),
+    } as unknown as Parameters<typeof resultOwnerOf>[0]);
+    // Saved for a user whose subject was the string `principal:alice`
+    await saveAsBefore(storage, handle, { caller: 'principal:alice' });
+
+    expect(caller).toEqual({ caller: 'principal:alice' });
+    expect(await store.read(handle, caller)).toBeUndefined();
+  });
+
+  it('does not open an answer a session and a subject saved for that session and the caller of that name', async () => {
+    const { store, storage } = await storeAndStorage();
+    const handle = store.newHandle();
+    await saveAsBefore(storage, handle, { session: 's-1', caller: 'principal:alice' });
+
+    expect(await store.read(handle, { session: 's-1', caller: 'principal:alice' })).toBeUndefined();
+  });
+
+  it('still opens an answer saved before for a session alone', async () => {
+    const { store, storage } = await storeAndStorage();
+    const handle = store.newHandle();
+    await saveAsBefore(storage, handle, { session: 's-1' });
+
+    expect(await store.read(handle, { session: 's-1' })).toEqual({ value: answer });
   });
 });

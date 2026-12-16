@@ -20,11 +20,14 @@ const HANDLE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const encoder = new TextEncoder();
 const KEY_SALT = encoder.encode('frontmcp-result-handles-v1');
+/** Answers of an owner with a caller: none saved while `caller` was a bare subject is derived under this salt. */
+const CALLER_KEY_SALT = encoder.encode('frontmcp-result-handles-caller-v2');
 
 /** A 32-byte secret of `handle` and `owner`: the storage key (`'id'`) or the AES-256-GCM key (`'key'`) of an answer. */
 function deriveFromHandle(purpose: 'id' | 'key', handle: string, owner: ResultOwner): Uint8Array {
   const info = encoder.encode(JSON.stringify([purpose, owner.session ?? null, owner.caller ?? null]));
-  return hkdfSha256(encoder.encode(handle), KEY_SALT, info, 32);
+  const salt = owner.caller === undefined ? KEY_SALT : CALLER_KEY_SALT;
+  return hkdfSha256(encoder.encode(handle), salt, info, 32);
 }
 
 function storageKeyOf(handle: string, owner: ResultOwner): string {

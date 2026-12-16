@@ -2,9 +2,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ResultHandleStore } from '@frontmcp/plugin-result-handles';
-import { createStorage, mkdtemp, rm, sha256Hex, type NamespacedStorage, type StorageConfig } from '@frontmcp/utils';
+import {
+  canonicalJson,
+  createStorage,
+  mkdtemp,
+  rm,
+  sha256Hex,
+  type NamespacedStorage,
+  type StorageConfig,
+} from '@frontmcp/utils';
 
 import { CodeCallRunStore, type CodeCallRunCaller, type CodeCallRunInput } from '../runs/run-record.store';
+import { sealedHandleOf, storeKeyOf } from '../runs/stored-keys';
 import { claimPausedRun } from '../tools/paused-runs';
 
 function callerOf(session: string, subject?: string): CodeCallRunCaller {
@@ -92,6 +101,18 @@ describe('paused runs in the run store', () => {
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(await store.claim(runId, alice, 'pause-2', 60)).toEqual(expect.any(String));
     expect(await store.claim(runId, callerOf('session-2', 'alice'), 'pause-1', 60)).toEqual(expect.any(String));
+  });
+
+  it('does not take a claim a subject made before for the caller whose name is that subject now', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const handle = sealedHandleOf(storeKeyOf(), 'run', runId);
+    // A claim of a user whose subject was the string `principal:alice`, keyed as claims were before
+    const earlierClaim = sha256Hex(
+      canonicalJson(['codecall-run-claim', handle, 'session-1', 'principal:alice', 'pause-1']),
+    );
+    await (claimsByStore.get(store) as NamespacedStorage).set(earlierClaim, 'earlier-token');
+
+    expect(await store.claim(runId, alice, 'pause-1', 60)).toEqual(expect.any(String));
   });
 
   it('releases a claim it may have set when reading it back fails, so the run can be claimed again', async () => {
