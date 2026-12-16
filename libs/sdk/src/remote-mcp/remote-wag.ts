@@ -132,7 +132,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
 
   private identityOf(authInfo: Partial<AuthInfo> | undefined): string {
     if (!this.config.identity) return DEFAULT_WAG_IDENTITY;
-    const identity = this.config.identity(authInfo as AuthInfo | undefined);
+    const identity = this.config.identity(authInfo);
     if (typeof identity !== 'string' || identity.length === 0) {
       throw new RemoteAuthError(this.appId, 'remoteAuth.identity returned no identity for the call');
     }
@@ -277,18 +277,22 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
         audience: server.audience,
         resource: server.resource,
         identity,
-        authInfo: authInfo as AuthInfo | undefined,
+        authInfo,
       });
     } catch (error) {
       this.deps.logger?.warn(`The remoteAuth assertion callback for ${this.appId} failed: ${(error as Error).message}`);
       throw new RemoteAuthError(this.appId, 'the assertion callback failed, so no access token was asked for');
     }
-    const assertion = typeof answer === 'string' ? answer : (answer as { assertion?: unknown } | null)?.assertion;
-    const signedFor = typeof answer === 'string' ? DEFAULT_WAG_IDENTITY : (answer as { identity?: unknown }).identity;
+    // A grant returned as a plain string is the gateway's own
+    const result = typeof answer === 'string' ? { assertion: answer, identity: DEFAULT_WAG_IDENTITY } : answer;
+    if (typeof result !== 'object' || result === null) {
+      throw new RemoteAuthError(this.appId, 'the assertion callback returned no usable grant');
+    }
+    const { assertion, identity: signedFor } = result as { assertion?: unknown; identity?: unknown };
     if (typeof assertion !== 'string' || assertion.length === 0 || assertion.length > MAX_ASSERTION_LENGTH) {
       throw new RemoteAuthError(this.appId, 'the assertion callback returned no usable grant');
     }
-    if (typeof answer !== 'string' && signedFor !== identity) {
+    if (signedFor !== identity) {
       throw new RemoteAuthError(
         this.appId,
         'the assertion callback returned a grant for another identity than the call it was asked for',

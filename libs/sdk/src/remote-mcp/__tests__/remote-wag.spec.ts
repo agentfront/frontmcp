@@ -376,6 +376,16 @@ describe('RemoteWagTokenSource: the token request', () => {
     expect(failing.warn).toHaveBeenCalledWith(expect.stringContaining('provider down'));
   });
 
+  it('refuses a callback that returns null, or a plain string grant for a caller identity', async () => {
+    fakeNetwork();
+    const empty = sourceOf({ assertion: jest.fn(async () => null as never) });
+    const plain = sourceOf({ assertion: grantCallback(), identity: () => 'tenant-a' });
+
+    await expect(call(empty.source)).rejects.toThrow(RemoteAuthError);
+    await expect(call(empty.source)).rejects.toThrow(/returned no usable grant/);
+    await expect(call(plain.source)).rejects.toThrow(/a grant for another identity/);
+  });
+
   it('gives the callers waiting on a failed token request its failure, without another grant', async () => {
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));
