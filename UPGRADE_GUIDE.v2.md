@@ -2166,8 +2166,10 @@ with `additionalIssuers` or `verifyIssuer: false`, or several providers in local
 rg -n "CodeCallPlugin|ResultHandlesPlugin|additionalIssuers|verifyIssuer: false|providers:"
 ```
 
-**Change:** nothing in code. Before the upgrade, let paused CodeCall runs finish or cancel them (`codecall.cancel`).
-After it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect each
+**Change:** nothing in code. Before the upgrade, let paused CodeCall runs finish or cancel them (`codecall.cancel`),
+let pending tool approval requests be decided or expire, and upgrade every replica together, at the start of a
+budget window where budgets apply: a retry that 2.0 receives for a run paused under 1.x starts a new run, so its
+completed calls run again. After it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect each
 signed-in caller's budgets to count from zero and a user another issuer named to consent and approve the client again.
 
 **Verify:** after the upgrade a signed-in user's new run pauses and resumes, a new handle reads back, and a second
