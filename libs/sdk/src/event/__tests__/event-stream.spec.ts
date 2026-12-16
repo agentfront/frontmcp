@@ -434,6 +434,74 @@ describe('EventStream', () => {
       expect(check).toHaveBeenCalledWith({ status: 'paid' }, '4', { maxEvents: 100 });
       expect(methodsOf(received)).toEqual(['active', 'event']);
     });
+
+    describe('whose entry cannot be checked, with events queued for a slow reader', () => {
+      async function slowReader(checkOwner: jest.Mock) {
+        const { stream, buffer } = openable({}, { checkOwner });
+        const unread = new EventStream({
+          ...(stream as unknown as { options: EventStreamOptions }).options,
+          signal: undefined,
+        });
+        await unread.open();
+        await unread.offer(buffer.append(occurrence('evt_queued')));
+        await unread.offer(buffer.append(occurrence('evt_unchecked')));
+        return { unread, buffer, reader: unread[Symbol.asyncIterator]() };
+      }
+
+      async function isAnswered(next: Promise<unknown>): Promise<boolean> {
+        let answered = false;
+        void next.then(() => (answered = true));
+        await settle();
+        return answered;
+      }
+
+      it('holds the queued events, and sends them once a check of the next delivery grants', async () => {
+        const checkOwner = jest
+          .fn()
+          .mockResolvedValueOnce(granted)
+          .mockResolvedValueOnce(failed)
+          .mockResolvedValue(granted);
+        const { unread, buffer, reader } = await slowReader(checkOwner);
+
+        expect((await reader.next()).value?.method).toBe('notifications/events/active');
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await unread.offer(buffer.append(occurrence('evt_after_check')));
+        expect((await held).value?.params).toMatchObject({ eventId: 'evt_queued' });
+        expect((await reader.next()).value?.params).toMatchObject({ truncated: true });
+        expect((await reader.next()).value?.params).toMatchObject({ eventId: 'evt_after_check' });
+      });
+
+      it('checks the entry again at the heartbeat, and sends the held events once it grants', async () => {
+        const checkOwner = jest
+          .fn()
+          .mockResolvedValueOnce(granted)
+          .mockResolvedValueOnce(failed)
+          .mockResolvedValue(granted);
+        const { reader } = await slowReader(checkOwner);
+
+        await reader.next();
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await settle(HEARTBEAT_MS);
+        expect(checkOwner).toHaveBeenCalledTimes(3);
+        expect((await held).value?.params).toMatchObject({ eventId: 'evt_queued' });
+        expect((await reader.next()).value?.method).toBe('notifications/events/heartbeat');
+      });
+
+      it('drops the held events when the stream ends before a check grants', async () => {
+        const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValue(failed);
+        const { unread } = await slowReader(checkOwner);
+
+        unread.close();
+        const queued: EventStreamNotification[] = [];
+        for await (const notification of unread) queued.push(notification);
+
+        expect(methodsOf(queued)).toEqual(['active']);
+      });
+    });
   });
 
   describe('of an event with check()', () => {
