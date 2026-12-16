@@ -56,6 +56,17 @@ export const ledgerChanged = event({
   },
 });
 
+/** Published by `post-notice`; a stream whose tag starts with `slow-` opens in 3 s, before it replays its cursor. */
+export const noticePosted = event({
+  name: 'notice.posted',
+  description: 'Fires when a notice is posted',
+  inputSchema: { tag: z.string() },
+  payloadSchema: { noticeId: z.string() },
+  async onSubscribe(args) {
+    if (args.tag.startsWith('slow-')) await pause(3_000);
+  },
+});
+
 /** The attempts of `nightly-report` that started, in order. */
 const startedAttempts: number[] = [];
 
@@ -129,6 +140,13 @@ class PublishReportTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'post-notice', description: 'Publishes notice.posted', inputSchema: { noticeId: z.string() } })
+class PostNoticeTool extends ToolContext {
+  async execute({ noticeId }: { noticeId: string }) {
+    return this.events.publish(noticePosted, { noticeId });
+  }
+}
+
 @Tool({ name: 'report-attempts', description: 'The attempts of nightly-report that started', inputSchema: {} })
 class ReportAttemptsTool extends ToolContext {
   async execute() {
@@ -158,9 +176,9 @@ class PolicyServiceTool extends ToolContext {
 @App({
   id: 'wag-work',
   name: 'WAG work',
-  events: [reportReady, ledgerChanged],
+  events: [reportReady, ledgerChanged, noticePosted],
   jobs: [NightlyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
-  tools: [PublishReportTool, ReportAttemptsTool, LedgerChecksTool, PolicyServiceTool],
+  tools: [PublishReportTool, PostNoticeTool, ReportAttemptsTool, LedgerChecksTool, PolicyServiceTool],
 })
 export class WagWorkApp {}

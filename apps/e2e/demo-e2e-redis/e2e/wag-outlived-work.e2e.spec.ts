@@ -63,6 +63,7 @@ async function openStream(
   token: string,
   name: string,
   args: Record<string, unknown> = {},
+  cursor?: string,
 ): Promise<OpenStream> {
   const controller = new AbortController();
   const response = await fetch(String(server?.info.baseUrl), {
@@ -80,7 +81,12 @@ async function openStream(
       jsonrpc: '2.0',
       id: 'stream-1',
       method: 'events/stream',
-      params: { name, arguments: args, _meta: { 'io.modelcontextprotocol/protocolVersion': PROTOCOL } },
+      params: {
+        name,
+        arguments: args,
+        ...(cursor !== undefined && { cursor }),
+        _meta: { 'io.modelcontextprotocol/protocolVersion': PROTOCOL },
+      },
     }),
   });
   const reader = response.body?.getReader();
@@ -459,6 +465,39 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
         params: { name: 'ledger.changed', data: { n: 0 } },
       });
       expect((await ledgerChecks('slow-unreadable')).slice(0, 2)).toEqual([null, '0']);
+    } finally {
+      await stream.close();
+    }
+  }, 30_000);
+
+  it('reports a gap at the request cursor for replayed events held back while the registry cannot be read', async () => {
+    const token = await agentToken();
+    const before = await openStream(second, token, 'notice.posted', { tag: 'gap' });
+    const confirmed = await before.next();
+    await before.close();
+    const cursor = String(confirmed?.params?.['cursor']);
+    await callTool(second, rootToken, 'post-notice', { noticeId: 'held-1' });
+
+    // The stream opens in 3 s: the record is unreadable by the time it replays the cursor
+    const opening = openStream(second, token, 'notice.posted', { tag: 'slow-gap' }, cursor);
+    await sleep(500);
+    const restore = await breakRegistryRecord();
+    let stream: OpenStream | undefined;
+    try {
+      stream = await opening;
+      expect(await stream.next()).toMatchObject({
+        method: 'notifications/events/active',
+        params: { cursor, truncated: false },
+      });
+      await sleep(1_500);
+    } finally {
+      await restore();
+    }
+    try {
+      expect(await stream.next()).toMatchObject({
+        method: 'notifications/events/active',
+        params: { cursor, truncated: true },
+      });
     } finally {
       await stream.close();
     }
