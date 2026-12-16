@@ -168,23 +168,24 @@ test.describe('Multi-Provider Orchestrated Auth E2E', () => {
       expect(body).toContain('At least 1 provider');
     });
 
-    test('links one provider end-to-end, mints a JWT, and a tool reads the downstream token', async ({ server }) => {
+    /** Sign `email` in by linking github on the federated page, and exchange the code; returns the client's tokens. */
+    async function signInWithGithub(baseUrl: string, email: string) {
       const { generateCodeVerifier, sha256Base64url } = await import('@frontmcp/utils');
 
       // FrontMCP-side PKCE for the authorization-code → token exchange.
       const verifier = generateCodeVerifier();
       const challenge = sha256Base64url(verifier);
 
-      const { pendingAuthId, status } = await fetchFederatedPage(server.info.baseUrl, challenge);
+      const { pendingAuthId, status } = await fetchFederatedPage(baseUrl, challenge);
       expect(status).toBe(200);
       expect(pendingAuthId).toBeDefined();
 
       // Drive the multi-hop federated flow with manual redirect following.
       // 1) Submit the federated form selecting github.
-      const callbackUrl = new URL(`${server.info.baseUrl}/oauth/callback`);
+      const callbackUrl = new URL(`${baseUrl}/oauth/callback`);
       callbackUrl.searchParams.set('pending_auth_id', pendingAuthId!);
       callbackUrl.searchParams.set('federated', 'true');
-      callbackUrl.searchParams.set('email', 'user@example.com');
+      callbackUrl.searchParams.set('email', email);
       callbackUrl.searchParams.set('providers', 'github');
 
       let current = callbackUrl.toString();
@@ -221,7 +222,7 @@ test.describe('Multi-Provider Orchestrated Auth E2E', () => {
           expect(sessionMatch).toBeTruthy();
           expect(csrfMatch).toBeTruthy();
 
-          current = `${server.info.baseUrl}/oauth/provider/_consent/callback`;
+          current = `${baseUrl}/oauth/provider/_consent/callback`;
           consentForm = new URLSearchParams({
             consent_session: sessionMatch![1],
             csrf: csrfMatch![1],
@@ -242,7 +243,7 @@ test.describe('Multi-Provider Orchestrated Auth E2E', () => {
       expect(clientCode).toBeDefined();
 
       // 2) Exchange the FrontMCP authorization code for a JWT.
-      const tokenRes = await browserFetch(`${server.info.baseUrl}/oauth/token`, {
+      const tokenRes = await browserFetch(`${baseUrl}/oauth/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -254,8 +255,13 @@ test.describe('Multi-Provider Orchestrated Auth E2E', () => {
         }).toString(),
       });
       expect(tokenRes.status).toBe(200);
-      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      const tokenJson = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
       expect(tokenJson.access_token).toBeDefined();
+      return tokenJson;
+    }
+
+    test('links one provider end-to-end, mints a JWT, and a tool reads the downstream token', async ({ server }) => {
+      const tokenJson = await signInWithGithub(server.info.baseUrl, 'user@example.com');
 
       // 3) Use the JWT to call a tool that reads the downstream github token.
       const client = await server.createClient({ token: tokenJson.access_token! });
@@ -266,6 +272,38 @@ test.describe('Multi-Provider Orchestrated Auth E2E', () => {
         // The orchestration accessor resolved a REAL downstream github token.
         expect(data.tokenReceived).toBe(true);
         expect(data.providerId).toBe('github');
+      } finally {
+        await client.disconnect();
+      }
+    });
+
+    test('keeps a user its sign-in form named signed in across refreshes', async ({ server }) => {
+      const baseUrl = server.info.baseUrl;
+      const tokens = await signInWithGithub(baseUrl, 'refresh@example.com');
+
+      let refreshToken = String(tokens.refresh_token);
+      let accessToken = '';
+      for (let round = 0; round < 2; round++) {
+        const refreshed = await browserFetch(`${baseUrl}/oauth/token`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: refreshToken,
+            client_id: 'e2e-client',
+          }).toString(),
+        });
+        expect(refreshed.status).toBe(200);
+        const body = (await refreshed.json()) as { access_token: string; refresh_token: string };
+        refreshToken = body.refresh_token;
+        accessToken = body.access_token;
+      }
+
+      const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'));
+      expect(claims['sub_id']).toEqual({ format: 'opaque', id: claims['sub'] });
+      const client = await server.createClient({ token: accessToken });
+      try {
+        expect(await client.tools.call('github-repos', { limit: 1 })).toBeSuccessful();
       } finally {
         await client.disconnect();
       }

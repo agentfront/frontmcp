@@ -112,6 +112,8 @@ export interface FederatedAuthSession {
     sub?: string;
     /** The issuer that named `sub`, when an upstream provider did; absent for the login form's subject. */
     subjectIssuer?: string;
+    /** Who named `sub`: an upstream issuer, or this server; absent for an incremental grant from an older token. */
+    subjectOrigin?: 'issuer' | 'server';
   };
 
   /** PKCE challenge for final FrontMCP token exchange */
@@ -187,6 +189,7 @@ export interface FederatedAuthSessionRecord {
     name?: string;
     sub?: string;
     subjectIssuer?: string;
+    subjectOrigin?: 'issuer' | 'server';
   };
   frontmcpPkce: {
     challenge: string;

@@ -108,26 +108,29 @@ export function requestHoldsSigninBinding(
 }
 
 /**
- * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: with `auth.tenant`,
- * the qualified user of the token's issuer, the tenant read from its claims (with its `aud`, the resource the grant is
- * for) and the subject; else the subject alone.
+ * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: a user of another
+ * issuer than the server's own with that issuer; with `auth.tenant`, the qualified user of that issuer (else the token's),
+ * the tenant read from the token's claims (with its `aud`, the resource the grant is for) and the subject; else the
+ * subject alone.
  */
 export function signedInOwnerOf(
-  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims'>,
+  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'>,
   request: ServerRequest,
   user: UserInfo,
   scopes: string[],
   token: { audience?: string; consentMetadata?: ConsentMetadata } = {},
 ): UserStoreOwner {
+  const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
   const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
-  if (tenantResolver === undefined) return user.sub;
-  const issuer = localAuth.issuerFor(request);
+  if (tenantResolver === undefined) return credentialUserOwner({ sub: user.sub, principalIssuer });
+  const tokenIssuer = localAuth.issuerFor(request);
   const claims = {
     ...localAuth.accessTokenClaims(user, scopes, token.consentMetadata, () => undefined),
-    iss: issuer,
+    iss: tokenIssuer,
     ...(token.audience !== undefined && { aud: token.audience }),
   };
-  return credentialUserOwner({ sub: user.sub, issuer, tenantId: resolveTenant(claims, tenantResolver) });
+  const tenantId = resolveTenant(claims, tenantResolver);
+  return credentialUserOwner({ sub: user.sub, issuer: principalIssuer ?? tokenIssuer, tenantId, principalIssuer });
 }
 
 /**

@@ -18,6 +18,7 @@
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
+import { NotesApp } from './apps/notes';
 import { ProfileApp } from './apps/profile';
 
 const parsedPort = parseInt(process.env['PORT'] ?? '3133', 10);
@@ -42,7 +43,7 @@ const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',')
 
 @FrontMcp({
   info: { name: 'Demo Remote OAuth Proxy', version: '0.1.0' },
-  apps: [ProfileApp],
+  apps: [ProfileApp, NotesApp],
   logging: { level: LogLevel.Warn },
   http: { port },
   auth: {

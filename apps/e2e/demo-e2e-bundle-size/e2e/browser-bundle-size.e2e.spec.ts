@@ -219,8 +219,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +54 and +54: registry.previousSecrets in the auth.assertionGrants.registry options schema (#2010)
   // Then +249 and +249: the WAG entry check of subscriptions, job runs and task continuations (#2013)
   // Then +322 and +322: remembered approvals and per-caller state name a user of another issuer by issuer and subject
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_498_353 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_505_541 },
+  // Then +898 and +912: the token names the issuer of a user from another issuer (sub_id) and grants record who named it
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_499_251 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_506_453 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

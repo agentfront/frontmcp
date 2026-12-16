@@ -320,6 +320,7 @@ export type {
   AuthorizationStore,
   PkceChallenge,
   AuthorizationCodeRecord,
+  SubjectOrigin,
   PendingAuthorizationRecord,
   PendingLoginState,
   SigninBinding,
@@ -647,6 +648,14 @@ export {
   // Caller keys
   issuerSubjectKey,
   issuerTenantSubjectKey,
+  // Subject identifiers (RFC 9493)
+  issuerSubjectIdentifier,
+  serverSubjectIdentifier,
+  SUBJECT_ID_CLAIM,
+  subjectIdIssuerOf,
+  subjectIdOriginOf,
+  type IssuerSubjectIdentifier,
+  type OpaqueSubjectIdentifier,
   // Per-user store owners
   isQualifiedUser,
   isSameOwner,

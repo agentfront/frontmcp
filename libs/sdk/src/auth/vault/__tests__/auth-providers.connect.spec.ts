@@ -9,6 +9,7 @@ import { SignJWT } from 'jose';
 
 import {
   browserSigninCookieValue,
+  credentialUserOwner,
   issuerTenantSubjectKey,
   qualifiedUser,
   type CredentialProviderConfig,
@@ -486,6 +487,51 @@ describe('the connect page of a user in a tenant, bound to the signed-in browser
       'is now connected',
     );
     expect((await callContact(server, await tokenIn('123', 'tenant-a'))).result?.['isError']).toBe(true);
+  });
+});
+
+describe('the connect page of a user of another issuer, bound to the signed-in browser', () => {
+  const PARTNER_ISSUER = 'https://partner.example.com';
+  let server: TestFetchServer;
+  let auth: LocalPrimaryAuth;
+
+  beforeAll(async () => {
+    server = await serverWith(
+      remoteMode({
+        providerConfig: { discoveryEnabled: false, additionalIssuers: [PARTNER_ISSUER] },
+      } as Partial<AuthConfig>),
+    );
+    auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+  });
+
+  const partnerTokenFor = (sub: string) =>
+    new SignJWT({ sub, scope: 'openid', sub_id: { format: 'iss_sub', iss: PARTNER_ISSUER, sub } })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(auth.issuer)
+      .setAudience(RESOURCE)
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(new TextEncoder().encode(SECRET));
+
+  const browserSignedInAsPartner = (sub: string) => {
+    const owner = credentialUserOwner({ sub, principalIssuer: PARTNER_ISSUER });
+    return { cookie: `frontmcp_browser=${browserSigninCookieValue([], owner, auth.signingSecret)}` };
+  };
+
+  it("opens where that issuer's user signed in, and is refused where the same subject of the own issuer did", async () => {
+    const connectPath = await connectPathFrom(server, await partnerTokenFor('olga'));
+
+    const ownIssuerBrowser = await httpGet(server.handler, connectPath, HOST, signedInBrowser(server, 'olga'));
+    const partnerBrowser = await httpGet(server.handler, connectPath, HOST, browserSignedInAsPartner('olga'));
+
+    expect(ownIssuerBrowser.status).toBe(403);
+    expect(partnerBrowser.status).toBe(200);
+    expect(await submit(server, connectPath, 'crm_olga_0lga', browserSignedInAsPartner('olga'))).toContain(
+      'is now connected',
+    );
+    expect((await callContact(server, await partnerTokenFor('olga'))).result?.['structuredContent']).toEqual({
+      keyEndsWith: '0lga',
+    });
   });
 });
 

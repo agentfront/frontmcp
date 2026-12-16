@@ -526,4 +526,27 @@ describe('OAuth Callback Flow — the session credential vault at sign-in', () =
     await expect(credentialsOf().get('crm')).resolves.toBeUndefined();
     await adapter.disconnect();
   });
+
+  it('keeps the credentials for the tenant a resolver reads from sub_id, as the issued token names it', async () => {
+    const { vault, adapter, run } = await signIn(
+      { ok: true, sub: SUBJECT, credentials: [{ key: 'crm', secret: 'sk-own' }] },
+      { tenant: 'sub_id.id' },
+    );
+
+    await run();
+
+    const credentialsOf = (tenant?: string) => {
+      const user = { iss: ISSUER, sub: SUBJECT };
+      const ctx = { authInfo: { user, extra: { user, ...(tenant !== undefined && { tenant }) } } } as never;
+      return new CredentialsAccessorImpl({
+        vault,
+        resolveSub: () => resolveRequestSub(ctx),
+        signingSecret: 's',
+        basePath: '/',
+      });
+    };
+    await expect(credentialsOf(SUBJECT).get('crm')).resolves.toEqual({ secret: 'sk-own' });
+    await expect(credentialsOf().get('crm')).resolves.toBeUndefined();
+    await adapter.disconnect();
+  });
 });

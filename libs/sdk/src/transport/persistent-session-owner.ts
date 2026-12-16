@@ -12,6 +12,7 @@ import { isAnonymousSubject } from '@frontmcp/auth';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { type Authorization } from '../common/types/auth/session.types';
+import { subjectIssuerOf } from '../common/utils/issuer-subject.utils';
 
 /**
  * Where a persistent session's owner outlives the in-memory session: a Durable Object's storage,
@@ -44,8 +45,9 @@ const owners = new WeakMap<object, string | null>();
 export function persistentSessionCallerKey(authorization: Authorization | undefined): string | null {
   const sub = authorization?.user?.sub;
   if (!isAnonymousSubject(sub)) {
-    const iss = authorization?.user?.iss;
-    return `sub:${sha256Hex(JSON.stringify([typeof iss === 'string' ? iss : '', sub]))}`;
+    const tokenIssuer = authorization?.user?.iss;
+    const iss = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', authorization?.principalIssuer);
+    return `sub:${sha256Hex(JSON.stringify([iss, sub]))}`;
   }
   if (authorization?.token) return `token:${sha256Hex(authorization.token)}`;
   return null;

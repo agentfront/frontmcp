@@ -1186,6 +1186,7 @@
   "staticAuthOptionsSchema": "object",
   "storageProviderSchema": "object",
   "storeProvider": "function",
+  "subjectIssuerOf": "function",
   "supportsStreaming": "function",
   "surfaceHash": "function",
   "switchesOf": "function",
