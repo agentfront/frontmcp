@@ -16,7 +16,7 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** A ledger read by check(), by tag: `slow-` subscribes in 3 s, `rounds` has more, `flood` sends 200 x 100 KB. */
+/** A ledger read by check(), by tag: `slow-` subscribes in 3 s, `rounds` has more, `flood` is 20 MB, `-aged` is old. */
 export const ledgerChanged = event({
   name: 'ledger.changed',
   description: 'Fires when the upstream ledger changes',
@@ -26,12 +26,18 @@ export const ledgerChanged = event({
     ledgerChecks.push({ tag: args.tag, cursor });
     if (cursor === null) return { events: [], cursor: '0' };
     const position = Number(cursor);
-    if (args.tag === 'flood') {
+    if (args.tag.startsWith('flood') && position >= 10) return { events: [], cursor };
+    if (args.tag.startsWith('flood')) {
       const events = Array.from({ length: 20 }, (_, index) => ({
         data: { n: position * 20 + index, filler: FLOOD_FILLER },
       }));
       return { events, cursor: String(position + 1), hasMore: position < 9 };
     }
+    if (args.tag.endsWith('-aged') && position === 0) {
+      const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+      return { events: [{ data: { n: -1 }, timestamp: hourAgo }, { data: { n: 0 } }], cursor: '1' };
+    }
+    if (args.tag.endsWith('-aged')) return { events: [], cursor };
     if (args.tag === 'rounds' && position === 0) {
       await pause(3_000);
       return { events: [{ data: { n: 0 } }], cursor: '1', hasMore: true };

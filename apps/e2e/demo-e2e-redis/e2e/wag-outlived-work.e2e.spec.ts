@@ -524,6 +524,89 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     expect(status).toMatchObject({ state: 'completed', attempt: 2 });
   }, 120_000);
 
+  it('keeps the maxAgeMs of a webhook subscription whose first read waited for the registry', async () => {
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    try {
+      // onSubscribe takes 3 s: the record is unreadable by the first read, which waits for the loop
+      const subscribing = agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'subscribe-aged',
+        method: 'events/subscribe',
+        params: {
+          name: 'ledger.changed',
+          arguments: { tag: 'slow-aged' },
+          cursor: '0',
+          maxAgeMs: 60_000,
+          delivery: { url: receiver.url, secret },
+        },
+      }) as Promise<{ result?: { id?: string }; error?: { message: string } }>;
+      await sleep(500);
+      const restore = await breakRegistryRecord();
+      try {
+        expect((await subscribing).error).toBeUndefined();
+        expect(await ledgerChecks('slow-aged')).toEqual([]);
+      } finally {
+        await restore();
+      }
+
+      const ledgerDeliveries = () =>
+        receiver.deliveries().filter((delivery) => delivery.json?.['name'] === 'ledger.changed');
+      for (let deadline = Date.now() + 15_000; ledgerDeliveries().length === 0 && Date.now() < deadline;) {
+        await sleep(250);
+      }
+      await sleep(1_000);
+      expect(ledgerDeliveries().map((delivery) => (delivery.json['data'] as { n: number }).n)).toEqual([0]);
+      expect(await ledgerChecks('slow-aged')).toContain('0');
+    } finally {
+      await agent.disconnect();
+    }
+  }, 30_000);
+
+  it('holds the events queued for a slow stream reader while the registry cannot be read, then sends them all', async () => {
+    const stream = await openStream(second, await agentToken(), 'ledger.changed', { tag: 'flood-held' });
+    const messages: StreamMessage[] = [];
+    const eventNumbers = () =>
+      messages
+        .filter((message) => message.method === 'notifications/events/event')
+        .map((message) => (message.params?.['data'] as { n: number }).n);
+    let reading: Promise<void> | undefined;
+    try {
+      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(250)) {
+        if ((await ledgerChecks('flood-held')).includes('9')) break;
+      }
+      expect(await ledgerChecks('flood-held')).toContain('9');
+
+      const restore = await breakRegistryRecord();
+      try {
+        // The next turn of the stream cannot check the entry: the reader gets what the sockets held, then waits
+        await afterStaleness();
+        await sleep(1_500);
+        reading = (async () => {
+          for (let message = await stream.next(); message; message = await stream.next()) messages.push(message);
+        })().catch(() => undefined);
+        await sleep(3_000);
+        const whileUnreadable = eventNumbers().length;
+        expect(whileUnreadable).toBeLessThan(200);
+        await sleep(1_000);
+        expect(eventNumbers()).toHaveLength(whileUnreadable);
+      } finally {
+        await restore();
+      }
+
+      for (let deadline = Date.now() + 15_000; eventNumbers().length < 200 && Date.now() < deadline;) {
+        await sleep(250);
+      }
+      expect(eventNumbers()).toEqual(Array.from({ length: 200 }, (_, index) => index));
+    } finally {
+      await stream.close();
+      await reading;
+    }
+  }, 60_000);
+
   it('does not start the next run of an agent job once its entry is removed', async () => {
     const started = (
       await callTool(second, await agentToken(), 'execute_job', {
