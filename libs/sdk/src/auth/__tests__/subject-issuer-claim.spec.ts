@@ -24,6 +24,9 @@ import { type Scope } from '../../scope/scope.instance';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { principalScopeIdentity } from '../session-scope-identity';
 
+// each test starts a server and signs in through a provider, which takes several seconds under coverage
+jest.setTimeout(30_000);
+
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
   async execute() {
