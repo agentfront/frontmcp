@@ -145,7 +145,7 @@ describe.each(RUNTIMES)('codecall.execute run records on the %s runtime', (runti
       const record = await readRun(owner, outcome.runId ?? '');
       expect(record).toMatchObject({
         runId: outcome.runId,
-        owner: { session: 'owner-session', caller: 'alice' },
+        owner: { session: 'owner-session', caller: 'principal:alice' },
         scriptHash: sha256Hex(script),
         status: 'ok',
         reviewDecision: null,

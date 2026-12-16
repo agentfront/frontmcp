@@ -369,7 +369,14 @@ export { StorageFederatedAuthSessionStore } from './storage-federated-auth.sessi
 export type { StorageFederatedAuthSessionStoreOptions } from './storage-federated-auth.session';
 
 // Remembered Consent Store (per-(user, client) tool selection)
-export { InMemoryConsentStore, consentRecordKey } from './consent.store';
+export {
+  InMemoryConsentStore,
+  consentRecordKey,
+  consentRecordOwner,
+  consentRecordUser,
+  isConsentRecordOf,
+  rememberedConsentUser,
+} from './consent.store';
 export type { ConsentStore, RememberedConsentRecord } from './consent.store';
 
 // Storage-backed Remembered Consent Store (memory / Redis / SQLite)

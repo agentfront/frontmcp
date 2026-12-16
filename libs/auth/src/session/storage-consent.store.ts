@@ -13,7 +13,14 @@
 
 import { TypedStorage, type NamespacedStorage, type StorageAdapter } from '@frontmcp/utils';
 
-import { consentRecordKey, type ConsentStore, type RememberedConsentRecord } from './consent.store';
+import { type UserStoreOwner } from '../utils/user-store-owner';
+import {
+  consentRecordKey,
+  consentRecordOwner,
+  isConsentRecordOf,
+  type ConsentStore,
+  type RememberedConsentRecord,
+} from './consent.store';
 
 export interface StorageConsentStoreOptions {
   /**
@@ -39,23 +46,23 @@ export class StorageConsentStore implements ConsentStore {
     this.storage = new TypedStorage<RememberedConsentRecord>(namespacedStorage);
   }
 
-  async get(userSub: string, clientId: string): Promise<RememberedConsentRecord | null> {
-    const record = await this.storage.get(this.key(userSub, clientId));
+  async get(user: UserStoreOwner, clientId: string): Promise<RememberedConsentRecord | null> {
+    const record = await this.storage.get(this.key(user, clientId));
     // A record stored under the earlier, unescaped key may belong to another (user, client) pair.
-    if (!record || record.userSub !== userSub || record.clientId !== clientId) return null;
+    if (!record || !isConsentRecordOf(record, user, clientId)) return null;
     return record;
   }
 
   async set(record: RememberedConsentRecord): Promise<void> {
-    await this.storage.set(this.key(record.userSub, record.clientId), record);
+    await this.storage.set(this.key(consentRecordOwner(record), record.clientId), record);
   }
 
-  async delete(userSub: string, clientId: string): Promise<void> {
-    await this.storage.delete(this.key(userSub, clientId));
+  async delete(user: UserStoreOwner, clientId: string): Promise<void> {
+    await this.storage.delete(this.key(user, clientId));
   }
 
-  private key(userSub: string, clientId: string): string {
-    const base = consentRecordKey(userSub, clientId);
+  private key(user: UserStoreOwner, clientId: string): string {
+    const base = consentRecordKey(user, clientId);
     return this.storageIsNamespaced ? base : `${this.namespace}:${base}`;
   }
 

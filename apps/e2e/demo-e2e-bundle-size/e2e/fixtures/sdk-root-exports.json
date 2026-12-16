@@ -1096,6 +1096,7 @@
   "pollLeaseMs": "function",
   "populateProcessEnv": "function",
   "previewItems": "function",
+  "principalScopeIdentity": "function",
   "printQuestionInboxLink": "function",
   "prompt": "function",
   "providerConfigSchema": "object",

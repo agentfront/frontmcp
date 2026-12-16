@@ -11,14 +11,14 @@ import {
   connectAccountOf,
   CREDENTIALS_ACCESSOR,
   CredentialsAccessorImpl,
-  qualifiedUser,
+  credentialUserOwner,
   tenantOf,
   type SessionCredentialVault,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { ProviderScope, type Token } from '@frontmcp/di';
 
-import { FrontMcpLogger, issuerTenantSubjectKey, resolveIssuer, type ProviderType } from '../../common';
+import { FrontMcpLogger, resolveIssuer, type ProviderType } from '../../common';
 import { type FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 
@@ -37,7 +37,8 @@ export const SESSION_CREDENTIAL_VAULT = Symbol.for(
  * sessions (`sub` empty or `anon:` prefixed) yield undefined so no credentials
  * are exposed. A caller with a tenant (`auth.tenant`) is a qualified user (its
  * issuer, tenant and subject together), which every store keeps apart from all
- * bare subjects; without one, the subject alone, keyed as before.
+ * bare subjects, and so is a caller whose token comes from another issuer than the
+ * server's own (`principalIssuer`); otherwise the subject alone, keyed as before.
  */
 export function resolveRequestSub(ctx: FrontMcpContext): UserStoreOwner | undefined {
   const extra = ctx.authInfo?.extra as { user?: { sub?: unknown } } | undefined;
@@ -45,15 +46,27 @@ export function resolveRequestSub(ctx: FrontMcpContext): UserStoreOwner | undefi
   if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
     return undefined;
   }
-  return userStoreOwnerOf(sub, resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>), tenantOf(ctx.authInfo));
+  const principalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
+  return userStoreOwnerOf(
+    sub,
+    resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>),
+    tenantOf(ctx.authInfo),
+    typeof principalIssuer === 'string' ? principalIssuer : undefined,
+  );
 }
 
 /**
  * Who `this.credentials` and the secure store keep a signed-in caller's records for: with a tenant, the qualified user
- * of its issuer, tenant and subject; without one, the subject alone.
+ * of its issuer, tenant and subject; for a token of another issuer than the server's own, the qualified user of that
+ * issuer and the subject; otherwise the subject alone (`credentialUserOwner`).
  */
-export function userStoreOwnerOf(sub: string, issuer: string, tenant: string | undefined): UserStoreOwner {
-  return tenant === undefined ? sub : qualifiedUser(sub, issuerTenantSubjectKey(issuer, tenant, sub));
+export function userStoreOwnerOf(
+  sub: string,
+  issuer: string,
+  tenant: string | undefined,
+  principalIssuer?: string,
+): UserStoreOwner {
+  return credentialUserOwner({ sub, issuer, tenantId: tenant, principalIssuer });
 }
 
 /**

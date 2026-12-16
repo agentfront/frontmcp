@@ -1,5 +1,6 @@
 import type { ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
+import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
 import type { ToolEntry } from '@frontmcp/sdk';
 
 import { DEFAULT_APPROVAL_MAX_AGE_SECONDS } from '../codecall.types';
@@ -48,10 +49,7 @@ export interface RunReviewCaller {
 }
 
 /** The tool context a review runs for: the call it serves, and who made it. */
-export interface ReviewCallerContext {
-  tryGetContext(): { verifiedSessionId?: string } | undefined;
-  auth: { isAnonymous: boolean; user: { sub?: string } };
-}
+export type ReviewCallerContext = Parameters<typeof resultOwnerOf>[0];
 
 /** What the review hooks receive as `context`: the verified session, the signed-in subject and the surface. */
 export function reviewContextOf(caller: ReviewCallerContext, surface: string | undefined): ReviewContext {

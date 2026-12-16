@@ -37,6 +37,8 @@ const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(
 // `REMOTE_DCR=1`: a production registration policy for MCP clients (`dcr`), its initial access token from the env.
 const remoteDcr = process.env['REMOTE_DCR'] === '1';
 const sqlitePath = process.env['TOKEN_STORAGE_SQLITE_PATH'];
+// Other issuers the provider names users with, comma-separated (`providerConfig.additionalIssuers`); none by default.
+const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',').filter(Boolean);
 
 @FrontMcp({
   info: { name: 'Demo Remote OAuth Proxy', version: '0.1.0' },
@@ -66,6 +68,7 @@ const sqlitePath = process.env['TOKEN_STORAGE_SQLITE_PATH'];
       }),
       ...(endpointsMode === 'appended' && { discoveryEnabled: false }),
       ...(forwardClaims && { forwardClaims }),
+      ...(additionalIssuers && { additionalIssuers }),
     },
     ...(remoteDcr && {
       dcr: {
