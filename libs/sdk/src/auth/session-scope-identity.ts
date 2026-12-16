@@ -25,11 +25,14 @@ export function sessionScopeIdentity(ctx: FrontMcpContext): string | undefined {
   return ctx.verifiedSessionId || principalScopeIdentity(ctx.authInfo);
 }
 
-/** The signed-in caller as `sessionScopeIdentity` names it without a verified session; undefined for an anonymous one. */
-export function principalScopeIdentity(authInfo: FrontMcpContext['authInfo'] | undefined): string | undefined {
+/** The signed-in caller without a verified session, named by `subject` when given; undefined for an anonymous one. */
+export function principalScopeIdentity(
+  authInfo: FrontMcpContext['authInfo'] | undefined,
+  subject?: string,
+): string | undefined {
   const info = authInfo ?? {};
   const extraUser = info.extra?.['user'] as { sub?: unknown } | undefined;
-  const principal = [info.user?.sub, extraUser?.sub, info.clientId].find(
+  const principal = [subject, info.user?.sub, extraUser?.sub, info.clientId].find(
     (candidate): candidate is string => !isAnonymousSubject(candidate),
   );
   if (!principal) return undefined;

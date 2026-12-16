@@ -162,6 +162,24 @@ describe('budgetCallerOf', () => {
     );
   });
 
+  it('counts a user named by claimsMapping.userId under one key across its sessions, apart per issuer', () => {
+    const mappedUser = (session: string, authInfo: object) =>
+      ({
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => ({ authInfo, verifiedSessionId: session }),
+      }) as unknown as Parameters<typeof budgetCallerOf>[0];
+    const partner = { extra: { principalIssuer: 'https://partner.example' } };
+
+    expect(budgetCallerOf(mappedUser('s1', {}))).toBe('caller:principal:user-1');
+    expect(budgetCallerOf(mappedUser('s2', {}))).toBe('caller:principal:user-1');
+    expect(budgetCallerOf(mappedUser('s1', { user: { sub: 'token-a' } }))).toBe(
+      budgetCallerOf(mappedUser('s2', { user: { sub: 'token-b' } })),
+    );
+    expect(budgetCallerOf(mappedUser('s1', partner))).toBe(
+      `caller:issuer-principal:${encodeURIComponent('https://partner.example')}:user-1`,
+    );
+  });
+
   it('names the caller as result handles name their owner', () => {
     const contexts = [
       callerContext('user-1', 's1'),
