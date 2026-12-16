@@ -63,6 +63,31 @@ describe('LocalPrimaryAuth: reserved subjects at code exchange and refresh', () 
     expect(await auth.authorizationStore.getAuthorizationCode(code)).toBeNull();
   });
 
+  it('refuses a federated code whose subject starts with wag:, and deletes the provider tokens its sign-in stored', async () => {
+    const auth = await makeAuth();
+    const verifier = generateCodeVerifier();
+    await auth.orchestratedTokenStore.storeTokens('pending:pending-1', 'github', {
+      accessToken: 'upstream-access',
+      refreshToken: 'upstream-refresh',
+      expiresAt: Date.now() + 60_000,
+    });
+    const code = await auth.createAuthorizationCode({
+      clientId: CLIENT_ID,
+      clientAuthMethod: 'none',
+      redirectUri: REDIRECT_URI,
+      scopes: ['read'],
+      codeChallenge: sha256Base64url(verifier),
+      userSub: 'wag:acme:a1',
+      pendingAuthId: 'pending-1',
+      federatedLoginUsed: true,
+    });
+
+    const refused = await auth.exchangeCode(code, CLIENT_ID, REDIRECT_URI, verifier);
+
+    expect(refused).toEqual({ error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' });
+    expect(await auth.orchestratedTokenStore.getProviderIds('pending:pending-1')).toEqual([]);
+  });
+
   it('redeems a code for any other subject', async () => {
     const auth = await makeAuth();
     const { code, verifier } = await codeFor(auth, 'acme:a1');

@@ -270,8 +270,7 @@ async function signInStatus(origin: string, username: string): Promise<number> {
   return (await fetch(callback, { redirect: 'manual', headers: { cookie } })).status;
 }
 
-/** POST to `url` with the `Host` header given, which fetch does not let a caller set. */
-/** GET `url` with the Host header set to `host`, and its JSON body. */
+/** GET `url` with the Host header set to `host`, which fetch does not let a caller set, and its JSON body. */
 function getWithHost(url: string, host: string): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const outgoing = httpRequest(url, { method: 'GET', headers: { host } }, (response) => {
@@ -292,6 +291,7 @@ function getWithHost(url: string, host: string): Promise<{ status: number; body:
   });
 }
 
+/** POST to `url` with the Host header set to `host`, and its JSON body. */
 function postWithHost(
   url: string,
   host: string,
@@ -384,7 +384,7 @@ describe('ID-JAG on a server with only allowed hosts', () => {
         AGENT_SECRET,
         HOST_CHECK: 'off',
         ISSUER_PIN: 'off',
-        FRONTMCP_ALLOWED_HOSTS: 'listed.example',
+        FRONTMCP_ALLOWED_HOSTS: 'listed.example,[0:0:0:0:0:0:0:1]',
       },
       debug: process.env['DEBUG'] === '1',
     });
@@ -406,6 +406,15 @@ describe('ID-JAG on a server with only allowed hosts', () => {
     expect(unlisted.status).toBe(200);
     expect(unlisted.body['grant_types_supported']).not.toContain(JWT_BEARER_GRANT_TYPE);
     expect(unlisted.body).not.toHaveProperty('authorization_grant_profiles_supported');
+  });
+
+  it('advertises the ID-JAG profile on a Host an IPv6 address is listed as, spelled out in full', async () => {
+    const discovery = `${hostsOnly.info.baseUrl}/.well-known/oauth-authorization-server`;
+
+    const listed = await getWithHost(discovery, '[0:0:0:0:0:0:0:1]');
+
+    expect(listed.status).toBe(200);
+    expect(listed.body['authorization_grant_profiles_supported']).toEqual([ID_JAG_GRANT_PROFILE]);
   });
 });
 

@@ -442,11 +442,21 @@ function hostOf(value: string): string | undefined {
   }
 }
 
-/** Whether the host of an issuer URL is one of `hosts`, compared as normalized hosts. */
+/** A listed host as an issuer's host is spelled: normalized, with an IP address in its canonical form. */
+function canonicalListedHost(host: string): string {
+  const normalized = normalizeHost(host);
+  try {
+    return normalizeHost(new URL(`http://${normalized}`).host);
+  } catch {
+    return normalized;
+  }
+}
+
+/** Whether the host of an issuer URL is one of `hosts`, compared in canonical form. */
 function isHostListed(issuer: string, hosts: readonly string[] | undefined): boolean {
   const issuerHost = hostOf(issuer);
   if (issuerHost === undefined || !hosts) return false;
-  return hosts.some((host) => normalizeHost(host) === issuerHost);
+  return hosts.some((host) => canonicalListedHost(host) === issuerHost);
 }
 
 export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
@@ -1596,6 +1606,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (this.isReservedPersonSubject(codeRecord.userSub)) {
       this.logger.warn('Authorization code refused: its subject is in a reserved namespace');
       await this.authorizationStore.deleteAuthorizationCode(code);
+      if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {
+        await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
+      }
       return { error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' };
     }
 
@@ -1759,6 +1772,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * `fromAuthorizationId` when the move failed, so the next refresh tries again (the token is still
    * issued; its tools find no provider token until then).
    */
+  /** Delete the upstream provider tokens a federated sign-in stored before it ended; a failure is logged. */
+  async discardPendingProviderTokens(pendingAuthId: string): Promise<void> {
+    const authorizationId = `pending:${pendingAuthId}`;
+    try {
+      const providerIds = await this.orchestratedTokenStore.getProviderIds(authorizationId);
+      for (const providerId of providerIds) {
+        await this.orchestratedTokenStore.deleteTokens(authorizationId, providerId);
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to delete the provider tokens of an ended sign-in: ${err}`);
+    }
+  }
+
   private async moveProviderTokens(fromAuthorizationId: string, accessToken: string): Promise<string> {
     const toAuthorizationId = deriveAuthorizationId(accessToken);
     try {

@@ -493,6 +493,19 @@ describe('the issuer an assertion names', () => {
     expect(unlisted.body['error']).toBe('invalid_grant');
   });
 
+  it('with only allowed hosts, matches a Host an IP address is listed as, spelled out in full or in short', async () => {
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = '[0:0:0:0:0:0:0:1],127.1';
+    const server = await serverWith({ local: undefined });
+    const discovery = '/.well-known/oauth-authorization-server';
+
+    for (const host of ['[0:0:0:0:0:0:0:1]', '127.1']) {
+      const metadata = (await (await httpGet(server.handler, discovery, host)).json()) as Record<string, unknown>;
+      expect(metadata['authorization_grant_profiles_supported']).toEqual([ID_JAG_GRANT_PROFILE]);
+    }
+    const issued = await redeem(server, await idJag({ aud: 'http://[::1]' }), {}, {}, '[0:0:0:0:0:0:0:1]');
+    expect(issued.status).toBe(200);
+  });
+
   it('with only allowed hosts, advertises the ID-JAG profile on a listed Host and not on another', async () => {
     process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
     const server = await serverWith({ local: undefined });
