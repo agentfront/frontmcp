@@ -52,9 +52,10 @@ async function sharedStorage(): Promise<NamespacedStorage> {
 }
 
 function callerContext(subject: string | undefined, session?: string) {
+  const authInfo = subject === undefined ? {} : { clientId: subject, user: { sub: subject } };
   return {
     auth: { isAnonymous: subject === undefined, user: { sub: subject ?? '' } },
-    tryGetContext: () => (session ? { verifiedSessionId: session } : undefined),
+    tryGetContext: () => ({ authInfo, ...(session && { verifiedSessionId: session }) }),
   };
 }
 
@@ -145,6 +146,19 @@ describe('budgetCallerOf', () => {
     expect(budgetCallerOf(withIssuer('https://partner.example'))).not.toBe(budgetCallerOf(withIssuer()));
     expect(budgetCallerOf(withIssuer('https://partner.example'))).not.toBe(
       budgetCallerOf(withIssuer('https://other.example')),
+    );
+  });
+
+  it('never counts a caller in a subject’s bucket when the request names no principal', () => {
+    const signedInWithout = (authInfo?: object) =>
+      ({
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => (authInfo ? { authInfo } : undefined),
+      }) as unknown as Parameters<typeof budgetCallerOf>[0];
+
+    expect(budgetCallerOf(signedInWithout())).toBe('anonymous');
+    expect(budgetCallerOf(signedInWithout({ extra: { principalIssuer: 'https://partner.example' } }))).not.toBe(
+      budgetCallerOf(callerContext('user-1')),
     );
   });
 

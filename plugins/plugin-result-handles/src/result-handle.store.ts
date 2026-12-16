@@ -34,23 +34,16 @@ function storageKeyOf(handle: string, owner: ResultOwner): string {
   return base64urlEncode(deriveFromHandle('id', handle, owner));
 }
 
-/** The caller of a tool or a hook's call: its verified session and, unless anonymous, its `principalScopeIdentity`. */
+/** A call's owner: its verified session and the principal its request's auth info names, never `auth.user.sub` alone. */
 export function resultOwnerOf(context: {
   tryGetContext(): { verifiedSessionId?: string; authInfo?: FrontMcpContext['authInfo'] } | undefined;
   auth: { isAnonymous: boolean; user: { sub?: string } };
 }): ResultOwner {
   const request = context.tryGetContext();
   const session = request?.verifiedSessionId;
-  const caller = context.auth.isAnonymous ? undefined : callerIdentityOf(request?.authInfo, context.auth.user.sub);
+  // Only the request's auth info names a caller: it carries the issuer and tenant a subject alone does not
+  const caller = context.auth.isAnonymous ? undefined : principalScopeIdentity(request?.authInfo);
   return { ...(session && { session }), ...(caller && { caller }) };
-}
-
-/** The caller's identity from the request's auth info, else from its subject alone, as the server's own issuer's. */
-function callerIdentityOf(
-  authInfo: FrontMcpContext['authInfo'] | undefined,
-  subject: string | undefined,
-): string | undefined {
-  return principalScopeIdentity(authInfo) ?? (subject ? principalScopeIdentity({ clientId: subject }) : undefined);
 }
 
 /** How long a store keeps its answers past their first TTL, and how many of them. */

@@ -430,10 +430,22 @@ describe('resultOwnerOf', () => {
     ).toEqual({ session: 's-1' });
   });
 
-  it('names a caller by its subject when the call carries no request context', () => {
-    expect(
-      resultOwnerOf({ auth: { isAnonymous: false, user: { sub: 'alice' } }, tryGetContext: () => undefined }),
-    ).toEqual({ caller: 'principal:alice' });
+  it('names no caller when the request names no principal, whatever the signed-in subject', () => {
+    const signedIn = { auth: { isAnonymous: false, user: { sub: 'alice' } } };
+
+    expect(resultOwnerOf({ ...signedIn, tryGetContext: () => undefined })).toEqual({});
+    expect(resultOwnerOf({ ...signedIn, tryGetContext: () => ({ verifiedSessionId: 's-1', authInfo: {} }) })).toEqual({
+      session: 's-1',
+    });
+  });
+
+  it('never names a caller of another issuer by its subject alone', () => {
+    const partnerWithoutPrincipal = {
+      auth: { isAnonymous: false, user: { sub: 'alice' } },
+      tryGetContext: () => ({ authInfo: { extra: { principalIssuer: PARTNER } } }),
+    } as unknown as ResultCaller;
+
+    expect(resultOwnerOf(partnerWithoutPrincipal).caller).not.toBe(resultOwnerOf(callOf('alice', OWN)).caller);
   });
 
   it('reads answers only for the same issuer’s caller', async () => {

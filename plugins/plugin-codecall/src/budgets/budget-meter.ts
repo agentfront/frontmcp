@@ -66,20 +66,11 @@ export function messageOf(decision: Exclude<ReviewDecision, { decision: 'allow' 
 /** Who budgets count for: the signed-in caller (a `caller:` bucket, apart from older counts), the session, or anonymous. */
 export function budgetCallerOf(context: ReviewCallerContext): string {
   const request = context.tryGetContext();
-  const caller = context.auth.isAnonymous ? undefined : callerIdentityOf(request?.authInfo, context.auth.user.sub);
+  // The caller as result handles name their owner, from the SDK alone: CodeCall's tools load without that plugin
+  const caller = context.auth.isAnonymous ? undefined : principalScopeIdentity(request?.authInfo);
   if (caller) return `caller:${caller}`;
   const session = request?.verifiedSessionId;
   return session ? `session:${session}` : 'anonymous';
-}
-
-/** The caller as result handles name their owner, from the SDK alone: CodeCall's tools load without that plugin. */
-function callerIdentityOf(
-  authInfo: Parameters<typeof principalScopeIdentity>[0],
-  subject: string | undefined,
-): string | undefined {
-  const identity = principalScopeIdentity(authInfo);
-  if (identity) return identity;
-  return subject ? principalScopeIdentity({ clientId: subject }) : undefined;
 }
 
 function exceededDecision(

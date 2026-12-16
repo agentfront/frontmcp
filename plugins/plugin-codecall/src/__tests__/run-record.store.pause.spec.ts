@@ -17,8 +17,9 @@ import { sealedHandleOf, storeKeyOf } from '../runs/stored-keys';
 import { claimPausedRun } from '../tools/paused-runs';
 
 function callerOf(session: string, subject?: string): CodeCallRunCaller {
+  const authInfo = subject === undefined ? {} : { clientId: subject, user: { sub: subject } };
   return {
-    tryGetContext: () => ({ verifiedSessionId: session }),
+    tryGetContext: () => ({ verifiedSessionId: session, authInfo }),
     auth: { isAnonymous: subject === undefined, user: { sub: subject } },
   };
 }
