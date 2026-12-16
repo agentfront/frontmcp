@@ -68,6 +68,9 @@ export {
 // Hooks
 export { ApprovalCheckPlugin } from './hooks';
 
+// Who a caller's approvals belong to
+export { approvalUserId, type ApprovalUserIssuer } from './approval.identity';
+
 // Context extension (automatically installed, but exported for explicit use)
 export { installApprovalContextExtension } from './approval.context-extension';
 
