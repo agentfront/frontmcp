@@ -62,6 +62,7 @@ function buildUpstreamProviders(): UpstreamProviderOptions[] {
 }
 
 const upstreamProviders = buildUpstreamProviders();
+const sqlitePath = process.env['TOKEN_STORAGE_SQLITE_PATH'];
 
 @FrontMcp({
   info: { name: 'Demo Multi-Provider Orchestrated Auth', version: '0.1.0' },
@@ -80,7 +81,8 @@ const upstreamProviders = buildUpstreamProviders();
       requireSelection: true,
       rememberConsent: true,
     },
-    tokenStorage: 'memory',
+    // TOKEN_STORAGE_SQLITE_PATH keeps the tokens in a SQLite file instead of memory.
+    tokenStorage: sqlitePath ? { sqlite: { path: sqlitePath } } : 'memory',
     allowDefaultPublic: false,
     anonymousScopes: ['anonymous'],
     // Turnkey multi-OAuth-provider orchestration.

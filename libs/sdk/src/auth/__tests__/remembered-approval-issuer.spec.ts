@@ -220,3 +220,45 @@ describe('remembered tool consent with a provider of more than one issuer', () =
     expect((await signIn(scope, server, clientId, PARTNER)).status).toBe(200);
   });
 });
+
+describe('a sign-in kept from before the issuer was recorded, with a provider of more than one issuer', () => {
+  /** The page of a partner sign-in whose session has lost the issuer that named its user. */
+  async function pageWithoutIssuer(scope: Scope, page: Response): Promise<string> {
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    const sessions = localAuthOf(scope).federatedSessionStore;
+    const session = await sessions?.get(inputValue(html, 'consent_session') ?? '');
+    if (!sessions || !session) throw new Error('The sign-in has no federated session');
+    delete session.userInfo.subjectIssuer;
+    delete session.userInfo.subjectOrigin;
+    await sessions.update(session);
+    return html;
+  }
+
+  it('refuses the client approval before remembering it', async () => {
+    const { server, scope } = await remoteServer();
+    const clientId = await registerClient(server);
+    const html = await pageWithoutIssuer(scope, await signIn(scope, server, clientId, PARTNER));
+
+    const submitted = await approveClient(scope, new Response(html, { status: 200 }), HOST);
+
+    expect(submitted.status).toBe(400);
+    expect(await submitted.text()).toContain('Sign in again');
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+    const ownIssuerUser = await signIn(scope, server, clientId, IDP);
+    expect(await ownIssuerUser.text()).toContain('Approve this app');
+  });
+
+  it('refuses the tool consent before remembering it', async () => {
+    const { server, scope } = await remoteServer({ enabled: true });
+    const clientId = await registerClient(server);
+    const html = await pageWithoutIssuer(scope, await signIn(scope, server, clientId, PARTNER));
+
+    const submitted = await submitConsent(scope, new Response(html, { status: 200 }));
+
+    expect(submitted.status).toBe(400);
+    expect(await submitted.text()).toContain('Sign in again');
+    expect(await localAuthOf(scope).consentStore.get(SUBJECT, clientId)).toBeNull();
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+  });
+});

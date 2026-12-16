@@ -14,6 +14,7 @@
  * The upstream issuer + client id are injected via environment variables so the
  * E2E can point them at a per-test `MockOAuthServer`. The provider id is pinned
  * to `'upstream'` via `providerConfig.id` so the tool can read it by a stable id.
+ * TOKEN_STORAGE_SQLITE_PATH keeps the tokens in a SQLite file instead of memory.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
@@ -36,6 +37,7 @@ const endpointsMode = process.env['UPSTREAM_ENDPOINTS'] ?? 'explicit';
 const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(Boolean);
 // Other issuers the provider names users with, comma-separated (`providerConfig.additionalIssuers`); none by default.
 const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',').filter(Boolean);
+const sqlitePath = process.env['TOKEN_STORAGE_SQLITE_PATH'];
 
 @FrontMcp({
   info: { name: 'Demo Remote OAuth Proxy', version: '0.1.0' },
@@ -50,7 +52,7 @@ const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',')
     clientId: upstreamClientId,
     clientSecret: upstreamClientSecret,
     scopes: ['openid', 'profile', 'email'],
-    tokenStorage: 'memory',
+    tokenStorage: sqlitePath ? { sqlite: { path: sqlitePath } } : 'memory',
     providerConfig: {
       // Pin a stable upstream provider id so tools can read its token by id.
       id: 'upstream',

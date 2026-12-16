@@ -856,6 +856,20 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This account cannot sign in here'), 400));
       return;
     }
+    const subjectIssuer = this.subjectIssuerOf(session, userSub);
+    const subjectOrigin = this.subjectOriginOf(session, userSub);
+    // Refused before any remembered consent or approval is written, as the code exchange would refuse its grant
+    if (!localAuth.acceptsGrantSubject({ subjectIssuer, subjectOrigin })) {
+      this.logger.warn('Federated auth refused: the sign-in does not name the issuer of its user');
+      await this.abandon(session);
+      this.respond(
+        this.htmlPage(
+          this.renderErrorPage('access_denied', 'Sign in again: this sign-in does not name the issuer of your account'),
+          400,
+        ),
+      );
+      return;
+    }
 
     // ----- Consent gate (federated) -----
     const metadataAuth = this.scope.metadata.auth;
@@ -977,8 +991,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
-    const subjectIssuer = this.subjectIssuerOf(session, userSub);
-
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
     const code = await localAuth.createAuthorizationCode({
@@ -988,7 +1000,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       codeChallenge: session.frontmcpPkce.challenge,
       userSub,
       subjectIssuer,
-      subjectOrigin: this.subjectOriginOf(session, userSub),
+      subjectOrigin,
       userEmail: session.userInfo.email,
       userName: session.userInfo.name,
       state: session.state,

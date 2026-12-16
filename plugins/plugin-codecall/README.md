@@ -631,8 +631,9 @@ async execute({ ids }: { ids: string[] }) {
   call that takes a caller past a `recordsChanged` limit runs, and the next one is stopped; calls that start together
   can each run before any of them reports. A `toolCalls` limit holds for calls that start together, in a `parallel()`
   or in two scripts at once, since each is counted before it runs.
-- **Who is a caller.** A signed-in user, or an API key in `static` auth, is one caller across its sessions. An
-  anonymous caller counts per verified session; anonymous calls without a session share one count.
+- **Who is a caller.** A signed-in user, or an API key in `static` auth, is one caller across its sessions, named by
+  its subject (the `claimsMapping.userId` claim when one is set). An anonymous caller counts per verified session;
+  anonymous calls without a session share one count.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
   memory each instance counts alone. CodeCall's reserved names are never counted.

@@ -8,9 +8,10 @@ const issuer = process.env['CODECALL_E2E_ISSUER'] ?? 'https://auth.codecall-e2e.
 const partnerIssuer = process.env['CODECALL_E2E_PARTNER_ISSUER'] ?? 'https://partner.codecall-e2e.test';
 const jwks = JSON.parse(process.env['CODECALL_E2E_JWKS'] ?? '{"keys":[]}');
 const sqlitePath = process.env['CODECALL_E2E_SQLITE'];
+const userIdClaim = process.env['CODECALL_E2E_USER_ID_CLAIM'];
 const storage = sqlitePath ? { type: 'sqlite' as const, sqlite: { path: sqlitePath } } : { type: 'memory' as const };
 
-/** CodeCall with keep for `CODECALL_E2E_ISSUER` and partner callers; `CODECALL_E2E_SQLITE` keeps its state in SQLite. */
+/** CodeCall with keep for both issuers' callers; `CODECALL_E2E_SQLITE` adds SQLite state and a budget of 5 calls. */
 @App({
   name: 'CRM',
   plugins: [
@@ -35,6 +36,7 @@ class CrmWithKeepApp {}
   apps: [CrmWithKeepApp],
   logging: { level: LogLevel.Warn },
   http: { port },
+  ...(userIdClaim && { authorities: { claimsMapping: { userId: userIdClaim } } }),
   auth: {
     mode: 'transparent',
     provider: issuer,
