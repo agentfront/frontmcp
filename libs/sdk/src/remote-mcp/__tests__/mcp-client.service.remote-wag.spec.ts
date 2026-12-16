@@ -9,7 +9,7 @@ import { JWT_BEARER_GRANT_TYPE, WAG_GRANT_PROFILE } from '@frontmcp/auth';
 import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
 import { frontMcpRemoteAppMetadataSchema } from '../../common';
 import type { RemoteWagAssertionRequest } from '../../common/metadata/app.metadata';
-import { RemoteAuthError } from '../../errors';
+import { RemoteAuthError, RemoteNotConnectedError } from '../../errors';
 import { McpClientService } from '../mcp-client.service';
 import type { McpConnectRequest, McpRemoteAuthConfig } from '../mcp-client.types';
 
@@ -148,6 +148,62 @@ describe("McpClientService: remoteAuth: { mode: 'wag' }", () => {
     );
 
     await expect(connecting).rejects.toMatchObject({ originalError: expect.any(RemoteAuthError) });
+  });
+
+  it('connects with the corrected remoteAuth after a connect that failed', async () => {
+    const { tokenForms } = fakeRemoteWithAuthServer();
+
+    await expect(
+      service.connect(connectRequest({ mode: 'wag', assertion: async () => 'wag-1', issuer: 'https://other.example' })),
+    ).rejects.toMatchObject({ originalError: expect.any(RemoteAuthError) });
+    await service.connect(connectRequest({ mode: 'wag', assertion: async () => 'wag-2', issuer: ISSUER }));
+
+    expect(tokenForms.map((form) => form.get('assertion'))).toEqual(['wag-2']);
+  });
+
+  it('sends no WAG token after a failed WAG connect is followed by another auth mode', async () => {
+    const { tokenForms } = fakeRemoteWithAuthServer();
+    const assertion = jest.fn(async () => {
+      throw new Error('provider down');
+    });
+
+    await expect(service.connect(connectRequest({ mode: 'wag', assertion }))).rejects.toThrow();
+    await expect(service.connect(connectRequest({ mode: 'forward' }))).rejects.toThrow();
+
+    expect(assertion).toHaveBeenCalledTimes(1);
+    expect(tokenForms).toHaveLength(0);
+  });
+
+  it('forgets the remoteAuth of a connect that failed once it is disconnected', async () => {
+    fakeRemoteWithAuthServer();
+    const auth: McpRemoteAuthConfig = { mode: 'wag', assertion: async () => 'wag-1', issuer: 'https://other.example' };
+
+    await expect(service.connect(connectRequest(auth))).rejects.toThrow();
+    await service.disconnect('status');
+
+    await expect(service.reconnect('status')).rejects.toThrow(RemoteNotConnectedError);
+  });
+
+  it("does not open the circuit breaker for other callers when one caller's identity is refused", async () => {
+    fakeRemoteWithAuthServer();
+    const assertion = jest.fn(async (request: RemoteWagAssertionRequest) => {
+      if (request.identity === 'tenant-refused') throw new Error('no grant for this tenant');
+      return { assertion: `wag-${request.identity}`, identity: request.identity };
+    });
+    await service.connect(
+      connectRequest({ mode: 'wag', assertion, identity: (authInfo) => authInfo?.clientId ?? 'gateway' }),
+    );
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await expect(
+        service.callTool('status', 'echo', {}, { authInfo: { clientId: 'tenant-refused' } }),
+      ).rejects.toThrow(RemoteAuthError);
+    }
+
+    await expect(
+      service.callTool('status', 'echo', {}, { authInfo: { clientId: 'tenant-ok' } }),
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
+    expect(service.getCircuitBreakerStatus('status')?.state).toBe('closed');
   });
 });
 
