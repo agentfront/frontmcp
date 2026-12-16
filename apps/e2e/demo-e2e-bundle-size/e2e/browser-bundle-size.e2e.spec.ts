@@ -107,8 +107,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // and entries are told apart by owner, so a full name two owners share matches neither
   // Then -28 and -28: entries counted one by one, not by owner
   // Then +150 and +150: start() loads the server-address check when a listener starts, so the bundle leaves it out
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_398_917 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_406_100 },
+  // Then +275 and +276: remembered approvals and per-caller state name a user of another issuer by issuer and subject
+  // Then +47 and +47: a pending elicitation fallback names a signed-in caller apart from the owners recorded before
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_399_239 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_406_423 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

@@ -229,6 +229,10 @@ export {
   InMemoryConsentStore,
   StorageConsentStore,
   consentRecordKey,
+  consentRecordOwner,
+  consentRecordUser,
+  isConsentRecordOf,
+  rememberedConsentUser,
   // Token-storage adapter factory
   createTokenStorageAdapter,
   isAdapterTokenStorage,

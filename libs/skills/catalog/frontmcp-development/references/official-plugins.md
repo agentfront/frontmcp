@@ -201,8 +201,9 @@ that pause (see [Pause and resume](#pause-and-resume)).
 
 ### Run records
 
-Each `codecall:execute` that has an owner (a session, or a signed-in caller) leaves a run record, and its result
-carries `runId`. The record holds the owner (session and caller), the script's SHA-256, the status, `startedAt` and
+Each `codecall:execute` that has an owner (a session, or a signed-in caller, named by the issuer and tenant of its
+token as well as its subject) leaves a run record, and its result carries `runId`. The record holds the owner (session
+and caller), the script's SHA-256, the status, `startedAt` and
 `endedAt`, `reviewDecision` (the review's status, `'allow'` when it let the script run, `null` with `review` off), the
 return value's size in bytes, and a journal with
 one entry per tool call: `position` (from 1, in the order the host's tool handler was entered, the same on both

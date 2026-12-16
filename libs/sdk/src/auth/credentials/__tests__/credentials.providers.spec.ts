@@ -8,7 +8,7 @@
  */
 import 'reflect-metadata';
 
-import { CREDENTIALS_ACCESSOR, type SessionCredentialVault } from '@frontmcp/auth';
+import { CREDENTIALS_ACCESSOR, isSameOwner, type SessionCredentialVault, type UserStoreOwner } from '@frontmcp/auth';
 
 import type { FrontMcpContext } from '../../../context/frontmcp-context';
 import { createCredentialsProviders, resolveRequestSub, SESSION_CREDENTIAL_VAULT } from '../credentials.providers';
@@ -31,6 +31,21 @@ describe('resolveRequestSub', () => {
     expect(resolveRequestSub(ctxWith({ extra: { user: {} } }))).toBeUndefined();
     expect(resolveRequestSub(ctxWith({ extra: {} }))).toBeUndefined();
     expect(resolveRequestSub(ctxWith(undefined))).toBeUndefined();
+  });
+
+  it('keeps a caller of another issuer apart from the same subject of the server’s own issuer', () => {
+    const own = resolveRequestSub(ctxWith({ extra: { user: { sub: 'user-42' } } }));
+    const partner = resolveRequestSub(
+      ctxWith({ extra: { user: { sub: 'user-42' }, principalIssuer: 'https://partner.example' } }),
+    );
+    const other = resolveRequestSub(
+      ctxWith({ extra: { user: { sub: 'user-42' }, principalIssuer: 'https://other.example' } }),
+    );
+
+    expect(own).toBe('user-42');
+    expect(partner).toEqual({ sub: 'user-42', qualified: expect.stringMatching(/:user-42$/) });
+    expect(isSameOwner(partner as UserStoreOwner, own as UserStoreOwner)).toBe(false);
+    expect(isSameOwner(partner as UserStoreOwner, other as UserStoreOwner)).toBe(false);
   });
 
   it('returns undefined when sub is not a string', () => {

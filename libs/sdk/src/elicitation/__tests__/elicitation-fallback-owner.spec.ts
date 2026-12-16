@@ -174,8 +174,28 @@ describe('resolveElicitationOwner', () => {
 
   it('is the principal when the only session id is the shared stateless one', () => {
     expect(resolveElicitationOwner({ authInfo: { sessionId: STATELESS_SESSION_ID, clientId: 'alice' } })).toBe(
-      'principal:alice',
+      'caller:principal:alice',
     );
+  });
+
+  it('is never an owner recorded before callers were named with their issuer', () => {
+    // Before, a caller was `principal:<clientId>`, whatever the issuer of its token
+    const recordedBefore = 'principal:alice';
+
+    expect(resolveElicitationOwner({ authInfo: { sessionId: STATELESS_SESSION_ID, clientId: 'alice' } })).not.toBe(
+      recordedBefore,
+    );
+  });
+
+  it('is the principal with its issuer when its token comes from another issuer than the server’s own', () => {
+    const owner = (principalIssuer?: string) =>
+      resolveElicitationOwner({
+        authInfo: { sessionId: STATELESS_SESSION_ID, clientId: 'alice', extra: { principalIssuer } },
+      });
+
+    expect(owner()).toBe('caller:principal:alice');
+    expect(owner('https://partner.example')).not.toBe(owner());
+    expect(owner('https://partner.example')).not.toBe(owner('https://other.example'));
   });
 
   it('is undefined for an anonymous caller without a verified session', () => {

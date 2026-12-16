@@ -33,6 +33,8 @@ const upstreamClientSecret = process.env['UPSTREAM_CLIENT_SECRET'];
 const endpointsMode = process.env['UPSTREAM_ENDPOINTS'] ?? 'explicit';
 // Provider claims to add to FrontMCP's token, comma-separated (`providerConfig.forwardClaims`); none by default.
 const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(Boolean);
+// Other issuers the provider names users with, comma-separated (`providerConfig.additionalIssuers`); none by default.
+const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',').filter(Boolean);
 
 @FrontMcp({
   info: { name: 'Demo Remote OAuth Proxy', version: '0.1.0' },
@@ -62,6 +64,7 @@ const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(
       }),
       ...(endpointsMode === 'discover' && { discoveryEnabled: true }),
       ...(forwardClaims && { forwardClaims }),
+      ...(additionalIssuers && { additionalIssuers }),
     },
   },
   transport: {

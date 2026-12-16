@@ -2,14 +2,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ResultHandleStore } from '@frontmcp/plugin-result-handles';
-import { createStorage, mkdtemp, rm, sha256Hex, type NamespacedStorage, type StorageConfig } from '@frontmcp/utils';
+import {
+  canonicalJson,
+  createStorage,
+  mkdtemp,
+  rm,
+  sha256Hex,
+  type NamespacedStorage,
+  type StorageConfig,
+} from '@frontmcp/utils';
 
 import { CodeCallRunStore, type CodeCallRunCaller, type CodeCallRunInput } from '../runs/run-record.store';
+import { sealedHandleOf, storeKeyOf } from '../runs/stored-keys';
 import { claimPausedRun } from '../tools/paused-runs';
 
 function callerOf(session: string, subject?: string): CodeCallRunCaller {
+  const authInfo = subject === undefined ? {} : { clientId: subject };
   return {
-    tryGetContext: () => ({ verifiedSessionId: session }),
+    tryGetContext: () => ({ verifiedSessionId: session, authInfo }),
     auth: { isAnonymous: subject === undefined, user: { sub: subject } },
   };
 }
@@ -94,6 +104,18 @@ describe('paused runs in the run store', () => {
     expect(await store.claim(runId, callerOf('session-2', 'alice'), 'pause-1', 60)).toEqual(expect.any(String));
   });
 
+  it('does not take a claim a subject made before for the caller whose name is that subject now', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const handle = sealedHandleOf(storeKeyOf(), 'run', runId);
+    // A claim of a user whose subject was the string `principal:alice`, keyed as claims were before
+    const earlierClaim = sha256Hex(
+      canonicalJson(['codecall-run-claim', handle, 'session-1', 'principal:alice', 'pause-1']),
+    );
+    await (claimsByStore.get(store) as NamespacedStorage).set(earlierClaim, 'earlier-token');
+
+    expect(await store.claim(runId, alice, 'pause-1', 60)).toEqual(expect.any(String));
+  });
+
   it('releases a claim it may have set when reading it back fails, so the run can be claimed again', async () => {
     const runId = (await store.keep(alice, pausedRun())) as string;
     jest.spyOn(claimsByStore.get(store) as NamespacedStorage, 'get').mockRejectedValueOnce(new Error('storage down'));
@@ -150,7 +172,12 @@ describe('paused runs in the run store', () => {
       runId: '3f0c6f7e-5d1b-4f43-9a4d-2a7c1b6e8f10',
       journal: [entry, { ...entry, position: 2 }],
     };
-    const metadata = { ...run, owner: { session: 'session-1', caller: 'alice' }, journal: [], omittedEntries: 2 };
+    const metadata = {
+      ...run,
+      owner: { session: 'session-1', caller: 'principal:alice' },
+      journal: [],
+      omittedEntries: 2,
+    };
     const wholeBytes = Buffer.byteLength(JSON.stringify(metadata)) + 2 * (Buffer.byteLength(JSON.stringify(entry)) + 1);
     const storeOf = (maxRecordBytes: number) =>
       new CodeCallRunStore({ newHandle: () => run.runId } as unknown as ResultHandleStore, {
