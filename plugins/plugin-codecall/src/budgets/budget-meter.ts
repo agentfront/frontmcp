@@ -1,7 +1,6 @@
 import type { ReviewDecision, ReviewOptions } from '@enclave-vm/core/worker';
 
-import { resultOwnerOf } from '@frontmcp/plugin-result-handles';
-import { PublicMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
+import { principalScopeIdentity, PublicMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
 
 import type { CodeCallBudget } from '../codecall.types';
 import type { JournaledCall, ReviewCallerContext } from '../review/create-run-review';
@@ -66,9 +65,21 @@ export function messageOf(decision: Exclude<ReviewDecision, { decision: 'allow' 
 
 /** Who budgets count for: the signed-in user or API key, else the verified session, else one shared anonymous bucket. */
 export function budgetCallerOf(context: ReviewCallerContext): string {
-  const { caller, session } = resultOwnerOf(context);
+  const request = context.tryGetContext();
+  const caller = context.auth.isAnonymous ? undefined : callerIdentityOf(request?.authInfo, context.auth.user.sub);
   if (caller) return `subject:${caller}`;
+  const session = request?.verifiedSessionId;
   return session ? `session:${session}` : 'anonymous';
+}
+
+/** The caller as result handles name their owner, from the SDK alone: CodeCall's tools load without that plugin. */
+function callerIdentityOf(
+  authInfo: Parameters<typeof principalScopeIdentity>[0],
+  subject: string | undefined,
+): string | undefined {
+  const identity = principalScopeIdentity(authInfo);
+  if (identity) return identity;
+  return subject ? principalScopeIdentity({ clientId: subject }) : undefined;
 }
 
 function exceededDecision(

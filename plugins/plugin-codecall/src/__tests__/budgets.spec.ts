@@ -1,6 +1,7 @@
 /** Budget counts per caller in fixed windows of shared storage: looked at before each call, spent and counted at dispatch. */
 import type { PreReviewInput, ReviewDecision } from '@enclave-vm/core/worker';
 
+import { resultOwnerOf } from '@frontmcp/plugin-result-handles';
 import { createRootStorage, MemoryStorageAdapter, type NamespacedStorage } from '@frontmcp/utils';
 
 import {
@@ -145,6 +146,23 @@ describe('budgetCallerOf', () => {
     expect(budgetCallerOf(withIssuer('https://partner.example'))).not.toBe(
       budgetCallerOf(withIssuer('https://other.example')),
     );
+  });
+
+  it('names the caller as result handles name their owner', () => {
+    const contexts = [
+      callerContext('user-1', 's1'),
+      callerContext('static:3f2a9c'),
+      callerContext('principal:user-1'),
+      {
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => ({
+          authInfo: { user: { sub: 'user-1' }, extra: { principalIssuer: 'https://partner.example', tenant: 't1' } },
+        }),
+      } as unknown as Parameters<typeof budgetCallerOf>[0],
+    ];
+    for (const context of contexts) {
+      expect(budgetCallerOf(context)).toBe(`subject:${resultOwnerOf(context).caller}`);
+    }
   });
 });
 
