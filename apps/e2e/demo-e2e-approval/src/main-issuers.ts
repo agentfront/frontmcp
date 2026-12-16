@@ -9,11 +9,14 @@ const port = parseInt(process.env['PORT'] ?? '3124', 10);
 const issuer = process.env['APPROVAL_E2E_ISSUER'] ?? 'https://auth.approval-e2e.test';
 const partnerIssuer = process.env['APPROVAL_E2E_PARTNER_ISSUER'] ?? 'https://partner.approval-e2e.test';
 const jwks = JSON.parse(process.env['APPROVAL_E2E_JWKS'] ?? '{"keys":[]}');
+const sqlitePath = process.env['APPROVAL_E2E_SQLITE'];
+const storage = sqlitePath ? { type: 'sqlite' as const, sqlite: { path: sqlitePath } } : { type: 'memory' as const };
 
+/** The ops tools behind approvals; `APPROVAL_E2E_SQLITE` keeps the approvals in SQLite. */
 @App({
   id: 'ops',
   name: 'Ops',
-  plugins: [ApprovalPlugin.init({ storage: { type: 'memory' } })],
+  plugins: [ApprovalPlugin.init({ storage })],
   tools: [...opsTools, AlwaysAllowDeployTool],
 })
 class OpsIssuersApp {}

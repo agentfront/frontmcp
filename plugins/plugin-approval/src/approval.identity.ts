@@ -43,8 +43,14 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-function looksLikePrincipalIdentity(subject: string): boolean {
-  return PRINCIPAL_IDENTITY_PREFIXES.some((prefix) => subject.startsWith(prefix));
+/** Whether an id has a `principalScopeIdentity()` form; such user ids are keyed apart from records kept before. */
+export function isPrincipalFormId(id: string): boolean {
+  return PRINCIPAL_IDENTITY_PREFIXES.some((prefix) => id.startsWith(prefix));
+}
+
+/** The session key of a call without a verified session; a principal-form user's prefix is one no earlier key has. */
+function statelessSessionIdOf(userId: string): string {
+  return isPrincipalFormId(userId) ? `stateless-caller:${userId}` : `stateless-user:${userId}`;
 }
 
 /**
@@ -56,7 +62,7 @@ function looksLikePrincipalIdentity(subject: string): boolean {
 export function approvalUserId(subject: string, issuedBy: ApprovalUserIssuer = {}): string {
   const principalIssuer = nonEmptyString(issuedBy.principalIssuer);
   if (principalIssuer === undefined) {
-    if (!looksLikePrincipalIdentity(subject)) return subject;
+    if (!isPrincipalFormId(subject)) return subject;
     return principalScopeIdentity({ clientId: subject }) ?? subject;
   }
   const tenant = nonEmptyString(issuedBy.tenant);
@@ -83,5 +89,5 @@ export function resolveApprovalIdentity(ctx: ApprovalCallerContext | undefined):
     return { sessionId, userId };
   }
 
-  return { sessionId: userId ? `stateless-user:${userId}` : `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`, userId };
+  return { sessionId: userId ? statelessSessionIdOf(userId) : `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`, userId };
 }

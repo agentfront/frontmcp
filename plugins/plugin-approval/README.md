@@ -156,6 +156,8 @@ mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`) is named 
 at two issuers is two users. That id is the `userId` of its records and of webhook and recheck requests. To grant
 through the store for such a user, pass `userId: approvalUserId(sub, { principalIssuer, tenant })`. An own-issuer `sub`
 that itself starts with `principal:`, `issuer-principal:` or `tenant-principal:` is named `principal:<sub>`.
+The store keeps the records of such ids under a `caller:` key part (a call without a session has the session id
+`stateless-caller:<id>`), so no record kept before the upgrade for a `sub` spelled like one of these ids is read for it.
 
 ## Scopes
 

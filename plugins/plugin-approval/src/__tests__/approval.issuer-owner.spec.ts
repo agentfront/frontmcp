@@ -41,7 +41,7 @@ describe('approval user id', () => {
     const partner = callerOf(PARTNER_ISSUER);
 
     expect(partner.userId).toBe(`issuer-principal:${encodeURIComponent(PARTNER_ISSUER)}:${SUBJECT}`);
-    expect(partner.sessionId).toBe(`stateless-user:${partner.userId}`);
+    expect(partner.sessionId).toBe(`stateless-caller:${partner.userId}`);
   });
 
   it('adds the tenant of a user of another issuer, and leaves an own-issuer user’s tenant out as before', () => {
