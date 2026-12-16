@@ -810,6 +810,14 @@ A build (`frontmcp build`) reads the server without opening the approval store o
 `storage` on Redis connects to nothing and one on SQLite writes no file until the server starts. Up to 1.10 the build
 opened them.
 
+**Whose approvals.** A caller's approvals belong to its `sub`. A caller whose token comes from another issuer than the
+server's own (transparent mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`) is named by issuer and
+subject, `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the
+same `sub` at two issuers never shares grants, denials, pending requests or CodeCall review grants. That id is the
+`userId` of its records and of webhook and recheck requests; `approvalUserId(sub, { principalIssuer, tenant })` builds
+it for a grant through the store. An own-issuer `sub` that itself starts with `principal:`, `issuer-principal:` or
+`tenant-principal:` is named `principal:<sub>`.
+
 ### Modes
 
 - `recheck` (default) -- Re-evaluates approval status on every tool call. Approval can be granted programmatically via
