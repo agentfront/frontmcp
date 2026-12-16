@@ -1,6 +1,7 @@
 import { isAnonymousSubject } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 
+import { subjectIssuerOf } from '../../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../../common/utils/principal.utils';
 import { resolveElicitationOwner } from '../helpers/fallback.helper';
 
@@ -11,7 +12,11 @@ import { resolveElicitationOwner } from '../helpers/fallback.helper';
 export function principalKeyOf(authInfo: Partial<AuthInfo> | undefined): string | undefined {
   const { sub, claims } = resolvePrincipal(authInfo as Partial<Record<string, unknown>> | undefined);
   if (isAnonymousSubject(sub)) return undefined;
-  const issuer = typeof claims['iss'] === 'string' ? claims['iss'] : '';
+  const tokenIssuer = typeof claims['iss'] === 'string' ? claims['iss'] : '';
+  const issuer = subjectIssuerOf(
+    tokenIssuer,
+    (authInfo?.extra as { principalIssuer?: unknown } | undefined)?.principalIssuer,
+  );
   return issuer ? `principal:${issuer}#${sub}` : `principal:${sub}`;
 }
 

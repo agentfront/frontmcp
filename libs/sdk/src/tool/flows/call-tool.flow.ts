@@ -1,5 +1,10 @@
 // tools/flows/call-tool.flow.ts
-import { AuthorityDeniedError, resolveRequiredScopes, signIncrementalAuthTicket } from '@frontmcp/auth';
+import {
+  AuthorityDeniedError,
+  resolveRequiredScopes,
+  signIncrementalAuthTicket,
+  subjectIdIssuerOf,
+} from '@frontmcp/auth';
 import { ExecutionTimeoutError, withTimeout, type SemaphoreTicket } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
@@ -1008,10 +1013,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     const secret = (this.scope.auth as { signingSecret?: string } | undefined)?.signingSecret;
     if (!secret) return undefined;
+    // Only a server with a signing secret verified this token with its own key, so its `sub_id` is its own claim.
+    const subjectIssuer = subjectIdIssuerOf(user as Record<string, unknown>);
 
     return signIncrementalAuthTicket(
       {
         sub,
+        ...(subjectIssuer !== undefined && { subjectIssuer }),
         appId,
         toolId,
         audience: incrementalTicketAudience(this.scope),

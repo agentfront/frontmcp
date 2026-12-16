@@ -27,3 +27,15 @@ describe('cache caller identity and auth.tenant', () => {
     );
   });
 });
+
+describe('cache caller identity of a user of another issuer', () => {
+  it('pairs the subject with the issuer that named it (principalIssuer), not the token issuer', () => {
+    const user = { sub: 'alice', iss: ISSUER };
+    const partner = {
+      authInfo: { clientId: 'alice', user, extra: { user, principalIssuer: 'https://partner.example.com' } },
+    } as never;
+
+    expect(callerIdentityOf(partner)).toBe(JSON.stringify(['https://partner.example.com', 'client:alice']));
+    expect(callerIdentityOf(partner)).not.toBe(callerIdentityOf(caller('alice')));
+  });
+});

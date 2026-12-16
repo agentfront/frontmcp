@@ -294,6 +294,20 @@ describe('persistentSessionCallerKey', () => {
     expect(fromIssuer('https://a.example')).toBe(fromIssuer('https://a.example'));
   });
 
+  it('keys a user of another issuer by that issuer (principalIssuer), not by the token issuer', () => {
+    const own = as({ iss: 'https://mcp.example', sub: 'nour' }, 'own');
+    const partner = {
+      token: 'partner',
+      user: { iss: 'https://mcp.example', sub: 'nour' },
+      principalIssuer: 'https://p.example',
+    };
+
+    expect(persistentSessionCallerKey(partner as never)).not.toBe(persistentSessionCallerKey(own));
+    expect(persistentSessionCallerKey(partner as never)).toBe(
+      persistentSessionCallerKey(as({ iss: 'https://p.example', sub: 'nour' }, 'transparent')),
+    );
+  });
+
   it('keeps one key for a user across tokens', () => {
     expect(persistentSessionCallerKey(as({ iss: 'https://a.example', sub: 'nour' }, 'first'))).toBe(
       persistentSessionCallerKey(as({ iss: 'https://a.example', sub: 'nour' }, 'second')),

@@ -30,6 +30,8 @@ import { openPendingLogin, sealPendingLogin, type PendingLoginState } from './pe
 export interface IncrementalAuthTicketPayload {
   /** The verified subject the expanded grant will be minted for. */
   sub: string;
+  /** The issuer that named `sub`, as the caller's token names it (`sub_id`). */
+  subjectIssuer?: string;
   /** App id the grant is being expanded to include. */
   appId: string;
   /** Tool whose call triggered the authorization requirement. */
@@ -67,6 +69,7 @@ function profileBinding(jti: string): string {
 export function signIncrementalAuthTicket(
   input: {
     sub: string;
+    subjectIssuer?: string;
     appId: string;
     toolId?: string;
     priorAppIds?: string[];
@@ -82,6 +85,7 @@ export function signIncrementalAuthTicket(
   const hasProfile = input.email !== undefined || input.name !== undefined;
   const payload: IncrementalAuthTicketPayload = {
     sub: input.sub,
+    ...(input.subjectIssuer !== undefined ? { subjectIssuer: input.subjectIssuer } : {}),
     appId: input.appId,
     ...(input.toolId !== undefined ? { toolId: input.toolId } : {}),
     ...(input.priorAppIds !== undefined ? { priorAppIds: input.priorAppIds } : {}),
@@ -140,6 +144,9 @@ export function verifyIncrementalAuthTicket(
   if (payload.toolId !== undefined && typeof payload.toolId !== 'string') return null;
   if (payload.profile !== undefined && typeof payload.profile !== 'string') return null;
   if (payload.aud !== undefined && typeof payload.aud !== 'string') return null;
+  if (payload.subjectIssuer !== undefined && (typeof payload.subjectIssuer !== 'string' || !payload.subjectIssuer)) {
+    return null;
+  }
   if (
     payload.priorAppIds !== undefined &&
     (!Array.isArray(payload.priorAppIds) || payload.priorAppIds.some((id) => typeof id !== 'string'))

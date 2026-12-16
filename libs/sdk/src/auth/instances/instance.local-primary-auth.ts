@@ -13,6 +13,7 @@ import {
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
+  issuerSubjectIdentifier,
   JwksService,
   LocalTokenKeys,
   meetsRecordedClientAuth,
@@ -24,6 +25,8 @@ import {
   StorageConsentStore,
   StorageFederatedAuthSessionStore,
   StorageOrchestratedTokenStore,
+  SUBJECT_ID_CLAIM,
+  subjectIdIssuerOf,
   tokenStorageKeyHashSecret,
   vaultSecretFromEnv,
   verifyClientAssertion,
@@ -137,6 +140,8 @@ function getDefaultNoAuthSecret(): Uint8Array {
  */
 export interface UserInfo {
   sub: string;
+  /** The issuer that named `sub`, when an upstream provider named it: the token names it in `sub_id` (RFC 9493). */
+  subjectIssuer?: string;
   email?: string;
   name?: string;
   picture?: string;
@@ -200,6 +205,7 @@ const RESERVED_JWT_CLAIMS = new Set<string>([
   'consent',
   'federated',
   'authorized_apps',
+  SUBJECT_ID_CLAIM,
   ISSUING_SERVER_CLAIM,
 ]);
 
@@ -586,6 +592,40 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Remote-mode single upstream provider id, or undefined outside remote mode. */
   get remoteProviderId(): string | undefined {
     return this.remoteProviderIdImpl;
+  }
+
+  /** The issuer whose subjects are this server's own users: remote mode's provider; none in local mode. */
+  ownSubjectIssuer(): string | undefined {
+    const providerId = this.remoteProviderId;
+    return providerId === undefined ? undefined : this.providerAuthorizationServer(providerId);
+  }
+
+  /** `subjectIssuer` when it is another issuer than {@link ownSubjectIssuer}; undefined for the own one or none. */
+  otherSubjectIssuer(subjectIssuer: string | undefined): string | undefined {
+    return subjectIssuer === undefined || subjectIssuer === this.ownSubjectIssuer() ? undefined : subjectIssuer;
+  }
+
+  /** The other issuer that the `sub_id` of a token {@link verifyGatewayToken} accepted names; none for own users. */
+  principalIssuerOf(verifiedClaims: Readonly<Record<string, unknown>>): string | undefined {
+    return this.otherSubjectIssuer(subjectIdIssuerOf(verifiedClaims));
+  }
+
+  /** The issuer that named a stored grant's subject; a grant stored without it is read as remote mode's provider. */
+  private grantSubjectIssuer(grant: { subjectIssuer?: string }): { subjectIssuer?: string } | 'sign_in_again' {
+    if (grant.subjectIssuer !== undefined) return { subjectIssuer: grant.subjectIssuer };
+    const providerId = this.remoteProviderId;
+    if (providerId === undefined) return {};
+    if (this.providerNamesOtherIssuers(providerId)) return 'sign_in_again';
+    return { subjectIssuer: this.providerAuthorizationServer(providerId) };
+  }
+
+  /** Whether a provider's users may be named by an issuer other than its own (`additionalIssuers`, `verifyIssuer`). */
+  private providerNamesOtherIssuers(providerId: string): boolean {
+    const config = this.providerConfigs.get(providerId);
+    if (!config) return false;
+    if (config.verifyIssuer === false) return true;
+    const ownIssuer = this.providerAuthorizationServer(providerId);
+    return (config.additionalIssuers ?? []).some((issuer) => normalizeIssuer(issuer) !== ownIssuer);
   }
 
   /** Default access token TTL (1 hour) */
@@ -1288,6 +1328,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       sub: user.sub,
       scope: scopes.join(' '),
     };
+    if (user.subjectIssuer !== undefined) {
+      claims[SUBJECT_ID_CLAIM] = issuerSubjectIdentifier(user.subjectIssuer, user.sub);
+    }
 
     if (user.email) claims['email'] = user.email;
     if (user.name) claims['name'] = user.name;
@@ -1461,6 +1504,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
+    const grantSubject = this.grantSubjectIssuer(codeRecord);
+    if (grantSubject === 'sign_in_again') {
+      this.logger.warn('Authorization code does not name the issuer of its user');
+      return {
+        error: 'invalid_grant',
+        error_description: 'Sign in again: the grant does not name the issuer of its user',
+      };
+    }
+
     // Mark code as used
     try {
       await this.authorizationStore.markCodeUsed(code);
@@ -1473,6 +1525,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Generate tokens
     const user: UserInfo = {
       sub: codeRecord.userSub,
+      ...grantSubject,
       email: codeRecord.userEmail,
       name: codeRecord.userName,
     };
@@ -1526,6 +1579,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const refreshTokenRecord = this.authorizationStore.createRefreshTokenRecord({
       clientId,
       userSub: user.sub,
+      subjectIssuer: user.subjectIssuer,
       scopes: codeRecord.scopes,
       resource,
       userEmail: user.email,
@@ -1708,8 +1762,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // its `consent` / `authorized_apps` / custom claims. Without this the tool
     // gate (which authorizes purely from token claims and fails OPEN on a
     // missing claim) would grant every tool/app after a single refresh.
+    const grantSubject = this.grantSubjectIssuer(tokenRecord);
+    if (grantSubject === 'sign_in_again') {
+      this.logger.warn('Refresh token does not name the issuer of its user');
+      return {
+        error: 'invalid_grant',
+        error_description: 'Sign in again: the grant does not name the issuer of its user',
+      };
+    }
     const user: UserInfo = {
       sub: tokenRecord.userSub,
+      ...grantSubject,
       email: tokenRecord.userEmail,
       name: tokenRecord.userName,
     };
@@ -1744,6 +1807,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const newRefreshRecord = this.authorizationStore.createRefreshTokenRecord({
       clientId,
       userSub: tokenRecord.userSub,
+      subjectIssuer: user.subjectIssuer,
       scopes: tokenRecord.scopes,
       resource,
       userEmail: tokenRecord.userEmail,
@@ -1912,6 +1976,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     scopes: string[];
     codeChallenge: string;
     userSub: string;
+    /** The issuer that named `userSub`, when an upstream provider named it. */
+    subjectIssuer?: string;
     userEmail?: string;
     userName?: string;
     state?: string;
@@ -1938,6 +2004,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       scopes: params.scopes,
       pkce: { challenge: params.codeChallenge, method: 'S256' },
       userSub: params.userSub,
+      subjectIssuer: params.subjectIssuer,
       userEmail: params.userEmail,
       userName: params.userName,
       state: params.state,

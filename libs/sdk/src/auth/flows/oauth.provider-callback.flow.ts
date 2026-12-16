@@ -967,6 +967,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
+    const subjectIssuer = this.subjectIssuerOf(session, userSub);
+
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
     const code = await localAuth.createAuthorizationCode({
@@ -975,6 +977,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       scopes: session.scopes,
       codeChallenge: session.frontmcpPkce.challenge,
       userSub,
+      subjectIssuer,
       userEmail: session.userInfo.email,
       userName: session.userInfo.name,
       state: session.state,
@@ -1032,15 +1035,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
   /** Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. */
   private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
-    const subjectIssuer = session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
-    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.ownSubjectIssuer() });
+    const subjectIssuer = this.subjectIssuerOf(session, userSub);
+    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.getLocalAuth().ownSubjectIssuer() });
   }
 
-  /** The issuer whose subjects are this server's own users: remote mode's provider; none in local mode. */
-  private ownSubjectIssuer(): string | undefined {
-    const localAuth = this.getLocalAuth();
-    const remoteProviderId = localAuth.remoteProviderId;
-    return remoteProviderId === undefined ? undefined : localAuth.providerAuthorizationServer(remoteProviderId);
+  /** The issuer that named `userSub`, when a provider of this sign-in named it. */
+  private subjectIssuerOf(session: FederatedAuthSession, userSub: string): string | undefined {
+    return session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
   }
 
   /** Whether remote mode asks the user to approve the client; a submitted approval or consent page approves it. */

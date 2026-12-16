@@ -57,6 +57,7 @@ async function seedIncrementalPending(
     ticketProfile?: { email?: string; name?: string };
     federatedProviderIds?: string[];
     consentToolIds?: string[];
+    subjectIssuer?: string;
   },
 ): Promise<string> {
   const store = scope.auth.authorizationStore;
@@ -72,6 +73,7 @@ async function seedIncrementalPending(
     // only treats a record as incremental when this is present, because it is
     // the identity the credential-free code will be minted for.
     incrementalSub: 'user-1',
+    incrementalSubjectIssuer: opts.subjectIssuer,
     targetAppId: opts.targetAppId,
     priorAuthorizedAppIds: opts.priorAuthorizedAppIds,
     federatedLogin: opts.federatedProviderIds
@@ -473,6 +475,58 @@ describe('OAuth Callback Flow — tool consent on an incremental authorization',
   it('asks which tools to enable when no earlier choice is remembered', async () => {
     const scope = consentScope();
     const pendingAuthId = await seedIncrementalPending(scope, { targetAppId: 'tasks', consentToolIds: TOOL_IDS });
+
+    const { output, state } = await runFlowStages(makeCallback(scope, pendingAuthId), [
+      'parseInput',
+      'validatePendingAuth',
+    ]);
+
+    expect(output?.kind).toBe('html');
+    expect(String(output?.body)).toContain('Select Tools to Enable');
+    expect(state.selectedTools).toBeUndefined();
+  });
+});
+
+describe('OAuth Callback Flow — an incremental authorization of a user of another issuer', () => {
+  const PARTNER = 'https://partner.example.com';
+  const TOOL_IDS = ['notes:create', 'tasks:add'];
+
+  function incrementalScope(consent = false) {
+    return createMockScopeEntry({
+      auth: {
+        mode: 'local',
+        incrementalAuth: { enabled: true },
+        ...(consent && { consent: { enabled: true } }),
+      } as any,
+      apps: APPS,
+      tools: TOOL_IDS.map((id) => ({ id, name: id })),
+    });
+  }
+
+  it('mints the code with the issuer that named the subject', async () => {
+    const scope = incrementalScope();
+    const captured = captureMint(scope);
+    const pendingAuthId = await seedIncrementalPending(scope, { targetAppId: 'tasks', subjectIssuer: PARTNER });
+
+    await runFlowStages(makeCallback(scope, pendingAuthId), MINT_STAGES);
+
+    expect(captured.params).toEqual(expect.objectContaining({ userSub: 'user-1', subjectIssuer: PARTNER }));
+  });
+
+  it('does not reuse tools remembered for the same subject of the own issuer', async () => {
+    const scope = incrementalScope(true);
+    await (scope.auth as any).consentStore.set({
+      userSub: 'user-1',
+      clientId: 'local-client',
+      selectedToolIds: ['notes:create'],
+      seenToolIds: TOOL_IDS,
+      updatedAt: Date.now(),
+    });
+    const pendingAuthId = await seedIncrementalPending(scope, {
+      targetAppId: 'tasks',
+      consentToolIds: TOOL_IDS,
+      subjectIssuer: PARTNER,
+    });
 
     const { output, state } = await runFlowStages(makeCallback(scope, pendingAuthId), [
       'parseInput',

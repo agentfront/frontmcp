@@ -23,8 +23,8 @@ export interface Authorization {
     payload?: SessionIdPayload;
   };
   /**
-   * The issuer of a token from another issuer than the server's own (transparent mode with
-   * `additionalIssuers` or `verifyIssuer: false`): its subject names a principal only together with it.
+   * The issuer that named the subject when it is not the server's own: a transparent token's issuer, or the `sub_id`
+   * of a token this server signed. The subject names a principal only together with it.
    */
   principalIssuer?: string;
   /** The caller's tenant, read from the verified token as the auth options' `tenant` says; undefined without one. */

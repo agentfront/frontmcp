@@ -609,6 +609,11 @@ export {
   // Caller keys
   issuerSubjectKey,
   issuerTenantSubjectKey,
+  // Subject identifiers (RFC 9493)
+  issuerSubjectIdentifier,
+  SUBJECT_ID_CLAIM,
+  subjectIdIssuerOf,
+  type IssuerSubjectIdentifier,
   // Per-user store owners
   isQualifiedUser,
   isSameOwner,

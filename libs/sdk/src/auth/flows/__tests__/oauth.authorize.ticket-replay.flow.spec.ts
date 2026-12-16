@@ -163,4 +163,22 @@ describe('OAuth Authorize Flow — a ticket this endpoint does not authorize', (
     expect(pending?.isIncremental).toBe(true);
     expect(pending?.incrementalSub).toBe('user-1');
   });
+
+  it('keeps the issuer that named the subject, as the ticket carried it', async () => {
+    const scope = slackScope();
+    const ticket = signIncrementalAuthTicket(
+      {
+        sub: 'user-1',
+        subjectIssuer: 'https://partner.example.com',
+        appId: 'slack',
+        audience: incrementalTicketAudience(scope),
+      },
+      MOCK_SIGNING_SECRET,
+    );
+
+    const pending = await pendingFor(scope, ticket);
+
+    expect(pending?.incrementalSub).toBe('user-1');
+    expect(pending?.incrementalSubjectIssuer).toBe('https://partner.example.com');
+  });
 });

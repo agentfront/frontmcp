@@ -1,5 +1,5 @@
 import { SESSION_ID_VALID_PATTERN } from '../../../context/frontmcp-context';
-import { issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer } from '../issuer-subject.utils';
+import { issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer, subjectIssuerOf } from '../issuer-subject.utils';
 
 describe('resolveIssuer', () => {
   it('reads the issuer of the claims at the top level or under extra.user', () => {
@@ -10,6 +10,33 @@ describe('resolveIssuer', () => {
   it('is empty when the token names no issuer', () => {
     expect(resolveIssuer({ user: { sub: 'u' } })).toBe('');
     expect(resolveIssuer(undefined)).toBe('');
+  });
+
+  it('is the issuer that named the subject when the token names another one (principalIssuer)', () => {
+    const user = { iss: 'https://mcp.example', sub: 'u' };
+
+    expect(resolveIssuer({ user, extra: { user, principalIssuer: 'https://partner.example' } })).toBe(
+      'https://partner.example',
+    );
+  });
+
+  it("keeps a transparent token's iss as written when principalIssuer is that issuer", () => {
+    const user = { iss: 'https://partner.example/', sub: 'u' };
+
+    expect(resolveIssuer({ user, extra: { user, principalIssuer: 'https://partner.example' } })).toBe(
+      'https://partner.example/',
+    );
+  });
+});
+
+describe('subjectIssuerOf', () => {
+  it("is the token's issuer without another issuer", () => {
+    expect(subjectIssuerOf('https://mcp.example', undefined)).toBe('https://mcp.example');
+    expect(subjectIssuerOf('https://mcp.example', '')).toBe('https://mcp.example');
+  });
+
+  it('is principalIssuer when it names another issuer', () => {
+    expect(subjectIssuerOf('https://mcp.example', 'https://partner.example')).toBe('https://partner.example');
   });
 });
 

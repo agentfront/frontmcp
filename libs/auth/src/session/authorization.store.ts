@@ -38,6 +38,8 @@ export interface AuthorizationCodeRecord {
   pkce: PkceChallenge;
   /** User identifier (sub claim) */
   userSub: string;
+  /** The issuer that named `userSub`, when an upstream provider named it. Absent on records written before it was kept. */
+  subjectIssuer?: string;
   /** User email if available */
   userEmail?: string;
   /** User name if available */
@@ -163,6 +165,8 @@ export interface PendingAuthorizationRecord {
    * so this is the ONLY identity it may mint a code for.
    */
   incrementalSub?: string;
+  /** The issuer that named `incrementalSub`, as the incremental-authorization ticket carried it. */
+  incrementalSubjectIssuer?: string;
   /** Target app ID for incremental authorization */
   targetAppId?: string;
   /** Target tool ID that triggered the incremental auth */
@@ -230,6 +234,8 @@ export interface RefreshTokenRecord {
   clientId: string;
   /** User identifier */
   userSub: string;
+  /** The issuer that named `userSub`, when an upstream provider named it. Absent on records written before it was kept. */
+  subjectIssuer?: string;
   /** Granted scopes */
   scopes: string[];
   /** Resource/audience */
@@ -302,6 +308,7 @@ export const authorizationCodeRecordSchema = z.object({
   scopes: z.array(z.string()),
   pkce: pkceChallengeSchema,
   userSub: z.string().min(1),
+  subjectIssuer: z.string().min(1).optional(),
   userEmail: z.string().email().optional(),
   userName: z.string().optional(),
   state: z.string().optional(),
@@ -332,6 +339,7 @@ export interface CreateCodeRecordParams {
   scopes: string[];
   pkce: PkceChallenge;
   userSub: string;
+  subjectIssuer?: string;
   userEmail?: string;
   userName?: string;
   state?: string;
@@ -365,6 +373,7 @@ export interface CreatePendingRecordParams {
   isIncremental?: boolean;
   /** Subject proven by the incremental-authorization ticket (see the record type). */
   incrementalSub?: string;
+  incrementalSubjectIssuer?: string;
   targetAppId?: string;
   targetToolId?: string;
   existingSessionId?: string;
@@ -392,6 +401,7 @@ export interface CreatePendingRecordParams {
 export interface CreateRefreshTokenRecordParams {
   clientId: string;
   userSub: string;
+  subjectIssuer?: string;
   scopes: string[];
   resource?: string;
   // Grant metadata preserved across refresh (see RefreshTokenRecord).
@@ -458,6 +468,7 @@ export function buildCodeRecord(params: CreateCodeRecordParams): AuthorizationCo
     scopes: params.scopes,
     pkce: params.pkce,
     userSub: params.userSub,
+    ...(params.subjectIssuer !== undefined && { subjectIssuer: params.subjectIssuer }),
     userEmail: params.userEmail,
     userName: params.userName,
     state: params.state,
@@ -494,6 +505,7 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
     expiresAt: now + PENDING_AUTH_TTL_MS,
     isIncremental: params.isIncremental,
     incrementalSub: params.incrementalSub,
+    ...(params.incrementalSubjectIssuer !== undefined && { incrementalSubjectIssuer: params.incrementalSubjectIssuer }),
     targetAppId: params.targetAppId,
     targetToolId: params.targetToolId,
     existingSessionId: params.existingSessionId,
@@ -518,6 +530,7 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     token: `${familyId}.${generateRefreshTokenValue()}`,
     clientId: params.clientId,
     userSub: params.userSub,
+    ...(params.subjectIssuer !== undefined && { subjectIssuer: params.subjectIssuer }),
     scopes: params.scopes,
     resource: params.resource,
     createdAt: now,
