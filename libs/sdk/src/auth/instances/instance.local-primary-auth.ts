@@ -12,6 +12,7 @@ import {
   DpopProofError,
   findAuthoritiesRuleProblems,
   grantScopes,
+  grantSubjectOf,
   IdJagError,
   IdJagVerifier,
   InMemoryAuthorizationStore,
@@ -30,6 +31,7 @@ import {
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
+  providerNamesOtherIssuers,
   refreshTokenFamilyOfCode,
   requiresSignedInBrowser,
   reservePrincipalClaims,
@@ -57,6 +59,8 @@ import {
   type DcrRegistryConfig,
   type DpopOptions,
   type FederatedAuthSessionStore,
+  type GrantSubject,
+  type GrantSubjectPolicy,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -174,12 +178,6 @@ function getDefaultNoAuthSecret(): Uint8Array {
     defaultNoAuthSecret = randomBytes(32);
   }
   return defaultNoAuthSecret;
-}
-
-/** Who named a grant's subject, as a stored code or refresh token records it. */
-interface GrantSubject {
-  subjectIssuer?: string;
-  subjectOrigin?: SubjectOrigin;
 }
 
 /**
@@ -745,15 +743,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** Who named a stored grant's subject; a grant stored without it is read by mode (see the docs on upgrading). */
   private grantSubject(grant: GrantSubject): GrantSubject | 'sign_in_again' {
-    if (grant.subjectIssuer !== undefined) return { subjectIssuer: grant.subjectIssuer, subjectOrigin: 'issuer' };
+    return grantSubjectOf(grant, this.grantSubjectPolicy());
+  }
+
+  private grantSubjectPolicy(): GrantSubjectPolicy {
     const providerId = this.remoteProviderId;
-    if (providerId !== undefined) {
-      if (this.providerNamesOtherIssuers(providerId)) return 'sign_in_again';
-      return { subjectIssuer: this.providerAuthorizationServer(providerId), subjectOrigin: 'issuer' };
-    }
-    if (grant.subjectOrigin !== undefined) return { subjectOrigin: grant.subjectOrigin };
-    // In local mode, a grant stored before records named who named their subject may hold a provider's user
-    return this.providerConfigs.size > 0 ? 'sign_in_again' : {};
+    if (providerId === undefined) return { mode: 'local', hasProviders: this.providerConfigs.size > 0 };
+    return {
+      mode: 'remote',
+      providerIssuer: this.providerAuthorizationServer(providerId),
+      providerNamesOtherIssuers: this.providerNamesOtherIssuers(providerId),
+    };
   }
 
   /** Whether a grant naming its subject this way is used rather than refused so its user signs in again. */
@@ -764,10 +764,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Whether a provider's users may be named by an issuer other than its own (`additionalIssuers`, `verifyIssuer`). */
   providerNamesOtherIssuers(providerId: string): boolean {
     const config = this.providerConfigs.get(providerId);
-    if (!config) return false;
-    if (config.verifyIssuer === false) return true;
-    const ownIssuer = this.providerAuthorizationServer(providerId);
-    return (config.additionalIssuers ?? []).some((issuer) => normalizeIssuer(issuer) !== ownIssuer);
+    return config !== undefined && providerNamesOtherIssuers(config, this.providerAuthorizationServer(providerId));
   }
 
   /** Default access token TTL (1 hour) */

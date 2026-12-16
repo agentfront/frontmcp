@@ -60,6 +60,7 @@ async function complete(session: FederatedAuthSession, authOptions: Record<strin
   Object.defineProperties(localAuth, {
     options: { value: authOptions, configurable: true },
     federatedSessionStore: { value: new InMemoryFederatedAuthSessionStore(), configurable: true },
+    providerConfigs: { value: new Map(), configurable: true },
     issuer: { value: 'http://localhost:3001', configurable: true },
     issuerFor: { value: () => 'http://localhost:3001', configurable: true },
     createAuthorizationCode: { value: createAuthorizationCode, configurable: true },

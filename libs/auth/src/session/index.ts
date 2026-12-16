@@ -48,6 +48,10 @@ export type { AuthorizationKeyHashSecret } from './authorization-row-names';
 
 // Verified sign-in kept on a pending authorization during consent
 export { sealPendingLogin, openPendingLogin } from './pending-login';
+
+// Who named a stored grant's subject
+export { grantSubjectOf, providerNamesOtherIssuers } from './grant-subject';
+export type { GrantSubject, GrantSubjectPolicy, ProviderIssuers } from './grant-subject';
 export type { PendingLoginState } from './pending-login';
 
 // Sign-in bound to the browser that started it
