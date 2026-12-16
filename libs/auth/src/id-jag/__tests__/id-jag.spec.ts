@@ -9,6 +9,7 @@ import {
   ID_TOKEN_TYPE,
   IdJagError,
   IdJagVerifier,
+  redeemsIdJags,
   TOKEN_EXCHANGE_GRANT_TYPE,
   type IdJagCheck,
 } from '../id-jag';
@@ -168,6 +169,17 @@ describe('IdJagVerifier', () => {
     ])('refuses a tenant that is %s', async (_case, tenant) => {
       expect(await tenantRefusal([entry()], { tenant })).toBe('wrong_tenant');
     });
+  });
+});
+
+describe('redeemsIdJags', () => {
+  it('is true with an id-jag entry and false with wag entries only or none', () => {
+    const idJag: AssertionGrantEntryFields = { profile: 'id-jag', issuer: 'https://idp.example', jwks: { keys: [] } };
+    const wag: AssertionGrantEntryFields = { profile: 'wag', issuer: 'https://wip.example', jwks: { keys: [] } };
+
+    expect(redeemsIdJags([wag, idJag])).toBe(true);
+    expect(redeemsIdJags([wag])).toBe(false);
+    expect(redeemsIdJags([])).toBe(false);
   });
 });
 

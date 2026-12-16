@@ -206,6 +206,15 @@ describe('WagVerifier', () => {
       expect(await refusal(await signed(header(), claims(), otherKey), issuers)).toBe('invalid_signature');
     });
 
+    it('refuses an entry disabled while its keys were fetched', async () => {
+      const entryStatus = jest.fn<'active' | 'disabled', [WagGrantEntry]>();
+      entryStatus.mockReturnValueOnce('active').mockReturnValue('disabled');
+      const verifier = verifierOf([entry()], { entryStatus });
+
+      expect(await refusalOf(verifier, await grant())).toBe('entry_disabled');
+      expect(entryStatus).toHaveBeenCalledTimes(2);
+    });
+
     it('refuses a disabled or pending entry before any key fetch', async () => {
       const fetchFor = jest.fn();
       const remote = entry({ jwks: undefined, jwksUri: `${WIP}/jwks` });

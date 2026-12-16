@@ -54,7 +54,7 @@ export interface WagVerification {
  */
 export interface WagVerifierOptions {
   issuers: readonly AssertionGrantEntryFields[];
-  /** The status of an entry; every entry is active when unset. */
+  /** The status of an entry, read before the key fetch and again after it; every entry is active when unset. */
   entryStatus?: (entry: WagGrantEntry) => WagEntryStatus;
   logger?: AuthLogger;
   /** Where the entries come from and where the server runs. */
@@ -115,15 +115,14 @@ export class WagVerifier {
       throw new WagError('malformed');
     }
     const found = this.entryFor(unverified);
-    const status = this.options.entryStatus?.(found.entry) ?? 'active';
-    if (status === 'disabled') throw new WagError('entry_disabled');
-    if (status === 'pending') throw new WagError('entry_pending');
+    this.refuseUnlessActive(found.entry);
 
     // 4-5: the signature under that entry's keys only, and the registered claims
     const payload = await this.verifySignature(assertion, found.entry, found.position);
 
-    // 6: the verified claims reach the same entry
+    // 6: the verified claims reach the same entry, still active after the key fetch
     if (this.entryFor(payload).entry !== found.entry) throw new WagError('untrusted_issuer');
+    this.refuseUnlessActive(found.entry);
 
     // 7-10: audience, times, identifiers and tenant
     const lifetime = found.entry.maxAssertionLifetimeSeconds ?? WAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS;
@@ -136,6 +135,13 @@ export class WagVerifier {
     const tenant = wagTenantFor(found.entry, payload);
     if ('refusal' in tenant) throw new WagError(tenant.refusal);
     return { entry: found.entry, claims: payload as WagClaims, tenant: tenant.tenant };
+  }
+
+  /** Refuse an entry that may not take grants now; read before the key fetch and again after it. */
+  private refuseUnlessActive(entry: WagGrantEntry): void {
+    const status = this.options.entryStatus?.(entry) ?? 'active';
+    if (status === 'disabled') throw new WagError('entry_disabled');
+    if (status === 'pending') throw new WagError('entry_pending');
   }
 
   private entryFor(claims: Claims): { entry: WagGrantEntry; position: number } {
