@@ -1,6 +1,13 @@
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
-import { WagRegistry, wagRegistryIssuerKey, wagRegistryMacKey, type WagStore } from '@frontmcp/auth';
+import {
+  WagRegistry,
+  wagRegistryIssuerKey,
+  wagRegistryMacKey,
+  type WagGrantEntry,
+  type WagStore,
+} from '@frontmcp/auth';
+import type { GuardManager } from '@frontmcp/guard';
 import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
 import { FrontMcpLogger } from '../../../common/interfaces/logger.interface';
@@ -112,6 +119,8 @@ function redeemerWith(
       now: () => deps.clock.seconds * 1000,
       tracer: capturingTracer(spans),
       ...(deps.registry !== undefined && { registry: deps.registry }),
+      ...(deps.limiter !== undefined && { limiter: deps.limiter }),
+      ...(deps.verifierDeps !== undefined && { verifierDeps: deps.verifierDeps }),
     },
   );
   return { redeemer, logger, spans, signed };
@@ -212,6 +221,123 @@ describe('WagRedeemer replay', () => {
     const { redeemer } = redeemerWith({ clock: { seconds: iat }, store: async () => noConditionalWrite });
     const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
     expect(result).toMatchObject({ refusal: { status: 503 } });
+  });
+});
+
+describe('WagRedeemer checks after verification', () => {
+  it('counts a verified grant against the entry budget before its proof is compared', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const checkRateLimit = jest.fn(async () => ({ allowed: true }));
+    const { redeemer } = redeemerWith({
+      clock: { seconds: iat },
+      entry: { rateLimit: { maxRequests: 10 } },
+      limiter: async () => ({ checkRateLimit }) as unknown as GuardManager,
+    });
+
+    const answer = await redeemer.redeem(request(await grantAt(iat, iat + 60, { cnf: { jkt: 'other-key' } })));
+
+    expect(answer).toMatchObject({ refusal: { status: 400 } });
+    expect(checkRateLimit).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a grant whose deadline passed while the policy ran, and issues nothing', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const exp = iat + 60;
+    const clock = { seconds: exp + 29 };
+    const { redeemer, spans, signed } = redeemerWith({
+      clock,
+      entry: {
+        policy: () => {
+          clock.seconds = exp + 31;
+          return undefined;
+        },
+      },
+    });
+
+    const answer = await redeemer.redeem(request(await grantAt(iat, exp)));
+
+    expect(answer).toMatchObject({ refusal: { status: 400, body: { error: 'invalid_grant' } } });
+    expect(spans[0].attributes['frontmcp.wag.reason']).toBe('expired');
+    expect(signed).toEqual([]);
+  });
+});
+
+describe('WagRedeemer pending entries', () => {
+  const JWKS_URI = `${WIP}/jwks`;
+  const SECRET = new TextEncoder().encode('a-jwt-secret-of-at-least-thirty-two-bytes');
+
+  const discovery = {
+    resolveHost: async () => ({ allowed: true, reason: '', addresses: [{ address: '93.184.216.34', family: 4 }] }),
+    fetchFor: () => async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const routes: Record<string, unknown> = {
+        [`${WIP}/.well-known/openid-configuration`]: { issuer: WIP, jwks_uri: JWKS_URI },
+        [JWKS_URI]: { keys: [jwk] },
+      };
+      const body = routes[url];
+      if (body === undefined) return new Response('not found', { status: 404 });
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  };
+
+  // The static entry takes other grants, so these reach the stored entry
+  const elsewhere = { match: { claim: 'workspace', value: 'static-only' } };
+
+  async function pendingEntry(store: StorageAdapter) {
+    const registry = new WagRegistry({
+      store,
+      macKey: wagRegistryMacKey(SECRET),
+      options: { admins: [] },
+      staticEntries: [],
+      maxAccessTokenTtlSeconds: 3600,
+      production: false,
+    });
+    const { activationValue } = await registry.add(
+      { sub: 'admin-of-a', kind: 'person', tenant: 'a', registryAdmin: false, confirm: async () => true },
+      { id: 'acme', issuer: WIP, discovery: true },
+    );
+    return { registry, activationValue: activationValue as string };
+  }
+
+  it('keeps an entry pending when the grant carrying its activation value is refused after verification', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const store = await memory();
+    const { registry, activationValue } = await pendingEntry(store);
+    const { redeemer, signed } = redeemerWith({
+      clock: { seconds: iat },
+      registry,
+      verifierDeps: discovery,
+      entry: elsewhere,
+    });
+
+    const assertion = await grantAt(iat, iat + 60, { aud_tenant: activationValue, cnf: { jkt: 'other-key' } });
+    const answer = await redeemer.redeem(request(assertion));
+
+    expect(answer).toMatchObject({ refusal: { status: 400 } });
+    expect(signed).toEqual([]);
+    expect(registry.statusOf((await registry.entriesFor(WIP))[0] as WagGrantEntry)).toBe('pending');
+
+    const accepted = await redeemer.redeem(request(await grantAt(iat, iat + 60, { aud_tenant: activationValue })));
+    expect(accepted).toHaveProperty('token');
+    expect(registry.statusOf((await registry.entriesFor(WIP))[0] as WagGrantEntry)).toBe('active');
+  });
+
+  it('answers 503 when the activation cannot read the registry record', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const store = await memory();
+    const { registry, activationValue } = await pendingEntry(store);
+    jest.spyOn(registry, 'activate').mockRejectedValue(new Error('connection reset'));
+    const { redeemer, signed } = redeemerWith({
+      clock: { seconds: iat },
+      registry,
+      verifierDeps: discovery,
+      entry: elsewhere,
+    });
+
+    const answer = await redeemer.redeem(request(await grantAt(iat, iat + 60, { aud_tenant: activationValue })));
+
+    expect(answer).toMatchObject({ refusal: { status: 503, body: { error: 'temporarily_unavailable' } } });
+    expect(signed).toEqual([]);
   });
 });
 
@@ -323,6 +449,23 @@ describe('WagRedeemer telemetry', () => {
 
     expect(answer).toMatchObject({ refusal: { status: 503 } });
     expect(spans[0].attributes['frontmcp.wag.reason']).toBe('policy_failed');
+    expect(signed).toEqual([]);
+  });
+
+  it('answers a policy that throws an object with no text form as policy_failed, with 503', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const { redeemer, signed } = redeemerWith({
+      clock: { seconds: iat },
+      entry: {
+        policy: () => {
+          throw Object.create(null);
+        },
+      },
+    });
+
+    const answer = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
+
+    expect(answer).toMatchObject({ refusal: { status: 503 } });
     expect(signed).toEqual([]);
   });
 

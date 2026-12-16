@@ -178,9 +178,9 @@ export class WagRegistry {
     return entries;
   }
 
-  /** Whether an entry issues tokens; a static entry always does. */
-  statusOf(entry: WagGrantEntry): WagEntryStatus {
-    return this.storedOf.get(entry)?.status ?? 'active';
+  /** Whether a stored entry issues tokens; undefined for an entry this registry does not hold, such as a static one. */
+  statusOf(entry: WagGrantEntry): WagEntryStatus | undefined {
+    return this.storedOf.get(entry)?.status;
   }
 
   /** The `aud_tenant` rule of a stored entry that has an activation value. */
@@ -190,18 +190,15 @@ export class WagRegistry {
     return { sha256: stored.activationSha256, required: stored.requiresActivationAudTenant === true };
   }
 
-  /**
-   * Activate a pending entry for a grant that passed every check and carried its activation value, after the overlap
-   * checks against active and static entries; false (and an error log) when they fail.
-   */
+  /** Activate a pending entry at the verified version after the overlap checks; false on a conflict, a throw on a read failure. */
   async activate(entry: WagGrantEntry, grantSubject: string, requestId?: string): Promise<boolean> {
     const stored = this.storedOf.get(entry);
     if (stored?.status !== 'pending') return false;
     try {
       return await this.mutate(stored.issuer, (record) => {
         const current = record.entries.find((candidate) => candidate.id === stored.id);
-        if (current?.status !== 'pending' || current.activationSha256 !== stored.activationSha256) {
-          throw new RegistryConflictError(`registry entry '${stored.id}' is no longer pending`);
+        if (current?.status !== 'pending' || current.version !== stored.version) {
+          throw new RegistryConflictError(`registry entry '${stored.id}' is no longer pending at that version`);
         }
         const conflict = this.conflictWithOthers(current, record);
         if (conflict) throw new RegistryConflictError(conflict);
@@ -219,6 +216,7 @@ export class WagRegistry {
         };
       });
     } catch (error) {
+      if (!(error instanceof RegistryConflictError)) throw error;
       this.logger.error(
         `WAG registry entry '${stored.id}' stays pending: a grant carried its activation value, but ${errorText(error)}`,
       );
@@ -545,7 +543,7 @@ export class WagRegistry {
   private openForWrite(key: string, raw: string): OpenedRecord {
     const opened = this.openStored(key, raw, 'writes to its issuer are refused');
     if (opened) return opened;
-    throw new RegistryConflictError('The registry record of this issuer cannot be read; see the server log');
+    throw new RegistryUnreadableError();
   }
 
   /**

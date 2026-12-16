@@ -2303,7 +2303,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
               if (!this.wagRegistryImpl) throw new Error('The WAG registry is not ready');
               return this.wagRegistryImpl.entriesFor(issuer);
             },
-            statusOf: (entry) => this.wagRegistryImpl?.statusOf(entry) ?? 'active',
+            statusOf: (entry) => this.wagRegistryImpl?.statusOf(entry),
             activationOf: (entry) => this.wagRegistryImpl?.activationOf(entry),
             activate: async (entry, grantSubject) =>
               (await this.wagRegistryImpl?.activate(entry, grantSubject)) === true,

@@ -104,6 +104,13 @@ describe('WagVerifier', () => {
     expect((untrusted as WagError).entryId).toBeUndefined();
   });
 
+  it('refuses a scope claim that is not a string, and accepts an absent or string one', async () => {
+    expect(await refusal(await grant({ scope: 42 }))).toBe('invalid_claim');
+    expect(await refusal(await grant({ scope: ['read'] }))).toBe('invalid_claim');
+    expect(await refusal(await grant({ scope: 'read write' }))).toBeUndefined();
+    expect(await refusal(await grant())).toBeUndefined();
+  });
+
   it("takes the tenant from the entry, never from the grant's tenant claim", async () => {
     const verified = await verifierOf([entry({ tenant: 'acme' })]).verify({
       assertion: await grant({ tenant: 'globex' }),
@@ -230,6 +237,29 @@ describe('WagVerifier', () => {
 
       expect(await refusalOf(verifier, await grant())).toBe('entry_disabled');
       expect(entryStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads the status of a static entry from entryStatus when a registry holds other entries', async () => {
+      const registry = {
+        entriesFor: async () => [],
+        statusOf: () => undefined,
+        activationOf: () => undefined,
+        activate: async () => false,
+      };
+      const verifier = verifierOf([entry()], { registry, entryStatus: () => 'disabled' });
+
+      expect(await refusalOf(verifier, await grant())).toBe('entry_disabled');
+    });
+
+    it('passes a failure that is not a refusal through unchanged', async () => {
+      const failure = new Error('status lookup failed');
+      const verifier = verifierOf([entry()], {
+        entryStatus: () => {
+          throw failure;
+        },
+      });
+
+      await expect(verifier.verify({ assertion: await grant(), audience: AS })).rejects.toBe(failure);
     });
 
     it('refuses a disabled or pending entry before any key fetch', async () => {

@@ -79,6 +79,12 @@ export function wagIdentifierRefusal(claims: Claims): WagRefusal | undefined {
   return undefined;
 }
 
+/** Why a grant's `scope` claim is refused, or undefined: it is absent or a string. */
+export function wagScopeRefusal(claims: Claims): WagRefusal | undefined {
+  const scope = claims['scope'];
+  return scope === undefined || typeof scope === 'string' ? undefined : 'invalid_claim';
+}
+
 function isIdentifier(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   if (value.length === 0 || value.length > WAG_MAX_IDENTIFIER_LENGTH) return false;
