@@ -1067,15 +1067,20 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
-    const vaultOwner = this.vaultOwnerOf(localAuth, { sub: userSub, subjectIssuer, email, name }, scopes ?? [], {
-      selectedToolIds: selectedTools,
-      selectedProviderIds: selectedProviders,
-      skippedProviderIds: skippedProviders,
-      consentEnabled,
-      federatedLoginUsed: isFederated,
-      authorizedAppIds,
-      customClaims,
-    });
+    const vaultOwner = this.vaultOwnerOf(
+      localAuth,
+      { sub: userSub, subjectIssuer, subjectOrigin, email, name },
+      scopes ?? [],
+      {
+        selectedToolIds: selectedTools,
+        selectedProviderIds: selectedProviders,
+        skippedProviderIds: skippedProviders,
+        consentEnabled,
+        federatedLoginUsed: isFederated,
+        authorizedAppIds,
+        customClaims,
+      },
+    );
 
     const startsWithEmptyVault = (!credentials || credentials.length === 0) && !isIncremental;
     if (startsWithEmptyVault && !(await this.rotateExistingVault(localAuth, vaultOwner))) {
