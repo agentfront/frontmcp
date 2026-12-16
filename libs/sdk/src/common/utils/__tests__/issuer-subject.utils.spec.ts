@@ -38,6 +38,11 @@ describe('subjectIssuerOf', () => {
   it('is principalIssuer when it names another issuer', () => {
     expect(subjectIssuerOf('https://mcp.example', 'https://partner.example')).toBe('https://partner.example');
   });
+
+  it("keeps the token's issuer when principalIssuer is that issuer with or without a trailing slash", () => {
+    expect(subjectIssuerOf('https://a.example', 'https://a.example/')).toBe('https://a.example');
+    expect(subjectIssuerOf('https://a.example/', 'https://a.example')).toBe('https://a.example/');
+  });
 });
 
 describe('issuerSubjectKey', () => {

@@ -12,7 +12,9 @@ export function resolveIssuer(authInfo: Partial<Record<string, unknown>> | undef
 /** `principalIssuer` when it names another issuer than the token's `iss` (trailing slash aside), else that `iss`. */
 export function subjectIssuerOf(tokenIssuer: string, principalIssuer: unknown): string {
   const namesAnotherIssuer =
-    typeof principalIssuer === 'string' && principalIssuer !== '' && principalIssuer !== normalizeIssuer(tokenIssuer);
+    typeof principalIssuer === 'string' &&
+    principalIssuer !== '' &&
+    normalizeIssuer(principalIssuer) !== normalizeIssuer(tokenIssuer);
   return namesAnotherIssuer ? principalIssuer : tokenIssuer;
 }
 
