@@ -241,9 +241,9 @@ Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plu
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
 tool reads one with `this.get(CodeCallRunStoreToken).read(runId, this)`; another session or caller gets `undefined`.
 The secret is `MCP_CODECALL_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, else one made per process: set
-the same one on every instance that shares a Redis or SQLite store. Each owner (the signed-in subject across its
-sessions, else the session) keeps records of at most `runs.maxRecordsPerOwner` new runs within `runs.ttlSeconds`; a run
-past it runs without a record. In memory the store holds at most `storage.memory.maxEntries` entries (10000) and drops
+the same one on every instance that shares a Redis or SQLite store. Each owner (the signed-in caller across its
+sessions, named by issuer, tenant and subject, else the session) keeps records of at most `runs.maxRecordsPerOwner`
+new runs within `runs.ttlSeconds`; a run past it runs without a record. In memory the store holds at most `storage.memory.maxEntries` entries (10000) and drops
 none for a new one, so one caller's runs never push out another caller's paused run.
 
 ```typescript

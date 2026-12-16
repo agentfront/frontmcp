@@ -8,8 +8,9 @@ description: Fold large tool answers (and, opted in, resource reads) into a prev
 `@frontmcp/plugin-result-handles` keeps a tool answer that is too large to send whole on the server (and, with
 `resources` on, a resource read). The client gets `{ preview, shape, handle }` in its place, and the model reads the
 parts it needs with the `result_query` tool, filtered, searched, sorted or counted. A
-handle works only for the session and the caller it was issued to, until its TTL runs out. The store keeps the answer
-encrypted, under keys derived from the handle and its owner, so it holds nothing readable without the handle.
+handle works only for the session and the caller (its issuer, tenant and subject) it was issued to, until its TTL runs
+out. The store keeps the answer encrypted, under keys derived from the handle and its owner, so it holds nothing
+readable without the handle.
 
 ## When to Use This Skill
 

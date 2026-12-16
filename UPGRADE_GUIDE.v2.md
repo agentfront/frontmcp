@@ -239,7 +239,7 @@ Find the entries of an area:
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                   |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                           |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                          |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186                                                                                           |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206                                                                                  |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                      |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                                                                            |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                           |
@@ -247,7 +247,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                          |
 | Skills                                                         | BC2-008                                                                                                                                                                                              |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                        |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195                                                                                                    |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206                                                                                           |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                     |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205                                                                                                    |
@@ -2153,6 +2153,25 @@ frontmcp install ./my-app --yes
 ```
 
 **Verify:** the install log shows the build and the local packages installed, with no error that names `--yes`.
+
+#### BC2-206: Kept state of a signed-in user is named by issuer and subject
+
+**Package:** `@frontmcp/sdk, @frontmcp/plugin-codecall, @frontmcp/plugin-result-handles` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-206-kept-state-of-a-signed-in-user-is-named-by-issuer-and-subject)
+
+**Applies when:** users sign in to the server and it keeps state for them: CodeCall with `runs.resume` (on by default)
+or `budgets`, Result Handles, or remembered consent and client approvals for users another issuer named (a provider
+with `additionalIssuers` or `verifyIssuer: false`, or several providers in local mode):
+
+```bash
+rg -n "CodeCallPlugin|ResultHandlesPlugin|additionalIssuers|verifyIssuer: false|providers:"
+```
+
+**Change:** nothing in code. Before the upgrade, let paused CodeCall runs finish or cancel them (`codecall.cancel`).
+After it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect each
+signed-in caller's budgets to count from zero and a user another issuer named to consent and approve the client again.
+
+**Verify:** after the upgrade a signed-in user's new run pauses and resumes, a new handle reads back, and a second
+session of the same user shares its budget counts.
 
 ### Removals
 

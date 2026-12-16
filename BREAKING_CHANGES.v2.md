@@ -3122,3 +3122,25 @@ frontmcp install ./my-app --yes
 ```
 
 **Automatic fix:** no
+
+## BC2-206: Kept state of a signed-in user is named by issuer and subject
+
+**Package:** `@frontmcp/sdk, @frontmcp/plugin-codecall, @frontmcp/plugin-result-handles` | **Category:** change | **Severity:** low
+
+In 1.x FrontMCP names a signed-in user by `sub` alone where it keeps state for them, so two users with one `sub` from two issuers (a provider with `additionalIssuers` or `verifyIssuer: false`, or several providers in local mode) are one user. In 2.0 the access token FrontMCP issues names the issuer of a user another issuer named (`sub_id`, RFC 9493), and state kept for a signed-in user is named by its issuer, tenant and subject (#2026). What was kept before the upgrade is not found afterwards: CodeCall paused runs and run records, CodeCall budget counts (each signed-in caller starts its windows again) and Result Handles answers of every signed-in caller, and the remembered consent and client approvals of a user another issuer named (a user of the server's own login or of the provider's own issuer keeps them). Unchanged: what an anonymous caller or a session keeps, and the secrets the stores use. To prepare: nothing changes in code. Before the upgrade, let paused CodeCall runs finish or cancel them; after it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect a user another issuer named to consent and approve the client again.
+
+**Before:**
+
+```typescript
+// 1.x: a run paused before the upgrade is found by its caller's subject alone
+codecall.resume({ runId });
+```
+
+**After:**
+
+```typescript
+// 2.0: a signed-in caller's runs paused under 1.x are not found; start the script again
+codecall.execute({ script });
+```
+
+**Automatic fix:** no

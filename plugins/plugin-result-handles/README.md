@@ -188,12 +188,14 @@ remedy for the model:
 ## Who can read a handle
 
 A handle is a random UUID, never derived from the answer. It's bound to the call's verified session and, unless the
-caller is anonymous, to its authenticated subject. A different session or a different caller gets
-`RESULT_HANDLE_NOT_FOUND`, the same answer as for a handle that never existed, and never the data.
+caller is anonymous, to the signed-in caller: its subject, with the issuer that named it when that is not the server
+itself, and its tenant. A different session or a different caller gets `RESULT_HANDLE_NOT_FOUND`, the same answer as
+for a handle that never existed, and never the data.
 
 The store never sees the handle. Each answer is encrypted with AES-256-GCM, and both its encryption key and its
-storage key are derived (HKDF-SHA256) from the handle, the session and the subject. The storage holds nothing readable
+storage key are derived (HKDF-SHA256) from the handle, the session and the caller. The storage holds nothing readable
 without the handle, and a lookup by another session or caller finds no record at all, as for an unknown or expired
+handle. A signed-in caller's answers saved by FrontMCP 1.x are not found by 2.0: request the answer again for a new
 handle.
 
 ## Options
