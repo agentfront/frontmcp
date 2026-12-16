@@ -104,6 +104,8 @@ const stateSchema = z.object({
   principal: z.custom<AuthPrincipal>(isAuthPrincipal).optional(),
   // The caller's tenant, as the auth options' `tenant` reads it from the verified token (#1630)
   tenant: z.string().optional(),
+  // The token was issued by this server's own token endpoint (local or remote mode)
+  issuedHere: z.boolean().optional(),
 });
 
 const UnauthorizedSchema = z
@@ -721,6 +723,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       const issuer = (auth as Partial<LocalPrimaryAuth>).acceptedIssuersFor?.(this.rawInput.request);
       ownIssuers = [auth.issuer, ...(issuer === undefined ? [] : typeof issuer === 'string' ? [issuer] : issuer)];
       verify = auth.verifyGatewayToken(token, this.state.required.baseUrl, configuredAudience ?? resource, issuer);
+      if (isOrchestratedMode(authOptions)) this.state.set('issuedHere', true);
     }
 
     const result = await verify;
@@ -947,7 +950,9 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
   /** Who the verified token speaks for: as its claims name it, or as the auth options' `principal` resolver decides. */
   private principalOf(claims: Record<string, unknown>): Promise<AuthPrincipal> {
     const resolver = (this.scope.auth?.options as { principal?: PrincipalResolver } | undefined)?.principal;
-    return resolvePrincipal(claims, resolver, (message) => this.logger.error(`deriveUser: ${message}`));
+    return resolvePrincipal(claims, resolver, (message) => this.logger.error(`deriveUser: ${message}`), {
+      issuedHere: this.state.issuedHere === true,
+    });
   }
 
   /**

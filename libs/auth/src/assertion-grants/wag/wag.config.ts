@@ -131,6 +131,22 @@ export function wagScopeProblem(scope: string): string | undefined {
 }
 
 /**
+ * Why `resource` cannot be listed in an entry's `resources`, or undefined: an absolute http(s) URL without a fragment.
+ * @experimental
+ */
+export function wagResourceProblem(resource: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(resource);
+  } catch {
+    return `resource '${resource}' must be a URL`;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return `resource '${resource}' must be an http(s) URL`;
+  if (resource.includes('#')) return `resource '${resource}' must not carry a fragment`;
+  return undefined;
+}
+
+/**
  * Every reason a WAG entry cannot be used, beyond its field types; empty when it can.
  * @experimental
  */
@@ -164,6 +180,10 @@ export function wagEntryProblems(entry: WagGrantEntry, context: WagEntryContext 
   for (const scope of entry.scopes ?? []) {
     const scopeProblem = wagScopeProblem(scope);
     if (scopeProblem) problems.push(scopeProblem);
+  }
+  for (const resource of entry.resources ?? []) {
+    const resourceProblem = wagResourceProblem(resource);
+    if (resourceProblem) problems.push(resourceProblem);
   }
   problems.push(...wagLifetimeProblems(entry));
   return problems;

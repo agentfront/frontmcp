@@ -101,8 +101,8 @@ const AuthServerMetadataSchema = z.object({
 
 export const outputSchema = z.union([AuthServerMetadataSchema, HttpRedirectSchema, HttpTextSchema]);
 
-// The grant profiles the token endpoint redeems; a 'wag' entry parses but its grants are refused
-const REDEEMED_GRANT_PROFILES: ReadonlySet<AssertionGrantProfile> = new Set<AssertionGrantProfile>(['id-jag']);
+// The grant profiles the token endpoint redeems
+const REDEEMED_GRANT_PROFILES: ReadonlySet<AssertionGrantProfile> = new Set<AssertionGrantProfile>(['id-jag', 'wag']);
 
 export const wellKnownAsStateSchema = z.object({
   baseUrl: z.string().min(1), // baseUrl + entryPrefix (unsuffixed)

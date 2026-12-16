@@ -213,8 +213,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +3,184 and +3,165: auth.assertionGrants, its startup checks, and the token endpoint's header check (#2007)
   // Then +27 and +27: public, static and transparent mode refuse auth.idJag by name
   // Then +8,190 and +8,196: the 'wag' entry schema and its startup checks in the auth options (#2008)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_494_446 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_501_640 },
+  // Then +2,137 and +2,130: the workload principal, the wag redemption options and the grantEntry partition (#2009)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_496_583 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_503_770 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

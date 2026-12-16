@@ -23,7 +23,10 @@ const COLD_CHUNKS = {
     'auth/client-display-name.ts',
     'auth/consent-tools.helper.ts',
     'auth/required-providers.utils.ts',
+    'auth/wag/wag-log-redaction.ts',
   ),
+  // WAG redemption, loaded by a server with a wag entry (#2009)
+  wag: sourcePaths('auth/wag/'),
   http: sourcePaths(
     'transport/',
     'server/',

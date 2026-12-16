@@ -19,6 +19,9 @@ const UNRESOLVED_IP_PARTITION = 'ip:unresolved';
  */
 const UNRESOLVED_TENANT_PARTITION = 'no-tenant';
 
+/** Bucket for callers without a workload grant entry under `partitionBy: 'grantEntry'`. */
+const UNRESOLVED_GRANT_ENTRY_PARTITION = 'no-grant-entry';
+
 /** What the user partition of a caller with a tenant starts with. */
 const TENANT_USER_MARK = '~';
 
@@ -67,6 +70,8 @@ export function resolvePartitionKey(
       return `user:${ctx.userId}`;
     case 'tenant':
       return ctx.tenant === undefined ? UNRESOLVED_TENANT_PARTITION : `tenant:${ctx.tenant}`;
+    case 'grantEntry':
+      return ctx.grantEntry === undefined ? UNRESOLVED_GRANT_ENTRY_PARTITION : `grant-entry:${ctx.grantEntry}`;
     default:
       return 'global';
   }

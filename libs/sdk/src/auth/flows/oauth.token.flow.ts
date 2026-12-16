@@ -67,9 +67,15 @@ import {
   ID_JAG_NOT_REDEEMED_DESCRIPTION,
   JWT_BEARER_GRANT_TYPE,
   redeemsIdJags,
+  wagClientCredentials,
+  wagErrorResponse,
+  wagResourceOf,
   type ClientAssertionInput,
+  type WagEndpointRefusal,
+  type WagErrorResponse,
 } from '@frontmcp/auth';
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
+import { GuardStorageUnavailableError } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { parseAuthorizationCredentials, randomUUID } from '@frontmcp/utils';
 
@@ -95,6 +101,7 @@ import {
 import { oauthBasePath } from '../../flows/flow.http-path';
 import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { redactingLogger } from '../wag/wag-log-redaction';
 
 const inputSchema = httpInputSchema;
 
@@ -162,11 +169,15 @@ function parseRawTokenBody(raw: string): Record<string, unknown> {
       // not JSON — fall through to urlencoded
     }
   }
-  // OAuth token requests are urlencoded by spec.
+  // OAuth token requests are urlencoded by spec; a repeated parameter keeps every value, as a body parser does.
   if (raw.includes('=') || raw.includes('&')) {
-    const params = new URLSearchParams(raw);
-    const out: Record<string, string> = {};
-    for (const [k, v] of params) out[k] = v;
+    const out: Record<string, string | string[]> = {};
+    for (const [key, value] of new URLSearchParams(raw)) {
+      const earlier = Object.hasOwn(out, key) ? out[key] : undefined;
+      if (earlier === undefined) out[key] = value;
+      else if (Array.isArray(earlier)) earlier.push(value);
+      else out[key] = [earlier, value];
+    }
     if (Object.keys(out).length > 0) return out;
   }
   return {};
@@ -240,6 +251,8 @@ const jwtBearerGrant = z.object({
   client_assertion: z.string().optional(),
   /** Space-delimited scopes, within those the ID-JAG names */
   scope: z.string().optional(),
+  /** The protected resource a workload token is for (RFC 8707); required for a WAG, ignored for an ID-JAG */
+  resource: z.union([z.string(), z.array(z.string())]).optional(),
 });
 
 const tokenRequestSchema = z.discriminatedUnion('grant_type', [
@@ -324,7 +337,8 @@ const Stage = StageHookOf(name);
   },
 })
 export default class OauthTokenFlow extends FlowBase<typeof name> {
-  private logger = this.scope.logger.child('OauthTokenFlow');
+  // Assertions, tokens and client credentials never reach a log line
+  private logger = redactingLogger(this.scope.logger.child('OauthTokenFlow'));
 
   @Stage('checkIpFilter')
   async checkIpFilter() {
@@ -707,9 +721,109 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
         await this.redeemIdJag(body, localAuth);
         return;
       case 'wag':
-        this.respondWithTokenError('invalid_grant', 'This server does not redeem workload authorization grants');
+        // Only workload grants count against the per-IP limit, so an ID-JAG never depends on the limit's store
+        if (!(await this.withinJwtBearerRate(localAuth))) return;
+        await this.redeemWag(body, localAuth);
         return;
     }
+  }
+
+  /** Count the request against the per-IP jwt-bearer limit; false once it answered 429 or 503. */
+  private async withinJwtBearerRate(localAuth: LocalPrimaryAuth): Promise<boolean> {
+    let result: Awaited<ReturnType<LocalPrimaryAuth['checkJwtBearerRate']>>;
+    try {
+      result = await localAuth.checkJwtBearerRate(this.tryGetContext()?.metadata.clientIp);
+    } catch (error) {
+      if (!(error instanceof GuardStorageUnavailableError)) throw error;
+      this.logger.error('The jwt-bearer rate limit store cannot be reached');
+      this.respondWithWagError(wagErrorResponse('replay_store_failed'));
+      return false;
+    }
+    if (!result || result.allowed) return true;
+    const retryAfterSeconds = Math.max(1, Math.ceil((result.retryAfterMs ?? 60_000) / 1000));
+    this.respondWithWagError(wagErrorResponse('rate_limited', { retryAfterSeconds }));
+    return false;
+  }
+
+  /**
+   * Redeem a WAG (draft-carleton-workload-authz-grant-02): a bare `client_id` is ignored, client credentials that are
+   * present must authenticate (they never bind the token), and `resource` must name this server's canonical resource.
+   */
+  private async redeemWag(body: z.infer<typeof jwtBearerGrant>, localAuth: LocalPrimaryAuth): Promise<void> {
+    const grants = localAuth.assertionGrantsOptions;
+    const refuse = (reason: WagEndpointRefusal) =>
+      this.respondWithWagError(
+        wagErrorResponse(reason, { errorUri: grants?.errorUri, genericErrors: grants?.genericErrors }),
+      );
+    if (!localAuth.hasWagEntries()) {
+      this.logger.warn('A workload authorization grant reached a server with no wag entry');
+      refuse('untrusted_issuer');
+      return;
+    }
+    if (!(await this.wagClientCredentialsHold(body, localAuth))) return;
+    if (localAuth.dpopOptions?.required === true && this.state.dpopJkt === undefined) {
+      refuse('proof_required');
+      return;
+    }
+    const issuer = localAuth.assertionGrantAudienceFor(this.rawInput.request);
+    if (issuer === undefined) {
+      refuse('unknown_host');
+      return;
+    }
+    const audience = localAuth.assertionGrantResource(this.rawInput.request);
+    const resource = wagResourceOf(body.resource, audience, resourceUriMatches);
+    if ('refusal' in resource) {
+      refuse(resource.refusal);
+      return;
+    }
+    const result = await localAuth.redeemWag({
+      assertion: body.assertion,
+      scope: body.scope,
+      resource: resource.value,
+      audience,
+      issuer,
+      dpopJkt: this.state.dpopJkt,
+    });
+    if ('refusal' in result) {
+      this.respondWithWagError(result.refusal);
+      return;
+    }
+    this.state.set('tokenResponse', result.token);
+  }
+
+  /** Client credentials sent with a WAG must authenticate a registered client; false once it answered. */
+  private async wagClientCredentialsHold(
+    body: z.infer<typeof jwtBearerGrant>,
+    localAuth: LocalPrimaryAuth,
+  ): Promise<boolean> {
+    const credentials = wagClientCredentials({
+      clientSecret: body.client_secret,
+      clientAssertion: body.client_assertion,
+      basicAndBody: this.state.basicAndBodyClientAuth,
+    });
+    if (credentials === 'none') return true;
+    if (credentials === 'conflicting') {
+      this.respondWithTokenError('invalid_request', 'Use one client authentication method');
+      return false;
+    }
+    const authenticated = await localAuth.authenticatesWagClient({
+      clientId: body.client_id,
+      clientSecret: body.client_secret,
+      clientAssertion: this.clientAssertion(body, localAuth),
+    });
+    if (authenticated) return true;
+    this.logger.warn('Client authentication failed at token endpoint (jwt-bearer, workload grant)');
+    this.respondWithWagError(wagErrorResponse('invalid_client'));
+    return false;
+  }
+
+  /** A WAG refusal: its status and OAuth body, `Retry-After` on a 429 or 503, and a `Basic` challenge on a 401. */
+  private respondWithWagError(response: WagErrorResponse): void {
+    const usedBasic = /^Basic\s/i.test(String(this.rawInput.request.headers?.['authorization'] ?? ''));
+    const headers: Record<string, string> = {};
+    if (response.retryAfterSeconds !== undefined) headers['Retry-After'] = String(response.retryAfterSeconds);
+    if (response.status === 401 && usedBasic) headers['WWW-Authenticate'] = 'Basic realm="oauth"';
+    this.respond(httpRespond.json({ ...response.body }, { status: response.status, headers }));
   }
 
   /** Redeem an ID-JAG: `client_id` and client authentication are required, and run before any key retrieval. */

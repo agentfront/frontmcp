@@ -308,8 +308,10 @@ export type {
   InProcessCaller,
   // The principal of a token, and a server's own resolver of it
   AuthPrincipal,
+  PrincipalDetectionOptions,
   PrincipalKind,
   PrincipalResolver,
+  WorkloadPrincipal,
   // OAuth Authorization Store types
   AuthorizationStore,
   PkceChallenge,

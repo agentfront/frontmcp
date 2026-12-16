@@ -51,6 +51,7 @@ export type {
   AssertionGrantKeySource,
   AssertionGrantProfile,
   AssertionGrantsOptions,
+  AssertionGrantsRateLimit,
   IdJagGrantEntry,
 } from './assertion-grants.types';
 export {
@@ -75,7 +76,14 @@ export {
   WAG_UNKNOWN_KID_COOLDOWN_MS,
   type WagSigningAlgorithm,
 } from './wag/wag.constants';
-export type { WagGrantEntry, WagMatch, WagPolicy, WagPolicyContext, WagPolicyResult } from './wag/wag.types';
+export type {
+  WagGrantEntry,
+  WagMatch,
+  WagPolicy,
+  WagPolicyContext,
+  WagPolicyResult,
+  WagRateLimit,
+} from './wag/wag.types';
 export {
   isWagLoopbackHost,
   WAG_ENTRY_ID_PATTERN,
@@ -86,11 +94,12 @@ export {
   wagKeyUrlProblem,
   wagLoopbackAllowed,
   wagMatchClaimProblem,
+  wagResourceProblem,
   wagScopeProblem,
   type WagEntryContext,
   type WagOverlapCandidate,
 } from './wag/wag.config';
-export { wagEntrySchema } from './wag/wag.schema';
+export { wagEntrySchema, wagRateLimitSchema } from './wag/wag.schema';
 export {
   WAG_REFUSAL_ACTORS,
   WagError,
@@ -135,3 +144,53 @@ export {
   type WagVerifierDeps,
   type WagVerifierOptions,
 } from './wag/wag.verifier';
+export {
+  parseWagScope,
+  wagGrantScope,
+  WAG_LOG_VALUE_MAX_LENGTH,
+  WAG_REPLAY_KEY_PREFIX,
+  WAG_TOKEN_RESERVED_CLAIMS,
+  wagAccessTokenClaims,
+  wagGrantedScopes,
+  wagLogValue,
+  wagReplayKey,
+  wagReplayTtlSeconds,
+  wagTokenSubject,
+  type WagScopeSources,
+  type WagTokenClaimsInput,
+} from './wag/wag.redemption';
+export {
+  WAG_GENERIC_ERROR_DESCRIPTION,
+  wagEndpointRefusalActor,
+  wagErrorResponse,
+  type WagEndpointRefusal,
+  type WagErrorBody,
+  type WagErrorOptions,
+  type WagErrorResponse,
+} from './wag/wag.messages';
+export {
+  admitWagAgent,
+  bindWagEntry,
+  checkWagEntryBinding,
+  claimWagKey,
+  repairWagAgentCount,
+  WAG_AGENT_COUNT_KEY_PREFIX,
+  WAG_AGENT_KEY_PREFIX,
+  WAG_AGENT_REPAIR_INTERVAL_SECONDS,
+  WAG_AGENT_REPAIR_KEY_PREFIX,
+  WAG_AGENT_RESERVATION_TTL_SECONDS,
+  WAG_ENTRY_BINDING_KEY_PREFIX,
+  type WagAgentAdmission,
+  type WagEntryBinding,
+  type WagStore,
+} from './wag/wag.store';
+export {
+  wagClientCredentials,
+  wagProofMatches,
+  wagResourceListed,
+  wagResourceOf,
+  type WagClientCredentialsDecision,
+  type WagClientCredentialsInput,
+  type WagResourceMatcher,
+} from './wag/wag.request';
+export { wagEntriesOf, wagEntryBindingOf, wagTenantClaimFor, wagTenantSetupProblem } from './wag/wag.setup';

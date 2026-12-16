@@ -4,12 +4,21 @@ import { jsonWebKeySetSchema } from '../../common/jwt.types';
 import type { RawZodShape } from '../../common/zod-utils';
 import { wagEntryProblems } from './wag.config';
 import { WAG_SIGNING_ALGORITHMS } from './wag.constants';
-import type { WagGrantEntry, WagMatch, WagPolicy } from './wag.types';
+import type { WagGrantEntry, WagMatch, WagPolicy, WagRateLimit } from './wag.types';
 
 const wagMatchSchema = z.object({
   claim: z.string(),
   value: z.string(),
 } satisfies RawZodShape<WagMatch>);
+
+/**
+ * A request budget per window.
+ * @experimental
+ */
+export const wagRateLimitSchema = z.object({
+  maxRequests: z.number().int().positive(),
+  windowMs: z.number().int().positive().optional(),
+} satisfies RawZodShape<WagRateLimit>);
 
 const wagPolicySchema = z.custom<WagPolicy>((value) => typeof value === 'function', {
   message: 'policy must be a function',
@@ -36,6 +45,10 @@ export const wagEntrySchema = z
     policy: wagPolicySchema.optional(),
     accessTokenTtlSeconds: z.number().optional(),
     maxAssertionLifetimeSeconds: z.number().optional(),
+    resources: z.array(z.string()).min(1).optional(),
+    apps: z.array(z.string().min(1)).optional(),
+    rateLimit: wagRateLimitSchema.optional(),
+    maxAgents: z.number().int().positive().optional(),
   } satisfies RawZodShape<Omit<WagGrantEntry, 'version'>>)
   .extend({
     subjectPrefix: z

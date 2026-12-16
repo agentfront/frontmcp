@@ -16,6 +16,26 @@ import {
 } from '../guard.utils';
 
 describe('buildPartitionContext', () => {
+  it('keeps the grant entry of a workload principal', () => {
+    const workload = {
+      kind: 'machine',
+      sub: 'wag:acme-agents:agent-7',
+      workload: { issuer: 'https://wip.example.com', subject: 'agent-7', entry: 'acme-agents' },
+    };
+    const context = buildPartitionContext({
+      sessionId: 'session-1',
+      authInfo: { clientId: 'wag:acme-agents:agent-7', extra: { sessionId: 'session-1', principal: workload } },
+    });
+    const person = buildPartitionContext({
+      sessionId: 'session-2',
+      authInfo: { clientId: 'dana', extra: { sessionId: 'session-2', principal: { kind: 'person', sub: 'dana' } } },
+    });
+
+    expect(context?.grantEntry).toBe('acme-agents');
+    expect(person).not.toHaveProperty('grantEntry');
+    expect(partitionsByIdentity('grantEntry')).toBe(true);
+  });
+
   it('keeps a session the server verified, and the signed-in user', () => {
     const context = buildPartitionContext({
       sessionId: 'session-1',

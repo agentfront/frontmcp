@@ -200,3 +200,44 @@ describe('isAuthPrincipal', () => {
     ).toEqual([true, false, false, false, false]);
   });
 });
+
+describe('detectPrincipal for a workload token (WAG)', () => {
+  const WAG_GTY = 'urn:ietf:params:oauth:grant-profile:wag';
+  const claims = {
+    iss: 'https://mcp.example.com',
+    sub: 'wag:acme-agents:agent-7',
+    gty: WAG_GTY,
+    wag: { iss: 'https://wip.example.com', sub: 'agent-7', entry: 'acme-agents' },
+  };
+
+  it('names a machine with the workload and no client on a token this server issued', () => {
+    expect(detectPrincipal(claims, { issuedHere: true })).toEqual({
+      kind: 'machine',
+      sub: 'wag:acme-agents:agent-7',
+      grantType: WAG_GTY,
+      workload: { issuer: 'https://wip.example.com', subject: 'agent-7', entry: 'acme-agents' },
+    });
+  });
+
+  it('keeps the WAG gty of a token from another issuer a person, with no workload', () => {
+    const detected = detectPrincipal(claims);
+    expect(detected.kind).toBe('person');
+    expect(detected.workload).toBeUndefined();
+    expect(detected.grantType).toBeUndefined();
+  });
+
+  it('ignores a client a token from this server names next to the WAG gty', () => {
+    const detected = detectPrincipal({ ...claims, client_id: 'agent-client' }, { issuedHere: true });
+    expect(detected.clientId).toBeUndefined();
+  });
+
+  it('does not take a malformed wag claim as a workload', () => {
+    expect(detectPrincipal({ ...claims, wag: { iss: 'x' } }, { issuedHere: true }).workload).toBeUndefined();
+  });
+
+  it('keeps the workload through a principal resolver', async () => {
+    const resolved = await resolvePrincipal(claims, () => ({ authTime: 1 }), undefined, { issuedHere: true });
+    expect(resolved.workload).toEqual({ issuer: 'https://wip.example.com', subject: 'agent-7', entry: 'acme-agents' });
+    expect(isAuthPrincipal({ kind: 'machine', sub: 'x', workload: { issuer: 'a' } })).toBe(false);
+  });
+});

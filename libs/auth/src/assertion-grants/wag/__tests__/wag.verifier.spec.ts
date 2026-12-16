@@ -87,6 +87,23 @@ describe('WagVerifier', () => {
     expect(verified.tenant).toBe('acme');
   });
 
+  it('says how long the key lookup took, and names the entry of a refusal after the lookup', async () => {
+    const verified = await verifierOf([entry()]).verify({ assertion: await grant(), audience: AS });
+    expect(verified.keyFetchMs).toBeGreaterThanOrEqual(0);
+
+    const refused = await verifierOf([entry()])
+      .verify({ assertion: await grant({ aud: 'https://other.example.com' }), audience: AS })
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(WagError);
+    expect((refused as WagError).entryId).toBe('acme');
+    expect((refused as WagError).keyFetchMs).toBeGreaterThanOrEqual(0);
+
+    const untrusted = await verifierOf([entry()])
+      .verify({ assertion: await grant({ iss: 'https://unknown.example.com' }), audience: AS })
+      .catch((error: unknown) => error);
+    expect((untrusted as WagError).entryId).toBeUndefined();
+  });
+
   it("takes the tenant from the entry, never from the grant's tenant claim", async () => {
     const verified = await verifierOf([entry({ tenant: 'acme' })]).verify({
       assertion: await grant({ tenant: 'globex' }),

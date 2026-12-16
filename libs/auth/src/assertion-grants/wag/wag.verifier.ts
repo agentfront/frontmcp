@@ -46,6 +46,8 @@ export interface WagVerification {
   entry: WagGrantEntry;
   claims: WagClaims;
   tenant: string | undefined;
+  /** Milliseconds spent getting the entry's keys (a fetch, or a cached set). */
+  keyFetchMs: number;
 }
 
 /**
@@ -115,10 +117,27 @@ export class WagVerifier {
       throw new WagError('malformed');
     }
     const found = this.entryFor(unverified);
+    const timing = { keyFetchMs: 0 };
+    try {
+      return await this.verifyUnder(found, check, timing);
+    } catch (error) {
+      const refusal = toWagError(error);
+      refusal.entryId = found.entry.id;
+      refusal.keyFetchMs = timing.keyFetchMs;
+      throw refusal;
+    }
+  }
+
+  /** Checks 3 (status) to 10 for the entry the unverified claims reached. */
+  private async verifyUnder(
+    found: { entry: WagGrantEntry; position: number },
+    check: WagCheck,
+    timing: { keyFetchMs: number },
+  ): Promise<WagVerification> {
     this.refuseUnlessActive(found.entry);
 
     // 4-5: the signature under that entry's keys only, and the registered claims
-    const payload = await this.verifySignature(assertion, found.entry, found.position);
+    const payload = await this.verifySignature(check.assertion, found.entry, found.position, timing);
 
     // 6: the verified claims reach the same entry, still active after the key fetch
     if (this.entryFor(payload).entry !== found.entry) throw new WagError('untrusted_issuer');
@@ -134,7 +153,12 @@ export class WagVerifier {
     if (refusal) throw new WagError(refusal);
     const tenant = wagTenantFor(found.entry, payload);
     if ('refusal' in tenant) throw new WagError(tenant.refusal);
-    return { entry: found.entry, claims: payload as WagClaims, tenant: tenant.tenant };
+    return {
+      entry: found.entry,
+      claims: payload as WagClaims,
+      tenant: tenant.tenant,
+      keyFetchMs: timing.keyFetchMs,
+    };
   }
 
   /** Refuse an entry that may not take grants now; read before the key fetch and again after it. */
@@ -155,9 +179,22 @@ export class WagVerifier {
     return { entry: found.entry as WagGrantEntry, position: found.position };
   }
 
-  private async verifySignature(assertion: string, entry: WagGrantEntry, position: number): Promise<Claims> {
+  private async verifySignature(
+    assertion: string,
+    entry: WagGrantEntry,
+    position: number,
+    timing: { keyFetchMs: number },
+  ): Promise<Claims> {
     const jose = await loadJose();
     const keys = this.keysOf(entry, position);
+    const getKey: typeof keys.getKey = async (header, token) => {
+      const started = Date.now();
+      try {
+        return await keys.getKey(header, token);
+      } finally {
+        timing.keyFetchMs += Date.now() - started;
+      }
+    };
     const options: JWTVerifyOptions = {
       algorithms: [...ASSERTION_SIGNING_ALGORITHMS],
       typ: WAG_JWT_TYPE,
@@ -168,7 +205,7 @@ export class WagVerifier {
       currentDate: new Date(this.now()),
     };
     try {
-      const { payload } = await jose.jwtVerify(assertion, keys.getKey, options);
+      const { payload } = await jose.jwtVerify(assertion, getKey, options);
       return payload;
     } catch (error) {
       if (isMultipleMatchingKeys(error)) return this.verifyWithEach(assertion, error, options);
