@@ -119,6 +119,8 @@ interface Change<T> {
   audit?: Omit<WagRegistryAuditRecord, 'time'>;
   /** What the person confirms: the action, the entry and its version or content. */
   writeKey?: string;
+  /** A retry after another write still carries out what was confirmed: true for disable and remove. */
+  confirmedWhateverTheVersion?: true;
 }
 
 /**
@@ -316,7 +318,7 @@ export class WagRegistry {
           record: withEntry(record, after),
           result: after,
           audit: auditOf('update', actor.sub, current, after, actor.requestId, actor.tenant),
-          writeKey: writeKeyOf('update', id, { version: current.version, entry: checked.entry }),
+          writeKey: writeKeyOf('update', id, checked.entry),
         };
       },
       (writeKey) => this.confirm(actor, `Change registry entry '${id}'?`, writeKey),
@@ -371,6 +373,7 @@ export class WagRegistry {
           result: after,
           audit: auditOf('disable', actor.sub, current, after, actor.requestId, actor.tenant),
           writeKey: writeKeyOf('disable', id, current.version),
+          confirmedWhateverTheVersion: true,
         };
       },
       (writeKey) => this.confirm(actor, `Disable registry entry '${id}'? Its tokens stop working.`, writeKey),
@@ -390,6 +393,7 @@ export class WagRegistry {
           result: undefined,
           audit: auditOf('remove', actor.sub, current, null, actor.requestId, actor.tenant),
           writeKey: writeKeyOf('remove', id, current.version),
+          confirmedWhateverTheVersion: true,
         };
       },
       (writeKey) => this.confirm(actor, `Remove registry entry '${id}'? Its id cannot be used again.`, writeKey),
@@ -569,12 +573,12 @@ export class WagRegistry {
       const raw = await this.deps.store.get(key);
       const opened = raw === null ? undefined : this.openForWrite(key, raw);
       const current = opened?.record ?? emptyRecord(issuer);
-      const { record, result, audit, writeKey = issuer } = change(current);
+      const { record, result, audit, writeKey = issuer, confirmedWhateverTheVersion } = change(current);
       if (attempt === 0 && beforeFirstWrite) {
         await beforeFirstWrite(writeKey);
         confirmedKey = writeKey;
       }
-      if (confirmedKey !== undefined && writeKey !== confirmedKey) {
+      if (confirmedKey !== undefined && !confirmedWhateverTheVersion && writeKey !== confirmedKey) {
         throw new RegistryConflictError(
           'The registry entry changed while the write was confirmed; try the write again',
         );

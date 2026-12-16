@@ -394,18 +394,47 @@ describe('WagRegistry confirmations', () => {
     expect(new Set(writeKeys).size).toBe(4);
   });
 
-  it('refuses a confirmed write when its entry changed before it was written', async () => {
+  it('refuses a confirmed change or approval when the entry changed before it was written', async () => {
     const { registry } = await harness();
     await registry.add(admin(), adminEntry());
-    const racing = admin({
+    const racingScopes = admin({
       confirm: async () => {
         await registry.update(admin(), 'acme', { scopes: ['tickets:read'] });
         return true;
       },
     });
 
-    await expect(registry.disable(racing, 'acme')).rejects.toThrow('changed while the write was confirmed');
-    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'active', scopes: ['tickets:read'] });
+    await expect(registry.update(racingScopes, 'acme', { maxAgents: 2 })).rejects.toThrow(
+      'changed while the write was confirmed',
+    );
+    await registry.disable(admin(), 'acme');
+    await expect(registry.approve(racingScopes, 'acme')).rejects.toThrow('changed while the write was confirmed');
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'disabled', scopes: ['tickets:read'] });
+    expect(await registry.get(admin(), 'acme')).not.toHaveProperty('maxAgents');
+  });
+
+  it('carries out a confirmed disable, and a change of other fields, when a status change raced it', async () => {
+    const { registry } = await harness();
+    await registry.add(admin(), adminEntry());
+    const updatingFirst = admin({
+      confirm: async () => {
+        await registry.update(admin(), 'acme', { scopes: ['tickets:read'] });
+        return true;
+      },
+    });
+    const disablingFirst = admin({
+      confirm: async () => {
+        await registry.disable(admin(), 'acme');
+        return true;
+      },
+    });
+
+    await expect(registry.disable(updatingFirst, 'acme')).resolves.toMatchObject({ status: 'disabled' });
+    await registry.approve(admin(), 'acme');
+    await expect(registry.update(disablingFirst, 'acme', { maxAgents: 2 })).resolves.toMatchObject({
+      status: 'disabled',
+      maxAgents: 2,
+    });
   });
 
   it('keeps a committed write and its id when the audit sink fails', async () => {
