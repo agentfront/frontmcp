@@ -634,7 +634,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /** Whether a provider's users may be named by an issuer other than its own (`additionalIssuers`, `verifyIssuer`). */
-  private providerNamesOtherIssuers(providerId: string): boolean {
+  providerNamesOtherIssuers(providerId: string): boolean {
     const config = this.providerConfigs.get(providerId);
     if (!config) return false;
     if (config.verifyIssuer === false) return true;

@@ -65,7 +65,9 @@ async function signIn(baseUrl: string): Promise<SignIn> {
       response = await approve(current, await response.text());
     }
     const location = response.headers.get('location');
-    if (!location) throw new Error(`Expected a redirect at hop ${hop} but got ${response.status}`);
+    if (!location) {
+      throw new Error(`Expected a redirect at hop ${hop} but got ${response.status}: ${await response.text()}`);
+    }
     const next = new URL(location, current);
     if (`${next.origin}${next.pathname}` === CLIENT_REDIRECT) {
       const code = next.searchParams.get('code') ?? '';
@@ -127,6 +129,14 @@ test.describe('Remote mode with a provider of two issuers', () => {
 
     signInNextAs(PARTNER_ISSUER);
     expect(await signIn(server.info.baseUrl)).toMatchObject({ askedToApprove: false });
+  });
+
+  test('refuses a user whose ID token does not verify, since the userinfo endpoint names no issuer', async ({
+    server,
+  }) => {
+    signInNextAs('https://unlisted.example.com');
+
+    await expect(signIn(server.info.baseUrl)).rejects.toThrow('Could not determine your identity from the provider');
   });
 
   test('the same subject at two issuers is two callers, whose notes stay apart', async ({ server }) => {

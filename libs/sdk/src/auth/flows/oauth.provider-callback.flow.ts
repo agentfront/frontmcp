@@ -583,6 +583,15 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (result.id_token || result.access_token) {
         try {
           const userInfo = await localAuth.getProviderUserInfo(providerId, result.access_token, result.id_token);
+          if (
+            !session.userInfo.sub &&
+            userInfo.issuer === undefined &&
+            localAuth.providerNamesOtherIssuers(providerId)
+          ) {
+            throw new Error(
+              'the provider names users through more than one issuer and no verified ID token named the issuer of this user; configure the provider so its ID token verifies (issuer, and jwks or jwksUri)',
+            );
+          }
           this.state.set('providerUserInfo', userInfo);
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : 'Unknown error';

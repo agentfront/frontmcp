@@ -178,8 +178,8 @@ async function callerOf(server: TestFetchServer, accessToken: unknown) {
   return call.result as { sub: string; identity: string | null; issuer: string; principalIssuer: string | null };
 }
 
-/** Sign `SUBJECT` in at the provider, as named by `issuer`; returns the code the client gets. */
-async function signInThroughProvider(scope: Scope, server: TestFetchServer, issuer: string): Promise<string> {
+/** Start a sign-in and answer the provider's callback; the token exchange returns `idToken`, when given. */
+async function providerCallback(scope: Scope, server: TestFetchServer, idToken: string | undefined) {
   const authorize = await httpGet(
     server.handler,
     authorizePath({
@@ -192,8 +192,14 @@ async function signInThroughProvider(scope: Scope, server: TestFetchServer, issu
   );
   expect(authorize.status).toBe(302);
   const state = redirectParams(authorize).get('state') ?? '';
-  idTokenForNextExchange = await signIdToken({ iss: issuer, aud: UPSTREAM_CLIENT_ID, sub: SUBJECT });
-  let page = await runProviderCallback(scope, 'idp', { code: 'idp-code', state }, HOST);
+  idTokenForNextExchange = idToken;
+  return runProviderCallback(scope, 'idp', { code: 'idp-code', state }, HOST);
+}
+
+/** Sign `SUBJECT` in at the provider, as named by `issuer`; returns the code the client gets. */
+async function signInThroughProvider(scope: Scope, server: TestFetchServer, issuer: string): Promise<string> {
+  const idToken = await signIdToken({ iss: issuer, aud: UPSTREAM_CLIENT_ID, sub: SUBJECT });
+  let page = await providerCallback(scope, server, idToken);
   if (page.status === 200) page = await approveClient(scope, page, HOST);
   expect(page.status).toBe(302);
   return redirectParams(page).get('code') ?? '';
@@ -322,6 +328,38 @@ describe('the access token names the issuer that named its user', () => {
     expect((await callerOf(server, tokens.body['access_token'])).identity).toBe(
       `issuer-principal:${encodeURIComponent(PARTNER)}:${SUBJECT}`,
     );
+  });
+});
+
+describe('a user the provider names without a verified ID token', () => {
+  it('is refused when the provider names users through other issuers too', async () => {
+    const { server, scope } = await remoteServer();
+
+    const page = await providerCallback(scope, server, undefined);
+
+    expect(page.status).toBe(400);
+    expect(await page.text()).toContain('Could not determine your identity from the provider');
+  });
+
+  it('is named by the provider when it names users through its own issuer only', async () => {
+    const { server, scope } = await remoteServer({});
+
+    let page = await providerCallback(scope, server, undefined);
+    if (page.status === 200) page = await approveClient(scope, page, HOST);
+    const tokens = await tokensFor(server, redirectParams(page).get('code') ?? '');
+
+    expect(tokens.status).toBe(200);
+    expect(decodeJwtPayload(String(tokens.body['access_token']))['sub_id']).toEqual(
+      issuerSubjectIdentifier(IDP, 'github-77'),
+    );
+  });
+
+  it('is not needed when the ID token verifies at a provider that names users through other issuers', async () => {
+    const { server, scope } = await remoteServer();
+
+    const tokens = await tokensFor(server, await signInThroughProvider(scope, server, PARTNER));
+
+    expect(tokens.status).toBe(200);
   });
 });
 
