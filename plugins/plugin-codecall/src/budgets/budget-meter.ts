@@ -63,11 +63,12 @@ export function messageOf(decision: Exclude<ReviewDecision, { decision: 'allow' 
   return finding?.suggestion ? `${said} (${finding.suggestion})` : said;
 }
 
-/** Who budgets count for: the signed-in caller (a `caller:` bucket, apart from older counts), the session, or anonymous. */
+/** Who budgets count for: the signed-in user its auth context names, by issuer and tenant; else the session. */
 export function budgetCallerOf(context: ReviewCallerContext): string {
   const request = context.tryGetContext();
-  // The caller as result handles name their owner, from the SDK alone: CodeCall's tools load without that plugin
-  const caller = context.auth.isAnonymous ? undefined : principalScopeIdentity(request?.authInfo);
+  const { auth } = context;
+  const caller =
+    auth.isAnonymous || !request?.authInfo ? undefined : principalScopeIdentity(request.authInfo, auth.user.sub);
   if (caller) return `caller:${caller}`;
   const session = request?.verifiedSessionId;
   return session ? `session:${session}` : 'anonymous';
