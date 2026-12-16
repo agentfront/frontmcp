@@ -422,25 +422,71 @@ describe('work a WAG principal owns', () => {
       expect(ended.stepResults['third']).toBeUndefined();
     });
 
-    it('stay pending when the registry cannot be read as the run starts, and end only once the entry is refused', async () => {
+    it('wait, pending, while the registry cannot be read as the run starts, and start the run once it can', async () => {
       const isLive = jest.spyOn(registry, 'isLive').mockRejectedValueOnce(new Error('store down'));
-      const store = new MemoryJobStateStore();
-      const run = storedRun('flaky_report');
-      await store.createRun(run);
-      const manager = managerFor(store);
+      try {
+        const store = new MemoryJobStateStore();
+        const run = storedRun('report_step', { input: { tag: 'after-wait' } });
+        await store.createRun(run);
 
-      await manager.runDetached(run.runId);
-      expect(started).toEqual([]);
-      await expect(store.getRun(run.runId)).resolves.toMatchObject({ state: 'pending' });
+        const running = managerFor(store).runDetached(run.runId);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(started).toEqual([]);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({ state: 'pending' });
 
-      await registry.disable(ADMIN, STORED.entry);
-      await manager.runDetached(run.runId);
-      expect(started).toEqual([]);
-      await expect(store.getRun(run.runId)).resolves.toMatchObject({
-        state: 'failed',
-        error: { name: 'WorkloadEntryDisabledError' },
+        await running;
+        expect(started).toEqual(['after-wait']);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({ state: 'completed' });
+      } finally {
+        isLive.mockRestore();
+      }
+    });
+
+    it('end a run that waits for the registry once the entry is refused, without starting it', async () => {
+      const isLive = jest.spyOn(registry, 'isLive').mockImplementationOnce(async () => {
+        await registry.disable(ADMIN, STORED.entry);
+        throw new Error('store down');
       });
-      isLive.mockRestore();
+      try {
+        const store = new MemoryJobStateStore();
+        const run = storedRun('flaky_report');
+        await store.createRun(run);
+
+        await managerFor(store).runDetached(run.runId);
+
+        expect(started).toEqual([]);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({
+          state: 'failed',
+          error: { name: 'WorkloadEntryDisabledError' },
+        });
+      } finally {
+        isLive.mockRestore();
+      }
+    });
+
+    it('stop waiting for the registry once the run is cancelled, or the manager is disposed', async () => {
+      const isLive = jest.spyOn(registry, 'isLive').mockRejectedValue(new Error('store down'));
+      try {
+        const store = new MemoryJobStateStore();
+        const cancelled = storedRun('flaky_report');
+        const disposed = storedRun('flaky_report');
+        await store.createRun(cancelled);
+        await store.createRun(disposed);
+        const manager = managerFor(store);
+        const disposedManager = managerFor(store);
+
+        const runs = [manager.runDetached(cancelled.runId), disposedManager.runDetached(disposed.runId)];
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await manager.cancel(cancelled.runId);
+        await disposedManager.dispose();
+        await Promise.all(runs);
+
+        expect(started).toEqual([]);
+        await expect(store.getRun(cancelled.runId)).resolves.toMatchObject({ state: 'cancelled' });
+        await expect(store.getRun(disposed.runId)).resolves.toMatchObject({ state: 'pending' });
+      } finally {
+        isLive.mockRestore();
+      }
     });
 
     it("check the run's own scope when the manager has none, so a live WAG caller is not refused", async () => {

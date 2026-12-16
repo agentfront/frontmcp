@@ -85,6 +85,10 @@ const BOOTING_PID = 0;
 /** How often a server reads a detached run it watches. */
 const DETACHED_WATCH_MS = 1_000;
 
+/** The first wait before a detached run's owner is checked again while the registry cannot be read; it doubles. */
+const OWNER_RECHECK_MS = 1_000;
+const MAX_OWNER_RECHECK_MS = 30_000;
+
 export interface JobExecutionManagerOptions {
   /** How long an attempt of a job that sets no `timeout` may run, in ms; 0 for no limit. @default 300000 */
   defaultTimeoutMs?: number;
@@ -221,6 +225,8 @@ export class JobExecutionManager {
   private readonly progressFlushers = new Map<string, LatestValueFlusher<JobRunProgress>>();
   /** The log writes of the job runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
   private readonly logFlushers = new Map<string, LatestValueFlusher<string[]>>();
+  /** Aborts as the manager is disposed: a detached run waiting to check its owner stops waiting. */
+  private readonly disposal = new AbortController();
 
   /**
    * @param scope - The scope the manager serves. A background run without a caller context gets a
@@ -525,6 +531,7 @@ export class JobExecutionManager {
    * not end: its `cleanupPending` mark stays in the store, and the next server that reconciles runs it.
    */
   async dispose(timeoutMs?: number): Promise<void> {
+    this.disposal.abort();
     // The detached runs keep running in their own processes
     for (const watch of this.watchers.values()) clearInterval(watch);
     this.watchers.clear();
@@ -599,16 +606,18 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no job named "${record.jobName}"`);
       return;
     }
-    if (await this.refusesRunOwner(record, job)) return;
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
+    // Held from here, so the runner stays alive to reconciliation while it waits to check the run's owner
     const release = await new RunnerHeartbeat(this.stateStore, record.runner.id, warn).hold();
-    const flusher = new LatestValueFlusher<JobRunProgress>(
-      (progress) => this.updateState(runId, { progress }).then(() => undefined),
-      DETACHED_FLUSH_MS,
-      warn,
-    );
-    this.progressFlushers.set(runId, flusher);
+    let flusher: LatestValueFlusher<JobRunProgress> | undefined;
     try {
+      if (await this.refusesRunOwner(record, job)) return;
+      flusher = new LatestValueFlusher<JobRunProgress>(
+        (progress) => this.updateState(runId, { progress }).then(() => undefined),
+        DETACHED_FLUSH_MS,
+        warn,
+      );
+      this.progressFlushers.set(runId, flusher);
       const runner = { ...record.runner, pid: currentPid(), hostname: getHostname() };
       if (!(await this.updateState(runId, { runner }))) return;
       const opts = withBackgroundContext<ExecuteJobOptions>(
@@ -617,7 +626,7 @@ export class JobExecutionManager {
       );
       await this.executeJobInline(job, record.input, runId, opts).catch(() => undefined);
     } finally {
-      flusher.stop();
+      flusher?.stop();
       this.progressFlushers.delete(runId);
       release();
     }
@@ -632,11 +641,11 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no workflow named "${record.workflowName}"`);
       return;
     }
-    if (await this.refusesRunOwner(record, workflow)) return;
-    // Held from here, so the boot lease cannot lapse while an asynchronous validator checks the input
+    // Held from here, so the boot lease cannot lapse while the owner or an asynchronous validator is checked
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, runner.id, warn).hold();
     try {
+      if (await this.refusesRunOwner(record, workflow)) return;
       let workflowInput: Record<string, unknown>;
       try {
         // The caller's input, parsed here once, as a detached job's attempt parses its own, within the run's timeout
@@ -998,24 +1007,29 @@ export class JobExecutionManager {
 
   /**
    * Whether a stored run must not start: the WAG entry of its owner, or of a runtime entry's registrant, is disabled or
-   * removed, which ends the run, or the registry cannot be read, which leaves it pending, as a runner that did not boot
-   * leaves it, for reconciliation.
+   * removed, which ends the run. While the registry cannot be read the run stays pending and its runner checks again,
+   * waiting longer each time, until the check is made, the run ended meanwhile (a cancel), or the manager is disposed.
    */
   private async refusesRunOwner(record: JobRunRecord, entry: JobEntry | WorkflowEntry): Promise<boolean> {
-    try {
-      await assertRunOwnerLive(this.authOf(entry), record);
-      await this.assertRegistrantLive(entry);
-      return false;
-    } catch (error) {
-      if (!(error instanceof WorkloadEntryDisabledError)) {
+    for (let waitMs = OWNER_RECHECK_MS; ; waitMs = Math.min(waitMs * 2, MAX_OWNER_RECHECK_MS)) {
+      try {
+        await assertRunOwnerLive(this.authOf(entry), record);
+        await this.assertRegistrantLive(entry);
+        return false;
+      } catch (error) {
+        if (error instanceof WorkloadEntryDisabledError) {
+          this.logger.warn(`Run ${record.runId} did not start: ${error.message}`);
+          await this.endRun(record, error);
+          return true;
+        }
         this.logger.warn(
-          `Run ${record.runId} did not start: its owner could not be checked: ${toJobError(error).message}`,
+          `Run ${record.runId} waits to start: its owner could not be checked: ${toJobError(error).message}`,
         );
-        return true;
       }
-      this.logger.warn(`Run ${record.runId} did not start: ${error.message}`);
-      await this.endRun(record, error);
-      return true;
+      await waitUnlessAborted(waitMs, this.disposal.signal);
+      if (this.disposal.signal.aborted) return true;
+      const current = await this.stateStore.getRun(record.runId);
+      if (!current || FINISHED_JOB_STATES.has(current.state)) return true;
     }
   }
 
@@ -1648,4 +1662,17 @@ class OrphanInputPendingError extends Error {
   constructor(readonly ms: number) {
     super(`its input was not validated within ${ms} ms`);
   }
+}
+
+/** Resolve after `ms`, or at once when `signal` aborts. */
+function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener('abort', finish, { once: true });
+  });
 }
