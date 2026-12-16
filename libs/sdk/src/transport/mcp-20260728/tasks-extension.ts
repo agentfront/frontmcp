@@ -17,7 +17,8 @@
  * and a task-bearing response is discriminated by `resultType: "task"` rather
  * than by a `task` field on a normal result.
  */
-import { TaskAlreadyTerminalError, TaskNotFoundError } from '../../errors';
+import { isWorkloadOwnerLive, workloadOwnerOf } from '../../common/utils/workload-owner.utils';
+import { TaskAlreadyTerminalError, TaskNotFoundError, WorkloadEntryDisabledError } from '../../errors';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 
@@ -180,6 +181,12 @@ export async function dispatchTasksMethod(options: TasksDispatchOptions): Promis
       status: 200,
       error: { code: -32602, message: `Task ${taskId} is not awaiting input (status: ${record.status})` },
     };
+  }
+
+  // A WAG principal's task continues only while its entry is live; the caller is the owner, the record names the entry
+  const taskOwner = { sub: workloadOwnerOf(authInfo).sub, workload: record.workload };
+  if (!(await isWorkloadOwnerLive(scope.auth, taskOwner))) {
+    return { kind: 'error', status: 200, error: new WorkloadEntryDisabledError().toJsonRpcError() };
   }
 
   // Merge rather than replace: a multi-step task accumulates answers across

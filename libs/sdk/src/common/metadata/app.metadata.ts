@@ -364,12 +364,12 @@ export interface RemoteWagAssertionRequest {
   resource: string;
   /** The token cache identity of the call: `remoteAuth.identity` of its caller, else `'gateway'`. */
   identity: string;
-  /** The calling user's auth info, when the request is made for a call. */
-  authInfo?: AuthInfo;
+  /** The calling user's auth info, when the request is made for a call; any of its fields may be missing. */
+  authInfo?: Partial<AuthInfo>;
 }
 
 /**
- * A grant from the gateway's Workload Identity Provider, with the token cache identity it was signed for.
+ * A grant from the gateway's Workload Identity Provider and the identity it was signed for; a string is for `'gateway'`.
  * @experimental
  */
 export type RemoteWagAssertion = string | { assertion: string; identity: string };
@@ -399,7 +399,7 @@ export interface RemoteWagAuthConfig {
   /** Refuse an authorization server that does not list the WAG grant profile, instead of logging a warning. */
   requireAdvertisedProfile?: boolean;
   /** The token cache identity of a call's caller, for callbacks that sign per caller; default `'gateway'`. */
-  identity?: (authInfo: AuthInfo | undefined) => string;
+  identity?: (authInfo: Partial<AuthInfo> | undefined) => string;
   /** Send DPoP proofs: `true` for a new in-memory key, or a key of your own; tokens may then be DPoP-bound. */
   dpop?: boolean | RemoteDpopKey;
 }

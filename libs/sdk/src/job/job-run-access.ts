@@ -2,9 +2,13 @@ import { isAnonymousSubject, type AuthoritiesContextBuilder } from '@frontmcp/au
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
 import { type ScopeEntry } from '../common';
+import { type JobEntry } from '../common/entries/job.entry';
+import { type WorkflowEntry } from '../common/entries/workflow.entry';
 import { type JobPermission } from '../common/metadata/job.metadata';
 import { resolveIssuer } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
+import { isWorkloadOwnerLive, workloadEntryOf, workloadOwnerOf } from '../common/utils/workload-owner.utils';
+import { WorkloadEntryDisabledError } from '../errors';
 import type { JobExecutionManager } from './execution/job-execution.manager';
 import { JobPermissionGuard } from './job-permission.guard';
 import { type JobRunRecord, type WorkflowRunRecord } from './store/job-state.interface';
@@ -28,6 +32,42 @@ export function runOwnerOf(
   if (!sub) return {};
   const iss = resolveIssuer(authInfo);
   return iss ? { ownerSub: sub, ownerIss: iss } : { ownerSub: sub };
+}
+
+/** The WAG entry of the owner of a run the caller starts; none for a caller that is not a WAG principal. */
+export function runWorkloadOf(
+  authInfo: Partial<Record<string, unknown>> | undefined,
+): Pick<JobRunRecord, 'ownerWorkload'> {
+  const workload = workloadEntryOf(authInfo);
+  return workload ? { ownerWorkload: workload } : {};
+}
+
+/** Throw `WorkloadEntryDisabledError` when the caller is a WAG principal whose entry is disabled, pending or removed. */
+export async function assertWorkloadCallerLive(
+  auth: unknown,
+  authInfo: Partial<Record<string, unknown>> | undefined,
+): Promise<void> {
+  if (!(await isWorkloadOwnerLive(auth, workloadOwnerOf(authInfo)))) throw new WorkloadEntryDisabledError();
+}
+
+/** The stored owner of a run, as its WAG checks read it: its subject and its entry. */
+export type RunOwnerRef = Pick<JobRunRecord, 'ownerSub' | 'ownerWorkload'>;
+
+/** The owner of a stored run, as data its attempts and steps are checked against; never a credential. */
+export function runOwnerRefOf(record: RunOwnerRef): RunOwnerRef {
+  return {
+    ...(record.ownerSub !== undefined && { ownerSub: record.ownerSub }),
+    ...(record.ownerWorkload && { ownerWorkload: record.ownerWorkload }),
+  };
+}
+
+/**
+ * Throw `WorkloadEntryDisabledError` when a stored run's owner is a WAG principal whose entry is no longer live. Throws
+ * the registry's error when it cannot be read.
+ */
+export async function assertRunOwnerLive(auth: unknown, owner: RunOwnerRef): Promise<void> {
+  const workloadOwner = { sub: owner.ownerSub, workload: owner.ownerWorkload };
+  if (!(await isWorkloadOwnerLive(auth, workloadOwner))) throw new WorkloadEntryDisabledError();
 }
 
 /**
@@ -80,13 +120,16 @@ export async function mayAccessRun(
   return JobPermissionGuard.check(permissions, action, authInfo, builder);
 }
 
-/** Who registered a runtime job or workflow: their subject and issuer, or their session for an anonymous caller. */
+/**
+ * Who registered a runtime job or workflow: their subject and issuer, with the entry of a WAG principal, or their
+ * session for an anonymous caller.
+ */
 export function registrantOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
   builder: AuthoritiesContextBuilder | undefined,
 ): RuntimeEntryOwner {
   const owner = runOwnerOf(authInfo, builder);
-  if (owner.ownerSub) return owner;
+  if (owner.ownerSub) return { ...owner, ...runWorkloadOf(authInfo) };
   const sessionId = authInfo?.['sessionId'];
   return typeof sessionId === 'string' && sessionId ? { ownerSessionId: sessionId } : {};
 }
@@ -95,7 +138,14 @@ export function registrantOf(
 export interface RuntimeEntryOwner {
   ownerSub?: string;
   ownerIss?: string;
+  ownerWorkload?: { entry: string; issuer: string };
   ownerSessionId?: string;
+}
+
+/** The registrant of a job or workflow registered at runtime, as its WAG checks read it; none for a declared one. */
+export function registrantRefOf(entry: JobEntry | WorkflowEntry): RunOwnerRef | undefined {
+  if (!entry.isDynamic()) return undefined;
+  return runOwnerRefOf(entry.record as RuntimeEntryOwner);
 }
 
 /** Whether the caller may update or remove a runtime entry: its registrant, or a caller its declared rules admit. */

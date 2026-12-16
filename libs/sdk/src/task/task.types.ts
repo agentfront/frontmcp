@@ -123,6 +123,13 @@ export interface TaskRecord {
   surface?: CallSurface;
 
   /**
+   * The Workload Identity Provider entry of an owner that is a WAG principal: the token's `wag.entry` and the
+   * provider's issuer. A `tasks/update` does not resume the task once the entry is disabled or removed.
+   * @experimental
+   */
+  workload?: { entry: string; issuer: string };
+
+  /**
    * Populated once `status` reaches a terminal state. Undefined while the task
    * is `working` or `input_required`.
    */

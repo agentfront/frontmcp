@@ -717,7 +717,13 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       // this server accepts in place of the request's resource URL, as in
       // transparent mode (so the check doesn't depend on the Host header).
       const configuredAudience = isOrchestratedMode(authOptions) ? authOptions.expectedAudience : undefined;
-      const resource = computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase);
+      const requestResource = computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase);
+      // An assertion grant's token names this resource on the pinned issuer's origin, as the token endpoint issued it
+      const grantResource = (auth as Partial<LocalPrimaryAuth>).assertionGrantResource?.(this.rawInput.request);
+      const resource =
+        grantResource === undefined || grantResource === requestResource
+          ? requestResource
+          : [requestResource, grantResource];
       // The issuer the token endpoint named for a request like this one, or one of the issuers of the
       // other `expectedAudience` addresses (`LocalPrimaryAuth.acceptedIssuersFor`).
       const issuer = (auth as Partial<LocalPrimaryAuth>).acceptedIssuersFor?.(this.rawInput.request);
@@ -939,8 +945,11 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       });
       return;
     }
-    const principal = await this.principalOf(this.state.required.jwtPayload ?? {});
-    if (principal.workload && !(await this.workloadEntryIsLive(principal.workload))) {
+    const claims = this.state.required.jwtPayload ?? {};
+    const principal = await this.principalOf(claims);
+    // The token's own workload is checked, whatever a principal resolver answers for it
+    const { workload } = detectPrincipal(claims, { issuedHere: this.state.issuedHere === true });
+    if (workload && !(await this.workloadEntryIsLive(workload))) {
       this.logger.warn('deriveUser: the workload entry of a WAG token is disabled or removed, returning 401');
       this.respond({
         kind: 'unauthorized',

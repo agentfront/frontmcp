@@ -124,6 +124,13 @@ const DEFAULT_OPTIONS: Required<McpClientServiceOptions> = {
   maxAutoReconnectAttempts: 3,
 };
 
+/** A remote's token source, and the URL and `remoteAuth` it sends credentials for. */
+interface RemoteTokenSourceEntry {
+  source: RemoteTokenSource;
+  url: string;
+  auth: McpConnectRequest['auth'];
+}
+
 /**
  * Service for managing connections to remote MCP servers.
  *
@@ -138,7 +145,8 @@ export class McpClientService {
   private readonly connections: Map<string, McpClientConnection> = new Map();
   private readonly capabilities: Map<string, McpRemoteCapabilities> = new Map();
   private readonly configs: Map<string, McpConnectRequest> = new Map();
-  private readonly tokenSources: Map<string, RemoteTokenSource> = new Map();
+  /** Each remote's token source, with the URL and `remoteAuth` it was made for. */
+  private readonly tokenSources: Map<string, RemoteTokenSourceEntry> = new Map();
   private readonly options: Required<McpClientServiceOptions>;
   private readonly logger: FrontMcpLogger;
 
@@ -318,6 +326,8 @@ export class McpClientService {
 
     const connection = this.connections.get(appId);
     if (!connection) {
+      this.configs.delete(appId);
+      this.tokenSources.delete(appId);
       this.logger.debug(`No connection found for ${appId}`);
       return;
     }
@@ -557,11 +567,13 @@ export class McpClientService {
         // We normalize it to CallToolResult format
         return result as unknown as CallToolResult;
       } catch (error) {
-        // Record failure for circuit breaker
-        if (this.options.enableCircuitBreaker) {
-          this.circuitBreakerManager.getBreaker(appId).recordFailure(error as Error);
+        // One caller's refused WAG identity says nothing of the remote, so it trips no breaker
+        if (!this.isCallerAuthFailure(appId, error)) {
+          if (this.options.enableCircuitBreaker) {
+            this.circuitBreakerManager.getBreaker(appId).recordFailure(error as Error);
+          }
+          this.healthCheckManager.getChecker(appId)?.markUnhealthy(error as Error);
         }
-        this.healthCheckManager.getChecker(appId)?.markUnhealthy(error as Error);
 
         // Check if this is a connection error that needs auto-reconnect
         if (isConnectionError(error as Error) && this.options.enableAutoReconnect) {
@@ -747,7 +759,7 @@ export class McpClientService {
         }
 
       case 'oauth': {
-        const oauth = this.tokenSources.get(appId);
+        const oauth = this.tokenSources.get(appId)?.source;
         return oauth instanceof RemoteOAuthTokenSource ? { Authorization: await oauth.authorization() } : {};
       }
 
@@ -812,6 +824,13 @@ export class McpClientService {
       : undefined;
   }
 
+  /** Whether `error` refused the credentials of one caller's own `remoteAuth.identity` in WAG mode. */
+  private isCallerAuthFailure(appId: string, error: unknown): boolean {
+    const auth = this.configs.get(appId)?.auth;
+    if (auth?.mode !== 'wag' || auth.identity === undefined) return false;
+    return this.authFailureOf(appId, error) !== undefined;
+  }
+
   /** The headers every request to the remote carries: `transportOptions.headers` and static `remoteAuth` credentials. */
   private async connectionHeaders(request: McpConnectRequest): Promise<Record<string, string> | undefined> {
     const configured = (request.transportOptions as McpHttpTransportOptions | undefined)?.headers;
@@ -841,25 +860,26 @@ export class McpClientService {
     };
   }
 
-  /** The token source of a remote with `remoteAuth` mode `oauth` or `wag`. */
+  /** The token source of a remote with `remoteAuth` mode `oauth` or `wag`, kept only while its URL and `remoteAuth` stay. */
   private setUpTokenSource(request: McpConnectRequest): void {
+    const { appId, url, auth } = request;
+    const existing = this.tokenSources.get(appId);
+    if (existing?.url === url && existing.auth === auth) return;
+    this.tokenSources.delete(appId);
+    const source = this.tokenSourceFor(request);
+    if (source) this.tokenSources.set(appId, { source, url, auth });
+  }
+
+  private tokenSourceFor(request: McpConnectRequest): RemoteTokenSource | undefined {
     const { appId, auth } = request;
-    if (auth?.mode === 'wag') {
-      if (this.tokenSources.has(appId)) return;
-      this.tokenSources.set(appId, new RemoteWagTokenSource(appId, request.url, auth, { logger: this.logger }));
-      return;
-    }
-    if (auth?.mode !== 'oauth') return;
+    if (auth?.mode === 'wag') return new RemoteWagTokenSource(appId, request.url, auth, { logger: this.logger });
+    if (auth?.mode !== 'oauth') return undefined;
     if (auth.clientId === undefined || auth.clientSecret === undefined) {
       this.logger.warn(`remoteAuth oauth for ${appId} has no clientId and clientSecret, so no credentials are sent`);
-      return;
+      return undefined;
     }
-    if (this.tokenSources.has(appId)) return;
     const { clientId, clientSecret, scope, tokenUrl, issuer } = auth;
-    this.tokenSources.set(
-      appId,
-      new RemoteOAuthTokenSource(appId, request.url, { clientId, clientSecret, scope, tokenUrl, issuer }),
-    );
+    return new RemoteOAuthTokenSource(appId, request.url, { clientId, clientSecret, scope, tokenUrl, issuer });
   }
 
   /** The `fetch` a transport to the remote sends through, with the connection's access token when it has one. */
@@ -868,7 +888,7 @@ export class McpClientService {
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
   ): typeof fetch {
-    return createRemoteRequestFetch(requestScopes, headers !== undefined, this.tokenSources.get(request.appId));
+    return createRemoteRequestFetch(requestScopes, headers !== undefined, this.tokenSources.get(request.appId)?.source);
   }
 
   /** Milliseconds one request to `appId` may take: its `transportOptions.timeout`, else 30 seconds. */

@@ -55,7 +55,8 @@ export interface AssertionGrantsOptions {
   registry?: WagRegistryOptions;
   /**
    * Accept a replay store that holds a used `jti` in this instance only (no conditional write, or memory in a
-   * distributed or serverless deployment); logs one warning (default false: such a store fails startup).
+   * distributed or serverless deployment); logs one warning (default false: such a store fails startup). With it,
+   * `maxAgents` counts agents per instance, and static entry ids are bound without a lock.
    * @experimental
    */
   allowPerInstanceReplay?: boolean;

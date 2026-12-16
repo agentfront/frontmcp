@@ -91,4 +91,22 @@ describeWithRedis('WAG registry across a JWT_SECRET rotation on Redis', () => {
       expect(logsOf(server)).not.toContain(newSecret);
     }
   });
+
+  it('says at startup, once every issuer and id record is sealed with the new secret, that previousSecrets can go', async () => {
+    const restarted = await startServer({
+      REDIS_URL: redis?.url ?? '',
+      JWT_SECRET: newSecret,
+      WAG_REGISTRY_PREVIOUS_SECRETS: oldSecret,
+    });
+    const sealed = 'Every WAG registry record is sealed with JWT_SECRET: registry.previousSecrets is no longer needed';
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!logsOf(restarted).includes(sealed) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      expect(logsOf(restarted)).toContain(sealed);
+    } finally {
+      await restarted.stop();
+    }
+  }, 120000);
 });

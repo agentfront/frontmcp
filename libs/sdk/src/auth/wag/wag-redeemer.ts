@@ -3,6 +3,7 @@ import {
   claimWagKey,
   parseWagScope,
   runWagPolicy,
+  WAG_CLOCK_TOLERANCE_SECONDS,
   WAG_DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
   wagAccessTokenClaims,
   WagError,
@@ -139,6 +140,7 @@ class WagRefusalError extends Error {
  */
 export class WagRedeemer {
   private readonly verifier: WagVerifier;
+  private readonly registry: WagVerifierRegistry | undefined;
   private readonly now: () => number;
   private readonly tracer: WagTracer;
 
@@ -148,11 +150,12 @@ export class WagRedeemer {
   ) {
     this.now = deps.now ?? Date.now;
     this.tracer = deps.tracer ?? defaultWagTracer();
+    this.registry = deps.registry === undefined ? undefined : storageFailuresRefused(deps.registry);
     this.verifier = new WagVerifier(
       {
         issuers: options.grants.issuers,
         logger: deps.logger,
-        ...(deps.registry !== undefined && { registry: storageFailuresRefused(deps.registry) }),
+        ...(this.registry !== undefined && { registry: this.registry }),
       },
       { now: this.now, ...deps.verifierDeps },
     );
@@ -189,12 +192,15 @@ export class WagRedeemer {
     audit.jtiSha256 = wagJtiStorageKey(claims.jti);
     audit.keyFetchMs = verified.keyFetchMs;
 
+    // The entry's budget counts every request whose grant signature verified
+    await this.checkEntryRate(entry);
     if (!wagResourceListed(entry, request.resource, resourceUriMatches)) {
       throw new WagRefusalError('resource_not_listed');
     }
     if (!wagProofMatches(claims, request.dpopJkt)) throw new WagRefusalError('proof_mismatch');
-    await this.checkEntryRate(entry);
 
+    const grantScope = wagGrantScope(claims);
+    if ('refusal' in grantScope) throw new WagRefusalError(grantScope.refusal);
     const requested = parseWagScope(request.scope);
     const policy = await runWagPolicy(entry.policy, {
       claims,
@@ -205,8 +211,6 @@ export class WagRedeemer {
     if ('refusal' in policy) {
       throw new WagRefusalError(policy.refusal, policy.refusal === 'policy_failed' ? { cause: policy.cause } : {});
     }
-    const grantScope = wagGrantScope(claims);
-    if ('refusal' in grantScope) throw new WagRefusalError(grantScope.refusal);
     const scopes = wagGrantedScopes({
       requested,
       grant: grantScope.scopes,
@@ -216,10 +220,26 @@ export class WagRedeemer {
     });
     audit.scopes = scopes;
 
+    this.refuseAfterDeadline(claims);
     const store = await this.storeOrRefuse();
     if (entry.maxAgents !== undefined) await this.admitAgent(store, entry, claims.sub);
+    if (verified.activates === true) await this.activate(entry, claims.sub);
     await this.claimJti(store, entry, claims);
+    this.refuseAfterDeadline(claims);
     return this.issue(request, verified, scopes);
+  }
+
+  /** Refuse a grant once `exp` plus the clock tolerance passed, as the verifier would have. */
+  private refuseAfterDeadline(claims: WagClaims): void {
+    if (claims.exp + WAG_CLOCK_TOLERANCE_SECONDS <= Math.floor(this.now() / 1000)) {
+      throw new WagRefusalError('expired');
+    }
+  }
+
+  /** Activate the pending entry whose activation value the grant carries, now that every other check passed. */
+  private async activate(entry: WagGrantEntry, grantSubject: string): Promise<void> {
+    const activated = await this.registry?.activate(entry, grantSubject);
+    if (activated !== true) throw new WagRefusalError('entry_pending');
   }
 
   private async verify(request: WagRedemptionRequest, audit: WagAuditRecord): Promise<WagVerification> {
@@ -357,7 +377,13 @@ function storageFailuresRefused(registry: WagVerifierRegistry): WagVerifierRegis
     },
     statusOf: (entry) => registry.statusOf(entry),
     activationOf: (entry) => registry.activationOf(entry),
-    activate: (entry, grantSubject) => registry.activate(entry, grantSubject),
+    activate: async (entry, grantSubject) => {
+      try {
+        return await registry.activate(entry, grantSubject);
+      } catch (error) {
+        throw new WagRefusalError('replay_store_failed', { cause: error });
+      }
+    },
   };
 }
 
@@ -396,5 +422,10 @@ function rootCauseMessage(error: Error): string {
     if (cause === undefined) break;
     current = cause;
   }
-  return current instanceof Error ? current.message : String(current);
+  if (current instanceof Error) return current.message;
+  try {
+    return String(current);
+  } catch {
+    return 'a value with no text form';
+  }
 }

@@ -83,8 +83,12 @@ describe('requestWag', () => {
   });
 
   it('authenticates with client_secret_basic when given a client secret, else names the client id', async () => {
-    const withSecret = fakeFetch(() => json({ access_token: 'grant-1', issued_token_type: WAG_TOKEN_TYPE }));
-    const withId = fakeFetch(() => json({ access_token: 'grant-2', issued_token_type: WAG_TOKEN_TYPE }));
+    const withSecret = fakeFetch(() =>
+      json({ access_token: 'grant-1', issued_token_type: WAG_TOKEN_TYPE, token_type: 'N_A' }),
+    );
+    const withId = fakeFetch(() =>
+      json({ access_token: 'grant-2', issued_token_type: WAG_TOKEN_TYPE, token_type: 'N_A' }),
+    );
     const base = {
       tokenEndpoint: WIP_TOKEN_ENDPOINT,
       subjectToken: 'platform-token',
@@ -103,7 +107,7 @@ describe('requestWag', () => {
 
   it('refuses an issued token of another type', async () => {
     const { send } = fakeFetch(() =>
-      json({ access_token: 'id-jag', issued_token_type: 'urn:ietf:params:oauth:token-type:id-jag' }),
+      json({ access_token: 'id-jag', issued_token_type: 'urn:ietf:params:oauth:token-type:id-jag', token_type: 'N_A' }),
     );
 
     await expect(
@@ -244,6 +248,42 @@ describe('redeemWag', () => {
     await expect(
       redeemWag({ tokenEndpoint: TOKEN_ENDPOINT, assertion: 'w', resource: 'r', fetch: send }),
     ).rejects.toMatchObject({ status: 200, error: 'invalid_response' });
+  });
+
+  it('refuses a success answer without a token type', async () => {
+    const { send } = fakeFetch(() => json({ access_token: 'access-1' }));
+
+    await expect(
+      redeemWag({ tokenEndpoint: TOKEN_ENDPOINT, assertion: 'w', resource: 'r', fetch: send }),
+    ).rejects.toMatchObject({ status: 200, error: 'invalid_response' });
+  });
+
+  it.each([
+    ['null', 400, null],
+    ['an array', 400, ['invalid_grant']],
+    ['null with HTTP 200', 200, null],
+  ])('answers JSON %s with WagTokenEndpointError and its status', async (_case, status, body) => {
+    const { send } = fakeFetch(() => json(body, status));
+
+    const refusal = await redeemWag({
+      tokenEndpoint: TOKEN_ENDPOINT,
+      assertion: 'w',
+      resource: 'r',
+      fetch: send,
+    }).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(WagTokenEndpointError);
+    expect(refusal).toMatchObject({ status });
+  });
+
+  it('returns the DPoP nonce the server sent with the token', async () => {
+    const { send } = fakeFetch(() =>
+      json({ access_token: 'access-1', token_type: 'DPoP' }, 200, { 'DPoP-Nonce': 'nonce-3' }),
+    );
+
+    const answer = await redeemWag({ tokenEndpoint: TOKEN_ENDPOINT, assertion: 'w', resource: 'r', fetch: send });
+
+    expect(answer).toEqual({ access_token: 'access-1', token_type: 'DPoP', dpopNonce: 'nonce-3' });
   });
 });
 

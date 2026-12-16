@@ -19,6 +19,7 @@ import {
   JobRunNotFoundError,
   JobTimeoutError,
   WorkflowTimeoutError,
+  WorkloadEntryDisabledError,
 } from '../../errors';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { isAlive } from '../../task/helpers/process-liveness';
@@ -44,7 +45,16 @@ import {
 } from '../job-attempt';
 import { detachedRunContext, jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
-import { jobRunUri, runOwnerOf } from '../job-run-access';
+import {
+  assertRunOwnerLive,
+  assertWorkloadCallerLive,
+  jobRunUri,
+  registrantRefOf,
+  runOwnerOf,
+  runOwnerRefOf,
+  runWorkloadOf,
+  type RunOwnerRef,
+} from '../job-run-access';
 import { type JobRegistryInterface } from '../job.registry';
 import { runnerOf, spawnDetachedRunner, type DetachedRunnerProcess } from '../runner/job-runner';
 import { LatestValueFlusher, RunnerHeartbeat } from '../runner/run-flusher';
@@ -74,6 +84,10 @@ const BOOTING_PID = 0;
 
 /** How often a server reads a detached run it watches. */
 const DETACHED_WATCH_MS = 1_000;
+
+/** The first wait before a detached run's owner is checked again while the registry cannot be read; it doubles. */
+const OWNER_RECHECK_MS = 1_000;
+const MAX_OWNER_RECHECK_MS = 30_000;
 
 export interface JobExecutionManagerOptions {
   /** How long an attempt of a job that sets no `timeout` may run, in ms; 0 for no limit. @default 300000 */
@@ -156,6 +170,11 @@ export interface ExecuteJobOptions {
   progressTarget?: JobProgressTarget;
   /** The hash of the run token ({@link issueRunToken}) a caller without a subject reads its run with. */
   runTokenHash?: string;
+  /**
+   * The stored owner of a detached run, which runs with no caller credentials: as data, never a credential, its WAG
+   * entry is checked before each attempt and each workflow step.
+   */
+  runOwner?: RunOwnerRef;
 }
 
 export interface ExecuteWorkflowOptions extends ExecuteJobOptions {
@@ -206,6 +225,8 @@ export class JobExecutionManager {
   private readonly progressFlushers = new Map<string, LatestValueFlusher<JobRunProgress>>();
   /** The log writes of the job runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
   private readonly logFlushers = new Map<string, LatestValueFlusher<string[]>>();
+  /** Aborts as the manager is disposed: a detached run waiting to check its owner stops waiting. */
+  private readonly disposal = new AbortController();
 
   /**
    * @param scope - The scope the manager serves. A background run without a caller context gets a
@@ -244,7 +265,7 @@ export class JobExecutionManager {
     // escape hatch. Each attempt's `jobs:execute-job` flow checks the execute
     // permissions again in its `checkJobAuthorization` stage, which is also
     // where workflow STEPS are checked (#700); `create` is checked here only.
-    await this.assertMaySubmit(job.metadata.permissions, job.name, opts);
+    await this.assertMaySubmit(job, opts);
 
     const runId = randomUUID();
     const retryConfig = job.metadata.retry ?? {};
@@ -257,6 +278,7 @@ export class JobExecutionManager {
       jobName: job.name,
       sessionId: opts.sessionId,
       ...runOwnerOf(opts.authInfo, opts.authoritiesContextBuilder),
+      ...runWorkloadOf(opts.authInfo),
       ...(opts.runTokenHash && { runTokenHash: opts.runTokenHash }),
       state: 'pending',
       input,
@@ -382,7 +404,7 @@ export class JobExecutionManager {
     runId: string,
     opts: ExecuteWorkflowOptions,
   ): Promise<PreparedWorkflowRun> {
-    await this.assertMaySubmit(workflow.metadata.permissions, workflow.name, opts);
+    await this.assertMaySubmit(workflow, opts);
     // Checked before the run exists, so bad input leaves no run behind
     const workflowInput = await parseWorkflowInput(workflow, opts.workflowInput);
     // A detached run's runner parses the input itself, once, as a detached job's attempt does: it gets the caller's
@@ -394,6 +416,7 @@ export class JobExecutionManager {
       workflowName: workflow.name,
       sessionId: opts.sessionId,
       ...runOwnerOf(opts.authInfo, opts.authoritiesContextBuilder),
+      ...runWorkloadOf(opts.authInfo),
       ...(opts.runTokenHash && { runTokenHash: opts.runTokenHash }),
       state: 'pending',
       input: storedInput,
@@ -438,23 +461,35 @@ export class JobExecutionManager {
   }
 
   /**
-   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules.
+   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules, and a WAG
+   * caller's entry.
    *
    * Uses the same error for "not authorized" as the tools use for "not found",
    * so a caller cannot enumerate which restricted jobs exist by comparing
    * responses.
    */
-  private async assertMaySubmit(
-    permissions: JobPermission[] | undefined,
-    name: string,
-    opts: ExecuteJobOptions,
-  ): Promise<void> {
+  private async assertMaySubmit(entry: JobEntry | WorkflowEntry, opts: ExecuteJobOptions): Promise<void> {
+    const { name } = entry;
+    const permissions: JobPermission[] | undefined = entry.metadata.permissions;
     for (const action of ['create', 'execute'] as const) {
       if (!(await JobPermissionGuard.check(permissions, action, opts.authInfo, opts.authoritiesContextBuilder))) {
         this.logger.warn(`Execution of "${name}" denied: caller does not satisfy its ${action} permissions`);
         throw new JobNotAuthorizedError(name);
       }
     }
+    await assertWorkloadCallerLive(this.authOf(entry), opts.authInfo);
+    await this.assertRegistrantLive(entry);
+  }
+
+  /** Throw `WorkloadEntryDisabledError` for a runtime job or workflow whose registrant's WAG entry is not live. */
+  private async assertRegistrantLive(entry: JobEntry | WorkflowEntry): Promise<void> {
+    const registrant = registrantRefOf(entry);
+    if (registrant) await assertRunOwnerLive(this.authOf(entry), registrant);
+  }
+
+  /** The auth instance the WAG checks of an entry's runs read: the manager's scope, else the entry's own, as runs use. */
+  private authOf(entry: JobEntry | WorkflowEntry): unknown {
+    return (this.scope ?? entry.providers.getActiveScope()).auth;
   }
 
   /**
@@ -496,6 +531,7 @@ export class JobExecutionManager {
    * not end: its `cleanupPending` mark stays in the store, and the next server that reconciles runs it.
    */
   async dispose(timeoutMs?: number): Promise<void> {
+    this.disposal.abort();
     // The detached runs keep running in their own processes
     for (const watch of this.watchers.values()) clearInterval(watch);
     this.watchers.clear();
@@ -571,23 +607,26 @@ export class JobExecutionManager {
       return;
     }
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
+    // Held from here, so the runner stays alive to reconciliation while it waits to check the run's owner
     const release = await new RunnerHeartbeat(this.stateStore, record.runner.id, warn).hold();
-    const flusher = new LatestValueFlusher<JobRunProgress>(
-      (progress) => this.updateState(runId, { progress }).then(() => undefined),
-      DETACHED_FLUSH_MS,
-      warn,
-    );
-    this.progressFlushers.set(runId, flusher);
+    let flusher: LatestValueFlusher<JobRunProgress> | undefined;
     try {
+      if (await this.refusesRunOwner(record, job)) return;
+      flusher = new LatestValueFlusher<JobRunProgress>(
+        (progress) => this.updateState(runId, { progress }).then(() => undefined),
+        DETACHED_FLUSH_MS,
+        warn,
+      );
+      this.progressFlushers.set(runId, flusher);
       const runner = { ...record.runner, pid: currentPid(), hostname: getHostname() };
       if (!(await this.updateState(runId, { runner }))) return;
       const opts = withBackgroundContext<ExecuteJobOptions>(
-        { sessionId: record.sessionId, authInfo: {} },
+        { sessionId: record.sessionId, authInfo: {}, runOwner: runOwnerRefOf(record) },
         this.scope ?? job.providers.getActiveScope(),
       );
       await this.executeJobInline(job, record.input, runId, opts).catch(() => undefined);
     } finally {
-      flusher.stop();
+      flusher?.stop();
       this.progressFlushers.delete(runId);
       release();
     }
@@ -602,10 +641,11 @@ export class JobExecutionManager {
       await this.failToBoot(record, `the server has no workflow named "${record.workflowName}"`);
       return;
     }
-    // Held from here, so the boot lease cannot lapse while an asynchronous validator checks the input
+    // Held from here, so the boot lease cannot lapse while the owner or an asynchronous validator is checked
     const warn = (error: unknown) => this.logger.warn(`Detached run ${runId}: ${toJobError(error).message}`);
     const release = await new RunnerHeartbeat(this.stateStore, runner.id, warn).hold();
     try {
+      if (await this.refusesRunOwner(record, workflow)) return;
       let workflowInput: Record<string, unknown>;
       try {
         // The caller's input, parsed here once, as a detached job's attempt parses its own, within the run's timeout
@@ -621,7 +661,7 @@ export class JobExecutionManager {
       if (!(await this.updateState(runId, { runner: { ...runner, pid: currentPid(), hostname: getHostname() } })))
         return;
       const opts = withBackgroundContext<ExecuteWorkflowOptions>(
-        { sessionId: record.sessionId, authInfo: {}, workflowInput },
+        { sessionId: record.sessionId, authInfo: {}, runOwner: runOwnerRefOf(record), workflowInput },
         this.scope ?? workflow.providers.getActiveScope(),
       );
       const jobs = this.options.workflows?.jobs;
@@ -965,6 +1005,41 @@ export class JobExecutionManager {
     return job.create(input, { authInfo: {}, contextProviders, attempt: record.attempt, runId: record.runId });
   }
 
+  /**
+   * Whether a stored run must not start: the WAG entry of its owner, or of a runtime entry's registrant, is disabled or
+   * removed, which ends the run. While the registry cannot be read the run stays pending and its runner checks again,
+   * waiting longer each time, until the check is made, the run ended meanwhile (a cancel), or the manager is disposed.
+   */
+  private async refusesRunOwner(record: JobRunRecord, entry: JobEntry | WorkflowEntry): Promise<boolean> {
+    for (let waitMs = OWNER_RECHECK_MS; ; waitMs = Math.min(waitMs * 2, MAX_OWNER_RECHECK_MS)) {
+      try {
+        await assertRunOwnerLive(this.authOf(entry), record);
+        await this.assertRegistrantLive(entry);
+        // A manager disposed while the entry was read starts nothing: its shutdown would not stop the run
+        return this.disposal.signal.aborted;
+      } catch (error) {
+        if (error instanceof WorkloadEntryDisabledError) {
+          this.logger.warn(`Run ${record.runId} did not start: ${error.message}`);
+          await this.endRun(record, error);
+          return true;
+        }
+        this.logger.warn(
+          `Run ${record.runId} waits to start: its owner could not be checked: ${toJobError(error).message}`,
+        );
+      }
+      await waitUnlessAborted(waitMs, this.disposal.signal);
+      if (this.disposal.signal.aborted) return true;
+      try {
+        const current = await this.stateStore.getRun(record.runId);
+        if (!current || FINISHED_JOB_STATES.has(current.state)) return true;
+      } catch (error) {
+        this.logger.warn(
+          `Run ${record.runId} waits to start: its state could not be read: ${toJobError(error).message}`,
+        );
+      }
+    }
+  }
+
   /** End a detached run whose runner did not start, with `JobRunnerBootError`; why goes to the log only. */
   private async failToBoot(record: JobRunRecord, reason: string): Promise<void> {
     this.logger.error(`The detached runner of run ${record.runId} did not start: ${reason}`);
@@ -1093,6 +1168,7 @@ export class JobExecutionManager {
           context: opts.context,
           contextProviders: opts.contextProviders,
           authoritiesContextBuilder: opts.authoritiesContextBuilder,
+          runOwner: opts.runOwner,
           run,
           signal,
           timeoutMs,
@@ -1286,6 +1362,8 @@ export class JobExecutionManager {
           contextProviders: opts.contextProviders,
           context: opts.context,
           authoritiesContextBuilder: opts.authoritiesContextBuilder,
+          runOwner: opts.runOwner,
+          workflowRegistrant: registrantRefOf(workflow),
           workflowRunId: runId,
           admission: this.options.admission,
           defaultTimeoutMs: this.options.defaultTimeoutMs,
@@ -1591,4 +1669,18 @@ class OrphanInputPendingError extends Error {
   constructor(readonly ms: number) {
     super(`its input was not validated within ${ms} ms`);
   }
+}
+
+/** Resolve after `ms`, or at once when `signal` aborts. */
+function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener('abort', finish, { once: true });
+  });
 }

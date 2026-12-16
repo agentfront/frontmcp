@@ -44,6 +44,8 @@ export interface EventReplayState {
   truncated?: boolean;
   /** How many of the items `check()` returns from `cursor` are already queued: a turn that failed part-way. */
   queuedAtCursor?: number;
+  /** The oldest event time a deferred first read may deliver: the request's `maxAgeMs` from when it was made. */
+  notBefore?: number;
 }
 
 export interface EventSubscriptionRecord {

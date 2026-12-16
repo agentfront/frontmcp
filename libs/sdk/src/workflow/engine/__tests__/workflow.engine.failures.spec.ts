@@ -8,6 +8,7 @@ import 'reflect-metadata';
 import { App, Job, JobContext, LogLevel } from '../../../common';
 import type { WorkflowMetadata, WorkflowStep } from '../../../common/metadata/workflow.metadata';
 import { type DirectMcpServer } from '../../../direct/direct.types';
+import { WorkloadEntryDisabledError } from '../../../errors';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 import type { JobRegistryInterface } from '../../../job/job.registry';
 import { type Scope } from '../../../scope/scope.instance';
@@ -47,7 +48,15 @@ class FailTwiceRetriedJob extends JobContext {
   }
 }
 
-@App({ id: 'failures', name: 'Failures', jobs: [SucceedJob, FailJob, FailTwiceRetriedJob] })
+@Job({ name: 'refused', inputSchema: {}, outputSchema: {} })
+class RefusedJob extends JobContext {
+  async execute(): Promise<Record<string, never>> {
+    ran.push('refused');
+    throw new WorkloadEntryDisabledError();
+  }
+}
+
+@App({ id: 'failures', name: 'Failures', jobs: [SucceedJob, FailJob, FailTwiceRetriedJob, RefusedJob] })
 class FailuresApp {}
 
 describe('WorkflowEngine failures', () => {
@@ -126,6 +135,16 @@ describe('WorkflowEngine failures', () => {
 
     expect(result.stepResults['a'].state).toBe('failed');
     expect(result.stepResults['c'].state).toBe('completed');
+  });
+
+  it('ends the run when a step is refused with WorkloadEntryDisabledError, whatever continueOnError says', async () => {
+    const running = run([
+      { id: 'a', jobName: 'refused', continueOnError: true },
+      { id: 'b', jobName: 'succeed', dependsOn: ['a'] },
+    ]);
+
+    await expect(running).rejects.toBeInstanceOf(WorkloadEntryDisabledError);
+    expect(ran).toEqual(['refused']);
   });
 
   it('records why a step failed, with or without continueOnError', async () => {

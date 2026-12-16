@@ -1,6 +1,7 @@
 import { type AuthInfo } from '@frontmcp/protocol';
 
 import { type EventEntry, type EventSubscriber, type ScopeEntry } from '../common';
+import { isWorkloadOwned, isWorkloadOwnerLive, WORKLOAD_ENTRY_DISABLED } from '../common/utils/workload-owner.utils';
 import { isPublicError } from '../errors';
 
 /** What checking a subscriber again found: still allowed, refused, or not known because the check could not be made. */
@@ -8,7 +9,7 @@ export type EventReauthorization =
   { outcome: 'granted' } | { outcome: 'refused'; reason: string } | { outcome: 'failed'; error: unknown };
 
 export interface ReauthorizeSubscriberArgs {
-  scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder'>;
+  scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder'> & { auth?: unknown };
   event: EventEntry;
   /** The owner as stored when the subscription was created or last refreshed. */
   subscriber: EventSubscriber;
@@ -62,8 +63,30 @@ async function checkAuthorize(args: ReauthorizeSubscriberArgs): Promise<EventRea
   }
 }
 
-/** Check a subscriber of an event again: its `authorities` first, then its `authorize()`; the first that is not granted answers. */
+/**
+ * Refuse (`entry_disabled`) a WAG principal whose entry is disabled, pending or removed. Any other subscriber is granted
+ * with no registry read; a registry that cannot be read fails the check.
+ */
+export async function reauthorizeWorkloadOwner(
+  scope: ReauthorizeSubscriberArgs['scope'],
+  subscriber: EventSubscriber,
+): Promise<EventReauthorization> {
+  if (!isWorkloadOwned(subscriber)) return { outcome: 'granted' };
+  try {
+    const live = await isWorkloadOwnerLive(scope.auth, subscriber);
+    return live ? { outcome: 'granted' } : { outcome: 'refused', reason: WORKLOAD_ENTRY_DISABLED };
+  } catch (error) {
+    return { outcome: 'failed', error };
+  }
+}
+
+/**
+ * Check a subscriber of an event again: its WAG entry, its `authorities`, then its `authorize()`; the first that is not
+ * granted answers.
+ */
 export async function reauthorizeSubscriber(args: ReauthorizeSubscriberArgs): Promise<EventReauthorization> {
+  const byWorkload = await reauthorizeWorkloadOwner(args.scope, args.subscriber);
+  if (byWorkload.outcome !== 'granted') return byWorkload;
   const byAuthorities = await checkAuthorities(args);
   if (byAuthorities.outcome !== 'granted') return byAuthorities;
   return checkAuthorize(args);

@@ -9,13 +9,16 @@ export {
 export {
   announceWagSupport,
   bindStaticWagEntries,
+  checkStaticIdsNotStored,
   checkWagRegistrySecret,
   checkWagRegistryTenantSetup,
   checkWagTenantSetup,
   prepareWagRegistryStore,
   prepareWagReplayStore,
+  resealWagRegistry,
   wagEntriesOf,
   wagRegistryPreviousSecrets,
+  wagRegistryTenantReadsBack,
   WagStartupError,
   wagTenantClaimFor,
 } from './wag-startup';

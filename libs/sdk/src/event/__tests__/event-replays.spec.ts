@@ -63,6 +63,7 @@ async function harness(storage?: NamespacedStorage) {
   const warn = jest.fn();
   const logger = { child: () => ({ warn, info: jest.fn() }) };
   const reauthorize = jest.fn().mockResolvedValue({ outcome: 'granted' });
+  const checkOwner = jest.fn().mockResolvedValue({ outcome: 'granted' });
   const terminate = jest.fn(async (record: EventSubscriptionRecord) => {
     records.delete(record.id);
   });
@@ -75,6 +76,7 @@ async function harness(storage?: NamespacedStorage) {
     maxBodyBytes: 500,
     reauthorizeEveryMs: REAUTHORIZE_EVERY_MS,
     reauthorize,
+    checkOwner,
     terminate,
     logger: logger as never,
   });
@@ -89,6 +91,7 @@ async function harness(storage?: NamespacedStorage) {
     warn,
     acknowledge,
     reauthorize,
+    checkOwner,
     terminate,
     storage: leaseStorage,
   };
@@ -560,7 +563,7 @@ describe('EventReplays', () => {
       await jest.advanceTimersByTimeAsync(INTERVAL_MS);
 
       expect(terminate).toHaveBeenCalledTimes(1);
-      expect(terminate).toHaveBeenCalledWith(refused);
+      expect(terminate).toHaveBeenCalledWith(refused, 'vault closed');
       expect(check).not.toHaveBeenCalled();
       expect(enqueue).not.toHaveBeenCalled();
       await replays.stop();
@@ -587,6 +590,125 @@ describe('EventReplays', () => {
       expect(reauthorize).toHaveBeenCalledTimes(3);
       expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 });
       expect(records.get('sub_0001')?.replay?.cursor).toBe('2');
+      await replays.stop();
+    });
+  });
+
+  describe("checking a WAG principal's entry", () => {
+    const position = { cursor: '1', watermark: '1', pending: [] };
+
+    it('is done on every turn, within reauthorizeEveryMs too, and ends the subscription once it is not live', async () => {
+      const { replays, event, check, records, reauthorize, checkOwner, terminate } = await harness();
+      const agent = subscription({ replay: position });
+      records.set(agent.id, agent);
+      checkOwner
+        .mockResolvedValueOnce({ outcome: 'granted' })
+        .mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      check.mockResolvedValue({ events: [], cursor: '1' });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(check).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(INTERVAL_MS);
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(reauthorize).not.toHaveBeenCalled();
+      expect(terminate).toHaveBeenCalledWith(agent, 'entry_disabled');
+      expect(check).toHaveBeenCalledTimes(1);
+      await replays.stop();
+    });
+
+    it('skips the turn, its cursor where it was, while the entry cannot be checked', async () => {
+      const { replays, event, check, records, checkOwner, terminate } = await harness();
+      records.set('sub_0001', subscription({ replay: position }));
+      checkOwner.mockResolvedValueOnce({ outcome: 'failed', error: new Error('registry down') });
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(terminate).not.toHaveBeenCalled();
+      expect(records.get('sub_0001')?.replay).toEqual(position);
+
+      await jest.advanceTimersByTimeAsync(INTERVAL_MS);
+      expect(records.get('sub_0001')?.replay?.cursor).toBe('2');
+      await replays.stop();
+    });
+    it('is checked before each read while check() has more, and ends the subscription between reads', async () => {
+      const { replays, event, check, records, checkOwner, terminate } = await harness();
+      const agent = subscription({ replay: position });
+      records.set(agent.id, agent);
+      checkOwner
+        .mockResolvedValueOnce({ outcome: 'granted' })
+        .mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      check.mockResolvedValue({ events: [], cursor: '2', hasMore: true });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(terminate).toHaveBeenCalledWith(agent, 'entry_disabled');
+      await replays.stop();
+    });
+
+    it('is checked before the first read of a new subscription, which an entry no longer live ends', async () => {
+      const { replays, event, check, records, checkOwner, terminate, enqueue } = await harness();
+      const agent = subscription();
+      records.set(agent.id, agent);
+      checkOwner.mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      const step = await replays.begin(event, agent, '1', undefined);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(terminate).toHaveBeenCalledWith(agent, 'entry_disabled');
+      expect(step).toEqual({ replay: position, truncated: false, hasMore: false });
+    });
+
+    it('leaves a new subscription at the cursor of its request while the entry cannot be checked', async () => {
+      const { replays, event, check, records, checkOwner, terminate } = await harness();
+      const agent = subscription();
+      records.set(agent.id, agent);
+      checkOwner.mockResolvedValueOnce({ outcome: 'failed', error: new Error('registry down') });
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      await replays.begin(event, agent, '1', undefined);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(terminate).not.toHaveBeenCalled();
+      expect(records.get(agent.id)?.replay).toEqual(position);
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 });
+      expect(records.get(agent.id)?.replay?.cursor).toBe('2');
+      await replays.stop();
+    });
+
+    it('keeps the maxAgeMs of a new subscription for the first read the loop makes once the entry can be checked', async () => {
+      const { replays, event, check, records, checkOwner, enqueue } = await harness();
+      const agent = subscription();
+      records.set(agent.id, agent);
+      checkOwner.mockResolvedValueOnce({ outcome: 'failed', error: new Error('registry down') });
+      const hourAgo = new Date(NOW - 3_600_000).toISOString();
+      check.mockResolvedValue({
+        events: [{ data: { ticketId: 't-old' }, timestamp: hourAgo }, { data: { ticketId: 't-new' } }],
+        cursor: '2',
+      });
+
+      await replays.begin(event, agent, '1', 60_000);
+      await jest.advanceTimersByTimeAsync(10_000);
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100, maxAgeMs: 70_000 });
+      expect(enqueue).toHaveBeenCalledTimes(2);
+      expect(bodyOf(enqueue, 0)).toMatchObject({ data: { ticketId: 't-new' } });
+      expect(enqueue.mock.calls[1][0]).toMatchObject({ kind: 'gap' });
+      expect(records.get(agent.id)?.replay?.notBefore).toBeUndefined();
       await replays.stop();
     });
   });

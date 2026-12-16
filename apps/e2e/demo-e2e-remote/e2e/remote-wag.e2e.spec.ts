@@ -6,6 +6,8 @@
  * generated here; one of them requires DPoP. The remote claims each grant's `jti` once, so a token request never
  * succeeds with a grant sent before.
  */
+import { randomBytes } from 'node:crypto';
+
 import { exportJWK, generateKeyPair } from 'jose';
 
 import { expect, test, TestServer } from '@frontmcp/testing';
@@ -16,6 +18,10 @@ let bearerRemote: TestServer | null = null;
 let dpopRemote: TestServer | null = null;
 const bearerGatewayEnv: Record<string, string> = {};
 const dpopGatewayEnv: Record<string, string> = { WAG_GATEWAY_DPOP: '1' };
+const productionGatewayEnv: Record<string, string> = {
+  NODE_ENV: 'production',
+  MCP_SESSION_SECRET: randomBytes(32).toString('hex'),
+};
 
 interface TokenInfo {
   sub: string;
@@ -42,6 +48,10 @@ beforeAll(async () => {
   dpopRemote = await startRemote({ WAG_PROVIDER_JWKS: providerJwks, WAG_DPOP_REQUIRED: '1' });
   Object.assign(bearerGatewayEnv, { WAG_REMOTE_PORT: String(bearerRemote.info.port), WAG_PROVIDER_KEY: providerKey });
   Object.assign(dpopGatewayEnv, { WAG_REMOTE_PORT: String(dpopRemote.info.port), WAG_PROVIDER_KEY: providerKey });
+  Object.assign(productionGatewayEnv, {
+    WAG_REMOTE_PORT: String(bearerRemote.info.port),
+    WAG_PROVIDER_KEY: providerKey,
+  });
 }, 180000);
 
 afterAll(async () => {
@@ -101,4 +111,25 @@ test.describe('remoteAuth wag: a gateway with a DPoP key calls a remote that req
     const grants = (await mcp.tools.call('grants-signed', {})).json<{ audiences: string[] }>();
     expect(grants.audiences).toEqual([`http://localhost:${dpopRemote?.info.port}`]);
   });
+});
+
+describe('remoteAuth wag: a production gateway whose remote is plain http', () => {
+  it('refuses the remote before it asks for a grant, so the gateway does not start', async () => {
+    const printed = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(
+        TestServer.start({
+          command: 'npx tsx apps/e2e/demo-e2e-remote/src/main-wag.ts',
+          project: 'demo-e2e-remote',
+          port: 0,
+          startupTimeout: 60000,
+          env: productionGatewayEnv,
+        }),
+      ).rejects.toThrow(/exited unexpectedly/);
+      const logs = printed.mock.calls.flat().join('\n');
+      expect(logs).toContain('the remote URL must be an https URL in production, so no grant is asked for it');
+    } finally {
+      printed.mockRestore();
+    }
+  }, 90000);
 });

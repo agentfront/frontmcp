@@ -70,6 +70,18 @@ describe('WAG registry pending entry activation over HTTPS discovery', () => {
     // A pending entry fetches no keys for a grant without its activation value
     expect(issuers?.requests).toEqual([]);
 
+    // A grant with the value that is refused after verification leaves the entry pending
+    const unproven = await redeemAt(
+      server,
+      await grant(key, {
+        iss: TLS_ISSUER,
+        aud_tenant: activationValue,
+        cnf: { jkt: 'a-key-the-request-did-not-prove' },
+      }),
+    );
+    expect(unproven.status).toBe(400);
+    expect(await statusOf('tls-platform')).toBe('pending');
+
     const activated = await redeemAt(server, await grant(key, { iss: TLS_ISSUER, aud_tenant: activationValue }));
     expect(activated.status).toBe(200);
     // Every handshake came through the redirect of the pinned connection, with the hostname as SNI

@@ -703,6 +703,7 @@
   "WorkflowTimeoutError": "class",
   "WorkflowTriggerConfigError": "class",
   "WorkflowTriggerPrincipal": "class",
+  "WorkloadEntryDisabledError": "class",
   "ZodAny": "function",
   "ZodArray": "function",
   "ZodBigInt": "function",

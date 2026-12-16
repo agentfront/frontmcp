@@ -11,6 +11,7 @@ const NOW = 1_800_000_000_000;
 const META = { 'io.modelcontextprotocol/subscriptionId': 7 };
 const HEARTBEAT_MS = 25_000;
 const accessRevoked = { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } };
+const entryDisabled = { code: -32024, message: 'Forbidden', data: { reason: 'entry_disabled' } };
 const granted = { outcome: 'granted' };
 const refused = { outcome: 'refused', reason: 'vault closed' };
 const failed = { outcome: 'failed', error: new Error('the upstream timed out') };
@@ -63,7 +64,7 @@ function openable(context: Partial<EventContext> = {}, overrides: Partial<EventS
     checkMaxEvents: 100,
     reauthorizeEveryMs: 300_000,
     reauthorize,
-    accessRevoked,
+    refusalError: (reason) => (reason === 'entry_disabled' ? entryDisabled : accessRevoked),
     signal: controller.signal,
     logger: { warn } as never,
     ...overrides,
@@ -77,6 +78,14 @@ function openable(context: Partial<EventContext> = {}, overrides: Partial<EventS
 
 async function settle(ms = 0): Promise<void> {
   await jest.advanceTimersByTimeAsync(ms);
+}
+
+/** Whether a pending read of the stream was answered once the timers and promises settled. */
+async function isAnswered(next: Promise<unknown>): Promise<boolean> {
+  let answered = false;
+  void next.then(() => (answered = true));
+  await settle();
+  return answered;
 }
 
 function methodsOf(received: EventStreamNotification[]): string[] {
@@ -333,6 +342,286 @@ describe('EventStream', () => {
       expect(reauthorize).toHaveBeenCalledTimes(2);
       expect(methodsOf(received).filter((method) => method === 'active')).toHaveLength(1);
     });
+
+    describe('whose access cannot be checked, with events queued for a slow reader', () => {
+      async function slowReader(nextCheck: object) {
+        const { stream, buffer, reauthorize } = openable({}, { heartbeatMs: 310_000 });
+        reauthorize.mockResolvedValueOnce(failed).mockResolvedValueOnce(nextCheck);
+        const unread = new EventStream({
+          ...(stream as unknown as { options: EventStreamOptions }).options,
+          signal: undefined,
+        });
+        await unread.open();
+        await unread.offer(buffer.append(occurrence('evt_queued')));
+        await settle(310_000);
+        const reader = unread[Symbol.asyncIterator]();
+        expect((await reader.next()).value?.method).toBe('notifications/events/active');
+        return { unread, reader };
+      }
+
+      it('holds the queued events, and sends them in order once a later check grants', async () => {
+        const { reader } = await slowReader(granted);
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await settle(310_000);
+        expect((await held).value?.params).toMatchObject({ eventId: 'evt_queued' });
+        expect((await reader.next()).value?.method).toBe('notifications/events/heartbeat');
+      });
+
+      it('drops the held events and sends terminated once a later check refuses', async () => {
+        const { reader } = await slowReader(refused);
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await settle(310_000);
+        expect((await held).value?.method).toBe('notifications/events/heartbeat');
+        expect((await reader.next()).value).toMatchObject({
+          method: 'notifications/events/terminated',
+          params: { error: accessRevoked },
+        });
+        expect((await reader.next()).done).toBe(true);
+      });
+
+      it('drops the held events when the stream ends before a check grants', async () => {
+        const { unread } = await slowReader(granted);
+
+        unread.close();
+        const queued: EventStreamNotification[] = [];
+        for await (const notification of unread) queued.push(notification);
+
+        expect(methodsOf(queued)).toEqual(['heartbeat']);
+      });
+    });
+  });
+
+  describe("of a WAG principal's reader", () => {
+    const entryRefused = { outcome: 'refused', reason: 'entry_disabled' };
+
+    it('checks the entry before every delivery, and ends with entry_disabled once it is not live', async () => {
+      let live = true;
+      const checkOwner = jest.fn().mockImplementation(async () => (live ? granted : entryRefused));
+      const { stream, buffer, received, reauthorize } = openable({}, { checkOwner });
+      await stream.open();
+
+      await stream.offer(buffer.append(occurrence('evt_live')));
+      await settle();
+      live = false;
+      await stream.offer(buffer.append(occurrence('evt_after_disable')));
+      await settle();
+
+      expect(checkOwner).toHaveBeenCalledTimes(3);
+      expect(reauthorize).not.toHaveBeenCalled();
+      expect(methodsOf(received)).toEqual(['active', 'event', 'terminated']);
+      expect(received[1].params).toMatchObject({ eventId: 'evt_live' });
+      expect(received[2].params).toEqual({ error: entryDisabled, _meta: META });
+      expect(stream.isClosed).toBe(true);
+    });
+
+    it('neither delivers nor ends while the entry cannot be checked, and reports the gap once it can', async () => {
+      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue(granted);
+      const { stream, buffer, received, warn } = openable({}, { checkOwner });
+      await stream.open();
+
+      await stream.offer(buffer.append(occurrence('evt_unchecked')));
+      expect(stream.isClosed).toBe(false);
+      expect(warn).toHaveBeenCalledWith('The owner of stream sub_stream could not be checked', failed.error);
+      await stream.offer(buffer.append(occurrence('evt_checked')));
+      await settle();
+
+      expect(methodsOf(received)).toEqual(['active', 'active', 'event']);
+      expect(received[1].params).toMatchObject({ truncated: true });
+      expect(received[2].params).toMatchObject({ eventId: 'evt_checked' });
+    });
+
+    it('checks the entry before each replayed occurrence of a cursor', async () => {
+      const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValueOnce(entryRefused);
+      const { stream: template, buffer } = openable();
+      const from = buffer.currentCursor();
+      buffer.append(occurrence('evt_replay_1'));
+      buffer.append(occurrence('evt_replay_2'));
+      const options = (template as unknown as { options: EventStreamOptions }).options;
+      const unread = new EventStream({ ...options, checkOwner, cursor: from, signal: undefined });
+
+      await unread.open();
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+    });
+
+    it('drops an event queued while the entry was live once a check before it is read refuses', async () => {
+      let live = true;
+      const checkOwner = jest.fn().mockImplementation(async () => (live ? granted : entryRefused));
+      const { stream: template, buffer } = openable();
+      const options = (template as unknown as { options: EventStreamOptions }).options;
+      const unread = new EventStream({ ...options, checkOwner, signal: undefined });
+      await unread.open();
+      await unread.offer(buffer.append(occurrence('evt_queued_while_live')));
+
+      live = false;
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+      expect(queued[1].params).toEqual({ error: entryDisabled, _meta: META });
+    });
+
+    it('reports the gap at the heartbeat whose check of the entry grants after one that could not be made', async () => {
+      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue(granted);
+      const { stream, buffer, received } = openable({}, { checkOwner });
+      await stream.open();
+
+      await stream.offer(buffer.append(occurrence('evt_unchecked')));
+      await settle(HEARTBEAT_MS);
+
+      expect(methodsOf(received)).toEqual(['active', 'active', 'heartbeat']);
+      expect(received[1].params).toMatchObject({ truncated: true });
+    });
+
+    it('keeps the cursor before replayed occurrences held back while the entry cannot be checked', async () => {
+      const checkOwner = jest.fn().mockResolvedValue(failed);
+      const { buffer } = openable();
+      const from = buffer.currentCursor();
+      buffer.append(occurrence('evt_replay_1'));
+      buffer.append(occurrence('evt_replay_2'));
+      const { stream, received } = openable({}, { checkOwner, buffer, cursor: from });
+
+      await stream.open();
+      await settle(HEARTBEAT_MS);
+
+      expect(methodsOf(received)).toEqual(['active', 'heartbeat']);
+      expect(received[1].params).toMatchObject({ cursor: from });
+      expect(buffer.currentCursor()).not.toBe(from);
+    });
+
+    it('does not call check() once the entry is not live', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      const checkOwner = jest.fn().mockResolvedValue(entryRefused);
+      const { stream, received } = openable({ check }, { checkOwner });
+      await stream.open();
+      const callsAtOpen = check.mock.calls.length;
+
+      await settle(30_000);
+
+      expect(check.mock.calls.length).toBe(callsAtOpen);
+      expect(received[received.length - 1].params).toEqual({ error: entryDisabled, _meta: META });
+      expect(stream.isClosed).toBe(true);
+    });
+    it('checks the entry before the first check(), and ends without calling it once the entry is not live', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      const checkOwner = jest.fn().mockResolvedValue(entryRefused);
+      const { stream, received } = openable({ check }, { checkOwner });
+
+      await stream.open();
+      await settle(30_000);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(received).toEqual([
+        { method: 'notifications/events/terminated', params: { error: entryDisabled, _meta: META } },
+      ]);
+      expect(stream.isClosed).toBe(true);
+    });
+
+    it('opens at the cursor of the request without calling check() while the entry cannot be checked', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue(granted);
+      const { stream, received } = openable({ check }, { checkOwner, cursor: '4', heartbeatMs: 60_000 });
+
+      await stream.open();
+      await settle();
+
+      expect(check).not.toHaveBeenCalled();
+      expect(stream.isClosed).toBe(false);
+      expect(received).toEqual([
+        { method: 'notifications/events/active', params: { cursor: '4', truncated: false, _meta: META } },
+      ]);
+
+      await settle(30_000);
+      expect(check).toHaveBeenCalledWith({ status: 'paid' }, '4', { maxEvents: 100 });
+      expect(methodsOf(received)).toEqual(['active', 'event']);
+    });
+
+    it('reports the gap once a check() turn finds the entry live after a published event was held back', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      let ownerCheck: typeof granted | typeof failed = granted;
+      const checkOwner = jest.fn().mockImplementation(async () => ownerCheck);
+      const { stream, buffer, received } = openable({ check }, { checkOwner, heartbeatMs: 60_000 });
+      await stream.open();
+      await settle();
+
+      ownerCheck = failed;
+      await stream.offer(buffer.append(occurrence('evt_unchecked')));
+      await settle();
+      ownerCheck = granted;
+      await settle(30_000);
+
+      expect(methodsOf(received)).toEqual(['active', 'event', 'active', 'event']);
+      expect(received[2].params).toMatchObject({ truncated: true });
+    });
+
+    describe('whose entry cannot be checked, with events queued for a slow reader', () => {
+      async function slowReader(checkOwner: jest.Mock) {
+        const { stream, buffer } = openable({}, { checkOwner });
+        const unread = new EventStream({
+          ...(stream as unknown as { options: EventStreamOptions }).options,
+          signal: undefined,
+        });
+        await unread.open();
+        await unread.offer(buffer.append(occurrence('evt_queued')));
+        await unread.offer(buffer.append(occurrence('evt_unchecked')));
+        return { unread, buffer, reader: unread[Symbol.asyncIterator]() };
+      }
+
+      it('holds the queued events, and sends them once a check of the next delivery grants', async () => {
+        const checkOwner = jest
+          .fn()
+          .mockResolvedValueOnce(granted)
+          .mockResolvedValueOnce(failed)
+          .mockResolvedValue(granted);
+        const { unread, buffer, reader } = await slowReader(checkOwner);
+
+        expect((await reader.next()).value?.method).toBe('notifications/events/active');
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await unread.offer(buffer.append(occurrence('evt_after_check')));
+        expect((await held).value?.params).toMatchObject({ eventId: 'evt_queued' });
+        expect((await reader.next()).value?.params).toMatchObject({ truncated: true });
+        expect((await reader.next()).value?.params).toMatchObject({ eventId: 'evt_after_check' });
+      });
+
+      it('checks the entry again at the heartbeat, and sends the held events once it grants', async () => {
+        const checkOwner = jest
+          .fn()
+          .mockResolvedValueOnce(granted)
+          .mockResolvedValueOnce(failed)
+          .mockResolvedValue(granted);
+        const { reader } = await slowReader(checkOwner);
+
+        await reader.next();
+        const held = reader.next();
+        expect(await isAnswered(held)).toBe(false);
+
+        await settle(HEARTBEAT_MS);
+        expect(checkOwner).toHaveBeenCalledTimes(4);
+        expect((await held).value?.params).toMatchObject({ eventId: 'evt_queued' });
+        expect((await reader.next()).value?.params).toMatchObject({ truncated: true });
+        expect((await reader.next()).value?.method).toBe('notifications/events/heartbeat');
+      });
+
+      it('drops the held events when the stream ends before a check grants', async () => {
+        const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValue(failed);
+        const { unread } = await slowReader(checkOwner);
+
+        unread.close();
+        const queued: EventStreamNotification[] = [];
+        for await (const notification of unread) queued.push(notification);
+
+        expect(methodsOf(queued)).toEqual(['active']);
+      });
+    });
   });
 
   describe('of an event with check()', () => {
@@ -485,6 +774,47 @@ describe('EventStream', () => {
 
       expect(methodsOf(received)).toEqual(['active', 'terminated']);
       expect(stream.isClosed).toBe(true);
+    });
+
+    it('drops the events still queued for a reader whose entry is refused, and still sends terminated', async () => {
+      const checkOwner = jest
+        .fn()
+        .mockResolvedValueOnce(granted)
+        .mockResolvedValueOnce(granted)
+        .mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      const { stream, buffer } = openable({}, { checkOwner });
+      const unread = new EventStream({
+        ...(stream as unknown as { options: EventStreamOptions }).options,
+        signal: undefined,
+      });
+      await unread.open();
+
+      await unread.offer(buffer.append(occurrence('evt_queued_1')));
+      await unread.offer(buffer.append(occurrence('evt_queued_2')));
+      await unread.offer(buffer.append(occurrence('evt_after_disable')));
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+      expect(queued[1].params).toEqual({ error: entryDisabled, _meta: META });
+    });
+
+    it('drops the events still queued for a reader whose access is revoked, and still sends terminated', async () => {
+      const { stream, buffer, reauthorize } = openable({}, { heartbeatMs: 310_000 });
+      reauthorize.mockResolvedValue(refused);
+      const unread = new EventStream({
+        ...(stream as unknown as { options: EventStreamOptions }).options,
+        signal: undefined,
+      });
+      await unread.open();
+
+      await unread.offer(buffer.append(occurrence('evt_queued')));
+      await settle(310_000);
+      const queued: EventStreamNotification[] = [];
+      for await (const notification of unread) queued.push(notification);
+
+      expect(methodsOf(queued)).toEqual(['active', 'terminated']);
+      expect(queued[1].params).toEqual({ error: accessRevoked, _meta: META });
     });
 
     it('ends when the request is cancelled, and tells who listens once', async () => {

@@ -64,7 +64,7 @@ export function wagReplayKey(entryId: string, jti: string): string {
 }
 
 /**
- * How long a claimed `jti` is kept, in seconds: until at least `exp` plus the clock tolerance plus 1 s, and at least 1 s.
+ * How long a claimed `jti` is kept, in seconds: `exp` plus twice the tolerance plus 1 s, for replicas up to the tolerance behind.
  * @experimental
  */
 export function wagReplayTtlSeconds(
@@ -72,7 +72,7 @@ export function wagReplayTtlSeconds(
   nowSeconds: number,
   toleranceSeconds: number = WAG_CLOCK_TOLERANCE_SECONDS,
 ): number {
-  return Math.max(1, Math.ceil(exp + toleranceSeconds + 1 - nowSeconds));
+  return Math.max(1, Math.ceil(exp + 2 * toleranceSeconds + 1 - nowSeconds));
 }
 
 /**

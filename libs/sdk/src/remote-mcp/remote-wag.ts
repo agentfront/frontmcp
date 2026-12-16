@@ -7,7 +7,6 @@ import {
   WAG_GRANT_PROFILE,
   WagTokenEndpointError,
   wagTokenEndpointProblem,
-  type TokenEndpointResponse,
 } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 import { isProduction } from '@frontmcp/utils';
@@ -15,7 +14,7 @@ import { isProduction } from '@frontmcp/utils';
 import type { FrontMcpLogger } from '../common';
 import type { RemoteDpopKey, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import { RemoteAuthError } from '../errors/remote.errors';
-import { firstJson, isResourceOf, wellKnownUrls } from './remote-oauth';
+import { firstJson, isSameUrl, wellKnownUrls } from './remote-oauth';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
 /** The identity a token is cached under when the config names none. */
@@ -33,8 +32,11 @@ const FIRST_BACKOFF_MS = 1_000;
 /** The longest wait between new tokens the remote keeps refusing, in milliseconds. */
 const MAX_BACKOFF_MS = 60_000;
 
-/** The most tokens one remote keeps, one per cache key. */
+/** The most tokens one remote keeps, one per cache key; refusal records are capped at the same count. */
 const MAX_CACHED_TOKENS = 1_000;
+
+/** A token endpoint's answer to a grant, with the `DPoP-Nonce` it sent. */
+type WagTokenAnswer = Awaited<ReturnType<typeof redeemWag>>;
 
 /** The authorization server a grant is presented to, found once per remote. */
 interface WagServer {
@@ -130,7 +132,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
 
   private identityOf(authInfo: Partial<AuthInfo> | undefined): string {
     if (!this.config.identity) return DEFAULT_WAG_IDENTITY;
-    const identity = this.config.identity(authInfo as AuthInfo | undefined);
+    const identity = this.config.identity(authInfo);
     if (typeof identity !== 'string' || identity.length === 0) {
       throw new RemoteAuthError(this.appId, 'remoteAuth.identity returned no identity for the call');
     }
@@ -147,9 +149,10 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     return fetch(input, withHeaders(init, { ...extra, authorization: `Bearer ${token.accessToken}` }));
   }
 
+  /** Ends the backoff only while `token` is the cached one: a success of an older token leaves a newer refusal's. */
   private accepted(cacheKey: string, token: WagToken, response: Response): Response {
     token.accepted = true;
-    this.backoffs.delete(cacheKey);
+    if (this.tokens.get(cacheKey)?.token === token) this.backoffs.delete(cacheKey);
     return response;
   }
 
@@ -157,8 +160,21 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   private refusedNew(cacheKey: string, response: Response): Response {
     const refusals = (this.backoffs.get(cacheKey)?.refusals ?? 0) + 1;
     const delay = Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** Math.min(refusals - 1, 16));
+    this.backoffs.delete(cacheKey);
+    if (this.backoffs.size >= MAX_CACHED_TOKENS) this.pruneBackoffs();
     this.backoffs.set(cacheKey, { refusals, retryAt: this.now() + delay });
     return response;
+  }
+
+  /** Drops the refusals whose wait ended over 60 s ago, then, while still full, the one refused longest ago. */
+  private pruneBackoffs(): void {
+    const forgetBefore = this.now() - MAX_BACKOFF_MS;
+    for (const [cacheKey, backoff] of this.backoffs) {
+      if (backoff.retryAt <= forgetBefore) this.backoffs.delete(cacheKey);
+    }
+    if (this.backoffs.size < MAX_CACHED_TOKENS) return;
+    const oldest = this.backoffs.keys().next().value;
+    if (oldest !== undefined) this.backoffs.delete(oldest);
   }
 
   private drop(cacheKey: string, token: WagToken): void {
@@ -174,7 +190,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   ): Promise<WagToken> {
     const cached = this.tokens.get(cacheKey);
     if (cached) {
-      const token = cached.token ?? (await cached.pending.catch(() => undefined));
+      const token = cached.token ?? (await cached.pending);
       if (token && token.freshUntil > this.now()) return token;
       if (this.tokens.get(cacheKey) === cached) this.tokens.delete(cacheKey);
       else if (this.tokens.has(cacheKey)) return this.tokenFor(cacheKey, server, identity, authInfo);
@@ -214,7 +230,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     authInfo: Partial<AuthInfo> | undefined,
   ): Promise<WagToken> {
     const key = await this.dpopKey();
-    let answer: TokenEndpointResponse;
+    let answer: WagTokenAnswer;
     try {
       answer = await this.redeem(server, identity, authInfo, key, this.tokenEndpointNonce);
     } catch (error) {
@@ -226,6 +242,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
         throw this.authErrorOf(retryError);
       });
     }
+    if (answer.dpopNonce) this.tokenEndpointNonce = answer.dpopNonce;
     return this.tokenOf(answer, key);
   }
 
@@ -236,7 +253,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     authInfo: Partial<AuthInfo> | undefined,
     key: RemoteDpopKey | undefined,
     nonce: string | undefined,
-  ): Promise<TokenEndpointResponse> {
+  ): Promise<WagTokenAnswer> {
     const assertion = await this.assertionFor(server, identity, authInfo);
     return redeemWag({
       tokenEndpoint: server.tokenEndpoint,
@@ -260,18 +277,22 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
         audience: server.audience,
         resource: server.resource,
         identity,
-        authInfo: authInfo as AuthInfo | undefined,
+        authInfo,
       });
     } catch (error) {
       this.deps.logger?.warn(`The remoteAuth assertion callback for ${this.appId} failed: ${(error as Error).message}`);
       throw new RemoteAuthError(this.appId, 'the assertion callback failed, so no access token was asked for');
     }
-    const assertion = typeof answer === 'string' ? answer : (answer as { assertion?: unknown } | null)?.assertion;
-    const signedFor = typeof answer === 'string' ? DEFAULT_WAG_IDENTITY : (answer as { identity?: unknown }).identity;
+    // A grant returned as a plain string is the gateway's own
+    const result = typeof answer === 'string' ? { assertion: answer, identity: DEFAULT_WAG_IDENTITY } : answer;
+    if (typeof result !== 'object' || result === null) {
+      throw new RemoteAuthError(this.appId, 'the assertion callback returned no usable grant');
+    }
+    const { assertion, identity: signedFor } = result as { assertion?: unknown; identity?: unknown };
     if (typeof assertion !== 'string' || assertion.length === 0 || assertion.length > MAX_ASSERTION_LENGTH) {
       throw new RemoteAuthError(this.appId, 'the assertion callback returned no usable grant');
     }
-    if (typeof answer !== 'string' && signedFor !== identity) {
+    if (signedFor !== identity) {
       throw new RemoteAuthError(
         this.appId,
         'the assertion callback returned a grant for another identity than the call it was asked for',
@@ -280,7 +301,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     return assertion;
   }
 
-  private tokenOf(answer: TokenEndpointResponse, key: RemoteDpopKey | undefined): WagToken {
+  private tokenOf(answer: WagTokenAnswer, key: RemoteDpopKey | undefined): WagToken {
     const tokenType = typeof answer.token_type === 'string' ? answer.token_type.toLowerCase() : '';
     const expiresIn =
       typeof answer.expires_in === 'number' && Number.isFinite(answer.expires_in) && answer.expires_in > 0
@@ -338,20 +359,14 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     return this.server;
   }
 
-  /** Protected resource metadata, then the authorization server metadata whose `issuer` is the named one exactly. */
+  /** The remote URL under the token endpoint's https rule, its resource metadata, then the named server's metadata. */
   private async discoverServer(): Promise<WagServer> {
+    const remoteProblem = wagTokenEndpointProblem(this.remoteUrl, this.production());
+    if (remoteProblem) {
+      throw new RemoteAuthError(this.appId, `the remote URL ${remoteProblem}, so no grant is asked for it`);
+    }
     const remote = new URL(this.remoteUrl);
-    const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'));
-    if (!resourceMetadata) {
-      throw new RemoteAuthError(this.appId, 'the remote publishes no protected resource metadata, so no grant is sent');
-    }
-    const resource = resourceMetadata['resource'];
-    if (typeof resource !== 'string' || !isResourceOf(resource, remote)) {
-      throw new RemoteAuthError(
-        this.appId,
-        `the remote's protected resource metadata names no resource that is ${this.remoteUrl} or ${remote.origin}, so no grant is sent`,
-      );
-    }
+    const { resourceMetadata, resource } = await this.findResourceMetadata(remote);
     const servers = resourceMetadata['authorization_servers'];
     const named = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
     const configured = this.config.issuer;
@@ -394,7 +409,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       throw new RemoteAuthError(this.appId, `the token endpoint ${tokenEndpoint} ${endpointProblem}`);
     }
     const grantTypes = serverMetadata['grant_types_supported'];
-    if (Array.isArray(grantTypes) && !grantTypes.includes(JWT_BEARER_GRANT_TYPE)) {
+    if (grantTypes !== undefined && !(Array.isArray(grantTypes) && grantTypes.includes(JWT_BEARER_GRANT_TYPE))) {
       throw new RemoteAuthError(
         this.appId,
         `the authorization server ${issuer} does not list the jwt-bearer grant type, so no grant is sent`,
@@ -416,5 +431,26 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       }
     }
     return { tokenEndpoint, audience: issuer, resource };
+  }
+
+  /** The first resource metadata found; its `resource` must be the identifier its URL was built from (RFC 9728). */
+  private async findResourceMetadata(
+    remote: URL,
+  ): Promise<{ resourceMetadata: Record<string, unknown>; resource: string }> {
+    const metadataUrls = wellKnownUrls(remote, 'oauth-protected-resource');
+    for (const [index, metadataUrl] of metadataUrls.entries()) {
+      const resourceMetadata = await firstJson([metadataUrl]);
+      if (!resourceMetadata) continue;
+      const identifier = index === metadataUrls.length - 1 ? remote.origin : remote.href;
+      const resource = resourceMetadata['resource'];
+      if (typeof resource !== 'string' || !isSameUrl(resource, identifier)) {
+        throw new RemoteAuthError(
+          this.appId,
+          `the protected resource metadata at ${metadataUrl.href} names no resource that is ${identifier}, so no grant is sent`,
+        );
+      }
+      return { resourceMetadata, resource };
+    }
+    throw new RemoteAuthError(this.appId, 'the remote publishes no protected resource metadata, so no grant is sent');
   }
 }

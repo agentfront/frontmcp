@@ -26,6 +26,9 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 const REDIRECT_STATUS_MIN = 300;
 const REDIRECT_STATUS_MAX = 399;
 
+/** A token endpoint's answer, with the `DPoP-Nonce` it sent for the next proof. */
+type WagTokenEndpointAnswer = TokenEndpointResponse & { dpopNonce?: string };
+
 /**
  * Where and how a token request is sent.
  * @experimental
@@ -141,7 +144,7 @@ export function wagTokenEndpointProblem(url: string, production: boolean = isPro
  * new grant. With `dpopKey`, the request carries a DPoP proof, and `token_type` is `DPoP` when the token is bound.
  * @experimental
  */
-export async function redeemWag(redemption: WagRedemption): Promise<TokenEndpointResponse> {
+export async function redeemWag(redemption: WagRedemption): Promise<WagTokenEndpointAnswer> {
   const headers: Record<string, string> = { ...redemption.headers };
   if (redemption.dpopKey) {
     headers['dpop'] = await redemption.dpopKey.proof('POST', redemption.tokenEndpoint, {
@@ -191,7 +194,7 @@ export async function requestWag(request: WagRequest): Promise<TokenEndpointResp
 async function postWagTokenRequest(
   request: WagTokenEndpointRequest,
   body: URLSearchParams,
-): Promise<TokenEndpointResponse> {
+): Promise<WagTokenEndpointAnswer> {
   const problem = wagTokenEndpointProblem(request.tokenEndpoint, request.production ?? isProduction());
   if (problem) throw new Error(`The token endpoint ${problem}`);
   const response = await (request.fetch ?? fetch)(request.tokenEndpoint, {
@@ -208,16 +211,26 @@ async function postWagTokenRequest(
     await response.body?.cancel().catch(() => undefined);
     throw new WagTokenEndpointError(response.status, undefined, undefined);
   }
-  const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok || typeof answer['access_token'] !== 'string' || answer['access_token'].length === 0) {
+  const parsed: unknown = await response.json().catch(() => undefined);
+  const answer = isJsonObject(parsed) ? parsed : {};
+  const dpopNonce = response.headers.get('dpop-nonce') ?? undefined;
+  if (!response.ok || !isNonEmptyString(answer['access_token']) || !isNonEmptyString(answer['token_type'])) {
     throw new WagTokenEndpointError(
       response.status,
       response.ok ? 'invalid_response' : wagRemoteErrorCode(answer['error']),
       wagRemoteErrorText(answer['error_description']),
-      response.headers.get('dpop-nonce') ?? undefined,
+      dpopNonce,
     );
   }
-  return answer as unknown as TokenEndpointResponse;
+  return { ...(answer as unknown as TokenEndpointResponse), dpopNonce };
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
 }
 
 function wagTokenEndpointRefusal(status: number, error?: string, errorDescription?: string): string {

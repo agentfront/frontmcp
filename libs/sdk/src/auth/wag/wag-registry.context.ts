@@ -106,7 +106,7 @@ export class ContextWagRegistry implements WagRegistryApi {
       ...(tenant !== undefined && { tenant }),
       registryAdmin: kind === 'person' && sub !== '' && (await this.passesAdmins(evaluation)),
       requestId: ctx.requestId,
-      confirm: (prompt) => this.confirm(prompt),
+      confirm: (prompt, writeKey) => this.confirm(prompt, writeKey),
     };
   }
 
@@ -118,8 +118,8 @@ export class ContextWagRegistry implements WagRegistryApi {
     }
   }
 
-  /** Ask the person by form elicitation; a client that cannot show one is refused. */
-  private async confirm(prompt: string): Promise<boolean> {
+  /** Ask the person by form elicitation, one answer per write; a client that cannot show one is refused. */
+  private async confirm(prompt: string, writeKey: string): Promise<boolean> {
     const { ctx } = this;
     if (!this.deps.asksByFormElicitation(ctx)) {
       throw new RegistryForbiddenError(
@@ -130,7 +130,7 @@ export class ContextWagRegistry implements WagRegistryApi {
     if (exchange) {
       const answer = exchange.resolveElicitation(
         { message: prompt, requestedSchema: { type: 'object', properties: {} }, mode: 'form' },
-        'wag-registry-confirm',
+        `wag-registry-confirm:${writeKey}`,
       );
       return answer.status === 'accept';
     }

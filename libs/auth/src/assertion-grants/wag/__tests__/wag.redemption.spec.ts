@@ -47,6 +47,12 @@ describe('wagReplayTtlSeconds', () => {
     expect(wagReplayTtlSeconds(exp, now)).toBeGreaterThanOrEqual(exp + 30 - now);
   });
 
+  it('keeps it until a replica whose clock is up to the tolerance behind stops accepting the grant', () => {
+    const now = 1_000_000;
+    const exp = now + 5;
+    expect(wagReplayTtlSeconds(exp, now)).toBeGreaterThan(exp + 30 + 30 - now);
+  });
+
   it('keeps it at least 1 s', () => {
     expect(wagReplayTtlSeconds(100, 1_000_000)).toBe(1);
   });

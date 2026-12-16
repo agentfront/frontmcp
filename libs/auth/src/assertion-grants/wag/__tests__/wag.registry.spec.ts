@@ -31,6 +31,7 @@ import {
 import { wagRegistryRuleScopes, wagStoredEntryPolicy } from '../wag.registry.rules';
 import type { WagRegistryActor, WagRegistryAuditRecord, WagStoredEntry } from '../wag.registry.types';
 import { WAG_ENTRY_BINDING_KEY_PREFIX } from '../wag.store';
+import type { WagGrantEntry } from '../wag.types';
 import { WagVerifier } from '../wag.verifier';
 
 const WIP = 'https://wip.example.com';
@@ -197,6 +198,38 @@ describe('WagRegistry tenant rules', () => {
     expect(entry.status).toBe('pending');
   });
 
+  it("stores an audTenants entry of the caller's tenant without a tenant, and shows it to that tenant only", async () => {
+    const { registry } = await harness();
+
+    const { entry } = await registry.add(tenantAdmin('A'), tenantEntry({ audTenants: { 'acme-prod': 'A' } }));
+
+    expect(entry.tenant).toBeUndefined();
+    expect(await registry.get(tenantAdmin('A'), 'acme')).toMatchObject({ audTenants: { 'acme-prod': 'A' } });
+    expect(await registry.get(tenantAdmin('B'), 'acme')).toBeUndefined();
+  });
+
+  it('refuses a tenant that auth.tenant does not read back from the tokens', async () => {
+    const { registry } = await harness({ tenantReadsBack: (tenant) => tenant === 'A' });
+
+    expect(await problemsOf(registry.add(admin(), adminEntry({ tenant: 'B' })))).toEqual([
+      "auth.tenant does not read the tenant 'B' back from the tokens of this entry",
+    ]);
+    expect(await problemsOf(registry.add(admin(), adminEntry({ tenant: 'A' })))).toBe('accepted');
+  });
+
+  it('updates an entry whose stored tenant is no longer read back, and refuses a tenant the patch adds', async () => {
+    let readable = ['A'];
+    const { registry } = await harness({ tenantReadsBack: (tenant) => readable.includes(tenant) });
+    await registry.add(admin(), adminEntry({ audTenants: { 'acme-prod': 'A' } }));
+    readable = [];
+
+    expect(await problemsOf(registry.update(admin(), 'acme', { scopes: ['tickets:read'] }))).toBe('accepted');
+    const addsTenant = { audTenants: { 'acme-prod': 'A', 'acme-stage': 'B' } };
+    expect(await problemsOf(registry.update(admin(), 'acme', addsTenant))).toEqual([
+      "auth.tenant does not read the tenant 'B' back from the tokens of this entry",
+    ]);
+  });
+
   it("hides another tenant's entry from a tenant admin", async () => {
     const { registry } = await harness();
     await registry.add(tenantAdmin('A'), tenantEntry());
@@ -356,6 +389,81 @@ describe('WagRegistry write rules', () => {
   });
 });
 
+describe('WagRegistry confirmations', () => {
+  it('names each write, and the version it changes, in what the person confirms', async () => {
+    const writeKeys: string[] = [];
+    const recording = admin({
+      confirm: async (_prompt, writeKey) => {
+        writeKeys.push(writeKey);
+        return true;
+      },
+    });
+    const { registry } = await harness();
+    await registry.add(recording, adminEntry());
+    await registry.disable(recording, 'acme');
+    await registry.approve(recording, 'acme');
+    await registry.disable(recording, 'acme');
+
+    expect(new Set(writeKeys).size).toBe(4);
+  });
+
+  it('refuses a confirmed change or approval when the entry changed before it was written', async () => {
+    const { registry } = await harness();
+    await registry.add(admin(), adminEntry());
+    const racingScopes = admin({
+      confirm: async () => {
+        await registry.update(admin(), 'acme', { scopes: ['tickets:read'] });
+        return true;
+      },
+    });
+
+    await expect(registry.update(racingScopes, 'acme', { maxAgents: 2 })).rejects.toThrow(
+      'changed while the write was confirmed',
+    );
+    await registry.disable(admin(), 'acme');
+    await expect(registry.approve(racingScopes, 'acme')).rejects.toThrow('changed while the write was confirmed');
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'disabled', scopes: ['tickets:read'] });
+    expect(await registry.get(admin(), 'acme')).not.toHaveProperty('maxAgents');
+  });
+
+  it('carries out a confirmed disable, and a change of other fields, when a status change raced it', async () => {
+    const { registry } = await harness();
+    await registry.add(admin(), adminEntry());
+    const updatingFirst = admin({
+      confirm: async () => {
+        await registry.update(admin(), 'acme', { scopes: ['tickets:read'] });
+        return true;
+      },
+    });
+    const disablingFirst = admin({
+      confirm: async () => {
+        await registry.disable(admin(), 'acme');
+        return true;
+      },
+    });
+
+    await expect(registry.disable(updatingFirst, 'acme')).resolves.toMatchObject({ status: 'disabled' });
+    await registry.approve(admin(), 'acme');
+    await expect(registry.update(disablingFirst, 'acme', { maxAgents: 2 })).resolves.toMatchObject({
+      status: 'disabled',
+      maxAgents: 2,
+    });
+  });
+
+  it('keeps a committed write and its id when the audit sink fails', async () => {
+    const { registry, errors } = await harness({
+      audit: () => {
+        throw new Error('audit sink offline');
+      },
+    });
+
+    await expect(registry.add(admin(), adminEntry())).resolves.toMatchObject({ entry: { id: 'acme' } });
+
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ id: 'acme' });
+    expect(errors).toContain('The audit record of a committed WAG registry write was not written: audit sink offline');
+  });
+});
+
 describe('WagRegistry concurrent writes', () => {
   async function racingAdds(stores: [StorageAdapter, StorageAdapter]): Promise<PromiseSettledResult<unknown>[]> {
     const first = await harness({}, stores[0]);
@@ -408,7 +516,7 @@ describe('WagRegistry records', () => {
 
     await expect(registry.entriesFor(WIP)).rejects.toBeInstanceOf(RegistryUnreadableError);
     expect(errors.join('\n')).toContain('newer_schema');
-    await expect(registry.add(admin(), adminEntry())).rejects.toBeInstanceOf(RegistryConflictError);
+    await expect(registry.add(admin(), adminEntry())).rejects.toBeInstanceOf(RegistryUnreadableError);
   });
 
   it('does not use a record written without a valid MAC, nor one with a byte of tenant flipped', async () => {
@@ -446,6 +554,29 @@ describe('WagRegistry records', () => {
     now += 10_000;
     await registry.entriesFor(WIP);
     expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the record again after a read that overlapped a write of this instance', async () => {
+    const before = await harness({ macKey: PREVIOUS_MAC_KEY });
+    await before.registry.add(admin(), adminEntry());
+    const rotated = await harness(
+      { previousMacKeys: [PREVIOUS_MAC_KEY], options: { admins: [], maxStalenessSeconds: 60 } },
+      before.store,
+    );
+    const resealed = before.store.setIfEquals?.bind(before.store);
+    let disabledDuringRead = false;
+    jest.spyOn(before.store, 'setIfEquals').mockImplementation(async (key, expected, value, options) => {
+      if (!disabledDuringRead && key === wagRegistryIssuerKey(WIP)) {
+        disabledDuringRead = true;
+        await rotated.registry.disable(admin(), 'acme');
+        return false;
+      }
+      return (resealed as NonNullable<typeof resealed>)(key, expected, value, options);
+    });
+
+    await rotated.registry.entriesFor(WIP);
+
+    expect(await rotated.registry.isLive('acme', WIP)).toBe(false);
   });
 
   it('tells listeners which entries changed, so their keys are dropped', async () => {
@@ -489,7 +620,7 @@ describe('WagRegistry revisions', () => {
         'after restoring or flushing the token storage',
     ]);
     expect(await registry.isLive('other', OTHER_WIP)).toBe(true);
-    await expect(registry.approve(admin(), 'acme')).rejects.toBeInstanceOf(RegistryConflictError);
+    await expect(registry.approve(admin(), 'acme')).rejects.toBeInstanceOf(RegistryUnreadableError);
   });
 
   it('refuses the record it held before its own write when that record is put back', async () => {
@@ -639,6 +770,44 @@ describe('WagRegistry previous secrets', () => {
   });
 });
 
+describe('WagRegistry rotation sweep', () => {
+  it('seals id records again even when their issuer record already uses the current secret', async () => {
+    const before = await harness({ macKey: PREVIOUS_MAC_KEY });
+    await before.registry.add(admin(), adminEntry());
+    const issuerKey = wagRegistryIssuerKey(WIP);
+    await before.store.set(
+      issuerKey,
+      resealWagRegistryValue(issuerKey, (await before.store.get(issuerKey)) ?? '', MAC_KEY) ?? '',
+    );
+    const rotated = await harness({ previousMacKeys: [PREVIOUS_MAC_KEY] }, before.store);
+
+    await rotated.registry.disableOverlapsWithStatic();
+    expect(await rotated.registry.resealWithCurrentSecret()).toBe(0);
+
+    const current = await harness({}, before.store);
+    expect(await current.registry.get(admin(), 'acme')).toMatchObject({ id: 'acme' });
+  });
+
+  it('counts the values it could not seal again, and seals nothing without previous secrets', async () => {
+    const before = await harness({ macKey: PREVIOUS_MAC_KEY });
+    await before.registry.add(admin(), adminEntry());
+    const rotated = await harness({ previousMacKeys: [PREVIOUS_MAC_KEY] }, before.store);
+    jest.spyOn(before.store, 'setIfEquals').mockRejectedValue(new Error('connection reset'));
+
+    expect(await rotated.registry.resealWithCurrentSecret()).toBe(2);
+    expect(await (await harness({}, before.store)).registry.resealWithCurrentSecret()).toBe(0);
+  });
+
+  it('names the stored ids a static entry would take, removed ones included', async () => {
+    const { registry } = await harness();
+    await registry.add(admin(), adminEntry());
+    await registry.add(admin(), adminEntry({ id: 'gone', issuer: OTHER_WIP }));
+    await registry.remove(admin(), 'gone');
+
+    expect(await registry.storedIdsAmong(['acme', 'gone', 'fresh'])).toEqual(['acme', 'gone']);
+  });
+});
+
 describe('WagRegistry unreadable records', () => {
   it('answers a record that fails its checks as unknown, not as no entries, and logs it once', async () => {
     const { registry, store, errors } = await harness();
@@ -675,8 +844,8 @@ describe('WagRegistry unreadable records', () => {
       `The WAG registry record ${wagRegistryIssuerKey(WIP)} was not used (malformed): its entries are left out of the list`,
     );
     await expect(registry.get(admin(), 'acme')).rejects.toBeInstanceOf(RegistryUnreadableError);
-    await expect(registry.update(admin(), 'acme', { scopes: [] })).rejects.toBeInstanceOf(RegistryConflictError);
-    await expect(registry.disable(admin(), 'acme')).rejects.toBeInstanceOf(RegistryConflictError);
+    await expect(registry.update(admin(), 'acme', { scopes: [] })).rejects.toBeInstanceOf(RegistryUnreadableError);
+    await expect(registry.disable(admin(), 'acme')).rejects.toBeInstanceOf(RegistryUnreadableError);
     expect(await registry.disableOverlapsWithStatic()).toEqual([]);
   });
 
@@ -784,7 +953,7 @@ describe('WagRegistry pending entries', () => {
     }
   }
 
-  it('activates on a grant carrying the activation value under the discovered keys, then requires it', async () => {
+  it('names a grant carrying the activation value under the discovered keys, activates on request, then requires it', async () => {
     const { registry, audits } = await harness({ now: () => NOW_MS });
     const first = await registry.add(
       tenantAdmin('A'),
@@ -794,22 +963,20 @@ describe('WagRegistry pending entries', () => {
 
     expect(await refusal(verifier, await grant({ workspace: 'w1' }))).toBe('entry_pending');
     expect(await refusal(verifier, await grant({ workspace: 'w1', aud_tenant: 'guess' }))).toBe('entry_pending');
-    // Pending entries do not block each other, so a grant that matches both is ambiguous
+    // A grant carrying one pending entry's activation value reaches that entry, not another pending one it matches
     const second = await registry.add(
       tenantAdmin('A'),
       tenantEntry({ id: 'second', match: { claim: 'workspace', value: 'w1' } }),
     );
-    expect(await refusal(verifier, await grant({ workspace: 'w1', aud_tenant: first.activationValue }))).toBe(
-      'ambiguous_entry',
-    );
-
-    await registry.remove(tenantAdmin('A'), 'second');
-    const activated = await verifier.verify({
+    const verified = await verifier.verify({
       assertion: await grant({ workspace: 'w1', aud_tenant: first.activationValue }),
       audience: AS,
     });
-    expect(activated.entry.id).toBe('first');
+    expect(verified).toMatchObject({ entry: { id: 'first' }, activates: true });
     expect(fetched).toEqual([wagDiscoveryUrls(WIP)[0], JWKS_URI]);
+    expect(await registry.get(admin(), 'first')).toMatchObject({ status: 'pending' });
+
+    expect(await registry.activate(verified.entry, 'agent-1')).toBe(true);
     expect(audits.at(-1)).toMatchObject({ action: 'activate', actor: 'wag:first:agent-1' });
     expect(await registry.get(admin(), 'first')).toMatchObject({ status: 'active', requiresActivationAudTenant: true });
 
@@ -832,15 +999,64 @@ describe('WagRegistry pending entries', () => {
     );
     const verifier = new WagVerifier({ issuers: [], registry }, discoveryDeps());
 
-    await verifier.verify({
+    const firstGrant = await verifier.verify({
       assertion: await grant({ workspace: 'w1', aud_tenant: first.activationValue }),
       audience: AS,
     });
-    expect(await refusal(verifier, await grant({ team: 't1', aud_tenant: second.activationValue }))).toBe(
-      'entry_pending',
-    );
+    expect(await registry.activate(firstGrant.entry, 'agent-1')).toBe(true);
+    const secondGrant = await verifier.verify({
+      assertion: await grant({ team: 't1', aud_tenant: second.activationValue }),
+      audience: AS,
+    });
+    expect(secondGrant.activates).toBe(true);
+    expect(await registry.activate(secondGrant.entry, 'agent-1')).toBe(false);
     expect(errors.join('\n')).toContain("WAG registry entry 'second' stays pending");
     expect(await registry.get(admin(), 'second')).toMatchObject({ status: 'pending' });
+  });
+
+  it('resolves an approved entry before an overlapping pending one', async () => {
+    const { registry } = await harness({ now: () => NOW_MS });
+    await registry.add(tenantAdmin('A'), tenantEntry({ id: 'first', match: { claim: 'workspace', value: 'w1' } }));
+    await registry.add(tenantAdmin('A'), tenantEntry({ id: 'second', match: { claim: 'workspace', value: 'w1' } }));
+    await registry.approve(admin(), 'first');
+    const verifier = new WagVerifier({ issuers: [], registry }, discoveryDeps());
+
+    const verified = await verifier.verify({ assertion: await grant({ workspace: 'w1' }), audience: AS });
+    expect(verified.entry.id).toBe('first');
+    expect(verified.activates).toBeUndefined();
+  });
+
+  it('refuses a grant whose entry was disabled while its keys were fetched', async () => {
+    const { registry } = await harness({ now: () => NOW_MS });
+    await registry.add(admin(), adminEntry({ jwks: undefined, discovery: true }));
+    const deps = discoveryDeps();
+    const fetchKeys = deps.fetchFor();
+    const verifier = new WagVerifier(
+      { issuers: [], registry },
+      {
+        ...deps,
+        fetchFor: () => async (input: string | URL | Request) => {
+          if (String(input) === JWKS_URI) await registry.disable(admin(), 'acme');
+          return fetchKeys(input);
+        },
+      },
+    );
+
+    expect(await refusal(verifier, await grant())).toBe('entry_disabled');
+  });
+
+  it('activates only the version a grant verified under, and throws when the record cannot be read', async () => {
+    const { registry, store } = await harness({ now: () => NOW_MS });
+    await registry.add(tenantAdmin('A'), tenantEntry());
+    const [verifiedVersion] = await registry.entriesFor(WIP);
+    await registry.update(tenantAdmin('A'), 'acme', { scopes: ['tickets:read'] });
+    expect(await registry.activate(verifiedVersion as WagGrantEntry, 'agent-1')).toBe(false);
+
+    const [current] = await registry.entriesFor(WIP);
+    await store.set(wagRegistryIssuerKey(WIP), 'not json');
+    await expect(registry.activate(current as WagGrantEntry, 'agent-1')).rejects.toBeInstanceOf(
+      RegistryUnreadableError,
+    );
   });
 
   it('refuses a disabled entry before any fetch', async () => {

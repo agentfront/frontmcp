@@ -1,6 +1,7 @@
 import {
   base64urlDecode,
   base64urlEncode,
+  canonicalJson,
   randomBytes,
   randomUUID,
   sha256Base64url,
@@ -24,6 +25,7 @@ import {
   openWagRegistryRecord,
   resealWagRegistryValue,
   sealWagRegistryValue,
+  WAG_REGISTRY_ID_KEY_PREFIX,
   WAG_REGISTRY_ISSUER_KEY_PREFIX,
   WAG_REGISTRY_SCHEMA_VERSION,
   wagRegistryIdKey,
@@ -92,6 +94,8 @@ export interface WagRegistryDeps {
   production?: boolean;
   /** Whether the server writes a tenant into WAG tokens (`auth.tenant`); default true. */
   tenantsAllowed?: boolean;
+  /** Whether `auth.tenant` reads a tenant back from the WAG tokens that carry it; checked before every write. */
+  tenantReadsBack?: (tenant: string) => boolean;
 }
 
 interface CachedIssuer {
@@ -113,6 +117,10 @@ interface Change<T> {
   record: WagRegistryRecord;
   result: T;
   audit?: Omit<WagRegistryAuditRecord, 'time'>;
+  /** What the person confirms: the action, the entry and its version or content. */
+  writeKey?: string;
+  /** A retry after another write still carries out what was confirmed: true for disable and remove. */
+  confirmedWhateverTheVersion?: true;
 }
 
 /**
@@ -174,13 +182,15 @@ export class WagRegistry {
       throw new RegistryUnreadableError();
     }
     const entries = read.record.entries.map((stored) => this.grantEntryOf(stored));
-    this.remember(issuer, { raw: read.raw, revision: read.record.revision, checkedAt: this.now(), entries }, previous);
+    // A write this instance made while the record was read is newer, so the next lookup reads it again
+    const checkedAt = this.olderThanSeen(key, read.record.revision) ? Number.NEGATIVE_INFINITY : this.now();
+    this.remember(issuer, { raw: read.raw, revision: read.record.revision, checkedAt, entries }, previous);
     return entries;
   }
 
-  /** Whether an entry issues tokens; a static entry always does. */
-  statusOf(entry: WagGrantEntry): WagEntryStatus {
-    return this.storedOf.get(entry)?.status ?? 'active';
+  /** Whether a stored entry issues tokens; undefined for an entry this registry does not hold, such as a static one. */
+  statusOf(entry: WagGrantEntry): WagEntryStatus | undefined {
+    return this.storedOf.get(entry)?.status;
   }
 
   /** The `aud_tenant` rule of a stored entry that has an activation value. */
@@ -190,18 +200,15 @@ export class WagRegistry {
     return { sha256: stored.activationSha256, required: stored.requiresActivationAudTenant === true };
   }
 
-  /**
-   * Activate a pending entry for a grant that passed every check and carried its activation value, after the overlap
-   * checks against active and static entries; false (and an error log) when they fail.
-   */
+  /** Activate a pending entry at the verified version after the overlap checks; false on a conflict, a throw on a read failure. */
   async activate(entry: WagGrantEntry, grantSubject: string, requestId?: string): Promise<boolean> {
     const stored = this.storedOf.get(entry);
     if (stored?.status !== 'pending') return false;
     try {
       return await this.mutate(stored.issuer, (record) => {
         const current = record.entries.find((candidate) => candidate.id === stored.id);
-        if (current?.status !== 'pending' || current.activationSha256 !== stored.activationSha256) {
-          throw new RegistryConflictError(`registry entry '${stored.id}' is no longer pending`);
+        if (current?.status !== 'pending' || current.version !== stored.version) {
+          throw new RegistryConflictError(`registry entry '${stored.id}' is no longer pending at that version`);
         }
         const conflict = this.conflictWithOthers(current, record);
         if (conflict) throw new RegistryConflictError(conflict);
@@ -219,6 +226,7 @@ export class WagRegistry {
         };
       });
     } catch (error) {
+      if (!(error instanceof RegistryConflictError)) throw error;
       this.logger.error(
         `WAG registry entry '${stored.id}' stays pending: a grant carried its activation value, but ${errorText(error)}`,
       );
@@ -267,10 +275,15 @@ export class WagRegistry {
             record: withEntry(record, created),
             result: created,
             audit: auditOf('add', actor.sub, null, created, actor.requestId, actor.tenant),
+            writeKey: writeKeyOf('add', entry.id, entry),
           };
         },
-        () =>
-          this.confirm(actor, `Add the workload identity provider '${entry.issuer}' as registry entry '${entry.id}'?`),
+        (writeKey) =>
+          this.confirm(
+            actor,
+            `Add the workload identity provider '${entry.issuer}' as registry entry '${entry.id}'?`,
+            writeKey,
+          ),
       );
       return { entry: stored, ...(activationValue !== undefined && { activationValue }) };
     } catch (error) {
@@ -305,9 +318,10 @@ export class WagRegistry {
           record: withEntry(record, after),
           result: after,
           audit: auditOf('update', actor.sub, current, after, actor.requestId, actor.tenant),
+          writeKey: writeKeyOf('update', id, checked.entry),
         };
       },
-      () => this.confirm(actor, `Change registry entry '${id}'?`),
+      (writeKey) => this.confirm(actor, `Change registry entry '${id}'?`, writeKey),
     );
   }
 
@@ -333,9 +347,10 @@ export class WagRegistry {
           record: withEntry(record, after),
           result: after,
           audit: auditOf('approve', actor.sub, current, after, actor.requestId, actor.tenant),
+          writeKey: writeKeyOf('approve', id, current.version),
         };
       },
-      () => this.confirm(actor, `Approve registry entry '${id}', so it issues tokens?`),
+      (writeKey) => this.confirm(actor, `Approve registry entry '${id}', so it issues tokens?`, writeKey),
     );
   }
 
@@ -357,9 +372,11 @@ export class WagRegistry {
           record: withEntry(record, after),
           result: after,
           audit: auditOf('disable', actor.sub, current, after, actor.requestId, actor.tenant),
+          writeKey: writeKeyOf('disable', id, current.version),
+          confirmedWhateverTheVersion: true,
         };
       },
-      () => this.confirm(actor, `Disable registry entry '${id}'? Its tokens stop working.`),
+      (writeKey) => this.confirm(actor, `Disable registry entry '${id}'? Its tokens stop working.`, writeKey),
     );
   }
 
@@ -375,9 +392,11 @@ export class WagRegistry {
           record: { ...record, entries: record.entries.filter((entry) => entry.id !== id) },
           result: undefined,
           audit: auditOf('remove', actor.sub, current, null, actor.requestId, actor.tenant),
+          writeKey: writeKeyOf('remove', id, current.version),
+          confirmedWhateverTheVersion: true,
         };
       },
-      () => this.confirm(actor, `Remove registry entry '${id}'? Its id cannot be used again.`),
+      (writeKey) => this.confirm(actor, `Remove registry entry '${id}'? Its id cannot be used again.`, writeKey),
     );
     await this.tombstone(id, issuer);
   }
@@ -445,7 +464,49 @@ export class WagRegistry {
     return disabled;
   }
 
+  /** Seal every issuer and id record found under a previous secret again; returns how many are still not on the current one. */
+  async resealWithCurrentSecret(): Promise<number> {
+    if (this.macKeys.length === 1) return 0;
+    let notResealed = 0;
+    for (const key of await this.deps.store.keys(`${WAG_REGISTRY_ISSUER_KEY_PREFIX}*`)) {
+      if (!(await this.sealedWithCurrentSecret(key, openWagRegistryRecord))) notResealed++;
+    }
+    for (const key of await this.deps.store.keys(`${WAG_REGISTRY_ID_KEY_PREFIX}*`)) {
+      if (!(await this.sealedWithCurrentSecret(key, openWagRegistryIdRecord))) notResealed++;
+    }
+    return notResealed;
+  }
+
+  /** The ids among `ids` that a stored entry holds or held, which a static entry cannot take. */
+  async storedIdsAmong(ids: readonly string[]): Promise<string[]> {
+    const taken: string[] = [];
+    for (const id of ids) {
+      if (await this.deps.store.exists(wagRegistryIdKey(id))) taken.push(id);
+    }
+    return taken;
+  }
+
   // Internals
+
+  /** Whether the value at `key` is sealed with the current secret, after sealing it again when a previous one did. */
+  private async sealedWithCurrentSecret(
+    key: string,
+    open: (
+      key: string,
+      raw: string,
+      macKeys: readonly Uint8Array[],
+    ) => { problem: string } | { sealedWithPreviousKey: boolean },
+  ): Promise<boolean> {
+    const raw = await this.deps.store.get(key);
+    if (raw === null) return true;
+    const opened = open(key, raw, this.macKeys);
+    if ('problem' in opened) {
+      this.logger.error(`The WAG registry value ${key} was not sealed again (${opened.problem})`);
+      return false;
+    }
+    if (!opened.sealedWithPreviousKey) return true;
+    return (await this.resealValue(key, raw)) !== undefined;
+  }
 
   private async disableAll(issuer: string, ids: readonly string[]): Promise<string[]> {
     const audits: Array<Omit<WagRegistryAuditRecord, 'time'>> = [];
@@ -504,15 +565,24 @@ export class WagRegistry {
   private async mutate<T>(
     issuer: string,
     change: (record: WagRegistryRecord) => Change<T>,
-    beforeFirstWrite?: () => Promise<void>,
+    beforeFirstWrite?: (writeKey: string) => Promise<void>,
   ): Promise<T> {
     const key = wagRegistryIssuerKey(issuer);
+    let confirmedKey: string | undefined;
     for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
       const raw = await this.deps.store.get(key);
       const opened = raw === null ? undefined : this.openForWrite(key, raw);
       const current = opened?.record ?? emptyRecord(issuer);
-      const { record, result, audit } = change(current);
-      if (attempt === 0 && beforeFirstWrite) await beforeFirstWrite();
+      const { record, result, audit, writeKey = issuer, confirmedWhateverTheVersion } = change(current);
+      if (attempt === 0 && beforeFirstWrite) {
+        await beforeFirstWrite(writeKey);
+        confirmedKey = writeKey;
+      }
+      if (confirmedKey !== undefined && !confirmedWhateverTheVersion && writeKey !== confirmedKey) {
+        throw new RegistryConflictError(
+          'The registry entry changed while the write was confirmed; try the write again',
+        );
+      }
       // Above the newest revision seen, so a record that went missing is never written below it
       const revision = Math.max(current.revision, this.newestRevisions.get(key) ?? 0) + 1;
       const next: WagRegistryRecord = { ...record, schemaVersion: WAG_REGISTRY_SCHEMA_VERSION, revision };
@@ -545,7 +615,7 @@ export class WagRegistry {
   private openForWrite(key: string, raw: string): OpenedRecord {
     const opened = this.openStored(key, raw, 'writes to its issuer are refused');
     if (opened) return opened;
-    throw new RegistryConflictError('The registry record of this issuer cannot be read; see the server log');
+    throw new RegistryUnreadableError();
   }
 
   /**
@@ -728,7 +798,9 @@ export class WagRegistry {
   }
 
   private visibleTo(actor: WagRegistryActor, entry: WagStoredEntry): boolean {
-    return actor.registryAdmin || (actor.tenant !== undefined && entry.tenant === actor.tenant);
+    if (actor.registryAdmin) return true;
+    const tenants = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
+    return actor.tenant !== undefined && tenants.length > 0 && tenants.every((tenant) => tenant === actor.tenant);
   }
 
   private assertPerson(actor: WagRegistryActor): void {
@@ -747,8 +819,8 @@ export class WagRegistry {
     if (!actor.confirm) throw new RegistryForbiddenError('A registry write needs the person to confirm it');
   }
 
-  private async confirm(actor: WagRegistryActor, prompt: string): Promise<void> {
-    const confirmed = await actor.confirm?.(prompt);
+  private async confirm(actor: WagRegistryActor, prompt: string, writeKey: string): Promise<void> {
+    const confirmed = await actor.confirm?.(prompt, writeKey);
     if (confirmed !== true) throw new RegistryForbiddenError('The person did not confirm the registry write');
   }
 
@@ -759,6 +831,7 @@ export class WagRegistry {
       tenantScopes: fromRegistry ?? this.deps.allowedScopes,
       maxAccessTokenTtlSeconds: this.deps.maxAccessTokenTtlSeconds,
       tenantsAllowed: this.deps.tenantsAllowed !== false,
+      ...(this.deps.tenantReadsBack !== undefined && { tenantReadsBack: this.deps.tenantReadsBack }),
       ...(this.deps.production !== undefined && { production: this.deps.production }),
     };
   }
@@ -802,10 +875,18 @@ export class WagRegistry {
     for (const listener of this.changeListeners) listener(changed);
   }
 
+  /** Emit the audit record of a committed write; a failing sink is logged, since the write stands. */
   private emitAudit(audit: Omit<WagRegistryAuditRecord, 'time'>): void {
     const record: WagRegistryAuditRecord = { ...audit, time: this.isoNow() };
-    if (this.deps.audit) this.deps.audit(record);
-    else this.logger.info(`WAG registry write ${JSON.stringify(record)}`);
+    if (!this.deps.audit) {
+      this.logger.info(`WAG registry write ${JSON.stringify(record)}`);
+      return;
+    }
+    try {
+      this.deps.audit(record);
+    } catch (error) {
+      this.logger.error(`The audit record of a committed WAG registry write was not written: ${errorText(error)}`);
+    }
   }
 
   private isoNow(): string {
@@ -876,6 +957,11 @@ function auditOf(
     after,
     ...(requestId !== undefined && { requestId }),
   };
+}
+
+/** The key of one write a person confirms: its action, entry id, and the version or content it commits. */
+function writeKeyOf(action: WagRegistryAction, id: string, subject: unknown): string {
+  return sha256Base64url(canonicalJson([action, id, subject]));
 }
 
 function versionKey(entry: WagGrantEntry): string {

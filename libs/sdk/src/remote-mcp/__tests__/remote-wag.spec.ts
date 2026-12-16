@@ -37,6 +37,12 @@ interface FakeOptions {
   remoteAccepts?: (token: string) => boolean;
   /** The first MCP request a DPoP token makes is answered with `use_dpop_nonce`. */
   remoteAsksNonce?: boolean;
+  /** Serves the protected resource metadata at the origin's root instead of the remote's path. */
+  metadataAtRoot?: boolean;
+  /** The `resource` the protected resource metadata names; default: the remote's URL. */
+  resource?: string;
+  /** `grant_types_supported` of the authorization server, when it is not a list. */
+  grantTypesValue?: unknown;
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -75,15 +81,16 @@ function fakeNetwork(options: FakeOptions = {}) {
     const sent = await sentOf(input, init);
     asked.push(sent.url);
     const url = new URL(sent.url);
-    if (sent.url === 'https://mcp.example/.well-known/oauth-protected-resource/mcp') {
-      return json({ resource: REMOTE, authorization_servers: [named] });
+    const metadataPath = options.metadataAtRoot ? '' : '/mcp';
+    if (sent.url === `https://mcp.example/.well-known/oauth-protected-resource${metadataPath}`) {
+      return json({ resource: options.resource ?? REMOTE, authorization_servers: [named] });
     }
     if (url.pathname.startsWith('/.well-known/oauth-authorization-server')) {
       const issuer = `${url.origin}${url.pathname.slice('/.well-known/oauth-authorization-server'.length)}`;
       return json({
         issuer: options.metadataIssuer ?? issuer,
         token_endpoint: tokenEndpoint,
-        grant_types_supported: options.grantTypes ?? [JWT_BEARER_GRANT_TYPE],
+        grant_types_supported: options.grantTypesValue ?? options.grantTypes ?? [JWT_BEARER_GRANT_TYPE],
         ...(options.profiles !== null && {
           authorization_grant_profiles_supported: options.profiles ?? [WAG_GRANT_PROFILE],
         }),
@@ -256,6 +263,51 @@ describe('RemoteWagTokenSource: the authorization server a grant is for', () => 
     expect(tokenRequests).toHaveLength(0);
   });
 
+  it('refuses a grant_types_supported that is not a list, before calling the callback', async () => {
+    const { tokenRequests } = fakeNetwork({ grantTypesValue: JWT_BEARER_GRANT_TYPE });
+    const { source, assertion } = sourceOf();
+
+    await expect(call(source)).rejects.toThrow(/does not list the jwt-bearer grant type/);
+    expect(assertion).not.toHaveBeenCalled();
+    expect(tokenRequests).toHaveLength(0);
+  });
+
+  it("refuses metadata at the remote's path that names the origin as its resource", async () => {
+    const { tokenRequests } = fakeNetwork({ resource: 'https://mcp.example' });
+    const { source, assertion } = sourceOf();
+
+    await expect(call(source)).rejects.toThrow(/names no resource that is https:\/\/mcp\.example\/mcp/);
+    expect(assertion).not.toHaveBeenCalled();
+    expect(tokenRequests).toHaveLength(0);
+  });
+
+  it("asks for the origin when the origin's root metadata names it, and refuses root metadata naming the path", async () => {
+    const atOrigin = fakeNetwork({ metadataAtRoot: true, resource: 'https://mcp.example' });
+    await expect(call(sourceOf().source)).resolves.toMatchObject({ status: 200 });
+    expect(atOrigin.tokenRequests[0]?.form['resource']).toBe('https://mcp.example');
+    jest.restoreAllMocks();
+
+    const atPath = fakeNetwork({ metadataAtRoot: true });
+    await expect(call(sourceOf().source)).rejects.toThrow(/names no resource that is https:\/\/mcp\.example,/);
+    expect(atPath.tokenRequests).toHaveLength(0);
+  });
+
+  it.each([
+    ['a plain http remote in production', 'http://mcp.example/mcp', true],
+    ['a plain http loopback remote in production', 'http://127.0.0.1:4000/mcp', true],
+    ['a plain http remote on another host', 'http://mcp.example/mcp', false],
+  ])('refuses %s before any request', async (_case, remoteUrl, production) => {
+    const { asked } = fakeNetwork();
+    const assertion = grantCallback();
+    const source = new RemoteWagTokenSource('status', remoteUrl, { mode: 'wag', assertion }, { production });
+
+    await expect(source.send(remoteUrl, { method: 'POST' }, {})).rejects.toThrow(
+      /the remote URL must be an https URL.*, so no grant is asked for it/,
+    );
+    expect(asked).toHaveLength(0);
+    expect(assertion).not.toHaveBeenCalled();
+  });
+
   it('refuses a remote without protected resource metadata', async () => {
     jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 404 }));
     const { source, assertion } = sourceOf();
@@ -322,6 +374,37 @@ describe('RemoteWagTokenSource: the token request', () => {
     await expect(call(empty.source)).rejects.toThrow(/returned no usable grant/);
     await expect(call(failing.source)).rejects.toThrow(/the assertion callback failed/);
     expect(failing.warn).toHaveBeenCalledWith(expect.stringContaining('provider down'));
+  });
+
+  it('refuses a callback that returns null, or a plain string grant for a caller identity', async () => {
+    fakeNetwork();
+    const empty = sourceOf({ assertion: jest.fn(async () => null as never) });
+    const plain = sourceOf({ assertion: grantCallback(), identity: () => 'tenant-a' });
+
+    await expect(call(empty.source)).rejects.toThrow(RemoteAuthError);
+    await expect(call(empty.source)).rejects.toThrow(/returned no usable grant/);
+    await expect(call(plain.source)).rejects.toThrow(/a grant for another identity/);
+  });
+
+  it('gives the callers waiting on a failed token request its failure, without another grant', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    fakeNetwork({
+      tokenAnswer: async () => {
+        await held;
+        throw new TypeError('fetch failed');
+      },
+    });
+    const { source, assertion } = sourceOf();
+
+    const first = call(source);
+    const waiting = call(source);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+
+    await expect(first).rejects.toThrow('fetch failed');
+    await expect(waiting).rejects.toThrow('fetch failed');
+    expect(assertion).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a remote server's error code only when well formed, and cuts its description to one line of 200", async () => {
@@ -399,6 +482,31 @@ describe('RemoteWagTokenSource: DPoP-bound tokens', () => {
 
     expect(assertion).toHaveBeenCalledTimes(2);
     expect(tokenRequests.map((request) => request.form['assertion'])).toEqual(['wag-1', 'wag-2']);
+  });
+
+  it("uses the nonce a successful token answer sent for the next token request's proof", async () => {
+    let expectedNonce = 'as-nonce-1';
+    let issuedNonces = 1;
+    const { tokenRequests } = fakeNetwork({
+      tokenAnswer: (request, count) => {
+        if (decodeJwt(request.headers.get('dpop') ?? '')['nonce'] !== expectedNonce) {
+          return json({ error: 'use_dpop_nonce' }, 400, { 'DPoP-Nonce': expectedNonce });
+        }
+        expectedNonce = `as-nonce-${++issuedNonces}`;
+        return json({ access_token: `dpop-token-${count}`, token_type: 'DPoP', expires_in: 60 }, 200, {
+          'DPoP-Nonce': expectedNonce,
+        });
+      },
+    });
+    let clock = 1_000_000;
+    const { source } = sourceOf({ dpop: true }, { now: () => clock });
+
+    await expect(call(source)).resolves.toMatchObject({ status: 200 });
+    clock += 60_000;
+    await expect(call(source)).resolves.toMatchObject({ status: 200 });
+
+    expect(tokenRequests).toHaveLength(3);
+    expect(decodeJwt(tokenRequests[2]?.headers.get('dpop') ?? '')['nonce']).toBe('as-nonce-2');
   });
 
   it('refuses a DPoP token when no proof was sent', async () => {
@@ -547,6 +655,47 @@ describe('RemoteWagTokenSource: the token cache', () => {
       waits.push(expected);
     }
     expect(waits).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
+  });
+
+  it("keeps a newer token's backoff when a request with an older token succeeds later", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { fetchMock } = fakeNetwork({ remoteAccepts: (token) => token !== 'token-2' });
+    const network = fetchMock.getMockImplementation() as typeof fetch;
+    fetchMock.mockImplementation(async (input, init) => {
+      const isFirstToken = new Headers(init?.headers).get('authorization') === 'Bearer token-1';
+      if (String(input) === REMOTE && isFirstToken) await held;
+      return network(input, init);
+    });
+    const { source, assertion } = sourceOf({}, { now });
+
+    const slow = call(source);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    clock += 270_000;
+    await expect(call(source)).resolves.toMatchObject({ status: 401 });
+    release();
+    await expect(slow).resolves.toMatchObject({ status: 200 });
+
+    await expect(call(source)).rejects.toThrow(/no other one is asked for during the next 1 s/);
+    expect(assertion).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps at most 1000 refusal records, dropping the ones whose wait ended first', async () => {
+    fakeNetwork({ remoteAccepts: () => false });
+    const assertion = jest.fn(async (request: RemoteWagAssertionRequest) => ({
+      assertion: `wag-for-${request.identity}`,
+      identity: request.identity,
+    }));
+    const { source } = sourceOf({ assertion, identity: (authInfo) => `caller-${authInfo?.clientId}` }, { now });
+    const backoffs = (source as unknown as { backoffs: Map<string, unknown> }).backoffs;
+
+    await call(source, { clientId: 'early' });
+    clock += 120_000;
+    for (let index = 0; index < 1_000; index++) await call(source, { clientId: String(index) });
+
+    expect(backoffs.size).toBe(1_000);
+    expect([...backoffs.keys()].some((key) => key.includes('caller-early'))).toBe(false);
+    await expect(call(source, { clientId: '999' })).rejects.toThrow(/no other one is asked for/);
   });
 
   it('starts the backoff over once the remote accepts a token', async () => {

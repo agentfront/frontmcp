@@ -64,4 +64,24 @@ describe('eventSubscriberOf', () => {
 
     expect(identity?.subscriber).not.toHaveProperty('tenantId');
   });
+
+  it("stores the entry id and provider issuer of a WAG principal's subscription", () => {
+    const workload = { issuer: 'https://wip.acme.example', subject: 'agent-7', entry: 'acme-agents' };
+    const authInfo = {
+      clientId: 'wag:acme-agents:agent-7',
+      user: { sub: 'wag:acme-agents:agent-7', iss: 'https://mcp.example.com' },
+      extra: { principal: { kind: 'machine', sub: 'wag:acme-agents:agent-7', workload } },
+    };
+
+    expect(eventSubscriberOf(authInfo)?.subscriber.workload).toEqual({
+      entry: 'acme-agents',
+      issuer: 'https://wip.acme.example',
+    });
+  });
+
+  it("gives a person's subscription no workload", () => {
+    const authInfo = { ...signedIn, extra: { principal: { kind: 'person', sub: 'ada' } } };
+
+    expect(eventSubscriberOf(authInfo)?.subscriber).not.toHaveProperty('workload');
+  });
 });

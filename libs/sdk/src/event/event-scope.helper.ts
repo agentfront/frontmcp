@@ -19,7 +19,7 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
 import { ScopeEventPublisher } from './event-publisher';
-import { reauthorizeSubscriber } from './event-reauthorization';
+import { reauthorizeSubscriber, reauthorizeWorkloadOwner } from './event-reauthorization';
 import EventRegistry from './event.registry';
 import EventDeliverFlow from './flows/event-deliver.flow';
 import EventEndedFlow from './flows/event-ended.flow';
@@ -36,7 +36,7 @@ import { EventReplays } from './replay/event-replays';
 import { EventStreams } from './stream/event-streams';
 import { EventCallbackVerifier } from './subscription/event-callback-verifier';
 import { createEventSubscriptionStore } from './subscription/event-subscription-store.factory';
-import { accessRevokedError, terminateEventSubscription } from './subscription/event-subscription-termination';
+import { refusedAccessError, terminateEventSubscription } from './subscription/event-subscription-termination';
 import { EventSubscriptions } from './subscription/event-subscriptions';
 
 export interface RegisterEventCapabilitiesArgs {
@@ -213,14 +213,15 @@ async function enableWebhookDelivery(
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
     reauthorize: (event, record) =>
       reauthorizeSubscriber({ scope, event, subscriber: record.subscriber, arguments: record.arguments }),
-    terminate: (record) =>
+    checkOwner: (record) => reauthorizeWorkloadOwner(scope, record.subscriber),
+    terminate: (record, reason) =>
       terminateEventSubscription({
         subscriptions,
         outbox,
         metrics: eventRegistry.metrics,
         logger,
         subscription: record,
-        error: accessRevokedError(record.dialect),
+        error: refusedAccessError(record.dialect, reason),
       }),
     logger,
   });

@@ -47,6 +47,12 @@ export interface JobRunRecord {
   ownerSub?: string;
   /** Issuer of the token `ownerSub` came from; a run written by 1.12.0 has none, as a token without an issuer. */
   ownerIss?: string;
+  /**
+   * The Workload Identity Provider entry of an owner that is a WAG principal: the token's `wag.entry` and the
+   * provider's issuer. The run does not start once the entry is disabled or removed.
+   * @experimental
+   */
+  ownerWorkload?: { entry: string; issuer: string };
   /** SHA-256 (base64url) of the run token its anonymous starter got; the token itself is never stored. */
   runTokenHash?: string;
   state: JobExecutionState;

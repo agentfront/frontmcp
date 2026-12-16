@@ -232,6 +232,23 @@ describe('ID-JAG (SEP-990)', () => {
     await expect(redeem()).resolves.toMatchObject({ token_type: 'Bearer' });
   });
 
+  it('ignores a resource that is not a string in a JSON token request, as an ID-JAG takes none', async () => {
+    const response = await fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Basic ${Buffer.from(`${AGENT_ID}:${AGENT_SECRET}`).toString('base64')}`,
+      },
+      body: JSON.stringify({
+        grant_type: JWT_BEARER_GRANT_TYPE,
+        assertion: await signIdJag({ aud: `${baseUrl}`, scope: 'chat.read' }),
+        resource: null,
+      }),
+    });
+
+    expect(response.status).toBe(200);
+  });
+
   it('refuses a person sign-in whose subject starts with wag:, and signs in another', async () => {
     expect(await signInStatus(baseUrl, 'wag:acme:a1')).toBe(400);
     expect(await signInStatus(baseUrl, 'dana')).toBe(302);

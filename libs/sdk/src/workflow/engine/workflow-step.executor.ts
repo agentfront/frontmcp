@@ -15,6 +15,7 @@ import {
   toJobError,
   willRetryJobAttempt,
 } from '../../job/job-attempt';
+import { type RunOwnerRef } from '../../job/job-run-access';
 import { type JobRegistryInterface } from '../../job/job.registry';
 
 export interface WorkflowStepExecutorExtra {
@@ -28,6 +29,10 @@ export interface WorkflowStepExecutorExtra {
    * second, divergent notion of where roles live.
    */
   authoritiesContextBuilder?: AuthoritiesContextBuilder;
+  /** The stored owner of a detached run, whose WAG entry each step attempt checks; never a credential. */
+  runOwner?: RunOwnerRef;
+  /** The registrant of a workflow registered at runtime, whose WAG entry each step attempt checks. */
+  workflowRegistrant?: RunOwnerRef;
   /** The workflow the steps belong to, as hooks on `jobs:execute-job` see it in `state.workflow`. */
   workflowName?: string;
   /** The workflow run the steps belong to, as hooks on `jobs:execute-job` see it in `state.workflow`. */
@@ -110,8 +115,9 @@ export class WorkflowStepExecutor {
     timeout: number,
     attempt: number,
   ): Promise<unknown> {
-    const { context, contextProviders, authInfo, authoritiesContextBuilder, workflowName, workflowRunId, admission } =
+    const { context, contextProviders, authInfo, authoritiesContextBuilder, runOwner, workflowName, workflowRunId } =
       this.extra;
+    const { admission, workflowRegistrant } = this.extra;
     const abandon = new AbortController();
     const run = this.extra.signal;
 
@@ -138,6 +144,8 @@ export class WorkflowStepExecutor {
         context,
         contextProviders,
         authoritiesContextBuilder,
+        runOwner,
+        workflowRegistrant,
         workflow: { name: workflowName, stepId: step.id, runId: workflowRunId },
         signal: abandon.signal,
         admission,

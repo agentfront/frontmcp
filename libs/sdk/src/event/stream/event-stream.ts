@@ -48,8 +48,10 @@ export interface EventStreamOptions {
   reauthorizeEveryMs: number;
   /** Check the reader again: its event's `authorities`, then its `authorize()`. */
   reauthorize: () => Promise<EventReauthorization>;
-  /** The error a stream whose reader lost access ends with. */
-  accessRevoked: EventError;
+  /** Check a WAG reader's entry before each delivery; unset for a reader that is not a WAG principal. */
+  checkOwner?: () => Promise<EventReauthorization>;
+  /** The error a stream whose reader was refused ends with, for the refusal's reason. */
+  refusalError: (reason: string) => EventError;
   /** Ends the stream when the client cancels the request or disconnects. */
   signal: AbortSignal | undefined;
   logger: FrontMcpLogger;
@@ -69,10 +71,12 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private closed = false;
   private cursor: string | null;
   private lastAuthorizedAt = Date.now();
-  /** The last check of the reader's access could not be made: nothing is delivered until one is. */
+  /** The last check of the reader's access could not be made: nothing is delivered or dequeued until one is. */
   private accessUnchecked = false;
-  /** Published events were held back while the access was unchecked. */
+  /** Published events were held back while the access or the reader's entry was unchecked. */
   private withheld = false;
+  /** The last check of the reader's WAG entry could not be made: the queue is held until one grants. */
+  private ownerUnknown = false;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private checkTimer?: ReturnType<typeof setTimeout>;
   /** Offers are delivered one after the other, in the order they came; behind the replay while the stream opens. */
@@ -145,9 +149,13 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     return this.delivering;
   }
 
-  /** End the stream on the server's side: the client gets `terminated` with the reason, then the final frame. */
+  /** End a refused reader's stream: queued events are dropped, then `terminated` with the reason and the final frame. */
   terminate(error: EventError): void {
     if (this.closed) return;
+    const controlNotifications = this.queue.filter(
+      (notification) => notification.method !== EVENTS_NOTIFICATIONS.event,
+    );
+    this.queue.splice(0, this.queue.length, ...controlNotifications);
     this.push(EVENTS_NOTIFICATIONS.terminated, { error });
     this.close();
   }
@@ -180,12 +188,25 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     };
   }
 
-  /** The next queued notification, waiting for one while the stream is open. */
+  /** The next queued notification, waiting while the stream is open; an event waits while the reader is unchecked. */
   private async nextNotification(): Promise<IteratorResult<EventStreamNotification>> {
     for (;;) {
-      const queued = this.queue.shift();
-      if (queued) return { value: queued, done: false };
-      if (this.closed) return { value: undefined, done: true };
+      const head = this.queue[0];
+      const isEvent = head?.method === EVENTS_NOTIFICATIONS.event;
+      const isHeld = (this.accessUnchecked || this.ownerUnknown) && isEvent;
+      if (head && !isHeld) {
+        // A queued event leaves only while the reader's WAG entry is still live; a refusal replaces the queue
+        if (isEvent && !this.closed && !(await this.ownerAllows())) continue;
+        if (this.queue[0] !== head) continue;
+        this.queue.shift();
+        return { value: head, done: false };
+      }
+      if (this.closed) {
+        if (!head) return { value: undefined, done: true };
+        // A stream that ends while its reader is unchecked sends none of the events it held
+        this.queue.shift();
+        continue;
+      }
       await new Promise<void>((resolve) => (this.wake = resolve));
       this.wake = undefined;
     }
@@ -212,7 +233,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.cursor = read.events.length === 0 ? endCursor : cursor;
     this.pushActive(read.truncated || replayed.length < read.events.length);
     for (const buffered of replayed) await this.deliver(buffered);
-    this.cursor = endCursor;
+    // Events held back while the reader's entry was unchecked stay after the cursor, so a reconnect replays them
+    if (!this.withheld) this.cursor = endCursor;
     this.lastSequence = endSequence;
   }
 
@@ -223,6 +245,14 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       this.withheld = true;
       return;
     }
+    if (!(await this.ownerAllows())) {
+      this.withheld = true;
+      return;
+    }
+    if (this.withheld) {
+      this.withheld = false;
+      this.pushActive(true);
+    }
     this.lastSequence = buffered.sequence;
     const occurrence = await this.occurrenceFor(buffered);
     if (!occurrence) return;
@@ -231,9 +261,9 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.pushEvent(occurrence);
   }
 
-  /** Start a stream of an event with `check()`: ask it for the position or the backlog, then keep asking. */
+  /** Start a `check()` stream; while the reader's entry can't be checked, it confirms at the request's cursor. */
   private async openOnCheck(): Promise<void> {
-    const checked = await this.check();
+    const checked = (await this.ownerAllows()) ? await this.check() : undefined;
     this.pushActive(checked?.truncated === true);
     if (checked) this.pushChecked(checked);
     this.scheduleCheck(checked?.nextPollMs);
@@ -266,7 +296,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
 
   /** One turn of the `check()` loop: deliver what it found, report a gap, and schedule the next turn. */
   private async runCheck(): Promise<void> {
-    if (this.accessUnchecked) {
+    if (this.accessUnchecked || !(await this.ownerAllows())) {
       this.scheduleCheck(undefined);
       return;
     }
@@ -314,13 +344,15 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** The heartbeat: the cursor to persist while nothing happens, and the moment access is checked again. */
   private async beat(): Promise<void> {
     if (this.closed) return;
+    if (this.ownerUnknown) await this.ownerAllows();
+    if (this.closed) return;
     const now = Date.now();
     if (now - this.lastAuthorizedAt > this.options.reauthorizeEveryMs) {
       const check = await this.options
         .reauthorize()
         .catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
       if (check.outcome === 'refused') {
-        this.terminate(this.options.accessRevoked);
+        this.terminate(this.options.refusalError(check.reason));
         return;
       }
       if (check.outcome === 'failed') {
@@ -334,12 +366,43 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.push(EVENTS_NOTIFICATIONS.heartbeat, { cursor: this.cursor });
   }
 
+  /**
+   * Whether the reader's WAG entry lets the stream deliver now. An entry no longer live ends the stream; one that could
+   * not be checked delivers nothing, holds the queue until a check grants, and ends nothing.
+   */
+  private async ownerAllows(): Promise<boolean> {
+    const { checkOwner } = this.options;
+    if (!checkOwner) return true;
+    const check = await checkOwner().catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
+    if (check.outcome === 'granted') {
+      const wasUnknown = this.ownerUnknown;
+      this.ownerUnknown = false;
+      if (wasUnknown) this.reportWithheld();
+      this.wake?.();
+      return !this.closed;
+    }
+    if (check.outcome === 'refused') {
+      this.terminate(this.options.refusalError(check.reason));
+    } else {
+      this.ownerUnknown = true;
+      this.options.logger.warn(`The owner of stream ${this.subscription.id} could not be checked`, check.error);
+    }
+    return false;
+  }
+
   /** Deliver again after a check that could not be made; held-back events are reported as a gap from the cursor. */
   private resumeAfterCheck(): void {
     if (!this.accessUnchecked) return;
     this.accessUnchecked = false;
+    this.reportWithheld();
+  }
+
+  /** Report the events held back as a gap from the cursor, once both the access and the owner are checked. */
+  private reportWithheld(): void {
+    if (this.accessUnchecked || this.ownerUnknown) return;
     if (this.withheld) this.pushActive(true);
     this.withheld = false;
+    this.wake?.();
   }
 
   /** Queue the confirmation of the stream, or of a gap in it, with the cursor delivery continues from. */
