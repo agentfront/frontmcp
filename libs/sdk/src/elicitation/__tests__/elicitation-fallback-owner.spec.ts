@@ -170,6 +170,17 @@ describe('resolveElicitationOwner', () => {
     );
   });
 
+  it('is the principal with its issuer when its token comes from another issuer than the server’s own', () => {
+    const owner = (principalIssuer?: string) =>
+      resolveElicitationOwner({
+        authInfo: { sessionId: STATELESS_SESSION_ID, clientId: 'alice', extra: { principalIssuer } },
+      });
+
+    expect(owner()).toBe('principal:alice');
+    expect(owner('https://partner.example')).not.toBe(owner());
+    expect(owner('https://partner.example')).not.toBe(owner('https://other.example'));
+  });
+
   it('is undefined for an anonymous caller without a verified session', () => {
     expect([
       resolveElicitationOwner(undefined),

@@ -126,12 +126,25 @@ describe('budgets options', () => {
 describe('budgetCallerOf', () => {
   it('counts a signed-in user or an API key by its subject, whatever the session', () => {
     expect(budgetCallerOf(callerContext('user-1', 's1'))).toBe(budgetCallerOf(callerContext('user-1', 's2')));
-    expect(budgetCallerOf(callerContext('static:3f2a9c'))).toBe('subject:static:3f2a9c');
+    expect(budgetCallerOf(callerContext('static:3f2a9c'))).toBe('subject:principal:static:3f2a9c');
   });
 
   it('counts an anonymous caller by its verified session, and all anonymous callers without one together', () => {
     expect(budgetCallerOf(callerContext(undefined, 's1'))).toBe('session:s1');
     expect(budgetCallerOf(callerContext(undefined))).toBe('anonymous');
+  });
+  it('counts the same subject from another issuer as another caller', () => {
+    const withIssuer = (principalIssuer?: string) =>
+      ({
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => ({ authInfo: { user: { sub: 'user-1' }, extra: { principalIssuer } } }),
+      }) as unknown as Parameters<typeof budgetCallerOf>[0];
+
+    expect(budgetCallerOf(withIssuer())).toBe('subject:principal:user-1');
+    expect(budgetCallerOf(withIssuer('https://partner.example'))).not.toBe(budgetCallerOf(withIssuer()));
+    expect(budgetCallerOf(withIssuer('https://partner.example'))).not.toBe(
+      budgetCallerOf(withIssuer('https://other.example')),
+    );
   });
 });
 
