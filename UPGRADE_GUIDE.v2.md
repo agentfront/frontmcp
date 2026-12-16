@@ -2167,10 +2167,16 @@ rg -n "CodeCallPlugin|ResultHandlesPlugin|additionalIssuers|verifyIssuer: false|
 ```
 
 **Change:** nothing in code. Before the upgrade, let paused CodeCall runs finish or cancel them (`codecall.cancel`),
-let pending tool approval requests be decided or expire, and upgrade every replica together, at the start of a
-budget window where budgets apply: a retry that 2.0 receives for a run paused under 1.x starts a new run, so its
-completed calls run again. After it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect each
-signed-in caller's budgets to count from zero and a user another issuer named to consent and approve the client again.
+let pending tool approval requests be decided or expire, and upgrade every replica together, at the start of a budget
+window where budgets apply: a retry that 2.0 receives for a run paused under 1.x starts a new run, so its completed
+calls run again. After it, start a paused run again with `codecall.execute`, request an answer again for a new handle,
+and expect each signed-in caller's budgets to count from zero and a user another issuer named to consent and approve
+the client again.
+
+Until access tokens issued before the upgrade expire, a user another issuer named counts CodeCall budgets under
+the bare subject with such a token and under issuer and subject with a new one. Code that grants tool approvals
+through the ApprovalPlugin store passes `userId: approvalUserId(sub, { principalIssuer, tenant })`, not the bare
+`sub`: in 2.0 the store reads `userId` as that id.
 
 **Verify:** after the upgrade a signed-in user's new run pauses and resumes, a new handle reads back, and a second
 session of the same user shares its budget counts.
