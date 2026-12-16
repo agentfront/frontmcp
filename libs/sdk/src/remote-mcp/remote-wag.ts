@@ -7,7 +7,6 @@ import {
   WAG_GRANT_PROFILE,
   WagTokenEndpointError,
   wagTokenEndpointProblem,
-  type TokenEndpointResponse,
 } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 import { isProduction } from '@frontmcp/utils';
@@ -33,8 +32,11 @@ const FIRST_BACKOFF_MS = 1_000;
 /** The longest wait between new tokens the remote keeps refusing, in milliseconds. */
 const MAX_BACKOFF_MS = 60_000;
 
-/** The most tokens one remote keeps, one per cache key. */
+/** The most tokens one remote keeps, one per cache key; refusal records are capped at the same count. */
 const MAX_CACHED_TOKENS = 1_000;
+
+/** A token endpoint's answer to a grant, with the `DPoP-Nonce` it sent. */
+type WagTokenAnswer = Awaited<ReturnType<typeof redeemWag>>;
 
 /** The authorization server a grant is presented to, found once per remote. */
 interface WagServer {
@@ -147,9 +149,10 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     return fetch(input, withHeaders(init, { ...extra, authorization: `Bearer ${token.accessToken}` }));
   }
 
+  /** Ends the backoff only while `token` is the cached one: a success of an older token leaves a newer refusal's. */
   private accepted(cacheKey: string, token: WagToken, response: Response): Response {
     token.accepted = true;
-    this.backoffs.delete(cacheKey);
+    if (this.tokens.get(cacheKey)?.token === token) this.backoffs.delete(cacheKey);
     return response;
   }
 
@@ -157,8 +160,21 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   private refusedNew(cacheKey: string, response: Response): Response {
     const refusals = (this.backoffs.get(cacheKey)?.refusals ?? 0) + 1;
     const delay = Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** Math.min(refusals - 1, 16));
+    this.backoffs.delete(cacheKey);
+    if (this.backoffs.size >= MAX_CACHED_TOKENS) this.pruneBackoffs();
     this.backoffs.set(cacheKey, { refusals, retryAt: this.now() + delay });
     return response;
+  }
+
+  /** Drops the refusals whose wait ended over 60 s ago, then, while still full, the one refused longest ago. */
+  private pruneBackoffs(): void {
+    const forgetBefore = this.now() - MAX_BACKOFF_MS;
+    for (const [cacheKey, backoff] of this.backoffs) {
+      if (backoff.retryAt <= forgetBefore) this.backoffs.delete(cacheKey);
+    }
+    if (this.backoffs.size < MAX_CACHED_TOKENS) return;
+    const oldest = this.backoffs.keys().next().value;
+    if (oldest !== undefined) this.backoffs.delete(oldest);
   }
 
   private drop(cacheKey: string, token: WagToken): void {
@@ -174,7 +190,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   ): Promise<WagToken> {
     const cached = this.tokens.get(cacheKey);
     if (cached) {
-      const token = cached.token ?? (await cached.pending.catch(() => undefined));
+      const token = cached.token ?? (await cached.pending);
       if (token && token.freshUntil > this.now()) return token;
       if (this.tokens.get(cacheKey) === cached) this.tokens.delete(cacheKey);
       else if (this.tokens.has(cacheKey)) return this.tokenFor(cacheKey, server, identity, authInfo);
@@ -214,7 +230,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     authInfo: Partial<AuthInfo> | undefined,
   ): Promise<WagToken> {
     const key = await this.dpopKey();
-    let answer: TokenEndpointResponse;
+    let answer: WagTokenAnswer;
     try {
       answer = await this.redeem(server, identity, authInfo, key, this.tokenEndpointNonce);
     } catch (error) {
@@ -226,6 +242,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
         throw this.authErrorOf(retryError);
       });
     }
+    if (answer.dpopNonce) this.tokenEndpointNonce = answer.dpopNonce;
     return this.tokenOf(answer, key);
   }
 
@@ -236,7 +253,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     authInfo: Partial<AuthInfo> | undefined,
     key: RemoteDpopKey | undefined,
     nonce: string | undefined,
-  ): Promise<TokenEndpointResponse> {
+  ): Promise<WagTokenAnswer> {
     const assertion = await this.assertionFor(server, identity, authInfo);
     return redeemWag({
       tokenEndpoint: server.tokenEndpoint,
@@ -280,7 +297,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     return assertion;
   }
 
-  private tokenOf(answer: TokenEndpointResponse, key: RemoteDpopKey | undefined): WagToken {
+  private tokenOf(answer: WagTokenAnswer, key: RemoteDpopKey | undefined): WagToken {
     const tokenType = typeof answer.token_type === 'string' ? answer.token_type.toLowerCase() : '';
     const expiresIn =
       typeof answer.expires_in === 'number' && Number.isFinite(answer.expires_in) && answer.expires_in > 0

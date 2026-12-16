@@ -376,6 +376,27 @@ describe('RemoteWagTokenSource: the token request', () => {
     expect(failing.warn).toHaveBeenCalledWith(expect.stringContaining('provider down'));
   });
 
+  it('gives the callers waiting on a failed token request its failure, without another grant', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    fakeNetwork({
+      tokenAnswer: async () => {
+        await held;
+        throw new TypeError('fetch failed');
+      },
+    });
+    const { source, assertion } = sourceOf();
+
+    const first = call(source);
+    const waiting = call(source);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+
+    await expect(first).rejects.toThrow('fetch failed');
+    await expect(waiting).rejects.toThrow('fetch failed');
+    expect(assertion).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a remote server's error code only when well formed, and cuts its description to one line of 200", async () => {
     fakeNetwork({
       tokenAnswer: () => json({ error: 'Bad Thing', error_description: `line one\n${'x'.repeat(5_000)}` }, 400),
@@ -451,6 +472,31 @@ describe('RemoteWagTokenSource: DPoP-bound tokens', () => {
 
     expect(assertion).toHaveBeenCalledTimes(2);
     expect(tokenRequests.map((request) => request.form['assertion'])).toEqual(['wag-1', 'wag-2']);
+  });
+
+  it("uses the nonce a successful token answer sent for the next token request's proof", async () => {
+    let expectedNonce = 'as-nonce-1';
+    let issuedNonces = 1;
+    const { tokenRequests } = fakeNetwork({
+      tokenAnswer: (request, count) => {
+        if (decodeJwt(request.headers.get('dpop') ?? '')['nonce'] !== expectedNonce) {
+          return json({ error: 'use_dpop_nonce' }, 400, { 'DPoP-Nonce': expectedNonce });
+        }
+        expectedNonce = `as-nonce-${++issuedNonces}`;
+        return json({ access_token: `dpop-token-${count}`, token_type: 'DPoP', expires_in: 60 }, 200, {
+          'DPoP-Nonce': expectedNonce,
+        });
+      },
+    });
+    let clock = 1_000_000;
+    const { source } = sourceOf({ dpop: true }, { now: () => clock });
+
+    await expect(call(source)).resolves.toMatchObject({ status: 200 });
+    clock += 60_000;
+    await expect(call(source)).resolves.toMatchObject({ status: 200 });
+
+    expect(tokenRequests).toHaveLength(3);
+    expect(decodeJwt(tokenRequests[2]?.headers.get('dpop') ?? '')['nonce']).toBe('as-nonce-2');
   });
 
   it('refuses a DPoP token when no proof was sent', async () => {
@@ -599,6 +645,47 @@ describe('RemoteWagTokenSource: the token cache', () => {
       waits.push(expected);
     }
     expect(waits).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
+  });
+
+  it("keeps a newer token's backoff when a request with an older token succeeds later", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { fetchMock } = fakeNetwork({ remoteAccepts: (token) => token !== 'token-2' });
+    const network = fetchMock.getMockImplementation() as typeof fetch;
+    fetchMock.mockImplementation(async (input, init) => {
+      const isFirstToken = new Headers(init?.headers).get('authorization') === 'Bearer token-1';
+      if (String(input) === REMOTE && isFirstToken) await held;
+      return network(input, init);
+    });
+    const { source, assertion } = sourceOf({}, { now });
+
+    const slow = call(source);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    clock += 270_000;
+    await expect(call(source)).resolves.toMatchObject({ status: 401 });
+    release();
+    await expect(slow).resolves.toMatchObject({ status: 200 });
+
+    await expect(call(source)).rejects.toThrow(/no other one is asked for during the next 1 s/);
+    expect(assertion).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps at most 1000 refusal records, dropping the ones whose wait ended first', async () => {
+    fakeNetwork({ remoteAccepts: () => false });
+    const assertion = jest.fn(async (request: RemoteWagAssertionRequest) => ({
+      assertion: `wag-for-${request.identity}`,
+      identity: request.identity,
+    }));
+    const { source } = sourceOf({ assertion, identity: (authInfo) => `caller-${authInfo?.clientId}` }, { now });
+    const backoffs = (source as unknown as { backoffs: Map<string, unknown> }).backoffs;
+
+    await call(source, { clientId: 'early' });
+    clock += 120_000;
+    for (let index = 0; index < 1_000; index++) await call(source, { clientId: String(index) });
+
+    expect(backoffs.size).toBe(1_000);
+    expect([...backoffs.keys()].some((key) => key.includes('caller-early'))).toBe(false);
+    await expect(call(source, { clientId: '999' })).rejects.toThrow(/no other one is asked for/);
   });
 
   it('starts the backoff over once the remote accepts a token', async () => {
