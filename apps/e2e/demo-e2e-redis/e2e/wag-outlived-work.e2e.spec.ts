@@ -4,6 +4,9 @@
  * runs (a detached one too) and runtime-registered job run on the other. Needs Docker for the testcontainers Redis, and
  * is skipped with SKIP_REDIS_TESTS=1.
  */
+import Redis from 'ioredis';
+
+import { wagRegistryIssuerKey } from '@frontmcp/auth';
 import { expect, McpTestClient, TestServer, WebhookReceiver } from '@frontmcp/testing';
 import { generateStandardWebhookSecret } from '@frontmcp/utils';
 
@@ -55,7 +58,12 @@ interface OpenStream {
   close(): Promise<void>;
 }
 
-async function openStream(server: TestServer | undefined, token: string, name: string): Promise<OpenStream> {
+async function openStream(
+  server: TestServer | undefined,
+  token: string,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<OpenStream> {
   const controller = new AbortController();
   const response = await fetch(String(server?.info.baseUrl), {
     method: 'POST',
@@ -72,7 +80,7 @@ async function openStream(server: TestServer | undefined, token: string, name: s
       jsonrpc: '2.0',
       id: 'stream-1',
       method: 'events/stream',
-      params: { name, _meta: { 'io.modelcontextprotocol/protocolVersion': PROTOCOL } },
+      params: { name, arguments: args, _meta: { 'io.modelcontextprotocol/protocolVersion': PROTOCOL } },
     }),
   });
   const reader = response.body?.getReader();
@@ -106,6 +114,7 @@ async function openStream(server: TestServer | undefined, token: string, name: s
 
 describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
   let redis: RedisContainerInfo | undefined;
+  let redisClient: Redis | undefined;
   let first: TestServer | undefined;
   let second: TestServer | undefined;
   let receiver: WebhookReceiver;
@@ -118,6 +127,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     receiver = new WebhookReceiver({ secrets: [secret] });
     await receiver.start();
     redis = await startRedisContainer();
+    redisClient = new Redis(redis.url);
     first = await startWorkServer(redis.url);
     second = await startWorkServer(redis.url);
     rootToken = await personToken('root', { roles: ['registry-admin'] });
@@ -129,6 +139,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
   }, 180000);
 
   afterAll(async () => {
+    redisClient?.disconnect();
     await first?.stop();
     await second?.stop();
     await redis?.stop();
@@ -197,7 +208,10 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     }
   });
 
-  async function subscribeAgent(): Promise<string | undefined> {
+  async function subscribeAgent(
+    name = 'report.ready',
+    args: Record<string, unknown> = {},
+  ): Promise<string | undefined> {
     const agent = await McpTestClient.create({
       baseUrl: String(second?.info.baseUrl),
       transport: 'streamable-http',
@@ -208,7 +222,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
         jsonrpc: '2.0',
         id: 'subscribe-retry',
         method: 'events/subscribe',
-        params: { name: 'report.ready', arguments: {}, delivery: { url: receiver.url, secret } },
+        params: { name, arguments: args, delivery: { url: receiver.url, secret } },
       })) as { result?: { id?: string }; error?: { message: string } };
       expect(reply.error).toBeUndefined();
       return reply.result?.id;
@@ -341,6 +355,174 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     const refused = await callTool(second, rootToken, 'execute_job', { name: 'agent-script', background: true });
     expect(refused).toBeError('WORKLOAD_ENTRY_DISABLED');
   });
+
+  /** The cursors `ledger.changed`'s check() was asked from for subscriptions tagged `tag`, on both instances. */
+  async function ledgerChecks(tag: string): Promise<Array<string | null>> {
+    const answers = await Promise.all(
+      [first, second].map(
+        async (server) =>
+          (await callTool(server, rootToken, 'ledger-checks')).json() as {
+            checks: Array<{ tag: string; cursor: string | null }>;
+          },
+      ),
+    );
+    return answers.flatMap((answer) => answer.checks.filter((check) => check.tag === tag).map((check) => check.cursor));
+  }
+
+  /** Break the seal of the platform entry's registry record, so no instance can read it; answers how to put it back. */
+  async function breakRegistryRecord(): Promise<() => Promise<void>> {
+    const [redisKey] = (await redisClient?.keys(`*${wagRegistryIssuerKey(WIP)}`)) ?? [];
+    if (redisKey === undefined) throw new Error(`no registry record for ${WIP}`);
+    const sealed = String(await redisClient?.get(redisKey));
+    const { body, mac } = JSON.parse(sealed) as { body: string; mac: string };
+    await redisClient?.set(redisKey, JSON.stringify({ body, mac: 'A'.repeat(mac.length) }));
+    return async () => {
+      await redisClient?.set(redisKey, sealed);
+      await afterStaleness();
+    };
+  }
+
+  it('reads no upstream for a webhook subscription whose entry is disabled while it is set up', async () => {
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    try {
+      // onSubscribe of a slow- tag takes 3 s: the entry is disabled meanwhile, before the first read
+      const subscribing = agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'subscribe-slow',
+        method: 'events/subscribe',
+        params: { name: 'ledger.changed', arguments: { tag: 'slow-begin' }, delivery: { url: receiver.url, secret } },
+      }) as Promise<{ result?: { id?: string }; error?: { message: string } }>;
+      await sleep(500);
+      await registry(first, rootToken, { op: 'disable', id: 'platform' });
+      expect((await subscribing).error).toBeUndefined();
+
+      await sleep(2_000);
+      expect(await ledgerChecks('slow-begin')).toEqual([]);
+    } finally {
+      await agent.disconnect();
+    }
+  });
+
+  it('reads the upstream no further in a turn once the entry is disabled between two of its reads', async () => {
+    await subscribeAgent('ledger.changed', { tag: 'rounds' });
+    // The loop's first read from cursor 0 takes 3 s and has more after it
+    for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(100)) {
+      if ((await ledgerChecks('rounds')).includes('0')) break;
+    }
+    expect(await ledgerChecks('rounds')).toContain('0');
+
+    await registry(first, rootToken, { op: 'disable', id: 'platform' });
+    await sleep(5_000);
+    expect(await ledgerChecks('rounds')).not.toContain('1');
+  }, 30_000);
+
+  it('reads no upstream for a stream whose entry is disabled while it opens, and ends it', async () => {
+    const opening = openStream(second, await agentToken(), 'ledger.changed', { tag: 'slow-stream' });
+    await sleep(500);
+    await registry(first, rootToken, { op: 'disable', id: 'platform' });
+    const stream = await opening;
+    try {
+      expect(await stream.next()).toMatchObject({
+        method: 'notifications/events/terminated',
+        params: { error: { message: 'Forbidden', data: { reason: 'entry_disabled' } } },
+      });
+      expect(await ledgerChecks('slow-stream')).toEqual([]);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  it('opens a stream at its cursor without reading the upstream while the registry cannot be read', async () => {
+    const opening = openStream(second, await agentToken(), 'ledger.changed', { tag: 'slow-unreadable' });
+    await sleep(500);
+    const restore = await breakRegistryRecord();
+    let stream: OpenStream | undefined;
+    try {
+      stream = await opening;
+      expect(await stream.next()).toMatchObject({
+        method: 'notifications/events/active',
+        params: { cursor: null, truncated: false },
+      });
+      await sleep(2_000);
+      expect(await ledgerChecks('slow-unreadable')).toEqual([]);
+    } finally {
+      await restore();
+    }
+    try {
+      // Once the record reads again, the next turn asks check() for the position, then reads on from it
+      expect(await stream.next()).toMatchObject({
+        method: 'notifications/events/event',
+        params: { name: 'ledger.changed', data: { n: 0 } },
+      });
+      expect((await ledgerChecks('slow-unreadable')).slice(0, 2)).toEqual([null, '0']);
+    } finally {
+      await stream.close();
+    }
+  }, 30_000);
+
+  it('drops the events still queued for a slow reader once the entry is disabled, and still ends the stream', async () => {
+    const stream = await openStream(second, await agentToken(), 'ledger.changed', { tag: 'flood' });
+    try {
+      // The reader reads nothing while check() queues 200 events of 100 KB, more than the sockets hold
+      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(250)) {
+        if ((await ledgerChecks('flood')).includes('9')) break;
+      }
+      expect(await ledgerChecks('flood')).toContain('9');
+      await registry(first, rootToken, { op: 'disable', id: 'platform' });
+      await afterStaleness();
+      await sleep(2_000);
+
+      const messages: StreamMessage[] = [];
+      for (let message = await stream.next(); message; message = await stream.next()) messages.push(message);
+      const events = messages.filter((message) => message.method === 'notifications/events/event');
+      expect(events.length).toBeLessThan(200);
+      expect(messages.at(-2)).toMatchObject({
+        method: 'notifications/events/terminated',
+        params: { error: { data: { reason: 'entry_disabled' } } },
+      });
+      expect(messages.at(-1)).toMatchObject({ id: 'stream-1', result: expect.any(Object) });
+    } finally {
+      await stream.close();
+    }
+  }, 60_000);
+
+  it('keeps a detached run pending while the registry cannot be read as it starts, and runs it once it can', async () => {
+    const started = (
+      await callTool(second, await agentToken(), 'execute_job', { name: 'nightly-report-detached' })
+    ).json() as { runId: string; state: string };
+    expect(started.state).toBe('pending');
+    const readStatus = async () =>
+      (await callTool(second, rootToken, 'get_job_status', { runId: started.runId })).json() as {
+        state: string;
+        attempt: number;
+        error?: { name?: string };
+      };
+
+    const restore = await breakRegistryRecord();
+    let status = await readStatus();
+    try {
+      // The runner boots in a process of its own, finds the record unreadable, and waits with the run pending
+      for (let deadline = Date.now() + 20_000; status.state === 'pending' && Date.now() < deadline;) {
+        await sleep(500);
+        status = await readStatus();
+      }
+      expect(status).toMatchObject({ state: 'pending' });
+    } finally {
+      await restore();
+    }
+
+    // It checks again, finds the entry live, fails its first attempt and completes the retry 5 s later
+    for (let deadline = Date.now() + 60_000; status.state !== 'completed' && Date.now() < deadline;) {
+      await sleep(500);
+      status = await readStatus();
+      if (status.state === 'failed') break;
+    }
+    expect(status).toMatchObject({ state: 'completed', attempt: 2 });
+  }, 120_000);
 
   it('does not start the next run of an agent job once its entry is removed', async () => {
     const started = (

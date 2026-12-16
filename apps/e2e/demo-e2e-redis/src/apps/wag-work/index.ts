@@ -8,6 +8,42 @@ export const reportReady = event({
   payloadSchema: { reportId: z.string() },
 });
 
+/** Each call of `ledger.changed`'s check(), in order: the subscription's tag and the cursor it was asked from. */
+const ledgerChecks: Array<{ tag: string; cursor: string | null }> = [];
+const FLOOD_FILLER = 'x'.repeat(100_000);
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** A ledger read by check(), by tag: `slow-` subscribes in 3 s, `rounds` has more, `flood` sends 200 x 100 KB. */
+export const ledgerChanged = event({
+  name: 'ledger.changed',
+  description: 'Fires when the upstream ledger changes',
+  inputSchema: { tag: z.string() },
+  payloadSchema: { n: z.number(), filler: z.string().optional() },
+  async check(args, cursor) {
+    ledgerChecks.push({ tag: args.tag, cursor });
+    if (cursor === null) return { events: [], cursor: '0' };
+    const position = Number(cursor);
+    if (args.tag === 'flood') {
+      const events = Array.from({ length: 20 }, (_, index) => ({
+        data: { n: position * 20 + index, filler: FLOOD_FILLER },
+      }));
+      return { events, cursor: String(position + 1), hasMore: position < 9 };
+    }
+    if (args.tag === 'rounds' && position === 0) {
+      await pause(3_000);
+      return { events: [{ data: { n: 0 } }], cursor: '1', hasMore: true };
+    }
+    if (args.tag === 'rounds' && position > 1) return { events: [], cursor };
+    return { events: [{ data: { n: position } }], cursor: String(position + 1) };
+  },
+  async onSubscribe(args) {
+    if (args.tag.startsWith('slow-')) await pause(3_000);
+  },
+});
+
 /** The attempts of `nightly-report` that started, in order. */
 const startedAttempts: number[] = [];
 
@@ -88,12 +124,19 @@ class ReportAttemptsTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'ledger-checks', description: "The calls of ledger.changed's check() on this instance", inputSchema: {} })
+class LedgerChecksTool extends ToolContext {
+  async execute() {
+    return { checks: [...ledgerChecks] };
+  }
+}
+
 @App({
   id: 'wag-work',
   name: 'WAG work',
-  events: [reportReady],
+  events: [reportReady, ledgerChanged],
   jobs: [NightlyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
-  tools: [PublishReportTool, ReportAttemptsTool],
+  tools: [PublishReportTool, ReportAttemptsTool, LedgerChecksTool],
 })
 export class WagWorkApp {}
