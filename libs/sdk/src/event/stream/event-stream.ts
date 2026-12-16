@@ -241,9 +241,9 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.pushEvent(occurrence);
   }
 
-  /** Start a stream of an event with `check()`: ask it for the position or the backlog, then keep asking. */
+  /** Start a `check()` stream; while the reader's entry can't be checked, it confirms at the request's cursor. */
   private async openOnCheck(): Promise<void> {
-    const checked = await this.check();
+    const checked = (await this.ownerAllows()) ? await this.check() : undefined;
     this.pushActive(checked?.truncated === true);
     if (checked) this.pushChecked(checked);
     this.scheduleCheck(checked?.nextPollMs);

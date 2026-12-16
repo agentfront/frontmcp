@@ -401,6 +401,39 @@ describe('EventStream', () => {
       expect(received[received.length - 1].params).toEqual({ error: entryDisabled, _meta: META });
       expect(stream.isClosed).toBe(true);
     });
+    it('checks the entry before the first check(), and ends without calling it once the entry is not live', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      const checkOwner = jest.fn().mockResolvedValue(entryRefused);
+      const { stream, received } = openable({ check }, { checkOwner });
+
+      await stream.open();
+      await settle(30_000);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(received).toEqual([
+        { method: 'notifications/events/terminated', params: { error: entryDisabled, _meta: META } },
+      ]);
+      expect(stream.isClosed).toBe(true);
+    });
+
+    it('opens at the cursor of the request without calling check() while the entry cannot be checked', async () => {
+      const check = jest.fn().mockResolvedValue({ events: [{ data: { status: 'paid' } }], cursor: '5' });
+      const checkOwner = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue(granted);
+      const { stream, received } = openable({ check }, { checkOwner, cursor: '4', heartbeatMs: 60_000 });
+
+      await stream.open();
+      await settle();
+
+      expect(check).not.toHaveBeenCalled();
+      expect(stream.isClosed).toBe(false);
+      expect(received).toEqual([
+        { method: 'notifications/events/active', params: { cursor: '4', truncated: false, _meta: META } },
+      ]);
+
+      await settle(30_000);
+      expect(check).toHaveBeenCalledWith({ status: 'paid' }, '4', { maxEvents: 100 });
+      expect(methodsOf(received)).toEqual(['active', 'event']);
+    });
   });
 
   describe('of an event with check()', () => {
