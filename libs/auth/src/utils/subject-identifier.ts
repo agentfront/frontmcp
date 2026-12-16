@@ -1,5 +1,6 @@
-/** The JWT claim for a subject identifier (RFC 9493 §4.1). */
-export const SUBJECT_ID_CLAIM = 'sub_id';
+import { SUBJECT_ID_CLAIM } from './subject-id-claim';
+
+export { SUBJECT_ID_CLAIM };
 
 /** A subject identifier of the `iss_sub` format (RFC 9493 §3.2.3): the issuer that named a subject, and the subject. */
 export interface IssuerSubjectIdentifier {

@@ -51,7 +51,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // schemas and the zod facade copy leave startup (#948)
 // Then +480 KB of headroom: Linux CI measures about 0.5 MB more than macOS, which measures 18.3 MB here
 // Then +62 KB: the 'wag' entry schema, its config checks and constants in @frontmcp/auth/schemas (#2008)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_062_000;
+// Then +12 KB: a caller named by the issuer of its subject (subjectIssuerOf, principalScopeIdentity) (#2026)
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_074_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
