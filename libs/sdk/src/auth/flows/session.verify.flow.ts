@@ -731,6 +731,12 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       if (isTransparentMode(authOptions) && tokenIssuer !== normalizeIssuer(auth.issuer)) {
         this.state.set('principalIssuer', tokenIssuer);
       }
+      // Only a token this server signed names its user's issuer in `sub_id`; a provider's token never does here.
+      const signedHere = isOrchestratedMode(authOptions) ? (auth as Partial<LocalPrimaryAuth>) : undefined;
+      const subjectIssuer = signedHere?.principalIssuerOf?.(result.payload ?? {});
+      if (subjectIssuer !== undefined) {
+        this.state.set('principalIssuer', subjectIssuer);
+      }
 
       // Validate audience (RFC 8707 / MCP Authorization spec) in transparent
       // mode. Transparent tokens are verified against an EXTERNAL IdP's shared

@@ -121,6 +121,57 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     expect(payload?.aud).toBe(incrementalTicketAudience(scope));
   });
 
+  it('carries the issuer the token names for its user (sub_id) in the ticket of the auth_url', async () => {
+    const subjectId = { format: 'iss_sub', iss: 'https://partner.example.com', sub: 'u1' };
+    const ticketFor = async (user: Record<string, unknown>) => {
+      const flow = makeFlow({
+        tool: TASKS_TOOL,
+        apps: APPS,
+        incrementalAuth: { enabled: true },
+        authInfo: { extra: { user } },
+      });
+      const error = (await flow
+        .checkToolAuthorization()
+        .catch((caught: unknown) => caught)) as AuthorizationRequiredError;
+      const ticket = new URL(String(error.authUrl), 'http://localhost').searchParams.get('ticket') ?? '';
+      return verifyIncrementalAuthTicket(ticket, MOCK_SIGNING_SECRET);
+    };
+
+    const named = await ticketFor({ sub: 'u1', authorized_apps: ['notes'], sub_id: subjectId });
+    const otherSubject = await ticketFor({
+      sub: 'u1',
+      authorized_apps: ['notes'],
+      sub_id: { ...subjectId, sub: 'u2' },
+    });
+
+    expect(named?.subjectIssuer).toBe('https://partner.example.com');
+    expect(otherSubject).not.toHaveProperty('subjectIssuer');
+  });
+
+  it('carries who named the token user in the ticket: an issuer, this server, or none for a token naming neither', async () => {
+    const ticketFor = async (user: Record<string, unknown>) => {
+      const flow = makeFlow({
+        tool: TASKS_TOOL,
+        apps: APPS,
+        incrementalAuth: { enabled: true },
+        authInfo: { extra: { user: { sub: 'u1', authorized_apps: ['notes'], ...user } } },
+      });
+      const error = (await flow
+        .checkToolAuthorization()
+        .catch((caught: unknown) => caught)) as AuthorizationRequiredError;
+      const ticket = new URL(String(error.authUrl), 'http://localhost').searchParams.get('ticket') ?? '';
+      return verifyIncrementalAuthTicket(ticket, MOCK_SIGNING_SECRET);
+    };
+
+    const ofIssuer = await ticketFor({ sub_id: { format: 'iss_sub', iss: 'https://partner.example.com', sub: 'u1' } });
+    const ofServer = await ticketFor({ sub_id: { format: 'opaque', id: 'u1' } });
+    const ofOlderToken = await ticketFor({});
+
+    expect(ofIssuer?.subjectOrigin).toBe('issuer');
+    expect(ofServer?.subjectOrigin).toBe('server');
+    expect(ofOlderToken).not.toHaveProperty('subjectOrigin');
+  });
+
   it('names the scopes the tool asks of its auth providers in required_scopes', async () => {
     const flow = makeFlow({
       tool: {

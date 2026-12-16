@@ -14,7 +14,9 @@
 import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
+  consentRecordUser,
   createFederatedAuthSession,
+  credentialUserOwner,
   escapeHtml,
   openPendingLogin,
   renderLocalLoginPage,
@@ -106,6 +108,10 @@ const stateSchema = z.object({
   // Generated
   authorizationCode: z.string().optional(),
   userSub: z.string().optional(),
+  // The issuer that named `userSub`, as an incremental authorization's ticket carried it
+  subjectIssuer: z.string().optional(),
+  // Who named `userSub`: this server's login, or as an incremental authorization's ticket carried it
+  subjectOrigin: z.enum(['issuer', 'server']).optional(),
   // Checkpoint 3a — custom verification (authenticate()) results.
   // Submitted login fields (built-in email/name + any custom `login.fields`).
   loginFields: z.record(z.string(), z.string()).optional(),
@@ -630,6 +636,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const signIn: PendingLoginState | undefined = userSub
       ? { sub: userSub, email, name, claims: this.state.customClaims, credentials: this.state.credentials }
       : undefined;
+    const subjectIssuer = isIncremental ? pendingAuth.incrementalSubjectIssuer : undefined;
+    const subjectOrigin = isIncremental ? pendingAuth.incrementalSubjectOrigin : 'server';
+    const consentUser = userSub ? this.rememberedUserOf(localAuth, userSub, subjectIssuer) : undefined;
 
     let finalSelectedTools = availableToolIds;
     // True when a remembered selection lets us skip the consent screen entirely
@@ -639,8 +648,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     // Step 0 (rememberConsent): on a first visit (no submission yet), consult the
     // remembered record for this (user, client).
-    if (consentGateApplies && rememberConsent && userSub && !consentSubmitted && selectedTools === undefined) {
-      const remembered = await localAuth.consentStore.get(userSub, pendingAuth.clientId);
+    if (consentGateApplies && rememberConsent && consentUser && !consentSubmitted && selectedTools === undefined) {
+      const remembered = await localAuth.consentStore.get(consentUser, pendingAuth.clientId);
       if (remembered) {
         const seen = new Set(remembered.seenToolIds);
         const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -734,10 +743,10 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // reuse it (rememberConsent). `seenToolIds` records the full offered set so
       // a newly-added tool re-prompts instead of being silently granted. No PII
       // is stored — only the opaque subject, client id, and tool ids.
-      if (rememberConsent && userSub) {
+      if (rememberConsent && consentUser) {
         try {
           await localAuth.consentStore.set({
-            userSub,
+            ...consentRecordUser(consentUser),
             clientId: pendingAuth.clientId,
             selectedToolIds: submitted,
             seenToolIds: availableToolIds,
@@ -764,6 +773,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       originalState: pendingAuth.state,
       resource: pendingAuth.resource,
       userSub,
+      subjectIssuer,
+      subjectOrigin,
       // Progressive/Incremental Authorization — from the pending record ONLY.
       // `isIncremental` was derived above from the record plus its proven
       // subject; OR-ing a client-supplied flag in here is what let a caller
@@ -860,6 +871,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       email,
       name,
       userSub,
+      subjectIssuer,
+      subjectOrigin,
       codeChallenge,
       clientId,
       redirectUri,
@@ -938,6 +951,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         email,
         name,
         sub: userSub,
+        ...(subjectIssuer !== undefined && { subjectIssuer }),
+        ...(subjectOrigin !== undefined && { subjectOrigin }),
       },
       frontmcpPkce: {
         challenge: codeChallenge,
@@ -1016,6 +1031,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       email,
       name,
       userSub,
+      subjectIssuer,
+      subjectOrigin,
       // Consent and Federated Login
       consentEnabled,
       selectedTools,
@@ -1050,15 +1067,20 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
-    const vaultOwner = this.vaultOwnerOf(localAuth, { sub: userSub, email, name }, scopes ?? [], {
-      selectedToolIds: selectedTools,
-      selectedProviderIds: selectedProviders,
-      skippedProviderIds: skippedProviders,
-      consentEnabled,
-      federatedLoginUsed: isFederated,
-      authorizedAppIds,
-      customClaims,
-    });
+    const vaultOwner = this.vaultOwnerOf(
+      localAuth,
+      { sub: userSub, subjectIssuer, subjectOrigin, email, name },
+      scopes ?? [],
+      {
+        selectedToolIds: selectedTools,
+        selectedProviderIds: selectedProviders,
+        skippedProviderIds: skippedProviders,
+        consentEnabled,
+        federatedLoginUsed: isFederated,
+        authorizedAppIds,
+        customClaims,
+      },
+    );
 
     const startsWithEmptyVault = (!credentials || credentials.length === 0) && !isIncremental;
     if (startsWithEmptyVault && !(await this.rotateExistingVault(localAuth, vaultOwner))) {
@@ -1075,6 +1097,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       scopes: scopes ?? [],
       codeChallenge,
       userSub,
+      subjectIssuer,
+      subjectOrigin,
       userEmail: email,
       userName: name,
       state: originalState,
@@ -1128,8 +1152,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
   /**
    * Who the session vault keeps this sign-in's credentials for: the owner `this.credentials` gives a caller holding the
-   * access token the sign-in mints. With `auth.tenant`, that is the qualified user of the token's issuer, the tenant
-   * read from its claims and the subject; without it, the subject alone, as before.
+   * access token the sign-in mints: a user of another issuer than the server's own with that issuer; with `auth.tenant`,
+   * the qualified user of the issuer, the tenant read from the token's claims and the subject; else the subject alone.
    */
   private vaultOwnerOf(
     localAuth: LocalPrimaryAuth,
@@ -1137,11 +1161,19 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     scopes: string[],
     consentMetadata: ConsentMetadata,
   ): UserStoreOwner {
+    const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
     const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
-    if (tenantResolver === undefined) return user.sub;
-    const issuer = localAuth.issuerFor(this.rawInput.request);
-    const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: issuer };
-    return userStoreOwnerOf(user.sub, issuer, resolveTenant(claims, tenantResolver));
+    if (tenantResolver === undefined) return credentialUserOwner({ sub: user.sub, principalIssuer });
+    const tokenIssuer = localAuth.issuerFor(this.rawInput.request);
+    const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: tokenIssuer };
+    const tenant = resolveTenant(claims, tenantResolver);
+    return userStoreOwnerOf(user.sub, principalIssuer ?? tokenIssuer, tenant, principalIssuer);
+  }
+
+  /** Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. */
+  private rememberedUserOf(localAuth: LocalPrimaryAuth, userSub: string, subjectIssuer?: string): UserStoreOwner {
+    const otherIssuer = localAuth.otherSubjectIssuer(subjectIssuer);
+    return otherIssuer === undefined ? userSub : credentialUserOwner({ sub: userSub, principalIssuer: otherIssuer });
   }
 
   /**

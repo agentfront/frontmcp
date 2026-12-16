@@ -13,17 +13,21 @@ import {
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isSqliteTokenStorage,
+  issuerSubjectIdentifier,
   JwksService,
   LocalTokenKeys,
   meetsRecordedClientAuth,
   refreshTokenFamilyOfCode,
   reservePrincipalClaims,
   resolveUpstreamClient,
+  serverSubjectIdentifier,
   SessionCredentialVault,
   StorageAuthorizationStore,
   StorageConsentStore,
   StorageFederatedAuthSessionStore,
   StorageOrchestratedTokenStore,
+  SUBJECT_ID_CLAIM,
+  subjectIdIssuerOf,
   tokenStorageKeyHashSecret,
   vaultSecretFromEnv,
   verifyClientAssertion,
@@ -38,6 +42,7 @@ import {
   type RegisteredClient,
   type SecureStoreBackend,
   type SecureStoreConfig,
+  type SubjectOrigin,
   type TokenRefreshCallback,
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
@@ -132,11 +137,21 @@ function getDefaultNoAuthSecret(): Uint8Array {
   return defaultNoAuthSecret;
 }
 
+/** Who named a grant's subject, as a stored code or refresh token records it. */
+interface GrantSubject {
+  subjectIssuer?: string;
+  subjectOrigin?: SubjectOrigin;
+}
+
 /**
  * User information for JWT claims
  */
 export interface UserInfo {
   sub: string;
+  /** The issuer that named `sub`, when an upstream provider named it: the token names it in `sub_id` (RFC 9493). */
+  subjectIssuer?: string;
+  /** Who named `sub`: an upstream issuer, or this server (`sub_id` of the `opaque` format); unknown for older grants. */
+  subjectOrigin?: SubjectOrigin;
   email?: string;
   name?: string;
   picture?: string;
@@ -200,6 +215,7 @@ const RESERVED_JWT_CLAIMS = new Set<string>([
   'consent',
   'federated',
   'authorized_apps',
+  SUBJECT_ID_CLAIM,
   ISSUING_SERVER_CLAIM,
 ]);
 
@@ -586,6 +602,49 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Remote-mode single upstream provider id, or undefined outside remote mode. */
   get remoteProviderId(): string | undefined {
     return this.remoteProviderIdImpl;
+  }
+
+  /** The issuer whose subjects are this server's own users: remote mode's provider; none in local mode. */
+  ownSubjectIssuer(): string | undefined {
+    const providerId = this.remoteProviderId;
+    return providerId === undefined ? undefined : this.providerAuthorizationServer(providerId);
+  }
+
+  /** `subjectIssuer` when it is another issuer than {@link ownSubjectIssuer}; undefined for the own one or none. */
+  otherSubjectIssuer(subjectIssuer: string | undefined): string | undefined {
+    return subjectIssuer === undefined || subjectIssuer === this.ownSubjectIssuer() ? undefined : subjectIssuer;
+  }
+
+  /** The other issuer that the `sub_id` of a token {@link verifyGatewayToken} accepted names; none for own users. */
+  principalIssuerOf(verifiedClaims: Readonly<Record<string, unknown>>): string | undefined {
+    return this.otherSubjectIssuer(subjectIdIssuerOf(verifiedClaims));
+  }
+
+  /** Who named a stored grant's subject; a grant stored without it is read by mode (see the docs on upgrading). */
+  private grantSubject(grant: GrantSubject): GrantSubject | 'sign_in_again' {
+    if (grant.subjectIssuer !== undefined) return { subjectIssuer: grant.subjectIssuer, subjectOrigin: 'issuer' };
+    const providerId = this.remoteProviderId;
+    if (providerId !== undefined) {
+      if (this.providerNamesOtherIssuers(providerId)) return 'sign_in_again';
+      return { subjectIssuer: this.providerAuthorizationServer(providerId), subjectOrigin: 'issuer' };
+    }
+    if (grant.subjectOrigin !== undefined) return { subjectOrigin: grant.subjectOrigin };
+    // In local mode, a grant stored before records named who named their subject may hold a provider's user
+    return this.providerConfigs.size > 0 ? 'sign_in_again' : {};
+  }
+
+  /** Whether a grant naming its subject this way is used rather than refused so its user signs in again. */
+  acceptsGrantSubject(grant: GrantSubject): boolean {
+    return this.grantSubject(grant) !== 'sign_in_again';
+  }
+
+  /** Whether a provider's users may be named by an issuer other than its own (`additionalIssuers`, `verifyIssuer`). */
+  providerNamesOtherIssuers(providerId: string): boolean {
+    const config = this.providerConfigs.get(providerId);
+    if (!config) return false;
+    if (config.verifyIssuer === false) return true;
+    const ownIssuer = this.providerAuthorizationServer(providerId);
+    return (config.additionalIssuers ?? []).some((issuer) => normalizeIssuer(issuer) !== ownIssuer);
   }
 
   /** Default access token TTL (1 hour) */
@@ -1288,6 +1347,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       sub: user.sub,
       scope: scopes.join(' '),
     };
+    if (user.subjectIssuer !== undefined) {
+      claims[SUBJECT_ID_CLAIM] = issuerSubjectIdentifier(user.subjectIssuer, user.sub);
+    } else if (user.subjectOrigin === 'server') {
+      claims[SUBJECT_ID_CLAIM] = serverSubjectIdentifier(user.sub);
+    }
 
     if (user.email) claims['email'] = user.email;
     if (user.name) claims['name'] = user.name;
@@ -1461,6 +1525,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
+    const namedBy = this.grantSubject(codeRecord);
+    if (namedBy === 'sign_in_again') {
+      this.logger.warn('Authorization code does not name the issuer of its user');
+      return {
+        error: 'invalid_grant',
+        error_description: 'Sign in again: the grant does not name the issuer of its user',
+      };
+    }
+
     // Mark code as used
     try {
       await this.authorizationStore.markCodeUsed(code);
@@ -1473,6 +1546,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Generate tokens
     const user: UserInfo = {
       sub: codeRecord.userSub,
+      ...namedBy,
       email: codeRecord.userEmail,
       name: codeRecord.userName,
     };
@@ -1526,6 +1600,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const refreshTokenRecord = this.authorizationStore.createRefreshTokenRecord({
       clientId,
       userSub: user.sub,
+      subjectIssuer: user.subjectIssuer,
+      subjectOrigin: user.subjectOrigin,
       scopes: codeRecord.scopes,
       resource,
       userEmail: user.email,
@@ -1708,8 +1784,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // its `consent` / `authorized_apps` / custom claims. Without this the tool
     // gate (which authorizes purely from token claims and fails OPEN on a
     // missing claim) would grant every tool/app after a single refresh.
+    const namedBy = this.grantSubject(tokenRecord);
+    if (namedBy === 'sign_in_again') {
+      this.logger.warn('Refresh token does not name the issuer of its user');
+      return {
+        error: 'invalid_grant',
+        error_description: 'Sign in again: the grant does not name the issuer of its user',
+      };
+    }
     const user: UserInfo = {
       sub: tokenRecord.userSub,
+      ...namedBy,
       email: tokenRecord.userEmail,
       name: tokenRecord.userName,
     };
@@ -1744,6 +1829,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const newRefreshRecord = this.authorizationStore.createRefreshTokenRecord({
       clientId,
       userSub: tokenRecord.userSub,
+      subjectIssuer: user.subjectIssuer,
+      subjectOrigin: user.subjectOrigin,
       scopes: tokenRecord.scopes,
       resource,
       userEmail: tokenRecord.userEmail,
@@ -1912,6 +1999,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     scopes: string[];
     codeChallenge: string;
     userSub: string;
+    /** The issuer that named `userSub`, when an upstream provider named it. */
+    subjectIssuer?: string;
+    /** Who named `userSub`; leave it out only for a grant whose origin is unknown. */
+    subjectOrigin?: SubjectOrigin;
     userEmail?: string;
     userName?: string;
     state?: string;
@@ -1938,6 +2029,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       scopes: params.scopes,
       pkce: { challenge: params.codeChallenge, method: 'S256' },
       userSub: params.userSub,
+      subjectIssuer: params.subjectIssuer,
+      subjectOrigin: params.subjectIssuer !== undefined ? 'issuer' : params.subjectOrigin,
       userEmail: params.userEmail,
       userName: params.userName,
       state: params.state,

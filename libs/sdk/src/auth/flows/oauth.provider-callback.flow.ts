@@ -34,6 +34,7 @@ import {
   type ProviderPkce,
   type ProviderTokens,
   type ProviderUserInfo,
+  type SubjectOrigin,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -582,6 +583,15 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (result.id_token || result.access_token) {
         try {
           const userInfo = await localAuth.getProviderUserInfo(providerId, result.access_token, result.id_token);
+          if (
+            !session.userInfo.sub &&
+            userInfo.issuer === undefined &&
+            localAuth.providerNamesOtherIssuers(providerId)
+          ) {
+            throw new Error(
+              'the provider names users through more than one issuer and no verified ID token named the issuer of this user; configure the provider so its ID token verifies (issuer, and jwks or jwksUri)',
+            );
+          }
           this.state.set('providerUserInfo', userInfo);
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : 'Unknown error';
@@ -967,6 +977,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
+    const subjectIssuer = this.subjectIssuerOf(session, userSub);
+
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
     const code = await localAuth.createAuthorizationCode({
@@ -975,6 +987,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       scopes: session.scopes,
       codeChallenge: session.frontmcpPkce.challenge,
       userSub,
+      subjectIssuer,
+      subjectOrigin: this.subjectOriginOf(session, userSub),
       userEmail: session.userInfo.email,
       userName: session.userInfo.name,
       state: session.state,
@@ -1032,15 +1046,20 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
   /** Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. */
   private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
-    const subjectIssuer = session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
-    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.ownSubjectIssuer() });
+    const subjectIssuer = this.subjectIssuerOf(session, userSub);
+    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.getLocalAuth().ownSubjectIssuer() });
   }
 
-  /** The issuer whose subjects are this server's own users: remote mode's provider; none in local mode. */
-  private ownSubjectIssuer(): string | undefined {
-    const localAuth = this.getLocalAuth();
-    const remoteProviderId = localAuth.remoteProviderId;
-    return remoteProviderId === undefined ? undefined : localAuth.providerAuthorizationServer(remoteProviderId);
+  /** The issuer that named `userSub`, when a provider of this sign-in named it. */
+  private subjectIssuerOf(session: FederatedAuthSession, userSub: string): string | undefined {
+    return session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
+  }
+
+  /** Who named `userSub`: a provider, or this server (its login form, or a subject made from the email). */
+  private subjectOriginOf(session: FederatedAuthSession, userSub: string): SubjectOrigin | undefined {
+    if (session.userInfo.sub !== userSub) return 'server';
+    if (session.userInfo.subjectIssuer !== undefined) return 'issuer';
+    return session.userInfo.subjectOrigin;
   }
 
   /** Whether remote mode asks the user to approve the client; a submitted approval or consent page approves it. */

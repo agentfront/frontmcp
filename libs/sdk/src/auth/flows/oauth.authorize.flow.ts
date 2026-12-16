@@ -739,8 +739,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
    *
    * Returns the verified payload, or `undefined` when the parameter is absent,
    * malformed, expired, not signed by this server, minted for another endpoint,
-   * or names an app this endpoint does not authorize incrementally (incremental
-   * authorization off, or not one of its apps). Verification is
+   * names an app this endpoint does not authorize incrementally (incremental
+   * authorization off, or not one of its apps), or names its user in a way the
+   * code exchange would refuse (see `acceptsGrantSubject`). Verification is
    * side-effect free — the ticket is CLAIMED (single use) later, in
    * {@link prepareAuthorizationRequest}, so a request that fails OAuth
    * validation does not burn the user's ticket.
@@ -769,6 +770,10 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       this.logger.warn(
         'Incremental auth ticket names an app this endpoint does not authorize incrementally — treating as an ordinary login',
       );
+      return undefined;
+    }
+    if (!localAuth.acceptsGrantSubject(payload)) {
+      this.logger.warn('Incremental auth ticket does not name who named its user — treating as an ordinary login');
       return undefined;
     }
     return payload;
@@ -913,6 +918,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       // it skips the credential gate.
       isIncremental: effectiveIncremental,
       incrementalSub: effectiveIncremental ? incrementalTicket?.sub : undefined,
+      incrementalSubjectIssuer: effectiveIncremental ? incrementalTicket?.subjectIssuer : undefined,
+      incrementalSubjectOrigin: effectiveIncremental ? incrementalTicket?.subjectOrigin : undefined,
       targetAppId: effectiveIncremental ? targetAppId : undefined,
       targetToolId: effectiveIncremental ? targetToolId : undefined,
       existingSessionId,

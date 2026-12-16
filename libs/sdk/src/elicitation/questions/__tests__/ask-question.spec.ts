@@ -349,6 +349,11 @@ describe('questionSubjectOf', () => {
       { user: { sub: 'alice', iss: 'https://idp.two' } },
       'principal:https://idp.two#alice',
     ],
+    [
+      'a user another issuer named, in a token this server signed',
+      { user: { sub: 'alice', iss: 'https://mcp.one' }, extra: { principalIssuer: 'https://idp.two' } },
+      'principal:https://idp.two#alice',
+    ],
     ['an anonymous user with a session', { user: { sub: 'anon:123' }, sessionId: 's-1' }, 'session:s-1'],
     ['a session verified by the session flow', { extra: { sessionId: 's-2' } }, 'session:s-2'],
     ['an anonymous caller with no session', { user: { sub: 'anon:123' } }, undefined],
