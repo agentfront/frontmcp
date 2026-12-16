@@ -635,6 +635,58 @@ describe('EventReplays', () => {
       expect(records.get('sub_0001')?.replay?.cursor).toBe('2');
       await replays.stop();
     });
+    it('is checked before each read while check() has more, and ends the subscription between reads', async () => {
+      const { replays, event, check, records, checkOwner, terminate } = await harness();
+      const agent = subscription({ replay: position });
+      records.set(agent.id, agent);
+      checkOwner
+        .mockResolvedValueOnce({ outcome: 'granted' })
+        .mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      check.mockResolvedValue({ events: [], cursor: '2', hasMore: true });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(checkOwner).toHaveBeenCalledTimes(2);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(terminate).toHaveBeenCalledWith(agent, 'entry_disabled');
+      await replays.stop();
+    });
+
+    it('is checked before the first read of a new subscription, which an entry no longer live ends', async () => {
+      const { replays, event, check, records, checkOwner, terminate, enqueue } = await harness();
+      const agent = subscription();
+      records.set(agent.id, agent);
+      checkOwner.mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      const step = await replays.begin(event, agent, '1', undefined);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(terminate).toHaveBeenCalledWith(agent, 'entry_disabled');
+      expect(step).toEqual({ replay: position, truncated: false, hasMore: false });
+    });
+
+    it('leaves a new subscription at the cursor of its request while the entry cannot be checked', async () => {
+      const { replays, event, check, records, checkOwner, terminate } = await harness();
+      const agent = subscription();
+      records.set(agent.id, agent);
+      checkOwner.mockResolvedValueOnce({ outcome: 'failed', error: new Error('registry down') });
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      await replays.begin(event, agent, '1', undefined);
+
+      expect(check).not.toHaveBeenCalled();
+      expect(terminate).not.toHaveBeenCalled();
+      expect(records.get(agent.id)?.replay).toEqual(position);
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 });
+      expect(records.get(agent.id)?.replay?.cursor).toBe('2');
+      await replays.stop();
+    });
   });
 
   describe('a refresh', () => {

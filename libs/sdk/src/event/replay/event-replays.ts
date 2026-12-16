@@ -34,7 +34,7 @@ export interface EventReplaysOptions {
   reauthorizeEveryMs: number;
   /** Check a subscription's owner again: the event's `authorities`, then its `authorize()`. */
   reauthorize: (event: EventEntry, record: EventSubscriptionRecord) => Promise<EventReauthorization>;
-  /** Check the WAG entry of a subscription's owner, on every turn; an owner that is not a WAG principal is granted. */
+  /** Check the WAG entry of a subscription's owner before each upstream read; a non-WAG owner is granted. */
   checkOwner: (record: EventSubscriptionRecord) => Promise<EventReauthorization>;
   /** End a subscription whose owner was refused for `reason`, as a publish does. */
   terminate: (record: EventSubscriptionRecord, reason: string) => Promise<void>;
@@ -126,14 +126,17 @@ export class EventReplays {
     this.holders.clear();
   }
 
-  /** Read the upstream for a new subscription, from the cursor of its request: `null` starts from now. */
+  /** Read a new subscription's upstream from its request's cursor (`null`: now), unless its owner can't be checked. */
   async begin(
     event: EventEntry,
     record: EventSubscriptionRecord,
     cursor: string | null,
     maxAgeMs: number | undefined,
   ): Promise<EventReplayStep> {
-    const step = await this.advance(event, record, { cursor, watermark: cursor, pending: [] }, maxAgeMs);
+    const start: EventReplayState = { cursor, watermark: cursor, pending: [] };
+    const step = (await this.ownerAllows(record))
+      ? await this.advance(event, record, start, maxAgeMs)
+      : { replay: start, truncated: false, hasMore: false };
     await this.options.store.update(record.id, { replay: step.replay });
     if (step.failure) throw step.failure;
     return step;
@@ -210,19 +213,26 @@ export class EventReplays {
   }
 
   /**
-   * Whether the owner of a subscription may still be read for: checked again once `reauthorizeEveryMs` passed, and a
-   * WAG principal's entry on every turn. A refusal ends the subscription; a check that could not be made skips it this
-   * turn, its cursor where it was.
+   * Whether the owner of a subscription may still be read for: checked again once `reauthorizeEveryMs` passed. A
+   * refusal ends the subscription; a check that could not be made skips it this turn, its cursor where it was.
    */
   private async isStillAuthorized(event: EventEntry, record: EventSubscriptionRecord): Promise<boolean> {
     const now = Date.now();
-    const isDue = now - record.lastAuthorizedAt > this.options.reauthorizeEveryMs;
-    const checking = isDue ? this.options.reauthorize(event, record) : this.options.checkOwner(record);
+    if (now - record.lastAuthorizedAt <= this.options.reauthorizeEveryMs) return true;
+    const allowed = await this.allows(record, this.options.reauthorize(event, record));
+    if (allowed) await this.options.store.update(record.id, { lastAuthorizedAt: now });
+    return allowed;
+  }
+
+  /** Whether a WAG principal's entry lets the upstream be read for its subscription now: asked before every read. */
+  private ownerAllows(record: EventSubscriptionRecord): Promise<boolean> {
+    return this.allows(record, this.options.checkOwner(record));
+  }
+
+  /** Whether a check granted: a refusal ends the subscription, a check that could not be made is logged. */
+  private async allows(record: EventSubscriptionRecord, checking: Promise<EventReauthorization>): Promise<boolean> {
     const check = await checking.catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));
-    if (check.outcome === 'granted') {
-      if (isDue) await this.options.store.update(record.id, { lastAuthorizedAt: now });
-      return true;
-    }
+    if (check.outcome === 'granted') return true;
     if (check.outcome === 'failed') {
       this.logger.warn(`The access of subscription ${record.id} could not be checked`, check.error);
       return false;
@@ -233,13 +243,14 @@ export class EventReplays {
   }
 
   /**
-   * Read the upstream for one subscription until it has no more, report a gap, and store where it stands, also what
-   * was queued before a failure, so the next turn does not queue it again.
+   * Read the upstream for one subscription until it has no more, its owner's WAG entry checked before each read, report
+   * a gap, and store where it stands, also what was queued before a failure, so the next turn does not queue it again.
    */
   private async readFor(event: EventEntry, record: EventSubscriptionRecord, from: EventReplayState): Promise<void> {
     let replay = from;
     try {
       for (let round = 0; round < MAX_ROUNDS_PER_TICK && this.isRunning(event.name); round++) {
+        if (!(await this.ownerAllows(record))) break;
         const step = await this.advance(event, record, replay, undefined);
         replay = step.truncated ? { ...step.replay, truncated: true } : step.replay;
         if (step.failure) throw step.failure;
