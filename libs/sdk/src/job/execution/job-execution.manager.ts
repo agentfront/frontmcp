@@ -1029,8 +1029,14 @@ export class JobExecutionManager {
       }
       await waitUnlessAborted(waitMs, this.disposal.signal);
       if (this.disposal.signal.aborted) return true;
-      const current = await this.stateStore.getRun(record.runId);
-      if (!current || FINISHED_JOB_STATES.has(current.state)) return true;
+      try {
+        const current = await this.stateStore.getRun(record.runId);
+        if (!current || FINISHED_JOB_STATES.has(current.state)) return true;
+      } catch (error) {
+        this.logger.warn(
+          `Run ${record.runId} waits to start: its state could not be read: ${toJobError(error).message}`,
+        );
+      }
     }
   }
 
@@ -1667,6 +1673,7 @@ class OrphanInputPendingError extends Error {
 
 /** Resolve after `ms`, or at once when `signal` aborts. */
 function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
