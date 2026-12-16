@@ -1,4 +1,4 @@
-import type { OnShutdown } from '@frontmcp/sdk';
+import { principalScopeIdentity, type FrontMcpContext, type OnShutdown } from '@frontmcp/sdk';
 import {
   base64urlEncode,
   deserializeAndDecrypt,
@@ -12,7 +12,7 @@ import {
 export interface ResultOwner {
   /** The verified session; undefined on a transport without sessions. */
   session?: string;
-  /** The authenticated subject; undefined for an anonymous caller. */
+  /** The signed-in caller with its issuer and tenant (`principalScopeIdentity`); undefined for an anonymous caller. */
   caller?: string;
 }
 
@@ -31,14 +31,23 @@ function storageKeyOf(handle: string, owner: ResultOwner): string {
   return base64urlEncode(deriveFromHandle('id', handle, owner));
 }
 
-/** The caller of a tool or a hook's call: its verified session and, unless anonymous, its subject. */
+/** The caller of a tool or a hook's call: its verified session and, unless anonymous, its `principalScopeIdentity`. */
 export function resultOwnerOf(context: {
-  tryGetContext(): { verifiedSessionId?: string } | undefined;
+  tryGetContext(): { verifiedSessionId?: string; authInfo?: FrontMcpContext['authInfo'] } | undefined;
   auth: { isAnonymous: boolean; user: { sub?: string } };
 }): ResultOwner {
-  const session = context.tryGetContext()?.verifiedSessionId;
-  const caller = context.auth.isAnonymous ? undefined : context.auth.user.sub;
+  const request = context.tryGetContext();
+  const session = request?.verifiedSessionId;
+  const caller = context.auth.isAnonymous ? undefined : callerIdentityOf(request?.authInfo, context.auth.user.sub);
   return { ...(session && { session }), ...(caller && { caller }) };
+}
+
+/** The caller's identity from the request's auth info, else from its subject alone, as the server's own issuer's. */
+function callerIdentityOf(
+  authInfo: FrontMcpContext['authInfo'] | undefined,
+  subject: string | undefined,
+): string | undefined {
+  return principalScopeIdentity(authInfo) ?? (subject ? principalScopeIdentity({ clientId: subject }) : undefined);
 }
 
 /** How long a store keeps its answers past their first TTL, and how many of them. */

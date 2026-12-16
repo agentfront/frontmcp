@@ -23,6 +23,8 @@ import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
   completeCurrentProvider,
+  consentRecordUser,
+  credentialUserOwner,
   escapeHtml,
   getNextProvider,
   isSessionComplete,
@@ -32,6 +34,7 @@ import {
   type ProviderPkce,
   type ProviderTokens,
   type ProviderUserInfo,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
@@ -649,6 +652,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (userInfo) {
         if (!session.userInfo.sub && userInfo.sub) {
           session.userInfo.sub = userInfo.sub;
+          session.userInfo.subjectIssuer = userInfo.issuer ?? providerIssuer;
         }
         if (!session.userInfo.email && userInfo.email) {
           session.userInfo.email = userInfo.email;
@@ -851,14 +855,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         : undefined;
     const consentEnabled = consentConfig?.enabled === true;
 
-    // Stable subject for rememberConsent — the minted token's `userSub`, so the
-    // remembered key matches the issued identity.
+    // Stable user for rememberConsent — the minted token's `userSub`, with the issuer that named it.
     const rememberConsent = consentConfig?.rememberConsent ?? true;
-    const consentUserSub = userSub;
+    const consentUser = this.rememberedUserOf(session, userSub);
     const canRemember = consentEnabled && rememberConsent;
 
     // Remote mode shows no page before the provider: the client is approved here, or on the consent screen.
-    const approvalNeeded = await this.needsClientApproval(session, userSub, rememberConsent, consent !== undefined);
+    const approvalNeeded = await this.needsClientApproval(session, consentUser, rememberConsent, consent !== undefined);
 
     let selectedToolIds: string[] | undefined;
     if (consentEnabled) {
@@ -869,7 +872,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // (new tool appeared); otherwise render the screen fresh (keep the session).
       if (!consent?.consentSubmitted) {
         if (canRemember) {
-          const remembered = await localAuth.consentStore.get(consentUserSub, session.clientId);
+          const remembered = await localAuth.consentStore.get(consentUser, session.clientId);
           if (remembered) {
             const seen = new Set(remembered.seenToolIds);
             const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -937,7 +940,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         if (canRemember) {
           try {
             await localAuth.consentStore.set({
-              userSub: consentUserSub,
+              ...consentRecordUser(consentUser),
               clientId: session.clientId,
               selectedToolIds: submitted,
               seenToolIds: availableToolIds,
@@ -1027,10 +1030,24 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     );
   }
 
+  /** Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. */
+  private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
+    const issuer = session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
+    if (issuer === undefined || issuer === this.ownSubjectIssuer()) return userSub;
+    return credentialUserOwner({ sub: userSub, principalIssuer: issuer });
+  }
+
+  /** The issuer whose subjects are this server's own users: remote mode's provider; none in local mode. */
+  private ownSubjectIssuer(): string | undefined {
+    const localAuth = this.getLocalAuth();
+    const remoteProviderId = localAuth.remoteProviderId;
+    return remoteProviderId === undefined ? undefined : localAuth.providerAuthorizationServer(remoteProviderId);
+  }
+
   /** Whether remote mode asks the user to approve the client; a submitted approval or consent page approves it. */
   private async needsClientApproval(
     session: FederatedAuthSession,
-    userSub: string,
+    user: UserStoreOwner,
     remember: boolean,
     submitted: boolean,
   ): Promise<boolean> {
@@ -1041,7 +1058,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (submitted) {
         if (remember) {
           await approvals.set({
-            userSub,
+            ...consentRecordUser(user),
             clientId: session.clientId,
             selectedToolIds: [],
             seenToolIds: [],
@@ -1050,7 +1067,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         }
         return false;
       }
-      return !remember || !(await approvals.get(userSub, session.clientId));
+      return !remember || !(await approvals.get(user, session.clientId));
     } catch (err) {
       this.logger.warn('Client approval: the approval store failed', err);
       return !submitted;

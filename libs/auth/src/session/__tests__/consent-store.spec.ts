@@ -8,8 +8,10 @@
 
 import { createNamespacedStorage, MemoryStorageAdapter } from '@frontmcp/utils';
 
+import { credentialUserOwner } from '../../vault/auth-providers.vault';
 import {
   consentRecordKey,
+  consentRecordUser,
   InMemoryConsentStore,
   type ConsentStore,
   type RememberedConsentRecord,
@@ -36,6 +38,31 @@ describe('consentRecordKey', () => {
     expect(consentRecordKey('a:b%c', 'https://client.example/meta')).toBe(
       'consent:a%3Ab%25c:https://client.example/meta',
     );
+  });
+
+  it('names a user of another issuer by issuer and subject, in a family no subject alone reaches', () => {
+    const partnerUser = credentialUserOwner({ sub: 'user-1', principalIssuer: 'https://partner.example' });
+
+    const key = consentRecordKey(partnerUser, 'client-1');
+
+    expect(key.startsWith('q:consent:')).toBe(true);
+    expect(key).not.toBe(consentRecordKey('user-1', 'client-1'));
+    expect(key).not.toBe(consentRecordKey(key, 'client-1'));
+  });
+
+  it('gives every (user, client) pair its own key, whatever the user, its issuer or the client contain', () => {
+    const subjects = ['a', 'a:b', 'q:consent:a', 'a%3Ab', '%', ':'];
+    const issuers = ['https://idp.example', 'https://idp.example:8443', 'x'];
+    const clients = ['c', 'b:c', 'https://client.example/meta', ':'];
+    const users = [
+      ...subjects,
+      ...subjects.flatMap((sub) => issuers.map((issuer) => credentialUserOwner({ sub, principalIssuer: issuer }))),
+    ];
+    const pairs = users.flatMap((user) => clients.map((clientId) => ({ user, clientId })));
+
+    const keys = new Set(pairs.map(({ user, clientId }) => consentRecordKey(user, clientId)));
+
+    expect(keys.size).toBe(pairs.length);
   });
 });
 
@@ -101,6 +128,27 @@ function runConsentStoreContract(name: string, makeStore: () => Promise<ConsentS
 
     it('delete of a missing record is a no-op', async () => {
       await expect(store.delete('ghost', 'client-1')).resolves.toBeUndefined();
+    });
+
+    it('keeps the record of a user of another issuer apart from the same subject alone', async () => {
+      const partnerUser = credentialUserOwner({ sub: 'user-1', principalIssuer: 'https://partner.example' });
+      await store.set(makeRecord({ ...consentRecordUser(partnerUser), selectedToolIds: ['partner'] }));
+
+      expect((await store.get(partnerUser, 'client-1'))?.selectedToolIds).toEqual(['partner']);
+      expect(await store.get('user-1', 'client-1')).toBeNull();
+      await store.set(makeRecord({ selectedToolIds: ['own'] }));
+      expect((await store.get('user-1', 'client-1'))?.selectedToolIds).toEqual(['own']);
+      expect((await store.get(partnerUser, 'client-1'))?.selectedToolIds).toEqual(['partner']);
+    });
+
+    it('finds a record of a user of another issuer only for that issuer', async () => {
+      const partnerUser = credentialUserOwner({ sub: 'user-1', principalIssuer: 'https://partner.example' });
+      const otherUser = credentialUserOwner({ sub: 'user-1', principalIssuer: 'https://other.example' });
+      await store.set(makeRecord(consentRecordUser(partnerUser)));
+
+      expect(await store.get(otherUser, 'client-1')).toBeNull();
+      await store.delete(partnerUser, 'client-1');
+      expect(await store.get(partnerUser, 'client-1')).toBeNull();
     });
   });
 }

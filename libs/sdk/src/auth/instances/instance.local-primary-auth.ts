@@ -2440,7 +2440,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     providerId: string,
     accessToken: string,
     idToken?: string,
-  ): Promise<{ sub: string; email?: string; name?: string; picture?: string; claims?: Record<string, unknown> }> {
+  ): Promise<{
+    sub: string;
+    issuer?: string;
+    email?: string;
+    name?: string;
+    picture?: string;
+    claims?: Record<string, unknown>;
+  }> {
     const config = this.providerConfigs.get(providerId);
 
     // The id_token names the user only when it verifies (#271): signed by a key
@@ -2453,8 +2460,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       const claims = await this.verifyProviderIdToken(config, idToken);
       const sub = typeof claims?.['sub'] === 'string' && claims['sub'].trim() ? claims['sub'] : undefined;
       if (claims && sub) {
+        const issuer = typeof claims['iss'] === 'string' && claims['iss'] ? normalizeIssuer(claims['iss']) : undefined;
         return {
           sub,
+          ...(issuer !== undefined && { issuer }),
           email: claims['email'] as string | undefined,
           name: claims['name'] as string | undefined,
           picture: claims['picture'] as string | undefined,

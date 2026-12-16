@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ResultOwner } from '@frontmcp/plugin-result-handles';
+import { resultOwnerOf, type ResultOwner } from '@frontmcp/plugin-result-handles';
 import { createMemoryStorage, createStorage, mkdtemp, rm, type StorageConfig } from '@frontmcp/utils';
 
 import { KeptValueStore, type KeptValueStoreOptions } from '../kept-values/kept-value.store';
@@ -58,6 +58,18 @@ describe.each<[string, () => StorageConfig]>([
     await store.keep(alice, 'mine', { value: 'secret' });
 
     expect(await store.recall(other, 'mine')).toBeUndefined();
+  });
+
+  it('recalls a value kept without a session only for the same issuer’s caller', async () => {
+    const callerOf = (principalIssuer?: string): ResultOwner =>
+      resultOwnerOf({
+        auth: { isAnonymous: false, user: { sub: '1001' } },
+        tryGetContext: () => ({ authInfo: { user: { sub: '1001' }, extra: { principalIssuer } } }),
+      } as unknown as Parameters<typeof resultOwnerOf>[0]);
+    await store.keep(callerOf(), 'statement', { value: 'of the own issuer' });
+
+    expect(await store.recall(callerOf(), 'statement')).toEqual({ value: 'of the own issuer' });
+    expect(await store.recall(callerOf('https://partner.example'), 'statement')).toBeUndefined();
   });
 
   it('recalls nothing for a name never kept', async () => {

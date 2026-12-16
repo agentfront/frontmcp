@@ -80,7 +80,7 @@ describe.each<[string, () => StorageConfig]>([
     expect(runId).toMatch(UUID);
     expect(await store.read(runId ?? '', alice)).toEqual({
       runId,
-      owner: { session: 'session-1', caller: 'alice' },
+      owner: { session: 'session-1', caller: 'principal:alice' },
       ...run,
     });
   });

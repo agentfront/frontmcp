@@ -4,7 +4,13 @@ import * as path from 'node:path';
 import { createMemoryStorage, createStorage, mkdtemp, rm } from '@frontmcp/utils';
 
 import { createResultHandleStore } from '../result-handle-store.factory';
-import { addFoldingStore, foldingStoresOf, ResultHandleStore, type ResultOwner } from '../result-handle.store';
+import {
+  addFoldingStore,
+  foldingStoresOf,
+  ResultHandleStore,
+  resultOwnerOf,
+  type ResultOwner,
+} from '../result-handle.store';
 
 // A test can hand the factory the storage `auto` would pick on a machine with Redis
 jest.mock('@frontmcp/utils', () => {
@@ -375,5 +381,61 @@ describe('ResultHandleStore', () => {
 
     await store.onShutdown();
     expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('resultOwnerOf', () => {
+  const OWN = undefined;
+  const PARTNER = 'https://partner.example';
+  type ResultCaller = Parameters<typeof resultOwnerOf>[0];
+  const callOf = (sub: string, principalIssuer?: string, session?: string, tenant?: string): ResultCaller =>
+    ({
+      auth: { isAnonymous: false, user: { sub } },
+      tryGetContext: () => ({
+        verifiedSessionId: session,
+        authInfo: { user: { sub }, extra: { principalIssuer, ...(tenant && { tenant }) } },
+      }),
+    }) as unknown as ResultCaller;
+
+  it('names a caller of the server’s own issuer by its subject', () => {
+    expect(resultOwnerOf(callOf('alice', OWN))).toEqual({ caller: 'principal:alice' });
+  });
+
+  it('names the same subject from another issuer as another caller', () => {
+    expect(resultOwnerOf(callOf('alice', PARTNER)).caller).not.toBe(resultOwnerOf(callOf('alice', OWN)).caller);
+    expect(resultOwnerOf(callOf('alice', PARTNER)).caller).not.toBe(
+      resultOwnerOf(callOf('alice', 'https://other.example')).caller,
+    );
+  });
+
+  it('names a caller of a tenant apart from the same subject without one', () => {
+    expect(resultOwnerOf(callOf('alice', OWN, undefined, 'acme')).caller).not.toBe(
+      resultOwnerOf(callOf('alice', OWN)).caller,
+    );
+  });
+
+  it('keeps the verified session, and names no caller for an anonymous one', () => {
+    expect(resultOwnerOf(callOf('alice', PARTNER, 's-1')).session).toBe('s-1');
+    expect(
+      resultOwnerOf({ auth: { isAnonymous: true, user: {} }, tryGetContext: () => ({ verifiedSessionId: 's-1' }) }),
+    ).toEqual({ session: 's-1' });
+  });
+
+  it('names a caller by its subject when the call carries no request context', () => {
+    expect(
+      resultOwnerOf({ auth: { isAnonymous: false, user: { sub: 'alice' } }, tryGetContext: () => undefined }),
+    ).toEqual({ caller: 'principal:alice' });
+  });
+
+  it('reads answers only for the same issuer’s caller', async () => {
+    const root = createMemoryStorage();
+    await root.connect();
+    const store = new ResultHandleStore(root.namespace('result-handles'), 60);
+    const own = resultOwnerOf(callOf('alice', OWN));
+    const handle = store.newHandle();
+    await store.save(handle, answer, own);
+
+    expect(await store.read(handle, own)).toEqual({ value: answer });
+    expect(await store.read(handle, resultOwnerOf(callOf('alice', PARTNER)))).toBeUndefined();
   });
 });

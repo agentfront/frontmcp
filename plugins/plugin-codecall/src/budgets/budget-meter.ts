@@ -1,5 +1,6 @@
 import type { ReviewDecision, ReviewOptions } from '@enclave-vm/core/worker';
 
+import { resultOwnerOf } from '@frontmcp/plugin-result-handles';
 import { PublicMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
 
 import type { CodeCallBudget } from '../codecall.types';
@@ -65,9 +66,8 @@ export function messageOf(decision: Exclude<ReviewDecision, { decision: 'allow' 
 
 /** Who budgets count for: the signed-in user or API key, else the verified session, else one shared anonymous bucket. */
 export function budgetCallerOf(context: ReviewCallerContext): string {
-  const { auth } = context;
-  if (!auth.isAnonymous && auth.user.sub) return `subject:${auth.user.sub}`;
-  const session = context.tryGetContext()?.verifiedSessionId;
+  const { caller, session } = resultOwnerOf(context);
+  if (caller) return `subject:${caller}`;
   return session ? `session:${session}` : 'anonymous';
 }
 

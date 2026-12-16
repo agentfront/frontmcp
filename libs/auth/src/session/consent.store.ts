@@ -6,7 +6,8 @@
  * of re-prompting every time.
  *
  * Semantics (see {@link RememberedConsentRecord}):
- * - Keyed by `consent:{userSub}:{clientId}` — one record per (user, client).
+ * - Keyed by `consent:{userSub}:{clientId}` — one record per (user, client); a user named with
+ *   its issuer has `q:consent:{qualified user}:{clientId}` (see {@link consentRecordKey}).
  * - `selectedToolIds` is what the user last consented to (NOT including
  *   `excludedTools`, which are always available regardless of consent).
  * - `seenToolIds` is the full set of tool ids that were OFFERED the last time
@@ -27,12 +28,22 @@
  * configured.
  */
 
+import {
+  isQualifiedUser,
+  isSameOwner,
+  qualifiedUser,
+  userStoreKeyPart,
+  type UserStoreOwner,
+} from '../utils/user-store-owner';
+
 /**
  * A remembered per-(user, client) consent selection.
  */
 export interface RememberedConsentRecord {
   /** Opaque subject identifier of the consenting user. */
   userSub: string;
+  /** The subject with its issuer (`QualifiedUser.qualified`), for a user named with its issuer; else absent. */
+  userQualified?: string;
   /** OAuth client id the consent was granted to. */
   clientId: string;
   /**
@@ -55,26 +66,46 @@ export interface RememberedConsentRecord {
  */
 export interface ConsentStore {
   /** Get the remembered consent record for a (user, client), or null. */
-  get(userSub: string, clientId: string): Promise<RememberedConsentRecord | null>;
+  get(user: UserStoreOwner, clientId: string): Promise<RememberedConsentRecord | null>;
 
   /** Persist (insert or overwrite) a remembered consent record. */
   set(record: RememberedConsentRecord): Promise<void>;
 
   /** Delete the remembered consent record for a (user, client). */
-  delete(userSub: string, clientId: string): Promise<void>;
+  delete(user: UserStoreOwner, clientId: string): Promise<void>;
 }
 
 /**
  * Build the storage key for a remembered consent record.
  *
  * Shared by both store implementations so the in-memory and adapter-backed
- * variants can never drift on key shape. `%` and `:` in the subject are escaped,
- * so the first `:` after it always ends the subject and two (user, client) pairs
- * never share a key; a subject without them keeps the key it had before.
+ * variants can never drift on key shape. `%` and `:` in the user are escaped,
+ * so the first `:` after it always ends the user and two (user, client) pairs
+ * never share a key; a subject without them keeps the key it had before. A user
+ * named with its issuer gets `q:consent:` instead (`userStoreKeyPart`), which no
+ * bare subject's key starts with.
  */
-export function consentRecordKey(userSub: string, clientId: string): string {
-  const escapedSub = userSub.replace(/%/g, '%25').replace(/:/g, '%3A');
-  return `consent:${escapedSub}:${clientId}`;
+export function consentRecordKey(user: UserStoreOwner, clientId: string): string {
+  return `${userStoreKeyPart(user, 'consent:', escapeKeyPart)}:${clientId}`;
+}
+
+/** The user a remembered record belongs to: its subject, qualified when the record names it with its issuer. */
+export function consentRecordOwner(record: Pick<RememberedConsentRecord, 'userSub' | 'userQualified'>): UserStoreOwner {
+  return record.userQualified === undefined ? record.userSub : qualifiedUser(record.userSub, record.userQualified);
+}
+
+/** The fields of a remembered record that name `user`. */
+export function consentRecordUser(user: UserStoreOwner): Pick<RememberedConsentRecord, 'userSub' | 'userQualified'> {
+  return isQualifiedUser(user) ? { userSub: user.sub, userQualified: user.qualified } : { userSub: user };
+}
+
+/** Whether `record` was remembered for exactly `user` and `clientId`. */
+export function isConsentRecordOf(record: RememberedConsentRecord, user: UserStoreOwner, clientId: string): boolean {
+  return record.clientId === clientId && isSameOwner(consentRecordOwner(record), user);
+}
+
+function escapeKeyPart(value: string): string {
+  return value.replace(/%/g, '%25').replace(/:/g, '%3A');
 }
 
 /**
@@ -87,9 +118,9 @@ export function consentRecordKey(userSub: string, clientId: string): string {
 export class InMemoryConsentStore implements ConsentStore {
   private readonly records = new Map<string, RememberedConsentRecord>();
 
-  async get(userSub: string, clientId: string): Promise<RememberedConsentRecord | null> {
-    const record = this.records.get(consentRecordKey(userSub, clientId));
-    if (!record) return null;
+  async get(user: UserStoreOwner, clientId: string): Promise<RememberedConsentRecord | null> {
+    const record = this.records.get(consentRecordKey(user, clientId));
+    if (!record || !isConsentRecordOf(record, user, clientId)) return null;
     // Return a defensive copy so callers cannot mutate the stored record.
     return { ...record, selectedToolIds: [...record.selectedToolIds], seenToolIds: [...record.seenToolIds] };
   }
@@ -97,15 +128,15 @@ export class InMemoryConsentStore implements ConsentStore {
   async set(record: RememberedConsentRecord): Promise<void> {
     // Defensive copy (including the arrays) so later mutation of the caller's
     // record cannot corrupt the stored selection.
-    this.records.set(consentRecordKey(record.userSub, record.clientId), {
+    this.records.set(consentRecordKey(consentRecordOwner(record), record.clientId), {
       ...record,
       selectedToolIds: [...record.selectedToolIds],
       seenToolIds: [...record.seenToolIds],
     });
   }
 
-  async delete(userSub: string, clientId: string): Promise<void> {
-    this.records.delete(consentRecordKey(userSub, clientId));
+  async delete(user: UserStoreOwner, clientId: string): Promise<void> {
+    this.records.delete(consentRecordKey(user, clientId));
   }
 
   /** Number of remembered records (for testing/monitoring). */
