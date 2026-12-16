@@ -35,6 +35,7 @@ import {
   userStoreKeyPart,
   type UserStoreOwner,
 } from '../utils/user-store-owner';
+import { credentialUserOwner } from '../vault/auth-providers.vault';
 
 /**
  * A remembered per-(user, client) consent selection.
@@ -87,6 +88,20 @@ export interface ConsentStore {
  */
 export function consentRecordKey(user: UserStoreOwner, clientId: string): string {
   return `${userStoreKeyPart(user, 'consent:', escapeKeyPart)}:${clientId}`;
+}
+
+/** The owner of remembered consent and approvals: the bare subject for an own or unknown issuer, else issuer-qualified. */
+export function rememberedConsentUser({
+  sub,
+  subjectIssuer,
+  ownIssuer,
+}: {
+  sub: string;
+  subjectIssuer?: string;
+  ownIssuer?: string;
+}): UserStoreOwner {
+  if (subjectIssuer === undefined || subjectIssuer === ownIssuer) return sub;
+  return credentialUserOwner({ sub, principalIssuer: subjectIssuer });
 }
 
 /** The user a remembered record belongs to: its subject, qualified when the record names it with its issuer. */

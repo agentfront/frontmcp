@@ -13,6 +13,7 @@ import {
   consentRecordKey,
   consentRecordUser,
   InMemoryConsentStore,
+  rememberedConsentUser,
   type ConsentStore,
   type RememberedConsentRecord,
 } from '../consent.store';
@@ -159,6 +160,30 @@ runConsentStoreContract('StorageConsentStore (memory adapter)', async () => {
   const adapter = new MemoryStorageAdapter();
   await adapter.connect();
   return new StorageConsentStore(adapter);
+});
+
+describe('rememberedConsentUser', () => {
+  const OWN = 'https://idp.example';
+  const PARTNER = 'https://partner.example';
+
+  it('is the subject alone for a user of the server’s own issuer, or of an issuer no one named', () => {
+    expect(rememberedConsentUser({ sub: 'user-1', subjectIssuer: OWN, ownIssuer: OWN })).toBe('user-1');
+    expect(rememberedConsentUser({ sub: 'user-1', ownIssuer: OWN })).toBe('user-1');
+    expect(rememberedConsentUser({ sub: 'user-1' })).toBe('user-1');
+  });
+
+  it('is the subject with its issuer for a user of another issuer, as its user credentials are kept', () => {
+    const partnerUser = rememberedConsentUser({ sub: 'user-1', subjectIssuer: PARTNER, ownIssuer: OWN });
+
+    expect(partnerUser).toEqual(credentialUserOwner({ sub: 'user-1', principalIssuer: PARTNER }));
+    expect(consentRecordKey(partnerUser, 'client-a')).not.toBe(consentRecordKey('user-1', 'client-a'));
+  });
+
+  it('names a user an issuer named with its issuer when the server has no issuer of its own (local mode)', () => {
+    expect(rememberedConsentUser({ sub: 'user-1', subjectIssuer: PARTNER })).toEqual(
+      credentialUserOwner({ sub: 'user-1', principalIssuer: PARTNER }),
+    );
+  });
 });
 
 describe('InMemoryConsentStore — size/clear helpers', () => {

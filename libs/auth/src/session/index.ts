@@ -353,6 +353,7 @@ export {
   consentRecordOwner,
   consentRecordUser,
   isConsentRecordOf,
+  rememberedConsentUser,
 } from './consent.store';
 export type { ConsentStore, RememberedConsentRecord } from './consent.store';
 

@@ -24,10 +24,10 @@ import {
   builtInAuthPageHeaders,
   completeCurrentProvider,
   consentRecordUser,
-  credentialUserOwner,
   escapeHtml,
   getNextProvider,
   isSessionComplete,
+  rememberedConsentUser,
   startNextProvider,
   type ConsentConfig,
   type FederatedAuthSession,
@@ -1032,9 +1032,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
   /** Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. */
   private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
-    const issuer = session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
-    if (issuer === undefined || issuer === this.ownSubjectIssuer()) return userSub;
-    return credentialUserOwner({ sub: userSub, principalIssuer: issuer });
+    const subjectIssuer = session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
+    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.ownSubjectIssuer() });
   }
 
   /** The issuer whose subjects are this server's own users: remote mode's provider; none in local mode. */
