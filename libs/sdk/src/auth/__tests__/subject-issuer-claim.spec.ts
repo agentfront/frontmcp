@@ -588,4 +588,61 @@ describe('an incremental authorization started with a ticket', () => {
     expect(pending?.isIncremental).toBe(true);
     expect(pending?.incrementalSub).toBe(SUBJECT);
   });
+
+  /** Start an incremental authorization, then keep its pending record as one stored before records named who named its user. */
+  async function pendingFromBeforeTheUpgrade(scope: Scope, server: TestFetchServer): Promise<string> {
+    const auth = localAuthOf(scope);
+    const ticket = signIncrementalAuthTicket(
+      { sub: SUBJECT, appId: 'desk', subjectOrigin: 'server' },
+      auth.signingSecret ?? '',
+    );
+    const page = await httpGet(
+      server.handler,
+      authorizePath({
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT_URI,
+        scope: 'openid',
+        state: 'client-state',
+        mode: 'incremental',
+        app: 'desk',
+        ticket,
+      }),
+      HOST,
+    );
+    const pendingAuthId = /name="pending_auth_id" value="([^"]+)"/.exec(await page.text())?.[1] ?? '';
+    const pending = await auth.authorizationStore.getPendingAuthorization(pendingAuthId);
+    if (pending) {
+      delete pending.incrementalSubjectOrigin;
+      await auth.authorizationStore.storePendingAuthorization(pending);
+    }
+    return pendingAuthId;
+  }
+
+  it('kept from before the upgrade, with a provider, asks to sign in again and reads no consent', async () => {
+    const { server, scope } = await incrementalServer([githubProvider]);
+    const consentStore = localAuthOf(scope).consentStore;
+    const read = jest.spyOn(consentStore, 'get');
+    const pendingAuthId = await pendingFromBeforeTheUpgrade(scope, server);
+
+    const shown = await postForm(server.handler, '/oauth/callback', { pending_auth_id: pendingAuthId }, HOST, {
+      origin: `http://${HOST}`,
+    });
+
+    expect(shown.status).toBe(400);
+    expect(await shown.text()).toContain('Sign in again');
+    expect(await localAuthOf(scope).authorizationStore.getPendingAuthorization(pendingAuthId)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('kept from before the upgrade, without providers, still shows the consent screen', async () => {
+    const { server, scope } = await incrementalServer([]);
+    const pendingAuthId = await pendingFromBeforeTheUpgrade(scope, server);
+
+    const shown = await postForm(server.handler, '/oauth/callback', { pending_auth_id: pendingAuthId }, HOST, {
+      origin: `http://${HOST}`,
+    });
+
+    expect(shown.status).toBe(200);
+    expect(await shown.text()).not.toContain('Sign in again');
+  });
 });

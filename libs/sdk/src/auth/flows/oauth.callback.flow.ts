@@ -641,6 +641,18 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       : undefined;
     const subjectIssuer = isIncremental ? pendingAuth.incrementalSubjectIssuer : undefined;
     const subjectOrigin = isIncremental ? pendingAuth.incrementalSubjectOrigin : 'server';
+    // Refused before any remembered consent is read or written, as the code exchange would refuse its grant
+    if (isIncremental && !localAuth.acceptsGrantSubject({ subjectIssuer, subjectOrigin })) {
+      this.logger.warn('Incremental authorization refused: its record does not name who named its user');
+      await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
+      this.respond(
+        this.htmlPage(
+          this.renderErrorPage('access_denied', 'Sign in again: this sign-in does not name the issuer of your account'),
+          400,
+        ),
+      );
+      return;
+    }
     const consentUser = userSub ? this.rememberedUserOf(localAuth, userSub, subjectIssuer) : undefined;
 
     let finalSelectedTools = availableToolIds;
