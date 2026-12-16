@@ -369,7 +369,9 @@ export async function checkStaticIdsNotStored(registry: WagRegistry, entries: re
 export async function resealWagRegistry(registry: WagRegistry, logger: FrontMcpLogger): Promise<void> {
   const notResealed = await registry.resealWithCurrentSecret();
   if (notResealed === 0) {
-    logger.info('Every WAG registry record is sealed with JWT_SECRET; registry.previousSecrets can be removed');
+    logger.warn(
+      'Every WAG registry record is sealed with JWT_SECRET: registry.previousSecrets is no longer needed, remove it',
+    );
     return;
   }
   logger.warn(

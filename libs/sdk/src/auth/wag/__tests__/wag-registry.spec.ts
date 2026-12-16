@@ -256,16 +256,15 @@ describe('WAG registry startup', () => {
   });
 
   it('says whether registry.previousSecrets can be removed after sealing values again', async () => {
-    const info = jest.fn();
     const warn = jest.fn();
-    const sweepLogger = { info, warn } as unknown as FrontMcpLogger;
+    const sweepLogger = { warn } as unknown as FrontMcpLogger;
     const { deps } = await registryDeps();
 
     jest.spyOn(deps.registry, 'resealWithCurrentSecret').mockResolvedValueOnce(0).mockResolvedValueOnce(2);
     await resealWagRegistry(deps.registry, sweepLogger);
     await resealWagRegistry(deps.registry, sweepLogger);
 
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('registry.previousSecrets can be removed'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('registry.previousSecrets is no longer needed'));
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('2 WAG registry value(s) are not sealed with JWT_SECRET'),
     );
