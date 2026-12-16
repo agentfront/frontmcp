@@ -48,6 +48,13 @@ async function callTool(server: TestServer, token: string, name: string, args: R
   return JSON.parse(last ? last.slice('data:'.length) : text) as CallAnswer;
 }
 
+/** A call that ran: a result, no JSON-RPC error, and no tool error. */
+function expectRan(answer: CallAnswer): void {
+  expect(answer.error).toBeUndefined();
+  expect(answer.result).toBeDefined();
+  expect(answer.result?.isError).toBeFalsy();
+}
+
 function textOf(answer: CallAnswer): string {
   return (answer.result?.content ?? []).map((part) => part.text ?? '').join('\n') + (answer.error?.message ?? '');
 }
@@ -87,10 +94,10 @@ describe('Approval with two trusted issuers E2E', () => {
     const own = await signIn(ISSUER);
     const partner = await signIn(PARTNER_ISSUER);
 
-    expect((await callTool(server, own, 'always-allow-deploy')).result?.isError).toBeFalsy();
+    expectRan(await callTool(server, own, 'always-allow-deploy'));
 
     const ownDeploy = await callTool(server, own, 'deploy-service', { service: 'billing' });
-    expect(ownDeploy.result?.isError).toBeFalsy();
+    expectRan(ownDeploy);
     expect(textOf(ownDeploy)).toContain('billing');
 
     const partnerDeploy = await callTool(server, partner, 'deploy-service', { service: 'search' });
@@ -105,12 +112,12 @@ describe('Approval with two trusted issuers E2E', () => {
     const own = await signIn(ISSUER);
     const partner = await signIn(PARTNER_ISSUER);
 
-    expect((await callTool(server, partner, 'approve-rotate-keys')).result?.isError).toBeFalsy();
+    expectRan(await callTool(server, partner, 'approve-rotate-keys'));
 
     const ownRotate = await callTool(server, own, 'rotate-keys', {});
     expect(ownRotate.result?.isError).toBe(true);
     expect(textOf(ownRotate)).toContain('requires approval to execute');
 
-    expect((await callTool(server, partner, 'rotate-keys', {})).result?.isError).toBeFalsy();
+    expectRan(await callTool(server, partner, 'rotate-keys', {}));
   });
 });
