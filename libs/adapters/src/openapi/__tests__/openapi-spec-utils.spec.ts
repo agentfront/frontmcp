@@ -2,13 +2,13 @@
  * OpenAPI spec utility functions tests
  */
 
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { forceJwtSecurity, removeSecurityFromOperations } from '../openapi.spec-utils';
 
 describe('OpenAPI Spec Utils', () => {
   // Helper to create a minimal valid OpenAPI spec
-  function createMinimalSpec(paths?: OpenAPIV3.PathsObject): OpenAPIV3.Document {
+  function createMinimalSpec(paths?: OAS30.PathsObject): OAS30.OpenAPIObject {
     return {
       openapi: '3.0.0',
       info: { title: 'Test API', version: '1.0.0' },
@@ -17,7 +17,7 @@ describe('OpenAPI Spec Utils', () => {
   }
 
   // Helper to create a spec with operations
-  function createSpecWithOperations(): OpenAPIV3.Document {
+  function createSpecWithOperations(): OAS30.OpenAPIObject {
     return createMinimalSpec({
       '/users': {
         get: {
@@ -156,15 +156,14 @@ describe('OpenAPI Spec Utils', () => {
       });
 
       // These operations should have security
-      const createUser = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.post as OpenAPIV3.OperationObject;
-      const deleteUser = (result.paths?.['/users/{id}'] as OpenAPIV3.PathItemObject)
-        ?.delete as OpenAPIV3.OperationObject;
+      const createUser = (result.paths?.['/users'] as OAS30.PathItemObject)?.post as OAS30.OperationObject;
+      const deleteUser = (result.paths?.['/users/{id}'] as OAS30.PathItemObject)?.delete as OAS30.OperationObject;
       expect(createUser.security).toContainEqual({ BearerAuth: [] });
       expect(deleteUser.security).toContainEqual({ BearerAuth: [] });
 
       // These operations should NOT have security
-      const getUsers = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
-      const getUser = (result.paths?.['/users/{id}'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
+      const getUser = (result.paths?.['/users/{id}'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       expect(getUsers.security).toBeUndefined();
       expect(getUser.security).toBeUndefined();
     });
@@ -177,7 +176,7 @@ describe('OpenAPI Spec Utils', () => {
       });
 
       // No operations should have security added
-      const getUsers = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       expect(getUsers.security).toBeUndefined();
     });
 
@@ -191,7 +190,7 @@ describe('OpenAPI Spec Utils', () => {
     });
 
     it('should initialize components.securitySchemes if components is missing', () => {
-      const spec: OpenAPIV3.Document = {
+      const spec: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Test', version: '1.0.0' },
         paths: {},
@@ -204,7 +203,7 @@ describe('OpenAPI Spec Utils', () => {
     });
 
     it('should initialize securitySchemes if only components exists', () => {
-      const spec: OpenAPIV3.Document = {
+      const spec: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Test', version: '1.0.0' },
         paths: {},
@@ -220,7 +219,7 @@ describe('OpenAPI Spec Utils', () => {
     });
 
     it('should handle spec with no paths', () => {
-      const spec: OpenAPIV3.Document = {
+      const spec: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Test', version: '1.0.0' },
         paths: {},
@@ -232,10 +231,10 @@ describe('OpenAPI Spec Utils', () => {
     });
 
     it('should handle spec with undefined paths', () => {
-      const spec: OpenAPIV3.Document = {
+      const spec: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Test', version: '1.0.0' },
-        paths: undefined as unknown as OpenAPIV3.PathsObject,
+        paths: undefined as unknown as OAS30.PathsObject,
       };
 
       const result = forceJwtSecurity(spec);
@@ -248,7 +247,7 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = forceJwtSecurity(spec);
 
-      const getUsers = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       expect(getUsers.security).toEqual([{ BearerAuth: [] }]);
     });
 
@@ -273,7 +272,7 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = forceJwtSecurity(spec);
 
-      const getUsers = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       // Should not have duplicate security requirements
       expect(getUsers.security?.filter((s) => 'BearerAuth' in s).length).toBe(1);
     });
@@ -301,7 +300,7 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = forceJwtSecurity(spec);
 
-      const validOp = (result.paths?.['/valid'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const validOp = (result.paths?.['/valid'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       expect(validOp.security).toContainEqual({ BearerAuth: [] });
     });
 
@@ -319,7 +318,7 @@ describe('OpenAPI Spec Utils', () => {
         operations: ['someOperationId'],
       });
 
-      const getOp = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const getOp = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       // Should not have security because it has no operationId
       expect(getOp.security).toBeUndefined();
     });
@@ -340,11 +339,11 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = forceJwtSecurity(spec);
 
-      const pathItem = result.paths?.['/resource'] as OpenAPIV3.PathItemObject;
+      const pathItem = result.paths?.['/resource'] as OAS30.PathItemObject;
       const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 
       for (const method of methods) {
-        const op = pathItem[method] as OpenAPIV3.OperationObject;
+        const op = pathItem[method] as OAS30.OperationObject;
         expect(op.security).toContainEqual({ BearerAuth: [] });
       }
     });
@@ -369,8 +368,8 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = removeSecurityFromOperations(spec);
 
-      const getUsers = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
-      const createUser = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.post as OpenAPIV3.OperationObject;
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
+      const createUser = (result.paths?.['/users'] as OAS30.PathItemObject)?.post as OAS30.OperationObject;
 
       expect(getUsers.security).toEqual([]);
       expect(createUser.security).toEqual([]);
@@ -394,8 +393,8 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = removeSecurityFromOperations(spec, ['getUsers']);
 
-      const getUsers = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
-      const createUser = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.post as OpenAPIV3.OperationObject;
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
+      const createUser = (result.paths?.['/users'] as OAS30.PathItemObject)?.post as OAS30.OperationObject;
 
       expect(getUsers.security).toEqual([]);
       expect(createUser.security).toEqual([{ BearerAuth: [] }]);
@@ -414,7 +413,7 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = removeSecurityFromOperations(spec, ['nonExistent']);
 
-      const getUsers = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       expect(getUsers.security).toEqual([{ BearerAuth: [] }]);
     });
 
@@ -436,7 +435,7 @@ describe('OpenAPI Spec Utils', () => {
     });
 
     it('should handle spec with no paths', () => {
-      const spec: OpenAPIV3.Document = {
+      const spec: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Test', version: '1.0.0' },
         paths: {},
@@ -448,10 +447,10 @@ describe('OpenAPI Spec Utils', () => {
     });
 
     it('should handle spec with undefined paths', () => {
-      const spec: OpenAPIV3.Document = {
+      const spec: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Test', version: '1.0.0' },
-        paths: undefined as unknown as OpenAPIV3.PathsObject,
+        paths: undefined as unknown as OAS30.PathsObject,
       };
 
       const result = removeSecurityFromOperations(spec);
@@ -473,7 +472,7 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = removeSecurityFromOperations(spec);
 
-      const validOp = (result.paths?.['/valid'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const validOp = (result.paths?.['/valid'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       expect(validOp.security).toEqual([]);
     });
 
@@ -490,7 +489,7 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = removeSecurityFromOperations(spec, ['someOperationId']);
 
-      const getOp = (result.paths?.['/users'] as OpenAPIV3.PathItemObject)?.get as OpenAPIV3.OperationObject;
+      const getOp = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       // Should still have security because it doesn't match the filter (no operationId)
       expect(getOp.security).toEqual([{ BearerAuth: [] }]);
     });
@@ -511,11 +510,11 @@ describe('OpenAPI Spec Utils', () => {
 
       const result = removeSecurityFromOperations(spec);
 
-      const pathItem = result.paths?.['/resource'] as OpenAPIV3.PathItemObject;
+      const pathItem = result.paths?.['/resource'] as OAS30.PathItemObject;
       const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 
       for (const method of methods) {
-        const op = pathItem[method] as OpenAPIV3.OperationObject;
+        const op = pathItem[method] as OAS30.OperationObject;
         expect(op.security).toEqual([]);
       }
     });

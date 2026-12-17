@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import type { McpOpenAPITool } from 'mcp-from-openapi';
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { App, FrontMcpInstance, LogLevel, PublicMcpError, type DirectMcpServer } from '@frontmcp/sdk';
 
@@ -108,7 +108,7 @@ describe('path parameters in buildRequest', () => {
   });
 });
 
-const spec: OpenAPIV3.Document = {
+const spec: OAS30.OpenAPIObject = {
   openapi: '3.0.3',
   info: { title: 'Desk', version: '1.0.0' },
   servers: [{ url: BASE_URL }],

@@ -5,14 +5,14 @@
  */
 import 'reflect-metadata';
 
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import type { CallToolResult } from '@frontmcp/protocol';
 import { App, FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
 
 import OpenapiAdapter from '../openapi.adapter';
 
-const spec: OpenAPIV3.Document = {
+const spec: OAS30.OpenAPIObject = {
   openapi: '3.0.0',
   info: { title: 'Desk', version: '1.0.0' },
   servers: [{ url: 'https://api.example.com' }],
@@ -295,7 +295,7 @@ describe('OpenAPI 3.1 tool arguments', () => {
                 },
               },
             },
-          } as unknown as OpenAPIV3.Document,
+          } as unknown as OAS30.OpenAPIObject,
         }),
       ],
     })

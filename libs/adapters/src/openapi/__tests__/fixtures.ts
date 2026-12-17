@@ -3,12 +3,12 @@
  * Test fixtures and mocks for OpenAPI adapter tests
  */
 
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 /**
  * Basic OpenAPI spec without security
  */
-export const basicOpenApiSpec: OpenAPIV3.Document = {
+export const basicOpenApiSpec: OAS30.OpenAPIObject = {
   openapi: '3.0.0',
   info: {
     title: 'Test API',
@@ -87,7 +87,7 @@ export const basicOpenApiSpec: OpenAPIV3.Document = {
 /**
  * OpenAPI spec with Bearer authentication
  */
-export const bearerAuthSpec: OpenAPIV3.Document = {
+export const bearerAuthSpec: OAS30.OpenAPIObject = {
   openapi: '3.0.0',
   info: {
     title: 'Authenticated API',
@@ -131,7 +131,7 @@ export const bearerAuthSpec: OpenAPIV3.Document = {
 /**
  * OpenAPI spec with multiple security schemes
  */
-export const multiAuthSpec: OpenAPIV3.Document = {
+export const multiAuthSpec: OAS30.OpenAPIObject = {
   openapi: '3.0.0',
   info: {
     title: 'Multi-Auth API',

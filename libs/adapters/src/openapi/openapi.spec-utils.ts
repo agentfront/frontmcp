@@ -1,4 +1,4 @@
-import type { OpenAPIV3, OpenAPIV3_1 } from 'openapi-types';
+import type { OAS30, OAS31 } from 'openapi-spec';
 
 /**
  * Options for forcing security on OpenAPI operations
@@ -43,8 +43,8 @@ export interface ForceSecurityOptions {
   description?: string;
 }
 
-type OpenAPIDocument = OpenAPIV3.Document | OpenAPIV3_1.Document;
-type SecuritySchemeObject = OpenAPIV3.SecuritySchemeObject | OpenAPIV3_1.SecuritySchemeObject;
+type OpenAPIDocument = OAS30.OpenAPIObject | OAS31.OpenAPIObject;
+type SecuritySchemeObject = OAS30.SecuritySchemeObject | OAS31.SecuritySchemeObject;
 
 /**
  * Deep clone an object to avoid mutating the original.
@@ -151,7 +151,7 @@ export function forceJwtSecurity(spec: OpenAPIDocument, options: ForceSecurityOp
   result.components.securitySchemes[schemeName] = securityScheme;
 
   // Build security requirement
-  const securityRequirement: OpenAPIV3.SecurityRequirementObject = {
+  const securityRequirement: OAS30.SecurityRequirementObject = {
     [schemeName]: [],
   };
 
@@ -169,7 +169,7 @@ export function forceJwtSecurity(spec: OpenAPIDocument, options: ForceSecurityOp
     const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 
     for (const method of methods) {
-      const operation = (pathItem as Record<string, unknown>)[method] as OpenAPIV3.OperationObject | undefined;
+      const operation = (pathItem as Record<string, unknown>)[method] as OAS30.OperationObject | undefined;
       if (!operation) continue;
 
       // If operations filter is specified, only apply to matching operationIds
@@ -220,7 +220,7 @@ export function removeSecurityFromOperations(spec: OpenAPIDocument, operations?:
     const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 
     for (const method of methods) {
-      const operation = (pathItem as Record<string, unknown>)[method] as OpenAPIV3.OperationObject | undefined;
+      const operation = (pathItem as Record<string, unknown>)[method] as OAS30.OperationObject | undefined;
       if (!operation) continue;
 
       // If operations filter is specified, only apply to matching operationIds

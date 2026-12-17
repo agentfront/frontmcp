@@ -7,7 +7,7 @@
 import 'reflect-metadata';
 
 import type { McpOpenAPITool } from 'mcp-from-openapi';
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { App, FrontMcpInstance, InvalidInputError, isClientFacingError, LogLevel, toMcpAnswer } from '@frontmcp/sdk';
 
@@ -102,7 +102,7 @@ describe('OpenAPI argument shape problems', () => {
 
   it('answers a value an inputTransforms injector put in a header without that value', async () => {
     const injectedSecret = 'tenant-secret-from-the-server';
-    const spec: OpenAPIV3.Document = {
+    const spec: OAS30.OpenAPIObject = {
       openapi: '3.0.0',
       info: { title: 'Tenants', version: '1.0.0' },
       servers: [{ url: 'https://api.example.com' }],

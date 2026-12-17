@@ -5,7 +5,7 @@
  */
 import 'reflect-metadata';
 
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { App, FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
 
@@ -37,7 +37,7 @@ const spec = {
       },
     },
   },
-} as unknown as OpenAPIV3.Document;
+} as unknown as OAS30.OpenAPIObject;
 
 let adapterCount = 0;
 
