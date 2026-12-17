@@ -2734,32 +2734,32 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@frontmcp/adapters@npm:1.15.7, @frontmcp/adapters@workspace:libs/adapters":
+"@frontmcp/adapters@npm:1.15.8, @frontmcp/adapters@workspace:libs/adapters":
   version: 0.0.0-use.local
   resolution: "@frontmcp/adapters@workspace:libs/adapters"
   dependencies:
-    "@frontmcp/auth": "npm:1.15.7"
-    "@frontmcp/di": "npm:1.15.7"
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/auth": "npm:1.15.8"
+    "@frontmcp/di": "npm:1.15.8"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     mcp-from-openapi: "npm:2.11.0"
     openapi-types: "npm:^12.1.3"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
   languageName: unknown
   linkType: soft
 
-"@frontmcp/auth@npm:1.15.7, @frontmcp/auth@workspace:libs/auth":
+"@frontmcp/auth@npm:1.15.8, @frontmcp/auth@workspace:libs/auth":
   version: 0.0.0-use.local
   resolution: "@frontmcp/auth@workspace:libs/auth"
   dependencies:
-    "@frontmcp/di": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/di": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     jose: "npm:^6.3.1"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/storage-sqlite": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/storage-sqlite": 1.15.8
     "@types/node": "*"
     ioredis: ^6.1.1
   peerDependenciesMeta:
@@ -2772,7 +2772,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/di@npm:1.15.7, @frontmcp/di@workspace:libs/di":
+"@frontmcp/di@npm:1.15.8, @frontmcp/di@workspace:libs/di":
   version: 0.0.0-use.local
   resolution: "@frontmcp/di@workspace:libs/di"
   dependencies:
@@ -2781,7 +2781,7 @@ __metadata:
     typescript: "npm:^6.0.3"
     zod: "npm:^4.6.7"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
     reflect-metadata: ^0.2.0
   languageName: unknown
   linkType: soft
@@ -2790,29 +2790,29 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/edge@workspace:libs/edge"
   dependencies:
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/utils": "npm:1.15.8"
     "@modelcontextprotocol/client": "npm:^2.5.0"
     "@types/node": "npm:^24.19.5"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/plugin-skilled-openapi": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/plugin-skilled-openapi": 1.15.8
+    "@frontmcp/sdk": 1.15.8
   peerDependenciesMeta:
     "@frontmcp/plugin-skilled-openapi":
       optional: true
   languageName: unknown
   linkType: soft
 
-"@frontmcp/guard@npm:1.15.7, @frontmcp/guard@workspace:libs/guard":
+"@frontmcp/guard@npm:1.15.8, @frontmcp/guard@workspace:libs/guard":
   version: 0.0.0-use.local
   resolution: "@frontmcp/guard@workspace:libs/guard"
   dependencies:
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/utils": "npm:1.15.8"
     "@types/node": "npm:^24.19.5"
     typescript: "npm:^6.0.3"
     zod: "npm:^4.6.7"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
   languageName: unknown
   linkType: soft
 
@@ -2824,13 +2824,13 @@ __metadata:
     "@types/node": "npm:^24.19.5"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/sdk": 1.15.8
     cors: ^2.8.5
     express: ^4.18.0 || ^5.0.0
   languageName: unknown
   linkType: soft
 
-"@frontmcp/lazy-zod@npm:1.15.7, @frontmcp/lazy-zod@workspace:libs/lazy-zod":
+"@frontmcp/lazy-zod@npm:1.15.8, @frontmcp/lazy-zod@workspace:libs/lazy-zod":
   version: 0.0.0-use.local
   resolution: "@frontmcp/lazy-zod@workspace:libs/lazy-zod"
   dependencies:
@@ -2849,7 +2849,7 @@ __metadata:
     "@types/node": "npm:^24.19.5"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/sdk": 1.15.8
     "@nestjs/common": ^11.0.0 || ^12.0.0
     "@nestjs/core": ^11.0.0 || ^12.0.0
   languageName: unknown
@@ -2859,7 +2859,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/nx@workspace:libs/nx-plugin"
   dependencies:
-    "@frontmcp/skills": "npm:1.15.7"
+    "@frontmcp/skills": "npm:1.15.8"
     "@nx/devkit": "npm:24.1.1"
     tslib: "npm:^2.9.1"
   peerDependencies:
@@ -2876,8 +2876,8 @@ __metadata:
     "@types/node": "npm:^24.19.5"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/sdk": 1.15.7
-    "@frontmcp/utils": 1.15.7
+    "@frontmcp/sdk": 1.15.8
+    "@frontmcp/utils": 1.15.8
     "@opentelemetry/core": ^3.0.0
     "@opentelemetry/exporter-trace-otlp-http": ">=0.300.0 <0.400.0"
     "@opentelemetry/resources": ^3.0.0
@@ -2910,57 +2910,57 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-approval@workspace:plugins/plugin-approval"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     ioredis: "npm:^6.1.1"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
   languageName: unknown
   linkType: soft
 
-"@frontmcp/plugin-cache@npm:1.15.7, @frontmcp/plugin-cache@workspace:plugins/plugin-cache":
+"@frontmcp/plugin-cache@npm:1.15.8, @frontmcp/plugin-cache@workspace:plugins/plugin-cache":
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-cache@workspace:plugins/plugin-cache"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     ioredis: "npm:^6.1.1"
     reflect-metadata: "npm:^0.2.2"
   languageName: unknown
   linkType: soft
 
-"@frontmcp/plugin-codecall@npm:1.15.7, @frontmcp/plugin-codecall@workspace:plugins/plugin-codecall":
+"@frontmcp/plugin-codecall@npm:1.15.8, @frontmcp/plugin-codecall@workspace:plugins/plugin-codecall":
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-codecall@workspace:plugins/plugin-codecall"
   dependencies:
     "@enclave-vm/ast": "npm:^2.21.5"
     "@enclave-vm/core": "npm:^2.21.5"
-    "@frontmcp/plugin-result-handles": "npm:1.15.7"
-    "@frontmcp/protocol": "npm:1.15.7"
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/plugin-result-handles": "npm:1.15.8"
+    "@frontmcp/protocol": "npm:1.15.8"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     acorn: "npm:^8.19.2"
     reflect-metadata: "npm:^0.2.2"
     vectoriadb: "npm:^2.3.4"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/plugin-cache": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/plugin-cache": 1.15.8
+    "@frontmcp/sdk": 1.15.8
   languageName: unknown
   linkType: soft
 
-"@frontmcp/plugin-dashboard@npm:1.15.7, @frontmcp/plugin-dashboard@workspace:plugins/plugin-dashboard":
+"@frontmcp/plugin-dashboard@npm:1.15.8, @frontmcp/plugin-dashboard@workspace:plugins/plugin-dashboard":
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-dashboard@workspace:plugins/plugin-dashboard"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
   languageName: unknown
   linkType: soft
 
@@ -2968,10 +2968,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-feature-flags@workspace:plugins/plugin-feature-flags"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/sdk": 1.15.8
     "@launchdarkly/node-server-sdk": ^9.0.0 || ^10.0.0
     "@splitsoftware/splitio": ^10.0.0 || ^11.0.0
     unleash-client: ^5.0.0 || ^6.0.0
@@ -2985,17 +2985,17 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/plugin-remember@npm:1.15.7, @frontmcp/plugin-remember@workspace:plugins/plugin-remember":
+"@frontmcp/plugin-remember@npm:1.15.8, @frontmcp/plugin-remember@workspace:plugins/plugin-remember":
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-remember@workspace:plugins/plugin-remember"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     ioredis: "npm:^6.1.1"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
     vectoriadb: ^2.3.4
   peerDependenciesMeta:
     vectoriadb:
@@ -3003,16 +3003,16 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/plugin-result-handles@npm:1.15.7, @frontmcp/plugin-result-handles@workspace:plugins/plugin-result-handles":
+"@frontmcp/plugin-result-handles@npm:1.15.8, @frontmcp/plugin-result-handles@workspace:plugins/plugin-result-handles":
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-result-handles@workspace:plugins/plugin-result-handles"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
   languageName: unknown
   linkType: soft
 
@@ -3020,17 +3020,17 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-skilled-openapi@workspace:plugins/plugin-skilled-openapi"
   dependencies:
-    "@frontmcp/adapters": "npm:1.15.7"
-    "@frontmcp/auth": "npm:1.15.7"
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/adapters": "npm:1.15.8"
+    "@frontmcp/auth": "npm:1.15.8"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
     "@enclave-vm/ast": ^2.21.4
     "@enclave-vm/browser": ^2.21.4
     "@enclave-vm/core": ^2.21.4
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
     undici: ^8.14.1
   peerDependenciesMeta:
     "@enclave-vm/ast":
@@ -3048,12 +3048,12 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-webmcp@workspace:plugins/plugin-webmcp"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
   languageName: unknown
   linkType: soft
 
@@ -3061,17 +3061,17 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugins@workspace:libs/plugins"
   dependencies:
-    "@frontmcp/plugin-cache": "npm:1.15.7"
-    "@frontmcp/plugin-codecall": "npm:1.15.7"
-    "@frontmcp/plugin-dashboard": "npm:1.15.7"
-    "@frontmcp/plugin-remember": "npm:1.15.7"
-    "@frontmcp/sdk": "npm:1.15.7"
+    "@frontmcp/plugin-cache": "npm:1.15.8"
+    "@frontmcp/plugin-codecall": "npm:1.15.8"
+    "@frontmcp/plugin-dashboard": "npm:1.15.8"
+    "@frontmcp/plugin-remember": "npm:1.15.8"
+    "@frontmcp/sdk": "npm:1.15.8"
   peerDependencies:
-    "@frontmcp/sdk": 1.15.7
+    "@frontmcp/sdk": 1.15.8
   languageName: unknown
   linkType: soft
 
-"@frontmcp/protocol@npm:1.15.7, @frontmcp/protocol@workspace:libs/protocol":
+"@frontmcp/protocol@npm:1.15.8, @frontmcp/protocol@workspace:libs/protocol":
   version: 0.0.0-use.local
   resolution: "@frontmcp/protocol@workspace:libs/protocol"
   dependencies:
@@ -3080,7 +3080,7 @@ __metadata:
     "@types/node": "npm:^24.19.5"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
     "@modelcontextprotocol/client": ^2.5.0
     "@types/node": "*"
   peerDependenciesMeta:
@@ -3095,14 +3095,14 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/react@workspace:libs/react"
   dependencies:
-    "@frontmcp/sdk": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/sdk": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     "@modelcontextprotocol/client": "npm:^2.5.0"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
-    "@frontmcp/utils": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
+    "@frontmcp/utils": 1.15.8
     react: ^18.0.0 || ^19.0.0
     react-dom: ^18.0.0 || ^19.0.0
     react-router-dom: ^7.0.0
@@ -3114,17 +3114,17 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/sdk@npm:1.15.7, @frontmcp/sdk@workspace:libs/sdk":
+"@frontmcp/sdk@npm:1.15.8, @frontmcp/sdk@workspace:libs/sdk":
   version: 0.0.0-use.local
   resolution: "@frontmcp/sdk@workspace:libs/sdk"
   dependencies:
-    "@frontmcp/auth": "npm:1.15.7"
-    "@frontmcp/di": "npm:1.15.7"
-    "@frontmcp/guard": "npm:1.15.7"
-    "@frontmcp/lazy-zod": "npm:1.15.7"
-    "@frontmcp/protocol": "npm:1.15.7"
-    "@frontmcp/uipack": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/auth": "npm:1.15.8"
+    "@frontmcp/di": "npm:1.15.8"
+    "@frontmcp/guard": "npm:1.15.8"
+    "@frontmcp/lazy-zod": "npm:1.15.8"
+    "@frontmcp/protocol": "npm:1.15.8"
+    "@frontmcp/uipack": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     croner: "npm:11.1.0"
     ioredis: "npm:^6.1.1"
     jose: "npm:^6.3.1"
@@ -3136,9 +3136,9 @@ __metadata:
   peerDependencies:
     "@anthropic-ai/sdk": ^0.104.0 || ^1.0.0
     "@enclave-vm/core": ^2.21.4
-    "@frontmcp/host-express": 1.15.7
-    "@frontmcp/observability": 1.15.7
-    "@frontmcp/storage-sqlite": 1.15.7
+    "@frontmcp/host-express": 1.15.8
+    "@frontmcp/observability": 1.15.8
+    "@frontmcp/storage-sqlite": 1.15.8
     "@opentelemetry/api": ^1.9.0
     "@opentelemetry/sdk-trace": ^3.0.0
     "@types/node": "*"
@@ -3174,7 +3174,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/skills@npm:1.15.7, @frontmcp/skills@workspace:libs/skills":
+"@frontmcp/skills@npm:1.15.8, @frontmcp/skills@workspace:libs/skills":
   version: 0.0.0-use.local
   resolution: "@frontmcp/skills@workspace:libs/skills"
   dependencies:
@@ -3312,11 +3312,11 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/storage-sqlite@workspace:libs/storage-sqlite"
   dependencies:
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/utils": "npm:1.15.8"
     "@types/better-sqlite3": "npm:^9.6.0"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
     better-sqlite3: ^12.6.2 || ^13.0.0
   peerDependenciesMeta:
     better-sqlite3:
@@ -3328,9 +3328,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/testing@workspace:libs/testing"
   dependencies:
-    "@frontmcp/auth": "npm:1.15.7"
-    "@frontmcp/protocol": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/auth": "npm:1.15.8"
+    "@frontmcp/protocol": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     "@modelcontextprotocol/client": "npm:^2.5.0"
     "@swc/core": "npm:~1.16.30"
     "@swc/jest": "npm:^0.2.39"
@@ -3339,9 +3339,9 @@ __metadata:
     tslib: "npm:^2.9.1"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
-    "@frontmcp/sdk": 1.15.7
-    "@frontmcp/ui": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
+    "@frontmcp/sdk": 1.15.8
+    "@frontmcp/ui": 1.15.8
     "@jest/globals": ^30.0.0
     "@playwright/test": ^1.40.0
     jest: ^30.0.0
@@ -3361,7 +3361,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/ui@workspace:libs/ui"
   dependencies:
-    "@frontmcp/uipack": "npm:1.15.7"
+    "@frontmcp/uipack": "npm:1.15.8"
     "@types/katex": "npm:^0.16.8"
     "@types/leaflet": "npm:^1.9.23"
     "@types/react": "npm:^19.3.3"
@@ -3421,7 +3421,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/uipack@npm:1.15.7, @frontmcp/uipack@workspace:libs/uipack":
+"@frontmcp/uipack@npm:1.15.8, @frontmcp/uipack@workspace:libs/uipack":
   version: 0.0.0-use.local
   resolution: "@frontmcp/uipack@workspace:libs/uipack"
   dependencies:
@@ -3429,7 +3429,7 @@ __metadata:
     typescript: "npm:^6.0.3"
     zod: "npm:^4.6.7"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
     "@mdx-js/mdx": ^3.0.0
     esbuild: ">=0.27.0 <1"
     highlight.js: ^11.0.0
@@ -3452,7 +3452,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/utils@npm:1.15.7, @frontmcp/utils@workspace:libs/utils":
+"@frontmcp/utils@npm:1.15.8, @frontmcp/utils@workspace:libs/utils":
   version: 0.0.0-use.local
   resolution: "@frontmcp/utils@workspace:libs/utils"
   dependencies:
@@ -3463,7 +3463,7 @@ __metadata:
     js-yaml: "npm:^5.6.0"
     typescript: "npm:^6.0.3"
   peerDependencies:
-    "@frontmcp/lazy-zod": 1.15.7
+    "@frontmcp/lazy-zod": 1.15.8
     "@types/node": "*"
     "@upstash/redis": ^1.34.0
     ioredis: ^6.1.1
@@ -13528,9 +13528,9 @@ __metadata:
   resolution: "frontmcp@workspace:libs/cli"
   dependencies:
     "@clack/prompts": "npm:^1.9.0"
-    "@frontmcp/lazy-zod": "npm:1.15.7"
-    "@frontmcp/skills": "npm:1.15.7"
-    "@frontmcp/utils": "npm:1.15.7"
+    "@frontmcp/lazy-zod": "npm:1.15.8"
+    "@frontmcp/skills": "npm:1.15.8"
+    "@frontmcp/utils": "npm:1.15.8"
     "@rspack/core": "npm:^2.3.7"
     "@types/node": "npm:^24.19.5"
     "@types/yauzl": "npm:^3.4.0"
