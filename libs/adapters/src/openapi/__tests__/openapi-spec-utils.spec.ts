@@ -2,7 +2,7 @@
  * OpenAPI spec utility functions tests
  */
 
-import type { OAS30 } from 'openapi-spec';
+import type { OAS30, OAS32 } from 'openapi-spec';
 
 import { forceJwtSecurity, removeSecurityFromOperations } from '../openapi.spec-utils';
 
@@ -517,6 +517,78 @@ describe('OpenAPI Spec Utils', () => {
         const op = pathItem[method] as OAS30.OperationObject;
         expect(op.security).toEqual([]);
       }
+    });
+  });
+
+  describe('OpenAPI 3.2 operations', () => {
+    const ok = { '200': { description: 'OK' } };
+
+    function createSearchSpec(): OAS32.OpenAPIObject {
+      return {
+        openapi: '3.2.0',
+        info: { title: 'Search API', version: '1.0.0' },
+        paths: {
+          '/items': {
+            get: { operationId: 'listItems', security: [{ Auth: [] }], responses: ok },
+            query: { operationId: 'searchItems', security: [{ Auth: [] }], responses: ok },
+            additionalOperations: {
+              PURGE: { operationId: 'purgeItems', security: [{ Auth: [] }], responses: ok },
+            },
+          },
+        },
+      };
+    }
+
+    function securityByOperation(document: OAS30.OpenAPIObject | OAS32.OpenAPIObject): Record<string, unknown> {
+      const items = document.paths?.['/items'] as OAS32.PathItemObject;
+      return {
+        listItems: items.get?.security,
+        searchItems: items.query?.security,
+        purgeItems: items.additionalOperations?.['PURGE']?.security,
+      };
+    }
+
+    it('forceJwtSecurity adds the scheme to the query operation and to additionalOperations', () => {
+      const secured: OAS32.OpenAPIObject = forceJwtSecurity(createSearchSpec());
+
+      expect(securityByOperation(secured)).toEqual({
+        listItems: [{ Auth: [] }, { BearerAuth: [] }],
+        searchItems: [{ Auth: [] }, { BearerAuth: [] }],
+        purgeItems: [{ Auth: [] }, { BearerAuth: [] }],
+      });
+    });
+
+    it('forceJwtSecurity finds them by operation id', () => {
+      const secured = forceJwtSecurity(createSearchSpec(), { operations: ['searchItems', 'purgeItems'] });
+
+      expect(securityByOperation(secured)).toEqual({
+        listItems: [{ Auth: [] }],
+        searchItems: [{ Auth: [] }, { BearerAuth: [] }],
+        purgeItems: [{ Auth: [] }, { BearerAuth: [] }],
+      });
+    });
+
+    it('removeSecurityFromOperations clears the query operation and additionalOperations', () => {
+      expect(securityByOperation(removeSecurityFromOperations(createSearchSpec()))).toEqual({
+        listItems: [],
+        searchItems: [],
+        purgeItems: [],
+      });
+      expect(securityByOperation(removeSecurityFromOperations(createSearchSpec(), ['purgeItems']))).toEqual({
+        listItems: [{ Auth: [] }],
+        searchItems: [{ Auth: [] }],
+        purgeItems: [],
+      });
+    });
+
+    it('reads only the fields the document version defines: a query field of a 3.0 document stays as written', () => {
+      const olderSpec = { ...createSearchSpec(), openapi: '3.0.3' } as unknown as OAS30.OpenAPIObject;
+
+      expect(securityByOperation(forceJwtSecurity(olderSpec))).toEqual({
+        listItems: [{ Auth: [] }, { BearerAuth: [] }],
+        searchItems: [{ Auth: [] }],
+        purgeItems: [{ Auth: [] }],
+      });
     });
   });
 });

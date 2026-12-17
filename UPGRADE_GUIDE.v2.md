@@ -2186,15 +2186,14 @@ session of the same user shares its budget counts.
 
 **Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-207-the-openapi-adapter-types-documents-with-openapi-spec)
 
-**Applies when:** the project imports `openapi-types` without listing it in its own `package.json`, or gives what
-`forceJwtSecurity` or `removeSecurityFromOperations` returns an `openapi-types` type:
-`rg -n 'openapi-types|forceJwtSecurity|removeSecurityFromOperations'`.
+**Applies when:** the project imports `openapi-types` without listing it in its own `package.json`:
+`rg -n 'openapi-types'`.
 
 **Change:** type OpenAPI documents with `openapi-spec` (`npm i openapi-spec`): `OpenAPIV3.Document` becomes
 `OAS30.OpenAPIObject`, `OpenAPIV3_1.Document` becomes `OAS31.OpenAPIObject`, and the other objects keep the
-specification's names under `OAS30` and `OAS31`. To keep `openapi-types` in your own code, list it in your
-`package.json`: `@frontmcp/adapters` no longer installs it. A document typed with `openapi-types` is still accepted
-as `spec` and by both functions.
+specification's names under `OAS30`, `OAS31` and `OAS32`. To keep `openapi-types` in your own code, list it in
+your `package.json`: `@frontmcp/adapters` no longer installs it. A document typed with `openapi-types` is still
+accepted as `spec`, and `forceJwtSecurity` and `removeSecurityFromOperations` return the type they are given.
 
 ```typescript
 import type { OAS30, OAS31 } from 'openapi-spec';

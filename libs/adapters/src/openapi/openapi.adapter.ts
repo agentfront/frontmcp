@@ -4,6 +4,7 @@ import {
   type GenerateOptions,
   type McpOpenAPITool,
 } from 'mcp-from-openapi';
+import { STANDARD_METHODS, toStandardMethod, type StandardMethod } from 'openapi-spec';
 
 import { Adapter, DynamicAdapter, type FrontMcpAdapterResponse, type FrontMcpLogger } from '@frontmcp/sdk';
 
@@ -60,24 +61,22 @@ function externalRefs(document: unknown): string[] {
 /** Reserved keys that cannot be used as inputKey (prototype pollution protection) */
 const RESERVED_KEYS = ['__proto__', 'constructor', 'prototype'];
 
-const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'] as const;
-type HttpMethod = (typeof HTTP_METHODS)[number];
-
 /** `includeMethods` / `excludeMethods` in lower case, as the generator compares them; an unknown method is refused. */
 function normalizeMethods(
   adapterName: string,
   optionName: 'includeMethods' | 'excludeMethods',
   methods: readonly string[] | undefined,
-): HttpMethod[] | undefined {
+): StandardMethod[] | undefined {
   return methods?.map((method) => {
-    const lowerMethod = method.toLowerCase();
-    if (!(HTTP_METHODS as readonly string[]).includes(lowerMethod)) {
+    const standardMethod = toStandardMethod(method);
+    if (!standardMethod) {
       throw new Error(
         `[OpenAPI Adapter: ${adapterName}] generateOptions.${optionName} lists "${method}", which is not an HTTP ` +
-          `method; use one of ${HTTP_METHODS.join(', ')}.`,
+          `method; use one of ${STANDARD_METHODS.join(', ')}. Filter an additionalOperations method (OpenAPI 3.2) ` +
+          `by operation id, with includeOperations or excludeOperations.`,
       );
     }
-    return lowerMethod as HttpMethod;
+    return standardMethod;
   });
 }
 
@@ -124,8 +123,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
   private updateCallbacks = new Set<(response: FrontMcpAdapterResponse) => void>();
   private rebuildChain: Promise<void> = Promise.resolve();
   private readonly methodFilters: {
-    includeMethods: HttpMethod[] | undefined;
-    excludeMethods: HttpMethod[] | undefined;
+    includeMethods: StandardMethod[] | undefined;
+    excludeMethods: StandardMethod[] | undefined;
   };
 
   constructor(options: OpenApiAdapterOptions) {
