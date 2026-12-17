@@ -204,7 +204,7 @@ A partition key decides which calls share a rate-limit count or a set of concurr
 | `'userId'`  | Calls by the same authenticated user, or in the same session when there's no user                    |
 | `'tenant'`  | Calls by callers of the same tenant (`auth.tenant`); callers without a tenant share one bucket       |
 
-With `auth.tenant` set on the server, `'userId'` counts the same user in two tenants apart.
+With `auth.tenant` set on the server, `'userId'` counts the same user in two tenants apart. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, as `issuer-principal:<issuer>:<sub>`, so the same `sub` at two issuers is two users.
 
 You can also pass a function of the `PartitionKeyContext`, which has `sessionId` (always set) and optional `clientIp`, `userId` and `tenant`:
 

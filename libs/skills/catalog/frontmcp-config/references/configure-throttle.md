@@ -242,8 +242,8 @@ is what takes callers out of it.
 - **`'global'`** — Single shared counter for all clients. Use for global capacity limits.
 - **`'ip'`** — Separate counter per client IP. Use for per-client rate limiting.
 - **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user; anonymous callers share one `anonymous` counter. A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
-- **`'userId'`** — Separate counter per signed-in user. Anonymous callers fall back to the session, as above.
-- **`'caller'`** — Separate counter per signed-in user (with the tenant), else per client IP: a user keeps one budget from any address, and anonymous callers are told apart by address, never by a session id they chose. Checked right after authentication, like `'userId'`; the OAuth and discovery routes count it by IP.
+- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters. Anonymous callers fall back to the session, as above.
+- **`'caller'`** — Separate counter per signed-in user (with the tenant), else per client IP: a user keeps one budget from any address, and anonymous callers are told apart by address, never by a session id they chose. A user of another issuer is counted by issuer and subject, as under `'userId'`. Checked right after authentication, like `'userId'`; the OAuth and discovery routes count it by IP.
 
 ## Distributed Rate Limiting
 

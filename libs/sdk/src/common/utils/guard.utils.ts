@@ -9,6 +9,7 @@ import {
   type SemaphoreTicket,
 } from '@frontmcp/guard';
 
+import { principalScopeIdentity } from '../../auth/session-scope-identity';
 import type { ScopeEntry } from '../entries/scope.entry';
 import { FlowControl } from '../interfaces/flow.interface';
 import { httpRespond, type HttpOutput } from '../schemas/http-output.schema';
@@ -46,8 +47,20 @@ export interface PartitionSource {
   authInfo?: {
     clientId?: unknown;
     sessionId?: unknown;
-    extra?: { sessionId?: unknown; tenant?: unknown; principal?: unknown };
+    extra?: { sessionId?: unknown; tenant?: unknown; principal?: unknown; principalIssuer?: unknown };
   };
+}
+
+/** The forms `principalScopeIdentity()` names a caller with; an own-issuer subject starting so is named by it too. */
+const PRINCIPAL_IDENTITY_PREFIXES = ['principal:', 'issuer-principal:', 'tenant-principal:'];
+
+/** The user a partition counts: the subject for the server's own issuer, else issuer and subject. */
+function partitionUserId(subject: string, principalIssuer: unknown): string {
+  const issuer = typeof principalIssuer === 'string' && principalIssuer !== '' ? principalIssuer : undefined;
+  const spelledLikePrincipal = PRINCIPAL_IDENTITY_PREFIXES.some((prefix) => subject.startsWith(prefix));
+  if (issuer === undefined && !spelledLikePrincipal) return subject;
+  const extra = issuer === undefined ? {} : { principalIssuer: issuer };
+  return principalScopeIdentity({ clientId: subject, extra }) ?? subject;
 }
 
 /**
@@ -56,13 +69,17 @@ export interface PartitionSource {
  * Only a session the server verified is a partition: the client picks the `mcp-session-id`
  * it sends, and a request without one gets a per-request placeholder (`anon:…`), so keying on
  * either would give each request a fresh budget. Other requests fall back to the signed-in
- * user, or to one shared `anonymous` partition. An anonymous subject is never a user id. The caller's tenant
- * (`auth.tenant`) is given when its token names one, and the grant entry when this server issued it a workload token.
+ * user, or to one shared `anonymous` partition. An anonymous subject is never a user id. A user of another issuer
+ * than the server's own is `issuer-principal:<issuer>:<sub>`, since its subject is unique only within that issuer.
+ * The caller's tenant (`auth.tenant`) is given when its token names one, and the grant entry when this server issued
+ * it a workload token.
  */
 export function buildPartitionContext(source: PartitionSource | undefined): PartitionKeyContext | undefined {
   if (!source) return undefined;
   const clientId = source.authInfo?.clientId;
-  const userId = isAnonymousSubject(clientId) ? undefined : String(clientId);
+  const userId = isAnonymousSubject(clientId)
+    ? undefined
+    : partitionUserId(String(clientId), source.authInfo?.extra?.principalIssuer);
   const callerKey = userId ? `user:${userId}` : 'anonymous';
   const tenant = tenantOf(source.authInfo);
   const grantEntry = grantEntryOf(source.authInfo?.extra?.principal);

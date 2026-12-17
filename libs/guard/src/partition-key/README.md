@@ -17,13 +17,18 @@ A partition key determines how requests are grouped into buckets. Built-in strat
 
 If `partitionBy` is `undefined`, it defaults to `'global'`.
 
+`context.userId` is the user's `sub`, or `issuer-principal:<issuer>:<sub>` for a user of another issuer than the server's own.
+
 ## Custom Functions
 
-You can pass a function `(ctx: PartitionKeyContext) => string` for arbitrary bucketing:
+You can pass a function `(ctx: PartitionKeyContext) => string` for arbitrary bucketing, such as one bucket per client IP
+within each tenant:
 
 ```typescript
-const partitionBy = (ctx: PartitionKeyContext) => `tenant:${ctx.userId?.split(':')[0]}`;
+const partitionBy = (ctx: PartitionKeyContext) => `${ctx.tenant ?? 'no-tenant'}:${ctx.clientIp ?? 'unknown-ip'}`;
 ```
+
+Read the tenant from `context.tenant` rather than from `context.userId`: treat `userId` as an opaque id.
 
 ## Exports
 
