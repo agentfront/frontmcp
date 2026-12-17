@@ -40,6 +40,8 @@ export interface WagRegistryRaceSummary {
   sameIdAcrossIssuers: RaceOutcome & { claimedForWinner: boolean; entriesOnWinner: number; entriesOnLoser: number };
   /** Two adds of one id on one issuer. */
   sameIdOnOneIssuer: RaceOutcome & { entries: number; revision: number };
+  /** Two adds of different ids whose entries overlap on one issuer. */
+  overlappingAdds: RaceOutcome & { entries: number };
   /** Whether a compare-and-set on an issuer record was refused at least once: the writers really raced. */
   contended: boolean;
   /** Every entry a fresh instance lists for this run, by id, each once. */
@@ -96,6 +98,7 @@ export function wagRegistryRaceExpectation(runId: string): WagRegistryRaceSummar
       entriesOnLoser: 0,
     },
     sameIdOnOneIssuer: { fulfilled: 1, refused: ['RegistryConflictError'], entries: 1, revision: 1 },
+    overlappingAdds: { fulfilled: 1, refused: ['RegistryValidationError'], entries: 1 },
     contended: true,
     listedIds: [`${runId}-twin`, `${runId}-twin-same`, ...wagRegistryRaceIds(runId)].sort(),
     errors: [],
@@ -194,6 +197,20 @@ export async function runWagRegistryRaces(store: StorageAdapter, runId: string):
   );
   const sameIssuerRecord = await readRecord(sameIssuer);
 
+  // Ids outside the run prefix, so the listing below does not depend on which add won
+  const overlapIssuer = `https://${runId}-overlap.race.wag.example.test`;
+  const overlapping = await Promise.allSettled(
+    ['a', 'b'].map((suffix, index) =>
+      writers[index].add(admin, {
+        id: `overlap-${runId}-${suffix}`,
+        issuer: overlapIssuer,
+        discovery: true,
+        match: { claim: 'workspace', value: 'shared' },
+      }),
+    ),
+  );
+  const overlapRecord = await readRecord(overlapIssuer);
+
   const listed = await newInstance().list(admin, { limit: 200 });
   const runPrefix = `${runId}-`;
 
@@ -233,6 +250,7 @@ export async function runWagRegistryRaces(store: StorageAdapter, runId: string):
       entries: sameIssuerRecord?.entries.length ?? 0,
       revision: sameIssuerRecord?.revision ?? 0,
     },
+    overlappingAdds: { ...outcomeOf(overlapping), entries: overlapRecord?.entries.length ?? 0 },
     contended: refusals.onIssuerRecords > 0,
     listedIds: listed.entries.map((entry) => entry.id).filter((id) => id.startsWith(runPrefix)),
     errors,
