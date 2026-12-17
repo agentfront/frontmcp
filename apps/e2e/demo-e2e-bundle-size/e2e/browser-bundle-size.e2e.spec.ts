@@ -112,8 +112,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +372 and +374: the token names the issuer of a user from another issuer (sub_id), and per-caller keys use it
   // Then +293 and +295: grants record who named their user, and local mode names its own users in sub_id
   // Then +4 and +4: CodeCall budgets count the user claimsMapping.userId names
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_399_908 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_407_096 },
+  // Then +283 and +283: rate-limit and concurrency partitions name a user of another issuer by issuer and subject
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_400_191 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_407_379 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
