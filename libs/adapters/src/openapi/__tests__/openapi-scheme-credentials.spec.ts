@@ -11,7 +11,7 @@
 
 import * as http from 'node:http';
 
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { FrontMcpToolTokens } from '@frontmcp/sdk';
 
@@ -30,7 +30,7 @@ interface ReceivedRequest {
   reportsKey: string | undefined;
 }
 
-function createSpec(baseUrl: string): OpenAPIV3.Document {
+function createSpec(baseUrl: string): OAS30.OpenAPIObject {
   return {
     openapi: '3.0.0',
     info: { title: 'Desk API', version: '1.0.0' },
@@ -89,7 +89,7 @@ function createSpec(baseUrl: string): OpenAPIV3.Document {
 }
 
 /** One operation that needs both a bearer token and an API key (`security: [{ DeskToken, ReportsKey }]`). */
-function hybridSpec(baseUrl: string): OpenAPIV3.Document {
+function hybridSpec(baseUrl: string): OAS30.OpenAPIObject {
   const spec = createSpec(baseUrl);
   return {
     ...spec,
@@ -105,7 +105,7 @@ function hybridSpec(baseUrl: string): OpenAPIV3.Document {
   };
 }
 
-function reportsOnlySpec(baseUrl: string): OpenAPIV3.Document {
+function reportsOnlySpec(baseUrl: string): OAS30.OpenAPIObject {
   const spec = createSpec(baseUrl);
   return { ...spec, paths: { '/reports/weekly': spec.paths['/reports/weekly'] } };
 }
@@ -146,7 +146,7 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
   let adapterCount = 0;
   async function startAdapter(
     options: Partial<OpenApiAdapterOptions> = {},
-    spec?: OpenAPIV3.Document,
+    spec?: OAS30.OpenAPIObject,
   ): Promise<{ tool: (name: string) => ToolExecutor; logger: ReturnType<typeof createMockLogger> }> {
     const logger = createMockLogger();
     const adapter = new OpenapiAdapter({

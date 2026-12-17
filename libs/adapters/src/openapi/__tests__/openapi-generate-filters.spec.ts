@@ -7,7 +7,7 @@
  * operation became a tool.
  */
 import { OpenAPIToolGenerator } from 'mcp-from-openapi';
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { FrontMcpToolTokens } from '@frontmcp/sdk';
 
@@ -17,7 +17,7 @@ import { createMockLogger } from './fixtures';
 
 const ok = { '200': { description: 'ok' } };
 
-const spec: OpenAPIV3.Document = {
+const spec: OAS30.OpenAPIObject = {
   openapi: '3.0.0',
   info: { title: 'Shop API', version: '1.0.0' },
   servers: [{ url: 'https://api.example.com' }],
@@ -119,7 +119,7 @@ describe('OpenapiAdapter generateOptions filters', () => {
 });
 
 describe('OpenapiAdapter options that 1.9.1 ignored (#767)', () => {
-  const specWithAnonymousOperation: OpenAPIV3.Document = {
+  const specWithAnonymousOperation: OAS30.OpenAPIObject = {
     ...spec,
     paths: { ...spec.paths, '/health': { get: { summary: 'Health check', responses: ok } } },
   };

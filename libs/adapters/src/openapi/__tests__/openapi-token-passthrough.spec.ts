@@ -9,7 +9,7 @@
 
 import * as http from 'node:http';
 
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { FrontMcpToolTokens } from '@frontmcp/sdk';
 
@@ -22,7 +22,7 @@ const CLIENT_TOKEN = 'mcp-client-token-for-the-mcp-server';
 type ToolExecutor = (input: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown>;
 type ToolFn = (() => (input: unknown, toolCtx: { context: unknown }) => Promise<unknown>) & Record<symbol, unknown>;
 
-function createSpec(baseUrl: string): OpenAPIV3.Document {
+function createSpec(baseUrl: string): OAS30.OpenAPIObject {
   return {
     openapi: '3.0.0',
     info: { title: 'Desk API', version: '1.0.0' },

@@ -8,7 +8,7 @@
 
 import * as http from 'node:http';
 
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { z } from '@frontmcp/lazy-zod';
 import { FrontMcpToolTokens } from '@frontmcp/sdk';
@@ -112,7 +112,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 /**
  * Creates OpenAPI spec for the test server
  */
-function createTestSpec(baseUrl: string): OpenAPIV3.Document {
+function createTestSpec(baseUrl: string): OAS30.OpenAPIObject {
   return {
     openapi: '3.0.0',
     info: {
@@ -482,7 +482,7 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
   /**
    * Helper to get tools from adapter with proper metadata extraction
    */
-  async function getTools(spec: OpenAPIV3.Document) {
+  async function getTools(spec: OAS30.OpenAPIObject) {
     const config: OpenApiAdapterOptions = {
       name: 'test-api',
       spec,
@@ -771,7 +771,7 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
 
     it('lists a data schema that accepts any answer when the response has a description only', async () => {
       // Create a spec with an endpoint that has no response schema
-      const specWithNoSchema: OpenAPIV3.Document = {
+      const specWithNoSchema: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Minimal API', version: '1.0.0' },
         servers: [{ url: baseUrl }],
@@ -803,7 +803,7 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
     });
 
     it('lists a data schema that accepts any answer when a 2XX range response has a description only', async () => {
-      const specWithRangeResponse: OpenAPIV3.Document = {
+      const specWithRangeResponse: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Range API', version: '1.0.0' },
         servers: [{ url: baseUrl }],
@@ -827,7 +827,7 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
 
   describe('Request Bodies', () => {
     it('sends an open object body, which is one body input, as the request body itself', async () => {
-      const specWithOpenBody: OpenAPIV3.Document = {
+      const specWithOpenBody: OAS30.OpenAPIObject = {
         openapi: '3.0.0',
         info: { title: 'Echo API', version: '1.0.0' },
         servers: [{ url: baseUrl }],

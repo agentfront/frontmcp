@@ -3144,3 +3144,29 @@ codecall.execute({ script });
 ```
 
 **Automatic fix:** no
+
+## BC2-207: The OpenAPI adapter types documents with openapi-spec
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+In 1.x `@frontmcp/adapters` types an OpenAPI document with `openapi-types` (`OpenAPIV3.Document`, `OpenAPIV3_1.Document`) and installs that package. 2.0 types it with `openapi-spec` (`OAS30.OpenAPIObject`, `OAS31.OpenAPIObject`), the package `mcp-from-openapi` reads documents with, and no longer installs `openapi-types`. Only types change: the adapter reads the same documents, and a document typed with `openapi-types` is still accepted as `spec` and by `forceJwtSecurity` and `removeSecurityFromOperations`. What those two functions return is an `openapi-spec` document, which does not assign to an `openapi-types` type, and a project that imports `openapi-types` without listing it in its own `package.json` no longer finds it. Type documents with `openapi-spec` (`OpenAPIV3.Document` becomes `OAS30.OpenAPIObject`, `OpenAPIV3_1.Document` becomes `OAS31.OpenAPIObject`), or list `openapi-types` in your `package.json` to keep it in your own code.
+
+**Before:**
+
+```typescript
+// 1.x
+import type { OpenAPIV3, OpenAPIV3_1 } from 'openapi-types';
+
+const secured: OpenAPIV3.Document | OpenAPIV3_1.Document = forceJwtSecurity(spec);
+```
+
+**After:**
+
+```typescript
+// 2.0
+import type { OAS30, OAS31 } from 'openapi-spec';
+
+const secured: OAS30.OpenAPIObject | OAS31.OpenAPIObject = forceJwtSecurity(spec);
+```
+
+**Automatic fix:** no

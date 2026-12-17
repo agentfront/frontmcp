@@ -210,6 +210,25 @@ OpenapiAdapter.init({
 });
 ```
 
+To type the document, use `openapi-spec`: `OAS30.OpenAPIObject` for OpenAPI 3.0 and `OAS31.OpenAPIObject` for 3.1. A
+plain object, such as an imported JSON file, works too.
+
+```typescript
+import type { OAS30 } from 'openapi-spec';
+
+const spec: OAS30.OpenAPIObject = {
+  openapi: '3.0.0',
+  info: { title: 'My API', version: '1.0.0' },
+  paths: {},
+};
+
+OpenapiAdapter.init({ name: 'my-api', spec });
+```
+
+Since 2.0 the adapter types documents with `openapi-spec` and no longer installs `openapi-types` (BC2-207). A document
+typed with `openapi-types` is still accepted. `forceJwtSecurity` and `removeSecurityFromOperations` return an
+`openapi-spec` document, so type what they return with `OAS30` or `OAS31`.
+
 ## Multiple Adapters
 
 Register adapters from different APIs in the same app:

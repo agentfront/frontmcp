@@ -221,6 +221,7 @@ Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes 
 (BC2-195), the `@enclave-vm/core` range of the SDK (BC2-196), and `@opentelemetry/sdk-trace` 3 in place of
 `@opentelemetry/sdk-trace-base` for tracing (BC2-201). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
+imports it. `@frontmcp/adapters` no longer installs `openapi-types` (BC2-207): list it if your own code
 imports it.
 
 ## Phase 3: The breaking changes, entry by entry
@@ -231,28 +232,28 @@ what is left for you.
 
 Find the entries of an area:
 
-| Area                                                           |                                                                                                                                                                                                      |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204 |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                               |
-| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                     |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                   |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                           |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                          |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206                                                                                  |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                      |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                                                                            |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                           |
-| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                 |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                          |
-| Skills                                                         | BC2-008                                                                                                                                                                                              |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                        |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206                                                                                           |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                   |
-| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                     |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205                                                                                                    |
-| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                     |
-| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                              |
+| Area                                                           |                                                                                                                                                                                                               |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207 |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                                        |
+| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                              |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                                   |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206                                                                                           |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                                                                                     |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
+| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                                   |
+| Skills                                                         | BC2-008                                                                                                                                                                                                       |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                 |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206                                                                                                    |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                            |
+| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                              |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205                                                                                                             |
+| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                              |
+| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                       |
 
 ### Changes
 
@@ -2180,6 +2181,28 @@ through the ApprovalPlugin store passes `userId: approvalUserId(sub, { principal
 
 **Verify:** after the upgrade a signed-in user's new run pauses and resumes, a new handle reads back, and a second
 session of the same user shares its budget counts.
+
+#### BC2-207: The OpenAPI adapter types documents with openapi-spec
+
+**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-207-the-openapi-adapter-types-documents-with-openapi-spec)
+
+**Applies when:** the project imports `openapi-types` without listing it in its own `package.json`, or gives what
+`forceJwtSecurity` or `removeSecurityFromOperations` returns an `openapi-types` type:
+`rg -n 'openapi-types|forceJwtSecurity|removeSecurityFromOperations'`.
+
+**Change:** type OpenAPI documents with `openapi-spec` (`npm i openapi-spec`): `OpenAPIV3.Document` becomes
+`OAS30.OpenAPIObject`, `OpenAPIV3_1.Document` becomes `OAS31.OpenAPIObject`, and the other objects keep the
+specification's names under `OAS30` and `OAS31`. To keep `openapi-types` in your own code, list it in your
+`package.json`: `@frontmcp/adapters` no longer installs it. A document typed with `openapi-types` is still accepted
+as `spec` and by both functions.
+
+```typescript
+import type { OAS30, OAS31 } from 'openapi-spec';
+
+const secured: OAS30.OpenAPIObject | OAS31.OpenAPIObject = forceJwtSecurity(spec);
+```
+
+**Verify:** the type check passes, with `openapi-types` imported only where your own `package.json` lists it.
 
 ### Removals
 

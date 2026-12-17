@@ -5,7 +5,7 @@
  * fail with `Cannot read properties of undefined (reading 'name')`, while a second rejection
  * (`reading 'description'`) escaped unhandled and ended a Node process that had no handler.
  */
-import type { OpenAPIV3 } from 'openapi-types';
+import type { OAS30 } from 'openapi-spec';
 
 import { create, type DirectMcpServer } from '@frontmcp/sdk';
 
@@ -14,7 +14,7 @@ import { createMockLogger } from './fixtures';
 
 const BASE_URL = Symbol('openapi-factory-base-url');
 
-const spec: OpenAPIV3.Document = {
+const spec: OAS30.OpenAPIObject = {
   openapi: '3.0.0',
   info: { title: 'Factory API', version: '1.0.0' },
   servers: [{ url: 'https://api.example.com' }],

@@ -39,7 +39,7 @@
             "@modelcontextprotocol/node",
             "@modelcontextprotocol/server",
             "@modelcontextprotocol/server/*",
-            "openapi-types",
+            "openapi-spec",
             "mcp-from-openapi",
             "jose",
             "zod"
@@ -79,7 +79,7 @@
             "@modelcontextprotocol/node",
             "@modelcontextprotocol/server",
             "@modelcontextprotocol/server/*",
-            "openapi-types",
+            "openapi-spec",
             "mcp-from-openapi",
             "jose",
             "zod"
