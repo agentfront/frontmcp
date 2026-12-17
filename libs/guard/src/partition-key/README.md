@@ -16,6 +16,8 @@ A partition key determines how requests are grouped into buckets. Built-in strat
 
 If `partitionBy` is `undefined`, it defaults to `'global'`.
 
+`context.userId` is the user's `sub`, or `issuer-principal:<issuer>:<sub>` for a user of another issuer than the server's own.
+
 ## Custom Functions
 
 You can pass a function `(ctx: PartitionKeyContext) => string` for arbitrary bucketing:
