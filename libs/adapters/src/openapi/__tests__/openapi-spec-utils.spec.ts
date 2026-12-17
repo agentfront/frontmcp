@@ -251,13 +251,40 @@ describe('OpenAPI Spec Utils', () => {
       expect(getUsers.security).toEqual([{ BearerAuth: [] }]);
     });
 
-    it('adds the scheme to the document requirements for an operation without its own list', () => {
+    it('gives an operation without its own list the scheme alone, leaving the document requirements as they are', () => {
       const spec = { ...createSpecWithOperations(), security: [{ ApiKey: [] }] };
 
       const result = forceJwtSecurity(spec);
 
       const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
-      expect(getUsers.security).toEqual([{ ApiKey: [] }, { BearerAuth: [] }]);
+      expect(getUsers.security).toEqual([{ BearerAuth: [] }]);
+      expect(result.security).toEqual([{ ApiKey: [] }]);
+    });
+
+    it('adds the scheme alone next to a requirement that combines it with another scheme', () => {
+      const spec = createMinimalSpec({
+        '/users': {
+          get: {
+            operationId: 'getUsers',
+            security: [{ BearerAuth: [], ApiKey: [] }],
+            responses: { '200': { description: 'Success' } },
+          },
+          post: {
+            operationId: 'createUser',
+            security: [{ BearerAuth: ['write'] }],
+            responses: { '200': { description: 'Success' } },
+          },
+        },
+      });
+
+      const result = forceJwtSecurity(spec);
+
+      const users = result.paths?.['/users'] as OAS30.PathItemObject;
+      expect((users.get as OAS30.OperationObject).security).toEqual([
+        { BearerAuth: [], ApiKey: [] },
+        { BearerAuth: [] },
+      ]);
+      expect((users.post as OAS30.OperationObject).security).toEqual([{ BearerAuth: ['write'] }]);
     });
 
     it('should not duplicate security requirement if already exists', () => {
@@ -567,7 +594,7 @@ describe('OpenAPI Spec Utils', () => {
       });
     });
 
-    it('forceJwtSecurity adds the scheme to the document requirements an operation without its own list uses', () => {
+    it('forceJwtSecurity gives a query or additionalOperations operation without its own list the scheme alone', () => {
       const searchSpec = createSearchSpec();
       const items = searchSpec.paths?.['/items'] as OAS32.PathItemObject;
       delete items.query?.security;
@@ -577,8 +604,8 @@ describe('OpenAPI Spec Utils', () => {
 
       expect(securityByOperation(secured)).toEqual({
         listItems: [{ Auth: [] }, { BearerAuth: [] }],
-        searchItems: [{ ApiKey: [] }, { BearerAuth: [] }],
-        purgeItems: [{ ApiKey: [] }, { BearerAuth: [] }],
+        searchItems: [{ BearerAuth: [] }],
+        purgeItems: [{ BearerAuth: [] }],
       });
       expect(secured.security).toEqual([{ ApiKey: [] }]);
     });

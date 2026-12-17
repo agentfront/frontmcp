@@ -77,10 +77,11 @@ function selectOperations(document: OpenAPIDocument, operationIds?: string[]): O
  * Modify OpenAPI spec to force JWT/Bearer security on operations.
  * Returns a new spec object (does not mutate input).
  *
- * The scheme is added as one more alternative to the requirements an operation has: its own
- * `security` list or, without one, the document's. An operation that already accepts another scheme
- * still accepts it. To make the scheme the only one, clear those operations first with
- * `removeSecurityFromOperations`.
+ * The scheme is added as one more alternative to an operation's own `security` list, so an operation
+ * that already accepts another scheme still accepts it; a requirement that combines the scheme with
+ * others does not count as that alternative. An operation without its own list, which uses the
+ * document's requirements, gets the scheme as its only requirement. To make the scheme the only one
+ * everywhere, clear those operations first with `removeSecurityFromOperations`.
  *
  * Every operation the document's version defines is covered: on OpenAPI 3.2 also the `query`
  * operations and those under `additionalOperations`.
@@ -180,14 +181,17 @@ export function forceJwtSecurity(spec: OpenAPIDocument, options: ForceSecurityOp
   };
 
   for (const operation of selectOperations(result, operations)) {
-    // An operation without its own list uses the document's, so the scheme is added to those
+    // An operation with its own list keeps those alternatives; one without gets the scheme alone
     if (!operation.security) {
-      operation.security = deepClone(result.security ?? []);
+      operation.security = [];
     }
 
-    const hasSecurityRequirement = operation.security.some((req) => Object.keys(req).includes(schemeName));
+    const hasStandaloneRequirement = operation.security.some((requirement) => {
+      const requiredSchemes = Object.keys(requirement);
+      return requiredSchemes.length === 1 && requiredSchemes[0] === schemeName;
+    });
 
-    if (!hasSecurityRequirement) {
+    if (!hasStandaloneRequirement) {
       operation.security.push(securityRequirement);
     }
   }
