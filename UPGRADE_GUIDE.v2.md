@@ -2192,14 +2192,14 @@ session of the same user shares its budget counts.
 
 **Change:** type OpenAPI documents with `openapi-spec` (`npm i openapi-spec`): `OpenAPIV3.Document` becomes
 `OAS30.OpenAPIObject`, `OpenAPIV3_1.Document` becomes `OAS31.OpenAPIObject`, and the other objects keep the
-specification's names under `OAS30` and `OAS31`. To keep `openapi-types` in your own code, list it in your
-`package.json`: `@frontmcp/adapters` no longer installs it. A document typed with `openapi-types` is still accepted
-as `spec` and by both functions.
+specification's names under `OAS30`, `OAS31` and `OAS32`. Type what both functions return as `OpenAPIDocument`. To
+keep `openapi-types` in your own code, list it in your `package.json`: `@frontmcp/adapters` no longer installs it. A
+document typed with `openapi-types` is still accepted as `spec` and by both functions.
 
 ```typescript
-import type { OAS30, OAS31 } from 'openapi-spec';
+import type { OpenAPIDocument } from 'openapi-spec';
 
-const secured: OAS30.OpenAPIObject | OAS31.OpenAPIObject = forceJwtSecurity(spec);
+const secured: OpenAPIDocument = forceJwtSecurity(spec);
 ```
 
 **Verify:** the type check passes, with `openapi-types` imported only where your own `package.json` lists it.

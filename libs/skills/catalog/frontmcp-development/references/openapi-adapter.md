@@ -210,8 +210,8 @@ OpenapiAdapter.init({
 });
 ```
 
-To type the document, use `openapi-spec`: `OAS30.OpenAPIObject` for OpenAPI 3.0 and `OAS31.OpenAPIObject` for 3.1. A
-plain object, such as an imported JSON file, works too.
+To type the document, use `openapi-spec`: `OAS30.OpenAPIObject` for OpenAPI 3.0, `OAS31.OpenAPIObject` for 3.1 and
+`OAS32.OpenAPIObject` for 3.2. A plain object, such as an imported JSON file, works too.
 
 ```typescript
 import type { OAS30 } from 'openapi-spec';
@@ -227,7 +227,9 @@ OpenapiAdapter.init({ name: 'my-api', spec });
 
 Since 2.0 the adapter types documents with `openapi-spec` and no longer installs `openapi-types` (BC2-207). A document
 typed with `openapi-types` is still accepted. `forceJwtSecurity` and `removeSecurityFromOperations` return an
-`openapi-spec` document, so type what they return with `OAS30` or `OAS31`.
+`OpenAPIDocument` from `openapi-spec`, and cover every operation the document's version defines: on an OpenAPI 3.2
+document also the `query` operations and those under `additionalOperations`. `forceJwtSecurity` adds its scheme next to an
+operation's own `security` list, and gives an operation without one the scheme alone.
 
 ## Multiple Adapters
 
@@ -292,7 +294,9 @@ OpenapiAdapter.init({
   generateOptions: { readOnlyOnly: true },
 });
 
-// Filter by HTTP method (any case; a name that is not an HTTP method stops the adapter)
+// Filter by HTTP method (any case; a name that is not an HTTP method stops the adapter).
+// `query`, which OpenAPI 3.2 adds, is one of them. An `additionalOperations` method (3.2) is not:
+// filter it by operation id.
 OpenapiAdapter.init({
   name: 'billing-api',
   url: 'https://api.example.com/openapi.json',

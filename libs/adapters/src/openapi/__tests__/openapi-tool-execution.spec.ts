@@ -130,6 +130,24 @@ describe('createOpenApiTool - Tool Execution', () => {
 
       expect(mockFetch).toHaveBeenCalled();
     });
+
+    it.each([
+      ['get', 'GET'],
+      ['query', 'QUERY'],
+      ['PURGE', 'PURGE'],
+      ['purge', 'purge'],
+    ])('sends the %s operation as %s: a standard method upper-cased, any other as written', async (method, sent) => {
+      const mockLogger = createMockLogger();
+      const tool = createOpenApiTool(
+        createMockTool({ metadata: { method, path: '/test', servers: [] } as McpOpenAPITool['metadata'] }),
+        { name: 'test-api', baseUrl: 'https://api.example.com', spec: basicOpenApiSpec, logger: mockLogger },
+        mockLogger,
+      );
+
+      await (tool() as unknown as ToolExecutor)({ id: '123' }, createMockToolContext());
+
+      expect(mockFetch).toHaveBeenCalledWith('https://api.example.com/test', expect.objectContaining({ method: sent }));
+    });
   });
 
   describe('Headers Mapper', () => {

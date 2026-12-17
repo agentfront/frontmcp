@@ -1,4 +1,12 @@
-import type { OAS30, OAS31 } from 'openapi-spec';
+import {
+  detectSpecVersion,
+  listOperations,
+  resolveOperationLayout,
+  type OpenAPIDocument,
+  type OperationObject,
+  type SecurityRequirementObject,
+  type SecuritySchemeObject,
+} from 'openapi-spec';
 
 /**
  * Options for forcing security on OpenAPI operations
@@ -43,9 +51,6 @@ export interface ForceSecurityOptions {
   description?: string;
 }
 
-type OpenAPIDocument = OAS30.OpenAPIObject | OAS31.OpenAPIObject;
-type SecuritySchemeObject = OAS30.SecuritySchemeObject | OAS31.SecuritySchemeObject;
-
 /**
  * Deep clone an object to avoid mutating the original.
  */
@@ -53,17 +58,37 @@ function deepClone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));
 }
 
+/** The operations the document's version defines, only those `operationIds` names when it is given. */
+function selectOperations(document: OpenAPIDocument, operationIds?: string[]): OperationObject[] {
+  const layout = resolveOperationLayout(detectSpecVersion(document));
+  const wantedIds = operationIds ? new Set(operationIds) : undefined;
+  const selected: OperationObject[] = [];
+  for (const pathItem of Object.values(document.paths ?? {})) {
+    for (const { operation } of listOperations(pathItem, { layout }).operations) {
+      const isWanted =
+        !wantedIds || (typeof operation.operationId === 'string' && wantedIds.has(operation.operationId));
+      if (isWanted) selected.push(operation);
+    }
+  }
+  return selected;
+}
+
 /**
  * Modify OpenAPI spec to force JWT/Bearer security on operations.
  * Returns a new spec object (does not mutate input).
  *
- * The scheme is added as one more alternative to an operation's existing `security` list, so an
- * operation that already accepts another scheme still accepts it. To make the scheme the only one,
- * clear those operations first with `removeSecurityFromOperations`.
+ * The scheme is added as one more alternative to an operation's own `security` list, so an operation
+ * that already accepts another scheme still accepts it; a requirement that combines the scheme with
+ * others does not count as that alternative. An operation without its own list, which uses the
+ * document's requirements, gets the scheme as its only requirement. To make the scheme the only one
+ * everywhere, clear those operations first with `removeSecurityFromOperations`.
+ *
+ * Every operation the document's version defines is covered: on OpenAPI 3.2 also the `query`
+ * operations and those under `additionalOperations`.
  *
  * @param spec - Original OpenAPI specification
  * @param options - Security configuration options
- * @returns Modified OpenAPI specification with security applied
+ * @returns A copy of the specification with security applied
  *
  * @example
  * ```typescript
@@ -151,45 +176,23 @@ export function forceJwtSecurity(spec: OpenAPIDocument, options: ForceSecurityOp
   result.components.securitySchemes[schemeName] = securityScheme;
 
   // Build security requirement
-  const securityRequirement: OAS30.SecurityRequirementObject = {
+  const securityRequirement: SecurityRequirementObject = {
     [schemeName]: [],
   };
 
-  // Apply security to operations
-  if (!result.paths) {
-    return result;
-  }
+  for (const operation of selectOperations(result, operations)) {
+    // An operation with its own list keeps those alternatives; one without gets the scheme alone
+    if (!operation.security) {
+      operation.security = [];
+    }
 
-  const operationSet = operations ? new Set(operations) : null;
+    const hasStandaloneRequirement = operation.security.some((requirement) => {
+      const requiredSchemes = Object.keys(requirement);
+      return requiredSchemes.length === 1 && requiredSchemes[0] === schemeName;
+    });
 
-  for (const [, pathItem] of Object.entries(result.paths)) {
-    if (!pathItem) continue;
-
-    // HTTP methods that can have operations
-    const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
-
-    for (const method of methods) {
-      const operation = (pathItem as Record<string, unknown>)[method] as OAS30.OperationObject | undefined;
-      if (!operation) continue;
-
-      // If operations filter is specified, only apply to matching operationIds
-      if (operationSet) {
-        if (!operation.operationId || !operationSet.has(operation.operationId)) {
-          continue;
-        }
-      }
-
-      // Add the requirement as one more alternative; existing alternatives stay
-      if (!operation.security) {
-        operation.security = [];
-      }
-
-      // Check if security requirement already exists
-      const hasSecurityRequirement = operation.security.some((req) => Object.keys(req).includes(schemeName));
-
-      if (!hasSecurityRequirement) {
-        operation.security.push(securityRequirement);
-      }
+    if (!hasStandaloneRequirement) {
+      operation.security.push(securityRequirement);
     }
   }
 
@@ -202,37 +205,14 @@ export function forceJwtSecurity(spec: OpenAPIDocument, options: ForceSecurityOp
  *
  * @param spec - Original OpenAPI specification
  * @param operations - Operation IDs to remove security from. If not specified, removes from all.
- * @returns Modified OpenAPI specification
+ * @returns A copy of the specification
  */
 export function removeSecurityFromOperations(spec: OpenAPIDocument, operations?: string[]): OpenAPIDocument {
   // Clone spec to avoid mutation
   const result = deepClone(spec);
 
-  if (!result.paths) {
-    return result;
-  }
-
-  const operationSet = operations ? new Set(operations) : null;
-
-  for (const [, pathItem] of Object.entries(result.paths)) {
-    if (!pathItem) continue;
-
-    const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
-
-    for (const method of methods) {
-      const operation = (pathItem as Record<string, unknown>)[method] as OAS30.OperationObject | undefined;
-      if (!operation) continue;
-
-      // If operations filter is specified, only apply to matching operationIds
-      if (operationSet) {
-        if (!operation.operationId || !operationSet.has(operation.operationId)) {
-          continue;
-        }
-      }
-
-      // Remove security from operation
-      operation.security = [];
-    }
+  for (const operation of selectOperations(result, operations)) {
+    operation.security = [];
   }
 
   return result;
