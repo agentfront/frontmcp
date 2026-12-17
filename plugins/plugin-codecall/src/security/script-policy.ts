@@ -149,6 +149,9 @@ class UnavailableGlobalsRule implements ValidationRule {
   }
 }
 
+/** Globals CodeCall scripts never get, whatever `vm.disabledBuiltins` and `vm.disabledGlobals` list. */
+const ALWAYS_REFUSED_GLOBALS = ['Reflect', 'Proxy', 'globalThis'];
+
 /** Why each refused global is refused; `console` is refused unless the server set `vm.allowConsole: true`. */
 function disallowedGlobalMessages({
   disabledBuiltins,
@@ -156,6 +159,7 @@ function disallowedGlobalMessages({
   allowConsole,
 }: ScriptPolicyOptions): Map<string, string> {
   const messages = new Map([
+    ...ALWAYS_REFUSED_GLOBALS.map((name): [string, string] => [name, `${name} is not available in CodeCall scripts`]),
     ...disabledBuiltins.map((name): [string, string] => [name, `${name} is disabled by vm.disabledBuiltins`]),
     ...disabledGlobals.map((name): [string, string] => [name, `${name} is disabled by vm.disabledGlobals`]),
   ]);
@@ -191,10 +195,11 @@ function scriptPolicyRules(options: ScriptPolicyOptions): ValidationRule[] {
 
 /**
  * The places a script uses a loop `vm.allowLoops: false` turns off, a global `vm.disabledBuiltins` or
- * `vm.disabledGlobals` lists, `console` without `vm.allowConsole: true`, or a global the sandbox doesn't have
- * (`Set`, `Promise`, ...), in the script's own lines. The sandbox takes no option for the first three and has no
- * advice for the last, so CodeCall checks before it runs the script, parsing it the way the sandbox does. A script
- * none of those parses accept is left to the sandbox, which fails on the same parse and reports the syntax error.
+ * `vm.disabledGlobals` lists, `console` without `vm.allowConsole: true`, `Reflect`, `Proxy` or `globalThis`, or a
+ * global the sandbox doesn't have (`Set`, `Promise`, ...), in the script's own lines. The sandbox takes no option for
+ * the first three and has no advice for the last, so CodeCall checks before it runs the script, parsing it the way the
+ * sandbox does. A script none of those parses accept is left to the sandbox, which fails on the same parse and reports
+ * the syntax error.
  */
 export async function findScriptPolicyIssues(code: string, options: ScriptPolicyOptions): Promise<ValidationIssue[]> {
   const validator = new JSAstValidator(scriptPolicyRules(options));

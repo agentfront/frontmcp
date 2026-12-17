@@ -326,6 +326,22 @@ describe('CodeCall vm.disabledGlobals and vm.disabledBuiltins', () => {
     expect(JSON.stringify(outcome.error)).toContain('parseInt is disabled by vm.disabledBuiltins');
   });
 
+  it.each(['Reflect', 'Proxy', 'globalThis'])(
+    'refuses a script that names %s, which neither list holds',
+    async (name) => {
+      const outcome = await runScript(server(), `const kind = typeof ${name};\nreturn kind;`);
+
+      expect(outcome).toEqual({
+        status: 'illegal_access',
+        runId: expect.any(String),
+        error: {
+          message: `AgentScript validation failed:\nDISALLOWED_IDENTIFIER (line 1): ${name} is not available in CodeCall scripts`,
+          kind: 'IllegalBuiltinAccess',
+        },
+      });
+    },
+  );
+
   it('still reads a field with a disabled name', async () => {
     const outcome = await runScript(server(), 'const formats = { JSON: "json" };\nreturn formats.JSON;');
 
