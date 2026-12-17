@@ -221,8 +221,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +322 and +322: remembered approvals and per-caller state name a user of another issuer by issuer and subject
   // Then +898 and +912: the token names the issuer of a user from another issuer (sub_id) and grants record who named it
   // Then +29 and +28: the sub_id claim name in a module of its own, and principalScopeIdentity takes the caller's subject
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_499_280 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_506_481 },
+  // Then +285 and +285: rate-limit and concurrency partitions name a user of another issuer by issuer and subject
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_499_565 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_506_766 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

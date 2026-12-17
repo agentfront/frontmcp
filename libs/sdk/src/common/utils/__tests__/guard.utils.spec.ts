@@ -3,6 +3,7 @@ import {
   createGuardManager,
   GuardStorageUnavailableError,
   QueueTimeoutError,
+  resolvePartitionKey,
   type GuardConfig,
   type GuardManager,
 } from '@frontmcp/guard';
@@ -85,6 +86,55 @@ describe('buildPartitionContext', () => {
     expect(withTenant?.tenant).toBe('acme');
     expect(without).toEqual({ sessionId: 'user:user-1', clientIp: undefined, userId: 'user-1' });
     expect(without).not.toHaveProperty('tenant');
+  });
+
+  describe('a user of another issuer', () => {
+    const PARTNER_ISSUER = 'https://partner.example';
+    const PARTNER_USER = 'issuer-principal:https%3A%2F%2Fpartner.example:user-1';
+    const ownUser = { sessionId: 'anon:1', authInfo: { clientId: 'user-1' } };
+    const partnerUser = {
+      sessionId: 'anon:2',
+      authInfo: { clientId: 'user-1', extra: { principalIssuer: PARTNER_ISSUER } },
+    };
+
+    it("is named by issuer and subject, while the server's own user keeps its subject", () => {
+      expect(buildPartitionContext(ownUser)).toEqual({
+        sessionId: 'user:user-1',
+        clientIp: undefined,
+        userId: 'user-1',
+      });
+      expect(buildPartitionContext(partnerUser)).toEqual({
+        sessionId: `user:${PARTNER_USER}`,
+        clientIp: undefined,
+        userId: PARTNER_USER,
+      });
+    });
+
+    it("is counted apart from the same subject of the server's own issuer under userId, ip and session", () => {
+      for (const partitionBy of ['userId', 'ip', 'session'] as const) {
+        expect(resolvePartitionKey(partitionBy, buildPartitionContext(partnerUser))).not.toBe(
+          resolvePartitionKey(partitionBy, buildPartitionContext(ownUser)),
+        );
+      }
+    });
+
+    it('is counted apart from an own-issuer subject spelled like its id', () => {
+      const spelledLikePartner = buildPartitionContext({ sessionId: 'anon:3', authInfo: { clientId: PARTNER_USER } });
+
+      expect(spelledLikePartner?.userId).toBe(`principal:${PARTNER_USER}`);
+      expect(resolvePartitionKey('userId', spelledLikePartner)).not.toBe(
+        resolvePartitionKey('userId', buildPartitionContext(partnerUser)),
+      );
+    });
+
+    it('keeps its tenant beside its id', () => {
+      const withTenant = buildPartitionContext({
+        sessionId: 'anon:4',
+        authInfo: { clientId: 'user-1', extra: { principalIssuer: PARTNER_ISSUER, tenant: 'acme' } },
+      });
+
+      expect(withTenant).toMatchObject({ userId: PARTNER_USER, tenant: 'acme' });
+    });
   });
 
   it('returns undefined without a request context', () => {
