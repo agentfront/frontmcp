@@ -3149,7 +3149,7 @@ codecall.execute({ script });
 
 **Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/adapters` types an OpenAPI document with `openapi-types` (`OpenAPIV3.Document`, `OpenAPIV3_1.Document`) and installs that package. 2.0 types it with `openapi-spec` (`OAS30.OpenAPIObject`, `OAS31.OpenAPIObject`, `OAS32.OpenAPIObject`), the package `mcp-from-openapi` reads documents with, and no longer installs `openapi-types`. Only types change: the adapter reads the same documents, and a document typed with `openapi-types` is still accepted as `spec` and by `forceJwtSecurity` and `removeSecurityFromOperations`. Both functions return the type of the document they are given. A project that imports `openapi-types` without listing it in its own `package.json` no longer finds it. Type documents with `openapi-spec` (`OpenAPIV3.Document` becomes `OAS30.OpenAPIObject`, `OpenAPIV3_1.Document` becomes `OAS31.OpenAPIObject`), or list `openapi-types` in your `package.json` to keep it in your own code.
+In 1.x `@frontmcp/adapters` types an OpenAPI document with `openapi-types` (`OpenAPIV3.Document`, `OpenAPIV3_1.Document`) and installs that package. 2.0 types it with `openapi-spec` (`OAS30.OpenAPIObject`, `OAS31.OpenAPIObject`, `OAS32.OpenAPIObject`), the package `mcp-from-openapi` reads documents with, and no longer installs `openapi-types`. Only types change: the adapter reads the same documents, and a document typed with `openapi-types` is still accepted as `spec` and by `forceJwtSecurity` and `removeSecurityFromOperations`. What those two functions return is an `openapi-spec` document (`OpenAPIDocument`), which does not assign to an `openapi-types` type, and a project that imports `openapi-types` without listing it in its own `package.json` no longer finds it. Type documents with `openapi-spec` (`OpenAPIV3.Document` becomes `OAS30.OpenAPIObject`, `OpenAPIV3_1.Document` becomes `OAS31.OpenAPIObject`), or list `openapi-types` in your `package.json` to keep it in your own code.
 
 **Before:**
 
@@ -3164,9 +3164,9 @@ const secured: OpenAPIV3.Document | OpenAPIV3_1.Document = forceJwtSecurity(spec
 
 ```typescript
 // 2.0
-import type { OAS30, OAS31 } from 'openapi-spec';
+import type { OpenAPIDocument } from 'openapi-spec';
 
-const secured: OAS30.OpenAPIObject | OAS31.OpenAPIObject = forceJwtSecurity(spec);
+const secured: OpenAPIDocument = forceJwtSecurity(spec);
 ```
 
 **Automatic fix:** no

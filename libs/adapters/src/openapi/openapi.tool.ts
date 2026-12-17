@@ -1,4 +1,5 @@
 import { type McpOpenAPITool } from 'mcp-from-openapi';
+import { wireMethod } from 'openapi-spec';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
@@ -239,7 +240,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
 
     try {
       const response = await fetch(url, {
-        method: openapiTool.metadata.method.toUpperCase(),
+        method: wireMethod(openapiTool.metadata.method),
         headers,
         body: serializedBody,
         signal: controller.signal,
@@ -340,14 +341,14 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
         logger.error(`[${openapiTool.name}] API request timeout`, {
           timeout: requestTimeout,
           url: urlWithoutQuery(url),
-          method: openapiTool.metadata.method.toUpperCase(),
+          method: wireMethod(openapiTool.metadata.method),
         });
         throw timeoutError;
       }
       // Log all other API request errors
       logger.error(`[${openapiTool.name}] API request failed`, {
         url: urlWithoutQuery(url),
-        method: openapiTool.metadata.method.toUpperCase(),
+        method: wireMethod(openapiTool.metadata.method),
         error: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : err,
       });
       throw err;

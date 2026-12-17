@@ -226,9 +226,10 @@ OpenapiAdapter.init({ name: 'my-api', spec });
 ```
 
 Since 2.0 the adapter types documents with `openapi-spec` and no longer installs `openapi-types` (BC2-207). A document
-typed with `openapi-types` is still accepted. `forceJwtSecurity` and `removeSecurityFromOperations` return the type of
-the document they are given, and cover every operation its version defines: on an OpenAPI 3.2 document also the
-`query` operations and those under `additionalOperations`.
+typed with `openapi-types` is still accepted. `forceJwtSecurity` and `removeSecurityFromOperations` return an
+`OpenAPIDocument` from `openapi-spec`, and cover every operation the document's version defines: on an OpenAPI 3.2
+document also the `query` operations and those under `additionalOperations`. An operation without its own `security`
+list keeps the document's requirements, and `forceJwtSecurity` adds its scheme to those.
 
 ## Multiple Adapters
 

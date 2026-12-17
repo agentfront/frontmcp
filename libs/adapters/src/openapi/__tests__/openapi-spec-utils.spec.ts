@@ -2,7 +2,7 @@
  * OpenAPI spec utility functions tests
  */
 
-import type { OAS30, OAS32 } from 'openapi-spec';
+import type { OAS30, OAS32, OpenAPIDocument } from 'openapi-spec';
 
 import { forceJwtSecurity, removeSecurityFromOperations } from '../openapi.spec-utils';
 
@@ -249,6 +249,15 @@ describe('OpenAPI Spec Utils', () => {
 
       const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
       expect(getUsers.security).toEqual([{ BearerAuth: [] }]);
+    });
+
+    it('adds the scheme to the document requirements for an operation without its own list', () => {
+      const spec = { ...createSpecWithOperations(), security: [{ ApiKey: [] }] };
+
+      const result = forceJwtSecurity(spec);
+
+      const getUsers = (result.paths?.['/users'] as OAS30.PathItemObject)?.get as OAS30.OperationObject;
+      expect(getUsers.security).toEqual([{ ApiKey: [] }, { BearerAuth: [] }]);
     });
 
     it('should not duplicate security requirement if already exists', () => {
@@ -539,7 +548,7 @@ describe('OpenAPI Spec Utils', () => {
       };
     }
 
-    function securityByOperation(document: OAS30.OpenAPIObject | OAS32.OpenAPIObject): Record<string, unknown> {
+    function securityByOperation(document: OpenAPIDocument): Record<string, unknown> {
       const items = document.paths?.['/items'] as OAS32.PathItemObject;
       return {
         listItems: items.get?.security,
@@ -549,13 +558,29 @@ describe('OpenAPI Spec Utils', () => {
     }
 
     it('forceJwtSecurity adds the scheme to the query operation and to additionalOperations', () => {
-      const secured: OAS32.OpenAPIObject = forceJwtSecurity(createSearchSpec());
+      const secured = forceJwtSecurity(createSearchSpec());
 
       expect(securityByOperation(secured)).toEqual({
         listItems: [{ Auth: [] }, { BearerAuth: [] }],
         searchItems: [{ Auth: [] }, { BearerAuth: [] }],
         purgeItems: [{ Auth: [] }, { BearerAuth: [] }],
       });
+    });
+
+    it('forceJwtSecurity adds the scheme to the document requirements an operation without its own list uses', () => {
+      const searchSpec = createSearchSpec();
+      const items = searchSpec.paths?.['/items'] as OAS32.PathItemObject;
+      delete items.query?.security;
+      delete items.additionalOperations?.['PURGE']?.security;
+
+      const secured = forceJwtSecurity({ ...searchSpec, security: [{ ApiKey: [] }] });
+
+      expect(securityByOperation(secured)).toEqual({
+        listItems: [{ Auth: [] }, { BearerAuth: [] }],
+        searchItems: [{ ApiKey: [] }, { BearerAuth: [] }],
+        purgeItems: [{ ApiKey: [] }, { BearerAuth: [] }],
+      });
+      expect(secured.security).toEqual([{ ApiKey: [] }]);
     });
 
     it('forceJwtSecurity finds them by operation id', () => {

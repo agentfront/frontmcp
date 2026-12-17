@@ -77,16 +77,17 @@ function selectOperations(document: OpenAPIDocument, operationIds?: string[]): O
  * Modify OpenAPI spec to force JWT/Bearer security on operations.
  * Returns a new spec object (does not mutate input).
  *
- * The scheme is added as one more alternative to an operation's existing `security` list, so an
- * operation that already accepts another scheme still accepts it. To make the scheme the only one,
- * clear those operations first with `removeSecurityFromOperations`.
+ * The scheme is added as one more alternative to the requirements an operation has: its own
+ * `security` list or, without one, the document's. An operation that already accepts another scheme
+ * still accepts it. To make the scheme the only one, clear those operations first with
+ * `removeSecurityFromOperations`.
  *
  * Every operation the document's version defines is covered: on OpenAPI 3.2 also the `query`
  * operations and those under `additionalOperations`.
  *
  * @param spec - Original OpenAPI specification
  * @param options - Security configuration options
- * @returns A copy of the specification, of the same type, with security applied
+ * @returns A copy of the specification with security applied
  *
  * @example
  * ```typescript
@@ -115,12 +116,9 @@ function selectOperations(document: OpenAPIDocument, operationIds?: string[]): O
  * });
  * ```
  */
-export function forceJwtSecurity<Document extends OpenAPIDocument>(
-  spec: Document,
-  options: ForceSecurityOptions = {},
-): Document {
+export function forceJwtSecurity(spec: OpenAPIDocument, options: ForceSecurityOptions = {}): OpenAPIDocument {
   // Clone spec to avoid mutation
-  const result: OpenAPIDocument = deepClone(spec);
+  const result = deepClone(spec);
 
   const {
     schemeName = 'BearerAuth',
@@ -182,9 +180,9 @@ export function forceJwtSecurity<Document extends OpenAPIDocument>(
   };
 
   for (const operation of selectOperations(result, operations)) {
-    // Add the requirement as one more alternative; existing alternatives stay
+    // An operation without its own list uses the document's, so the scheme is added to those
     if (!operation.security) {
-      operation.security = [];
+      operation.security = deepClone(result.security ?? []);
     }
 
     const hasSecurityRequirement = operation.security.some((req) => Object.keys(req).includes(schemeName));
@@ -194,7 +192,7 @@ export function forceJwtSecurity<Document extends OpenAPIDocument>(
     }
   }
 
-  return result as Document;
+  return result;
 }
 
 /**
@@ -203,18 +201,15 @@ export function forceJwtSecurity<Document extends OpenAPIDocument>(
  *
  * @param spec - Original OpenAPI specification
  * @param operations - Operation IDs to remove security from. If not specified, removes from all.
- * @returns A copy of the specification, of the same type
+ * @returns A copy of the specification
  */
-export function removeSecurityFromOperations<Document extends OpenAPIDocument>(
-  spec: Document,
-  operations?: string[],
-): Document {
+export function removeSecurityFromOperations(spec: OpenAPIDocument, operations?: string[]): OpenAPIDocument {
   // Clone spec to avoid mutation
-  const result: OpenAPIDocument = deepClone(spec);
+  const result = deepClone(spec);
 
   for (const operation of selectOperations(result, operations)) {
     operation.security = [];
   }
 
-  return result as Document;
+  return result;
 }
