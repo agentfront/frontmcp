@@ -154,6 +154,31 @@ describe('WAG registry at the token endpoint', () => {
     expect(await callWhoAmI(server, token)).toBe(401);
   });
 
+  it('answers /oauth/userinfo with 401 for a token of a disabled or removed entry, as session verification does', async () => {
+    const { server, registry } = await serverWithRegistry();
+    await registry.add(ADMIN, { id: 'acme-agents', issuer: WIP, jwks: { keys: [wipJwk] } });
+    const token = String((await redeem(server, await wag())).body['access_token']);
+    const userInfo = async () => {
+      const response = await httpGet(server.handler, '/oauth/userinfo', HOST, { authorization: `Bearer ${token}` });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    expect((await userInfo()).body['sub']).toBe('wag:acme-agents:agent-7');
+
+    await registry.disable(ADMIN, 'acme-agents');
+    expect(await userInfo()).toEqual({
+      status: 401,
+      body: {
+        error: 'invalid_token',
+        error_description: 'The workload identity provider entry of this token was disabled or removed',
+      },
+    });
+
+    await registry.approve(ADMIN, 'acme-agents');
+    expect((await userInfo()).status).toBe(200);
+    await registry.remove(ADMIN, 'acme-agents');
+    expect((await userInfo()).status).toBe(401);
+  });
+
   it('answers a pending entry with entry_pending', async () => {
     const { server, registry } = await serverWithRegistry();
     await registry.add(

@@ -43,6 +43,7 @@ import {
 import { scopesFromClaims } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import { WORKLOAD_TOKEN_REVOKED } from '../../common/utils/workload-owner.utils';
 import { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { transparentTokenAudiences, type TransparentAudienceOptions } from '../transparent-audience';
 
@@ -315,6 +316,20 @@ export default class AuthVerifyFlow extends FlowBase<typeof name> {
       }
       const issuer = auth instanceof LocalPrimaryAuth ? auth.acceptedIssuersFor(this.rawInput.request) : undefined;
       verifyResult = await auth.verifyGatewayToken(token, baseUrl, undefined, issuer);
+      const localAuth = auth as Partial<LocalPrimaryAuth>;
+      if (
+        verifyResult.ok &&
+        localAuth.isIssuedTokenLive &&
+        !(await localAuth.isIssuedTokenLive(verifyResult.payload ?? {}))
+      ) {
+        this.logger.warn('The workload entry of a WAG token is disabled or removed');
+        this.respond({
+          kind: 'unauthorized',
+          wwwAuthenticateHeader: buildInvalidTokenHeader(prmUrl, WORKLOAD_TOKEN_REVOKED),
+          reason: WORKLOAD_TOKEN_REVOKED,
+        });
+        return;
+      }
     } else {
       // Transparent: verify against upstream provider
       const authOptions = this.scope.auth?.options as Record<string, unknown> | undefined;

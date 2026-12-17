@@ -117,6 +117,15 @@ export async function mcpStatus(server: TestServer | undefined, token: string): 
   return response.status;
 }
 
+/** The HTTP status `/oauth/userinfo` answers for `token`. */
+export async function userInfoStatus(server: TestServer | undefined, token: string): Promise<number> {
+  const response = await fetch(`${server?.info.baseUrl}/oauth/userinfo`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
 /** Wait until the registry's maxStalenessSeconds (1 s) has passed on every instance. */
 export function afterStaleness(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 1_200));

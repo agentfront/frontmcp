@@ -33,6 +33,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { WORKLOAD_TOKEN_REVOKED } from '../../common/utils/workload-owner.utils';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 const inputSchema = httpInputSchema;
@@ -134,6 +135,17 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
     }
 
     const payload = result.payload ?? {};
+    if (!(await this.isTokenLive(payload))) {
+      this.logger.warn('userinfo: the workload entry of a WAG token is disabled or removed, returning 401');
+      this.respond(
+        httpRespond.unauthorized({
+          headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' },
+          body: { error: 'invalid_token', error_description: WORKLOAD_TOKEN_REVOKED },
+        }),
+      );
+      return;
+    }
+
     const sub = (payload['sub'] as string | undefined) ?? result.sub;
     if (!sub) {
       this.logger.warn('userinfo: verified token has no subject, returning 401');
@@ -153,6 +165,12 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
     if (typeof payload['picture'] === 'string') body['picture'] = payload['picture'];
 
     this.respond(httpRespond.json(body));
+  }
+
+  /** A WAG token answers only while its entry is live, as at session verification. */
+  private async isTokenLive(claims: Record<string, unknown>): Promise<boolean> {
+    const auth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
+    return auth?.isIssuedTokenLive ? auth.isIssuedTokenLive(claims) : true;
   }
 }
 
