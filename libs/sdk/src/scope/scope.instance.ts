@@ -1112,8 +1112,14 @@ export class Scope extends ScopeEntry {
       await this.scopeFlows.registryFlows([ElicitationRequestFlow, ElicitationResultFlow]);
     }
     if (taskModule) {
-      const { TasksGetFlow, TasksResultFlow, TasksCancelFlow, TasksListFlow } = taskModule;
-      await this.scopeFlows.registryFlows([TasksGetFlow, TasksResultFlow, TasksCancelFlow, TasksListFlow]);
+      const { TasksGetFlow, TasksResultFlow, TasksCancelFlow, TasksListFlow, TasksUpdateFlow } = taskModule;
+      await this.scopeFlows.registryFlows([
+        TasksGetFlow,
+        TasksResultFlow,
+        TasksCancelFlow,
+        TasksListFlow,
+        TasksUpdateFlow,
+      ]);
     }
 
     if (this.metadata.registry) {

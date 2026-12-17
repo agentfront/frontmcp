@@ -136,6 +136,7 @@ export {
   TaskAugmentationRequiredError,
   TaskConcurrencyLimitError,
   TaskStoreNotInitializedError,
+  TaskUpdateRefusedError,
 } from './task.error';
 
 // Export elicitation errors

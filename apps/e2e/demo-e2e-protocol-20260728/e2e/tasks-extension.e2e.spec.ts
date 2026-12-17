@@ -258,6 +258,37 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
       expect(JSON.stringify(done.result)).toContain('"approved":true');
     });
 
+    test('answers another principal’s tasks/update with Task not found and leaves the task waiting', async ({
+      server,
+      auth,
+    }) => {
+      const owner = await auth.createToken({ sub: 'user-update-owner', scopes: ['anonymous'] });
+      const stranger = await auth.createToken({ sub: 'user-update-stranger', scopes: ['anonymous'] });
+      const created = await mcpStatelessFetch(server.info.baseUrl, {
+        method: 'tools/call',
+        id: 19,
+        params: { name: 'approve-job', arguments: { change: 'deploy v4' } },
+        clientCapabilities: { ...TASKS_EXT, elicitation: { form: {} } },
+        headers: { authorization: `Bearer ${owner}` },
+      });
+      const { taskId } = created.json().result.task;
+      const paused = await pollUntil(server.info.baseUrl, owner, taskId, (t) => t.status === 'input_required');
+      const [key] = Object.keys(paused.inputRequests);
+
+      const refused = await mcpStatelessFetch(server.info.baseUrl, {
+        method: 'tasks/update',
+        id: 20,
+        params: { taskId, inputResponses: { [key]: { action: 'accept', content: { approved: true } } } },
+        clientCapabilities: { ...TASKS_EXT, elicitation: { form: {} } },
+        headers: { authorization: `Bearer ${stranger}` },
+      });
+
+      expect(refused.status).toBe(200);
+      expect(refused.json().error).toEqual({ code: -32602, message: 'Task not found' });
+      const state = await pollUntil(server.info.baseUrl, owner, taskId, (t) => t.status === 'input_required');
+      expect(Object.keys(state.inputRequests)).toEqual([key]);
+    });
+
     test('rejects tasks/update for a task that is not awaiting input', async ({ server, auth }) => {
       const token = await auth.createToken({ sub: 'user-badupdate', scopes: ['anonymous'] });
       const created = await mcpStatelessFetch(server.info.baseUrl, {

@@ -28,6 +28,7 @@ import {
 } from '../../common';
 import { JobKind } from '../../common/records/job.record';
 import { WorkflowKind } from '../../common/records/workflow.record';
+import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
 import { WorkloadEntryDisabledError } from '../../errors';
 import { reauthorizeSubscriber, reauthorizeWorkloadOwner } from '../../event/event-reauthorization';
 import { eventSubscriberOf } from '../../event/event-subscriber';
@@ -235,18 +236,30 @@ function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
 }
 
 async function continueTask(scope: Scope, record: TaskRecord, authInfo: Record<string, unknown>) {
+  const store = scope.taskStore;
+  if (!store) throw new Error('the scope has no task store');
   const update = jest.fn(async () => ({ ...record, status: 'working' as const }));
   const resume = jest.fn(async () => undefined);
-  const taskScope = { taskStore: { get: async () => record, update }, auth: scope.auth, logger: scope.logger };
-  const outcome = await dispatchTasksMethod({
-    scope: taskScope as unknown as Scope,
-    method: 'tasks/update',
-    params: { taskId: record.taskId, inputResponses: { confirm: { action: 'accept' } } },
-    owner: record.sessionId,
-    authInfo,
-    resume,
-  });
-  return { outcome, update, resume };
+  const storedGet = jest.spyOn(store, 'get').mockImplementation(async () => record);
+  const storedUpdate = jest.spyOn(store, 'update').mockImplementation(update);
+  // The 2026-07-28 dispatcher runs inside the request's context
+  const contextStorage = scope.providers.get(FrontMcpContextStorage);
+  try {
+    const outcome = await contextStorage.run({ sessionId: 'wag-request', scopeId: scope.id }, () =>
+      dispatchTasksMethod({
+        scope,
+        method: 'tasks/update',
+        params: { taskId: record.taskId, inputResponses: { confirm: { action: 'accept' } } },
+        owner: record.sessionId,
+        authInfo,
+        resume,
+      }),
+    );
+    return { outcome, update, resume };
+  } finally {
+    storedGet.mockRestore();
+    storedUpdate.mockRestore();
+  }
 }
 
 describe('work a WAG principal owns', () => {

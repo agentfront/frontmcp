@@ -84,6 +84,17 @@ export class TaskConcurrencyLimitError extends PublicMcpError {
   }
 }
 
+/** A `tasks/update` (2026-07-28) the task cannot take: no `inputResponses`, or a task that is not awaiting input. */
+export class TaskUpdateRefusedError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+  constructor(message: string) {
+    super(message, 'TASK_UPDATE_REFUSED', 400);
+  }
+  toJsonRpcError(): { code: number; message: string } {
+    return { code: this.mcpErrorCode, message: this.getPublicMessage() };
+  }
+}
+
 export class TaskStoreNotInitializedError extends InternalMcpError {
   constructor() {
     super('Task store is not initialized', 'TASK_STORE_NOT_INITIALIZED');
