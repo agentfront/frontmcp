@@ -242,7 +242,7 @@ Find the entries of an area:
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                                   |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206                                                                                           |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032                                                                                                                                                                                     |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208                                                                                                                                                                            |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                                   |
@@ -2203,6 +2203,25 @@ const secured: OpenAPIDocument = forceJwtSecurity(spec);
 ```
 
 **Verify:** the type check passes, with `openapi-types` imported only where your own `package.json` lists it.
+
+#### BC2-208: A client IP is read in one spelling per address
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-208-a-client-ip-is-read-in-one-spelling-per-address)
+
+**Applies when:** code compares a client IP with a written address: `metadata.clientIp` in a tool or hook, or the
+`clientIp` a `partitionBy` function receives:
+
+```bash
+rg -n "clientIp"
+```
+
+**Change:** write the addresses those comparisons use in the form 2.0 reads: an IPv4-mapped IPv6 address
+(`::ffff:203.0.113.9`) as its IPv4 address (`203.0.113.9`), and any other IPv6 address lower case, without leading
+zeros or brackets, with its longest run of zero groups as `::` (`2001:db8::1`). Rate-limit counts kept under a 1.x
+key start again after the upgrade.
+
+**Verify:** a request from the address each comparison names takes the branch it took in 1.x, on an IPv4 and on a
+dual-stack listener.
 
 ### Removals
 

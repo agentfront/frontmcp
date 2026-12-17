@@ -114,11 +114,76 @@ function isIpAddress(value: string): boolean {
   return candidate.includes(':') ? isIpv6(candidate) : isIpv4(candidate);
 }
 
+/** The eight 16-bit groups of an IPv6 address that `isIpv6` accepted, without its zone id. */
+function ipv6Groups(address: string): number[] {
+  let head = address;
+  const embeddedGroups: number[] = [];
+  const lastColon = head.lastIndexOf(':');
+  const tail = head.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const octets = tail.split('.').map(Number);
+    embeddedGroups.push(octets[0] * 256 + octets[1], octets[2] * 256 + octets[3]);
+    const groupsBeforeQuad = head.slice(0, lastColon + 1);
+    head = groupsBeforeQuad.endsWith('::') ? groupsBeforeQuad : groupsBeforeQuad.slice(0, -1);
+  }
+
+  const parseGroups = (part: string | undefined): number[] =>
+    part ? part.split(':').map((group) => parseInt(group, 16)) : [];
+  const [left, right] = head.split('::');
+  const leftGroups = parseGroups(left);
+  if (right === undefined) return [...leftGroups, ...embeddedGroups];
+
+  const rightGroups = [...parseGroups(right), ...embeddedGroups];
+  const zeroGroups = new Array<number>(8 - leftGroups.length - rightGroups.length).fill(0);
+  return [...leftGroups, ...zeroGroups, ...rightGroups];
+}
+
+/** RFC 5952 text for eight groups: lower case, no leading zeros, the longest run of two or more zero groups as `::`. */
+function formatIpv6(groups: number[]): string {
+  let runStart = -1;
+  let runLength = 0;
+  for (let index = 0; index < groups.length;) {
+    if (groups[index] !== 0) {
+      index++;
+      continue;
+    }
+    let end = index;
+    while (end < groups.length && groups[end] === 0) end++;
+    if (end - index > runLength) {
+      runStart = index;
+      runLength = end - index;
+    }
+    index = end;
+  }
+
+  const hexGroups = groups.map((group) => group.toString(16));
+  if (runLength < 2) return hexGroups.join(':');
+  const before = hexGroups.slice(0, runStart).join(':');
+  const after = hexGroups.slice(runStart + runLength).join(':');
+  return `${before}::${after}`;
+}
+
+/** One spelling per client (#1975): `::ffff:a.b.c.d` becomes `a.b.c.d`, any other IPv6 address its RFC 5952 form. */
+function canonicalIp(address: string): string {
+  const unbracketed = address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address;
+  if (!unbracketed.includes(':')) return unbracketed;
+
+  const zoneStart = unbracketed.indexOf('%');
+  const zone = zoneStart === -1 ? '' : unbracketed.slice(zoneStart);
+  const groups = ipv6Groups(zoneStart === -1 ? unbracketed : unbracketed.slice(0, zoneStart));
+
+  const isIpv4Mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
+  if (isIpv4Mapped) {
+    return [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join('.');
+  }
+  return formatIpv6(groups) + zone;
+}
+
 function normalizeIp(value: string | undefined): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  return isIpAddress(trimmed) ? trimmed : undefined;
+  return isIpAddress(trimmed) ? canonicalIp(trimmed) : undefined;
 }
 
 function readTrustedProxyDepth(): number {

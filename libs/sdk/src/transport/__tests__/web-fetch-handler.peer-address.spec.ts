@@ -142,7 +142,7 @@ describe('web-fetch peer address (GHSA-p3qf-fcwm-35x4)', () => {
         },
       };
 
-      expect(await clientIpSeenBy(withCtx(server.handler, bunServer))).toBe('::ffff:198.51.100.7');
+      expect(await clientIpSeenBy(withCtx(server.handler, bunServer))).toBe('198.51.100.7');
       expect(seenRequests.length).toBeGreaterThan(0);
     });
 

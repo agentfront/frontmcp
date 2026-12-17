@@ -105,12 +105,36 @@ describe('extractClientIp — proxy trust (GHSA-p3qf-fcwm-35x4)', () => {
       },
     );
 
-    it.each(['::1', '::ffff:1.2.3.4', '2001:db8::1', '1:2:3:4:5:6:7:8', '10.0.0.1'])(
-      'still accepts the well-formed %s',
-      (value) => {
-        expect(extractClientIp({}, { peerAddress: value })).toBe(value);
-      },
-    );
+    it.each(['::1', '2001:db8::1', '1:2:3:4:5:6:7:8', '10.0.0.1'])('still accepts the well-formed %s', (value) => {
+      expect(extractClientIp({}, { peerAddress: value })).toBe(value);
+    });
+  });
+
+  describe('one spelling per client address (#1975)', () => {
+    it.each([
+      ['::ffff:127.0.0.1', '127.0.0.1'],
+      ['::FFFF:198.51.100.7', '198.51.100.7'],
+      ['0:0:0:0:0:ffff:c633:6407', '198.51.100.7'],
+      ['[::ffff:10.0.0.1]', '10.0.0.1'],
+      ['2001:DB8:0:0:0:0:0:1', '2001:db8::1'],
+      ['2001:0db8:0000:0000:0001:0000:0000:0001', '2001:db8::1:0:0:1'],
+      ['2001:db8:0:1:1:1:1:1', '2001:db8:0:1:1:1:1:1'],
+      ['0:0:0:0:0:0:0:1', '::1'],
+      ['[::1]', '::1'],
+      ['fe80:0:0:0:0:0:0:1%eth0', 'fe80::1%eth0'],
+      ['::', '::'],
+      ['::1.2.3.4', '::102:304'],
+    ])('reads %s as %s', (written, canonical) => {
+      expect(extractClientIp({}, { peerAddress: written })).toBe(canonical);
+      expect(extractClientIp({ 'x-forwarded-for': written }, { trustProxy: true })).toBe(canonical);
+    });
+
+    it('keys an IPv4 caller the same on a dual-stack and an IPv4 listener', () => {
+      const dualStack = extractClientIp({}, { peerAddress: '::ffff:203.0.113.9' });
+      const ipv4Only = extractClientIp({}, { peerAddress: '203.0.113.9' });
+
+      expect(dualStack).toBe(ipv4Only);
+    });
   });
 
   describe('a chain shorter than the configured depth', () => {
@@ -186,17 +210,17 @@ describe('extractClientIp — proxy trust (GHSA-p3qf-fcwm-35x4)', () => {
     });
 
     it.each([
-      'fe80::1%eth0',
-      'fe80::1%en0.100',
-      'fe80::1%25',
-      'fe80::1%lo_1-a~b',
-      '1:2:3:4:5:6:7::',
-      '1::',
-      '::1.2.3.4',
-      '1::1.2.3.4',
-      '1:2:3:4:5:6:1.2.3.4',
-    ])('still accepts the well-formed %s', (value) => {
-      expect(extractClientIp({}, { peerAddress: value })).toBe(value);
+      ['fe80::1%eth0', 'fe80::1%eth0'],
+      ['fe80::1%en0.100', 'fe80::1%en0.100'],
+      ['fe80::1%25', 'fe80::1%25'],
+      ['fe80::1%lo_1-a~b', 'fe80::1%lo_1-a~b'],
+      ['1:2:3:4:5:6:7::', '1:2:3:4:5:6:7:0'],
+      ['1::', '1::'],
+      ['::1.2.3.4', '::102:304'],
+      ['1::1.2.3.4', '1::102:304'],
+      ['1:2:3:4:5:6:1.2.3.4', '1:2:3:4:5:6:102:304'],
+    ])('still accepts the well-formed %s, in its canonical form', (value, canonical) => {
+      expect(extractClientIp({}, { peerAddress: value })).toBe(canonical);
     });
   });
 

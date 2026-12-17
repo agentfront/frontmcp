@@ -3170,3 +3170,25 @@ const secured: OpenAPIDocument = forceJwtSecurity(spec);
 ```
 
 **Automatic fix:** no
+
+## BC2-208: A client IP is read in one spelling per address
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the client IP of a request (`metadata.clientIp`, the `clientIp` a `partitionBy` function receives, and the key of `partitionBy: 'ip'`) is the address as the socket or the trusted forwarded header wrote it, so one IPv4 client on a dual-stack listener is `::ffff:203.0.113.9` and on an IPv4 listener `203.0.113.9`, and one IPv6 client may be `2001:DB8:0:0:0:0:0:1` or `2001:db8::1`: two rate-limit buckets for one client (#1975). In 2.0 an IPv4-mapped IPv6 address is read as its IPv4 address (`203.0.113.9`), and any other IPv6 address in its RFC 5952 form: lower case, no leading zeros, the longest run of zero groups as `::`, without brackets; a zone id is kept as written. Unchanged: which addresses are accepted, and `throttle.ipFilter` rules, which already matched a mapped address as its IPv4 address. To prepare: in code that compares `metadata.clientIp` or a `partitionBy` function's `clientIp` with a written address, write the address in that form; counts kept under a 1.x key start again after the upgrade.
+
+**Before:**
+
+```typescript
+// 1.x: an IPv4 client on a dual-stack listener
+partitionBy: (ctx) => (ctx.clientIp === '::ffff:203.0.113.9' ? 'office' : (ctx.clientIp ?? 'unknown'));
+```
+
+**After:**
+
+```typescript
+// 2.0: the same client is 203.0.113.9 on every listener
+partitionBy: (ctx) => (ctx.clientIp === '203.0.113.9' ? 'office' : (ctx.clientIp ?? 'unknown'));
+```
+
+**Automatic fix:** no
