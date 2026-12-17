@@ -23,6 +23,7 @@ export type CustomPartitionKeyFn = (ctx: PartitionKeyContext) => string;
 export interface PartitionKeyContext {
   sessionId: string;
   clientIp?: string;
+  /** The signed-in user: its `sub`, or `issuer-principal:<issuer>:<sub>` for a user of another issuer than the server's own */
   userId?: string;
   /** The caller's tenant, when the server sets `auth.tenant` and the caller's token names one */
   tenant?: string;
