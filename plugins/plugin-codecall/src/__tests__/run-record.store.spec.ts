@@ -8,8 +8,9 @@ import { CodeCallRunStore, type CodeCallRunCaller, type CodeCallRunInput } from 
 import type { CodeCallJournalEntry } from '../runs/run-record.types';
 
 function callerOf(session: string | undefined, subject?: string): CodeCallRunCaller {
+  const authInfo = subject === undefined ? {} : { clientId: subject };
   return {
-    tryGetContext: () => (session ? { verifiedSessionId: session } : undefined),
+    tryGetContext: () => ({ authInfo, ...(session && { verifiedSessionId: session }) }),
     auth: { isAnonymous: subject === undefined, user: { sub: subject } },
   };
 }
@@ -80,7 +81,7 @@ describe.each<[string, () => StorageConfig]>([
     expect(runId).toMatch(UUID);
     expect(await store.read(runId ?? '', alice)).toEqual({
       runId,
-      owner: { session: 'session-1', caller: 'alice' },
+      owner: { session: 'session-1', caller: 'principal:alice' },
       ...run,
     });
   });

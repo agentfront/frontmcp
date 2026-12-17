@@ -1,4 +1,4 @@
-import type { OnShutdown } from '@frontmcp/sdk';
+import { principalScopeIdentity, type FrontMcpContext, type OnShutdown } from '@frontmcp/sdk';
 import {
   base64urlEncode,
   deserializeAndDecrypt,
@@ -12,7 +12,7 @@ import {
 export interface ResultOwner {
   /** The verified session; undefined on a transport without sessions. */
   session?: string;
-  /** The authenticated subject; undefined for an anonymous caller. */
+  /** The signed-in caller with its issuer and tenant (`principalScopeIdentity`); undefined for an anonymous caller. */
   caller?: string;
 }
 
@@ -20,24 +20,29 @@ const HANDLE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const encoder = new TextEncoder();
 const KEY_SALT = encoder.encode('frontmcp-result-handles-v1');
+/** Answers of an owner with a caller: none saved while `caller` was a bare subject is derived under this salt. */
+const CALLER_KEY_SALT = encoder.encode('frontmcp-result-handles-caller-v2');
 
 /** A 32-byte secret of `handle` and `owner`: the storage key (`'id'`) or the AES-256-GCM key (`'key'`) of an answer. */
 function deriveFromHandle(purpose: 'id' | 'key', handle: string, owner: ResultOwner): Uint8Array {
   const info = encoder.encode(JSON.stringify([purpose, owner.session ?? null, owner.caller ?? null]));
-  return hkdfSha256(encoder.encode(handle), KEY_SALT, info, 32);
+  const salt = owner.caller === undefined ? KEY_SALT : CALLER_KEY_SALT;
+  return hkdfSha256(encoder.encode(handle), salt, info, 32);
 }
 
 function storageKeyOf(handle: string, owner: ResultOwner): string {
   return base64urlEncode(deriveFromHandle('id', handle, owner));
 }
 
-/** The caller of a tool or a hook's call: its verified session and, unless anonymous, its subject. */
+/** A call's owner: its verified session and the principal its request's auth info names, never `auth.user.sub` alone. */
 export function resultOwnerOf(context: {
-  tryGetContext(): { verifiedSessionId?: string } | undefined;
+  tryGetContext(): { verifiedSessionId?: string; authInfo?: FrontMcpContext['authInfo'] } | undefined;
   auth: { isAnonymous: boolean; user: { sub?: string } };
 }): ResultOwner {
-  const session = context.tryGetContext()?.verifiedSessionId;
-  const caller = context.auth.isAnonymous ? undefined : context.auth.user.sub;
+  const request = context.tryGetContext();
+  const session = request?.verifiedSessionId;
+  // Only the request's auth info names a caller: it carries the issuer and tenant a subject alone does not
+  const caller = context.auth.isAnonymous ? undefined : principalScopeIdentity(request?.authInfo);
   return { ...(session && { session }), ...(caller && { caller }) };
 }
 

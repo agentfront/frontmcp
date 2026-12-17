@@ -36,9 +36,9 @@ export function sealedHandleOf(key: Uint8Array, purpose: 'run' | 'kept' | 'link'
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** Who a per-owner limit counts: the signed-in subject across its sessions, else the session. */
+/** Who a per-owner limit counts: the caller across its sessions (`'scoped-caller'`, apart from older counts), else the session. */
 export function countedOwnerOf(owner: ResultOwner): string {
-  return sha256Hex(canonicalJson(owner.caller ? ['caller', owner.caller] : ['session', owner.session ?? null]));
+  return sha256Hex(canonicalJson(owner.caller ? ['scoped-caller', owner.caller] : ['session', owner.session ?? null]));
 }
 
 /** Whether a memory store has room for a new entry under `maxEntries` (0: no limit); another kind of store always has. */

@@ -158,6 +158,10 @@ export function createMockAuth(options?: MockAuthConfig): FrontMcpAuth {
       claimedTickets.add(jti);
       return true;
     }),
+    // Stand in for LocalPrimaryAuth.otherSubjectIssuer: the mock has no own provider, so every issuer is another one.
+    otherSubjectIssuer: (subjectIssuer: string | undefined) => subjectIssuer,
+    // Stand in for LocalPrimaryAuth.acceptsGrantSubject: the mock uses every grant.
+    acceptsGrantSubject: jest.fn(() => true),
   };
 
   // Remote mode: stand in for LocalPrimaryAuth's single mandatory upstream

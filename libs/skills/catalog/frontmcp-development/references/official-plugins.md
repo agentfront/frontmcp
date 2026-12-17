@@ -202,8 +202,9 @@ that pause (see [Pause and resume](#pause-and-resume)).
 
 ### Run records
 
-Each `codecall.execute` that has an owner (a session, or a signed-in caller) leaves a run record, and its result
-carries `runId`. The record holds the owner (session and caller), the script's SHA-256, the status, `startedAt` and
+Each `codecall.execute` that has an owner (a session, or a signed-in caller, named by the issuer and tenant of its
+token as well as its subject) leaves a run record, and its result carries `runId`. The record holds the owner (session
+and caller), the script's SHA-256, the status, `startedAt` and
 `endedAt`, `reviewDecision` (the review's status, `'allow'` when it let the script run, `null` with `review` off), the
 return value's size in bytes, and a journal with
 one entry per tool call: `position` (from 1, in the order the host's tool handler was entered, the same on both
@@ -240,9 +241,9 @@ Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plu
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
 tool reads one with `this.get(CodeCallRunStoreToken).read(runId, this)`; another session or caller gets `undefined`.
 The secret is `MCP_CODECALL_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, else one made per process: set
-the same one on every instance that shares a Redis or SQLite store. Each owner (the signed-in subject across its
-sessions, else the session) keeps records of at most `runs.maxRecordsPerOwner` new runs within `runs.ttlSeconds`; a run
-past it runs without a record. In memory the store holds at most `storage.memory.maxEntries` entries (10000) and drops
+the same one on every instance that shares a Redis or SQLite store. Each owner (the signed-in caller across its
+sessions, named by issuer, tenant and subject, else the session) keeps records of at most `runs.maxRecordsPerOwner`
+new runs within `runs.ttlSeconds`; a run past it runs without a record. In memory the store holds at most `storage.memory.maxEntries` entries (10000) and drops
 none for a new one, so one caller's runs never push out another caller's paused run.
 
 ```typescript
@@ -808,6 +809,14 @@ to 1.10 it threw from `init()`.
 A build (`frontmcp build`) reads the server without opening the approval store or the webhook challenge store: a
 `storage` on Redis connects to nothing and one on SQLite writes no file until the server starts. Up to 1.10 the build
 opened them.
+
+**Whose approvals.** A caller's approvals belong to its `sub`. A caller whose token comes from another issuer than the
+server's own (transparent mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`) is named by issuer and
+subject, `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the
+same `sub` at two issuers never shares grants, denials, pending requests or CodeCall review grants. That id is the
+`userId` of its records and of webhook and recheck requests; `approvalUserId(sub, { principalIssuer, tenant })` builds
+it for a grant through the store. An own-issuer `sub` that itself starts with `principal:`, `issuer-principal:` or
+`tenant-principal:` is named `principal:<sub>`.
 
 ### Modes
 

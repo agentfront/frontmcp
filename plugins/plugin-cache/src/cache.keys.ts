@@ -1,4 +1,4 @@
-import { isAnonymousSubject, resolvePrincipal, tenantOf } from '@frontmcp/sdk';
+import { isAnonymousSubject, resolvePrincipal, subjectIssuerOf, tenantOf } from '@frontmcp/sdk';
 import { NAMESPACED_NAME_SEPARATOR, namespacedName, sha256Hex } from '@frontmcp/utils';
 
 import { CachePluginConfigurationError } from './cache.errors';
@@ -204,10 +204,13 @@ function tagGenerationKey(tag: string): string {
   return `${GENERATION_PREFIX}tag:${tag}`;
 }
 
-/** The issuer of the caller's verified token, or undefined when it names none. */
+/** The issuer that named the caller's subject (see `subjectIssuerOf`), or undefined when the token names none. */
 function verifiedIssuerOf(authInfo: unknown): string | undefined {
-  const issuer = resolvePrincipal(authInfo as Partial<Record<string, unknown>> | undefined).claims['iss'];
-  return typeof issuer === 'string' && issuer.length > 0 ? issuer : undefined;
+  const info = authInfo as Partial<Record<string, unknown>> | undefined;
+  const tokenIssuer = resolvePrincipal(info).claims['iss'];
+  const principalIssuer = (info?.['extra'] as { principalIssuer?: unknown } | undefined)?.principalIssuer;
+  const issuer = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', principalIssuer);
+  return issuer.length > 0 ? issuer : undefined;
 }
 
 /**

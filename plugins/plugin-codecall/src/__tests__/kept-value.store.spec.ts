@@ -1,8 +1,16 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ResultOwner } from '@frontmcp/plugin-result-handles';
-import { createMemoryStorage, createStorage, mkdtemp, rm, type StorageConfig } from '@frontmcp/utils';
+import { resultOwnerOf, type ResultOwner } from '@frontmcp/plugin-result-handles';
+import {
+  canonicalJson,
+  createMemoryStorage,
+  createStorage,
+  mkdtemp,
+  rm,
+  sha256Hex,
+  type StorageConfig,
+} from '@frontmcp/utils';
 
 import { KeptValueStore, type KeptValueStoreOptions } from '../kept-values/kept-value.store';
 import type { KeptValue } from '../kept-values/kept-value.types';
@@ -58,6 +66,18 @@ describe.each<[string, () => StorageConfig]>([
     await store.keep(alice, 'mine', { value: 'secret' });
 
     expect(await store.recall(other, 'mine')).toBeUndefined();
+  });
+
+  it('recalls a value kept without a session only for the same issuer’s caller', async () => {
+    const callerOf = (principalIssuer?: string): ResultOwner =>
+      resultOwnerOf({
+        auth: { isAnonymous: false, user: { sub: '1001' } },
+        tryGetContext: () => ({ authInfo: { user: { sub: '1001' }, extra: { principalIssuer } } }),
+      } as unknown as Parameters<typeof resultOwnerOf>[0]);
+    await store.keep(callerOf(), 'statement', { value: 'of the own issuer' });
+
+    expect(await store.recall(callerOf(), 'statement')).toEqual({ value: 'of the own issuer' });
+    expect(await store.recall(callerOf('https://partner.example'), 'statement')).toBeUndefined();
   });
 
   it('recalls nothing for a name never kept', async () => {
@@ -212,6 +232,16 @@ describe('KeptValueStore per owner', () => {
     const storage = root.namespace('codecall-kept');
     return { storage, store: new KeptValueStore(storage, { ttlSeconds: 60, maxBytes: 1024, ...options }) };
   }
+
+  it('does not count the bytes a subject kept before against the caller whose name is that subject now', async () => {
+    const { storage, store } = await storeOf();
+    const window = Math.floor(Date.now() / 60_000);
+    // What a user whose subject was the string `principal:alice` kept, counted as counts were before
+    const earlierCount = `bytes:${sha256Hex(canonicalJson(['caller', 'principal:alice']))}:${window}`;
+    await storage.set(earlierCount, '1024');
+
+    await expect(store.keep({ caller: 'principal:alice' }, 'report', { value: 'kept' })).resolves.toBeUndefined();
+  });
 
   it("counts keep.maxBytes for a signed-in caller across its sessions, and each session's value stays its own", async () => {
     const { store } = await storeOf();

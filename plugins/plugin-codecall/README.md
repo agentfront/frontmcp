@@ -176,10 +176,12 @@ Records are kept like result handles: encrypted under keys derived from the run 
 readable only by that owner (`this.get(CodeCallRunStoreToken).read(runId, this)`), until they expire. The secret is
 `MCP_CODECALL_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`; without one, each process makes its own, so
 instances that share a Redis or SQLite store must set the same one (the server warns at startup when none is set).
+A signed-in caller's runs paused under FrontMCP 1.x are not found by 2.0: start the script again with
+`codecall.execute`.
 
-The store is shared by every caller of the server, and each owner (the signed-in subject across its sessions, else the
-session) keeps records of at most `runs.maxRecordsPerOwner` new runs within `runs.ttlSeconds`, counted with the window
-before. A run past it runs as usual without a record: it has no `runId` and cannot pause. In memory, the store holds at
+The store is shared by every caller of the server, and each owner (the signed-in caller across its sessions, named by
+its issuer and tenant as well as its subject, else the session) keeps records of at most `runs.maxRecordsPerOwner` new
+runs within `runs.ttlSeconds`, counted with the window before. A run past it runs as usual without a record: it has no `runId` and cannot pause. In memory, the store holds at
 most `storage.memory.maxEntries` entries (10000 by default) and drops none of them to make room: past it, new runs keep
 no record until earlier ones expire, so no caller's run pushes out another caller's paused run.
 
@@ -680,8 +682,10 @@ async execute({ ids }: { ids: string[] }) {
   call that takes a caller past a `recordsChanged` limit runs, and the next one is stopped; calls that start together
   can each run before any of them reports. A `toolCalls` limit holds for calls that start together, in a `parallel()`
   or in two scripts at once, since each is counted before it runs.
-- **Who is a caller.** A signed-in user, or an API key in `static` auth, is one caller across its sessions. An
-  anonymous caller counts per verified session; anonymous calls without a session share one count.
+- **Who is a caller.** A signed-in user, or an API key in `static` auth, is one caller across its sessions, named by
+  the issuer and tenant of its token as well as its subject (the `claimsMapping.userId` claim when one is set). An
+  anonymous caller counts per verified session; anonymous calls without a session share one count. Counts made by
+  FrontMCP 1.x are not read by 2.0, so each signed-in caller starts its windows again.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
   memory each instance counts alone. CodeCall's reserved names are never counted.

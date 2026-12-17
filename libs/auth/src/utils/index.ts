@@ -43,6 +43,14 @@ export {
 export { isLoopbackRedirectUri } from './redirect-uri.utils';
 export { scopesFromClaims } from './token-scopes.utils';
 export { issuerSubjectKey, issuerTenantSubjectKey } from './issuer-subject-key';
+export {
+  issuerSubjectIdentifier,
+  serverSubjectIdentifier,
+  SUBJECT_ID_CLAIM,
+  subjectIdIssuerOf,
+  subjectIdOriginOf,
+} from './subject-identifier';
+export type { IssuerSubjectIdentifier, OpaqueSubjectIdentifier } from './subject-identifier';
 export { acceptsIssuingServer, ISSUING_SERVER_CLAIM, issuingServerClaim } from './issuing-server.utils';
 export type { IssuingServerCheck } from './issuing-server.utils';
 export { secretFromEnv } from './secret-env';

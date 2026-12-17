@@ -365,6 +365,8 @@ sequenceDiagram
   end
 ```
 
+A token FrontMCP signs in local and remote mode names the issuer of a user a provider named in `sub_id` (RFC 9493, `iss_sub` format), beside the unchanged `sub`, and a user local mode named itself in `sub_id` of the `opaque` format. Verification reads it only from such a token: a user of another issuer than remote mode's `provider` gets `principalIssuer`, which keys per-caller state by issuer and subject. In transparent mode `principalIssuer` comes from the token's `iss` as before, and `sub_id` is ignored. An access token issued by an earlier release names no issuer, so until it expires its user is still the caller `sub`. What was kept for a user under the bare `sub` is not found once they are named by issuer and subject, and signing in again does not bring it back.
+
 ---
 
 ## Dynamic Client Registration (DCR)

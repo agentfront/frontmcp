@@ -43,9 +43,10 @@ export interface CodeCallRunKeepOptions {
 /** The record of a run that is paused and can be resumed. */
 export type CodeCallPausedRunRecord = CodeCallRunRecord & { pause: CodeCallRunPause };
 
-/** The storage key of the claim on one pause of a run, from its sealed handle: it names neither the run nor its owner. */
+/** The claim key of one pause, from its sealed handle; an owner with a caller uses a tag no older claim has. */
 function claimKeyOf(handle: string, owner: ResultOwner, pauseId: string): string {
-  return sha256Hex(canonicalJson(['codecall-run-claim', handle, owner.session ?? null, owner.caller ?? null, pauseId]));
+  const tag = owner.caller === undefined ? 'codecall-run-claim' : 'codecall-caller-run-claim';
+  return sha256Hex(canonicalJson([tag, handle, owner.session ?? null, owner.caller ?? null, pauseId]));
 }
 
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

@@ -122,7 +122,7 @@ describe('a per-request session minted for a static-key caller under MCP 2026-07
   it('leaves the caller identified by its key, the same on every request', async () => {
     const [first, second] = [await identity2026(target, key), await identity2026(target, key)];
 
-    expect(first.owner).toMatch(/^principal:static:/);
+    expect(first.owner).toMatch(/^caller:principal:static:/);
     expect(second.owner).toBe(first.owner);
   });
 
@@ -141,7 +141,7 @@ describe('a per-request session minted for a static-key caller under MCP 2026-07
     const echoed = await identity2026(target, { ...key, 'mcp-session-id': minted });
 
     expect(echoed).toMatchObject({ recordedSessionId: null, verifiedSessionId: null });
-    expect(echoed.owner).toMatch(/^principal:static:/);
+    expect(echoed.owner).toMatch(/^caller:principal:static:/);
   });
 });
 
@@ -165,7 +165,7 @@ describe('a per-request session minted on the stateless web transport', () => {
     ];
 
     expect(first).toMatchObject({ recordedSessionId: null, verifiedSessionId: null });
-    expect(first.owner).toMatch(/^principal:static:/);
+    expect(first.owner).toMatch(/^caller:principal:static:/);
     expect(second.owner).toBe(first.owner);
   });
 

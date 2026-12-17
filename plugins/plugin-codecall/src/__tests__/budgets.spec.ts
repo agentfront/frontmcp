@@ -1,7 +1,8 @@
 /** Budget counts per caller in fixed windows of shared storage: looked at before each call, spent and counted at dispatch. */
 import type { PreReviewInput, ReviewDecision } from '@enclave-vm/core/worker';
 
-import { createRootStorage, MemoryStorageAdapter, type NamespacedStorage } from '@frontmcp/utils';
+import { resultOwnerOf } from '@frontmcp/plugin-result-handles';
+import { createRootStorage, MemoryStorageAdapter, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
 import {
   BUDGET_EXCEEDED_RULE,
@@ -51,9 +52,10 @@ async function sharedStorage(): Promise<NamespacedStorage> {
 }
 
 function callerContext(subject: string | undefined, session?: string) {
+  const authInfo = subject === undefined ? {} : { clientId: subject };
   return {
     auth: { isAnonymous: subject === undefined, user: { sub: subject ?? '' } },
-    tryGetContext: () => (session ? { verifiedSessionId: session } : undefined),
+    tryGetContext: () => ({ authInfo, ...(session && { verifiedSessionId: session }) }),
   };
 }
 
@@ -126,12 +128,73 @@ describe('budgets options', () => {
 describe('budgetCallerOf', () => {
   it('counts a signed-in user or an API key by its subject, whatever the session', () => {
     expect(budgetCallerOf(callerContext('user-1', 's1'))).toBe(budgetCallerOf(callerContext('user-1', 's2')));
-    expect(budgetCallerOf(callerContext('static:3f2a9c'))).toBe('subject:static:3f2a9c');
+    expect(budgetCallerOf(callerContext('static:3f2a9c'))).toBe('caller:principal:static:3f2a9c');
   });
 
   it('counts an anonymous caller by its verified session, and all anonymous callers without one together', () => {
     expect(budgetCallerOf(callerContext(undefined, 's1'))).toBe('session:s1');
     expect(budgetCallerOf(callerContext(undefined))).toBe('anonymous');
+  });
+  it('counts the same subject from another issuer as another caller', () => {
+    const withIssuer = (principalIssuer?: string) =>
+      ({
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => ({ authInfo: { user: { sub: 'user-1' }, extra: { principalIssuer } } }),
+      }) as unknown as Parameters<typeof budgetCallerOf>[0];
+
+    expect(budgetCallerOf(withIssuer())).toBe('caller:principal:user-1');
+    expect(budgetCallerOf(withIssuer('https://partner.example'))).not.toBe(budgetCallerOf(withIssuer()));
+    expect(budgetCallerOf(withIssuer('https://partner.example'))).not.toBe(
+      budgetCallerOf(withIssuer('https://other.example')),
+    );
+  });
+
+  it('never counts a caller in a subject’s bucket when the request names no principal', () => {
+    const signedInWithout = (authInfo?: object) =>
+      ({
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => (authInfo ? { authInfo } : undefined),
+      }) as unknown as Parameters<typeof budgetCallerOf>[0];
+
+    expect(budgetCallerOf(signedInWithout())).toBe('anonymous');
+    expect(budgetCallerOf(signedInWithout({ extra: { principalIssuer: 'https://partner.example' } }))).not.toBe(
+      budgetCallerOf(callerContext('user-1')),
+    );
+  });
+
+  it('counts a user named by claimsMapping.userId under one key across its sessions, apart per issuer', () => {
+    const mappedUser = (session: string, authInfo: object) =>
+      ({
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => ({ authInfo, verifiedSessionId: session }),
+      }) as unknown as Parameters<typeof budgetCallerOf>[0];
+    const partner = { extra: { principalIssuer: 'https://partner.example' } };
+
+    expect(budgetCallerOf(mappedUser('s1', {}))).toBe('caller:principal:user-1');
+    expect(budgetCallerOf(mappedUser('s2', {}))).toBe('caller:principal:user-1');
+    expect(budgetCallerOf(mappedUser('s1', { user: { sub: 'token-a' } }))).toBe(
+      budgetCallerOf(mappedUser('s2', { user: { sub: 'token-b' } })),
+    );
+    expect(budgetCallerOf(mappedUser('s1', partner))).toBe(
+      `caller:issuer-principal:${encodeURIComponent('https://partner.example')}:user-1`,
+    );
+  });
+
+  it('names the caller as result handles name their owner', () => {
+    const contexts = [
+      callerContext('user-1', 's1'),
+      callerContext('static:3f2a9c'),
+      callerContext('principal:user-1'),
+      {
+        auth: { isAnonymous: false, user: { sub: 'user-1' } },
+        tryGetContext: () => ({
+          authInfo: { user: { sub: 'user-1' }, extra: { principalIssuer: 'https://partner.example', tenant: 't1' } },
+        }),
+      } as unknown as Parameters<typeof budgetCallerOf>[0],
+    ];
+    for (const context of contexts) {
+      expect(budgetCallerOf(context)).toBe(`caller:${resultOwnerOf(context).caller}`);
+    }
   });
 });
 
@@ -143,6 +206,15 @@ describe('budget counts', () => {
   beforeEach(async () => {
     now = Date.UTC(2026, 10, 25, 10, 0, 0);
     storage = await sharedStorage();
+  });
+
+  it('does not count a bucket a subject used before for the caller whose name is that subject now', async () => {
+    const store = new CodeCallBudgetStore(storage, [CALLS_PER_MINUTE], clock);
+    const windowStart = Math.floor(now / 1000 / 60) * 60;
+    // The calls of a user whose subject was the string `principal:ada`, counted as budgets counted before
+    await storage.set(`${CALLS_PER_MINUTE.name}:${sha256Hex('subject:principal:ada')}:${windowStart}`, '2');
+
+    expect(await store.exceededOf(budgetCallerOf(callerContext('ada')))).toEqual([]);
   });
 
   it('stops the call after the one that crossed a recordsChanged limit, for that caller only', async () => {

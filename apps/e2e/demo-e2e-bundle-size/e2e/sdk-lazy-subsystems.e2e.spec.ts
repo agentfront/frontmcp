@@ -139,6 +139,17 @@ describe('@frontmcp/auth under require() (#948)', () => {
 
     expect(result).toEqual({ afterCall: false, afterRead: true, sameFunction: true, sameSchema: true });
   });
+
+  it('has the subject identifier claim name in @frontmcp/auth/schemas, without the helpers only token flows read', () => {
+    const script = [
+      `const schemas = require('@frontmcp/auth/schemas');`,
+      `const auth = require('@frontmcp/auth');`,
+      `process.stdout.write(JSON.stringify({ claim: schemas.SUBJECT_ID_CLAIM, helperInSchemas: 'subjectIdIssuerOf' in schemas, helper: typeof auth.subjectIdIssuerOf }));`,
+    ].join('\n');
+    const result = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', cwd: workspaceRoot }));
+
+    expect(result).toEqual({ claim: 'sub_id', helperInSchemas: false, helper: 'function' });
+  });
 });
 
 describe('@frontmcp/auth on a public-mode HTTP server (#948)', () => {

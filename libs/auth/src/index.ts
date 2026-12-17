@@ -111,6 +111,9 @@ export {
   StorageAuthorizationStore,
   sealPendingLogin,
   openPendingLogin,
+  // Who named a stored grant's subject
+  grantSubjectOf,
+  providerNamesOtherIssuers,
   SIGNIN_BINDING_COOKIE_PREFIX,
   SIGNIN_BINDING_SECURE_COOKIE_PREFIX,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
@@ -250,6 +253,10 @@ export {
   InMemoryConsentStore,
   StorageConsentStore,
   consentRecordKey,
+  consentRecordOwner,
+  consentRecordUser,
+  isConsentRecordOf,
+  rememberedConsentUser,
   // Token-storage adapter factory
   createTokenStorageAdapter,
   isAdapterTokenStorage,
@@ -316,6 +323,10 @@ export type {
   AuthorizationStore,
   PkceChallenge,
   AuthorizationCodeRecord,
+  SubjectOrigin,
+  GrantSubject,
+  GrantSubjectPolicy,
+  ProviderIssuers,
   PendingAuthorizationRecord,
   PendingLoginState,
   SigninBinding,
@@ -643,6 +654,14 @@ export {
   // Caller keys
   issuerSubjectKey,
   issuerTenantSubjectKey,
+  // Subject identifiers (RFC 9493)
+  issuerSubjectIdentifier,
+  serverSubjectIdentifier,
+  SUBJECT_ID_CLAIM,
+  subjectIdIssuerOf,
+  subjectIdOriginOf,
+  type IssuerSubjectIdentifier,
+  type OpaqueSubjectIdentifier,
   // Per-user store owners
   isQualifiedUser,
   isSameOwner,

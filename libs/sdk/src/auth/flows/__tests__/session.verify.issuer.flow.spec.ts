@@ -86,9 +86,9 @@ describe('SessionVerifyFlow — transparent issuer validation (GHSA-hvvp-67p3-j3
     providerJwks = { keys: [publicJwk as JWK] };
   });
 
-  function mint(issuer: string): Promise<string> {
+  function mint(issuer: string, claims: Record<string, unknown> = {}): Promise<string> {
     // Audience matches the victim host so only the issuer decision is under test.
-    return new SignJWT({ sub: 'user123', aud: `http://${VICTIM_HOST}` })
+    return new SignJWT({ sub: 'user123', aud: `http://${VICTIM_HOST}`, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'idp-kid' })
       .setIssuer(issuer)
       .setExpirationTime('1h')
@@ -179,6 +179,20 @@ describe('SessionVerifyFlow — transparent issuer validation (GHSA-hvvp-67p3-j3
       expect(own?.user.sub).toBe('user123');
       expect(own).not.toHaveProperty('principalIssuer');
       expect(withSlash).not.toHaveProperty('principalIssuer');
+    });
+
+    it("never from the sub_id of a provider's token", async () => {
+      const subId = { sub_id: { format: 'iss_sub', iss: 'https://elsewhere.example', sub: 'user123' } };
+      const own = await authorizationFor({ jwt: await mint(CONFIGURED_ISSUER, subId), providerJwks });
+      const listed = await authorizationFor({
+        jwt: await mint('https://gateway.example', subId),
+        providerJwks,
+        additionalIssuers: ['https://gateway.example'],
+      });
+
+      expect(own?.user.sub).toBe('user123');
+      expect(own).not.toHaveProperty('principalIssuer');
+      expect(listed?.principalIssuer).toBe('https://gateway.example');
     });
   });
 });

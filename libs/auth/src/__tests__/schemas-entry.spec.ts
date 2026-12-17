@@ -19,4 +19,10 @@ describe('@frontmcp/auth/schemas', () => {
     expect(schemas[name]).toBeDefined();
     expect(schemas[name]).toBe(root[name]);
   });
+
+  it('has the subject identifier claim name, and leaves out the helpers only flows that sign tokens read', () => {
+    expect(schemas.SUBJECT_ID_CLAIM).toBe(root.SUBJECT_ID_CLAIM);
+    expect(root.subjectIdIssuerOf).toBeDefined();
+    expect('subjectIdIssuerOf' in schemas).toBe(false);
+  });
 });

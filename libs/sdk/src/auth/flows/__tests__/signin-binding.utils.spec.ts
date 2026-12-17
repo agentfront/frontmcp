@@ -93,12 +93,15 @@ describe('browserSigninCookie (#1694)', () => {
 describe('signedInOwnerOf', () => {
   const ISSUER = 'https://auth.example.com';
   const RESOURCE = 'https://mcp.example.com/mcp';
+  const OWN_ISSUER = 'https://idp.example.com';
+  const PARTNER_ISSUER = 'https://partner.example.com';
   const localAuth = (tenant: unknown) =>
     ({
       options: { tenant },
       issuerFor: () => ISSUER,
       accessTokenClaims: (user: { sub: string }, scopes: string[]) => ({ sub: user.sub, scope: scopes.join(' ') }),
-    }) as unknown as Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims'>;
+      otherSubjectIssuer: (subjectIssuer?: string) => (subjectIssuer === OWN_ISSUER ? undefined : subjectIssuer),
+    }) as unknown as Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'>;
 
   it('reads the tenant from the audience the token will name, as session verification does', () => {
     const owner = signedInOwnerOf(localAuth('aud'), requestWith({ host: 'localhost' }), { sub: 'alice' }, [], {
@@ -111,6 +114,24 @@ describe('signedInOwnerOf', () => {
   it('names the bare subject without auth.tenant', () => {
     expect(signedInOwnerOf(localAuth(undefined), requestWith({}), { sub: 'alice' }, [], { audience: RESOURCE })).toBe(
       'alice',
+    );
+  });
+
+  it('names a user of another issuer with that issuer, and a user of the own issuer by the subject alone', () => {
+    const partnerUser = { sub: 'alice', subjectIssuer: PARTNER_ISSUER };
+    const ownUser = { sub: 'alice', subjectIssuer: OWN_ISSUER };
+
+    expect(signedInOwnerOf(localAuth(undefined), requestWith({}), partnerUser, [])).toEqual(
+      credentialUserOwner({ sub: 'alice', principalIssuer: PARTNER_ISSUER }),
+    );
+    expect(signedInOwnerOf(localAuth(undefined), requestWith({}), ownUser, [])).toBe('alice');
+    expect(signedInOwnerOf(localAuth('aud'), requestWith({}), partnerUser, [], { audience: RESOURCE })).toEqual(
+      credentialUserOwner({
+        sub: 'alice',
+        issuer: PARTNER_ISSUER,
+        tenantId: RESOURCE,
+        principalIssuer: PARTNER_ISSUER,
+      }),
     );
   });
 });

@@ -52,6 +52,8 @@ export interface ProviderTokens {
 export interface ProviderUserInfo {
   /** Subject identifier from provider */
   sub: string;
+  /** The issuer of the verified ID token that named `sub`; absent when the userinfo endpoint named it. */
+  issuer?: string;
   /** User email */
   email?: string;
   /** Display name */
@@ -108,6 +110,10 @@ export interface FederatedAuthSession {
     email?: string;
     name?: string;
     sub?: string;
+    /** The issuer that named `sub`, when an upstream provider did; absent for the login form's subject. */
+    subjectIssuer?: string;
+    /** Who named `sub`: an upstream issuer, or this server; absent for an incremental grant from an older token. */
+    subjectOrigin?: 'issuer' | 'server';
   };
 
   /** PKCE challenge for final FrontMCP token exchange */
@@ -182,6 +188,8 @@ export interface FederatedAuthSessionRecord {
     email?: string;
     name?: string;
     sub?: string;
+    subjectIssuer?: string;
+    subjectOrigin?: 'issuer' | 'server';
   };
   frontmcpPkce: {
     challenge: string;

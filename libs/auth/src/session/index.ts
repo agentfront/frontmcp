@@ -34,6 +34,7 @@ export type {
   AuthorizationStore,
   PkceChallenge,
   AuthorizationCodeRecord,
+  SubjectOrigin,
   PendingAuthorizationRecord,
   RefreshTokenRecord,
   ConsentStateRecord,
@@ -47,6 +48,10 @@ export type { AuthorizationKeyHashSecret } from './authorization-row-names';
 
 // Verified sign-in kept on a pending authorization during consent
 export { sealPendingLogin, openPendingLogin } from './pending-login';
+
+// Who named a stored grant's subject
+export { grantSubjectOf, providerNamesOtherIssuers } from './grant-subject';
+export type { GrantSubject, GrantSubjectPolicy, ProviderIssuers } from './grant-subject';
 export type { PendingLoginState } from './pending-login';
 
 // Sign-in bound to the browser that started it
@@ -369,7 +374,14 @@ export { StorageFederatedAuthSessionStore } from './storage-federated-auth.sessi
 export type { StorageFederatedAuthSessionStoreOptions } from './storage-federated-auth.session';
 
 // Remembered Consent Store (per-(user, client) tool selection)
-export { InMemoryConsentStore, consentRecordKey } from './consent.store';
+export {
+  InMemoryConsentStore,
+  consentRecordKey,
+  consentRecordOwner,
+  consentRecordUser,
+  isConsentRecordOf,
+  rememberedConsentUser,
+} from './consent.store';
 export type { ConsentStore, RememberedConsentRecord } from './consent.store';
 
 // Storage-backed Remembered Consent Store (memory / Redis / SQLite)

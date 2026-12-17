@@ -338,8 +338,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
         }),
       );
 
-    // A user of another issuer never signs in in a browser here
-    const owner = link.user.principalIssuer === undefined ? credentialUserOwner(link.user) : undefined;
+    // The browser's sign-in cookie names a user of another issuer with that issuer, as their credentials are kept
+    const owner = credentialUserOwner(link.user);
     if (this.refusedForBrowser(owner, link.account, () => this.noteConnect(link, 'signed_in_browser_required'))) {
       return;
     }

@@ -22,19 +22,25 @@ import { type FrontMcpContext } from '../context/frontmcp-context';
  * @returns The identity, or undefined for an anonymous caller without a verified session
  */
 export function sessionScopeIdentity(ctx: FrontMcpContext): string | undefined {
-  const verified = ctx.verifiedSessionId;
-  if (verified) return verified;
-  const authInfo = ctx.authInfo ?? {};
-  const extraUser = authInfo.extra?.['user'] as { sub?: unknown } | undefined;
-  const principal = [authInfo.user?.sub, extraUser?.sub, authInfo.clientId].find(
+  return ctx.verifiedSessionId || principalScopeIdentity(ctx.authInfo);
+}
+
+/** The signed-in caller without a verified session, named by `subject` when given; undefined for an anonymous one. */
+export function principalScopeIdentity(
+  authInfo: FrontMcpContext['authInfo'] | undefined,
+  subject?: string,
+): string | undefined {
+  const info = authInfo ?? {};
+  const extraUser = info.extra?.['user'] as { sub?: unknown } | undefined;
+  const principal = [subject, info.user?.sub, extraUser?.sub, info.clientId].find(
     (candidate): candidate is string => !isAnonymousSubject(candidate),
   );
   if (!principal) return undefined;
-  const principalIssuer = authInfo.extra?.['principalIssuer'];
+  const principalIssuer = info.extra?.['principalIssuer'];
   const identity =
     typeof principalIssuer === 'string'
       ? `issuer-principal:${encodeURIComponent(principalIssuer)}:${principal}`
       : `principal:${principal}`;
-  const tenant = tenantOf(authInfo);
+  const tenant = tenantOf(info);
   return tenant === undefined ? identity : `tenant-principal:${encodeURIComponent(tenant)}:${identity}`;
 }

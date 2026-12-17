@@ -23,15 +23,18 @@ import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
   completeCurrentProvider,
+  consentRecordUser,
   escapeHtml,
   getNextProvider,
   isSessionComplete,
+  rememberedConsentUser,
   startNextProvider,
   type ConsentConfig,
   type FederatedAuthSession,
   type ProviderPkce,
   type ProviderTokens,
   type ProviderUserInfo,
+  type SubjectOrigin,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -586,6 +589,15 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (result.id_token || result.access_token) {
         try {
           const userInfo = await localAuth.getProviderUserInfo(providerId, result.access_token, result.id_token);
+          if (
+            !session.userInfo.sub &&
+            userInfo.issuer === undefined &&
+            localAuth.providerNamesOtherIssuers(providerId)
+          ) {
+            throw new Error(
+              'the provider names users through more than one issuer and no verified ID token named the issuer of this user; configure the provider so its ID token verifies (issuer, and jwks or jwksUri)',
+            );
+          }
           this.state.set('providerUserInfo', userInfo);
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : 'Unknown error';
@@ -656,6 +668,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (userInfo) {
         if (!session.userInfo.sub && userInfo.sub) {
           session.userInfo.sub = userInfo.sub;
+          session.userInfo.subjectIssuer = userInfo.issuer ?? providerIssuer;
         }
         if (!session.userInfo.email && userInfo.email) {
           session.userInfo.email = userInfo.email;
@@ -850,6 +863,20 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This account cannot sign in here'), 400));
       return;
     }
+    const subjectIssuer = this.subjectIssuerOf(session, userSub);
+    const subjectOrigin = this.subjectOriginOf(session, userSub);
+    // Refused before any remembered consent or approval is written, as the code exchange would refuse its grant
+    if (!localAuth.acceptsGrantSubject({ subjectIssuer, subjectOrigin })) {
+      this.logger.warn('Federated auth refused: the sign-in does not name the issuer of its user');
+      await this.abandon(session);
+      this.respond(
+        this.htmlPage(
+          this.renderErrorPage('access_denied', 'Sign in again: this sign-in does not name the issuer of your account'),
+          400,
+        ),
+      );
+      return;
+    }
 
     // ----- Consent gate (federated) -----
     const metadataAuth = this.scope.metadata.auth;
@@ -859,14 +886,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         : undefined;
     const consentEnabled = consentConfig?.enabled === true;
 
-    // Stable subject for rememberConsent — the minted token's `userSub`, so the
-    // remembered key matches the issued identity.
+    // Stable user for rememberConsent — the minted token's `userSub`, with the issuer that named it.
     const rememberConsent = consentConfig?.rememberConsent ?? true;
-    const consentUserSub = userSub;
+    const consentUser = this.rememberedUserOf(session, userSub);
     const canRemember = consentEnabled && rememberConsent;
 
     // Remote mode shows no page before the provider: the client is approved here, or on the consent screen.
-    const approvalNeeded = await this.needsClientApproval(session, userSub, rememberConsent, consent !== undefined);
+    const approvalNeeded = await this.needsClientApproval(session, consentUser, rememberConsent, consent !== undefined);
 
     let selectedToolIds: string[] | undefined;
     if (consentEnabled) {
@@ -877,7 +903,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // (new tool appeared); otherwise render the screen fresh (keep the session).
       if (!consent?.consentSubmitted) {
         if (canRemember) {
-          const remembered = await localAuth.consentStore.get(consentUserSub, session.clientId);
+          const remembered = await localAuth.consentStore.get(consentUser, session.clientId);
           if (remembered) {
             const seen = new Set(remembered.seenToolIds);
             const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -945,7 +971,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         if (canRemember) {
           try {
             await localAuth.consentStore.set({
-              userSub: consentUserSub,
+              ...consentRecordUser(consentUser),
               clientId: session.clientId,
               selectedToolIds: submitted,
               seenToolIds: availableToolIds,
@@ -973,7 +999,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
     const customClaims = this.forwardedProviderClaims(session);
-    const signedIn = { sub: userSub, email: session.userInfo.email, name: session.userInfo.name };
+    const signedIn = {
+      sub: userSub,
+      subjectIssuer,
+      subjectOrigin,
+      email: session.userInfo.email,
+      name: session.userInfo.name,
+    };
     const signedInOwner = signedInOwnerOf(localAuth, this.rawInput.request, signedIn, session.scopes, {
       audience: session.resource,
       consentMetadata: {
@@ -995,6 +1027,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       scopes: session.scopes,
       codeChallenge: session.frontmcpPkce.challenge,
       userSub,
+      subjectIssuer,
+      subjectOrigin,
       userEmail: session.userInfo.email,
       userName: session.userInfo.name,
       state: session.state,
@@ -1058,10 +1092,28 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     );
   }
 
+  /** Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. */
+  private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
+    const subjectIssuer = this.subjectIssuerOf(session, userSub);
+    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.getLocalAuth().ownSubjectIssuer() });
+  }
+
+  /** The issuer that named `userSub`, when a provider of this sign-in named it. */
+  private subjectIssuerOf(session: FederatedAuthSession, userSub: string): string | undefined {
+    return session.userInfo.sub === userSub ? session.userInfo.subjectIssuer : undefined;
+  }
+
+  /** Who named `userSub`: a provider, or this server (its login form, or a subject made from the email). */
+  private subjectOriginOf(session: FederatedAuthSession, userSub: string): SubjectOrigin | undefined {
+    if (session.userInfo.sub !== userSub) return 'server';
+    if (session.userInfo.subjectIssuer !== undefined) return 'issuer';
+    return session.userInfo.subjectOrigin;
+  }
+
   /** Whether remote mode asks the user to approve the client; a submitted approval or consent page approves it. */
   private async needsClientApproval(
     session: FederatedAuthSession,
-    userSub: string,
+    user: UserStoreOwner,
     remember: boolean,
     submitted: boolean,
   ): Promise<boolean> {
@@ -1072,7 +1124,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (submitted) {
         if (remember) {
           await approvals.set({
-            userSub,
+            ...consentRecordUser(user),
             clientId: session.clientId,
             selectedToolIds: [],
             seenToolIds: [],
@@ -1081,7 +1133,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         }
         return false;
       }
-      return !remember || !(await approvals.get(userSub, session.clientId));
+      return !remember || !(await approvals.get(user, session.clientId));
     } catch (err) {
       this.logger.warn('Client approval: the approval store failed', err);
       return !submitted;
