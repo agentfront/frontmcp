@@ -7,7 +7,7 @@
  * operation became a tool.
  */
 import { OpenAPIToolGenerator } from 'mcp-from-openapi';
-import type { OAS30 } from 'openapi-spec';
+import type { OAS30, OAS32 } from 'openapi-spec';
 
 import { FrontMcpToolTokens } from '@frontmcp/sdk';
 
@@ -153,6 +153,38 @@ describe('OpenapiAdapter options that 1.9.1 ignored (#767)', () => {
     expect(() => adapterFor({ generateOptions: { excludeMethods: ['remove'] as unknown as ['delete'] } })).toThrow(
       /generateOptions.excludeMethods lists "remove", which is not an HTTP method/,
     );
+  });
+
+  const searchSpec: OAS32.OpenAPIObject = {
+    openapi: '3.2.0',
+    info: { title: 'Search API', version: '1.0.0' },
+    servers: [{ url: 'https://api.example.com' }],
+    paths: {
+      '/items': {
+        get: { operationId: 'listItems', responses: ok },
+        query: { operationId: 'searchItems', responses: ok },
+        additionalOperations: { PURGE: { operationId: 'purgeItems', responses: ok } },
+      },
+    },
+  };
+
+  it('takes query, the method OpenAPI 3.2 adds, in includeMethods and excludeMethods', async () => {
+    expect(await namesOf(adapterFor({ spec: searchSpec, generateOptions: { includeMethods: ['QUERY'] } }))).toEqual([
+      'searchItems',
+    ]);
+    expect(await namesOf(adapterFor({ spec: searchSpec, generateOptions: { excludeMethods: ['query'] } }))).toEqual([
+      'listItems',
+      'purgeItems',
+    ]);
+  });
+
+  it('refuses an additionalOperations method and names the operation-id filters', async () => {
+    expect(() => adapterFor({ spec: searchSpec, generateOptions: { excludeMethods: ['PURGE'] } })).toThrow(
+      /lists "PURGE", which is not an HTTP method; use one of .*query\. Filter an additionalOperations method/,
+    );
+    expect(
+      await namesOf(adapterFor({ spec: searchSpec, generateOptions: { excludeOperations: ['purgeItems'] } })),
+    ).toEqual(['listItems', 'searchItems']);
   });
 
   it('includeOperations leaves out an operation that has no operationId', async () => {

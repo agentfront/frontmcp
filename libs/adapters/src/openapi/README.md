@@ -44,7 +44,7 @@ import spec from './openapi.json';
 
 const adapter = new OpenapiAdapter({
   name: 'my-api',
-  spec: spec, // Accepts object, or OAS30.OpenAPIObject / OAS31.OpenAPIObject from openapi-spec
+  spec: spec, // Accepts object, or OAS30 / OAS31 / OAS32 OpenAPIObject from openapi-spec
   baseUrl: 'https://api.example.com',
 });
 ```

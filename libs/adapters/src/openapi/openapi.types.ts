@@ -6,7 +6,7 @@ import type {
   SecurityContext,
   ToolMetadata,
 } from 'mcp-from-openapi';
-import { type OAS30, type OAS31 } from 'openapi-spec';
+import { type OAS30, type OAS31, type OAS32 } from 'openapi-spec';
 
 import type { FrontMcpContext, FrontMcpLogger, ToolAnnotations, ToolExample, ToolUIConfig } from '@frontmcp/sdk';
 
@@ -1047,6 +1047,7 @@ interface SpecOptions extends BaseOptions {
    * Accepts:
    * - `OAS30.OpenAPIObject` (typed, from `openapi-spec`)
    * - `OAS31.OpenAPIObject` (typed, from `openapi-spec`)
+   * - `OAS32.OpenAPIObject` (typed, from `openapi-spec`)
    * - Plain object from `import spec from './openapi.json'`
    *
    * @example
@@ -1061,7 +1062,7 @@ interface SpecOptions extends BaseOptions {
    * new OpenapiAdapter({ spec: openapiJson, ... })
    * ```
    */
-  spec: OAS30.OpenAPIObject | OAS31.OpenAPIObject | object;
+  spec: OAS30.OpenAPIObject | OAS31.OpenAPIObject | OAS32.OpenAPIObject | object;
 }
 
 interface UrlOptions extends BaseOptions {
