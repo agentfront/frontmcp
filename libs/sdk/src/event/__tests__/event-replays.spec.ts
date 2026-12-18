@@ -531,6 +531,36 @@ describe('EventReplays', () => {
       expect(records.get('sub_0001')?.replay).toEqual(movedOn);
       await replays.stop();
     });
+
+    it('does not move a subscription stored anew under the same id at the same position past what it missed', async () => {
+      const { replays, event, check, records } = await harness();
+      const position = { cursor: '1', watermark: '1', pending: [] };
+      records.set('sub_0001', subscription({ replay: position, lastAuthorizedAt: NOW - 2 * REAUTHORIZE_EVERY_MS }));
+      let finishRead: (checked: Checked) => void = () => undefined;
+      check.mockImplementationOnce(() => new Promise<Checked>((resolve) => (finishRead = resolve)));
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      const successor = subscription({ createdAt: NOW + 1, updatedAt: NOW + 1, replay: position });
+      records.set('sub_0001', successor);
+      finishRead({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(records.get('sub_0001')).toEqual(successor);
+      await replays.stop();
+    });
+
+    it('stores its progress after noting the check of the owner it made in the same turn', async () => {
+      const { replays, event, check, records } = await harness();
+      const position = { cursor: '1', watermark: '1', pending: [] };
+      records.set('sub_0001', subscription({ replay: position, lastAuthorizedAt: NOW - 2 * REAUTHORIZE_EVERY_MS }));
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(records.get('sub_0001')).toMatchObject({ lastAuthorizedAt: NOW, replay: { cursor: '2' } });
+      await replays.stop();
+    });
   });
 
   describe('checking the owner of a subscription again', () => {

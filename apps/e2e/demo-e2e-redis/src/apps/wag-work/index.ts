@@ -25,7 +25,10 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** A ledger read by check(), by tag: `slow-` subscribes in 3 s, `rounds` has more, `flood` is 20 MB, `-aged` is old. */
+/**
+ * A ledger read by check(), by tag: `slow-` subscribes in 3 s, `rounds` has more, `flood` is 20 MB, `-aged` is old, and
+ * `slow-late-read` takes 8 s to read its one event.
+ */
 export const ledgerChanged = event({
   name: 'ledger.changed',
   description: 'Fires when the upstream ledger changes',
@@ -52,6 +55,11 @@ export const ledgerChanged = event({
       return { events: [{ data: { n: 0 } }], cursor: '1', hasMore: true };
     }
     if (args.tag === 'rounds' && position > 1) return { events: [], cursor };
+    if (args.tag === 'slow-late-read' && position > 0) return { events: [], cursor };
+    if (args.tag === 'slow-late-read') {
+      await pause(8_000);
+      return { events: [{ data: { n: 0 } }], cursor: '1' };
+    }
     return { events: [{ data: { n: position } }], cursor: String(position + 1) };
   },
   async authorize(args) {

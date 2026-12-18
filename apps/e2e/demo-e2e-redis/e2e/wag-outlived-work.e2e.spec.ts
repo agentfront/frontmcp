@@ -496,6 +496,58 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     }
   }, 60_000);
 
+  it('does not move a subscription stored anew under the same id past an event its predecessor read late', async () => {
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    const params = { name: 'ledger.changed', arguments: { tag: 'slow-late-read' } };
+    const delivery = { url: receiver.url, secret };
+    try {
+      const firstId = await subscribeAgent('ledger.changed', { tag: 'slow-late-read' });
+      // The loop's read from cursor 0 takes 8 s and finds one event
+      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(100)) {
+        if ((await ledgerChecks('slow-late-read')).includes('0')) break;
+      }
+      expect(await ledgerChecks('slow-late-read')).toContain('0');
+
+      await agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'unsubscribe-late',
+        method: 'events/unsubscribe',
+        params: { ...params, delivery: { url: receiver.url } },
+      });
+      // The successor starts at cursor 0 without a read: the registry is unreadable while it subscribes
+      const subscribing = agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'subscribe-late',
+        method: 'events/subscribe',
+        params: { ...params, cursor: '0', delivery },
+      }) as Promise<{ result?: { id?: string }; error?: { message: string } }>;
+      await sleep(500);
+      const restore = await breakRegistryRecord();
+      try {
+        const successor = await subscribing;
+        expect(successor.error).toBeUndefined();
+        expect(successor.result?.id).toBe(firstId);
+        await sleep(6_000);
+      } finally {
+        await restore();
+      }
+
+      // The predecessor's event is dropped; the successor reads it again from cursor 0
+      const events = () => receiver.deliveries().filter((received) => received.subscriptionId === firstId);
+      for (let deadline = Date.now() + 20_000; Date.now() < deadline; await sleep(200)) {
+        if (events().length > 0) break;
+      }
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({ answeredStatus: 200, json: { name: 'ledger.changed', data: { n: 0 } } });
+    } finally {
+      await agent.disconnect();
+    }
+  }, 60_000);
+
   it('reads the upstream no further in a turn once the entry is disabled between two of its reads', async () => {
     await subscribeAgent('ledger.changed', { tag: 'rounds' });
     // The loop's first read from cursor 0 takes 3 s and has more after it
