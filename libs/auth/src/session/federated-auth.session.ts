@@ -220,8 +220,8 @@ export interface FederatedAuthSessionStore {
   /** Get a federated auth session by ID */
   get(id: string): Promise<FederatedAuthSession | null>;
 
-  /** Delete a federated auth session */
-  delete(id: string): Promise<void>;
+  /** Delete a federated auth session; true only for the call that removed it, so concurrent callers claim it once */
+  delete(id: string): Promise<boolean>;
 
   /** Update a federated auth session */
   update(session: FederatedAuthSession): Promise<void>;
@@ -315,8 +315,8 @@ export class InMemoryFederatedAuthSessionStore implements FederatedAuthSessionSt
     return fromSessionRecord(record);
   }
 
-  async delete(id: string): Promise<void> {
-    this.sessions.delete(id);
+  async delete(id: string): Promise<boolean> {
+    return this.sessions.delete(id);
   }
 
   async update(session: FederatedAuthSession): Promise<void> {

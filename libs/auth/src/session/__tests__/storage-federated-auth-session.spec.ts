@@ -86,6 +86,15 @@ describe('StorageFederatedAuthSessionStore', () => {
     expect(await store.get(session.id)).toBeNull();
   });
 
+  it('answers true only to the first of concurrent deletes, so one caller claims the session', async () => {
+    const session = makeSession();
+    await store.store(session);
+
+    const claims = await Promise.all([store.delete(session.id), store.delete(session.id)]);
+
+    expect(claims.sort()).toEqual([false, true]);
+  });
+
   it('expires a session lazily on read and removes the key', async () => {
     const session = makeSession({ expiresAt: Date.now() - 1000 });
     await store.store(session);

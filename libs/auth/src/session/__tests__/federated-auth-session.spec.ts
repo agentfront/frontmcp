@@ -536,6 +536,15 @@ describe('federated-auth.session', () => {
       it('should not throw for non-existent session', async () => {
         await expect(store.delete('nonexistent')).resolves.not.toThrow();
       });
+
+      it('answers true only to the first of concurrent deletes, so one caller claims the session', async () => {
+        const session = store.createSession(makeCreateParams());
+        await store.store(session);
+
+        const claims = await Promise.all([store.delete(session.id), store.delete(session.id)]);
+
+        expect(claims.sort()).toEqual([false, true]);
+      });
     });
 
     // -----------------------------------------------------------------------

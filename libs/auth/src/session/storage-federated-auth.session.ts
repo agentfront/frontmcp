@@ -97,8 +97,8 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
     return fromSessionRecord(record);
   }
 
-  async delete(id: string): Promise<void> {
-    await this.storage.delete(this.key(id));
+  async delete(id: string): Promise<boolean> {
+    return this.storage.delete(this.key(id));
   }
 
   private async put(session: FederatedAuthSession): Promise<void> {

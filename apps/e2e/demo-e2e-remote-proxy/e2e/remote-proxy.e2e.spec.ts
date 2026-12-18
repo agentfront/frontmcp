@@ -16,7 +16,7 @@
  */
 import { decodeJwt } from 'jose';
 
-import { expect, MockOAuthServer, test, TestTokenFactory } from '@frontmcp/testing';
+import { expect, MockOAuthServer, test, TestTokenFactory, type McpTestClient } from '@frontmcp/testing';
 
 import { browserFetch } from './browser-fetch';
 
@@ -67,10 +67,10 @@ test.describe('Remote OAuth Proxy E2E', () => {
    * GET /oauth/authorize with a valid PKCE challenge. In remote mode this MUST
    * 302 straight to the upstream IdP's /oauth/authorize.
    */
-  async function authorize(baseUrl: string, codeChallenge: string) {
+  async function authorize(baseUrl: string, codeChallenge: string, clientId = 'e2e-client') {
     const url = new URL(`${baseUrl}/oauth/authorize`);
     url.searchParams.set('response_type', 'code');
-    url.searchParams.set('client_id', 'e2e-client');
+    url.searchParams.set('client_id', clientId);
     url.searchParams.set('redirect_uri', 'http://127.0.0.1:65010/callback');
     url.searchParams.set('code_challenge', codeChallenge);
     url.searchParams.set('code_challenge_method', 'S256');
@@ -84,13 +84,22 @@ test.describe('Remote OAuth Proxy E2E', () => {
     const html = await page.text();
     expect(html).toContain('Approve this app');
     expect(html).toContain('127.0.0.1:65010');
+    return answerApprovalPage(pageUrl, html);
+  }
+
+  /** Post the approval page's form as the user's browser would, with `extra` fields (`action: 'deny'` denies). */
+  function answerApprovalPage(pageUrl: string, html: string, extra: Record<string, string> = {}) {
     const field = (name: string) => new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1] ?? '';
     const action = /<form method="POST" action="([^"]*)"/.exec(html)?.[1] ?? '';
     return browserFetch(new URL(action, pageUrl).toString(), {
       method: 'POST',
       redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ csrf: field('csrf'), consent_session: field('consent_session') }).toString(),
+      body: new URLSearchParams({
+        csrf: field('csrf'),
+        consent_session: field('consent_session'),
+        ...extra,
+      }).toString(),
     });
   }
 
@@ -202,6 +211,65 @@ test.describe('Remote OAuth Proxy E2E', () => {
       await client.disconnect();
     }
   });
+
+  test('an approval and a denial sent together: one ends the sign-in, and a token it issues keeps the upstream token', async ({
+    server,
+  }) => {
+    const { generateCodeVerifier, sha256Base64url } = await import('@frontmcp/utils');
+    const verifier = generateCodeVerifier();
+    const clientId = 'e2e-racing-client';
+
+    let pageUrl = (await authorize(server.info.baseUrl, sha256Base64url(verifier), clientId)).headers.get('location');
+    let page = await browserFetch(pageUrl!, { redirect: 'manual' });
+    for (let hop = 0; hop < 10 && page.status === 302; hop++) {
+      pageUrl = new URL(page.headers.get('location')!, pageUrl!).toString();
+      page = await browserFetch(pageUrl, { redirect: 'manual' });
+    }
+    const html = await page.text();
+    expect(html).toContain('Approve this app');
+
+    const answers = await Promise.all([
+      answerApprovalPage(pageUrl!, html),
+      answerApprovalPage(pageUrl!, html, { action: 'deny' }),
+    ]);
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([302, 400]);
+    const toClient = answers.map((answer) => answer.headers.get('location')).find((location) => location !== null);
+    const params = new URL(toClient!).searchParams;
+    const code = params.get('code');
+    const tokenReceived = code ? await upstreamTokenReceived(server, code, verifier, clientId) : undefined;
+    expect({ error: params.get('error'), tokenReceived }).toEqual(
+      code ? { error: null, tokenReceived: true } : { error: 'access_denied', tokenReceived: undefined },
+    );
+  });
+
+  /** Redeem `code` and report whether the `whoami` tool, called with the token, received the upstream token. */
+  async function upstreamTokenReceived(
+    server: { info: { baseUrl: string }; createClient(options: { token: string }): Promise<McpTestClient> },
+    code: string,
+    verifier: string,
+    clientId: string,
+  ): Promise<boolean> {
+    const tokenRes = await browserFetch(`${server.info.baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: 'http://127.0.0.1:65010/callback',
+        client_id: clientId,
+        code_verifier: verifier,
+      }).toString(),
+    });
+    expect(tokenRes.status).toBe(200);
+    const { access_token: accessToken } = (await tokenRes.json()) as { access_token: string };
+    const client = await server.createClient({ token: accessToken });
+    try {
+      return (await client.tools.call('whoami', {})).json<{ tokenReceived: boolean }>().tokenReceived;
+    } finally {
+      await client.disconnect();
+    }
+  }
 
   test('unauthenticated MCP requests are rejected with 401', async ({ server }) => {
     const response = await browserFetch(`${server.info.baseUrl}/`, {

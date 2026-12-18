@@ -338,7 +338,10 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     if (clientDenied) {
       this.logger.info('The user denied the client on the approval page');
-      await this.abandon(session);
+      if (!(await this.abandon(session))) {
+        this.respondSessionEnded();
+        return;
+      }
       this.respondToClient(session, {
         error: 'access_denied',
         error_description: 'The user did not approve the client',
@@ -1019,6 +1022,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       },
     });
 
+    // Only the first of an approval and a denial of this session acts on its provider credentials
+    if (!(await localAuth.federatedSessionStore.delete(session.id))) {
+      this.respondSessionEnded();
+      return;
+    }
+
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
     const code = await localAuth.createAuthorizationCode({
@@ -1046,12 +1055,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       clientAuthMethod: session.clientAuthMethod,
       customClaims,
     });
-
-    // Delete the federated session (no longer needed)
-    const sessionStore = localAuth.federatedSessionStore;
-    if (sessionStore) {
-      await sessionStore.delete(session.id);
-    }
 
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
@@ -1234,11 +1237,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     return `user:${hash.substring(0, 16)}`;
   }
 
-  /** End a federated sign-in that won't complete: drop its session and pending authorization. */
-  private async abandon(session: FederatedAuthSession): Promise<void> {
+  /** Ends a sign-in that won't complete; its credentials are discarded only when this call claims its session. */
+  private async abandon(session: FederatedAuthSession): Promise<boolean> {
     const localAuth = this.getLocalAuth();
     try {
-      await localAuth.federatedSessionStore?.delete(session.id);
+      if (!(await localAuth.federatedSessionStore.delete(session.id))) return false;
+    } catch (err) {
+      this.logger.warn(`Failed to end an abandoned federated sign-in: ${err instanceof Error ? err.message : err}`);
+      return false;
+    }
+    try {
       await localAuth.authorizationStore.deletePendingAuthorization(session.pendingAuthId);
     } catch (err) {
       this.logger.warn(
@@ -1246,6 +1254,14 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       );
     }
     await localAuth.discardPendingProviderTokens(session.pendingAuthId);
+    return true;
+  }
+
+  /** Answer a submission for a sign-in that a concurrent approval or denial already ended. */
+  private respondSessionEnded(): void {
+    this.respond(
+      this.htmlPage(this.renderErrorPage('invalid_request', 'Authentication session expired. Please try again.'), 400),
+    );
   }
 
   /**
