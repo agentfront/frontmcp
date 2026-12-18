@@ -85,7 +85,7 @@ describe('tasks:update flow', () => {
     await scope.taskStore.create(record);
   }
 
-  async function runUpdate(params: { taskId: string; inputResponses?: unknown }, ctx: Record<string, unknown>) {
+  async function runUpdate(params: { taskId: string; inputResponses: unknown }, ctx: Record<string, unknown>) {
     const contextStorage = scope.providers.get(FrontMcpContextStorage);
     return contextStorage.run({ sessionId: 'tasks-update-request', scopeId: scope.id }, () =>
       scope.runFlowForOutput('tasks:update', { request: { method: 'tasks/update', params }, ctx }),
