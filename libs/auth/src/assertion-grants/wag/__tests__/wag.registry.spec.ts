@@ -503,6 +503,70 @@ describe('WagRegistry concurrent writes', () => {
   });
 });
 
+describe('WagRegistry id claims an interrupted add left', () => {
+  const ONE_HOUR = 60 * 60_000;
+
+  /** A store that stops answering writes after the id claim, as a process that dies between the claim and the write. */
+  function droppingAfterClaim(store: StorageAdapter): StorageAdapter {
+    const dropped = () => Promise.reject(new Error('the process stopped'));
+    return new Proxy(store, {
+      get(target, property) {
+        if (property === 'setIfAbsent') {
+          return (key: string, value: string) =>
+            key === wagRegistryIdKey('acme') ? target.setIfAbsent?.(key, value) : dropped();
+        }
+        if (property === 'setIfEquals' || property === 'deleteIfEquals' || property === 'set') return dropped;
+        const member: unknown = Reflect.get(target, property, target);
+        return typeof member === 'function' ? member.bind(target) : member;
+      },
+    });
+  }
+
+  async function interruptedAdd(store: StorageAdapter, claimedAt: number): Promise<void> {
+    const crashed = await harness({ now: () => claimedAt }, droppingAfterClaim(store));
+    await expect(crashed.registry.add(admin(), adminEntry())).rejects.toThrow('the process stopped');
+  }
+
+  it('keeps the id within the grace period, then lets a later add take it', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    const claimedAt = Date.parse('2026-12-18T00:00:00.000Z');
+    await interruptedAdd(store, claimedAt);
+
+    const early = await harness({ now: () => claimedAt + ONE_HOUR - 1 }, store);
+    await expect(early.registry.add(admin(), adminEntry())).rejects.toThrow("registry entry id 'acme' is taken");
+
+    const later = await harness({ now: () => claimedAt + ONE_HOUR }, store);
+    await expect(later.registry.add(admin(), adminEntry())).resolves.toMatchObject({ entry: { id: 'acme' } });
+    expect(later.warnings).toContain("Released the id claim of 'acme' that an interrupted add left without an entry");
+    expect(await later.registry.get(admin(), 'acme')).toMatchObject({ id: 'acme', status: 'active' });
+  });
+
+  it('never releases the claim of an entry that was written, however old', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    const claimedAt = Date.parse('2026-12-18T00:00:00.000Z');
+    const first = await harness({ now: () => claimedAt }, store);
+    await first.registry.add(admin(), adminEntry());
+
+    const later = await harness({ now: () => claimedAt + 24 * ONE_HOUR }, store);
+    await expect(later.registry.add(admin(), adminEntry({ issuer: 'https://other.example.com' }))).rejects.toThrow(
+      "registry entry id 'acme' is taken",
+    );
+  });
+
+  it('never releases a claim written without its time', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    const key = wagRegistryIdKey('acme');
+    const claim = { schemaVersion: WAG_REGISTRY_SCHEMA_VERSION, id: 'acme', issuer: WIP, removed: false, nonce: 'n' };
+    await store.set(key, sealWagRegistryValue(key, claim, MAC_KEY));
+
+    const later = await harness({ now: () => Date.now() + 24 * ONE_HOUR }, store);
+    await expect(later.registry.add(admin(), adminEntry())).rejects.toThrow("registry entry id 'acme' is taken");
+  });
+});
+
 describe('WagRegistry records', () => {
   async function storedRaw(store: StorageAdapter): Promise<string> {
     return (await store.get(wagRegistryIssuerKey(WIP))) ?? '';

@@ -65,6 +65,9 @@ const MAX_CACHED_ISSUERS = 1_000;
 /** Bytes of an activation value: 256 random bits. */
 const ACTIVATION_VALUE_BYTES = 32;
 
+/** How long an id claim without an entry is kept before a later add may take the id: far above any add's confirmation. */
+export const WAG_REGISTRY_ID_CLAIM_GRACE_MS = 60 * 60_000;
+
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 
@@ -746,6 +749,7 @@ export class WagRegistry {
       issuer: entry.issuer,
       removed: false,
       nonce: randomUUID(),
+      claimedAt: this.now(),
     };
     const sealed = sealWagRegistryValue(key, index, this.deps.macKey);
     if (await this.setIfAbsent(key, sealed)) return { key, sealed };
@@ -753,7 +757,30 @@ export class WagRegistry {
     if (existing?.removed) {
       throw new RegistryConflictError(`registry entry id '${entry.id}' was removed and cannot be used again`);
     }
+    if ((await this.releaseAbandonedClaim(entry.id)) && (await this.setIfAbsent(key, sealed))) return { key, sealed };
     throw new RegistryConflictError(`registry entry id '${entry.id}' is taken`);
+  }
+
+  /** Release an id claim older than its grace that an add left with no entry on its issuer. */
+  private async releaseAbandonedClaim(id: string): Promise<boolean> {
+    const key = wagRegistryIdKey(id);
+    const raw = await this.deps.store.get(key);
+    if (raw === null) return true;
+    const opened = openWagRegistryIdRecord(key, raw, this.macKeys);
+    if ('problem' in opened) return false;
+    const claim = opened.value;
+    if (claim.removed || claim.claimedAt === undefined) return false;
+    if (this.now() - claim.claimedAt < WAG_REGISTRY_ID_CLAIM_GRACE_MS) return false;
+
+    const issuerKey = wagRegistryIssuerKey(claim.issuer);
+    const issuerRaw = await this.deps.store.get(issuerKey);
+    const issuerRecord = issuerRaw === null ? undefined : this.openStored(issuerKey, issuerRaw, 'the id claim is kept');
+    if (issuerRaw !== null && !issuerRecord) return false;
+    if (issuerRecord?.record.entries.some((stored) => stored.id === id)) return false;
+
+    const released = (await this.deps.store.deleteIfEquals?.(key, raw)) ?? false;
+    if (released) this.logger.warn(`Released the id claim of '${id}' that an interrupted add left without an entry`);
+    return released;
   }
 
   /** Give back an id claim a refused add made; only the claim it wrote is deleted. */

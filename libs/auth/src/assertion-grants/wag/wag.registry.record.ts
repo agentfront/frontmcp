@@ -57,6 +57,8 @@ export interface WagRegistryIdRecord {
   removed: boolean;
   /** A random value, so a claim can be released only by the write that made it. */
   nonce: string;
+  /** When an add claimed the id, in ms since the epoch; unset on a tombstone. */
+  claimedAt?: number;
 }
 
 /**
