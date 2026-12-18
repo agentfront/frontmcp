@@ -309,25 +309,20 @@ export function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> 
 export const OWNER_RECHECK_MS = 1_000;
 export const MAX_OWNER_RECHECK_MS = 30_000;
 
-/**
- * Run a WAG owner check until it is made, backing off while the registry can't be read; `signal` stops it mid-check.
- * Resolves to whether it waited.
- */
+/** Run a WAG owner check until it is made, backing off while the registry can't be read; `signal` stops it mid-check. */
 export async function untilOwnerChecked(
   check: () => Promise<void>,
   signal: AbortSignal,
   onWait: (error: unknown, waitMs: number) => void,
-): Promise<boolean> {
-  let waited = false;
+): Promise<void> {
   for (let waitMs = OWNER_RECHECK_MS; ; waitMs = Math.min(waitMs * 2, MAX_OWNER_RECHECK_MS)) {
     try {
       await untilAborted(check(), signal);
-      return waited;
+      return;
     } catch (error) {
       if (error instanceof WorkloadEntryDisabledError) throw error;
       if (signal.aborted) throw signal.reason;
       onWait(error, waitMs);
-      waited = true;
     }
     await abortableDelay(waitMs, signal);
   }

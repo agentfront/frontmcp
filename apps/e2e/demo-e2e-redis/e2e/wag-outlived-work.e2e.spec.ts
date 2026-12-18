@@ -875,6 +875,58 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     }
   }, 60_000);
 
+  it('refuses the retry of an agent job whose entry is disabled while its execute rule after a registry wait runs', async () => {
+    const attemptsBefore = (
+      (await callTool(second, rootToken, 'report-attempts')).json() as { auditAttempts: number[] }
+    ).auditAttempts.length;
+    const started = (
+      await callTool(second, await agentToken(), 'execute_job', { name: 'audit-report', background: true })
+    ).json() as { runId: string; state: string };
+    const readReport = async () =>
+      (await callTool(second, rootToken, 'report-attempts')).json() as {
+        auditAttempts: number[];
+        auditRuleHolds: number;
+      };
+    const readStatus = async () =>
+      (await callTool(second, rootToken, 'get_job_status', { runId: started.runId })).json() as {
+        state: string;
+        attempt: number;
+        error?: { name?: string };
+      };
+    for (let deadline = Date.now() + 10_000; Date.now() < deadline; await sleep(100)) {
+      if ((await readReport()).auditAttempts.length > attemptsBefore) break;
+    }
+    const holdsBefore = (await readReport()).auditRuleHolds;
+
+    // The retry waits for the registry; its next check runs the rule first, which takes 8 s
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(6_000);
+      expect(await readStatus()).toMatchObject({ state: 'retrying', attempt: 1 });
+      await callTool(second, rootToken, 'hold-next-audit-rule', { afterMs: 8_000 });
+      for (let deadline = Date.now() + 20_000; Date.now() < deadline; await sleep(100)) {
+        if ((await readReport()).auditRuleHolds > holdsBefore) break;
+      }
+      expect((await readReport()).auditRuleHolds).toBe(holdsBefore + 1);
+    } finally {
+      await restore();
+    }
+
+    // While the rule runs, the registry is readable again and the entry is disabled; the rule then allows
+    expect((await registry(first, rootToken, { op: 'disable', id: 'platform' })).result).toMatchObject({
+      status: 'disabled',
+    });
+    await afterStaleness();
+
+    let status = await readStatus();
+    for (let deadline = Date.now() + 20_000; status.state === 'retrying' && Date.now() < deadline;) {
+      await sleep(250);
+      status = await readStatus();
+    }
+    expect(status).toMatchObject({ state: 'failed', attempt: 2, error: { name: 'WorkloadEntryDisabledError' } });
+    expect((await readReport()).auditAttempts.slice(attemptsBefore)).toEqual([1]);
+  }, 90_000);
+
   it('keeps the maxAgeMs of a webhook subscription whose first read waited for the registry', async () => {
     const agent = await McpTestClient.create({
       baseUrl: String(second?.info.baseUrl),

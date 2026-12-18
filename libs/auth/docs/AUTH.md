@@ -939,7 +939,7 @@ While the registry can't be read, work an entry owns waits for the check instead
   with `check()` keeps its watermark meanwhile, and stops reading upstream once 50 of its batches are pending.
 - **A job attempt** waits within the job's `timeout`, which limits each attempt, not the run: at the timeout the
   attempt ends with `JobTimeoutError`, and a job with retries left retries it, with a new wait. After a wait, an attempt
-  or step checks the job's `execute` permissions again.
+  or step checks the job's `execute` permissions again, then the WAG entries, within the same limits.
 - **A workflow step** waits within its step timeout, and also within the workflow's `timeout`. When the workflow's
   passes first, the run fails, as at any workflow timeout. This holds for a step with `continueOnError` too, so the
   steps that would run after it fails never start: give such a step a `timeout` shorter than the workflow's. A waiting

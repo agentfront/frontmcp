@@ -208,15 +208,22 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   /**
    * The job's `permissions` for `execute`, checked on every attempt, and the WAG entries of a caller that is a WAG
    * principal, of the stored owner of a detached run, and of the registrant of a runtime job or workflow. A denial is
-   * not retried. While the registry cannot be read the attempt waits and checks again, within `ctx.timeoutMs`, and
-   * checks the `permissions` again after the wait. The job execution manager also checks them when a run starts, before
-   * any run record exists, so a caller that may not run the job leaves no state behind.
+   * not retried. Both are checked within `ctx.signal` and `ctx.timeoutMs`, the `permissions` first; while the registry
+   * cannot be read the attempt waits and checks both again, so each is fresh at admission. The job execution manager
+   * also checks them when a run starts, before any run record exists, so a caller that may not run the job leaves no
+   * state behind.
    */
   @Stage('checkJobAuthorization')
   async checkJobAuthorization() {
     const { job } = this.state.required;
-    await this.assertMayExecute();
-    const waited = await this.untilOwnersChecked(async () => {
+    let refusal: { error: unknown } | undefined;
+    await this.untilOwnersChecked(async () => {
+      // A failed permission check ends the attempt; only a failed registry read is waited out
+      refusal = await this.assertMayExecute().then(
+        () => undefined,
+        (error: unknown) => ({ error }),
+      );
+      if (refusal) return;
       await assertWorkloadCallerLive(this.scope.auth, this.state.authInfo);
       const { runOwner, workflowRegistrant } = this.input.ctx;
       const owners = [runOwner, workflowRegistrant, registrantRefOf(job)];
@@ -224,8 +231,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
         if (owner) await assertRunOwnerLive(this.scope.auth, owner);
       }
     });
-    // A `custom` rule may answer otherwise once the registry wait is over
-    if (waited) await this.assertMayExecute();
+    if (refusal) throw refusal.error;
   }
 
   /** Refuse the attempt with `JobNotAuthorizedError` when the caller does not satisfy the job's `execute` permissions. */
@@ -527,7 +533,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   }
 
   /** Run the WAG owner checks until they are made, as a detached boot does; `JobTimeoutError` past `ctx.timeoutMs`. */
-  private async untilOwnersChecked(check: () => Promise<void>): Promise<boolean> {
+  private async untilOwnersChecked(check: () => Promise<void>): Promise<void> {
     const { job } = this.state.required;
     const { signal, timeoutMs } = this.input.ctx;
     const waiting = abortControllerFollowing(signal);
@@ -537,7 +543,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     const onWait = (error: unknown, waitMs: number) =>
       this.logger.warn(`checkJobAuthorization: the WAG owner could not be checked, again in ${waitMs} ms`, error);
     try {
-      return await untilOwnerChecked(check, waiting.signal, onWait);
+      await untilOwnerChecked(check, waiting.signal, onWait);
     } catch (error) {
       this.throwIfAborted();
       throw error;
