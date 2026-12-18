@@ -34,7 +34,7 @@ const stateSchema = z.object({
   owner: z.string(),
   authInfo: z.any() as z.ZodType<AuthInfo>,
   inputResponses: z.unknown(),
-  resume: z.any() as z.ZodType<ResumeTask | undefined>,
+  resume: z.any() as z.ZodType<ResumeTask>,
   record: z.any() as z.ZodType<TaskRecord>,
 });
 
@@ -88,12 +88,16 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
     if (!authInfo?.sessionId) {
       throw new InternalMcpError('Session ID missing in authorized flow', 'AUTH_INFO_MISSING');
     }
+    // Without a resumer the task would move to working and never run.
+    if (typeof ctx?.resume !== 'function') {
+      throw new InternalMcpError('tasks/update needs a resume callback', 'TASK_RESUME_MISSING');
+    }
     this.state.set({
       taskId: params.taskId,
       owner: authInfo.sessionId,
       authInfo,
       inputResponses: params.inputResponses,
-      resume: ctx?.resume,
+      resume: ctx.resume,
     });
   }
 
@@ -111,7 +115,8 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
 
   @Stage('checkAwaitingInput')
   async checkAwaitingInput() {
-    const { taskId, inputResponses, record } = this.state.required;
+    const { taskId, record } = this.state.required;
+    const inputResponses = this.state.get('inputResponses');
     if (!inputResponses || typeof inputResponses !== 'object') {
       throw new TaskUpdateRefusedError('inputResponses is required');
     }
@@ -156,7 +161,7 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
     if (!resumed) throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input`);
 
     // Not awaited: tasks/update acknowledges at once and the task resumes in the background.
-    void resume?.(resumed).catch((error: unknown) => {
+    void resume(resumed).catch((error: unknown) => {
       this.scope.logger.error('mcp-20260728: resumed task failed', {
         taskId,
         error: error instanceof Error ? error.message : String(error),

@@ -3,7 +3,12 @@ import 'reflect-metadata';
 import { createTestFetchServer, type TestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, FlowHooksOf, Plugin, Tool, ToolContext } from '../../../common';
 import { FrontMcpContextStorage } from '../../../context/frontmcp-context-storage';
-import { TaskNotFoundError, TaskUpdateRefusedError, WorkloadEntryDisabledError } from '../../../errors';
+import {
+  InternalMcpError,
+  TaskNotFoundError,
+  TaskUpdateRefusedError,
+  WorkloadEntryDisabledError,
+} from '../../../errors';
 import { type Scope } from '../../../scope/scope.instance';
 import { type TaskRecord } from '../../task.types';
 
@@ -80,18 +85,19 @@ describe('tasks:update flow', () => {
     await scope.taskStore.create(record);
   }
 
+  async function runUpdate(params: { taskId: string; inputResponses?: unknown }, ctx: Record<string, unknown>) {
+    const contextStorage = scope.providers.get(FrontMcpContextStorage);
+    return contextStorage.run({ sessionId: 'tasks-update-request', scopeId: scope.id }, () =>
+      scope.runFlowForOutput('tasks:update', { request: { method: 'tasks/update', params }, ctx }),
+    );
+  }
+
   async function continueAs(
     authInfo: Record<string, unknown>,
     taskId: string,
     resume = jest.fn(async () => undefined),
   ) {
-    const contextStorage = scope.providers.get(FrontMcpContextStorage);
-    return contextStorage.run({ sessionId: 'tasks-update-request', scopeId: scope.id }, () =>
-      scope.runFlowForOutput('tasks:update', {
-        request: { method: 'tasks/update', params: { taskId, inputResponses: { approve: { action: 'accept' } } } },
-        ctx: { authInfo, resume },
-      }),
-    );
+    return runUpdate({ taskId, inputResponses: { approve: { action: 'accept' } } }, { authInfo, resume });
   }
 
   it("merges the owner's answers, moves the task to working and resumes it", async () => {
@@ -140,6 +146,34 @@ describe('tasks:update flow', () => {
     await expect(continueAs({ sessionId: OWNER }, 'task-working')).rejects.toEqual(
       new TaskUpdateRefusedError('Task task-working is not awaiting input (status: working)'),
     );
+  });
+
+  it.each([undefined, null])('refuses inputResponses of %p as required, not as a flow state error', async (answers) => {
+    await storeTask(parkedTask('task-no-answers'));
+    const resume = jest.fn(async () => undefined);
+
+    await expect(
+      runUpdate({ taskId: 'task-no-answers', inputResponses: answers }, { authInfo: { sessionId: OWNER }, resume }),
+    ).rejects.toEqual(new TaskUpdateRefusedError('inputResponses is required'));
+
+    expect(await scope.taskStore?.get('task-no-answers', OWNER)).toMatchObject({ status: 'input_required' });
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('refuses a call without a resume callback before the task changes', async () => {
+    await storeTask(parkedTask('task-no-resumer'));
+
+    const refusal = runUpdate(
+      { taskId: 'task-no-resumer', inputResponses: { approve: { action: 'accept' } } },
+      { authInfo: { sessionId: OWNER } },
+    );
+
+    await expect(refusal).rejects.toBeInstanceOf(InternalMcpError);
+    await expect(refusal).rejects.toMatchObject({ code: 'TASK_RESUME_MISSING' });
+    expect(await scope.taskStore?.get('task-no-resumer', OWNER)).toMatchObject({
+      status: 'input_required',
+      inputResponses: { earlier: { action: 'accept' } },
+    });
   });
 
   it('runs hooks before the owner and liveness checks, also for a refused continuation', async () => {

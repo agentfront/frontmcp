@@ -311,5 +311,33 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
 
       expect(res.json().error.message).toContain('not awaiting input');
     });
+
+    test('refuses tasks/update without inputResponses as invalid params and leaves the task waiting', async ({
+      server,
+      auth,
+    }) => {
+      const token = await auth.createToken({ sub: 'user-update-no-answers', scopes: ['anonymous'] });
+      const created = await mcpStatelessFetch(server.info.baseUrl, {
+        method: 'tools/call',
+        id: 21,
+        params: { name: 'approve-job', arguments: { change: 'deploy v5' } },
+        clientCapabilities: { ...TASKS_EXT, elicitation: { form: {} } },
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const { taskId } = created.json().result.task;
+      await pollUntil(server.info.baseUrl, token, taskId, (t) => t.status === 'input_required');
+
+      const refused = await mcpStatelessFetch(server.info.baseUrl, {
+        method: 'tasks/update',
+        id: 22,
+        params: { taskId },
+        clientCapabilities: { ...TASKS_EXT, elicitation: { form: {} } },
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(refused.status).toBe(200);
+      expect(refused.json().error).toEqual({ code: -32602, message: 'inputResponses is required' });
+      await pollUntil(server.info.baseUrl, token, taskId, (t) => t.status === 'input_required');
+    });
   });
 });
