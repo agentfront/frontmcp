@@ -211,25 +211,8 @@ describe("McpClientService: remoteAuth: { mode: 'wag' }", () => {
     expect(service.getCircuitBreakerStatus('status')?.state).toBe('closed');
   });
 
-  it('serves callers with their own identities over MCP 2026-07-28 found by auto, without a session', async () => {
-    const { mcpAuthorizations } = fakeRemoteWithAuthServer({ stateless: true });
-    const assertion = async (request: RemoteWagAssertionRequest) => ({
-      assertion: `wag-${request.identity}`,
-      identity: request.identity,
-    });
-
-    await service.connect(
-      connectRequest({ mode: 'wag', assertion, identity: (authInfo) => authInfo?.clientId ?? 'gateway' }, 'auto'),
-    );
-    await service.callTool('status', 'echo', {}, { authInfo: { clientId: 'tenant-a' } });
-    await service.callTool('status', 'echo', {}, { authInfo: { clientId: 'tenant-b' } });
-
-    expect(service.getConnectionStatus('status')?.sessionId).toBeUndefined();
-    expect(mcpAuthorizations.slice(-2)).toEqual(['Bearer bearer-token-2', 'Bearer bearer-token-3']);
-  });
-
-  it.each([undefined, 'legacy'] as const)(
-    'refuses remoteAuth.identity on a session transport (protocolVersion %s) before asking for a grant',
+  it.each([undefined, 'legacy', 'auto'] as const)(
+    'refuses remoteAuth.identity with protocolVersion %s before asking for a grant or probing the remote',
     async (protocolVersion) => {
       const { tokenForms, mcpAuthorizations } = fakeRemoteWithAuthServer({ stateless: true });
       const assertion = jest.fn(async () => 'wag-1');
@@ -244,17 +227,6 @@ describe("McpClientService: remoteAuth: { mode: 'wag' }", () => {
       expect(service.isConnected('status')).toBe(false);
     },
   );
-
-  it('refuses remoteAuth.identity with auto when the remote does not answer MCP 2026-07-28', async () => {
-    fakeRemoteWithAuthServer();
-
-    const connecting = service.connect(
-      connectRequest({ mode: 'wag', assertion: async () => 'wag-1', identity: () => 'tenant-a' }, 'auto'),
-    );
-
-    await expect(connecting).rejects.toThrow('remoteAuth.identity needs a remote on MCP 2026-07-28');
-    expect(service.isConnected('status')).toBe(false);
-  });
 
   it('still opens a session for remoteAuth wag without identity', async () => {
     fakeRemoteWithAuthServer();

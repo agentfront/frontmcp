@@ -23,6 +23,7 @@ const statelessIdentityGatewayEnv: Record<string, string> = {
   WAG_GATEWAY_PROTOCOL: '2026-07-28',
 };
 const sessionIdentityGatewayEnv: Record<string, string> = { WAG_GATEWAY_IDENTITY: '1' };
+const autoIdentityGatewayEnv: Record<string, string> = { WAG_GATEWAY_IDENTITY: '1', WAG_GATEWAY_PROTOCOL: 'auto' };
 const productionGatewayEnv: Record<string, string> = {
   NODE_ENV: 'production',
   MCP_SESSION_SECRET: randomBytes(32).toString('hex'),
@@ -53,7 +54,7 @@ beforeAll(async () => {
   dpopRemote = await startRemote({ WAG_PROVIDER_JWKS: providerJwks, WAG_DPOP_REQUIRED: '1' });
   Object.assign(bearerGatewayEnv, { WAG_REMOTE_PORT: String(bearerRemote.info.port), WAG_PROVIDER_KEY: providerKey });
   Object.assign(dpopGatewayEnv, { WAG_REMOTE_PORT: String(dpopRemote.info.port), WAG_PROVIDER_KEY: providerKey });
-  for (const env of [statelessIdentityGatewayEnv, sessionIdentityGatewayEnv]) {
+  for (const env of [statelessIdentityGatewayEnv, sessionIdentityGatewayEnv, autoIdentityGatewayEnv]) {
     Object.assign(env, { WAG_REMOTE_PORT: String(bearerRemote.info.port), WAG_PROVIDER_KEY: providerKey });
   }
   Object.assign(productionGatewayEnv, {
@@ -148,25 +149,32 @@ test.describe('remoteAuth wag: per-caller identities over MCP 2026-07-28', () =>
   });
 });
 
-describe('remoteAuth wag: per-caller identities on a session transport', () => {
-  it('refuses the remote when connecting, so the gateway does not start', async () => {
-    const printed = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    try {
-      await expect(
-        TestServer.start({
-          command: 'npx tsx apps/e2e/demo-e2e-remote/src/main-wag.ts',
-          project: 'demo-e2e-remote',
-          port: 0,
-          startupTimeout: 60000,
-          env: sessionIdentityGatewayEnv,
-        }),
-      ).rejects.toThrow(/exited unexpectedly/);
-      const logs = printed.mock.calls.flat().join('\n');
-      expect(logs).toContain('remoteAuth.identity needs a remote on MCP 2026-07-28');
-    } finally {
-      printed.mockRestore();
-    }
-  }, 90000);
+describe('remoteAuth wag: per-caller identities without protocolVersion 2026-07-28', () => {
+  it.each([
+    ['a session transport', sessionIdentityGatewayEnv],
+    ['auto', autoIdentityGatewayEnv],
+  ])(
+    'refuses the remote when connecting with %s, so the gateway does not start',
+    async (_label, env) => {
+      const printed = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        await expect(
+          TestServer.start({
+            command: 'npx tsx apps/e2e/demo-e2e-remote/src/main-wag.ts',
+            project: 'demo-e2e-remote',
+            port: 0,
+            startupTimeout: 60000,
+            env,
+          }),
+        ).rejects.toThrow(/exited unexpectedly/);
+        const logs = printed.mock.calls.flat().join('\n');
+        expect(logs).toContain('remoteAuth.identity needs a remote on MCP 2026-07-28');
+      } finally {
+        printed.mockRestore();
+      }
+    },
+    90000,
+  );
 });
 
 describe('remoteAuth wag: a production gateway whose remote is plain http', () => {
