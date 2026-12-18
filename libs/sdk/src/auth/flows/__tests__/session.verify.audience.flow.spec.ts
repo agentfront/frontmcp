@@ -65,6 +65,7 @@ async function runVerify(opts: {
   allowedHosts?: string[];
   protectionOff?: boolean;
   audienceFromRequestHost?: boolean;
+  strictRequestHost?: boolean;
 }) {
   const scope = createTransparentScope(
     opts.providerJwks,
@@ -72,6 +73,9 @@ async function runVerify(opts: {
     opts.requireAudience,
     opts.audienceFromRequestHost,
   );
+  if (opts.strictRequestHost) {
+    (scope.metadata as { future?: { strictRequestHost?: boolean } }).future = { strictRequestHost: true };
+  }
   if (opts.allowedHosts) {
     const http = scope.metadata.http as Record<string, unknown>;
     http['security'] = {
@@ -182,6 +186,60 @@ describe('SessionVerifyFlow — transparent audience validation (GHSA-hvvp-67p3-
     } finally {
       delete process.env['FRONTMCP_PUBLIC_URL'];
     }
+  });
+
+  it('accepts a token for any of several allowed hosts while future.strictRequestHost is off', async () => {
+    const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+    const { output, error } = await runVerify({ jwt, providerJwks, allowedHosts: ['desk.example', VICTIM_HOST] });
+
+    expect(output).toBeUndefined();
+    expect(error).toBeUndefined();
+  });
+
+  it('with future.strictRequestHost, takes no audience from allowed hosts that name several hosts', async () => {
+    const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+    const listed = await runVerify({
+      jwt,
+      providerJwks,
+      allowedHosts: ['desk.example', VICTIM_HOST],
+      strictRequestHost: true,
+    });
+    expect(listed.output?.kind).toBe('unauthorized');
+
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = `desk.example,${VICTIM_HOST}`;
+    try {
+      const fromEnv = await runVerify({ jwt, providerJwks, strictRequestHost: true });
+      expect(fromEnv.output?.kind).toBe('unauthorized');
+    } finally {
+      delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    }
+  });
+
+  it('with future.strictRequestHost, takes the audience from one allowed host beside loopback names', async () => {
+    const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+    const { output, error } = await runVerify({
+      jwt,
+      providerJwks,
+      allowedHosts: [VICTIM_HOST, `${VICTIM_HOST}:8443`, 'localhost:3000', '127.0.0.1', '[::1]'],
+      strictRequestHost: true,
+    });
+
+    expect(output).toBeUndefined();
+    expect(error).toBeUndefined();
+  });
+
+  it('with future.strictRequestHost and several allowed hosts, accepts the configured expectedAudience', async () => {
+    const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+    const { output, error } = await runVerify({
+      jwt,
+      providerJwks,
+      expectedAudience: VICTIM_AUDIENCE,
+      allowedHosts: ['desk.example', VICTIM_HOST],
+      strictRequestHost: true,
+    });
+
+    expect(output).toBeUndefined();
+    expect(error).toBeUndefined();
   });
 
   it("refuses a token for the request's host when nothing configures the audience", async () => {

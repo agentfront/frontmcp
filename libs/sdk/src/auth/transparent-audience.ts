@@ -8,6 +8,7 @@ import { getNodeEnv } from '@frontmcp/utils';
 import { defaultHttpPort, isPublicUrlPinned, normalizeEntryPrefix, type ScopeEntry } from '../common';
 import { normalizeHost } from '../server/security/host-validation';
 import { allowedHostsFromEnv, LOOPBACK_NAMES } from '../server/security/resolve-allowed-hosts';
+import { nonLoopbackHostnames, strictRequestHost } from './request-host-checks';
 
 /** The audience settings of transparent auth. */
 export interface TransparentAudienceOptions {
@@ -33,10 +34,20 @@ export function acceptsLoopbackAudience(): boolean {
 }
 
 /**
+ * The hostnames, loopback names left out, of the allowed hosts when they name more than one: such a list does not say
+ * which of them is this server. Empty otherwise.
+ */
+export function severalAllowedHostnames(scope: ScopeEntry): string[] {
+  const hostnames = nonLoopbackHostnames(checkedAllowedHosts(scope));
+  return hostnames.length > 1 ? hostnames : [];
+}
+
+/**
  * The audiences a transparent-mode token must name: `expectedAudience`; else the server's address, from the pinned
  * `FRONTMCP_PUBLIC_URL`, a request host listed in the allowed hosts, or, with `audienceFromRequestHost`, any request
  * host; else, in development and tests, its loopback address on `http.port`. None otherwise, which refuses every
- * token that names an audience.
+ * token that names an audience. With `future.strictRequestHost`, allowed hosts that name several hosts set no
+ * audience.
  */
 export function transparentTokenAudiences(
   options: TransparentAudienceOptions,
@@ -47,7 +58,11 @@ export function transparentTokenAudiences(
   if (configured) {
     return Array.isArray(configured) ? configured : [configured];
   }
-  if (isPublicUrlPinned() || options.audienceFromRequestHost || isAllowedHost(requestBaseUrl, scope)) {
+  if (
+    isPublicUrlPinned() ||
+    options.audienceFromRequestHost ||
+    (isAllowedHost(requestBaseUrl, scope) && !(strictRequestHost(scope) && severalAllowedHostnames(scope).length > 0))
+  ) {
     return deriveExpectedAudience(requestBaseUrl);
   }
   if (!acceptsLoopbackAudience()) {

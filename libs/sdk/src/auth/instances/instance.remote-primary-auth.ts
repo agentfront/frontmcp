@@ -8,7 +8,12 @@ import SessionVerifyFlow from '../flows/session.verify.flow';
 import WellKnownJwksFlow from '../flows/well-known.jwks.flow';
 import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow';
 import WellKnownPrmFlow from '../flows/well-known.prm.flow';
-import { acceptsLoopbackAudience, checkedAllowedHosts } from '../transparent-audience';
+import {
+  severalAllowedHostsStrictWarning,
+  severalAllowedHostsWarning,
+  strictRequestHost,
+} from '../request-host-checks';
+import { acceptsLoopbackAudience, checkedAllowedHosts, severalAllowedHostnames } from '../transparent-audience';
 
 export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
   override ready: Promise<void>;
@@ -49,6 +54,7 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
 
     await this.registerAuthFlows(scope);
     this.warnWithoutConfiguredAudience(scope);
+    this.warnOfSeveralAllowedHosts(scope);
     this.describeAudienceRequirement(scope);
     if (this.options.resourceMetadata?.clientId === true && !this.options.clientId) {
       scope.logger.warn(
@@ -68,6 +74,19 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
       `Transparent auth has no configured token audience, so ${this.unconfiguredAudienceBehaviour()}. Set ` +
         'auth.expectedAudience to the audience your identity provider puts in tokens (or set FRONTMCP_PUBLIC_URL, ' +
         'or list the server host in security.dnsRebindingProtection.allowedHosts or FRONTMCP_ALLOWED_HOSTS).',
+    );
+  }
+
+  /**
+   * Warn once at startup when the audience comes from allowed hosts that name several hosts: a token for any of them
+   * matches while `future.strictRequestHost` is off; with it, none does.
+   */
+  private warnOfSeveralAllowedHosts(scope: ScopeEntry): void {
+    if (this.options.expectedAudience || isPublicUrlPinned() || this.options.audienceFromRequestHost) return;
+    const hostnames = severalAllowedHostnames(scope);
+    if (hostnames.length === 0) return;
+    scope.logger.warn(
+      strictRequestHost(scope) ? severalAllowedHostsStrictWarning(hostnames) : severalAllowedHostsWarning(hostnames),
     );
   }
 

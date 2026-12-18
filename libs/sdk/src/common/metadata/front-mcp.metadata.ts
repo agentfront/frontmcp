@@ -869,6 +869,16 @@ export interface FutureOptions {
    * @default false
    */
   strictThrottleStorage?: boolean;
+  /**
+   * The 2.0 request Host checks. A local or remote server with no configured address (no `FRONTMCP_PUBLIC_URL`,
+   * `auth.local.issuer`, `auth.expectedAudience` or allowed hosts) refuses client assertions (`private_key_jwt`),
+   * apart from one for a loopback address. A server with a configured address but no `auth.local.issuer` accepts only
+   * the tokens this server, or a replica with the same `info.name`, issued. In transparent mode, allowed hosts that name
+   * several hosts no longer set the token audience: set `auth.expectedAudience`. Off, each of these is accepted as in
+   * 1.x, and a warning says so at startup.
+   * @default false
+   */
+  strictRequestHost?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -880,6 +890,7 @@ const futureOptionsSchema = z.object({
   strictAvailableWhen: z.boolean().optional(),
   uniqueEntryNames: z.boolean().optional(),
   strictThrottleStorage: z.boolean().optional(),
+  strictRequestHost: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
