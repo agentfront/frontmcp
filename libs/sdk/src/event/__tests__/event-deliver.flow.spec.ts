@@ -379,11 +379,14 @@ describe('events:deliver', () => {
       live.mockRestore();
     });
 
-    it('is neither sent nor ended, and waits for a later attempt, when the registry cannot be read', async () => {
+    it('is neither sent nor ended, and waits for its owner to be checked, when the registry cannot be read', async () => {
       const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockRejectedValueOnce(new Error('registry down'));
       const subscription = await storedSubscription({ subscriber: agent });
 
-      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'waiting' });
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({
+        result: 'waiting',
+        reason: 'owner-unchecked',
+      });
       await expect(subscriptions().store.get(subscription.id)).resolves.toBeDefined();
       expect(received).toHaveLength(0);
       live.mockRestore();

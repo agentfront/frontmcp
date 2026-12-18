@@ -262,6 +262,29 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     });
   }, 30_000);
 
+  it('keeps a queued delivery past the retry window while the registry cannot be read, and sends it once it can', async () => {
+    const subscriptionId = await subscribeAgent();
+    receiver.failNext(1);
+    expect((await callTool(second, rootToken, 'publish-report', { reportId: 'r-held' })).json()).toMatchObject({
+      matched: 1,
+    });
+    const [failed] = await receiver.waitForDeliveries(1);
+    expect(failed.answeredStatus).toBe(500);
+
+    // The retry 3 to 6 s later cannot check the owner and waits 30 s; the next look is past the 10 s window
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(40_000);
+      expect(receiver.deliveries()).toHaveLength(1);
+    } finally {
+      await restore();
+    }
+
+    const held = await receiver.waitForDeliveries(2, 40_000);
+    expect(held[1]).toMatchObject({ subscriptionId, answeredStatus: 200 });
+    expect(held[1].json).toMatchObject({ name: 'report.ready', data: { reportId: 'r-held' } });
+  }, 120_000);
+
   it('stops a stream at its next event once the entry is disabled on the other instance', async () => {
     const stream = await openStream(second, await agentToken(), 'report.ready');
     try {

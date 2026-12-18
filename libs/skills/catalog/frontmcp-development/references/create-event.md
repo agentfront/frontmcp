@@ -998,6 +998,8 @@ first attempt. The wait before the next attempt starts at `backoffMs` (1 second)
 `maxBackoffMs` (60 seconds), and is shortened by a random part of up to half. A delivery that used its attempts or
 its window is abandoned, and logged:
 `Delivery dlv_… of event "order.created" to subscription sub_… is abandoned after 5 attempt(s): http_5xx`.
+A delivery whose owner's WAG entry cannot be checked (the registry cannot be read) waits, looking again every 30
+seconds, without using an attempt; it is kept past its window, and the time it waited does not count against it.
 
 Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects only to a public address over `https`.
 At most `concurrency` (16) deliveries are in flight in one process, and at most `concurrencyPerSubscriber` (a quarter

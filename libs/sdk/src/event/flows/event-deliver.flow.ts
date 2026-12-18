@@ -29,7 +29,7 @@ const outputSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('delivered') }),
   z.object({ result: z.literal('dropped'), reason: z.enum(['gone', 'refused']) }),
   z.object({ result: z.literal('failed'), category: EventDeliveryErrorCategorySchema }),
-  z.object({ result: z.literal('waiting') }),
+  z.object({ result: z.literal('waiting'), reason: z.literal('owner-unchecked').optional() }),
 ]);
 
 const stateSchema = z.object({
@@ -109,7 +109,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
 
   /**
    * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
-   * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery for a later attempt.
+   * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery until the check is made.
    */
   @Stage('checkOwner')
   async checkOwner() {
@@ -119,7 +119,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     if (check.outcome === 'granted') return;
     if (check.outcome === 'failed') {
       this.logger.warn(`checkOwner: the owner of subscription ${subscription.id} could not be checked`, check.error);
-      this.state.set('outcome', { result: 'waiting' });
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
       return;
     }
     const { subscriptions, outbox, metrics } = this.events;

@@ -18,9 +18,12 @@ const redisUrl = process.env['REDIS_URL'] ?? 'redis://localhost:6379';
   http: { port, security: { dnsRebindingProtection: { enabled: false } } },
   elicitation: { enabled: true },
   // The receiver of the tests listens on 127.0.0.1 over http, which only this test option accepts
-  // The retry of a failed delivery comes 3 to 6 s later, after a test disabled the entry
+  // The retry of a failed delivery comes 3 to 6 s later, after a test disabled the entry; retries stop after 10 s
   events: {
-    webhook: { unsafeAllowLocalCallbacks: true, delivery: { backoffMs: 6_000, maxBackoffMs: 12_000 } },
+    webhook: {
+      unsafeAllowLocalCallbacks: true,
+      delivery: { backoffMs: 6_000, maxBackoffMs: 12_000, retryWindowMs: 10_000 },
+    },
     // An upstream read by check() is read every second
     poll: { nextPollMs: 1_000 },
     // A stream checks its reader's access again at the first heartbeat 2 s after the last check
