@@ -96,7 +96,9 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       return;
     }
     const subscription = await this.subscriptions.store.get(delivery.subscriptionId);
-    if (!subscription) {
+    const sameLifetime =
+      delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
+    if (!subscription || !sameLifetime) {
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;
     }

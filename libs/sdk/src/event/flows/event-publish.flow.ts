@@ -324,6 +324,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
       return outbox.enqueue({
         kind: 'event',
         subscriptionId: subscription.id,
+        subscriptionCreatedAt: subscription.createdAt,
         principalKey: subscription.principalKey,
         eventName: occurrence.name,
         body: body as string,

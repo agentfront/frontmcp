@@ -157,6 +157,7 @@ describe('EventReplays', () => {
       expect(enqueue.mock.calls[0][0]).toMatchObject({
         kind: 'event',
         subscriptionId: 'sub_0001',
+        subscriptionCreatedAt: record.createdAt,
         eventName: 'ticket.updated',
         webhookId: expect.stringMatching(/^msg_/),
       });

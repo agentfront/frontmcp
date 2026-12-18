@@ -321,6 +321,20 @@ describe('events:deliver', () => {
       expect(received).toHaveLength(0);
     });
 
+    it('is dropped when the subscription it was queued for was stored anew under the same id', async () => {
+      const recreated = await storedSubscription();
+      const queuedFor = recreated.createdAt - 60_000;
+
+      const outcome = await deliver(deliveryTo(recreated.id, { subscriptionCreatedAt: queuedFor }));
+
+      expect(outcome).toEqual({ result: 'dropped', reason: 'gone' });
+      expect(received).toHaveLength(0);
+      await expect(subscriptions().store.get(recreated.id)).resolves.toEqual(recreated);
+      await expect(deliver(deliveryTo(recreated.id, { subscriptionCreatedAt: recreated.createdAt }))).resolves.toEqual({
+        result: 'delivered',
+      });
+    });
+
     it('sends a terminated envelope to the target it carries, and changes no subscription', async () => {
       const envelope = JSON.stringify({ type: 'terminated', error: { code: -32024, message: 'Forbidden', data: {} } });
       const delivery = deliveryTo('sub_removed', {

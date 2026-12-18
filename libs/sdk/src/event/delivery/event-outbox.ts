@@ -21,6 +21,8 @@ export interface EventDeliveryRecord {
   id: string;
   kind: EventDeliveryKind;
   subscriptionId: string;
+  /** The `createdAt` of the subscription it was queued for: one stored anew under the same id since does not get it. */
+  subscriptionCreatedAt?: number;
   eventName: string;
   /** The body, serialized once: these exact bytes are signed and sent on every attempt. */
   body: string;
@@ -45,7 +47,7 @@ export interface EventDeliveryRecord {
 /** What `enqueue` takes: the outbox adds the id, the attempt count, the times and the lease. */
 export type NewEventDelivery = Pick<
   EventDeliveryRecord,
-  'kind' | 'subscriptionId' | 'eventName' | 'body' | 'webhookId' | 'target' | 'principalKey'
+  'kind' | 'subscriptionId' | 'subscriptionCreatedAt' | 'eventName' | 'body' | 'webhookId' | 'target' | 'principalKey'
 >;
 
 export type EventDeliveryOutcome =

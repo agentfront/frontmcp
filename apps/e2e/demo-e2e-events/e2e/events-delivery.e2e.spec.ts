@@ -194,6 +194,20 @@ describe('Events delivery E2E', () => {
     });
   });
 
+  it('does not hand a retried delivery to a subscription stored anew under the same id', async () => {
+    const client = await connectAs('ivan');
+    const subscriptionId = await subscribe(client, { region: 'recreated' });
+    receiver.failNext(3, 503);
+    await client.tools.call('place-order', { orderId: 'o-8' });
+    await receiver.waitForDeliveries(1);
+
+    await unsubscribe(client, { region: 'recreated' });
+    expect(await subscribe(client, { region: 'recreated' })).toBe(subscriptionId);
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+
+    expect(receiver.deliveries().filter((delivery) => delivery.answeredStatus === 200)).toEqual([]);
+  });
+
   it('signs with the old and the new secret after a refresh replaced it', async () => {
     const client = await connectAs('grace');
     const subscriptionId = await subscribe(client, { region: 'rotation' });
