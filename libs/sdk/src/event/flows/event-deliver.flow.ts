@@ -92,17 +92,25 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     return this.events.subscriptions as EventSubscriptions;
   }
 
-  /** Find where the delivery goes: its subscription, or the target a `terminated` envelope carries; else nothing is sent. */
+  /** Where the delivery goes: its subscription, or a `terminated` envelope's target unless a newer one holds its id. */
   @Stage('loadSubscription')
   async loadSubscription() {
     const { delivery } = this.input;
-    if (delivery.target) {
-      this.state.set('target', delivery.target);
-      return;
-    }
     const subscription = await this.subscriptions.store.get(delivery.subscriptionId);
     const sameLifetime =
       delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
+    if (delivery.target) {
+      if (subscription && !sameLifetime) {
+        this.logger.info(
+          `loadSubscription: the terminated envelope of subscription ${delivery.subscriptionId} is dropped: ` +
+            'the id was subscribed to again since it ended',
+        );
+        this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+        return;
+      }
+      this.state.set('target', delivery.target);
+      return;
+    }
     if (!subscription || !sameLifetime) {
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;

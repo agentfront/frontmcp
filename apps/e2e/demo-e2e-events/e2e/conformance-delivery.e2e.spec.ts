@@ -301,4 +301,45 @@ describe('Events conformance: webhook delivery', () => {
     });
     expect(refused.error?.code).toBe(-32024);
   });
+
+  it('sends a terminated envelope only to the lifetime it ended, not to the owner subscribed again before it is sent', async () => {
+    let holding = true;
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const isTerminated = (request: { body: string }) => request.body.includes('"type":"terminated"');
+    const callback = await startScripted(async (request) => {
+      if (!isTerminated(request)) return echoChallenge(request);
+      if (!holding) return { status: 200, body: {} };
+      await released;
+      return { status: 503 };
+    });
+    const client = await conformance.connect('kim');
+    const subscribeAt = (path: string) =>
+      subscribe(client, {
+        name: 'conformance.guarded',
+        arguments: {},
+        delivery: { mode: 'webhook', url: callback.url(path), secret },
+      });
+    const renewedId = (await subscribeAt('/hooks/renewed')).result?.['id'];
+    const endedId = (await subscribeAt('/hooks/ended')).result?.['id'];
+    const terminatedTo = (subscriptionId: unknown) =>
+      callback.requests.filter(
+        (request) => isTerminated(request) && request.headers['x-mcp-subscription-id'] === subscriptionId,
+      );
+
+    await conformance.control(operator, 'conformance_revoke', { sub: 'kim' });
+    await delay(400);
+    await conformance.control(operator, 'conformance_emit', { event: 'conformance.guarded' });
+    await waitUntil(() => terminatedTo(renewedId).length === 1 && terminatedTo(endedId).length === 1);
+    await conformance.control(operator, 'conformance_revoke', { sub: 'kim', revoked: false });
+    const renewed = await subscribeAt('/hooks/renewed');
+    holding = false;
+    release();
+    await waitUntil(() => terminatedTo(endedId).length === 2);
+    await delay(1000);
+
+    expect(renewed.result?.['id']).toBe(renewedId);
+    expect(terminatedTo(renewedId)).toHaveLength(1);
+    expect(terminatedTo(endedId)).toHaveLength(2);
+  });
 });

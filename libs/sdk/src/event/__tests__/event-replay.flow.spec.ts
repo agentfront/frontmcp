@@ -7,6 +7,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { EVENTS_ERROR_CODES, type SubscribeEventResult } from '@frontmcp/protocol';
 import { generateStandardWebhookSecret, getRuntimeContext } from '@frontmcp/utils';
 
+import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, LogLevel, type FrontMcpConfigInput } from '../../common';
 import { EventForbiddenError, EventUnsupportedError } from '../../errors';
@@ -215,6 +216,29 @@ describe('webhook subscriptions of an event with check()', () => {
     });
     expect(deliveries.filter((delivery) => delivery.subscriptionId === subscribed.id)).toHaveLength(1);
     await expect(store?.get(subscribed.id)).resolves.toBeUndefined();
+  });
+
+  it('sends its terminated envelope only to the lifetime it ended, not to one subscribed again before it is sent', async () => {
+    const subscribed = await subscribe('audits-renewed', {}, 'audit.recorded');
+    const store = scope.events?.subscriptions?.store;
+    const outbox = scope.events?.outbox;
+    if (!store || !outbox) throw new Error('the scope has no subscriptions');
+    auditAuthorize.mockRejectedValueOnce(
+      new EventForbiddenError(EVENTS_ERROR_CODES, 'audit.recorded', 'audits closed'),
+    );
+    const ended = await store.update(subscribed.id, { lastAuthorizedAt: Date.now() - 3_600_000 });
+    if (!ended) throw new Error('the subscription was not stored');
+    const renewed = { ...ended, createdAt: ended.createdAt + 1, lastAuthorizedAt: Date.now() };
+    const noticeSettled = renewBeforeTerminatedNotice(outbox, store, renewed);
+
+    audits.push('a-renewed');
+    await noticeSettled();
+
+    const envelopes = deliveries.filter(
+      (delivery) => delivery.subscriptionId === subscribed.id && delivery.json.type === 'terminated',
+    );
+    expect(envelopes).toEqual([]);
+    await expect(store.get(subscribed.id)).resolves.toMatchObject({ createdAt: renewed.createdAt });
   });
 
   it('keeps cursor null for an event without check()', async () => {

@@ -6,12 +6,13 @@ import { type AddressInfo } from 'node:net';
 import { z } from '@frontmcp/lazy-zod';
 import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } from '@frontmcp/utils';
 
+import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Plugin, type FlowCtxOf } from '../../common';
 import { PublicMcpError } from '../../errors';
 import { EventDeliverHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
-import { type EventDeliveryOutcome, type EventDeliveryRecord } from '../delivery/event-outbox';
+import { type EventDeliveryOutcome, type EventDeliveryRecord, type EventOutbox } from '../delivery/event-outbox';
 import { SUSPEND_AFTER_FAILURES } from '../flows/event-deliver.flow';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
@@ -107,6 +108,12 @@ describe('events:deliver', () => {
       leaseUntil: now + 60_000,
       ...overrides,
     };
+  }
+
+  function eventOutbox(): EventOutbox {
+    const scopeOutbox = scope.events?.outbox;
+    if (!scopeOutbox) throw new Error('the scope has no outbox');
+    return scopeOutbox;
   }
 
   function deliver(delivery: EventDeliveryRecord): Promise<EventDeliveryOutcome> {
@@ -377,6 +384,38 @@ describe('events:deliver', () => {
       expect(received[0].headers['webhook-id']).toBe('msg_terminated_1');
       expect(received[0].headers['x-mcp-subscription-id']).toBe('sub_removed');
     });
+
+    describe('a terminated envelope of a subscription stored anew under the same id', () => {
+      const envelope = JSON.stringify({ type: 'terminated', error: { code: -32024, message: 'Forbidden', data: {} } });
+      const noticeFor = (subscriptionId: string, subscriptionCreatedAt: number) =>
+        deliveryTo(subscriptionId, {
+          kind: 'terminated',
+          subscriptionCreatedAt,
+          body: envelope,
+          webhookId: 'msg_terminated_2',
+          target: { url: callback, secret: SECRET },
+        });
+
+      it('is dropped once a newer lifetime holds the id, which is left unchanged', async () => {
+        const renewed = await storedSubscription();
+
+        const outcome = await deliver(noticeFor(renewed.id, renewed.createdAt - 60_000));
+
+        expect(outcome).toEqual({ result: 'dropped', reason: 'gone' });
+        expect(received).toHaveLength(0);
+        await expect(subscriptions().store.get(renewed.id)).resolves.toEqual(renewed);
+      });
+
+      it('is sent while no subscription holds the id, or the lifetime it ended is still stored', async () => {
+        const stillStored = await storedSubscription();
+
+        await expect(deliver(noticeFor('sub_ended', Date.now() - 60_000))).resolves.toEqual({ result: 'delivered' });
+        await expect(deliver(noticeFor(stillStored.id, stillStored.createdAt))).resolves.toEqual({
+          result: 'delivered',
+        });
+        expect(received.map((request) => request.body)).toEqual([envelope, envelope]);
+      });
+    });
   });
 
   describe("a queued delivery to a WAG principal's subscription", () => {
@@ -487,6 +526,26 @@ describe('events:deliver', () => {
         expect(received.map((request) => JSON.parse(request.body))).toEqual([
           { type: 'terminated', error: { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } } },
         ]);
+        live.mockRestore();
+      });
+
+      it('sends its terminated envelope only to the lifetime it ended, not to one subscribed again before it is sent', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        reviewAccess.mockRejectedValueOnce(
+          new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403),
+        );
+        const subscription = await storedSubscription(checkedLongAgo());
+        const renewed = { ...subscription, createdAt: subscription.createdAt + 1, lastAuthorizedAt: Date.now() };
+        const noticeSettled = renewBeforeTerminatedNotice(eventOutbox(), subscriptions().store, renewed);
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'dropped',
+          reason: 'gone',
+        });
+        await noticeSettled();
+
+        expect(received).toHaveLength(0);
+        await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(renewed);
         live.mockRestore();
       });
 

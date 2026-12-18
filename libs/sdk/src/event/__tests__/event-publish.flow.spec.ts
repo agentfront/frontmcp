@@ -7,6 +7,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { EVENTS_ERROR_CODES } from '@frontmcp/protocol';
 import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } from '@frontmcp/utils';
 
+import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   App,
@@ -21,6 +22,7 @@ import {
 import { EventForbiddenError, EventNotRegisteredError, InvalidEventPublishError, PublicMcpError } from '../../errors';
 import { EventPublishHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
+import { type EventOutbox } from '../delivery/event-outbox';
 import { isAuthorizeRefusal, subscriberAuthInfo } from '../event-reauthorization';
 import { EVENT_DELIVERY_MAX_BYTES, isInAudience } from '../flows/event-publish.flow';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
@@ -182,6 +184,12 @@ describe('events:publish', () => {
     const eventPublisher = scope.events?.publisher;
     if (!eventPublisher) throw new Error('the scope has no publisher');
     return eventPublisher;
+  }
+
+  function eventOutbox(): EventOutbox {
+    const scopeOutbox = scope.events?.outbox;
+    if (!scopeOutbox) throw new Error('the scope has no outbox');
+    return scopeOutbox;
   }
 
   async function subscribed(overrides: Partial<EventSubscriptionRecord> = {}): Promise<EventSubscriptionRecord> {
@@ -575,6 +583,27 @@ describe('events:publish', () => {
           [signingKeyOf(SECRET)],
         ),
       ).toBe('valid');
+    });
+
+    it('sends its terminated envelope only to the lifetime it ended, not to one subscribed again before it is sent', async () => {
+      const revoked = await subscribed({
+        eventName: 'audit.logged',
+        subscriber: owner('ada', { roles: ['member'] }),
+        lastAuthorizedAt: longAgo(),
+      });
+      const renewed = {
+        ...revoked,
+        subscriber: owner('ada', { roles: ['admin'] }),
+        createdAt: revoked.createdAt + 1,
+        lastAuthorizedAt: Date.now(),
+      };
+      const noticeSettled = renewBeforeTerminatedNotice(eventOutbox(), subscriptions().store, renewed);
+
+      await expect(publisher().publish(auditLogged, { action: 'login' })).resolves.toMatchObject({ matched: 0 });
+      await noticeSettled();
+
+      expect(received.filter((request) => request.json['type'] === 'terminated')).toEqual([]);
+      await expect(subscriptions().store.get(revoked.id)).resolves.toEqual(renewed);
     });
 
     it('sends no envelope to a subscription of the sketch dialect', async () => {
