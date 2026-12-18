@@ -641,6 +641,11 @@ export {
   ISSUING_SERVER_CLAIM,
   issuingServerClaim,
   type IssuingServerCheck,
+  // Client assertion audiences (RFC 7523)
+  clientAssertionAudiences,
+  clientAssertionIssuers,
+  type ClientAssertionAddress,
+  type ClientAssertionEndpoint,
   // Transparent token audiences
   ambiguousAudienceHosts,
   requestChosenAudienceHosts,

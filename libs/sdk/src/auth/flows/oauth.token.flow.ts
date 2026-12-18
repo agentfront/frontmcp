@@ -64,6 +64,7 @@
 import {
   assertionHeaderRefusalDescription,
   checkAssertionHeader,
+  clientAssertionAudiences,
   ID_JAG_NOT_REDEEMED_DESCRIPTION,
   JWT_BEARER_GRANT_TYPE,
   redeemsIdJags,
@@ -99,7 +100,6 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
-import { LOOPBACK_NAMES } from '../../server/security/resolve-allowed-hosts';
 import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { redactingLogger } from '../wag/wag-log-redaction';
@@ -932,36 +932,19 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     localAuth: LocalPrimaryAuth,
   ): ClientAssertionInput {
     const { request } = this.rawInput;
-    const issuer = localAuth.issuerFor(request);
-    if (localAuth.addressFollowsRequest() && !isLoopbackUrl(issuer)) {
+    const tokenPath = `${oauthBasePath(this.scope)}/oauth/token`;
+    const audiences = clientAssertionAudiences(
+      { requestIssuer: localAuth.issuerFor(request), addressConfigured: !localAuth.addressFollowsRequest() },
+      { tokenPath, requestEndpoint: `${getRequestBaseUrl(request)}${tokenPath}` },
+    );
+    if (!audiences.length) {
       this.logger.warn(
         'client assertion refused: this server names no address, so the audience an assertion must name would ' +
           'follow the Host of the request. Set FRONTMCP_PUBLIC_URL, auth.local.issuer, auth.expectedAudience or ' +
           'security.dnsRebindingProtection.allowedHosts.',
       );
-      return { type: body.client_assertion_type, assertion: body.client_assertion, audiences: [] };
     }
-    const tokenPath = `${oauthBasePath(this.scope)}/oauth/token`;
-    const requestEndpoint = `${getRequestBaseUrl(request)}${tokenPath}`;
-    const issuerUrl = parseUrl(issuer);
-    const audiences = issuerUrl ? [`${issuerUrl.origin}${tokenPath}`, issuer] : [issuer];
-    if (issuerUrl && parseUrl(requestEndpoint)?.host === issuerUrl.host) audiences.push(requestEndpoint);
     return { type: body.client_assertion_type, assertion: body.client_assertion, audiences };
-  }
-}
-
-/** Whether `value` is a URL on a loopback name. */
-function isLoopbackUrl(value: string): boolean {
-  const host = parseUrl(value)?.hostname;
-  return host !== undefined && LOOPBACK_NAMES.includes(host);
-}
-
-/** A URL, or undefined when the value is not one. */
-function parseUrl(value: string): URL | undefined {
-  try {
-    return new URL(value);
-  } catch {
-    return undefined;
   }
 }
 

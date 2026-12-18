@@ -53,6 +53,8 @@ export {
 export type { IssuerSubjectIdentifier, OpaqueSubjectIdentifier } from './subject-identifier';
 export { acceptsIssuingServer, ISSUING_SERVER_CLAIM, issuingServerClaim } from './issuing-server.utils';
 export type { IssuingServerCheck } from './issuing-server.utils';
+export { clientAssertionAudiences, clientAssertionIssuers } from './client-assertion-audience.utils';
+export type { ClientAssertionAddress, ClientAssertionEndpoint } from './client-assertion-audience.utils';
 export { ambiguousAudienceHosts, requestChosenAudienceHosts } from './transparent-audience.utils';
 export type { TransparentAudienceConfig } from './transparent-audience.utils';
 export { secretFromEnv } from './secret-env';
