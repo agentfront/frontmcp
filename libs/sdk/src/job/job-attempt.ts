@@ -21,6 +21,7 @@ import {
   JobInterruptedError,
   JobTimeoutError,
   PublicMcpError,
+  WorkloadEntryDisabledError,
 } from '../errors';
 import { outlasts } from '../provider/provider.lifecycle';
 import { type JobAdmissionGate, type JobAdmissionSlot } from './job-admission';
@@ -299,6 +300,32 @@ export function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> 
     }, ms);
     signal?.addEventListener('abort', aborted, { once: true });
   });
+}
+
+// The WAG owner wait lives here, with the jobs chunk: job-run-access loads with chunks/http.js on every HTTP server,
+// and an import of this module from there would load chunks/jobs.js at startup too (#2035)
+
+/** The first wait before a WAG owner is checked again while the registry cannot be read; it doubles up to the maximum. */
+export const OWNER_RECHECK_MS = 1_000;
+export const MAX_OWNER_RECHECK_MS = 30_000;
+
+/** Run a WAG owner check until it is made, backing off while the registry can't be read; `signal` stops it mid-check. */
+export async function untilOwnerChecked(
+  check: () => Promise<void>,
+  signal: AbortSignal,
+  onWait: (error: unknown, waitMs: number) => void,
+): Promise<void> {
+  for (let waitMs = OWNER_RECHECK_MS; ; waitMs = Math.min(waitMs * 2, MAX_OWNER_RECHECK_MS)) {
+    try {
+      await untilAborted(check(), signal);
+      return;
+    } catch (error) {
+      if (error instanceof WorkloadEntryDisabledError) throw error;
+      if (signal.aborted) throw signal.reason;
+      onWait(error, waitMs);
+    }
+    await abortableDelay(waitMs, signal);
+  }
 }
 
 /** How long to wait before the attempt after `attempt`, from the job's (or step's) retry config. */

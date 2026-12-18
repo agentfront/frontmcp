@@ -802,6 +802,131 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     expect(status).toMatchObject({ state: 'completed', attempt: 2 });
   }, 120_000);
 
+  it('keeps the retry of an agent job waiting while the registry cannot be read, and runs it once it can', async () => {
+    const started = (
+      await callTool(second, await agentToken(), 'execute_job', { name: 'weekly-report', background: true })
+    ).json() as { runId: string; state: string };
+    const readAttempts = async () =>
+      ((await callTool(second, rootToken, 'report-attempts')).json() as { weeklyAttempts: number[] }).weeklyAttempts;
+    const readStatus = async () =>
+      (await callTool(second, rootToken, 'get_job_status', { runId: started.runId })).json() as {
+        state: string;
+        attempt: number;
+      };
+    for (let deadline = Date.now() + 10_000; (await readAttempts()).length === 0 && Date.now() < deadline;) {
+      await sleep(100);
+    }
+
+    // The retry comes 4 s after the first attempt failed: it cannot check the owner and waits, its attempt unused
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(8_000);
+      expect(await readAttempts()).toEqual([1]);
+      expect(await readStatus()).toMatchObject({ state: 'retrying', attempt: 1 });
+    } finally {
+      await restore();
+    }
+
+    let status = await readStatus();
+    for (let deadline = Date.now() + 20_000; status.state === 'retrying' && Date.now() < deadline;) {
+      await sleep(250);
+      status = await readStatus();
+    }
+    expect(status).toMatchObject({ state: 'completed', attempt: 2 });
+    expect(await readAttempts()).toEqual([1, 2]);
+  }, 60_000);
+
+  it('refuses the retry of an agent job whose execute rule denies once the registry can be read again', async () => {
+    const started = (
+      await callTool(second, await agentToken(), 'execute_job', { name: 'audit-report', background: true })
+    ).json() as { runId: string; state: string };
+    const readAttempts = async () =>
+      ((await callTool(second, rootToken, 'report-attempts')).json() as { auditAttempts: number[] }).auditAttempts;
+    const readStatus = async () =>
+      (await callTool(second, rootToken, 'get_job_status', { runId: started.runId })).json() as {
+        state: string;
+        attempt: number;
+        error?: { name?: string };
+      };
+    for (let deadline = Date.now() + 10_000; (await readAttempts()).length === 0 && Date.now() < deadline;) {
+      await sleep(100);
+    }
+
+    // The retry passes the rule, then waits for the registry; the rule refuses before the registry answers again
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(6_000);
+      expect(await readStatus()).toMatchObject({ state: 'retrying', attempt: 1 });
+      await callTool(second, rootToken, 'revoke-audit-report', { revoked: true });
+    } finally {
+      await restore();
+    }
+
+    try {
+      let status = await readStatus();
+      for (let deadline = Date.now() + 20_000; status.state === 'retrying' && Date.now() < deadline;) {
+        await sleep(250);
+        status = await readStatus();
+      }
+      expect(status).toMatchObject({ state: 'failed', attempt: 2, error: { name: 'JobNotAuthorizedError' } });
+      expect(await readAttempts()).toEqual([1]);
+    } finally {
+      await callTool(second, rootToken, 'revoke-audit-report', { revoked: false });
+    }
+  }, 60_000);
+
+  it('refuses the retry of an agent job whose entry is disabled while its execute rule after a registry wait runs', async () => {
+    const attemptsBefore = (
+      (await callTool(second, rootToken, 'report-attempts')).json() as { auditAttempts: number[] }
+    ).auditAttempts.length;
+    const started = (
+      await callTool(second, await agentToken(), 'execute_job', { name: 'audit-report', background: true })
+    ).json() as { runId: string; state: string };
+    const readReport = async () =>
+      (await callTool(second, rootToken, 'report-attempts')).json() as {
+        auditAttempts: number[];
+        auditRuleHolds: number;
+      };
+    const readStatus = async () =>
+      (await callTool(second, rootToken, 'get_job_status', { runId: started.runId })).json() as {
+        state: string;
+        attempt: number;
+        error?: { name?: string };
+      };
+    for (let deadline = Date.now() + 10_000; Date.now() < deadline; await sleep(100)) {
+      if ((await readReport()).auditAttempts.length > attemptsBefore) break;
+    }
+    const holdsBefore = (await readReport()).auditRuleHolds;
+
+    // The retry waits for the registry; its next check runs the rule first, which takes 8 s
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(6_000);
+      expect(await readStatus()).toMatchObject({ state: 'retrying', attempt: 1 });
+      await callTool(second, rootToken, 'hold-next-audit-rule', { afterMs: 8_000 });
+      for (let deadline = Date.now() + 20_000; Date.now() < deadline; await sleep(100)) {
+        if ((await readReport()).auditRuleHolds > holdsBefore) break;
+      }
+      expect((await readReport()).auditRuleHolds).toBe(holdsBefore + 1);
+    } finally {
+      await restore();
+    }
+
+    // While the rule runs, the registry is readable again and the entry is disabled; the rule then allows
+    expect((await registry(first, rootToken, { op: 'disable', id: 'platform' })).result).toMatchObject({
+      status: 'disabled',
+    });
+    await afterStaleness();
+
+    let status = await readStatus();
+    for (let deadline = Date.now() + 20_000; status.state === 'retrying' && Date.now() < deadline;) {
+      await sleep(250);
+      status = await readStatus();
+    }
+    expect(status).toMatchObject({ state: 'failed', attempt: 2, error: { name: 'WorkloadEntryDisabledError' } });
+    expect((await readReport()).auditAttempts.slice(attemptsBefore)).toEqual([1]);
+  }, 90_000);
+
   it('keeps the maxAgeMs of a webhook subscription whose first read waited for the registry', async () => {
     const agent = await McpTestClient.create({
       baseUrl: String(second?.info.baseUrl),

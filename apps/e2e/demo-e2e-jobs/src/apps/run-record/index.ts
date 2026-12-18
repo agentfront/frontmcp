@@ -157,6 +157,14 @@ class ServerDefaultTimeoutWorkflow {}
 })
 class NoLimitWorkflow {}
 
+/** A timeout longer than one timer holds (2147483647 ms) is kept whole, not run out at once. */
+@Workflow({
+  name: 'thirty-day-limit',
+  timeout: 30 * 24 * 60 * 60 * 1000,
+  steps: [{ id: 'sleepy', jobName: 'sleepy', input: { ms: 500 }, timeout: 0 }],
+})
+class ThirtyDayLimitWorkflow {}
+
 const readySteps = [
   { id: 'slow', jobName: 'sleepy', input: { ms: 600 } },
   { id: 'quick', jobName: 'quick' },
@@ -217,6 +225,7 @@ class OpenGateTool extends ToolContext {
     OverrunsWorkflow,
     ServerDefaultTimeoutWorkflow,
     NoLimitWorkflow,
+    ThirtyDayLimitWorkflow,
     BatchedWorkflow,
     EagerWorkflow,
     DanglingWorkflow,

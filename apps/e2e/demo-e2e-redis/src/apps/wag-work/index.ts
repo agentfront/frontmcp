@@ -125,6 +125,67 @@ class NightlyReportJob extends JobContext {
   }
 }
 
+/** The attempts of `weekly-report` that started, in order. */
+const weeklyAttempts: number[] = [];
+
+/** The twin of `nightly-report`, with attempts of its own: its retry waits while the registry cannot be read. */
+@Job({
+  name: 'weekly-report',
+  description: 'Builds the weekly report',
+  inputSchema: {},
+  outputSchema: { attempt: z.number() },
+  retry: { maxAttempts: 2, backoffMs: 4_000 },
+  permissions: [{ action: 'read', roles: ['registry-admin'] }],
+})
+class WeeklyReportJob extends JobContext {
+  async execute() {
+    weeklyAttempts.push(this.attempt);
+    if (this.attempt < 2) throw new Error(`attempt ${this.attempt} failed`);
+    return { attempt: this.attempt };
+  }
+}
+
+/** The attempts of `audit-report` that started, in order, and whether its custom `execute` rule refuses. */
+const auditAttempts: number[] = [];
+let auditRevoked = false;
+/** How long the next call of `audit-report`'s rule takes, and how many such held calls started. */
+let nextAuditRuleHoldMs: number | undefined;
+let auditRuleHolds = 0;
+
+/**
+ * The twin of `weekly-report` with a custom `execute` rule, which `revoke-audit-report` turns to refuse and
+ * `hold-next-audit-rule` makes slow.
+ */
+@Job({
+  name: 'audit-report',
+  description: 'Builds the audit report',
+  inputSchema: {},
+  outputSchema: { attempt: z.number() },
+  retry: { maxAttempts: 2, backoffMs: 4_000 },
+  permissions: [
+    { action: 'read', roles: ['registry-admin'] },
+    {
+      action: 'execute',
+      custom: async () => {
+        const holdMs = nextAuditRuleHoldMs;
+        nextAuditRuleHoldMs = undefined;
+        if (holdMs) {
+          auditRuleHolds++;
+          await pause(holdMs);
+        }
+        return !auditRevoked;
+      },
+    },
+  ],
+})
+class AuditReportJob extends JobContext {
+  async execute() {
+    auditAttempts.push(this.attempt);
+    if (this.attempt < 2) throw new Error(`attempt ${this.attempt} failed`);
+    return { attempt: this.attempt };
+  }
+}
+
 /** The detached twin of `nightly-report`: it runs in a process of its own, so its attempts go to the run's logs. */
 @Job({
   name: 'nightly-report-detached',
@@ -211,10 +272,39 @@ class ReviewChecksTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'revoke-audit-report',
+  description: "Make audit-report's custom execute rule refuse, or allow again",
+  inputSchema: { revoked: z.boolean() },
+})
+class RevokeAuditReportTool extends ToolContext {
+  async execute({ revoked }: { revoked: boolean }) {
+    auditRevoked = revoked;
+    return { revoked };
+  }
+}
+
+@Tool({
+  name: 'hold-next-audit-rule',
+  description: "Make the next call of audit-report's custom execute rule take afterMs",
+  inputSchema: { afterMs: z.number() },
+})
+class HoldNextAuditRuleTool extends ToolContext {
+  async execute({ afterMs }: { afterMs: number }) {
+    nextAuditRuleHoldMs = afterMs;
+    return { afterMs };
+  }
+}
+
 @Tool({ name: 'report-attempts', description: 'The attempts of nightly-report that started', inputSchema: {} })
 class ReportAttemptsTool extends ToolContext {
   async execute() {
-    return { attempts: [...startedAttempts] };
+    return {
+      attempts: [...startedAttempts],
+      weeklyAttempts: [...weeklyAttempts],
+      auditAttempts: [...auditAttempts],
+      auditRuleHolds,
+    };
   }
 }
 
@@ -241,7 +331,7 @@ class PolicyServiceTool extends ToolContext {
   id: 'wag-work',
   name: 'WAG work',
   events: [reportReady, ledgerChanged, noticePosted, reviewPosted],
-  jobs: [NightlyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
+  jobs: [NightlyReportJob, WeeklyReportJob, AuditReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
   tools: [
     PublishReportTool,
@@ -249,6 +339,8 @@ class PolicyServiceTool extends ToolContext {
     PostReviewTool,
     HoldNextReviewCheckTool,
     ReviewChecksTool,
+    RevokeAuditReportTool,
+    HoldNextAuditRuleTool,
     ReportAttemptsTool,
     LedgerChecksTool,
     PolicyServiceTool,

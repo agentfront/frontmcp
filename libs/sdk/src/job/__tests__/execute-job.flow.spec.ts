@@ -135,6 +135,26 @@ class GuardedJob extends JobContext {
   }
 }
 
+/** The custom `execute` rule of `revocable_job`, given how often it was asked. */
+let revocableRule: (check: number) => boolean | Promise<boolean> = () => true;
+let revocableChecks = 0;
+let revocableRuns = 0;
+
+@Job({
+  name: 'revocable_job',
+  inputSchema: {},
+  outputSchema: {},
+  retry: { maxAttempts: 2, backoffMs: 1 },
+  timeout: 2_500,
+  permissions: [{ action: 'execute', custom: () => revocableRule(++revocableChecks) }],
+})
+class RevocableJob extends JobContext {
+  async execute() {
+    revocableRuns++;
+    return {};
+  }
+}
+
 @Job({ name: 'cached_job', inputSchema: {}, outputSchema: { cached: z.boolean() } })
 class CachedJob extends JobContext {
   async execute(): Promise<{ cached: boolean }> {
@@ -345,6 +365,7 @@ class WhoAmIFlow {}
     CountJob,
     FlakyJob,
     GuardedJob,
+    RevocableJob,
     CachedJob,
     StaleCacheJob,
     PaddedCacheJob,
@@ -563,6 +584,146 @@ describe('jobs:execute-job flow (#700)', () => {
       }),
     );
     delete auth.isWorkloadOwnerLive;
+  });
+
+  describe('the execute permissions and WAG entries after a wait for the registry', () => {
+    const sub = 'wag:acme-agents:agent-7';
+    const workload = { issuer: 'https://wip.acme.example', subject: 'agent-7', entry: 'acme-agents' };
+    const authInfo = { clientId: sub, user: { sub }, extra: { principal: { kind: 'machine', sub, workload } } };
+    const auth = () => scope.auth as unknown as { isWorkloadOwnerLive?: jest.Mock };
+    /** Live at the start; the attempt's first read fails, after `duringWait` ran; then `later` answers. */
+    const registry = (duringWait: () => void, later: () => boolean) =>
+      jest
+        .fn()
+        .mockResolvedValueOnce(true)
+        .mockImplementationOnce(async () => {
+          duringWait();
+          throw new Error('store down');
+        })
+        .mockImplementation(async () => later());
+
+    beforeEach(() => {
+      revocableChecks = 0;
+      revocableRuns = 0;
+    });
+
+    afterEach(() => {
+      revocableRule = () => true;
+      delete auth().isWorkloadOwnerLive;
+    });
+
+    it('refuses, without a retry, when the permissions deny after the wait', async () => {
+      let revoked = false;
+      revocableRule = () => !revoked;
+      const live = registry(
+        () => (revoked = true),
+        () => true,
+      );
+      auth().isWorkloadOwnerLive = live;
+
+      await expect(manager.executeJob(jobNamed('revocable_job'), {}, { authInfo })).rejects.toBeInstanceOf(
+        JobNotAuthorizedError,
+      );
+
+      // At the start, before the attempt's wait, and after it, where the denial ends the attempt before the registry
+      expect(revocableChecks).toBe(3);
+      expect(live).toHaveBeenCalledTimes(2);
+      expect(revocableRuns).toBe(0);
+      const [run] = await manager.listRuns({ jobId: 'revocable_job' });
+      expect(run).toEqual(
+        expect.objectContaining({
+          state: 'failed',
+          attempt: 1,
+          error: expect.objectContaining({ name: 'JobNotAuthorizedError' }),
+        }),
+      );
+
+      // Without a wait the attempt asks the rule once
+      revoked = false;
+      revocableChecks = 0;
+      live.mockReset().mockResolvedValue(true);
+      await manager.executeJob(jobNamed('revocable_job'), {}, { authInfo });
+      expect(revocableChecks).toBe(2);
+      expect(revocableRuns).toBe(1);
+    });
+
+    it('refuses when the WAG entry is disabled while the permission check after the wait is pending', async () => {
+      let disabled = false;
+      revocableRule = async (check) => {
+        // The entry is disabled while the rule after the wait runs, and the rule then allows
+        if (check === 3) disabled = true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return true;
+      };
+      const live = registry(
+        () => undefined,
+        () => !disabled,
+      );
+      auth().isWorkloadOwnerLive = live;
+
+      await expect(manager.executeJob(jobNamed('revocable_job'), {}, { authInfo })).rejects.toBeInstanceOf(
+        WorkloadEntryDisabledError,
+      );
+
+      expect(revocableChecks).toBe(3);
+      expect(live).toHaveBeenCalledTimes(3);
+      expect(revocableRuns).toBe(0);
+      const [run] = await manager.listRuns({ jobId: 'revocable_job' });
+      expect(run).toEqual(
+        expect.objectContaining({
+          state: 'failed',
+          attempt: 1,
+          error: expect.objectContaining({ name: 'WorkloadEntryDisabledError' }),
+        }),
+      );
+    });
+
+    it("ends the attempt at the job's timeout when the permission check after the wait never settles", async () => {
+      // The rule never answers after the first attempt's wait; the retry finds the registry readable
+      revocableRule = (check) => (check === 3 ? new Promise<boolean>(() => undefined) : true);
+      auth().isWorkloadOwnerLive = registry(
+        () => undefined,
+        () => true,
+      );
+
+      const { runId } = await manager.executeJob(jobNamed('revocable_job'), {}, { authInfo });
+
+      await expect(manager.getStatus(runId)).resolves.toEqual(
+        expect.objectContaining({ state: 'completed', attempt: 2 }),
+      );
+      expect(revocableRuns).toBe(1);
+      expect(trace.filter((entry) => entry.startsWith('around:updateRunState:revocable_job'))).toEqual([
+        'around:updateRunState:revocable_job:1:error',
+        'around:updateRunState:revocable_job:2:ok',
+      ]);
+    }, 10_000);
+
+    it('ends the attempt at a cancel when the permission check after the wait never settles', async () => {
+      let stalled!: () => void;
+      const stalling = new Promise<void>((resolve) => (stalled = resolve));
+      revocableRule = (check) => {
+        if (check !== 3) return true;
+        stalled();
+        return new Promise<boolean>(() => undefined);
+      };
+      auth().isWorkloadOwnerLive = registry(
+        () => undefined,
+        () => true,
+      );
+
+      const running = manager.executeJob(jobNamed('revocable_job'), {}, { authInfo });
+      const outcome = running.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await stalling;
+      const [run] = (await manager.listRuns({ jobId: 'revocable_job' })).filter((record) => record.state === 'running');
+      await manager.cancel(run.runId);
+
+      await expect(outcome).resolves.toEqual(expect.objectContaining({ name: 'JobCancelledError' }));
+      expect(revocableRuns).toBe(0);
+      expect(trace).toContain('around:updateRunState:revocable_job:1:error');
+    });
   });
 
   it("records a hook's answer as the job's result", async () => {
