@@ -144,6 +144,17 @@ describe.each([
       await expect(store.get(snapshot.id)).resolves.toEqual(successor);
     });
 
+    it('tells apart two refreshes stored in the same millisecond by their revision', async () => {
+      const snapshot = subscription({ revision: 'rev-1' });
+      await store.upsert(snapshot);
+      const refreshed = { ...snapshot, delivery: { ...snapshot.delivery, url: 'https://hooks.example.com/new' } };
+      await store.upsert({ ...refreshed, revision: 'rev-2' });
+
+      await expect(store.update(snapshot.id, { active: false }, snapshot)).resolves.toBeUndefined();
+      await expect(store.delete(snapshot.id, snapshot)).resolves.toBeUndefined();
+      await expect(store.get(snapshot.id)).resolves.toMatchObject({ revision: 'rev-2', active: true });
+    });
+
     it('updates the subscription only while it is still that snapshot', async () => {
       const snapshot = subscription();
       await store.upsert(snapshot);

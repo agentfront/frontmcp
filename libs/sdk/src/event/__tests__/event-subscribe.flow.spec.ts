@@ -250,6 +250,18 @@ describe('events:subscribe', () => {
       expect(verify).toHaveBeenLastCalledWith(expect.objectContaining({ verifiedAt: stored?.verifiedAt }));
     });
 
+    it('stores a new revision on each refresh and keeps the creation time', async () => {
+      const first = await subscribe(scope, { arguments: { status: 'revision-case' } });
+      const stored = await subscriptionsOf(scope).store.get(first.id);
+
+      await subscribe(scope, { arguments: { status: 'revision-case' } });
+
+      const refreshed = await subscriptionsOf(scope).store.get(first.id);
+      expect(refreshed?.revision).toEqual(expect.any(String));
+      expect(refreshed?.revision).not.toBe(stored?.revision);
+      expect(refreshed?.createdAt).toBe(stored?.createdAt);
+    });
+
     it('replaces the secret and keeps the old one for the grace period', async () => {
       const first = await subscribe(scope, { arguments: { status: 'rotation-case' } });
       const newSecret = generateStandardWebhookSecret();

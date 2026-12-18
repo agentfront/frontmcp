@@ -62,6 +62,8 @@ export interface EventSubscriptionRecord {
   dialect: EventDialect;
   createdAt: number;
   updatedAt: number;
+  /** A random id each `events/subscribe` stores anew, so two refreshes in one millisecond differ; `update` keeps it. */
+  revision?: string;
   /** When the subscription ends, in Unix milliseconds; `null` for one that never expires. */
   expiresAt: number | null;
   verifiedAt: number | null;
@@ -101,7 +103,7 @@ export type EventSubscriptionPatch =
   EventSubscriptionChanges | ((current: EventSubscriptionRecord) => EventSubscriptionChanges);
 
 /** What one `events/subscribe` stored: a refresh, or a new subscription under the same id, stores another. */
-export type EventSubscriptionRevision = Pick<EventSubscriptionRecord, 'createdAt' | 'updatedAt'>;
+export type EventSubscriptionRevision = Pick<EventSubscriptionRecord, 'createdAt' | 'updatedAt' | 'revision'>;
 
 /** Stored subscriptions, shared by every node of a server. Reads leave out a subscription whose lifetime is over. */
 export interface EventSubscriptionStore {
@@ -162,7 +164,11 @@ function ttlOptionsOf(record: EventSubscriptionRecord): { ttlSeconds?: number } 
 /** Whether a stored subscription is the one `revision` names; any is, without a revision. */
 function isRevision(record: EventSubscriptionRecord, revision: EventSubscriptionRevision | undefined): boolean {
   if (!revision) return true;
-  return record.createdAt === revision.createdAt && record.updatedAt === revision.updatedAt;
+  return (
+    record.createdAt === revision.createdAt &&
+    record.updatedAt === revision.updatedAt &&
+    record.revision === revision.revision
+  );
 }
 
 /** The subscription id an index key ends with. */
