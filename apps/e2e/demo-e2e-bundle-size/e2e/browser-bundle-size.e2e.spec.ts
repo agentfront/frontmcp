@@ -225,8 +225,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +959 and +959: a client IP read in one spelling per address (normalizeIp, #1975)
   // Then +3,900 and +3,911: tasks/update through the tasks:update flow, with its WAG entry check (#2023)
   // Then +40 and +40: the events.subscriptions.setupLeaseMs setting and its default
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_504_464 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_511_676 },
+  // Then +652 and +652: forwarded headers taken only when they are a scheme and a host, and the request Host checks
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_505_116 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_512_328 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
