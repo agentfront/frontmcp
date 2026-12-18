@@ -2249,8 +2249,9 @@ and an `update` after the `delete` leaves `get` answering `null`.
 **Applies when:** the server is in `local` or `remote` mode, takes client assertions (`private_key_jwt`: CIMD clients
 whose document declares it, registered clients with a `jwks`/`jwks_uri`, `client_credentials` with a key), answers
 under a name other than loopback, and sets none of `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`,
-`auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`. 1.15.10
-logs `Auth takes client assertions (private_key_jwt) for the address each request names` at startup on such a server.
+`http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS` (with or without
+`auth.expectedAudience`). 1.15.10 logs `Auth takes client assertions (private_key_jwt) for the address each request
+names` at startup on such a server.
 Also applies when the config sets `future.strictRequestHost` (1.15.10), for BC2-210, BC2-211 and BC2-212 alike:
 
 ```bash
@@ -2268,8 +2269,13 @@ FRONTMCP_PUBLIC_URL=https://mcp.example.com   # or auth.local.issuer, or the hos
 1.15.10's `future.strictRequestHost` is now the default: remove the flag from `@FrontMcp` (a TypeScript config no
 longer compiles with it).
 
+A server that sets only `auth.expectedAudience` (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`
+or allowed hosts) takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists,
+whatever the Host: list each URL clients address assertions to, or set one of the settings above.
+
 **Verify:** a client assertion whose `aud` is `https://mcp.example.com/oauth/token` gets a token. Without the address,
-the token endpoint answers `invalid_client` and the server log says `client assertion refused`. The startup log has
+the token endpoint answers `invalid_client` and the server log says `client assertion refused`. With only
+`expectedAudience`, an assertion for the token endpoint on a Host it does not list answers `invalid_client`. The startup log has
 no warning naming `future.strictRequestHost`.
 
 #### BC2-211: Only local.issuer lets a server accept a token another server issued
