@@ -6,6 +6,7 @@
 import 'reflect-metadata';
 
 import { App, Job, JobContext, LogLevel, Workflow } from '../../../common';
+import { MAX_JOB_TIMER_MS } from '../../../common/metadata/job.metadata';
 import type { WorkflowMetadata, WorkflowStep } from '../../../common/metadata/workflow.metadata';
 import { type DirectMcpServer } from '../../../direct/direct.types';
 import { WorkflowTimeoutError } from '../../../errors/workflow.errors';
@@ -48,6 +49,15 @@ class SleepyJob extends JobContext {
   }
 }
 
+/** Runs until its attempt is aborted. */
+@Job({ name: 'hangs', inputSchema: {}, outputSchema: {} })
+class HangsJob extends JobContext {
+  async execute() {
+    await new Promise<void>((resolve) => this.signal?.addEventListener('abort', () => resolve()));
+    return {};
+  }
+}
+
 @Workflow({
   name: 'overruns',
   timeout: 150,
@@ -58,7 +68,7 @@ class SleepyJob extends JobContext {
 })
 class OverrunsWorkflow {}
 
-@App({ id: 'timeouts', name: 'Timeouts', jobs: [QuickJob, SleepyJob], workflows: [OverrunsWorkflow] })
+@App({ id: 'timeouts', name: 'Timeouts', jobs: [QuickJob, SleepyJob, HangsJob], workflows: [OverrunsWorkflow] })
 class TimeoutsApp {}
 
 describe('a workflow timeout', () => {
@@ -135,6 +145,22 @@ describe('a workflow timeout', () => {
     await expect(runWith([{ id: 'only', jobName: 'quick' }], undefined, 0)).resolves.toMatchObject({
       state: 'completed',
     });
+  });
+
+  it('stops a step without a timeout at a workflow timeout longer than one timer holds', async () => {
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    try {
+      const outcome = jest.fn();
+      run([{ id: 'only', jobName: 'hangs', timeout: 0 }], thirtyDaysMs).then(outcome, outcome);
+
+      await jest.advanceTimersByTimeAsync(MAX_JOB_TIMER_MS + 1);
+      expect(outcome).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(thirtyDaysMs - MAX_JOB_TIMER_MS);
+      expect(outcome).toHaveBeenCalledWith(expect.any(WorkflowTimeoutError));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('defaults to 10 minutes when neither sets a timeout', () => {

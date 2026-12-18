@@ -237,6 +237,17 @@ test.describe('Job and workflow run records E2E', () => {
       expect(result.json()).toMatchObject({ state: 'completed' });
     });
 
+    test('runs a workflow whose timeout is longer than one timer holds, its step without a timeout', async ({
+      mcp,
+    }) => {
+      await runEvents(mcp, true);
+
+      const result = await mcp.tools.call('execute_workflow', { name: 'thirty-day-limit' });
+
+      expect(result.json()).toMatchObject({ state: 'completed' });
+      expect(await runEvents(mcp, true)).toEqual(['sleepy ended']);
+    });
+
     test('reports a workflow whose steps every run fails on when the server starts', async ({ mcp, server }) => {
       expect(server.getLogs().join('\n')).toContain(
         'Workflow "dangling" fails every run: Step "a" depends on unknown step "missing"',

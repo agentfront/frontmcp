@@ -2,7 +2,6 @@ import { getAsyncContextMode } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type WorkflowExecutionResult } from '../../common/interfaces/workflow.interface';
-import { MAX_JOB_TIMER_MS } from '../../common/metadata/job.metadata';
 import {
   type WorkflowMetadata,
   type WorkflowStep,
@@ -15,7 +14,7 @@ import {
   WorkflowTimeoutError,
 } from '../../errors/workflow.errors';
 import { WorkloadEntryDisabledError } from '../../errors/workload.errors';
-import { toJobError } from '../../job/job-attempt';
+import { afterDelay, toJobError } from '../../job/job-attempt';
 import { type JobRegistryInterface } from '../../job/job.registry';
 import { WorkflowStepExecutor, type WorkflowStepExecutorExtra } from './workflow-step.executor';
 
@@ -129,17 +128,16 @@ export class WorkflowEngine {
 
     // Timeout handling: the run stops where it is when its `timeout` passes, as a cancel stops it. No step starts
     // after it, and the running steps' attempts are aborted with `WorkflowTimeoutError`, which those steps fail
-    // with; the steps that ended keep their results. `0` sets no limit. A timeout longer than a timer can hold is
-    // checked between steps only.
+    // with; the steps that ended keep their results. `0` sets no limit.
     const timeoutMs = this.metadata.timeout ?? this.defaultWorkflowTimeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS;
     const deadline = timeoutMs > 0 ? startedAt + timeoutMs : Number.POSITIVE_INFINITY;
     const stop = new AbortController();
     const followRun = () => stop.abort(this.signal?.reason);
     if (this.signal?.aborted) followRun();
     else this.signal?.addEventListener('abort', followRun, { once: true });
-    const timer =
-      timeoutMs > 0 && timeoutMs <= MAX_JOB_TIMER_MS
-        ? setTimeout(() => stop.abort(new WorkflowTimeoutError(this.metadata.name, timeoutMs)), timeoutMs)
+    const stopTimer =
+      timeoutMs > 0
+        ? afterDelay(timeoutMs, () => stop.abort(new WorkflowTimeoutError(this.metadata.name, timeoutMs)))
         : undefined;
     const stepExecutor = new WorkflowStepExecutor(this.jobRegistry, this.logger, {
       ...this.executorExtra,
@@ -294,7 +292,7 @@ export class WorkflowEngine {
     } finally {
       // A run that stopped ends once the attempts of its running steps did, as in a batch
       await Promise.allSettled(running.values());
-      clearTimeout(timer);
+      stopTimer?.();
       this.signal?.removeEventListener('abort', followRun);
     }
   }
