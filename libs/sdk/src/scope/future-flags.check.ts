@@ -11,6 +11,8 @@ export const REMOVED_FUTURE_FLAGS: Readonly<Record<string, string>> = {
   strictAvailableWhen: '#bc2-014-an-availablewhen-value-frontmcp-never-reports-fails-startup',
   uniqueEntryNames: '#bc2-015-two-available-entries-of-one-app-under-one-name-fail-startup',
   strictThrottleStorage: '#bc2-016-a-throttlestorage-with-keys-it-does-not-read-stops-startup',
+  // 1.15.10; it also turns on BC2-211 and BC2-212, which name it
+  strictRequestHost: '#bc2-210-a-server-whose-address-follows-the-request-takes-no-client-assertion',
 };
 
 /** `future` objects already checked: one server's config is shared by all its scopes. */

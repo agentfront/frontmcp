@@ -130,25 +130,26 @@ rg -n '2\.0|BC2-|BREAKING_CHANGES\.v2' server.log test-output.log
 and the opt-ins become the 2.0 defaults; 2.0 no longer accepts the flags (a JS or JSON config that sets one starts with
 a warning naming its entry, a TypeScript config fails to compile), so delete them once the tests pass.
 
-| On 1.15                                                  | Entry            |
-| -------------------------------------------------------- | ---------------- |
-| `future: { builtInHost: true }`                          | BC2-001          |
-| `future: { reservedClaims: true }`                       | BC2-007          |
-| `future: { finalizeHookAnswers: true }`                  | BC2-011          |
-| `future: { uniqueFlowNames: true }`                      | BC2-012          |
-| `future: { finalizeAfterStream: true }`                  | BC2-013          |
-| `future: { strictAvailableWhen: true }`                  | BC2-014          |
-| `future: { uniqueEntryNames: true }`                     | BC2-015          |
-| `future: { strictThrottleStorage: true }`                | BC2-016          |
-| `transport.sessions.missingSessionStatus: 400`           | BC2-020          |
-| `health.keepLegacyRoute: true`                           | BC2-021          |
-| `transport.http.preferEnvPort`, ConfigPlugin `applyPort` | BC2-022          |
-| `auth.foreignTokens: 'anonymous'`                        | BC2-023          |
-| `providerConfig.discoveryEnabled: true`                  | BC2-024          |
-| CachePlugin `singleFlight: true`, `keyBy: keyByGrants`   | BC2-046, BC2-047 |
-| `observability.tracing.exportFromEnv: true`              | BC2-048          |
-| Anthropic adapter `keepThinking: true`                   | BC2-049          |
-| Workflow `startStepsWhenReady: true`                     | BC2-050          |
+| On 1.15                                                  | Entry                     |
+| -------------------------------------------------------- | ------------------------- |
+| `future: { builtInHost: true }`                          | BC2-001                   |
+| `future: { reservedClaims: true }`                       | BC2-007                   |
+| `future: { finalizeHookAnswers: true }`                  | BC2-011                   |
+| `future: { uniqueFlowNames: true }`                      | BC2-012                   |
+| `future: { finalizeAfterStream: true }`                  | BC2-013                   |
+| `future: { strictAvailableWhen: true }`                  | BC2-014                   |
+| `future: { uniqueEntryNames: true }`                     | BC2-015                   |
+| `future: { strictThrottleStorage: true }`                | BC2-016                   |
+| `future: { strictRequestHost: true }` (1.15.10)          | BC2-210, BC2-211, BC2-212 |
+| `transport.sessions.missingSessionStatus: 400`           | BC2-020                   |
+| `health.keepLegacyRoute: true`                           | BC2-021                   |
+| `transport.http.preferEnvPort`, ConfigPlugin `applyPort` | BC2-022                   |
+| `auth.foreignTokens: 'anonymous'`                        | BC2-023                   |
+| `providerConfig.discoveryEnabled: true`                  | BC2-024                   |
+| CachePlugin `singleFlight: true`, `keyBy: keyByGrants`   | BC2-046, BC2-047          |
+| `observability.tracing.exportFromEnv: true`              | BC2-048                   |
+| Anthropic adapter `keepThinking: true`                   | BC2-049                   |
+| Workflow `startStepsWhenReady: true`                     | BC2-050                   |
 
 ## Phase 2: Bump the packages and apply the automatic fixes
 
@@ -240,7 +241,7 @@ Find the entries of an area:
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                                   |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209                                                                                  |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212                                                       |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208                                                                                                                                                                            |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
@@ -2240,6 +2241,88 @@ more than one instance shares the store, each of them is one atomic operation (a
 
 **Verify:** the project type-checks, two `delete` calls for one stored session answer `true` once and `false` once,
 and an `update` after the `delete` leaves `get` answering `null`.
+
+#### BC2-210: A server whose address follows the request takes no client assertion
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-210-a-server-whose-address-follows-the-request-takes-no-client-assertion)
+
+**Applies when:** the server is in `local` or `remote` mode, takes client assertions (`private_key_jwt`: CIMD clients
+whose document declares it, registered clients with a `jwks`/`jwks_uri`, `client_credentials` with a key), answers
+under a name other than loopback, and sets none of `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`,
+`auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`. 1.15.10
+logs `Auth takes client assertions (private_key_jwt) for the address each request names` at startup on such a server.
+Also applies when the config sets `future.strictRequestHost` (1.15.10), for BC2-210, BC2-211 and BC2-212 alike:
+
+```bash
+rg -n -uu -g '!node_modules' 'strictRequestHost'
+rg -n -uu -g '!node_modules' 'private_key_jwt|client_assertion|jwks_uri|clientCredentials|cimd'
+rg -n -uu -g '!node_modules' 'FRONTMCP_PUBLIC_URL|FRONTMCP_PUBLIC_HOST|issuer|expectedAudience|allowedHosts|FRONTMCP_ALLOWED_HOSTS'
+```
+
+**Change:** configure the address clients use (the owner's URL), the same on every replica:
+
+```bash
+FRONTMCP_PUBLIC_URL=https://mcp.example.com   # or auth.local.issuer, or the hosts in allowedHosts
+```
+
+1.15.10's `future.strictRequestHost` is now the default: remove the flag from `@FrontMcp` (a TypeScript config no
+longer compiles with it).
+
+**Verify:** a client assertion whose `aud` is `https://mcp.example.com/oauth/token` gets a token. Without the address,
+the token endpoint answers `invalid_client` and the server log says `client assertion refused`. The startup log has
+no warning naming `future.strictRequestHost`.
+
+#### BC2-211: Only local.issuer lets a server accept a token another server issued
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-211-only-localissuer-lets-a-server-accept-a-token-another-server-issued)
+
+**Applies when:** two or more `local` or `remote` servers with different `info.name`s share a signing key (one
+`JWT_SECRET`, or one `auth.local.signKey`), and a client sends one server's token to another. 1.15.10 logs
+`does not check which server issued a token` at startup on a server with a configured address and no
+`auth.local.issuer`:
+
+```bash
+rg -n -uu -g '!node_modules' 'JWT_SECRET|signKey|info:\s*\{|local:\s*\{'
+```
+
+**Change:** where the servers are meant to accept each other's tokens, set the same `auth.local.issuer` (the URL of the
+server users sign in on) on each of them. Where they are not, give each server its own `JWT_SECRET`. Remove
+`future.strictRequestHost` (1.15.10), now the default.
+
+```ts
+auth: { mode: 'local', local: { issuer: 'https://sign-in.example.com' } },
+```
+
+**Verify:** a token one server issued is refused by the other (401) unless both set that issuer, and each server still
+serves its own tokens.
+
+#### BC2-212: Transparent mode with several allowed hosts needs a configured audience
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-212-transparent-mode-with-several-allowed-hosts-needs-a-configured-audience)
+
+**Applies when:** the server is in `transparent` mode, sets neither `auth.expectedAudience` nor `FRONTMCP_PUBLIC_URL`
+nor `auth.audienceFromRequestHost`, and `http.security.dnsRebindingProtection.allowedHosts` (or
+`FRONTMCP_ALLOWED_HOSTS`) lists more than one host name, with ports and loopback names (`localhost`, `127.0.0.1`,
+`[::1]`) left out. 1.15.10 logs `Transparent auth takes the token audience from the host each request names` at
+startup on such a server:
+
+```bash
+rg -n -uu -g '!node_modules' "mode:\s*['\"]transparent|expectedAudience|audienceFromRequestHost|FRONTMCP_PUBLIC_URL|allowedHosts|FRONTMCP_ALLOWED_HOSTS"
+```
+
+**Change:** set `auth.expectedAudience` to the audience your identity provider puts in tokens for this server (the
+owner knows it; list each URL this one server answers under), or `FRONTMCP_PUBLIC_URL` to the URL clients use:
+
+```ts
+auth: { mode: 'transparent', provider: 'https://idp.example.com', expectedAudience: 'https://desk.example.com' },
+```
+
+Keep `auth.audienceFromRequestHost: true` only while migrating: it accepts a token for any host the request names.
+1.15.10's `future.strictRequestHost` is now the default (2.0 refuses to start where 1.15.10 took no audience): remove
+the flag.
+
+**Verify:** the server starts (without the setting: `TRANSPARENT_AUDIENCE_REQUIRED`, naming the hosts), a token for that
+audience is served, and a token whose `aud` names another listed host is refused (401).
 
 ### Removals
 

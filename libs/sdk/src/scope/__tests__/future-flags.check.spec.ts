@@ -28,17 +28,31 @@ describe('warnIfUnknownFutureFlags', () => {
     ]);
   });
 
-  it('covers the eight removed flags', () => {
+  it('covers the nine removed flags', () => {
     expect(Object.keys(REMOVED_FUTURE_FLAGS).sort()).toEqual([
       'builtInHost',
       'finalizeAfterStream',
       'finalizeHookAnswers',
       'reservedClaims',
       'strictAvailableWhen',
+      'strictRequestHost',
       'strictThrottleStorage',
       'uniqueEntryNames',
       'uniqueFlowNames',
     ]);
+  });
+
+  it('names the entry of future.strictRequestHost (1.15.10), set true or false', () => {
+    for (const value of [true, false]) {
+      const warn = jest.fn();
+
+      warnIfUnknownFutureFlags({ logger: { warn }, future: { strictRequestHost: value } });
+
+      expect(warn.mock.calls.map(([message]) => message)).toEqual([
+        'future.strictRequestHost is no longer an option: its behaviour is the default in 2.0, so the setting is ' +
+          `ignored. Remove it from @FrontMcp. See ${CATALOG}#bc2-210-a-server-whose-address-follows-the-request-takes-no-client-assertion`,
+      ]);
+    }
   });
 
   it('names a key that never was a flag as not an option', () => {
@@ -77,13 +91,18 @@ describe('a removed future flag in the server config', () => {
   const config = {
     info: { name: 'future-flags', version: '1.0.0' },
     apps: [DeskApp],
-    future: { uniqueEntryNames: false, strictThrottleStorage: true, builtInHost: true },
+    future: { uniqueEntryNames: false, strictThrottleStorage: true, builtInHost: true, strictRequestHost: false },
   } as unknown as FrontMcpConfigInput;
 
   it('passes validation and stays in the parsed config', () => {
     const parsed = frontMcpMetadataSchema.parse(config) as { future?: Record<string, unknown> };
 
-    expect(parsed.future).toEqual({ uniqueEntryNames: false, strictThrottleStorage: true, builtInHost: true });
+    expect(parsed.future).toEqual({
+      uniqueEntryNames: false,
+      strictThrottleStorage: true,
+      builtInHost: true,
+      strictRequestHost: false,
+    });
   });
 
   it('starts the server with one warning per flag', async () => {
@@ -97,6 +116,7 @@ describe('a removed future flag in the server config', () => {
       expect(lines.filter((line) => line.includes('future.uniqueEntryNames is no longer an option'))).toHaveLength(1);
       expect(lines.filter((line) => line.includes('#bc2-016-a-throttlestorage'))).toHaveLength(1);
       expect(lines.filter((line) => line.includes('future.builtInHost is no longer an option'))).toHaveLength(1);
+      expect(lines.filter((line) => line.includes('future.strictRequestHost is no longer an option'))).toHaveLength(1);
     } finally {
       warn.mockRestore();
       await instance.shutdown();
