@@ -55,6 +55,7 @@ import {
   wagRegistryMacKey,
   type AssertionGrantsOptions,
   type AuthorizationStore,
+  type ClientAssertionAddress,
   type ClientAssertionInput,
   type ConsentStore,
   type DcrRegistryConfig,
@@ -952,13 +953,28 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       getPinnedPublicUrl() === undefined &&
       !this.publicHostPinned;
     if (!followsRequest || !isOrchestratedMode(options) || options.expectedAudience === undefined) return issuer;
+    return [...new Set<string>([issuer, this.issuer, ...this.expectedAudienceIssuers()])];
+  }
+
+  /** This server's issuer on each origin `expectedAudience` names, in local and remote mode. */
+  private expectedAudienceIssuers(): string[] {
+    const options = this.options;
+    if (!isOrchestratedMode(options) || options.expectedAudience === undefined) return [];
     const listed = Array.isArray(options.expectedAudience) ? options.expectedAudience : [options.expectedAudience];
-    const accepted = new Set<string>([issuer, this.issuer]);
-    for (const audience of listed) {
+    return listed.flatMap((audience) => {
       const origin = originOf(audience);
-      if (origin) accepted.add(`${origin}${this.scope.fullPath}`);
-    }
-    return [...accepted];
+      return origin ? [`${origin}${this.scope.fullPath}`] : [];
+    });
+  }
+
+  /** What a token request tells the client assertion audience rule: only configuration, never the Host alone (BC2-210). */
+  clientAssertionAddress(request: ServerRequest): ClientAssertionAddress {
+    return {
+      requestIssuer: this.issuerFor(request),
+      issuerPinned: this.isIssuerPinned(),
+      allowedHostsChecked: !!checkedAllowedHosts(this.scope)?.length,
+      audienceIssuers: this.expectedAudienceIssuers(),
+    };
   }
 
   /**

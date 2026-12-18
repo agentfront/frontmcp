@@ -442,6 +442,22 @@ describe('client_credentials with private_key_jwt on a server that names no addr
 
     expect(answer.status).toBe(200);
   });
+
+  it('refuses an assertion for the token endpoint on a Host that expectedAudience does not name', async () => {
+    const server = await serverWith({ extra: { expectedAudience: RESOURCE } });
+
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
+    expect(answer.body['access_token']).toBeUndefined();
+  });
+
+  it('takes an assertion for the token endpoint on the address expectedAudience names, under any Host', async () => {
+    const server = await serverWith({ extra: { expectedAudience: RESOURCE } });
+
+    expect((await tokenUnder(server, HOST, TOKEN_ENDPOINT)).status).toBe(200);
+    expect((await tokenUnder(server, OTHER_HOST, TOKEN_ENDPOINT)).status).toBe(200);
+  });
 });
 
 describe('the machine principal on tools', () => {

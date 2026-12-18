@@ -7,8 +7,12 @@ const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
 export interface ClientAssertionAddress {
   /** The issuer this server names for the request: the pinned one, else the request's own. */
   requestIssuer: string;
-  /** Whether configuration names this server's address (issuer, public URL or host, expectedAudience, allowed hosts). */
-  addressConfigured: boolean;
+  /** Whether `local.issuer`, `FRONTMCP_PUBLIC_URL` or `FRONTMCP_PUBLIC_HOST` pins the issuer. */
+  issuerPinned: boolean;
+  /** Whether DNS-rebinding protection checks the request Host against listed allowed hosts. */
+  allowedHostsChecked: boolean;
+  /** This server's issuer on each origin `auth.expectedAudience` names (local and remote mode). */
+  audienceIssuers: readonly string[];
 }
 
 /** Where the token request was sent. */
@@ -19,9 +23,12 @@ export interface ClientAssertionEndpoint {
   requestEndpoint: string;
 }
 
-/** The issuers an assertion may name: the request's when configuration or a loopback address vouches for it. */
+/** The issuers an assertion may name: the request's when configuration or loopback vouches, else expectedAudience's. */
 export function clientAssertionIssuers(address: ClientAssertionAddress): string[] {
-  return address.addressConfigured || isLoopbackUrl(address.requestIssuer) ? [address.requestIssuer] : [];
+  if (address.issuerPinned || address.allowedHostsChecked || isLoopbackUrl(address.requestIssuer)) {
+    return [address.requestIssuer];
+  }
+  return [...address.audienceIssuers];
 }
 
 /** Each issuer, its origin's token endpoint, and the request's token endpoint on that host; empty refuses them all. */

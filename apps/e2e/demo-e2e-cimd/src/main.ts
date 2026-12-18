@@ -8,6 +8,8 @@ const port = Number.isNaN(parsedPort) ? 3150 : parsedPort;
 // DNS_REBINDING_PROTECTION=off answers any Host, so the server's address follows the request (as behind a proxy that
 // forwards every Host): e2e/cimd-private-key-jwt.e2e.spec.ts
 const hostCheckOff = process.env['DNS_REBINDING_PROTECTION'] === 'off';
+// EXPECTED_AUDIENCE names the server's address by auth.expectedAudience alone: e2e/cimd-private-key-jwt.e2e.spec.ts
+const expectedAudience = process.env['EXPECTED_AUDIENCE'];
 
 /**
  * Demo server for CIMD (Client ID Metadata Documents) E2E testing.
@@ -24,6 +26,7 @@ const hostCheckOff = process.env['DNS_REBINDING_PROTECTION'] === 'off';
   http: { port, ...(hostCheckOff && { security: { dnsRebindingProtection: { enabled: false } } }) },
   auth: {
     mode: 'local',
+    ...(expectedAudience && { expectedAudience }),
     cimd: {
       enabled: true,
       security: {
