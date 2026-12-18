@@ -292,8 +292,7 @@ describe('Events delivery E2E', () => {
     await new Promise<void>((resolve) => callback.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${(callback.address() as AddressInfo).port}/hooks/mcp`;
     try {
-      const replica = await connectAs('kim');
-      const otherReplica = await connectAs('kim');
+      const [replica, otherReplica] = await Promise.all([connectAs('kim'), connectAs('kim')]);
       const args = { region: 'concurrent' };
 
       const replies = await Promise.all([
