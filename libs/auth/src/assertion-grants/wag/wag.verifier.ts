@@ -151,7 +151,7 @@ export class WagVerifier {
     } catch {
       throw new WagError('malformed');
     }
-    const found = this.entryFor(unverified, await this.candidatesFor(unverified['iss']));
+    const found = this.entryFor(unverified, await this.candidatesFor(unverified));
     const timing = { keyFetchMs: 0 };
     try {
       return await this.verifyUnder(found, check, timing, unverified);
@@ -172,10 +172,18 @@ export class WagVerifier {
   }
 
   /** The static entries and the stored entries on the grant's issuer, apart by status. */
-  private async candidatesFor(iss: unknown): Promise<WagCandidates> {
+  private async candidatesFor(claims: Claims): Promise<WagCandidates> {
     const { registry, issuers } = this.options;
+    const iss = claims['iss'];
     if (!registry || typeof iss !== 'string') return { live: issuers, pending: [], disabled: [] };
-    const stored = await registry.entriesFor(iss);
+    let stored: readonly WagGrantEntry[];
+    try {
+      stored = await registry.entriesFor(iss);
+    } catch (error) {
+      // No stored entry may overlap a static one, so a grant a static entry matches needs no stored record
+      if (this.findIn(issuers, claims)) return { live: issuers, pending: [], disabled: [] };
+      throw error;
+    }
     const withStatus = (status: WagEntryStatus) =>
       stored.filter((entry) => (registry.statusOf(entry) ?? 'active') === status);
     return {
@@ -235,7 +243,7 @@ export class WagVerifier {
 
   /** The entry the verified claims reach in a fresh lookup; refused when it is another entry or another version. */
   private async entryAfterFetch(before: WagGrantEntry, payload: Claims): Promise<WagGrantEntry> {
-    const after = this.entryFor(payload, await this.candidatesFor(payload['iss'])).entry;
+    const after = this.entryFor(payload, await this.candidatesFor(payload)).entry;
     if (after === before) return after;
     if (after.id !== before.id || after.version !== before.version) throw new WagError('untrusted_issuer');
     return after;

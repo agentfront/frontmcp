@@ -924,6 +924,40 @@ describe('WagRegistry unreadable records', () => {
 
     await expect(verifier.verify({ assertion, audience: AS })).rejects.toBeInstanceOf(RegistryUnreadableError);
   });
+
+  it("redeems a static entry's grant when its issuer's record cannot be read, and fails closed for stored ones", async () => {
+    const staticEntry: WagGrantEntry = {
+      profile: 'wag',
+      id: 'deployed',
+      issuer: WIP,
+      jwks: { keys: [publicJwk] },
+      match: { claim: 'workspace', value: 'static' },
+    } as WagGrantEntry;
+    const { registry, store } = await harness({ staticEntries: [staticEntry] });
+    await registry.add(admin(), adminEntry({ id: 'stored', match: { claim: 'workspace', value: 'stored' } }));
+    await store.set(wagRegistryIssuerKey(WIP), 'not json');
+    const verifier = new WagVerifier({ issuers: [staticEntry], registry });
+    const grantFor = async (workspace: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      return new SignJWT({
+        iss: WIP,
+        sub: 'agent-7',
+        aud: AS,
+        jti: `j-${workspace}`,
+        iat: now,
+        exp: now + 60,
+        workspace,
+      })
+        .setProtectedHeader({ alg: 'ES256', kid: 'k1', typ: 'oauth-wag+jwt' })
+        .sign(signingKey);
+    };
+
+    const redeemed = await verifier.verify({ assertion: await grantFor('static'), audience: AS });
+    expect(redeemed.entry.id).toBe('deployed');
+    await expect(verifier.verify({ assertion: await grantFor('stored'), audience: AS })).rejects.toBeInstanceOf(
+      RegistryUnreadableError,
+    );
+  });
 });
 
 describe('WagRegistry startup', () => {

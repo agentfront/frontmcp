@@ -1,7 +1,7 @@
 /**
  * A local-mode server with a WAG registry (auth.assertionGrants.registry) on shared token storage: Redis (REDIS_URL),
  * or SQLite when SQLITE_PATH is set. FRONTMCP_PUBLIC_URL and JWT_SECRET come from the test. STATIC_WAG_JWKS adds a
- * static wag entry on STATIC_WAG_ISSUER; WAG_REGISTRY_PREVIOUS_SECRETS (comma-separated) sets registry.previousSecrets.
+ * static wag entry on STATIC_WAG_ISSUER, matching STATIC_WAG_WORKSPACE when set; WAG_REGISTRY_PREVIOUS_SECRETS (comma-separated) sets registry.previousSecrets.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
@@ -10,6 +10,7 @@ import { WagRegistryApp } from './apps/wag-registry';
 const port = parseInt(process.env['PORT'] ?? '50300', 10);
 const sqlitePath = process.env['SQLITE_PATH'];
 const staticJwks = process.env['STATIC_WAG_JWKS'];
+const staticWorkspace = process.env['STATIC_WAG_WORKSPACE'];
 const previousSecrets = process.env['WAG_REGISTRY_PREVIOUS_SECRETS']?.split(',');
 
 @FrontMcp({
@@ -33,6 +34,7 @@ const previousSecrets = process.env['WAG_REGISTRY_PREVIOUS_SECRETS']?.split(',')
               id: 'deployed',
               issuer: process.env['STATIC_WAG_ISSUER'] ?? 'https://static.wag-registry.example.test',
               jwks: JSON.parse(staticJwks),
+              ...(staticWorkspace && { match: { claim: 'workspace', value: staticWorkspace } }),
             },
           ]
         : [],
