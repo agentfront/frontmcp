@@ -6,7 +6,7 @@
  */
 import 'reflect-metadata';
 
-import { CimdService, type ClientMetadataDocument } from '@frontmcp/auth';
+import { CimdService, deriveAuthorizationId, type ClientMetadataDocument } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -20,6 +20,8 @@ import {
   postForm,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { type Scope } from '../../scope/scope.instance';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 @Tool({ name: 'list_tickets', inputSchema: {} })
 class ListTicketsTool extends ToolContext {
@@ -153,6 +155,48 @@ function atClient(response: Response, client: Client): URLSearchParams | undefin
   return `${target.origin}${target.pathname}` === client.redirectUri ? target.searchParams : undefined;
 }
 
+function localAuthOf(server: TestFetchServer): LocalPrimaryAuth {
+  return (server.instance.getScopes()[0] as Scope).auth as unknown as LocalPrimaryAuth;
+}
+
+/** Holds each read of a federated session until `count` reads wait, so the submissions load it together. */
+function loadSessionTogether(localAuth: LocalPrimaryAuth, count: number): { pendingAuthId?: string } {
+  const store = localAuth.federatedSessionStore;
+  const read = store.get.bind(store);
+  const loaded: { pendingAuthId?: string } = {};
+  let waiting = 0;
+  let releaseAll: () => void = () => undefined;
+  const allWaiting = new Promise<void>((resolve) => (releaseAll = resolve));
+  jest.spyOn(store, 'get').mockImplementation(async (id) => {
+    const session = await read(id);
+    loaded.pendingAuthId ??= session?.pendingAuthId;
+    waiting += 1;
+    if (waiting >= count) releaseAll();
+    await allWaiting;
+    return session;
+  });
+  return loaded;
+}
+
+/** Holds the first claim (delete) of a federated session until a second one has run, so the later caller wins. */
+function claimSecondFirst(localAuth: LocalPrimaryAuth): void {
+  const store = localAuth.federatedSessionStore;
+  const remove = store.delete.bind(store);
+  let secondClaimed: () => void = () => undefined;
+  const secondDone = new Promise<void>((resolve) => (secondClaimed = resolve));
+  let claims = 0;
+  jest.spyOn(store, 'delete').mockImplementation(async (id) => {
+    claims += 1;
+    if (claims === 1) {
+      await secondDone;
+      return remove(id);
+    }
+    const removed = await remove(id);
+    secondClaimed();
+    return removed;
+  });
+}
+
 async function approvalPage(response: Response): Promise<string> {
   expect(response.status).toBe(200);
   const html = await response.text();
@@ -238,6 +282,68 @@ describe('remote mode asks the user to approve a client the operator did not lis
     expect(params?.get('state')).toBe('st');
     expect(params?.has('code')).toBe(false);
     expect(approvedAfter.status).toBe(400);
+  });
+
+  it('lets a denial sent with an approval end the sign-in alone, with its provider tokens discarded', async () => {
+    const server = await remoteServer({ consent: { enabled: true } });
+    const localAuth = localAuthOf(server);
+    const browser = new CookieJar();
+    const html = await (await signIn(server, ACME, browser)).text();
+    const loaded = loadSessionTogether(localAuth, 2);
+
+    const [approved, denied] = await Promise.all([
+      submit(server, html, browser, { tools: ['list_tickets'] }),
+      submit(server, html, browser, { action: 'deny' }),
+    ]);
+
+    expect(atClient(denied, ACME)?.get('error')).toBe('access_denied');
+    expect(approved.status).toBe(400);
+    expect(approved.headers.get('location')).toBeNull();
+    expect(await localAuth.orchestratedTokenStore.getProviderIds(`pending:${loaded.pendingAuthId}`)).toEqual([]);
+    // The losing approval is not remembered: the next sign-in asks again
+    const again = await signIn(server, ACME, new CookieJar());
+    expect(again.status).toBe(200);
+    expect(atClient(again, ACME)).toBeUndefined();
+  });
+
+  it('discards the provider tokens of an approved sign-in whose code could not be stored', async () => {
+    const server = await remoteServer();
+    const localAuth = localAuthOf(server);
+    const browser = new CookieJar();
+    const html = await approvalPage(await signIn(server, ACME, browser));
+    const loaded = loadSessionTogether(localAuth, 1);
+    jest.spyOn(localAuth, 'createAuthorizationCode').mockRejectedValueOnce(new Error('store down'));
+
+    const approved = await submit(server, html, browser);
+
+    expect(atClient(approved, ACME)).toBeUndefined();
+    expect(await localAuth.orchestratedTokenStore.getProviderIds(`pending:${loaded.pendingAuthId}`)).toEqual([]);
+  });
+
+  it('lets an approval sent with a denial end the sign-in alone, its token keeping the provider tokens', async () => {
+    const server = await remoteServer({ consent: { enabled: true } });
+    const localAuth = localAuthOf(server);
+    const browser = new CookieJar();
+    const html = await (await signIn(server, ACME, browser)).text();
+    loadSessionTogether(localAuth, 2);
+    claimSecondFirst(localAuth);
+
+    const [approved, denied] = await Promise.all([
+      submit(server, html, browser, { tools: ['list_tickets'] }),
+      submit(server, html, browser, { action: 'deny' }),
+    ]);
+
+    const code = atClient(approved, ACME)?.get('code') ?? '';
+    expect(denied.status).toBe(400);
+    expect(denied.headers.get('location')).toBeNull();
+    const tokens = await exchangeCode(
+      server.handler,
+      { code, clientId: ACME.clientId, redirectUri: ACME.redirectUri },
+      HOST,
+    );
+    expect(tokens.status).toBe(200);
+    const authorizationId = deriveAuthorizationId(String(tokens.body['access_token']));
+    expect(await localAuth.orchestratedTokenStore.getProviderIds(authorizationId)).toEqual(['idp']);
   });
 
   it('refuses an approval without the token of the page it answers', async () => {

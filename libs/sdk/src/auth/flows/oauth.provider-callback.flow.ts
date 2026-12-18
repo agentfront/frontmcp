@@ -34,6 +34,7 @@ import {
   type ProviderPkce,
   type ProviderTokens,
   type ProviderUserInfo,
+  type RememberedConsentRecord,
   type SubjectOrigin,
   type UserStoreOwner,
 } from '@frontmcp/auth';
@@ -338,7 +339,10 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     if (clientDenied) {
       this.logger.info('The user denied the client on the approval page');
-      await this.abandon(session);
+      if (!(await this.abandon(session))) {
+        this.respondSessionEnded();
+        return;
+      }
       this.respondToClient(session, {
         error: 'access_denied',
         error_description: 'The user did not approve the client',
@@ -895,6 +899,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const approvalNeeded = await this.needsClientApproval(session, consentUser, rememberConsent, consent !== undefined);
 
     let selectedToolIds: string[] | undefined;
+    let consentToRemember: RememberedConsentRecord | undefined;
     if (consentEnabled) {
       const { availableToolIds } = projectConsentTools(this.scope, consentConfig?.excludedTools);
 
@@ -965,21 +970,15 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           return;
         }
 
-        // Persist the selection so a later federated login for the same
-        // (user, client) can reuse it. Best-effort: a store failure must not
-        // block minting. No PII — opaque subject, client id, and tool ids only.
+        // Remembered once the sign-in is claimed, so a submission that loses the claim leaves no consent behind
         if (canRemember) {
-          try {
-            await localAuth.consentStore.set({
-              ...consentRecordUser(consentUser),
-              clientId: session.clientId,
-              selectedToolIds: submitted,
-              seenToolIds: availableToolIds,
-              updatedAt: Date.now(),
-            });
-          } catch (err) {
-            this.logger.warn('rememberConsent (federated): failed to persist selection', err);
-          }
+          consentToRemember = {
+            ...consentRecordUser(consentUser),
+            clientId: session.clientId,
+            selectedToolIds: submitted,
+            seenToolIds: availableToolIds,
+            updatedAt: Date.now(),
+          };
         }
 
         // Consented set = selection ∪ always available excludedTools.
@@ -1019,9 +1018,17 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       },
     });
 
+    // Only the first of an approval and a denial of this session acts on its provider credentials
+    if (!(await localAuth.federatedSessionStore.delete(session.id))) {
+      this.respondSessionEnded();
+      return;
+    }
+    if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
+    if (consent !== undefined && rememberConsent) await this.rememberClientApproval(session, consentUser);
+
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
-    const code = await localAuth.createAuthorizationCode({
+    const issuing = localAuth.createAuthorizationCode({
       clientId: session.clientId,
       redirectUri: session.redirectUri,
       scopes: session.scopes,
@@ -1046,12 +1053,11 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       clientAuthMethod: session.clientAuthMethod,
       customClaims,
     });
-
-    // Delete the federated session (no longer needed)
-    const sessionStore = localAuth.federatedSessionStore;
-    if (sessionStore) {
-      await sessionStore.delete(session.id);
-    }
+    // The claimed session is gone, so nothing else would discard its credentials
+    const code = await issuing.catch(async (err: unknown) => {
+      await this.discardSignIn(session);
+      throw err;
+    });
 
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
@@ -1117,26 +1123,43 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     remember: boolean,
     submitted: boolean,
   ): Promise<boolean> {
-    const metadataAuth = this.scope.metadata.auth;
-    if (!metadataAuth || !isRemoteMode(metadataAuth) || isListedClient(this.scope, session.clientId)) return false;
-    const approvals = this.getLocalAuth().clientApprovalStore;
+    if (submitted || !this.asksClientApproval(session)) return false;
     try {
-      if (submitted) {
-        if (remember) {
-          await approvals.set({
-            ...consentRecordUser(user),
-            clientId: session.clientId,
-            selectedToolIds: [],
-            seenToolIds: [],
-            updatedAt: Date.now(),
-          });
-        }
-        return false;
-      }
-      return !remember || !(await approvals.get(user, session.clientId));
+      return !remember || !(await this.getLocalAuth().clientApprovalStore.get(user, session.clientId));
     } catch (err) {
       this.logger.warn('Client approval: the approval store failed', err);
-      return !submitted;
+      return true;
+    }
+  }
+
+  /** Whether remote mode asks the user to approve this client: one the operator did not list. */
+  private asksClientApproval(session: FederatedAuthSession): boolean {
+    const metadataAuth = this.scope.metadata.auth;
+    return !!metadataAuth && isRemoteMode(metadataAuth) && !isListedClient(this.scope, session.clientId);
+  }
+
+  /** Remember the approval of a claimed sign-in; a store failure is logged and does not block the code. */
+  private async rememberClientApproval(session: FederatedAuthSession, user: UserStoreOwner): Promise<void> {
+    if (!this.asksClientApproval(session)) return;
+    try {
+      await this.getLocalAuth().clientApprovalStore.set({
+        ...consentRecordUser(user),
+        clientId: session.clientId,
+        selectedToolIds: [],
+        seenToolIds: [],
+        updatedAt: Date.now(),
+      });
+    } catch (err) {
+      this.logger.warn('Client approval: the approval store failed', err);
+    }
+  }
+
+  /** Remember the tool selection of a claimed sign-in; a store failure is logged and does not block the code. */
+  private async rememberConsentSelection(record: RememberedConsentRecord): Promise<void> {
+    try {
+      await this.getLocalAuth().consentStore.set(record);
+    } catch (err) {
+      this.logger.warn('rememberConsent (federated): failed to persist selection', err);
     }
   }
 
@@ -1234,11 +1257,23 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     return `user:${hash.substring(0, 16)}`;
   }
 
-  /** End a federated sign-in that won't complete: drop its session and pending authorization. */
-  private async abandon(session: FederatedAuthSession): Promise<void> {
+  /** Ends a sign-in that won't complete; its credentials are discarded only when this call claims its session. */
+  private async abandon(session: FederatedAuthSession): Promise<boolean> {
     const localAuth = this.getLocalAuth();
     try {
-      await localAuth.federatedSessionStore?.delete(session.id);
+      if (!(await localAuth.federatedSessionStore.delete(session.id))) return false;
+    } catch (err) {
+      this.logger.warn(`Failed to end an abandoned federated sign-in: ${err instanceof Error ? err.message : err}`);
+      return false;
+    }
+    await this.discardSignIn(session);
+    return true;
+  }
+
+  /** Drop the pending authorization and provider tokens of a claimed sign-in that issues no code. */
+  private async discardSignIn(session: FederatedAuthSession): Promise<void> {
+    const localAuth = this.getLocalAuth();
+    try {
       await localAuth.authorizationStore.deletePendingAuthorization(session.pendingAuthId);
     } catch (err) {
       this.logger.warn(
@@ -1246,6 +1281,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       );
     }
     await localAuth.discardPendingProviderTokens(session.pendingAuthId);
+  }
+
+  /** Answer a submission for a sign-in that a concurrent approval or denial already ended. */
+  private respondSessionEnded(): void {
+    this.respond(
+      this.htmlPage(this.renderErrorPage('invalid_request', 'Authentication session expired. Please try again.'), 400),
+    );
   }
 
   /**

@@ -240,7 +240,7 @@ Find the entries of an area:
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                                   |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206                                                                                           |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209                                                                                  |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208                                                                                                                                                                            |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
@@ -2222,6 +2222,24 @@ key start again after the upgrade.
 
 **Verify:** a request from the address each comparison names takes the branch it took in 1.x, on an IPv4 and on a
 dual-stack listener.
+
+#### BC2-209: FederatedAuthSessionStore.delete answers whether it removed the session
+
+**Package:** `@frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-209-federatedauthsessionstoredelete-answers-whether-it-removed-the-session)
+
+**Applies when:** the project has a class of its own that implements `FederatedAuthSessionStore`:
+
+```bash
+rg -n "FederatedAuthSessionStore"
+```
+
+**Change:** make its `delete(id)` resolve to `true` when it removed the session and `false` when there was none, and
+make its `update(session)` write only while the session is still stored, so it never brings back a removed one. Where
+more than one instance shares the store, each of them is one atomic operation (a conditional write such as Redis
+`SET ... XX` for `update`).
+
+**Verify:** the project type-checks, two `delete` calls for one stored session answer `true` once and `false` once,
+and an `update` after the `delete` leaves `get` answering `null`.
 
 ### Removals
 

@@ -16,7 +16,14 @@
  * read, and sealed at its next write.
  */
 
-import { hkdfSha256, TypedStorage, type NamespacedStorage, type StorageAdapter } from '@frontmcp/utils';
+import {
+  hkdfSha256,
+  StorageNotSupportedError,
+  TypedStorage,
+  type NamespacedStorage,
+  type SetOptions,
+  type StorageAdapter,
+} from '@frontmcp/utils';
 
 import {
   fromSessionRecord,
@@ -73,7 +80,13 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
   }
 
   async update(session: FederatedAuthSession): Promise<void> {
-    await this.put(session);
+    try {
+      await this.put(session, { ifExists: true });
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      // Best effort on a store without conditional writes (Cloudflare KV), like its delete answer
+      if (await this.storage.exists(this.key(session.id))) await this.put(session);
+    }
   }
 
   async get(id: string): Promise<FederatedAuthSession | null> {
@@ -97,17 +110,17 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
     return fromSessionRecord(record);
   }
 
-  async delete(id: string): Promise<void> {
-    await this.storage.delete(this.key(id));
+  async delete(id: string): Promise<boolean> {
+    return this.storage.delete(this.key(id));
   }
 
-  private async put(session: FederatedAuthSession): Promise<void> {
+  private async put(session: FederatedAuthSession, options: SetOptions = {}): Promise<void> {
     const record = toSessionRecord(session);
     const ttlSeconds = this.calculateTtl(record.expiresAt);
     const stored: StoredFederatedAuthSession = this.encryptionKey
       ? { sealed: encryptRecord(this.keyFor(session.id, this.encryptionKey), record) }
       : record;
-    await this.storage.set(this.key(session.id), stored, ttlSeconds ? { ttlSeconds } : undefined);
+    await this.storage.set(this.key(session.id), stored, ttlSeconds ? { ...options, ttlSeconds } : options);
   }
 
   /** The stored record, decrypted when sealed; null when it cannot be decrypted. */

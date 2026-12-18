@@ -1341,5 +1341,16 @@
     "old": "// 1.x: an IPv4 client on a dual-stack listener\npartitionBy: (ctx) => (ctx.clientIp === '::ffff:203.0.113.9' ? 'office' : (ctx.clientIp ?? 'unknown'));",
     "new": "// 2.0: the same client is 203.0.113.9 on every listener\npartitionBy: (ctx) => (ctx.clientIp === '203.0.113.9' ? 'office' : (ctx.clientIp ?? 'unknown'));",
     "migration": "In 1.x the client IP of a request (`metadata.clientIp`, the `clientIp` a `partitionBy` function receives, and the key of `partitionBy: 'ip'`) is the address as the socket or the trusted forwarded header wrote it, so one IPv4 client on a dual-stack listener is `::ffff:203.0.113.9` and on an IPv4 listener `203.0.113.9`, and one IPv6 client may be `2001:DB8:0:0:0:0:0:1` or `2001:db8::1`: two rate-limit buckets for one client (#1975). In 2.0 an IPv4-mapped IPv6 address is read as its IPv4 address (`203.0.113.9`), and any other IPv6 address in its RFC 5952 form: lower case, no leading zeros, the longest run of zero groups as `::`, without brackets; a zone id is kept as written. Unchanged: which addresses are accepted, and `throttle.ipFilter` rules, which already matched a mapped address as its IPv4 address. To prepare: in code that compares `metadata.clientIp` or a `partitionBy` function's `clientIp` with a written address, write the address in that form; counts kept under a 1.x key start again after the upgrade."
+  },
+  {
+    "id": "BC2-209",
+    "title": "FederatedAuthSessionStore.delete answers whether it removed the session",
+    "package": "@frontmcp/auth",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "async delete(id: string): Promise<void> {\n  await this.sessions.delete(id);\n}\n\nasync update(session: FederatedAuthSession): Promise<void> {\n  this.sessions.set(session.id, session);\n}",
+    "new": "async delete(id: string): Promise<boolean> {\n  return this.sessions.delete(id);\n}\n\nasync update(session: FederatedAuthSession): Promise<void> {\n  if (this.sessions.has(session.id)) this.sessions.set(session.id, session);\n}",
+    "migration": "In 1.x `FederatedAuthSessionStore.delete(id)` resolves to `void`. In 2.0 it resolves to `true` when it removed the session and `false` when there was none, and the SDK ends a federated sign-in only for the caller whose `delete` answered `true`: of an approval and a denial sent together, the other gets a 400 (#2035). `update(session)` now writes only while the session is still stored, so a provider callback that loaded the session before another request removed it cannot bring it back and issue a second code. `InMemoryFederatedAuthSessionStore` and `StorageFederatedAuthSessionStore` work this way. To prepare: a class of your own that implements `FederatedAuthSessionStore` returns whether it removed the session, and its `update` leaves a removed session removed (a conditional write such as Redis `SET ... XX`), atomically where more than one instance shares the store."
   }
 ]

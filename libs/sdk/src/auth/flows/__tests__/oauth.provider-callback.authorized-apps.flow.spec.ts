@@ -56,10 +56,12 @@ function completedSession(overrides: Partial<FederatedAuthSession>): FederatedAu
 async function complete(session: FederatedAuthSession, authOptions: Record<string, unknown>) {
   const scope = createMockScopeEntry({ auth: authOptions as never, apps: APPS });
   const createAuthorizationCode = jest.fn(async (_params: { authorizedAppIds?: string[] }) => 'minted-code');
+  const federatedSessionStore = new InMemoryFederatedAuthSessionStore();
+  await federatedSessionStore.store(session);
   const localAuth = Object.create(LocalPrimaryAuth.prototype) as object;
   Object.defineProperties(localAuth, {
     options: { value: authOptions, configurable: true },
-    federatedSessionStore: { value: new InMemoryFederatedAuthSessionStore(), configurable: true },
+    federatedSessionStore: { value: federatedSessionStore, configurable: true },
     providerConfigs: { value: new Map(), configurable: true },
     issuer: { value: 'http://localhost:3001', configurable: true },
     issuerFor: { value: () => 'http://localhost:3001', configurable: true },
