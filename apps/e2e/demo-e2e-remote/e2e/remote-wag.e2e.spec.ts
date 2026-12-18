@@ -18,6 +18,11 @@ let bearerRemote: TestServer | null = null;
 let dpopRemote: TestServer | null = null;
 const bearerGatewayEnv: Record<string, string> = {};
 const dpopGatewayEnv: Record<string, string> = { WAG_GATEWAY_DPOP: '1' };
+const statelessIdentityGatewayEnv: Record<string, string> = {
+  WAG_GATEWAY_IDENTITY: '1',
+  WAG_GATEWAY_PROTOCOL: '2026-07-28',
+};
+const sessionIdentityGatewayEnv: Record<string, string> = { WAG_GATEWAY_IDENTITY: '1' };
 const productionGatewayEnv: Record<string, string> = {
   NODE_ENV: 'production',
   MCP_SESSION_SECRET: randomBytes(32).toString('hex'),
@@ -48,6 +53,9 @@ beforeAll(async () => {
   dpopRemote = await startRemote({ WAG_PROVIDER_JWKS: providerJwks, WAG_DPOP_REQUIRED: '1' });
   Object.assign(bearerGatewayEnv, { WAG_REMOTE_PORT: String(bearerRemote.info.port), WAG_PROVIDER_KEY: providerKey });
   Object.assign(dpopGatewayEnv, { WAG_REMOTE_PORT: String(dpopRemote.info.port), WAG_PROVIDER_KEY: providerKey });
+  for (const env of [statelessIdentityGatewayEnv, sessionIdentityGatewayEnv]) {
+    Object.assign(env, { WAG_REMOTE_PORT: String(bearerRemote.info.port), WAG_PROVIDER_KEY: providerKey });
+  }
   Object.assign(productionGatewayEnv, {
     WAG_REMOTE_PORT: String(bearerRemote.info.port),
     WAG_PROVIDER_KEY: providerKey,
@@ -111,6 +119,54 @@ test.describe('remoteAuth wag: a gateway with a DPoP key calls a remote that req
     const grants = (await mcp.tools.call('grants-signed', {})).json<{ audiences: string[] }>();
     expect(grants.audiences).toEqual([`http://localhost:${dpopRemote?.info.port}`]);
   });
+});
+
+test.describe('remoteAuth wag: per-caller identities over MCP 2026-07-28', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote/src/main-wag.ts',
+    project: 'demo-e2e-remote',
+    port: 0,
+    publicMode: true,
+    startupTimeout: 60000,
+    env: statelessIdentityGatewayEnv,
+  });
+
+  test('two gateway callers reach the remote with their own subjects on one connection', async ({ mcp, server }) => {
+    const other = await server.createClient();
+    try {
+      const first = (await mcp.tools.call('wag.token-info', {})).json<TokenInfo>();
+      const second = (await other.tools.call('wag.token-info', {})).json<TokenInfo>();
+      const firstAgain = (await mcp.tools.call('wag.token-info', {})).json<TokenInfo>();
+
+      expect(first.sub).toMatch(/^wag:gateway-wip:agent-caller-\d$/);
+      expect(second.sub).toMatch(/^wag:gateway-wip:agent-caller-\d$/);
+      expect(second.sub).not.toBe(first.sub);
+      expect(firstAgain.sub).toBe(first.sub);
+    } finally {
+      await other.disconnect();
+    }
+  });
+});
+
+describe('remoteAuth wag: per-caller identities on a session transport', () => {
+  it('refuses the remote when connecting, so the gateway does not start', async () => {
+    const printed = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(
+        TestServer.start({
+          command: 'npx tsx apps/e2e/demo-e2e-remote/src/main-wag.ts',
+          project: 'demo-e2e-remote',
+          port: 0,
+          startupTimeout: 60000,
+          env: sessionIdentityGatewayEnv,
+        }),
+      ).rejects.toThrow(/exited unexpectedly/);
+      const logs = printed.mock.calls.flat().join('\n');
+      expect(logs).toContain('remoteAuth.identity needs a remote on MCP 2026-07-28');
+    } finally {
+      printed.mockRestore();
+    }
+  }, 90000);
 });
 
 describe('remoteAuth wag: a production gateway whose remote is plain http', () => {

@@ -398,7 +398,11 @@ export interface RemoteWagAuthConfig {
   issuer?: string;
   /** Refuse an authorization server that does not list the WAG grant profile, instead of logging a warning. */
   requireAdvertisedProfile?: boolean;
-  /** The token cache identity of a call's caller, for callbacks that sign per caller; default `'gateway'`. */
+  /**
+   * The token cache identity of a call's caller, for callbacks that sign per caller; default `'gateway'`. Needs a remote
+   * on MCP 2026-07-28 (`transportOptions.protocolVersion` `'2026-07-28'`, or `'auto'` with a remote that answers it):
+   * a session transport is refused when connecting, since the remote binds a session to the caller that opened it.
+   */
   identity?: (authInfo: Partial<AuthInfo> | undefined) => string;
   /** Send DPoP proofs: `true` for a new in-memory key, or a key of your own; tokens may then be DPoP-bound. */
   dpop?: boolean | RemoteDpopKey;

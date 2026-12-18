@@ -232,6 +232,7 @@ export class McpClientService {
         this.logger.info(`Connected to remote MCP server ${appId} using protocol 2026-07-28`);
         return connection2026;
       }
+      this.refuseSessionForCallerIdentity(request);
 
       // Create transport based on type
       const protocolClient = await loadProtocolClient();
@@ -829,6 +830,16 @@ export class McpClientService {
     const auth = this.configs.get(appId)?.auth;
     if (auth?.mode !== 'wag' || auth.identity === undefined) return false;
     return this.authFailureOf(appId, error) !== undefined;
+  }
+
+  /** A remote binds a session to the caller that opened it, so per-caller WAG identities need the stateless revision. */
+  private refuseSessionForCallerIdentity(request: McpConnectRequest): void {
+    if (request.auth?.mode !== 'wag' || request.auth.identity === undefined) return;
+    throw new InternalMcpError(
+      'remoteAuth.identity needs a remote on MCP 2026-07-28 (transportOptions.protocolVersion "2026-07-28", or ' +
+        '"auto" with a remote that answers it): a session would be opened for one identity and refused for the others',
+      'UNSUPPORTED_REMOTE_AUTH',
+    );
   }
 
   /** The headers every request to the remote carries: `transportOptions.headers` and static `remoteAuth` credentials. */
