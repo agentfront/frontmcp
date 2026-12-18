@@ -5,6 +5,9 @@ import { NotesApp } from './apps/notes';
 // Get port from env variable (set by test runner) or default to 3150
 const parsedPort = parseInt(process.env['PORT'] ?? '3150', 10);
 const port = Number.isNaN(parsedPort) ? 3150 : parsedPort;
+// DNS_REBINDING_PROTECTION=off answers any Host, so the server's address follows the request (as behind a proxy that
+// forwards every Host): e2e/cimd-private-key-jwt.e2e.spec.ts
+const hostCheckOff = process.env['DNS_REBINDING_PROTECTION'] === 'off';
 
 /**
  * Demo server for CIMD (Client ID Metadata Documents) E2E testing.
@@ -18,7 +21,7 @@ const port = Number.isNaN(parsedPort) ? 3150 : parsedPort;
   info: { name: 'Demo CIMD E2E', version: '0.1.0' },
   apps: [NotesApp],
   logging: { level: LogLevel.Warn },
-  http: { port },
+  http: { port, ...(hostCheckOff && { security: { dnsRebindingProtection: { enabled: false } } }) },
   auth: {
     mode: 'local',
     cimd: {

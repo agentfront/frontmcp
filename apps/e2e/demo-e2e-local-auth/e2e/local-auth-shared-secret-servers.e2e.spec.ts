@@ -3,7 +3,8 @@
  *
  * Local mode on a listener that accepts any Host from the network needs a configured address: without one it refuses
  * to start (BC2-170). With FRONTMCP_PUBLIC_URL each server serves its own tokens, replicas (one URL, one name) serve
- * each other's, and a server refuses another server's token, as does a server with allowed hosts.
+ * each other's, and a server refuses another server's token, as does a server with allowed hosts, also when the other
+ * server issued that token for its address (BC2-211).
  */
 import { spawn } from 'node:child_process';
 import * as http from 'node:http';
@@ -146,19 +147,22 @@ describe('local auth servers sharing JWT_SECRET on a routable bind', () => {
   let replicaA: TestServer;
   let serverB: TestServer;
   let serverC: TestServer;
+  let siblingOfC: TestServer;
 
   beforeAll(async () => {
     const portC = await freePort();
-    [serverA, replicaA, serverB, serverC] = await startAll([
+    [serverA, replicaA, serverB, serverC, siblingOfC] = await startAll([
       startServer('Server A', { FRONTMCP_PUBLIC_URL: `http://${A_HOST}` }),
       startServer('Server A', { FRONTMCP_PUBLIC_URL: `http://${A_HOST}` }),
       startServer('Server B', { FRONTMCP_PUBLIC_URL: `http://${B_HOST}` }),
       startServer('Server C', { FRONTMCP_ALLOWED_HOSTS: `${C_HOST},localhost:${portC}` }, portC),
+      // Another server that issues its tokens for server C's address, as one whose address follows the Host does
+      startServer('Server S', { FRONTMCP_PUBLIC_URL: `http://${C_HOST}` }),
     ]);
   }, 120000);
 
   afterAll(async () => {
-    await Promise.all([serverA, replicaA, serverB, serverC].map((server) => server?.stop()));
+    await Promise.all([serverA, replicaA, serverB, serverC, siblingOfC].map((server) => server?.stop()));
   });
 
   it('refuses to start with no configured address, naming FRONTMCP_PUBLIC_URL', async () => {
@@ -199,5 +203,20 @@ describe('local auth servers sharing JWT_SECRET on a routable bind', () => {
     expect(await initializeStatus(serverC, tokenB, B_HOST)).toBe(403);
     expect(await initializeStatus(serverC, tokenB, C_HOST)).toBe(401);
     expect(await initializeStatus(serverC, tokenB, `localhost:${serverC.info.port}`)).toBe(401);
+  });
+
+  it('a server with allowed hosts refuses a token another server issued for its address (BC2-211)', async () => {
+    const tokenS = await signIn(siblingOfC, 'e2e-shared-s');
+    const claims = JSON.parse(Buffer.from(tokenS.split('.')[1], 'base64url').toString('utf8')) as Record<
+      string,
+      unknown
+    >;
+
+    // The token names server C's address as its issuer; only the server that issued it differs
+    expect(claims['iss']).toBe(`http://${C_HOST}`);
+    expect(claims['frontmcp_server']).toBe('Server S');
+    expect(await initializeStatus(siblingOfC, tokenS, C_HOST)).toBe(200);
+    expect(await initializeStatus(serverC, tokenS, C_HOST)).toBe(401);
+    expect(await initializeStatus(serverC, tokenS, `localhost:${serverC.info.port}`)).toBe(401);
   });
 });
