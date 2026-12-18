@@ -78,6 +78,15 @@ class ReportStepJob extends JobContext {
   }
 }
 
+/** Its attempts may take 1.5 s, a wait for the registry included. */
+@Job({ name: 'timed_report', inputSchema: {}, outputSchema: {}, timeout: 1_500 })
+class TimedReportJob extends JobContext {
+  async execute() {
+    started.push('timed');
+    return {};
+  }
+}
+
 @Workflow({
   name: 'two_reports',
   steps: [
@@ -92,7 +101,7 @@ class TwoReportsWorkflow {}
   id: 'work',
   name: 'Work',
   tools: [NoopTool, LongReportTool],
-  jobs: [FlakyReportJob, ReportStepJob],
+  jobs: [FlakyReportJob, ReportStepJob, TimedReportJob],
   workflows: [TwoReportsWorkflow],
 })
 class WorkApp {}
@@ -450,6 +459,75 @@ describe('work a WAG principal owns', () => {
         await running;
         expect(started).toEqual(['after-wait']);
         await expect(store.getRun(run.runId)).resolves.toMatchObject({ state: 'completed' });
+      } finally {
+        isLive.mockRestore();
+      }
+    });
+
+    it('wait, without using an attempt, while the registry cannot be read before a retry, and run it once it can', async () => {
+      const isLive = jest.spyOn(registry, 'isLive');
+      onStart = async (label) => {
+        if (label === 'flaky:1') isLive.mockRejectedValueOnce(new Error('store down'));
+      };
+      try {
+        const store = new MemoryJobStateStore();
+        const run = storedRun('flaky_report');
+        await store.createRun(run);
+
+        await managerFor(store).runDetached(run.runId);
+
+        expect(started).toEqual(['flaky:1', 'flaky:2']);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({
+          state: 'failed',
+          attempt: 2,
+          error: { message: 'attempt 2 failed' },
+        });
+      } finally {
+        isLive.mockRestore();
+      }
+    });
+
+    it('wait while the registry cannot be read before a workflow step, and run the step once it can', async () => {
+      const isLive = jest.spyOn(registry, 'isLive');
+      onStart = async (tag) => {
+        if (tag === 'first') isLive.mockRejectedValueOnce(new Error('store down'));
+      };
+      try {
+        const store = new MemoryJobStateStore();
+        const run: WorkflowRunRecord = {
+          ...storedRun('two_reports', { maxAttempts: 1 }),
+          workflowName: 'two_reports',
+          stepResults: {},
+        };
+        await store.createRun(run);
+
+        await managerFor(store).runDetached(run.runId);
+
+        expect(started).toEqual(['first', 'second', 'third']);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({ state: 'completed' });
+      } finally {
+        isLive.mockRestore();
+      }
+    });
+
+    it('time out an attempt that waits for the registry past its timeout, its job never started', async () => {
+      const isLive = jest
+        .spyOn(registry, 'isLive')
+        .mockResolvedValueOnce(true)
+        .mockRejectedValue(new Error('store down'));
+      try {
+        const store = new MemoryJobStateStore();
+        const run = storedRun('timed_report', { maxAttempts: 1 });
+        await store.createRun(run);
+
+        await managerFor(store).runDetached(run.runId);
+
+        expect(started).toEqual([]);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({
+          state: 'timed_out',
+          attempt: 1,
+          error: { name: 'JobTimeoutError' },
+        });
       } finally {
         isLive.mockRestore();
       }

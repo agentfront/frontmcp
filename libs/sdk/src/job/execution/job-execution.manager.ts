@@ -49,6 +49,8 @@ import {
   assertRunOwnerLive,
   assertWorkloadCallerLive,
   jobRunUri,
+  MAX_OWNER_RECHECK_MS,
+  OWNER_RECHECK_MS,
   registrantRefOf,
   runOwnerOf,
   runOwnerRefOf,
@@ -84,10 +86,6 @@ const BOOTING_PID = 0;
 
 /** How often a server reads a detached run it watches. */
 const DETACHED_WATCH_MS = 1_000;
-
-/** The first wait before a detached run's owner is checked again while the registry cannot be read; it doubles. */
-const OWNER_RECHECK_MS = 1_000;
-const MAX_OWNER_RECHECK_MS = 30_000;
 
 export interface JobExecutionManagerOptions {
   /** How long an attempt of a job that sets no `timeout` may run, in ms; 0 for no limit. @default 300000 */

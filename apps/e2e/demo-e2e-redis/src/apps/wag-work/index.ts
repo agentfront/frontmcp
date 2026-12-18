@@ -125,6 +125,26 @@ class NightlyReportJob extends JobContext {
   }
 }
 
+/** The attempts of `weekly-report` that started, in order. */
+const weeklyAttempts: number[] = [];
+
+/** The twin of `nightly-report`, with attempts of its own: its retry waits while the registry cannot be read. */
+@Job({
+  name: 'weekly-report',
+  description: 'Builds the weekly report',
+  inputSchema: {},
+  outputSchema: { attempt: z.number() },
+  retry: { maxAttempts: 2, backoffMs: 4_000 },
+  permissions: [{ action: 'read', roles: ['registry-admin'] }],
+})
+class WeeklyReportJob extends JobContext {
+  async execute() {
+    weeklyAttempts.push(this.attempt);
+    if (this.attempt < 2) throw new Error(`attempt ${this.attempt} failed`);
+    return { attempt: this.attempt };
+  }
+}
+
 /** The detached twin of `nightly-report`: it runs in a process of its own, so its attempts go to the run's logs. */
 @Job({
   name: 'nightly-report-detached',
@@ -214,7 +234,7 @@ class ReviewChecksTool extends ToolContext {
 @Tool({ name: 'report-attempts', description: 'The attempts of nightly-report that started', inputSchema: {} })
 class ReportAttemptsTool extends ToolContext {
   async execute() {
-    return { attempts: [...startedAttempts] };
+    return { attempts: [...startedAttempts], weeklyAttempts: [...weeklyAttempts] };
   }
 }
 
@@ -241,7 +261,7 @@ class PolicyServiceTool extends ToolContext {
   id: 'wag-work',
   name: 'WAG work',
   events: [reportReady, ledgerChanged, noticePosted, reviewPosted],
-  jobs: [NightlyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
+  jobs: [NightlyReportJob, WeeklyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
   tools: [
     PublishReportTool,

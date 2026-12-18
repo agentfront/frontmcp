@@ -10,8 +10,13 @@ import { resolvePrincipal } from '../common/utils/principal.utils';
 import { isWorkloadOwnerLive, workloadEntryOf, workloadOwnerOf } from '../common/utils/workload-owner.utils';
 import { WorkloadEntryDisabledError } from '../errors';
 import type { JobExecutionManager } from './execution/job-execution.manager';
+import { abortableDelay } from './job-attempt';
 import { JobPermissionGuard } from './job-permission.guard';
 import { type JobRunRecord, type WorkflowRunRecord } from './store/job-state.interface';
+
+/** The first wait before a WAG owner is checked again while the registry cannot be read; it doubles up to the maximum. */
+export const OWNER_RECHECK_MS = 1_000;
+export const MAX_OWNER_RECHECK_MS = 30_000;
 
 /** The resource a run is read from, and subscribed to. */
 export function jobRunUri(runId: string): string {
@@ -68,6 +73,24 @@ export function runOwnerRefOf(record: RunOwnerRef): RunOwnerRef {
 export async function assertRunOwnerLive(auth: unknown, owner: RunOwnerRef): Promise<void> {
   const workloadOwner = { sub: owner.ownerSub, workload: owner.ownerWorkload };
   if (!(await isWorkloadOwnerLive(auth, workloadOwner))) throw new WorkloadEntryDisabledError();
+}
+
+/** Run a WAG owner check until it is made, waiting longer each time the registry can't be read; `signal` stops it. */
+export async function untilOwnerChecked(
+  check: () => Promise<void>,
+  signal: AbortSignal,
+  onWait: (error: unknown, waitMs: number) => void,
+): Promise<void> {
+  for (let waitMs = OWNER_RECHECK_MS; ; waitMs = Math.min(waitMs * 2, MAX_OWNER_RECHECK_MS)) {
+    try {
+      await check();
+      return;
+    } catch (error) {
+      if (error instanceof WorkloadEntryDisabledError) throw error;
+      onWait(error, waitMs);
+    }
+    await abortableDelay(waitMs, signal);
+  }
 }
 
 /**

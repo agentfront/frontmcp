@@ -23,6 +23,7 @@ import { hooksBoundTo } from '../../hooks/hooks.utils';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { type JobAdmissionSlot } from '../job-admission';
 import {
+  afterDelay,
   EXECUTE_JOB_FLOW,
   interruptReasonOf,
   parseJobInput,
@@ -39,7 +40,13 @@ import {
 } from '../job-attempt';
 import { jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
-import { assertRunOwnerLive, assertWorkloadCallerLive, registrantRefOf, type RunOwnerRef } from '../job-run-access';
+import {
+  assertRunOwnerLive,
+  assertWorkloadCallerLive,
+  registrantRefOf,
+  untilOwnerChecked,
+  type RunOwnerRef,
+} from '../job-run-access';
 import { runnerOf } from '../runner/job-runner';
 import { type JobRunProgress } from '../store/job-state.interface';
 
@@ -206,8 +213,9 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   /**
    * The job's `permissions` for `execute`, checked on every attempt, and the WAG entries of a caller that is a WAG
    * principal, of the stored owner of a detached run, and of the registrant of a runtime job or workflow. A denial is
-   * not retried. The job execution manager also checks them when a run starts, before any run record exists, so a
-   * caller that may not run the job leaves no state behind.
+   * not retried. While the registry cannot be read the attempt waits and checks again, within `ctx.timeoutMs`. The job
+   * execution manager also checks them when a run starts, before any run record exists, so a caller that may not run
+   * the job leaves no state behind.
    */
   @Stage('checkJobAuthorization')
   async checkJobAuthorization() {
@@ -222,12 +230,14 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
       this.logger.warn(`checkJobAuthorization: caller does not satisfy the execute permissions of "${job.name}"`);
       throw new JobNotAuthorizedError(job.name);
     }
-    await assertWorkloadCallerLive(this.scope.auth, this.state.authInfo);
-    const { runOwner, workflowRegistrant } = this.input.ctx;
-    const owners = [runOwner, workflowRegistrant, registrantRefOf(job)];
-    for (const owner of owners) {
-      if (owner) await assertRunOwnerLive(this.scope.auth, owner);
-    }
+    await this.untilOwnersChecked(async () => {
+      await assertWorkloadCallerLive(this.scope.auth, this.state.authInfo);
+      const { runOwner, workflowRegistrant } = this.input.ctx;
+      const owners = [runOwner, workflowRegistrant, registrantRefOf(job)];
+      for (const owner of owners) {
+        if (owner) await assertRunOwnerLive(this.scope.auth, owner);
+      }
+    });
   }
 
   /**
@@ -511,6 +521,23 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     const value = await settledWithin(work, attemptAbort?.signal ?? ctx.signal, left, timedOut);
     if (this.deadline !== undefined && Date.now() > this.deadline) throw timedOut();
     return value;
+  }
+
+  /** Run the WAG owner checks until they are made, as a detached boot does; `JobTimeoutError` past `ctx.timeoutMs`. */
+  private async untilOwnersChecked(check: () => Promise<void>): Promise<void> {
+    const { job } = this.state.required;
+    const { signal, timeoutMs } = this.input.ctx;
+    const waiting = abortControllerFollowing(signal);
+    const stopTimer = timeoutMs
+      ? afterDelay(timeoutMs, () => waiting.abort(new JobTimeoutError(job.name, timeoutMs)))
+      : undefined;
+    const onWait = (error: unknown, waitMs: number) =>
+      this.logger.warn(`checkJobAuthorization: the WAG owner could not be checked, again in ${waitMs} ms`, error);
+    try {
+      await untilOwnerChecked(check, waiting.signal, onWait);
+    } finally {
+      stopTimer?.();
+    }
   }
 
   private throwIfAborted(): void {

@@ -802,6 +802,40 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     expect(status).toMatchObject({ state: 'completed', attempt: 2 });
   }, 120_000);
 
+  it('keeps the retry of an agent job waiting while the registry cannot be read, and runs it once it can', async () => {
+    const started = (
+      await callTool(second, await agentToken(), 'execute_job', { name: 'weekly-report', background: true })
+    ).json() as { runId: string; state: string };
+    const readAttempts = async () =>
+      ((await callTool(second, rootToken, 'report-attempts')).json() as { weeklyAttempts: number[] }).weeklyAttempts;
+    const readStatus = async () =>
+      (await callTool(second, rootToken, 'get_job_status', { runId: started.runId })).json() as {
+        state: string;
+        attempt: number;
+      };
+    for (let deadline = Date.now() + 10_000; (await readAttempts()).length === 0 && Date.now() < deadline;) {
+      await sleep(100);
+    }
+
+    // The retry comes 4 s after the first attempt failed: it cannot check the owner and waits, its attempt unused
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(8_000);
+      expect(await readAttempts()).toEqual([1]);
+      expect(await readStatus()).toMatchObject({ state: 'retrying', attempt: 1 });
+    } finally {
+      await restore();
+    }
+
+    let status = await readStatus();
+    for (let deadline = Date.now() + 20_000; status.state === 'retrying' && Date.now() < deadline;) {
+      await sleep(250);
+      status = await readStatus();
+    }
+    expect(status).toMatchObject({ state: 'completed', attempt: 2 });
+    expect(await readAttempts()).toEqual([1, 2]);
+  }, 60_000);
+
   it('keeps the maxAgeMs of a webhook subscription whose first read waited for the registry', async () => {
     const agent = await McpTestClient.create({
       baseUrl: String(second?.info.baseUrl),
