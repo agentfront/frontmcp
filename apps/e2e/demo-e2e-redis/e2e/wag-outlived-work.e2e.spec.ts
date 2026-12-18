@@ -372,6 +372,23 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     expect(receiver.deliveries()).toHaveLength(1);
   }, 120_000);
 
+  it('does not send a held delivery on a refresh stored while its check granted, until the refresh is checked', async () => {
+    const subscriptionId = await holdReviewDelivery('v-revised', false);
+    expect(await subscribeAgent('review.posted')).toBe(subscriptionId);
+    await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 1, refuses: true });
+
+    const terminations = () => receiver.requests.filter((request) => request.kind === 'terminated');
+    for (let deadline = Date.now() + 45_000; Date.now() < deadline; await sleep(200)) {
+      if (terminations().length > 0) break;
+    }
+    expect(terminations()).toHaveLength(1);
+    expect(terminations()[0]).toMatchObject({
+      subscriptionId,
+      json: { error: { data: { reason: 'Access revoked' } } },
+    });
+    expect(receiver.deliveries()).toHaveLength(1);
+  }, 120_000);
+
   it('stops a stream at its next event once the entry is disabled on the other instance', async () => {
     const stream = await openStream(second, await agentToken(), 'report.ready');
     try {

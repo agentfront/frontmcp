@@ -162,7 +162,7 @@ function ttlOptionsOf(record: EventSubscriptionRecord): { ttlSeconds?: number } 
 }
 
 /** Whether a stored subscription is the one `revision` names; any is, without a revision. */
-function isRevision(record: EventSubscriptionRecord, revision: EventSubscriptionRevision | undefined): boolean {
+export function isRevision(record: EventSubscriptionRecord, revision: EventSubscriptionRevision | undefined): boolean {
   if (!revision) return true;
   return (
     record.createdAt === revision.createdAt &&

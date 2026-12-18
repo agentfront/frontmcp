@@ -19,7 +19,11 @@ import { eventOutboundTargetOptions } from '../event-outbound';
 import { reauthorizeSubscriber, reauthorizeWorkloadOwner, type EventReauthorization } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { refusedAccessError, terminateEventSubscription } from '../subscription/event-subscription-termination';
-import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
+import {
+  isRevision,
+  type EventSubscriptionRecord,
+  type EventSubscriptionStatus,
+} from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const inputSchema = z.object({
@@ -113,7 +117,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
   /**
    * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
    * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery until the check is made.
-   * The subscription is then read again, so the delivery goes only to the one it was checked for, as the lookup would.
+   * The subscription is then read again, and the delivery is sent only while it is still the revision that was checked.
    */
   @Stage('checkOwner')
   async checkOwner() {
@@ -135,8 +139,8 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     const current = await this.subscriptions.store.get(subscription.id);
     if (current?.createdAt !== subscription.createdAt) {
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
-    } else if (check.outcome === 'refused') {
-      // A refresh replaced the refused snapshot, so it was not ended: the next attempt checks the refresh
+    } else if (check.outcome === 'refused' || !isRevision(current, subscription)) {
+      // A refresh replaced the checked snapshot (a refused one was not ended): the next attempt checks the refresh
       this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
     } else if (!current.active) {
       this.state.set('outcome', { result: 'waiting' });

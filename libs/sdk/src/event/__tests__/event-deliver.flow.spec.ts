@@ -513,6 +513,32 @@ describe('events:deliver', () => {
         live.mockRestore();
       });
 
+      it('is not sent with the settings of a refresh stored while authorize() granted the old snapshot', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValue(true);
+        const subscription = await storedSubscription(checkedLongAgo());
+        const refreshed = {
+          ...subscription,
+          updatedAt: subscription.updatedAt + 1,
+          revision: 'refreshed',
+          delivery: { ...subscription.delivery, secret: OLD_SECRET },
+        };
+        reviewAccess.mockImplementationOnce(async () => {
+          await subscriptions().store.upsert(refreshed);
+        });
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'waiting',
+          reason: 'owner-unchecked',
+        });
+        expect(received).toHaveLength(0);
+
+        // The next attempt checks the refresh itself, then sends with its settings
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        expect(reviewAccess).toHaveBeenCalledTimes(2);
+        expect(received).toHaveLength(1);
+        live.mockRestore();
+      });
+
       it('keeps waiting while authorize() cannot answer', async () => {
         const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
         reviewAccess.mockRejectedValueOnce(new Error('policy service down'));
