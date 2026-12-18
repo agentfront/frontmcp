@@ -1100,7 +1100,10 @@ export interface TransparentAuthOptionsInterface {
    * `FRONTMCP_PUBLIC_URL` nor `security.dnsRebindingProtection.allowedHosts` configures the audience, as 1.12 and
    * earlier did. The client chooses that host, so this is only for migrating; the server warns at startup while it
    * is set. Without it (and without those settings), a production server refuses tokens that carry an `aud`, and
-   * any other accepts only its loopback address on `http.port`.
+   * any other accepts only its loopback address on `http.port`. Allowed hosts configure the audience only when they
+   * name one host (loopback names aside): with several, a server without `expectedAudience`, `FRONTMCP_PUBLIC_URL`
+   * or this option refuses to start (`TRANSPARENT_AUDIENCE_REQUIRED`), and with this option it accepts a token for
+   * any of them.
    * @default false
    */
   audienceFromRequestHost?: boolean;
@@ -1186,8 +1189,8 @@ export interface LocalAuthOptionsInterface {
    * checked in place of the URL the request arrived at. List every resource
    * URL clients use (the `resource` their tokens are issued for).
    *
-   * @default this server's resource URL, taken from the request (`FRONTMCP_PUBLIC_URL` when set); until an address
-   * is configured, a token issued by another server (its `frontmcp_server` claim) is refused too
+   * @default this server's resource URL, taken from the request (`FRONTMCP_PUBLIC_URL` when set); a token issued by
+   * another server (its `frontmcp_server` claim) is refused too, unless the servers share `local.issuer`
    */
   expectedAudience?: string | string[];
   /**

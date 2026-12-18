@@ -192,7 +192,9 @@ await cimdServer.stop();
 
 A client that authenticates with `private_key_jwt` lists its public keys with `jwks` (inline) or `jwksUri`, and signs
 a client assertion for every `/oauth/token` request (`client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`,
-`client_assertion=<JWT>` with `iss` and `sub` = the `client_id`, `aud` = the token endpoint, `exp` and a fresh `jti`):
+`client_assertion=<JWT>` with `iss` and `sub` = the `client_id`, `aud` = the token endpoint, `exp` and a fresh `jti`).
+The server under test takes assertions on a loopback address, as `TestServer` starts it; on any other host it needs a
+configured address (`FRONTMCP_PUBLIC_URL`, `auth.local.issuer` or allowed hosts):
 
 ```typescript
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';

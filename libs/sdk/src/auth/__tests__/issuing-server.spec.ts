@@ -1,7 +1,8 @@
 /**
  * The tokens a server issues name it (`frontmcp_server`, its `info.name`). While nothing configures the server's
- * address, it serves only tokens that name it or name no server. A configured address (FRONTMCP_PUBLIC_URL,
- * `local.issuer`, `expectedAudience`, allowed hosts) decides as before.
+ * address, it serves only tokens that name it or name no server. So does a server with a configured address
+ * (FRONTMCP_PUBLIC_URL, `expectedAudience`, allowed hosts): a sibling with the same key whose address follows the Host
+ * issues tokens for that address when asked under it. Only `local.issuer` says servers share an issuer on purpose.
  */
 import 'reflect-metadata';
 
@@ -284,7 +285,7 @@ describe('a server with no configured address', () => {
   });
 });
 
-describe('a configured address decides as before', () => {
+describe('a configured address', () => {
   it.each<[string, () => Promise<TestFetchServer>]>([
     [
       'FRONTMCP_PUBLIC_URL',
@@ -300,7 +301,6 @@ describe('a configured address decides as before', () => {
         return serverNamed('desk-host');
       },
     ],
-    ['local.issuer', () => serverNamed('desk-issuer', localAuth({ local: { issuer: `http://${DESK}` } }))],
     ['expectedAudience', () => serverNamed('desk-audience', localAuth({ expectedAudience: `http://${DESK}` }))],
     [
       'dnsRebindingProtection.allowedHosts',
@@ -316,13 +316,36 @@ describe('a configured address decides as before', () => {
         return serverNamed('desk-env-hosts');
       },
     ],
-  ])('with %s, a token whose issuer and audience match is served whichever server it names', async (_label, start) => {
-    const server = await start();
+  ])(
+    'with %s, a token whose issuer and audience match is refused when it names another server',
+    async (_label, start) => {
+      const server = await start();
 
-    expect(localAuthOf(server).addressFollowsRequest()).toBe(false);
+      expect(localAuthOf(server).addressFollowsRequest()).toBe(false);
+      expect(
+        (await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK, 'billing'), DESK)).status,
+      ).toBe(401);
+      expect((await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK), DESK)).status).toBe(200);
+    },
+  );
+
+  it('with local.issuer, a token whose issuer and audience match is served whichever server it names', async () => {
+    const server = await serverNamed('desk-issuer', localAuth({ local: { issuer: `http://${DESK}` } }));
+
     expect(
       (await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK, 'billing'), DESK)).status,
     ).toBe(200);
+  });
+
+  it('refuses a token a sibling whose address follows the Host issued under this server’s Host', async () => {
+    const sibling = await serverNamed('billing-unpinned');
+    const { access } = await signIn(sibling, DESK);
+    const desk = await serverNamed('desk-listed', localAuth(), {
+      http: { security: { dnsRebindingProtection: { allowedHosts: [DESK] } } },
+    } as Partial<FrontMcpConfigInput>);
+
+    expect(decodeJwtPayload(access)['frontmcp_server']).toBe('billing-unpinned');
+    expect((await callToolWithToken(desk.handler, 'whoami', access, DESK)).status).toBe(401);
   });
 
   it('with FRONTMCP_PUBLIC_URL, tokens are checked against the configured address as before', async () => {

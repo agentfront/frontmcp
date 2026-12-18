@@ -337,6 +337,17 @@ describe('client_credentials with private_key_jwt', () => {
     client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
     client_assertion: assertion ?? (await clientAssertion()),
   });
+  const previousAllowedHosts = process.env['FRONTMCP_ALLOWED_HOSTS'];
+
+  // The server names its address, as a server that takes client assertions has to.
+  beforeAll(() => {
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
+  });
+
+  afterAll(() => {
+    if (previousAllowedHosts === undefined) delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    else process.env['FRONTMCP_ALLOWED_HOSTS'] = previousAllowedHosts;
+  });
 
   it('issues a machine token for a valid assertion, taking the client from its subject', async () => {
     const server = await serverWith();
@@ -370,6 +381,82 @@ describe('client_credentials with private_key_jwt', () => {
 
     expect([missing.status, missing.body['error']]).toEqual([401, 'invalid_client']);
     expect([both.status, both.body['error']]).toEqual([400, 'invalid_request']);
+  });
+});
+
+describe('client_credentials with private_key_jwt on a server that names no address', () => {
+  const OTHER_HOST = 'billing.example.com';
+  const assertionFor = (audience: string) =>
+    new SignJWT({ jti: `jti-${Math.random()}` })
+      .setProtectedHeader({ alg: 'ES256', kid: 'agent-1' })
+      .setIssuer(KEY_AGENT_ID)
+      .setSubject(KEY_AGENT_ID)
+      .setAudience(audience)
+      .setIssuedAt()
+      .setExpirationTime('2m')
+      .sign(privateKey);
+  const tokenUnder = async (server: TestFetchServer, host: string, audience: string) => {
+    const response = await postForm(
+      server.handler,
+      '/oauth/token',
+      {
+        grant_type: 'client_credentials',
+        client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
+        client_assertion: await assertionFor(audience),
+      },
+      host,
+    );
+    return { status: response.status, body: JSON.parse(await response.text()) as Record<string, unknown> };
+  };
+
+  it('refuses an assertion for another server’s token endpoint under that server’s Host', async () => {
+    const server = await serverWith();
+
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
+    expect(answer.body['access_token']).toBeUndefined();
+  });
+
+  it('refuses an assertion for its own Host too, since that Host is the client’s to choose', async () => {
+    const server = await serverWith();
+
+    const answer = await tokenUnder(server, HOST, TOKEN_ENDPOINT);
+
+    expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
+  });
+
+  it('takes an assertion for its loopback address, for local development', async () => {
+    const server = await serverWith();
+
+    const answer = await tokenUnder(server, 'localhost:3001', 'http://localhost:3001/oauth/token');
+
+    expect(answer.status).toBe(200);
+    expect(typeof answer.body['access_token']).toBe('string');
+  });
+
+  it('takes an assertion for the address local.issuer names', async () => {
+    const server = await serverWith({ extra: { local: { issuer: `http://${HOST}` } } });
+
+    const answer = await tokenUnder(server, OTHER_HOST, TOKEN_ENDPOINT);
+
+    expect(answer.status).toBe(200);
+  });
+
+  it('refuses an assertion for the token endpoint on a Host that expectedAudience does not name', async () => {
+    const server = await serverWith({ extra: { expectedAudience: RESOURCE } });
+
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
+    expect(answer.body['access_token']).toBeUndefined();
+  });
+
+  it('takes an assertion for the token endpoint on the address expectedAudience names, under any Host', async () => {
+    const server = await serverWith({ extra: { expectedAudience: RESOURCE } });
+
+    expect((await tokenUnder(server, HOST, TOKEN_ENDPOINT)).status).toBe(200);
+    expect((await tokenUnder(server, OTHER_HOST, TOKEN_ENDPOINT)).status).toBe(200);
   });
 });
 

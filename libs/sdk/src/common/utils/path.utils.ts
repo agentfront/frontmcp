@@ -122,11 +122,23 @@ export function getRequestBaseUrl(req: ServerRequest, entryPath?: string) {
   // not drive issuer/resource/discovery/audience derivation — fall back to the
   // direct `Host`. Pin `FRONTMCP_PUBLIC_URL` for the strongest guarantee.
   const trustProxy = isProxyTrusted();
-  const fwdProto = trustProxy ? (req.headers['x-forwarded-proto'] as string | undefined) : undefined;
-  const fwdHost = trustProxy ? (req.headers['x-forwarded-host'] as string | undefined) : undefined;
+  const fwdProto = trustProxy ? forwardedScheme(req.headers['x-forwarded-proto']) : undefined;
+  const fwdHost = trustProxy ? forwardedHostName(req.headers['x-forwarded-host']) : undefined;
   const proto = fwdProto || (req as any).protocol || 'http';
   const host = fwdHost || req.headers['host'];
   return `${proto}://${host}${entryPath ?? ''}`;
+}
+
+/** A forwarded scheme, only when it is `http` or `https`; anything else could move the URL to another host. */
+function forwardedScheme(value: string | string[] | undefined): string | undefined {
+  const scheme = (Array.isArray(value) ? value[0] : value)?.trim().toLowerCase();
+  return scheme === 'http' || scheme === 'https' ? scheme : undefined;
+}
+
+/** A forwarded host, only when it holds no character that ends a URL authority (`/`, `?`, `#`, `@`, `\`, space). */
+function forwardedHostName(value: string | string[] | undefined): string | undefined {
+  const host = Array.isArray(value) ? value[0] : value;
+  return host === undefined || /[/?#@\\\s]/.test(host) ? undefined : host;
 }
 
 export function computeIssuer(req: ServerRequest, entryPath: string, scopeBase: string) {

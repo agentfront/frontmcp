@@ -676,7 +676,7 @@ style sheet, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. Es
 
 The MCP URL on the page is built as the OAuth discovery documents build theirs: `FRONTMCP_PUBLIC_URL` when set, else the
 request's `Host` and scheme (`https` when TLS ends in the Node process), with `X-Forwarded-Host` and `X-Forwarded-Proto`
-read only under `FRONTMCP_TRUST_PROXY`. Behind a proxy that ends TLS, set one of them, or the page shows an `http://` URL.
+read only under `FRONTMCP_TRUST_PROXY`, and only when they are a bare host and `http` or `https`. Behind a proxy that ends TLS, set one of them, or the page shows an `http://` URL.
 The page answers before the caller is verified, so a `throttle.global` keyed on `'caller'` (the production default) or
 by a function counts it under the client IP; a `'session'`, `'userId'` or `'tenant'` limit does not count it.
 Off by default in 1.x; on by default in 2.0 (BC2-006).

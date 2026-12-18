@@ -201,3 +201,86 @@ describe('RemotePrimaryAuth — the startup message about tokens with no aud cla
     expect(info).not.toHaveBeenCalledWith(expect.stringContaining('requireAudience'));
   });
 });
+
+describe('RemotePrimaryAuth — allowed hosts that name several hosts (BC2-212)', () => {
+  const originalEnv = {
+    FRONTMCP_PUBLIC_URL: process.env['FRONTMCP_PUBLIC_URL'],
+    FRONTMCP_ALLOWED_HOSTS: process.env['FRONTMCP_ALLOWED_HOSTS'],
+  };
+
+  beforeEach(() => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+  });
+
+  afterEach(() => {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  it('refuses to start, naming the hosts and what to set', async () => {
+    const { auth } = startServer({ allowedHosts: ['desk.example.com', 'billing.example.com:8443'] });
+
+    await expect(auth.ready).rejects.toMatchObject({
+      code: 'TRANSPARENT_AUDIENCE_REQUIRED',
+      message: expect.stringContaining('(desk.example.com, billing.example.com)'),
+    });
+    await expect(auth.ready).rejects.toThrow(/Set auth\.expectedAudience .* or FRONTMCP_PUBLIC_URL/);
+  });
+
+  it('refuses to start with several hosts in FRONTMCP_ALLOWED_HOSTS', async () => {
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = 'desk.example.com,billing.example.com';
+    const { auth } = startServer();
+
+    await expect(auth.ready).rejects.toMatchObject({ code: 'TRANSPARENT_AUDIENCE_REQUIRED' });
+  });
+
+  it('leaves loopback names out of the count, and counts the others', async () => {
+    const { auth } = startServer({
+      allowedHosts: ['localhost:3000', '[::1]:3000', 'desk.example.com', 'billing.example.com'],
+    });
+
+    await expect(auth.ready).rejects.toThrow('the allowed hosts name 2 hosts (desk.example.com, billing.example.com)');
+  });
+
+  it.each([
+    ['expectedAudience', { expectedAudience: 'https://desk.example.com' }],
+    ['audienceFromRequestHost', { audienceFromRequestHost: true }],
+    ['DNS-rebinding protection off', { protectionOff: true }],
+  ])('starts with several allowed hosts and %s', async (_name, extra) => {
+    const { auth } = startServer({ allowedHosts: ['desk.example.com', 'billing.example.com'], ...extra });
+
+    await expect(auth.ready).resolves.toBeUndefined();
+  });
+
+  it('starts with several allowed hosts and FRONTMCP_PUBLIC_URL', async () => {
+    process.env['FRONTMCP_PUBLIC_URL'] = 'https://desk.example.com';
+    const { auth } = startServer({ allowedHosts: ['desk.example.com', 'billing.example.com'] });
+
+    await expect(auth.ready).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['loopback names only', ['localhost', 'localhost:3000', '127.0.0.1:3000', '[::1]:3000']],
+    ['one host on several ports', ['desk.example.com', 'desk.example.com:8443']],
+    ['one host beside loopback names', ['localhost:3000', '127.0.0.1:3000', 'desk.example.com']],
+  ])('starts with %s', async (_name, allowedHosts) => {
+    const { auth, warn } = startServer({ allowedHosts });
+
+    await expect(auth.ready).resolves.toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('warns at startup with audienceFromRequestHost, even with allowed hosts', async () => {
+    const { auth, warn } = startServer({
+      allowedHosts: ['desk.example.com', 'billing.example.com'],
+      audienceFromRequestHost: true,
+    });
+    await auth.ready;
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('host the request names, which the client chooses');
+  });
+});

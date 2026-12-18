@@ -9,8 +9,8 @@ you.
 
 1.x gets no new options or notices for 2.0: 1.15.x takes no more fixes for now, so an entry without a 1.15 notice or
 option is changed in 2.0 alone. The 1.15 `future` flags `builtInHost`, `reservedClaims`, `finalizeHookAnswers`,
-`uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`
-become the 2.0 behaviour, and the 2.0 config no longer accepts them: a key under `future` logs one warning naming its
+`uniqueFlowNames`, `finalizeAfterStream`, `strictAvailableWhen`, `uniqueEntryNames` and `strictThrottleStorage`, and
+the 1.15.10 flag `strictRequestHost`, become the 2.0 behaviour, and the 2.0 config no longer accepts them: a key under `future` logs one warning naming its
 entry.
 
 Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-091` in
@@ -3221,6 +3221,77 @@ async delete(id: string): Promise<boolean> {
 async update(session: FederatedAuthSession): Promise<void> {
   if (this.sessions.has(session.id)) this.sessions.set(session.id, session);
 }
+```
+
+**Automatic fix:** no
+
+## BC2-210: A server whose address follows the request takes no client assertion
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a local or remote server that names no address (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) takes its issuer from the Host of each request, and accepts a `private_key_jwt` client assertion (RFC 7523) whose `aud` names the token endpoint on that Host. The client chooses the Host, so it also chooses the audience the server checks, and an assertion a client signed for another server's token endpoint is accepted under that server's Host. A server whose only address is `auth.expectedAudience` does the same: `expectedAudience` sets the `aud` of the tokens it issues but does not pin its issuer, so the token endpoint an assertion must name still follows the Host. In 2.0 a server with no address refuses every client assertion (`invalid_client`: 400 on code exchange and refresh, 401 on `client_credentials`; the server log names the settings below), apart from one sent to a loopback address (`localhost`, `127.0.0.1`, `[::1]`), so local development keeps working. A server whose only address is `auth.expectedAudience` takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists (`<origin>/oauth/token`), whatever the Host, and refuses every assertion when it lists no URL. This reaches a server that answers any Host: behind a proxy that forwards every Host, on the fetch handler or a Worker, or with DNS-rebinding protection off; a routable listener with no address already refuses to start (BC2-170). 1.15.10 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: client secrets (`client_secret_basic`, `client_secret_post`), public clients, and every server with `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts. To prepare: on a server that takes client assertions (CIMD or registered clients with `private_key_jwt`, `client_credentials` with a key), set `FRONTMCP_PUBLIC_URL` to the URL clients use, or `auth.local.issuer`, or list the hosts clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`); a server that sets only `auth.expectedAudience` lists in it each URL clients address assertions to. Verify: a client assertion whose `aud` is `<that URL>/oauth/token` gets a token.
+
+**Before:**
+
+```typescript
+// 1.x: a server with no configured address takes a private_key_jwt assertion for the token endpoint on the Host
+// the request names (1.15.10 warns at startup; future: { strictRequestHost: true } refuses it)
+@FrontMcp({ auth: { mode: 'local' } })   // behind a proxy that forwards every Host
+```
+
+**After:**
+
+```typescript
+// 2.0: name the address; an assertion's aud is the token endpoint on it, and future.strictRequestHost is gone
+// FRONTMCP_PUBLIC_URL=https://mcp.example.com   (aud: https://mcp.example.com/oauth/token)
+@FrontMcp({ auth: { mode: 'local' } })
+```
+
+**Automatic fix:** no
+
+## BC2-211: Only local.issuer lets a server accept a token another server issued
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the tokens a local or remote server issues name it (`frontmcp_server`, its `info.name`), and a server refuses a token that names another server only while nothing configures its address. Once `FRONTMCP_PUBLIC_URL`, `auth.expectedAudience` or allowed hosts are set, it accepts a token any server holding the same signing key (`JWT_SECRET` or `auth.local.signKey`) issued for its address, including one a server whose address follows the Host issued when a client asked it under this server's Host. In 2.0 only `auth.local.issuer` makes servers share tokens: a server that sets it accepts a token another server issued on that issuer, and every other server refuses a token that names another server (401). 1.15.10 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: replicas of one server (one `info.name`) accept each other's tokens, and a token with no `frontmcp_server` claim is checked as before. To prepare: find servers that share a signing key under different `info.name`s. Where they are meant to accept each other's tokens, set the same `auth.local.issuer` (the URL of the server users sign in on) on each of them; otherwise give each one its own `JWT_SECRET`. Verify: a token one server issued is refused by the other (401) unless both set that issuer.
+
+**Before:**
+
+```typescript
+// 1.x: Desk and Billing share JWT_SECRET; Billing lists its host, so it serves a token Desk issued for Billing's address
+@FrontMcp({ info: { name: 'Billing' }, auth: { mode: 'local' }, http: { security: { dnsRebindingProtection: { allowedHosts: ['billing.example.com'] } } } })
+```
+
+**After:**
+
+```typescript
+// 2.0 (future: { strictRequestHost: true } in 1.15.10): Billing refuses Desk's token (401); servers meant to share
+// tokens set one local.issuer
+@FrontMcp({ info: { name: 'Billing' }, auth: { mode: 'local', local: { issuer: 'https://sign-in.example.com' } } })
+```
+
+**Automatic fix:** no
+
+## BC2-212: Transparent mode with several allowed hosts needs a configured audience
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a transparent server with no `auth.expectedAudience` and no `FRONTMCP_PUBLIC_URL` takes the audience a token must name from the request's host when `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`) lists that host. With several hosts listed, each is an audience the server accepts: a token the identity provider issued for another service whose host is in the list (a fleet that shares one `FRONTMCP_ALLOWED_HOSTS`) is served under that host's name. 1.15.10 warns at startup about such a list, and with `future: { strictRequestHost: true }` takes no audience from it: tokens that carry an `aud` are refused, apart from one for this server's loopback address in development and tests. 2.0 goes further: such a server refuses to start with `TransparentAudienceRequiredError` (`TRANSPARENT_AUDIENCE_REQUIRED`), whose message names the hosts and says to set `auth.expectedAudience` or `FRONTMCP_PUBLIC_URL`, and no longer accepts the flag (a config that still sets it starts with one warning naming BC2-210; remove it). Hosts count by name, with ports and loopback names left out: `mcp.example.com` and `mcp.example.com:8443` are one host, and `localhost`, `127.0.0.1` or `[::1]` beside one other host add none, so a loopback bind and local development start as before. Unchanged: a list of one host, a server with `expectedAudience` or `FRONTMCP_PUBLIC_URL`, DNS-rebinding protection off (its hosts then give no audience), and `auth.audienceFromRequestHost: true`, which keeps accepting a token for any host the request names and now warns at startup even when hosts are listed. To prepare: set `auth.expectedAudience` to the audience your identity provider puts in tokens for this server (list each URL this one server answers under), or `FRONTMCP_PUBLIC_URL` to the URL clients use. Verify: the server starts, and a token whose `aud` names another listed host is refused (401).
+
+**Before:**
+
+```typescript
+// 1.x: starts; a token for either host is accepted under that host's name
+auth: { mode: 'transparent', provider: 'https://idp.example.com' },
+http: { security: { dnsRebindingProtection: { allowedHosts: ['desk.example.com', 'billing.example.com'] } } },
+```
+
+**After:**
+
+```typescript
+// 2.0: refuses to start without it (TRANSPARENT_AUDIENCE_REQUIRED); name the audience of this server's tokens
+auth: { mode: 'transparent', provider: 'https://idp.example.com', expectedAudience: 'https://desk.example.com' },
+http: { security: { dnsRebindingProtection: { allowedHosts: ['desk.example.com', 'billing.example.com'] } } },
 ```
 
 **Automatic fix:** no

@@ -314,3 +314,16 @@ export class ServerAddressRequiredError extends InternalMcpError {
     );
   }
 }
+
+/** Transparent mode whose allowed hosts name several hosts, with no configured token audience. */
+export class TransparentAudienceRequiredError extends InternalMcpError {
+  constructor(hosts: readonly string[]) {
+    super(
+      `transparent auth takes the audience a token must name from the request's host, and the allowed hosts name ` +
+        `${hosts.length} hosts (${hosts.join(', ')}), so a token issued for any of them would be accepted. Set ` +
+        'auth.expectedAudience to the audience your identity provider puts in tokens for this server, or ' +
+        'FRONTMCP_PUBLIC_URL to the URL clients use (or auth.audienceFromRequestHost: true while migrating) (BC2-212)',
+      'TRANSPARENT_AUDIENCE_REQUIRED',
+    );
+  }
+}

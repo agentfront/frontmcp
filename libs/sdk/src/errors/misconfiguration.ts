@@ -39,6 +39,10 @@ export const MISCONFIGURATION_REMEDIES: Record<string, string> = {
     'An entry declares a field only a plugin enforces (approval, featureFlag, ...) and no installed plugin that ' +
     'enforces it reaches the entry, so the server refuses to start. Install the plugin or remove the field; ' +
     'the server log names the entries.',
+  TRANSPARENT_AUDIENCE_REQUIRED:
+    'Transparent auth has no configured token audience and its allowed hosts name more than one host, so the server ' +
+    'refuses to start. Set `auth.expectedAudience` to the audience your identity provider puts in tokens for this ' +
+    'server, or FRONTMCP_PUBLIC_URL to the URL clients use; the server log names the hosts.',
   AUTH_CONFIGURATION_ERROR:
     'The auth or authorities configuration is invalid (for example, entries declare authorities and the server ' +
     'has no authorities option, or a rule checks nothing), so the server refuses to start. The server log names ' +

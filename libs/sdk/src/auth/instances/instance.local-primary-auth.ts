@@ -55,6 +55,7 @@ import {
   wagRegistryMacKey,
   type AssertionGrantsOptions,
   type AuthorizationStore,
+  type ClientAssertionAddress,
   type ClientAssertionInput,
   type ConsentStore,
   type DcrRegistryConfig,
@@ -952,13 +953,28 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       getPinnedPublicUrl() === undefined &&
       !this.publicHostPinned;
     if (!followsRequest || !isOrchestratedMode(options) || options.expectedAudience === undefined) return issuer;
+    return [...new Set<string>([issuer, this.issuer, ...this.expectedAudienceIssuers()])];
+  }
+
+  /** This server's issuer on each origin `expectedAudience` names, in local and remote mode. */
+  private expectedAudienceIssuers(): string[] {
+    const options = this.options;
+    if (!isOrchestratedMode(options) || options.expectedAudience === undefined) return [];
     const listed = Array.isArray(options.expectedAudience) ? options.expectedAudience : [options.expectedAudience];
-    const accepted = new Set<string>([issuer, this.issuer]);
-    for (const audience of listed) {
+    return listed.flatMap((audience) => {
       const origin = originOf(audience);
-      if (origin) accepted.add(`${origin}${this.scope.fullPath}`);
-    }
-    return [...accepted];
+      return origin ? [`${origin}${this.scope.fullPath}`] : [];
+    });
+  }
+
+  /** What a token request tells the client assertion audience rule: only configuration, never the Host alone (BC2-210). */
+  clientAssertionAddress(request: ServerRequest): ClientAssertionAddress {
+    return {
+      requestIssuer: this.issuerFor(request),
+      issuerPinned: this.isIssuerPinned(),
+      allowedHostsChecked: !!checkedAllowedHosts(this.scope)?.length,
+      audienceIssuers: this.expectedAudienceIssuers(),
+    };
   }
 
   /**
@@ -1475,10 +1491,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (expectedAudience !== undefined && !audienceMatchesResource(payload.aud, expectedAudience)) {
         return { ok: false, error: 'Token audience does not match this resource', failure: 'wrong_audience' };
       }
+      // Only `local.issuer` says servers share an issuer on purpose. Any other configured address (FRONTMCP_PUBLIC_URL,
+      // expectedAudience, allowed hosts) still refuses a token another server named itself on: a sibling with the same
+      // key whose address follows the Host issues tokens for this server's address when asked under its Host.
       if (
         !acceptsIssuingServer(payload, {
           serverName: this.serverName,
-          addressConfigured: !this.addressFollowsRequest(),
+          addressConfigured: this.configuredIssuer(this.options) !== undefined,
         })
       ) {
         return { ok: false, error: 'Token was issued by another server' };

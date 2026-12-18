@@ -10,13 +10,13 @@ export function issuingServerClaim(serverName: string | undefined): Record<strin
 export interface IssuingServerCheck {
   /** This server's `info.name`. */
   serverName: string | undefined;
-  /** Whether a server address is configured (`FRONTMCP_PUBLIC_URL`, `local.issuer`, `expectedAudience`, allowed hosts). */
+  /** Whether the server a token names is not checked: only servers that share `local.issuer` on purpose. */
   addressConfigured: boolean;
 }
 
 /**
- * Whether a server accepts a token by the issuing server it names: always with a configured address; otherwise when
- * the token names no server or names this one.
+ * Whether a server accepts a token by the issuing server it names: always when servers share an issuer on purpose;
+ * otherwise when the token names no server or names this one.
  */
 export function acceptsIssuingServer(claims: Record<string, unknown>, check: IssuingServerCheck): boolean {
   const server = claims[ISSUING_SERVER_CLAIM];

@@ -30,8 +30,9 @@ export const transparentAuthOptionsSchema = z.object({
   ...flatRemoteProviderFields,
 
   /**
-   * Expected token audience
-   * If not set, defaults to the resource URL
+   * Expected token audience. If not set, the server's address: `FRONTMCP_PUBLIC_URL`, else the request's host when
+   * the allowed hosts name it and name no other host. A server whose allowed hosts name several hosts (loopback names
+   * aside) needs it, or `FRONTMCP_PUBLIC_URL`, to start.
    */
   expectedAudience: z.union([z.string(), z.array(z.string())]).optional(),
 
@@ -46,7 +47,10 @@ export const transparentAuthOptionsSchema = z.object({
    * `FRONTMCP_PUBLIC_URL` nor `security.dnsRebindingProtection.allowedHosts` configures the audience, as 1.12 and
    * earlier did. The client chooses that host, so this is only for migrating; the server warns at startup while it
    * is set. Without it (and without those settings), a production server refuses tokens that carry an `aud`, and
-   * any other accepts only its loopback address on `http.port`.
+   * any other accepts only its loopback address on `http.port`. Allowed hosts configure the audience only when they
+   * name one host (loopback names aside): with several, a server without `expectedAudience`, `FRONTMCP_PUBLIC_URL`
+   * or this option refuses to start (`TRANSPARENT_AUDIENCE_REQUIRED`), and with this option it accepts a token for
+   * any of them.
    * @default false
    */
   audienceFromRequestHost: z.boolean().optional(),
