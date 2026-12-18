@@ -285,6 +285,37 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     expect(held[1].json).toMatchObject({ name: 'report.ready', data: { reportId: 'r-held' } });
   }, 120_000);
 
+  it("does not send a delivery held while the registry could not be read once the event's authorize() refuses", async () => {
+    const subscriptionId = await subscribeAgent('review.posted');
+    receiver.failNext(1);
+    expect((await callTool(second, rootToken, 'post-review', { reviewId: 'v-held' })).json()).toMatchObject({
+      matched: 1,
+    });
+    const [failed] = await receiver.waitForDeliveries(1);
+    expect(failed.answeredStatus).toBe(500);
+
+    // The owner's access is revoked while the delivery waits for its owner to be checked
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(40_000);
+      await callTool(second, rootToken, 'refuse-next-review-check', { afterMs: 1 });
+    } finally {
+      await restore();
+    }
+
+    const terminations = () => receiver.requests.filter((request) => request.kind === 'terminated');
+    for (let deadline = Date.now() + 40_000; Date.now() < deadline; await sleep(200)) {
+      if (terminations().length > 0) break;
+    }
+    expect(terminations()).toHaveLength(1);
+    expect(terminations()[0]).toMatchObject({
+      subscriptionId,
+      json: { error: { data: { reason: 'Access revoked' } } },
+    });
+    await sleep(500);
+    expect(receiver.deliveries()).toHaveLength(1);
+  }, 120_000);
+
   it('stops a stream at its next event once the entry is disabled on the other instance', async () => {
     const stream = await openStream(second, await agentToken(), 'report.ready');
     try {

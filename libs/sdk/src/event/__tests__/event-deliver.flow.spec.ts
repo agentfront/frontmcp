@@ -8,6 +8,7 @@ import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } f
 
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Plugin, type FlowCtxOf } from '../../common';
+import { PublicMcpError } from '../../errors';
 import { EventDeliverHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventDeliveryOutcome, type EventDeliveryRecord } from '../delivery/event-outbox';
@@ -25,6 +26,14 @@ const BODY = JSON.stringify({
 });
 
 const orderCreated = event({ name: 'order.created', payloadSchema: { orderId: z.string().optional() } });
+const reviewAccess = jest.fn(async () => undefined);
+const reviewPosted = event({
+  name: 'review.posted',
+  payloadSchema: { reviewId: z.string().optional() },
+  async authorize() {
+    await reviewAccess();
+  },
+});
 const attempts = jest.fn();
 
 @Plugin({ name: 'delivery-audit' })
@@ -35,7 +44,7 @@ class DeliveryAuditPlugin {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', events: [orderCreated] })
+@App({ id: 'shop', name: 'Shop', events: [orderCreated, reviewPosted] })
 class ShopApp {}
 
 interface Received {
@@ -433,6 +442,76 @@ describe('events:deliver', () => {
       await expect(subscriptions().store.get(subscription.id)).resolves.toBeDefined();
       expect(received).toHaveLength(0);
       live.mockRestore();
+    });
+
+    describe('that waited for its owner to be checked', () => {
+      const waitedSince = () => ({ eventName: 'review.posted', ownerWaitSince: Date.now() - 60_000 });
+      const checkedLongAgo = () => ({
+        subscriber: agent,
+        eventName: 'review.posted',
+        lastAuthorizedAt: Date.now() - 600_000,
+      });
+
+      beforeEach(() => reviewAccess.mockReset().mockResolvedValue(undefined));
+
+      it("is not sent once the event's authorize() refuses the owner, and its subscription ends", async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        reviewAccess.mockRejectedValueOnce(
+          new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403),
+        );
+        const subscription = await storedSubscription(checkedLongAgo());
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'dropped',
+          reason: 'gone',
+        });
+        await expect(subscriptions().store.get(subscription.id)).resolves.toBeUndefined();
+        for (let waited = 0; received.length === 0 && waited < 2_000; waited += 20) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(received.map((request) => JSON.parse(request.body))).toEqual([
+          { type: 'terminated', error: { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } } },
+        ]);
+        live.mockRestore();
+      });
+
+      it('keeps waiting while authorize() cannot answer', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        reviewAccess.mockRejectedValueOnce(new Error('policy service down'));
+        const subscription = await storedSubscription(checkedLongAgo());
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'waiting',
+          reason: 'owner-unchecked',
+        });
+        expect(received).toHaveLength(0);
+        live.mockRestore();
+      });
+
+      it('is sent once authorize() grants, and the check is noted', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        const subscription = await storedSubscription(checkedLongAgo());
+        const before = Date.now();
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        expect(reviewAccess).toHaveBeenCalledTimes(1);
+        const stored = await subscriptions().store.get(subscription.id);
+        expect(stored?.lastAuthorizedAt).toBeGreaterThanOrEqual(before);
+        live.mockRestore();
+      });
+
+      it('is not checked against the event again within reauthorizeEveryMs, nor without a wait', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValue(true);
+        const recent = await storedSubscription({ subscriber: agent, eventName: 'review.posted' });
+        const old = await storedSubscription(checkedLongAgo());
+
+        await expect(deliver(deliveryTo(recent.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        await expect(deliver(deliveryTo(old.id, { eventName: 'review.posted' }))).resolves.toEqual({
+          result: 'delivered',
+        });
+        expect(reviewAccess).not.toHaveBeenCalled();
+        live.mockRestore();
+      });
     });
 
     it('is not checked against the registry for a person-owned subscription', async () => {

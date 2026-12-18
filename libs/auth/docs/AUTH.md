@@ -934,8 +934,9 @@ While the registry can't be read, work an entry owns waits for the check instead
 
 - **Queued webhook deliveries** to the entry's event subscriptions are kept and rechecked every 30 seconds, not
   dropped. The wait uses none of a delivery's attempts or `retryWindowMs`, and the delivery stays in the events store
-  until a check answers. A subscription to an event with `check()` keeps its watermark meanwhile, and stops reading
-  upstream once 50 of its batches are pending.
+  until a check answers. Once the entry is checked, a delivery that waited is also checked against the event's
+  `authorities` and `authorize()` when `reauthorizeEveryMs` has passed, as a publish is. A subscription to an event
+  with `check()` keeps its watermark meanwhile, and stops reading upstream once 50 of its batches are pending.
 
 ### Transparent mode
 

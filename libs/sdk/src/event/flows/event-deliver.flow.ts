@@ -15,7 +15,7 @@ import {
   type EventDeliveryTarget,
 } from '../delivery/event-outbox';
 import { eventOutboundTargetOptions } from '../event-outbound';
-import { reauthorizeWorkloadOwner } from '../event-reauthorization';
+import { reauthorizeSubscriber, reauthorizeWorkloadOwner, type EventReauthorization } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { refusedAccessError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
@@ -117,10 +117,10 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
   async checkOwner() {
     const { subscription } = this.state;
     if (this.state.outcome || !subscription) return;
-    const check = await reauthorizeWorkloadOwner(this.scope, subscription.subscriber);
+    const check = await this.checkAccess(subscription);
     if (check.outcome === 'granted') return;
     if (check.outcome === 'failed') {
-      this.logger.warn(`checkOwner: the owner of subscription ${subscription.id} could not be checked`, check.error);
+      this.logger.warn(`checkOwner: the access of subscription ${subscription.id} could not be checked`, check.error);
       this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
       return;
     }
@@ -207,6 +207,26 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
           `failed deliveries in a row (${category}). Its next events/subscribe reactivates it.`,
       );
     }
+  }
+
+  /** The owner's WAG entry; after a wait for it, once `reauthorizeEveryMs` passed, the event's own checks too. */
+  private async checkAccess(subscription: EventSubscriptionRecord): Promise<EventReauthorization> {
+    const { subscriber } = subscription;
+    const now = Date.now();
+    const isDue = now - subscription.lastAuthorizedAt > this.events.config.subscriptions.reauthorizeEveryMs;
+    const waited = this.input.delivery.ownerWaitSince !== undefined;
+    const event = waited && isDue ? this.events.findByName(subscription.eventName) : undefined;
+    if (!event) return reauthorizeWorkloadOwner(this.scope, subscriber);
+    const check = await reauthorizeSubscriber({
+      scope: this.scope,
+      event,
+      subscriber,
+      arguments: subscription.arguments,
+    });
+    if (check.outcome === 'granted') {
+      await this.subscriptions.store.update(subscription.id, { lastAuthorizedAt: now }, subscription);
+    }
+    return check;
   }
 
   /** Change the status of the delivery's subscription, while it is the one the attempt was made for; else nothing. */
