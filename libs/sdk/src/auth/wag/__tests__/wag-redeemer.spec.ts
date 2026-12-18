@@ -191,11 +191,18 @@ describe('WagRedeemer replay', () => {
       staticEntries: [],
       maxAccessTokenTtlSeconds: 3600,
     });
-    const { redeemer, logger, signed } = redeemerWith({ clock: { seconds: iat }, registry });
+    const { redeemer, logger, signed } = redeemerWith({
+      clock: { seconds: iat },
+      registry,
+      entry: { match: { claim: 'workspace', value: 'static' } },
+    });
 
     const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
     expect(result).toMatchObject({ refusal: { status: 503, body: { error: 'temporarily_unavailable' } } });
     expect(signed).toEqual([]);
+    // A grant the static entry matches needs no stored record
+    const staticGrant = await grantAt(iat, iat + 60, { jti: 'jti-static', workspace: 'static' });
+    expect(await redeemer.redeem(request(staticGrant))).toMatchObject({ token: { access_token: 'signed-token' } });
     expect(
       logger.lines.some(
         (line) =>

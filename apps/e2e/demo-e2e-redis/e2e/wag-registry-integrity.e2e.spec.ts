@@ -1,7 +1,8 @@
 /**
  * E2E: a WAG registry record that an instance cannot trust is unknown, not empty. An older record put back in Redis
  * after the instance read a newer one, and a record whose seal fails, both answer the token endpoint with 503 and an
- * error log, while other issuers keep working. Needs Docker for the testcontainers Redis, and is skipped with
+ * error log, while other issuers keep working; a static entry on such an issuer keeps redeeming its grants (#2035).
+ * Needs Docker for the testcontainers Redis, and is skipped with
  * SKIP_REDIS_TESTS=1.
  */
 import Redis from 'ioredis';
@@ -29,6 +30,7 @@ import {
 const ROLLBACK_WIP = 'https://rollback.wip.wag-registry.example.test';
 const CORRUPT_WIP = 'https://corrupt.wip.wag-registry.example.test';
 const STEADY_WIP = 'https://steady.wip.wag-registry.example.test';
+const MIXED_WIP = 'https://mixed.wip.wag-registry.example.test';
 
 const describeWithRedis = shouldSkipDistributedTests() ? describe.skip : describe;
 
@@ -130,5 +132,41 @@ describeWithRedis('WAG registry records an instance cannot trust, on Redis', () 
     expect(ids).toContain('steady');
     expect(ids).not.toContain('corrupt');
     expect((await registry(writer, rootToken, { op: 'get', id: 'corrupt' })).error).toBe('RegistryUnreadableError');
+  });
+
+  it("redeems a static entry's grants while its issuer's record cannot be read, and refuses the stored entry's", async () => {
+    const stored = await registry(writer, rootToken, {
+      op: 'add',
+      entry: {
+        id: 'mixed-stored',
+        issuer: MIXED_WIP,
+        jwks: { keys: [key.jwk] },
+        match: { claim: 'workspace', value: 'stored' },
+      },
+    });
+    expect(stored.message).toBeUndefined();
+    const withStatic = await startServer({
+      REDIS_URL: redis?.url ?? '',
+      STATIC_WAG_ISSUER: MIXED_WIP,
+      STATIC_WAG_JWKS: JSON.stringify({ keys: [key.jwk] }),
+      STATIC_WAG_WORKSPACE: 'static',
+    });
+    try {
+      const redisKey = await redisKeyOf(MIXED_WIP);
+      const sealed = JSON.parse(String(await client?.get(redisKey))) as { body: string; mac: string };
+      await client?.set(redisKey, JSON.stringify({ body: sealed.body, mac: 'A'.repeat(sealed.mac.length) }));
+      await afterStaleness();
+
+      const staticGrant = await redeemAt(withStatic, await grant(key, { iss: MIXED_WIP, workspace: 'static' }));
+      expect(staticGrant.status).toBe(200);
+      const claims = JSON.parse(
+        Buffer.from(String(staticGrant.body['access_token']).split('.')[1], 'base64url').toString(),
+      );
+      expect(claims).toMatchObject({ sub: 'wag:deployed:agent-7' });
+      const storedGrant = await redeemAt(withStatic, await grant(key, { iss: MIXED_WIP, workspace: 'stored' }));
+      expect(storedGrant.status).toBe(503);
+    } finally {
+      await withStatic.stop();
+    }
   });
 });

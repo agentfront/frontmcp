@@ -18,6 +18,9 @@ export interface WorkloadOwnerRef {
 /** The reason work owned by a disabled, pending or removed entry is refused with. */
 export const WORKLOAD_ENTRY_DISABLED = 'entry_disabled';
 
+/** The `invalid_token` description of a WAG token whose entry is no longer live. */
+export const WORKLOAD_TOKEN_REVOKED = 'The workload identity provider entry of this token was disabled or removed';
+
 /** The auth instance's check of a workload owner (`LocalPrimaryAuth.isWorkloadOwnerLive`). */
 interface WorkloadOwnerCheck {
   isWorkloadOwnerLive?(owner: WorkloadOwnerRef): Promise<boolean>;

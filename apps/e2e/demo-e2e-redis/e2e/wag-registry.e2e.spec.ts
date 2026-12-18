@@ -18,6 +18,7 @@ import {
   redeemAt,
   registry,
   startServer,
+  userInfoStatus,
   WIP,
   type PlatformKey,
 } from './wag-registry.fixture';
@@ -62,11 +63,12 @@ describeWithRedis('WAG registry across two instances on Redis', () => {
     expect(claims).toMatchObject({ sub: 'wag:platform:agent-7', org: 'acme', wag: { entry: 'platform' } });
   });
 
-  it('refuses at the other instance, within maxStalenessSeconds, a new grant and an issued token once disabled', async () => {
+  it('refuses at the other instance, within maxStalenessSeconds, a new grant and an issued token (at /mcp and /oauth/userinfo) once disabled', async () => {
     const issued = await redeemAt(second, await grant(key));
     expect(issued.status).toBe(200);
     const token = String(issued.body['access_token']);
     expect(await mcpStatus(second, token)).toBe(200);
+    expect(await userInfoStatus(second, token)).toBe(200);
 
     // Nothing is published: every instance reads the record again once maxStalenessSeconds passed
     expect((await registry(first, rootToken, { op: 'disable', id: 'platform' })).result).toMatchObject({
@@ -78,6 +80,7 @@ describeWithRedis('WAG registry across two instances on Redis', () => {
     expect(refused.status).toBe(400);
     expect(refused.body['error']).toBe('invalid_grant');
     expect(await mcpStatus(second, token)).toBe(401);
+    expect(await userInfoStatus(second, token)).toBe(401);
   });
 
   it('approves the disabled entry on one instance, and the other issues tokens again', async () => {

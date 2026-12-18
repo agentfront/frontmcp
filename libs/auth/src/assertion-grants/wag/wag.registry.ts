@@ -65,6 +65,9 @@ const MAX_CACHED_ISSUERS = 1_000;
 /** Bytes of an activation value: 256 random bits. */
 const ACTIVATION_VALUE_BYTES = 32;
 
+/** How long an id claim without an entry is kept before a later add may take the id: far above any add's confirmation. */
+export const WAG_REGISTRY_ID_CLAIM_GRACE_MS = 60 * 60_000;
+
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 
@@ -106,6 +109,13 @@ interface CachedIssuer {
   unreadable?: true;
   checkedAt: number;
   entries: WagGrantEntry[];
+}
+
+/** An id claim an add wrote, with the stored value that only that add's writes match. */
+interface IdClaim {
+  key: string;
+  sealed: string;
+  index: WagRegistryIdRecord;
 }
 
 interface OpenedRecord {
@@ -259,10 +269,11 @@ export class WagRegistry {
     if ('problems' in checked) throw new RegistryValidationError(checked.problems);
     const { entry } = checked;
     await this.assertIdUnused(entry.id);
-    const claim = await this.claimId(entry);
+    let claim = await this.claimId(entry);
     const activationValue = actor.registryAdmin ? undefined : base64urlEncode(randomBytes(ACTIVATION_VALUE_BYTES));
+    let stored: WagStoredEntry;
     try {
-      const stored = await this.mutate(
+      stored = await this.mutate(
         entry.issuer,
         (record) => {
           if (record.entries.some((existing) => existing.id === entry.id)) {
@@ -278,18 +289,21 @@ export class WagRegistry {
             writeKey: writeKeyOf('add', entry.id, entry),
           };
         },
-        (writeKey) =>
-          this.confirm(
+        async (writeKey) => {
+          await this.confirm(
             actor,
             `Add the workload identity provider '${entry.issuer}' as registry entry '${entry.id}'?`,
             writeKey,
-          ),
+          );
+          claim = await this.renewClaim(claim);
+        },
       );
-      return { entry: stored, ...(activationValue !== undefined && { activationValue }) };
     } catch (error) {
       await this.releaseId(claim);
       throw error;
     }
+    await this.settleWrittenClaim(claim);
+    return { entry: stored, ...(activationValue !== undefined && { activationValue }) };
   }
 
   /** Change the mutable fields of an entry; `id`, `issuer`, `match` and `tenant` never change. */
@@ -383,7 +397,7 @@ export class WagRegistry {
   /** Remove an entry and tombstone its id, which is never used again. */
   async remove(actor: WagRegistryActor, id: string): Promise<void> {
     this.assertWriter(actor);
-    const issuer = await this.issuerOf(id);
+    const issuer = await this.settledIssuerOf(id);
     await this.mutate(
       issuer,
       (record) => {
@@ -738,7 +752,7 @@ export class WagRegistry {
   }
 
   /** Claim an id across issuers; a taken id, or one an entry had before its removal, is refused. */
-  private async claimId(entry: WagRegistryEntryInput): Promise<{ key: string; sealed: string }> {
+  private async claimId(entry: WagRegistryEntryInput): Promise<IdClaim> {
     const key = wagRegistryIdKey(entry.id);
     const index: WagRegistryIdRecord = {
       schemaVersion: WAG_REGISTRY_SCHEMA_VERSION,
@@ -746,18 +760,88 @@ export class WagRegistry {
       issuer: entry.issuer,
       removed: false,
       nonce: randomUUID(),
+      claimedAt: this.now(),
     };
     const sealed = sealWagRegistryValue(key, index, this.deps.macKey);
-    if (await this.setIfAbsent(key, sealed)) return { key, sealed };
+    if (await this.setIfAbsent(key, sealed)) return { key, sealed, index };
     const existing = await this.readId(entry.id);
     if (existing?.removed) {
       throw new RegistryConflictError(`registry entry id '${entry.id}' was removed and cannot be used again`);
     }
+    if ((await this.releaseAbandonedClaim(entry.id)) && (await this.setIfAbsent(key, sealed))) {
+      return { key, sealed, index };
+    }
     throw new RegistryConflictError(`registry entry id '${entry.id}' is taken`);
   }
 
+  /** Restart a claim's grace right before the add writes, refused when another add took the id meanwhile. */
+  private async renewClaim(claim: IdClaim): Promise<IdClaim> {
+    const index = { ...claim.index, claimedAt: this.now() };
+    const sealed = sealWagRegistryValue(claim.key, index, this.deps.macKey);
+    if (await this.setIfEquals(claim.key, claim.sealed, sealed)) return { key: claim.key, sealed, index };
+    throw new RegistryConflictError(`registry entry id '${index.id}' is taken`);
+  }
+
+  /** Drop the claim time once the entry is written, so the claim is never released as an interrupted add's. */
+  private async settleWrittenClaim(claim: IdClaim): Promise<void> {
+    try {
+      await this.settle(claim.key, claim.sealed, claim.index);
+    } catch (error) {
+      this.logger.warn(`The id claim of WAG registry entry '${claim.index.id}' kept its time: ${errorText(error)}`);
+    }
+  }
+
+  private async settle(key: string, raw: string, claim: WagRegistryIdRecord): Promise<boolean> {
+    const { claimedAt: _claimedAt, ...settled } = claim;
+    return this.setIfEquals(key, raw, sealWagRegistryValue(key, settled, this.deps.macKey));
+  }
+
+  /** The issuer of a stored entry, its id claim settled first so no add takes the id while the entry is removed. */
+  private async settledIssuerOf(id: string): Promise<string> {
+    const key = wagRegistryIdKey(id);
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+      const raw = await this.deps.store.get(key);
+      const claim = raw === null ? undefined : this.openIdClaim(key, raw);
+      if (raw === null || !claim || claim.removed) throw new RegistryConflictError(`no registry entry '${id}'`);
+      if (claim.claimedAt === undefined) return claim.issuer;
+      // A claim whose entry is not written yet belongs to an add still in progress
+      const record = await this.readRecord(claim.issuer);
+      if (!record?.entries.some((entry) => entry.id === id))
+        throw new RegistryConflictError(`no registry entry '${id}'`);
+      if (await this.settle(key, raw, claim)) return claim.issuer;
+    }
+    throw new RegistryConflictError(`The id claim of registry entry '${id}' kept changing; try the write again`);
+  }
+
+  private openIdClaim(key: string, raw: string): WagRegistryIdRecord | undefined {
+    const opened = openWagRegistryIdRecord(key, raw, this.macKeys);
+    return 'problem' in opened ? undefined : opened.value;
+  }
+
+  /** Release an id claim older than its grace that an add left with no entry on its issuer; a settled one never. */
+  private async releaseAbandonedClaim(id: string): Promise<boolean> {
+    const key = wagRegistryIdKey(id);
+    const raw = await this.deps.store.get(key);
+    if (raw === null) return true;
+    const opened = openWagRegistryIdRecord(key, raw, this.macKeys);
+    if ('problem' in opened) return false;
+    const claim = opened.value;
+    if (claim.removed || claim.claimedAt === undefined) return false;
+    if (this.now() - claim.claimedAt < WAG_REGISTRY_ID_CLAIM_GRACE_MS) return false;
+
+    const issuerKey = wagRegistryIssuerKey(claim.issuer);
+    const issuerRaw = await this.deps.store.get(issuerKey);
+    const issuerRecord = issuerRaw === null ? undefined : this.openStored(issuerKey, issuerRaw, 'the id claim is kept');
+    if (issuerRaw !== null && !issuerRecord) return false;
+    if (issuerRecord?.record.entries.some((stored) => stored.id === id)) return false;
+
+    const released = (await this.deps.store.deleteIfEquals?.(key, raw)) ?? false;
+    if (released) this.logger.warn(`Released the id claim of '${id}' that an interrupted add left without an entry`);
+    return released;
+  }
+
   /** Give back an id claim a refused add made; only the claim it wrote is deleted. */
-  private async releaseId(claim: { key: string; sealed: string }): Promise<void> {
+  private async releaseId(claim: IdClaim): Promise<void> {
     try {
       await this.deps.store.deleteIfEquals?.(claim.key, claim.sealed);
     } catch (error) {
@@ -765,6 +849,7 @@ export class WagRegistry {
     }
   }
 
+  /** Tombstone the id over the removed entry's own claim, never over a claim another issuer holds. */
   private async tombstone(id: string, issuer: string): Promise<void> {
     const key = wagRegistryIdKey(id);
     const index: WagRegistryIdRecord = {
@@ -774,7 +859,22 @@ export class WagRegistry {
       removed: true,
       nonce: randomUUID(),
     };
-    await this.deps.store.set(key, sealWagRegistryValue(key, index, this.deps.macKey));
+    const sealed = sealWagRegistryValue(key, index, this.deps.macKey);
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+      const raw = await this.deps.store.get(key);
+      if (raw === null) {
+        if (await this.setIfAbsent(key, sealed)) return;
+        continue;
+      }
+      const claim = this.openIdClaim(key, raw);
+      if (claim?.removed) return;
+      if (claim?.issuer !== issuer) {
+        this.logger.error(`The id of removed WAG registry entry '${id}' was not tombstoned: another claim holds it`);
+        return;
+      }
+      if (await this.setIfEquals(key, raw, sealed)) return;
+    }
+    this.logger.error(`The id of removed WAG registry entry '${id}' was not tombstoned: its claim kept changing`);
   }
 
   /** The issuer of a stored entry; a removed or unknown id is answered as unknown. */

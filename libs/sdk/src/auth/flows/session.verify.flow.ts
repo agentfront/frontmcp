@@ -21,6 +21,7 @@ import {
   type StaticAuthOptions,
   type TransparentAuthOptions,
 } from '../../common';
+import { WORKLOAD_TOKEN_REVOKED } from '../../common/utils/workload-owner.utils';
 
 import 'reflect-metadata';
 
@@ -959,10 +960,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       this.logger.warn('deriveUser: the workload entry of a WAG token is disabled or removed, returning 401');
       this.respond({
         kind: 'unauthorized',
-        prmMetadataHeader: buildInvalidTokenHeader(
-          this.state.required.prmUrl,
-          'The workload identity provider entry of this token was disabled or removed',
-        ),
+        prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, WORKLOAD_TOKEN_REVOKED),
       });
       return;
     }

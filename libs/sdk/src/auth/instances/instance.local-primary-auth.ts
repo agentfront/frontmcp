@@ -8,6 +8,7 @@ import {
   createTokenStorageAdapter,
   DcrClientRegistry,
   deriveAuthorizationId,
+  detectPrincipal,
   discoversRemoteEndpoints,
   DpopProofError,
   findAuthoritiesRuleProblems,
@@ -2332,6 +2333,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.error(`The WAG registry could not be read to check a workload token: ${String(error)}`);
       return false;
     }
+  }
+
+  /**
+   * Whether a token this server issued may still be used: a WAG token only while its entry is live, failing closed.
+   * @experimental
+   */
+  async isIssuedTokenLive(claims: Record<string, unknown>): Promise<boolean> {
+    const { workload } = detectPrincipal(claims, { issuedHere: true });
+    return workload === undefined || this.isWorkloadEntryLive(workload);
   }
 
   /**
