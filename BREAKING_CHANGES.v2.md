@@ -3192,3 +3192,27 @@ partitionBy: (ctx) => (ctx.clientIp === '203.0.113.9' ? 'office' : (ctx.clientIp
 ```
 
 **Automatic fix:** no
+
+## BC2-209: FederatedAuthSessionStore.delete answers whether it removed the session
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `FederatedAuthSessionStore.delete(id)` resolves to `void`. In 2.0 it resolves to `true` when it removed the session and `false` when there was none, and the SDK ends a federated sign-in only for the caller whose `delete` answered `true`: of an approval and a denial sent together, the other gets a 400 (#2035). `InMemoryFederatedAuthSessionStore` and `StorageFederatedAuthSessionStore` answer this way. To prepare: a class of your own that implements `FederatedAuthSessionStore` returns whether it removed the session, atomically where more than one instance shares the store.
+
+**Before:**
+
+```typescript
+async delete(id: string): Promise<void> {
+  await this.sessions.delete(id);
+}
+```
+
+**After:**
+
+```typescript
+async delete(id: string): Promise<boolean> {
+  return this.sessions.delete(id);
+}
+```
+
+**Automatic fix:** no
