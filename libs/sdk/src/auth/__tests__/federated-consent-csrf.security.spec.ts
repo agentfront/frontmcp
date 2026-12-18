@@ -19,6 +19,7 @@ import {
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 @Tool({ name: 'list_repos', inputSchema: {} })
 class ListReposTool extends ToolContext {
@@ -60,7 +61,7 @@ afterAll(async () => {
 });
 
 /** Sign in through GitHub up to the consent screen; returns what that screen carries. */
-async function reachConsentScreen(): Promise<{
+async function reachConsentScreen(rememberConsent = false): Promise<{
   scope: Scope;
   html: string;
   session: string;
@@ -82,7 +83,7 @@ async function reachConsentScreen(): Promise<{
           clientId: 'gh-client',
         },
       ],
-      consent: { enabled: true, rememberConsent: false },
+      consent: { enabled: true, rememberConsent },
     } as AuthConfig,
   });
   servers.push(server);
@@ -182,5 +183,38 @@ describe('federated consent submission', () => {
 
     expect(response.status).toBe(302);
     expect(redirectParams(response).get('code')).toEqual(expect.any(String));
+  });
+
+  it('remembers no tool selection for a submission that loses the sign-in to another one', async () => {
+    const { scope, session, csrf, tool } = await reachConsentScreen(true);
+    const localAuth = scope.auth as unknown as LocalPrimaryAuth;
+    jest.spyOn(localAuth.federatedSessionStore, 'delete').mockResolvedValue(false);
+    const remembered = jest.spyOn(localAuth.consentStore, 'set');
+
+    const response = await runProviderCallback(scope, '_consent', {}, HOST, {
+      consent_session: session,
+      consent_submitted: '1',
+      tools: tool,
+      csrf,
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get('location')).toBeNull();
+    expect(remembered).not.toHaveBeenCalled();
+  });
+
+  it('remembers the tool selection of a submission that ends the sign-in', async () => {
+    const { scope, session, csrf, tool } = await reachConsentScreen(true);
+    const remembered = jest.spyOn((scope.auth as unknown as LocalPrimaryAuth).consentStore, 'set');
+
+    const response = await runProviderCallback(scope, '_consent', {}, HOST, {
+      consent_session: session,
+      consent_submitted: '1',
+      tools: tool,
+      csrf,
+    });
+
+    expect(response.status).toBe(302);
+    expect(remembered).toHaveBeenCalledWith(expect.objectContaining({ selectedToolIds: [tool] }));
   });
 });

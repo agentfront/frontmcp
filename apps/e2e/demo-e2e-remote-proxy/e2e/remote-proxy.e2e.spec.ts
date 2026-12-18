@@ -241,7 +241,23 @@ test.describe('Remote OAuth Proxy E2E', () => {
     expect({ error: params.get('error'), tokenReceived }).toEqual(
       code ? { error: null, tokenReceived: true } : { error: 'access_denied', tokenReceived: undefined },
     );
+    // Only the submission that ended the sign-in is remembered
+    expect(await signInAgain(server.info.baseUrl, clientId)).toBe(code ? 'client' : 'approval page');
   });
+
+  /** Sign `clientId` in again and report where the browser lands: back at the client, or on the approval page. */
+  async function signInAgain(baseUrl: string, clientId: string): Promise<'client' | 'approval page'> {
+    const { generateCodeVerifier, sha256Base64url } = await import('@frontmcp/utils');
+    let url = (await authorize(baseUrl, sha256Base64url(generateCodeVerifier()), clientId)).headers.get('location')!;
+    for (let hop = 0; hop < 10; hop++) {
+      const page = await browserFetch(url, { redirect: 'manual' });
+      if (page.status === 200 && (await page.text()).includes('Approve this app')) return 'approval page';
+      const next = new URL(page.headers.get('location') ?? '', url);
+      if (next.origin === 'http://127.0.0.1:65010') return 'client';
+      url = next.toString();
+    }
+    throw new Error('The sign-in reached neither the client nor the approval page');
+  }
 
   /** Redeem `code` and report whether the `whoami` tool, called with the token, received the upstream token. */
   async function upstreamTokenReceived(

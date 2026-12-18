@@ -300,6 +300,24 @@ describe('remote mode asks the user to approve a client the operator did not lis
     expect(approved.status).toBe(400);
     expect(approved.headers.get('location')).toBeNull();
     expect(await localAuth.orchestratedTokenStore.getProviderIds(`pending:${loaded.pendingAuthId}`)).toEqual([]);
+    // The losing approval is not remembered: the next sign-in asks again
+    const again = await signIn(server, ACME, new CookieJar());
+    expect(again.status).toBe(200);
+    expect(atClient(again, ACME)).toBeUndefined();
+  });
+
+  it('discards the provider tokens of an approved sign-in whose code could not be stored', async () => {
+    const server = await remoteServer();
+    const localAuth = localAuthOf(server);
+    const browser = new CookieJar();
+    const html = await approvalPage(await signIn(server, ACME, browser));
+    const loaded = loadSessionTogether(localAuth, 1);
+    jest.spyOn(localAuth, 'createAuthorizationCode').mockRejectedValueOnce(new Error('store down'));
+
+    const approved = await submit(server, html, browser);
+
+    expect(atClient(approved, ACME)).toBeUndefined();
+    expect(await localAuth.orchestratedTokenStore.getProviderIds(`pending:${loaded.pendingAuthId}`)).toEqual([]);
   });
 
   it('lets an approval sent with a denial end the sign-in alone, its token keeping the provider tokens', async () => {
