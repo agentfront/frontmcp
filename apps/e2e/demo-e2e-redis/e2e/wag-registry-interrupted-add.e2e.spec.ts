@@ -1,7 +1,8 @@
 /**
  * E2E: an add that stops between its id claim and its issuer write, on Redis token storage (#2035). The claim keeps
- * the id for the grace period, then a later add of the id releases it and takes the id. Needs Docker for the
- * testcontainers Redis, and is skipped with SKIP_REDIS_TESTS=1.
+ * the id for the grace period, then a later add of the id releases it and takes the id; a removed entry's id and an
+ * add that waited past the grace never lose their claim that way. Needs Docker for the testcontainers Redis, and is
+ * skipped with SKIP_REDIS_TESTS=1.
  */
 import { WagRegistry, wagRegistryMacKey, type WagRegistryActor } from '@frontmcp/auth';
 import { createStorage, type StorageAdapter } from '@frontmcp/utils';
@@ -55,6 +56,26 @@ function stoppingAfterTheClaim(store: StorageAdapter): StorageAdapter {
   });
 }
 
+/** `store` with every id claim write after the issuer write failing, as a process that stops right after it. */
+function stoppingAfterTheIssuerWrite(store: StorageAdapter): StorageAdapter {
+  let issuerWritten = false;
+  return new Proxy(store, {
+    get(target, property) {
+      if (property === 'set' || property === 'setIfAbsent' || property === 'setIfEquals') {
+        return async (key: string, ...rest: unknown[]) => {
+          if (key.startsWith('wag-registry:id:') && issuerWritten) throw new Error('the process stopped');
+          const write = Reflect.get(target, property, target) as (...args: unknown[]) => Promise<unknown>;
+          const written = await write.call(target, key, ...rest);
+          if (key.startsWith('wag-registry:iss:') && written !== false) issuerWritten = true;
+          return written;
+        };
+      }
+      const member: unknown = Reflect.get(target, property, target);
+      return typeof member === 'function' ? member.bind(target) : member;
+    },
+  });
+}
+
 describeWithRedis('WAG registry id claim of an interrupted add on Redis', () => {
   let redis: RedisContainerInfo | undefined;
   let store: StorageAdapter | undefined;
@@ -88,5 +109,45 @@ describeWithRedis('WAG registry id claim of an interrupted add on Redis', () => 
     await expect(later.add(admin, ENTRY)).resolves.toMatchObject({ entry: { id: 'stopped-add', status: 'active' } });
     expect(warnings).toContain("Released the id claim of 'stopped-add' that an interrupted add left without an entry");
     expect((await later.list(admin, { limit: 10 })).entries.map((entry) => entry.id)).toEqual(['stopped-add']);
+  });
+
+  it('never lets a later add take the id of an entry whose removal stopped before its tombstone', async () => {
+    if (!store) throw new Error('no store');
+    const entry = { ...ENTRY, id: 'stopped-removal', issuer: 'https://stopped-removal.wip.example.test' };
+    await expect(registryOn(stoppingAfterTheIssuerWrite(store), CLAIMED_AT).add(admin, entry)).resolves.toMatchObject({
+      entry: { id: 'stopped-removal' },
+    });
+    await expect(
+      registryOn(stoppingAfterTheIssuerWrite(store), CLAIMED_AT + 2 * ONE_HOUR).remove(admin, 'stopped-removal'),
+    ).rejects.toThrow('the process stopped');
+
+    const later = registryOn(store, CLAIMED_AT + 24 * ONE_HOUR);
+    await expect(later.add(admin, { ...entry, issuer: 'https://later-removal.wip.example.test' })).rejects.toThrow(
+      "registry entry id 'stopped-removal' is taken",
+    );
+  });
+
+  it('refuses an add that waited past the grace for its confirmation while a later add took its id', async () => {
+    if (!store) throw new Error('no store');
+    const entry = { ...ENTRY, id: 'slow-add', issuer: 'https://slow-add.wip.example.test' };
+    let asked!: () => void;
+    let answer!: (confirmed: boolean) => void;
+    const confirmAsked = new Promise<void>((resolve) => (asked = resolve));
+    const slowAdmin: WagRegistryActor = {
+      ...admin,
+      confirm: async () => {
+        asked();
+        return new Promise<boolean>((resolve) => (answer = resolve));
+      },
+    };
+    const stalled = registryOn(store, CLAIMED_AT).add(slowAdmin, entry);
+    await confirmAsked;
+
+    const later = registryOn(store, CLAIMED_AT + ONE_HOUR);
+    await later.add(admin, { ...entry, issuer: 'https://later-add.wip.example.test' });
+    answer(true);
+
+    await expect(stalled).rejects.toThrow("registry entry id 'slow-add' is taken");
+    expect(await later.get(admin, 'slow-add')).toMatchObject({ issuer: 'https://later-add.wip.example.test' });
   });
 });

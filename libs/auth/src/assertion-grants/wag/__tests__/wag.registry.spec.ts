@@ -555,6 +555,134 @@ describe('WagRegistry id claims an interrupted add left', () => {
     );
   });
 
+  /** `store` failing the tombstone write, as a process that stops between the issuer write and the tombstone. */
+  function droppingTombstone(store: StorageAdapter): StorageAdapter {
+    const isTombstone = (key: string, value: string) => {
+      const opened = openWagRegistryIdRecord(key, value, [MAC_KEY]);
+      return !('problem' in opened) && opened.value.removed;
+    };
+    return new Proxy(store, {
+      get(target, property) {
+        if (property === 'setIfEquals') {
+          return (key: string, expected: string, value: string) =>
+            isTombstone(key, value)
+              ? Promise.reject(new Error('the process stopped'))
+              : target.setIfEquals?.(key, expected, value);
+        }
+        const member: unknown = Reflect.get(target, property, target);
+        return typeof member === 'function' ? member.bind(target) : member;
+      },
+    });
+  }
+
+  it('keeps the id of an entry whose removal stopped before its tombstone, however old its claim', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    const claimedAt = Date.parse('2026-12-18T00:00:00.000Z');
+    await (await harness({ now: () => claimedAt }, store)).registry.add(admin(), adminEntry());
+    // The claim an add left when it stopped after its issuer write
+    const key = wagRegistryIdKey('acme');
+    const claim = { schemaVersion: WAG_REGISTRY_SCHEMA_VERSION, id: 'acme', issuer: WIP, removed: false, nonce: 'n' };
+    await store.set(key, sealWagRegistryValue(key, { ...claim, claimedAt }, MAC_KEY));
+
+    const remover = await harness({ now: () => claimedAt + 2 * ONE_HOUR }, droppingTombstone(store));
+    await expect(remover.registry.remove(admin(), 'acme')).rejects.toThrow('the process stopped');
+
+    const later = await harness({ now: () => claimedAt + 24 * ONE_HOUR }, store);
+    await expect(later.registry.add(admin(), adminEntry({ issuer: 'https://other.example.com' }))).rejects.toThrow(
+      "registry entry id 'acme' is taken",
+    );
+    expect(later.warnings.join('\n')).not.toContain('Released the id claim');
+  });
+
+  it('refuses an add that waited past the grace while a later add took its id, and writes nothing', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    const claimedAt = Date.parse('2026-12-18T00:00:00.000Z');
+    let now = claimedAt;
+    let asked!: () => void;
+    let answer!: (confirmed: boolean) => void;
+    const confirmAsked = new Promise<void>((resolve) => (asked = resolve));
+    const slowConfirm = async () => {
+      asked();
+      return new Promise<boolean>((resolve) => (answer = resolve));
+    };
+    const slow = await harness({ now: () => now }, store);
+    const stalled = slow.registry.add(admin({ confirm: slowConfirm }), adminEntry());
+    await confirmAsked;
+
+    now = claimedAt + ONE_HOUR;
+    const other = await harness({ now: () => now }, store);
+    await other.registry.add(admin(), adminEntry({ issuer: 'https://other.example.com' }));
+    answer(true);
+
+    await expect(stalled).rejects.toThrow("registry entry id 'acme' is taken");
+    expect(await store.get(wagRegistryIssuerKey(WIP))).toBeNull();
+    expect(await other.registry.get(admin(), 'acme')).toMatchObject({ issuer: 'https://other.example.com' });
+  });
+
+  it('refuses to remove the id of an add still waiting for its confirmation, which then completes', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    let asked!: () => void;
+    let answer!: (confirmed: boolean) => void;
+    const confirmAsked = new Promise<void>((resolve) => (asked = resolve));
+    const slowConfirm = async () => {
+      asked();
+      return new Promise<boolean>((resolve) => (answer = resolve));
+    };
+    const { registry } = await harness({}, store);
+    const adding = registry.add(admin({ confirm: slowConfirm }), adminEntry());
+    await confirmAsked;
+
+    await expect(registry.remove(admin(), 'acme')).rejects.toThrow("no registry entry 'acme'");
+    answer(true);
+
+    await expect(adding).resolves.toMatchObject({ entry: { id: 'acme' } });
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ id: 'acme' });
+  });
+
+  it('never tombstones an id another issuer claimed while the removal ran', async () => {
+    const store = new MemoryStorageAdapter();
+    await store.connect();
+    const { registry } = await harness({}, store);
+    await registry.add(admin(), adminEntry());
+    const key = wagRegistryIdKey('acme');
+    const otherClaim = sealWagRegistryValue(
+      key,
+      {
+        schemaVersion: WAG_REGISTRY_SCHEMA_VERSION,
+        id: 'acme',
+        issuer: 'https://other.example.com',
+        removed: false,
+        nonce: 'o',
+      },
+      MAC_KEY,
+    );
+    // Another issuer's claim lands right after the removal's issuer write
+    const racing = new Proxy(store, {
+      get(target, property) {
+        if (property === 'setIfEquals') {
+          return async (k: string, expected: string, value: string) => {
+            const written = await target.setIfEquals?.(k, expected, value);
+            if (written && k === wagRegistryIssuerKey(WIP)) await target.set(key, otherClaim);
+            return written;
+          };
+        }
+        const member: unknown = Reflect.get(target, property, target);
+        return typeof member === 'function' ? member.bind(target) : member;
+      },
+    });
+    const remover = await harness({}, racing);
+
+    await remover.registry.remove(admin(), 'acme');
+
+    expect(await store.get(key)).toBe(otherClaim);
+    expect(remover.errors).toContain(
+      "The id of removed WAG registry entry 'acme' was not tombstoned: another claim holds it",
+    );
+  });
+
   it('never releases a claim written without its time', async () => {
     const store = new MemoryStorageAdapter();
     await store.connect();
