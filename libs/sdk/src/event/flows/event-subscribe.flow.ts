@@ -358,6 +358,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       await this.subscriptions.store.delete(record.id, record);
       throw error;
     }
+    // Nothing is written when a takeover past the setup lease replaced this revision meanwhile
     await this.subscriptions.store.update(record.id, { ready: true }, record);
     this.logger.verbose(`notifySubscribed: subscription ${record.id} created for event "${event.name}"`);
   }

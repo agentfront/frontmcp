@@ -313,8 +313,10 @@ subscription's `onSubscribe` still runs fails the same way. Send the same call a
 subscription. SEP-3415 defines no error for this case.
 
 A setup that stopped before `onSubscribe` returned, because the process exited, leaves a subscription that is not set
-up. Once `subscriptions.setupLeaseMs` (1 minute) has passed since it was stored, it gets no deliveries, and the next
-`events/subscribe` for it creates it anew: `onSubscribe` runs again, so it may run more than once for one subscription.
+up. Once `subscriptions.setupLeaseMs` (1 minute) has passed since it was stored, the next `events/subscribe` for the
+same subscription creates it anew and calls `onSubscribe` again, so set `setupLeaseMs` longer than your slowest
+`onSubscribe`. Whether a setup has finished does not affect delivery: events are delivered to the subscription from
+when it is stored.
 
 ### What is checked
 
@@ -1506,7 +1508,7 @@ unknown keys.
 | `maxPerPrincipal?`    | `number`  | `100`                 | One caller's limit of webhook subscriptions, of poll leases and of streams  |
 | `reauthorizeEveryMs?` | `number`  | `300000` (5 minutes)  | How often a publish checks an owner against `authorities` and `authorize()` |
 | `suspendedTtlMs?`     | `number`  | `604800000` (7 days)  | How long a suspended subscription without expiry is kept                    |
-| `setupLeaseMs?`       | `number`  | `60000` (1 minute)    | How long `onSubscribe` may run before its setup counts as abandoned         |
+| `setupLeaseMs?`       | `number`  | `60000` (1 minute)    | Longer than the slowest `onSubscribe`; past it, a subscribe sets it up anew |
 
 The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after defaults: a server that lowers
 `maxTtlMs` below one hour sets `defaultTtlMs` too.

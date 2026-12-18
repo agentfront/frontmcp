@@ -841,16 +841,14 @@ describe('events:publish', () => {
     });
   });
 
-  it('leaves out a subscription whose setup stopped before onSubscribe returned', async () => {
-    const abandoned = await subscribed({ eventName: 'order.shipped', ready: false, updatedAt: Date.now() - HOUR_MS });
-    const settingUp = await subscribed({ eventName: 'order.shipped', ready: false });
+  it('delivers to a subscription whose setup is unready, also past its setup lease', async () => {
+    const unready = await subscribed({ eventName: 'order.shipped', ready: false, updatedAt: Date.now() - HOUR_MS });
 
     const result = await publisher().publish(OrderShipped, { orderId: 'o-23' });
 
     expect(result.matched).toBe(1);
     const [delivery] = await deliveries(1);
-    expect(delivery.headers['x-mcp-subscription-id']).toBe(settingUp.id);
-    await expect(subscriptions().store.get(abandoned.id)).resolves.toBeDefined();
+    expect(delivery.headers['x-mcp-subscription-id']).toBe(unready.id);
   });
 
   describe('a subscription without expiry that stayed suspended', () => {

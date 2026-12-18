@@ -163,7 +163,7 @@ export interface EventSubscriptionsOptions {
   reauthorizeEveryMs?: number;
   /** How long a suspended subscription without expiry is kept before it is ended. @default 604_800_000 (7 days) */
   suspendedTtlMs?: number;
-  /** How long a new subscription's `onSubscribe` may run before its setup counts as abandoned. @default 60_000 */
+  /** Longer than the slowest `onSubscribe`: past it, a subscribe sets an unready one up anew. @default 60_000 */
   setupLeaseMs?: number;
 }
 

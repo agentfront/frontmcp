@@ -365,11 +365,11 @@ describe('events:deliver', () => {
       });
     });
 
-    it('is dropped when the setup of its subscription stopped before onSubscribe returned', async () => {
-      const abandoned = await storedSubscription({ ready: false, updatedAt: Date.now() - 120_000 });
+    it('is sent to a subscription whose setup is unready, also past its setup lease', async () => {
+      const unready = await storedSubscription({ ready: false, updatedAt: Date.now() - 120_000 });
 
-      await expect(deliver(deliveryTo(abandoned.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
-      expect(received).toHaveLength(0);
+      await expect(deliver(deliveryTo(unready.id))).resolves.toEqual({ result: 'delivered' });
+      expect(received).toHaveLength(1);
     });
 
     it('sends a terminated envelope to the target it carries, and changes no subscription', async () => {

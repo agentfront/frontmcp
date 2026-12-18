@@ -27,7 +27,7 @@ import {
   terminateEventSubscription,
   type EventTerminationError,
 } from '../subscription/event-subscription-termination';
-import { isAbandonedSetup, type EventSubscriptionRecord } from '../subscription/event-subscription.store';
+import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 
 /** The largest body of one delivery, in bytes. A larger event is not delivered to that subscription. */
 export const EVENT_DELIVERY_MAX_BYTES = 262_144;
@@ -185,14 +185,13 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     this.state.set('subscriptions', targeted?.eventName === occurrence.name ? [targeted] : []);
   }
 
-  /** Leave out suspended and abandoned subscriptions, and end one without expiry that stayed suspended too long. */
+  /** Leave out suspended subscriptions, and end one without expiry that stayed suspended too long. */
   @Stage('dropInactive')
   async dropInactive() {
-    const { suspendedTtlMs, setupLeaseMs } = this.events.config.subscriptions;
+    const { suspendedTtlMs } = this.events.config.subscriptions;
     const now = Date.now();
     const active: EventSubscriptionRecord[] = [];
     for (const subscription of this.state.required.subscriptions) {
-      if (isAbandonedSetup(subscription, now, setupLeaseMs)) continue;
       if (subscription.active) {
         active.push(subscription);
         continue;

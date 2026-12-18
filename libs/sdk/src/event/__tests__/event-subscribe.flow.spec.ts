@@ -665,6 +665,28 @@ describe('events:subscribe', () => {
       expect(onSubscribe).toHaveBeenCalledTimes(2);
     });
 
+    it('answers the request whose onSubscribe outlasted the lease with the id, and leaves the takeover as stored', async () => {
+      const leased = await startScope([orderCreated], { events: { subscriptions: { setupLeaseMs: 50 } } });
+      verifyAs(leased);
+      const { store } = subscriptionsOf(leased);
+      const asked = { arguments: { status: 'setup-outlasted' } };
+      let takeover: SubscribeEventResult | undefined;
+      let afterTakeover: EventSubscriptionRecord | undefined;
+      onSubscribe.mockImplementationOnce(async (_args: unknown, { id }: { id: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        takeover = await subscribe(leased, asked);
+        afterTakeover = await store.get(id);
+      });
+
+      const slow = await subscribe(leased, asked);
+
+      expect(slow.id).toBe(takeover?.id);
+      expect(afterTakeover).toMatchObject({ ready: true });
+      await expect(store.get(slow.id)).resolves.toEqual(afterTakeover);
+      expect(onSubscribe).toHaveBeenCalledTimes(2);
+      await leased.dispose();
+    });
+
     it('does not count against the limit of the caller who creates it anew', async () => {
       const limited = await startScope([orderCreated], { events: { subscriptions: { maxPerPrincipal: 1 } } });
       verifyAs(limited);
