@@ -42,8 +42,8 @@ export const ISSUING_SERVER_NOT_CHECKED_WARNING =
   'Auth has a configured address (FRONTMCP_PUBLIC_URL, FRONTMCP_PUBLIC_HOST, auth.expectedAudience or allowed ' +
   'hosts) but no auth.local.issuer, so it does not check which server issued a token: a token for this address that another ' +
   'server with the same JWT_SECRET or signing key issued is accepted. Set future: { strictRequestHost: true } to ' +
-  'accept only tokens this server, or a replica with the same info.name, issued; 2.0 does this by default. Servers ' +
-  'that share tokens on purpose set the same auth.local.issuer.';
+  'refuse a token whose frontmcp_server names another server (one that names no server is still accepted); 2.0 ' +
+  'does this by default. Servers that share tokens on purpose set the same auth.local.issuer.';
 
 /** Transparent mode, audience from several configured allowed hosts, while `future.strictRequestHost` is off. */
 export function severalAllowedHostsWarning(hostnames: readonly string[]): string {

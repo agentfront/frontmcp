@@ -870,10 +870,11 @@ export interface FutureOptions {
    */
   strictThrottleStorage?: boolean;
   /**
-   * The 2.0 request Host checks. A local or remote server with no configured address (no `FRONTMCP_PUBLIC_URL`,
-   * `auth.local.issuer`, `auth.expectedAudience` or allowed hosts) refuses client assertions (`private_key_jwt`),
-   * apart from one for a loopback address. A server with a configured address but no `auth.local.issuer` accepts only
-   * the tokens this server, or a replica with the same `info.name`, issued. In transparent mode, allowed hosts that name
+   * The 2.0 request Host checks. A local or remote server whose issuer nothing pins (no `FRONTMCP_PUBLIC_URL`,
+   * `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts) takes a client assertion (`private_key_jwt`) only for
+   * an address `auth.expectedAudience` lists, or for a loopback address. A server with a configured address but no
+   * `auth.local.issuer` refuses a token whose `frontmcp_server` names another server; one that names no server is still
+   * accepted. In transparent mode, allowed hosts that name
    * several hosts no longer set the token audience: set `auth.expectedAudience`. Off, each of these is accepted as in
    * 1.x, and a warning says so at startup.
    * @default false
