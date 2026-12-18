@@ -222,8 +222,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +898 and +912: the token names the issuer of a user from another issuer (sub_id) and grants record who named it
   // Then +29 and +28: the sub_id claim name in a module of its own, and principalScopeIdentity takes the caller's subject
   // Then +285 and +285: rate-limit and concurrency partitions name a user of another issuer by issuer and subject
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_499_565 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_506_766 },
+  // Then +959 and +959: a client IP read in one spelling per address (normalizeIp, #1975)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_500_524 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_507_725 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
