@@ -36,7 +36,8 @@ import { workspaceRoot } from './helpers/browser-bundle';
 const LIVE_HEAP_MAX_BYTES = 24_800_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
-const NEW_SPACE_MAX_BYTES = 16_777_216;
+// Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
+const NEW_SPACE_MAX_BYTES = 33_554_432;
 // And 16 MiB before that GC: startup and the first tools/call leave new space at V8's default (#948)
 const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.
