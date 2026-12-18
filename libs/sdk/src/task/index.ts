@@ -34,3 +34,4 @@ export { default as TasksGetFlow } from './flows/tasks-get.flow';
 export { default as TasksResultFlow } from './flows/tasks-result.flow';
 export { default as TasksCancelFlow } from './flows/tasks-cancel.flow';
 export { default as TasksListFlow } from './flows/tasks-list.flow';
+export { default as TasksUpdateFlow } from './flows/tasks-update.flow';

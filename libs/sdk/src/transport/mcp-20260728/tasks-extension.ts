@@ -17,8 +17,12 @@
  * and a task-bearing response is discriminated by `resultType: "task"` rather
  * than by a `task` field on a normal result.
  */
-import { isWorkloadOwnerLive, workloadOwnerOf } from '../../common/utils/workload-owner.utils';
-import { TaskAlreadyTerminalError, TaskNotFoundError, WorkloadEntryDisabledError } from '../../errors';
+import {
+  TaskAlreadyTerminalError,
+  TaskNotFoundError,
+  TaskUpdateRefusedError,
+  WorkloadEntryDisabledError,
+} from '../../errors';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 
@@ -143,6 +147,8 @@ export async function dispatchTasksMethod(options: TasksDispatchOptions): Promis
     return { kind: 'error', status: 200, error: { code: -32602, message: 'taskId is required' } };
   }
 
+  if (method === 'tasks/update') return updateTask(options, taskId);
+
   const record = await store.get(taskId, owner);
   // A task belonging to a different principal must be indistinguishable from
   // one that does not exist, or task ids become an existence oracle.
@@ -152,72 +158,36 @@ export async function dispatchTasksMethod(options: TasksDispatchOptions): Promis
     return { kind: 'result', result: taskToWire20260728(record) };
   }
 
-  if (method === 'tasks/cancel') {
-    // A terminal task is already done; the spec asks servers to acknowledge rather than error.
-    if (TERMINAL_TASK_STATUSES.includes(record.status)) return { kind: 'result', result: {} };
-    // The hookable flow a 2025-11-25 cancel runs: it signals the runner (SIGTERM for a CLI worker) and every node.
-    try {
-      await scope.runFlowForOutput('tasks:cancel', {
-        request: { method: 'tasks/cancel', params: { taskId } },
-        ctx: { authInfo },
-      });
-    } catch (error) {
-      if (error instanceof TaskAlreadyTerminalError) return { kind: 'result', result: {} };
-      if (error instanceof TaskNotFoundError) return { kind: 'error', status: 200, error: TASK_NOT_FOUND };
-      throw error;
-    }
-    return { kind: 'result', result: {} };
-  }
-
-  // tasks/update — feed answers to a task parked in `input_required`.
-  const inputResponses = params['inputResponses'];
-  if (!inputResponses || typeof inputResponses !== 'object') {
-    return { kind: 'error', status: 200, error: { code: -32602, message: 'inputResponses is required' } };
-  }
-
-  if (record.status !== 'input_required') {
-    return {
-      kind: 'error',
-      status: 200,
-      error: { code: -32602, message: `Task ${taskId} is not awaiting input (status: ${record.status})` },
-    };
-  }
-
-  // A WAG principal's task continues only while its entry is live; the caller is the owner, the record names the entry
-  const taskOwner = { sub: workloadOwnerOf(authInfo).sub, workload: record.workload };
-  if (!(await isWorkloadOwnerLive(scope.auth, taskOwner))) {
-    return { kind: 'error', status: 200, error: new WorkloadEntryDisabledError().toJsonRpcError() };
-  }
-
-  // Merge rather than replace: a multi-step task accumulates answers across
-  // several updates, and the spec says to ignore unknown or already-satisfied
-  // keys rather than reject them.
-  const merged = { ...(record.inputResponses ?? {}), ...(inputResponses as Record<string, Record<string, unknown>>) };
-  // Only a task still waiting for input resumes: a cancel or another tasks/update that landed first wins
-  const resumed = await store.update(
-    taskId,
-    owner,
-    {
-      status: 'working',
-      statusMessage: 'The operation is now in progress.',
-      inputResponses: merged,
-      inputRequests: undefined,
-    },
-    { ifStatus: ['input_required'] },
-  );
-  if (!resumed) {
-    return { kind: 'error', status: 200, error: { code: -32602, message: `Task ${taskId} is not awaiting input` } };
-  }
-
-  // Do NOT await execution: `tasks/update` acknowledges immediately and the
-  // task resumes in the background. Awaiting would turn the whole point of the
-  // extension — non-blocking long-running work — back into a blocking call.
-  void resume(resumed).catch((error: unknown) => {
-    scope.logger.error('mcp-20260728: resumed task failed', {
-      taskId,
-      error: error instanceof Error ? error.message : String(error),
+  // tasks/cancel: a terminal task is already done, and the spec asks servers to acknowledge rather than error.
+  if (TERMINAL_TASK_STATUSES.includes(record.status)) return { kind: 'result', result: {} };
+  // The hookable flow a 2025-11-25 cancel runs: it signals the runner (SIGTERM for a CLI worker) and every node.
+  try {
+    await scope.runFlowForOutput('tasks:cancel', {
+      request: { method: 'tasks/cancel', params: { taskId } },
+      ctx: { authInfo },
     });
-  });
+  } catch (error) {
+    if (error instanceof TaskAlreadyTerminalError) return { kind: 'result', result: {} };
+    if (error instanceof TaskNotFoundError) return { kind: 'error', status: 200, error: TASK_NOT_FOUND };
+    throw error;
+  }
+  return { kind: 'result', result: {} };
+}
 
+/** `tasks/update` through the hookable `tasks:update` flow; its refusals become the same JSON-RPC errors as before. */
+async function updateTask(options: TasksDispatchOptions, taskId: string): Promise<TasksDispatchOutcome> {
+  const { scope, params, owner, authInfo, resume } = options;
+  try {
+    await scope.runFlowForOutput('tasks:update', {
+      request: { method: 'tasks/update', params: { taskId, inputResponses: params['inputResponses'] } },
+      ctx: { authInfo: { ...authInfo, sessionId: owner }, resume },
+    });
+  } catch (error) {
+    if (error instanceof TaskNotFoundError) return { kind: 'error', status: 200, error: TASK_NOT_FOUND };
+    if (error instanceof TaskUpdateRefusedError || error instanceof WorkloadEntryDisabledError) {
+      return { kind: 'error', status: 200, error: error.toJsonRpcError() };
+    }
+    throw error;
+  }
   return { kind: 'result', result: {} };
 }

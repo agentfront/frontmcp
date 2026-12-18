@@ -1,0 +1,173 @@
+/** tasks/update (2026-07-28 tasks extension): every check runs in a stage before `mergeAndResume` changes the task. */
+
+import { internalZ as z } from '@frontmcp/lazy-zod';
+import { type AuthInfo } from '@frontmcp/protocol';
+
+import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
+import { isWorkloadOwnerLive, workloadOwnerOf } from '../../common/utils/workload-owner.utils';
+import {
+  InternalMcpError,
+  InvalidInputError,
+  InvalidMethodError,
+  TaskNotFoundError,
+  TaskStoreNotInitializedError,
+  TaskUpdateRefusedError,
+  WorkloadEntryDisabledError,
+} from '../../errors';
+import { type TaskRecord } from '../task.types';
+
+/** Re-runs a resumed task in the background; the transport that received the update supplies it. */
+export type ResumeTask = (record: TaskRecord) => Promise<void>;
+
+const inputSchema = z.object({
+  request: z.object({
+    method: z.string(),
+    params: z.object({ taskId: z.string(), inputResponses: z.unknown() }),
+  }),
+  ctx: z.any(),
+});
+
+const outputSchema = z.object({});
+
+const stateSchema = z.object({
+  taskId: z.string(),
+  owner: z.string(),
+  authInfo: z.any() as z.ZodType<AuthInfo>,
+  inputResponses: z.unknown(),
+  resume: z.any() as z.ZodType<ResumeTask>,
+  record: z.any() as z.ZodType<TaskRecord>,
+});
+
+const plan = {
+  pre: ['parseInput', 'findOwnedTask', 'checkAwaitingInput', 'checkOwnerLive'],
+  execute: ['mergeAndResume'],
+} as const satisfies FlowPlan<string>;
+
+declare global {
+  interface ExtendFlows {
+    'tasks:update': FlowRunOptions<
+      TasksUpdateFlow,
+      typeof plan,
+      typeof inputSchema,
+      typeof outputSchema,
+      typeof stateSchema
+    >;
+  }
+}
+
+const name = 'tasks:update' as const;
+const { Stage } = FlowHooksOf<'tasks:update'>(name);
+
+@Flow({
+  name,
+  plan,
+  inputSchema,
+  outputSchema,
+  access: 'authorized',
+})
+export default class TasksUpdateFlow extends FlowBase<typeof name> {
+  logger = this.scopeLogger.child('TasksUpdateFlow');
+
+  @Stage('parseInput')
+  async parseInput() {
+    let method!: string;
+    let params: { taskId: string; inputResponses?: unknown };
+    let ctx: { authInfo?: AuthInfo; resume?: ResumeTask } | undefined;
+    try {
+      const parsed = inputSchema.parse(this.rawInput);
+      method = parsed.request.method;
+      params = parsed.request.params;
+      ctx = parsed.ctx as { authInfo?: AuthInfo; resume?: ResumeTask } | undefined;
+    } catch (e) {
+      throw new InvalidInputError('Invalid tasks/update request', e instanceof z.ZodError ? e.issues : undefined);
+    }
+    if (method !== 'tasks/update') {
+      throw new InvalidMethodError(method, 'tasks/update');
+    }
+    const authInfo = ctx?.authInfo;
+    if (!authInfo?.sessionId) {
+      throw new InternalMcpError('Session ID missing in authorized flow', 'AUTH_INFO_MISSING');
+    }
+    // Without a resumer the task would move to working and never run.
+    if (typeof ctx?.resume !== 'function') {
+      throw new InternalMcpError('tasks/update needs a resume callback', 'TASK_RESUME_MISSING');
+    }
+    this.state.set({
+      taskId: params.taskId,
+      owner: authInfo.sessionId,
+      authInfo,
+      inputResponses: params.inputResponses,
+      resume: ctx.resume,
+    });
+  }
+
+  @Stage('findOwnedTask')
+  async findOwnedTask() {
+    const store = this.scope.taskStore;
+    if (!store) throw new TaskStoreNotInitializedError();
+    const { taskId, owner } = this.state.required;
+
+    // A task of another owner is not found, so task ids are no existence oracle.
+    const record = await store.get(taskId, owner);
+    if (!record) throw new TaskNotFoundError(taskId);
+    this.state.set({ record });
+  }
+
+  @Stage('checkAwaitingInput')
+  async checkAwaitingInput() {
+    const { taskId, record } = this.state.required;
+    const inputResponses = this.state.get('inputResponses');
+    if (!inputResponses || typeof inputResponses !== 'object') {
+      throw new TaskUpdateRefusedError('inputResponses is required');
+    }
+    if (record.status !== 'input_required') {
+      throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input (status: ${record.status})`);
+    }
+  }
+
+  @Stage('checkOwnerLive')
+  async checkOwnerLive() {
+    const { authInfo, record } = this.state.required;
+    // A WAG principal's task continues only while its entry is live; the caller is the owner, the record names the entry
+    const taskOwner = {
+      sub: workloadOwnerOf({ ...authInfo }).sub,
+      workload: record.workload,
+    };
+    if (!(await isWorkloadOwnerLive(this.scope.auth, taskOwner))) {
+      throw new WorkloadEntryDisabledError();
+    }
+  }
+
+  @Stage('mergeAndResume')
+  async mergeAndResume() {
+    const store = this.scope.taskStore;
+    if (!store) throw new TaskStoreNotInitializedError();
+    const { taskId, owner, inputResponses, record, resume } = this.state.required;
+
+    // Merge rather than replace: a multi-step task gathers answers over several updates, and unknown keys are ignored.
+    const merged = { ...(record.inputResponses ?? {}), ...(inputResponses as Record<string, Record<string, unknown>>) };
+    // Only a task still waiting for input resumes: a cancel or another tasks/update that landed first wins
+    const resumed = await store.update(
+      taskId,
+      owner,
+      {
+        status: 'working',
+        statusMessage: 'The operation is now in progress.',
+        inputResponses: merged,
+        inputRequests: undefined,
+      },
+      { ifStatus: ['input_required'] },
+    );
+    if (!resumed) throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input`);
+
+    // Not awaited: tasks/update acknowledges at once and the task resumes in the background.
+    void resume(resumed).catch((error: unknown) => {
+      this.scope.logger.error('mcp-20260728: resumed task failed', {
+        taskId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+
+    this.respond({});
+  }
+}
