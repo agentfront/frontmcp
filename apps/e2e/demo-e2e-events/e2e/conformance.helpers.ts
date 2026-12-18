@@ -272,8 +272,8 @@ export class ScriptedCallback {
   private server: Server | undefined;
   private origin = '';
 
-  /** A callback that answers each request with `answer`. */
-  constructor(private readonly answer: (request: ScriptedRequest) => ScriptedAnswer) {}
+  /** A callback that answers each request with `answer`, which may hold a request until it resolves. */
+  constructor(private readonly answer: (request: ScriptedRequest) => ScriptedAnswer | Promise<ScriptedAnswer>) {}
 
   /** The callback URL for a path. */
   url(path = '/hooks/scripted'): string {
@@ -285,7 +285,7 @@ export class ScriptedCallback {
     const server = createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
-      request.on('end', () => {
+      request.on('end', async () => {
         const recorded = {
           method: request.method ?? '',
           path: (request.url ?? '/').split('?')[0],
@@ -293,7 +293,7 @@ export class ScriptedCallback {
           body: Buffer.concat(chunks).toString('utf8'),
         };
         this.requests.push(recorded);
-        const { status, headers, body } = this.answer(recorded);
+        const { status, headers, body } = await this.answer(recorded);
         response.writeHead(status, { 'content-type': 'application/json', ...headers });
         response.end(body === undefined ? '' : JSON.stringify(body));
       });

@@ -1028,6 +1028,9 @@ delivery and with `webhook-id: msg_terminated_…`:
 
 Subscriptions of the design-sketch dialect get no envelope.
 
+The envelope is for the subscription that ended. When the same owner subscribes again under the same id before it is
+sent, it is dropped: the new subscription does not get it.
+
 ### Events with `check()` over webhook
 
 A webhook subscription to an event with `check()` needs nobody to call `publish()`: the server reads the upstream
