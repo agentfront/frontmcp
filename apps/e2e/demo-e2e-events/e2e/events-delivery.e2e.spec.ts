@@ -2,7 +2,7 @@
  * E2E tests for publishing and webhook delivery of MCP Events: a tool publishes, and a local receiver gets signed
  * deliveries from a real server in transparent auth mode.
  */
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { type AddressInfo } from 'node:net';
 
 import {
@@ -117,6 +117,16 @@ describe('Events delivery E2E', () => {
       method: 'events/unsubscribe',
       params: { name: 'order.created', arguments: args, delivery: { url } },
     });
+  }
+
+  /** Send a request a callback in front of the receiver got on to the receiver, and answer with its answer. */
+  async function forwardToReceiver(request: IncomingMessage, body: string, response: ServerResponse): Promise<void> {
+    const headers = Object.fromEntries(
+      Object.entries(request.headers).filter(([name]) => !['host', 'connection', 'content-length'].includes(name)),
+    ) as Record<string, string>;
+    const target = new URL(request.url ?? '/', receiver.url);
+    const answer = await fetch(target, { method: request.method, headers, body: body || undefined });
+    response.writeHead(answer.status, { 'content-type': 'application/json' }).end(await answer.text());
   }
 
   /** Waits long enough for a delivery that should not come to have come. */
@@ -239,12 +249,7 @@ describe('Events delivery E2E', () => {
         response.writeHead(503).end();
         return;
       }
-      const headers = Object.fromEntries(
-        Object.entries(request.headers).filter(([name]) => !['host', 'connection', 'content-length'].includes(name)),
-      ) as Record<string, string>;
-      const target = new URL(request.url ?? '/', receiver.url);
-      const answer = await fetch(target, { method: request.method, headers, body: body || undefined });
-      response.writeHead(answer.status, { 'content-type': 'application/json' }).end(await answer.text());
+      await forwardToReceiver(request, body, response);
     });
     await new Promise<void>((resolve) => callback.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${(callback.address() as AddressInfo).port}/hooks/mcp`;
@@ -263,6 +268,54 @@ describe('Events delivery E2E', () => {
 
       const refreshed = await subscribeRequest(client, { region: 'late-answer' }, secret, url);
       expect(refreshed.result?.['deliveryStatus']).toMatchObject({ active: true, lastError: null, failedSince: null });
+    } finally {
+      await new Promise((resolve) => callback.close(resolve));
+    }
+  });
+
+  it('stores one subscription for two concurrent subscribes that ask the same, and delivers an event once', async () => {
+    // Failures an earlier test asked for and did not use would make retries look like a second delivery
+    receiver.failNext(0);
+    // A callback in front of the receiver that answers the verification challenges once both subscribes sent theirs
+    const challenges: Array<() => void> = [];
+    const callback: Server = createServer(async (request, response) => {
+      const body = await bodyOf(request);
+      if (body.includes('"type":"verification"')) {
+        await new Promise<void>((release) => {
+          challenges.push(release);
+          if (challenges.length === 2) challenges.forEach((releaseHeld) => releaseHeld());
+          setTimeout(release, 5_000).unref();
+        });
+      }
+      await forwardToReceiver(request, body, response);
+    });
+    await new Promise<void>((resolve) => callback.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(callback.address() as AddressInfo).port}/hooks/mcp`;
+    try {
+      const [replica, otherReplica] = await Promise.all([connectAs('kim'), connectAs('kim')]);
+      const args = { region: 'concurrent' };
+
+      const replies = await Promise.all([
+        subscribeRequest(replica, args, secret, url),
+        subscribeRequest(otherReplica, args, secret, url),
+      ]);
+      subscribed.push({ client: replica, args, url });
+
+      expect(challenges).toHaveLength(2);
+      const [first, second] = replies.map((reply) => reply.result);
+      expect(first).toMatchObject({ id: expect.stringMatching(/^sub_/), cursor: null, truncated: false });
+      expect(second).toEqual(first);
+      const audit = await replica.tools.call('subscription-audit', {});
+      const { subscriptions } = audit.json<{ subscriptions: Array<Record<string, unknown>> }>();
+      expect(subscriptions.filter((entry) => entry['id'] === first?.['id'])).toEqual([
+        expect.objectContaining({ expiresAt: Date.parse(first?.['refreshBefore'] as string) }),
+      ]);
+
+      await replica.tools.call('place-order', { orderId: 'o-10' });
+
+      const [delivery] = await receiver.waitForDeliveries(1);
+      expect(delivery.subscriptionId).toBe(first?.['id']);
+      expect(await quietDeliveries()).toHaveLength(1);
     } finally {
       await new Promise((resolve) => callback.close(resolve));
     }

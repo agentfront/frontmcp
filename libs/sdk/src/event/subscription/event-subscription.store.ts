@@ -73,6 +73,15 @@ export interface EventSubscriptionRecord {
   status: EventSubscriptionStatus;
   /** Set for an event with `check()`: the position of the loop that feeds this subscription. */
   replay?: EventReplayState;
+  /** What the last `events/subscribe` asked for besides its key and secret; `update` keeps it. */
+  requested?: EventSubscribeTerms;
+}
+
+/** The lifetime and replay start an `events/subscribe` asked for. */
+export interface EventSubscribeTerms {
+  ttlMs?: number | null;
+  cursor: string | null;
+  maxAgeMs?: number;
 }
 
 /** A stored subscription as flow hooks get it: its webhook delivery without the secrets its deliveries are signed with. */
@@ -107,8 +116,8 @@ export type EventSubscriptionRevision = Pick<EventSubscriptionRecord, 'createdAt
 
 /** Stored subscriptions, shared by every node of a server. Reads leave out a subscription whose lifetime is over. */
 export interface EventSubscriptionStore {
-  /** Create the subscription, or replace the one with the same id. */
-  upsert(record: EventSubscriptionRecord): Promise<void>;
+  /** Create or replace the subscription; with `expected`, only over that revision, or over none live for `null`. */
+  upsert(record: EventSubscriptionRecord, expected?: EventSubscriptionRevision | null): Promise<boolean>;
   get(id: string): Promise<EventSubscriptionRecord | undefined>;
   /** Remove a subscription, expired or not, with `revision` only while it is that one; resolves to it for its remover. */
   delete(id: string, revision?: EventSubscriptionRevision): Promise<EventSubscriptionRecord | undefined>;
@@ -182,15 +191,18 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
   constructor(private readonly options: StorageEventSubscriptionStoreOptions) {}
 
   /** Write the record and its index keys, with a storage TTL that outlasts a finite lifetime. */
-  async upsert(record: EventSubscriptionRecord): Promise<void> {
+  async upsert(record: EventSubscriptionRecord, expected?: EventSubscriptionRevision | null): Promise<boolean> {
     const { storage } = this.options;
     const ttlOptions = ttlOptionsOf(record);
-    await storage.set(RECORD_PREFIX + record.id, await this.encode(record), ttlOptions);
+    const raw = await this.encode(record);
+    if (expected === undefined) await storage.set(RECORD_PREFIX + record.id, raw, ttlOptions);
+    else if (!(await this.replaceIf(record.id, raw, expected, ttlOptions))) return false;
     await storage.set(this.eventIndexKey(record), '1', ttlOptions);
     await storage.set(this.principalIndexKey(record), '1', ttlOptions);
     if (record.expiresAt !== null) {
       await storage.set(`${EXPIRY_INDEX_PREFIX}${record.expiresAt}:${record.id}`, '1', ttlOptions);
     }
+    return true;
   }
 
   /** The live subscription of an id. */
@@ -263,6 +275,23 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
   /** Disconnect the storage. */
   async close(): Promise<void> {
     await this.options.storage.disconnect();
+  }
+
+  /** Write a record with compare-and-set while the stored one is `expected`, or while none is live for `null`. */
+  private async replaceIf(
+    id: string,
+    raw: string,
+    expected: EventSubscriptionRevision | null,
+    ttlOptions: { ttlSeconds?: number },
+  ): Promise<boolean> {
+    const { storage } = this.options;
+    const recordKey = RECORD_PREFIX + id;
+    const storedRaw = await storage.get(recordKey);
+    if (storedRaw === null) return expected === null && storage.setIfAbsent(recordKey, raw, ttlOptions);
+    const stored = await this.decode(storedRaw, id);
+    const live = stored && !isExpired(stored, Date.now()) ? stored : undefined;
+    const replaceable = expected === null ? live === undefined : live !== undefined && isRevision(live, expected);
+    return replaceable && storage.setIfEquals(recordKey, storedRaw, raw, ttlOptions);
   }
 
   /** Remove the stored subscription when `shouldRemove` accepts it, once across every node. */

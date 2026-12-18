@@ -73,6 +73,7 @@ export class TestTokenFactory {
   private privateKey: CryptoKeyLike | null = null;
   private publicKey: CryptoKeyLike | null = null;
   private jwk: JWK | null = null;
+  private keysReady: Promise<void> | undefined;
   private keyId: string;
   /** HS256 shared secret (gateway mode). Null → RS256 + JWKS (default). */
   private readonly hmacSecret: Uint8Array | null;
@@ -112,8 +113,16 @@ export class TestTokenFactory {
    */
   private async ensureKeys(): Promise<void> {
     if (this.isHmac) return;
-    if (this.privateKey && this.publicKey) return;
+    // Concurrent first callers share one generation, so every token is signed with the key the JWKS publishes
+    this.keysReady ??= this.generateKeys().catch((error: unknown) => {
+      this.keysReady = undefined;
+      throw error;
+    });
+    await this.keysReady;
+  }
 
+  /** Generate the RSA key pair and its public JWK. */
+  private async generateKeys(): Promise<void> {
     // Generate RSA key pair
     const { publicKey, privateKey } = await generateKeyPair('RS256', {
       extractable: true,

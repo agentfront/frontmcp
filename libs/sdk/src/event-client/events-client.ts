@@ -17,6 +17,7 @@ import {
 import { canonicalJson, generateStandardWebhookSecret } from '@frontmcp/utils';
 
 import { listAllPages } from '../common/utils/list-all-pages.utils';
+import { EVENT_SUBSCRIBE_CONFLICT } from '../errors/event.errors';
 import {
   DuplicateEventSubscriptionError,
   EventRequestError,
@@ -64,6 +65,14 @@ const TERMINAL_CODES = new Set<number>([
 /** Whether an error means the server will not serve the subscription, so retrying cannot help. */
 function isTerminal(error: unknown): error is EventRequestError {
   return error instanceof EventRequestError && TERMINAL_CODES.has(error.rpcCode);
+}
+
+/** Whether a concurrent `events/subscribe` for the same subscription won, so sending it again refreshes that one. */
+function isSubscribeConflict(error: unknown): boolean {
+  return (
+    error instanceof EventRequestError &&
+    (error.data as { code?: unknown } | undefined)?.code === EVENT_SUBSCRIBE_CONFLICT
+  );
 }
 
 /** The error a terminated subscription reports for a refusal. */
@@ -444,9 +453,7 @@ class ClientEventSubscription implements EventSubscription {
       delivery: { mode: 'webhook', url: webhook.url, secret: this.secret },
       ...(webhook.ttlMs !== undefined && { ttlMs: webhook.ttlMs }),
     };
-    const result = SubscribeEventResultSchema.parse(
-      await this.settings.transport.request(EVENTS_METHODS.subscribe, params),
-    );
+    const result = SubscribeEventResultSchema.parse(await this.requestSubscribe(params));
     this.id = result.id;
     (this.registration as EventWebhookRegistration).bind(result.id);
     this.deliveryStatus = result.deliveryStatus;
@@ -456,6 +463,17 @@ class ClientEventSubscription implements EventSubscription {
     const remainingMs = result.refreshBefore === null ? Number.NaN : Date.parse(result.refreshBefore) - Date.now();
     const delayMs = Number.isNaN(remainingMs) ? NO_EXPIRY_REFRESH_MS : remainingMs * REFRESH_AT_SHARE;
     this.scheduleRefresh(Math.min(Math.max(delayMs, this.settings.pollFloorMs), MAX_TIMER_MS));
+  }
+
+  /** Send `events/subscribe`, and once more when a concurrent one for the same subscription won. */
+  private async requestSubscribe(params: Record<string, unknown>): Promise<unknown> {
+    const { transport } = this.settings;
+    try {
+      return await transport.request(EVENTS_METHODS.subscribe, params);
+    } catch (error) {
+      if (!isSubscribeConflict(error)) throw error;
+      return transport.request(EVENTS_METHODS.subscribe, params);
+    }
   }
 
   /** Refresh after `delayMs`, or at once while `refreshNow()` is owed; one timer at a time. */

@@ -132,16 +132,18 @@ export class EventReplays {
     record: EventSubscriptionRecord,
     cursor: string | null,
     maxAgeMs: number | undefined,
-  ): Promise<EventReplayStep> {
+  ): Promise<EventReplayStep & { replaced: boolean }> {
     const start: EventReplayState = { cursor, watermark: cursor, pending: [] };
     const deferred = cursor !== null && maxAgeMs !== undefined ? { ...start, notBefore: Date.now() - maxAgeMs } : start;
-    const step = (await this.ownerAllows(record))
+    const allowed = await this.ownerAllows(record);
+    const step = allowed
       ? await this.advance(event, record, start, maxAgeMs)
       : { replay: deferred, truncated: false, hasMore: false };
     // Stored on this subscription only: one that replaced it under the same id meanwhile has a position of its own
-    await this.options.store.update(record.id, { replay: step.replay }, record);
+    const stored = await this.options.store.update(record.id, { replay: step.replay }, record);
     if (step.failure) throw step.failure;
-    return step;
+    // Nothing stored: another subscribe replaced it, unless a refused owner ended it here
+    return { ...step, replaced: stored === undefined && allowed };
   }
 
   /**

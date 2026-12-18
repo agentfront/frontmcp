@@ -554,6 +554,35 @@ describe('EventsClient', () => {
       expect(receiver.hasSecrets()).toBe(false);
     });
 
+    it('sends a subscribe again, once, when a concurrent one for the same subscription won', async () => {
+      const conflict = () =>
+        new EventRequestError('events/subscribe', -32603, 'changed at the same time', {
+          code: 'EVENT_SUBSCRIBE_CONFLICT',
+        });
+      let count = 0;
+      const { client, calls } = webhookClient(() => {
+        count += 1;
+        if (count === 1) throw conflict();
+        return { id: 'sub_1', refreshBefore: null, cursor: 'w1' };
+      });
+
+      const subscription = await client.subscribe('order.created');
+      await subscription.cancel();
+
+      const subscribes = calls.filter((call) => call.method === 'events/subscribe');
+      expect(subscribes).toHaveLength(2);
+      expect(subscribes[1].params).toEqual(subscribes[0].params);
+      expect(subscription.cursor).toBe('w1');
+
+      const { client: refused, calls: refusedCalls } = webhookClient(() => {
+        throw conflict();
+      });
+      await expect(refused.subscribe('order.created')).rejects.toMatchObject({
+        data: { code: 'EVENT_SUBSCRIBE_CONFLICT' },
+      });
+      expect(refusedCalls.filter((call) => call.method === 'events/subscribe')).toHaveLength(2);
+    });
+
     it('asks for the server default lifetime when no ttlMs is configured', async () => {
       const receiver = createEventWebhookReceiver();
       const { transport, calls } = transportOf({

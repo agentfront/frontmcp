@@ -66,6 +66,17 @@ describe("the Events subscription store on a Durable Object's SQLite", () => {
     await expect(store.countByPrincipal(OWNER)).resolves.toBe(1);
   });
 
+  it('stores a new subscription only while none is live, and replaces one only while it is that snapshot', async () => {
+    const first = subscription({ revision: 'rev-1' });
+    await expect(store.upsert(first, null)).resolves.toBe(true);
+    await expect(store.upsert(subscription({ revision: 'rev-2' }), null)).resolves.toBe(false);
+
+    const refreshed = subscription({ revision: 'rev-3' });
+    await expect(store.upsert(refreshed, first)).resolves.toBe(true);
+    await expect(store.upsert(subscription({ revision: 'rev-4' }), first)).resolves.toBe(false);
+    await expect(store.get(first.id)).resolves.toMatchObject({ revision: 'rev-3' });
+  });
+
   it('lists a subscription as expired once its lifetime is over, and removes it once', async () => {
     const now = Date.now();
     await store.upsert(subscription({ id: 'sub_old', expiresAt: now - 1000 }));

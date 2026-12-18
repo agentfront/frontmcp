@@ -155,6 +155,34 @@ describe.each([
       await expect(store.get(snapshot.id)).resolves.toMatchObject({ revision: 'rev-2', active: true });
     });
 
+    it('stores a new subscription only while none is live under its id', async () => {
+      const first = subscription({ revision: 'rev-1' });
+      await expect(store.upsert(first, null)).resolves.toBe(true);
+
+      await expect(store.upsert(subscription({ revision: 'rev-2' }), null)).resolves.toBe(false);
+      await expect(store.get(first.id)).resolves.toEqual(first);
+
+      const now = Date.now();
+      await store.upsert(subscription({ id: 'sub_0002', expiresAt: now - 1 }));
+      await expect(store.upsert(subscription({ id: 'sub_0002', revision: 'rev-3' }), null)).resolves.toBe(true);
+      await expect(store.get('sub_0002')).resolves.toMatchObject({ revision: 'rev-3' });
+    });
+
+    it('replaces a subscription only while it is still that snapshot', async () => {
+      const snapshot = subscription({ revision: 'rev-1' });
+      await store.upsert(snapshot);
+      await store.update(snapshot.id, { lastAuthorizedAt: snapshot.lastAuthorizedAt + 1 });
+      const refreshed = subscription({ revision: 'rev-2' });
+
+      await expect(store.upsert(refreshed, snapshot)).resolves.toBe(true);
+      await expect(store.upsert(subscription({ revision: 'rev-3' }), snapshot)).resolves.toBe(false);
+      await expect(store.get(snapshot.id)).resolves.toEqual(refreshed);
+
+      await store.delete(snapshot.id);
+      await expect(store.upsert(subscription({ revision: 'rev-4' }), refreshed)).resolves.toBe(false);
+      await expect(store.get(snapshot.id)).resolves.toBeUndefined();
+    });
+
     it('updates the subscription only while it is still that snapshot', async () => {
       const snapshot = subscription();
       await store.upsert(snapshot);
@@ -273,13 +301,15 @@ describe('StorageEventSubscriptionStore at rest', () => {
     await store.close();
   });
 
-  it('cannot read a record with another secret', async () => {
+  it('cannot read a record with another secret, and stores a new subscription over it', async () => {
     const storage = await connectedStorage();
     await new StorageEventSubscriptionStore({ storage, secret: STORE_SECRET }).upsert(subscription());
 
     const other = new StorageEventSubscriptionStore({ storage, secret: 'another-secret' });
 
     await expect(other.get('sub_0001')).resolves.toBeUndefined();
+    await expect(other.upsert(subscription({ revision: 'rev-new' }), null)).resolves.toBe(true);
+    await expect(other.get('sub_0001')).resolves.toMatchObject({ revision: 'rev-new' });
     await other.close();
   });
 });
