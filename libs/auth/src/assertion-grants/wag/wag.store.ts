@@ -199,7 +199,8 @@ async function countNewAgent(store: WagStore, countKey: string): Promise<number 
   for (let attempt = 0; attempt < COUNT_ATTEMPTS; attempt++) {
     const raw = await store.get(countKey);
     if (raw === null) {
-      if (await claimWagKeyWithValue(store, countKey, formatAgentCount({ generation: 0, count: 1 }))) return 1;
+      // Start at zero and count by compare-and-set, as a read-back cannot tell which caller created the count
+      await claimWagKeyWithValue(store, countKey, formatAgentCount({ generation: 0, count: 0 }));
       continue;
     }
     const current = parseAgentCount(raw);

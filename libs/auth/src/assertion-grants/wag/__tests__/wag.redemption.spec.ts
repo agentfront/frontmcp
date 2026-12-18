@@ -376,6 +376,27 @@ describe('admitWagAgent', () => {
     expect(await admitWagAgent(store, 'acme', 'third', 2)).toBe('limit');
   });
 
+  it('admits one of two first agents at once under maxAgents 1 on a store without setIfAbsent', async () => {
+    const memory = await memoryStore();
+    const store: WagStore = {
+      get: (key) => memory.get(key),
+      exists: (key) => memory.exists(key),
+      incr: (key) => memory.incr(key),
+      decr: (key) => memory.decr(key),
+      keys: (pattern) => memory.keys(pattern),
+      mget: (keys) => memory.mget(keys),
+      set: (key, value, options) => memory.set(key, value, options),
+      setIfEquals: (key, expected, value) => memory.setIfEquals(key, expected, value),
+      deleteIfEquals: (key, expected) => memory.deleteIfEquals(key, expected),
+    };
+    const admissions = await Promise.all([
+      admitWagAgent(store, 'acme', 'first', 1),
+      admitWagAgent(store, 'acme', 'second', 1),
+    ]);
+    expect(admissions.filter((admission) => admission === 'admitted')).toHaveLength(1);
+    expect(await memory.keys('wag-agent:acme:*')).toHaveLength(1);
+  });
+
   it('tells an agent another request is admitting to retry, never that the entry is full', async () => {
     const store = await memoryStore();
     await store.set(agentKeyOf('busy'), 'reserving:other-request', { ttlSeconds: WAG_AGENT_RESERVATION_TTL_SECONDS });
@@ -385,7 +406,11 @@ describe('admitWagAgent', () => {
   it('admits the same agent after the reservation TTL when a write failed after the count', async () => {
     jest.useFakeTimers({ now: 1_000_000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     const store = await memoryStore();
-    jest.spyOn(store, 'setIfEquals').mockRejectedValueOnce(new Error('connection reset'));
+    const setIfEquals = store.setIfEquals.bind(store);
+    jest
+      .spyOn(store, 'setIfEquals')
+      .mockImplementationOnce((key, expected, value) => setIfEquals(key, expected, value))
+      .mockRejectedValueOnce(new Error('connection reset'));
     jest.spyOn(store, 'deleteIfEquals').mockRejectedValueOnce(new Error('connection reset'));
     await expect(admitWagAgent(store, 'acme', 'agent', 1)).rejects.toThrow('connection reset');
     expect(await store.get(countKey)).toBe('0:1');
@@ -414,7 +439,11 @@ describe('admitWagAgent', () => {
 
   it('keeps the count of a reservation that expired before it was finished, for a recount', async () => {
     const store = await memoryStore();
-    jest.spyOn(store, 'setIfEquals').mockResolvedValueOnce(false);
+    const setIfEquals = store.setIfEquals.bind(store);
+    jest
+      .spyOn(store, 'setIfEquals')
+      .mockImplementationOnce((key, expected, value) => setIfEquals(key, expected, value))
+      .mockResolvedValueOnce(false);
     expect(await admitWagAgent(store, 'acme', 'slow', 2)).toBe('pending');
     expect(await store.get(countKey)).toBe('0:1');
   });
