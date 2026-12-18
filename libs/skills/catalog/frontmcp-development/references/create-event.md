@@ -308,8 +308,9 @@ Subscribing again with the same identity refreshes the subscription instead of c
 Two `events/subscribe` calls for one subscription at the same time store it once. The call that loses answers with
 what the other stored, `truncated` included, when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs` and
 the other's `onSubscribe` has returned. Otherwise it fails with JSON-RPC `-32603` and
-`data.code: 'EVENT_SUBSCRIBE_CONFLICT'` (`EventSubscribeConflictError`). Send the same call again: it refreshes the
-stored subscription. SEP-3415 defines no error for this case.
+`data.code: 'EVENT_SUBSCRIBE_CONFLICT'` (`EventSubscribeConflictError`). A refresh that arrives while the
+subscription's `onSubscribe` still runs fails the same way. Send the same call again: it refreshes the stored
+subscription. SEP-3415 defines no error for this case.
 
 ### What is checked
 

@@ -315,6 +315,23 @@ describe('Events delivery E2E', () => {
     }
   });
 
+  it('answers a conflict to a refresh that lands while onSubscribe of the subscription still runs', async () => {
+    const [replica, otherReplica] = await Promise.all([connectAs('mira'), connectAs('mira')]);
+    const args = { region: SLOW_SETUP_REGION, status: 'refresh-during-setup' };
+
+    const creating = subscribeRequest(replica, args, secret, receiver.url);
+    // Stored right after the callback answers; onSubscribe then takes 1.5 s
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const refresh = await subscribeRequest(otherReplica, args, secret, receiver.url);
+    const created = await creating;
+    subscribed.push({ client: replica, args, url: receiver.url });
+
+    expect(refresh.error).toMatchObject({ code: -32603, data: { code: 'EVENT_SUBSCRIBE_CONFLICT' } });
+    expect(created.result).toMatchObject({ id: expect.stringMatching(/^sub_/) });
+    const retried = await subscribeRequest(otherReplica, args, secret, receiver.url);
+    expect(retried.result).toMatchObject({ id: created.result?.['id'], deliveryStatus: { active: true } });
+  });
+
   it('signs with the old and the new secret after a refresh replaced it', async () => {
     const client = await connectAs('grace');
     const subscriptionId = await subscribe(client, { region: 'rotation' });

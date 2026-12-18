@@ -341,16 +341,19 @@ describe('events:subscribe', () => {
       expect(settled.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected']);
     });
 
-    it('count one as set up once a refresh replaced it while onSubscribe ran', async () => {
+    it('answer a refresh with a conflict while onSubscribe of the one it read runs, and keep that one', async () => {
       const asked = { arguments: { status: 'refreshed-during-setup' } };
+      let refresh: unknown;
       onSubscribe.mockImplementationOnce(async () => {
-        await subscribe(scope, asked);
+        refresh = await subscribe(scope, asked).catch((error: unknown) => error);
       });
 
       const subscribed = await subscribe(scope, asked);
 
       const stored = await subscriptionsOf(scope).store.get(subscribed.id);
-      expect(stored?.ready).not.toBe(false);
+      expect(refresh).toBeInstanceOf(EventSubscribeConflictError);
+      expect(stored?.ready).toBe(true);
+      expect(verify).toHaveBeenCalledTimes(1);
     });
 
     it('count a write as stored when the store answers no boolean, as one written before conditional writes', async () => {

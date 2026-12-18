@@ -250,6 +250,8 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     this.subscriptions.sweepIfDue();
 
     const existing = await this.subscriptions.store.get(identity.id);
+    // A refresh waits until onSubscribe of the one it read has returned
+    if (existing?.ready === false) throw new EventSubscribeConflictError(event.name);
     if (!existing) await this.subscriptions.expire(identity.id);
     this.state.set({ subscriptionId: identity.id, argumentsKey: identity.argumentsKey, existing });
   }
@@ -326,7 +328,6 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       status: reactivatedStatus(existing?.status),
       ...(replay && { replay }),
       requested: { cursor, maxAgeMs, ttlMs },
-      // Only a new one starts unready: a refresh that races onSubscribe must not undo its marker
       ...(!existing && { ready: false }),
     };
     this.state.set('record', record);
@@ -346,7 +347,6 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       await this.subscriptions.store.delete(record.id, record);
       throw error;
     }
-    // A refresh stored meanwhile carries no marker and already counts as set up
     await this.subscriptions.store.update(record.id, { ready: true }, record);
     this.logger.verbose(`notifySubscribed: subscription ${record.id} created for event "${event.name}"`);
   }
