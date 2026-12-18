@@ -175,6 +175,11 @@ function ttlOptionsOf(record: EventSubscriptionRecord): { ttlSeconds?: number } 
 }
 
 /** Whether a stored subscription is the one `revision` names; any is, without a revision. */
+/** Whether a new subscription's setup stopped before `onSubscribe` returned: still unready once its lease ran out. */
+export function isAbandonedSetup(record: EventSubscriptionRecord, now: number, setupLeaseMs: number): boolean {
+  return record.ready === false && now - record.updatedAt >= setupLeaseMs;
+}
+
 export function isRevision(record: EventSubscriptionRecord, revision: EventSubscriptionRevision | undefined): boolean {
   if (!revision) return true;
   return (

@@ -20,6 +20,7 @@ import { reauthorizeSubscriber, reauthorizeWorkloadOwner, type EventReauthorizat
 import type EventRegistry from '../event.registry';
 import { refusedAccessError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import {
+  isAbandonedSetup,
   isRevision,
   type EventSubscriptionRecord,
   type EventSubscriptionStatus,
@@ -112,7 +113,8 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     const subscription = await this.subscriptions.store.get(delivery.subscriptionId);
     const sameLifetime =
       delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
-    if (!subscription || !sameLifetime) {
+    const { setupLeaseMs } = this.events.config.subscriptions;
+    if (!subscription || !sameLifetime || isAbandonedSetup(subscription, Date.now(), setupLeaseMs)) {
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;
     }

@@ -618,6 +618,67 @@ describe('events:subscribe', () => {
     });
   });
 
+  describe('a subscription whose setup stopped before onSubscribe returned', () => {
+    /** Store `id` as a setup that stopped `ago` ms back, unready and not yet told it is set up. */
+    async function interruptedSetup(id: string, ago: number): Promise<EventSubscriptionRecord> {
+      const { store } = subscriptionsOf(scope);
+      const stored = (await store.get(id)) as EventSubscriptionRecord;
+      const stopped = { ...stored, ready: false, createdAt: stored.createdAt - ago, updatedAt: Date.now() - ago };
+      await store.upsert(stopped);
+      return stopped;
+    }
+
+    it('is created anew, with onSubscribe called again, once its setup lease ran out', async () => {
+      const asked = { arguments: { status: 'setup-stopped' } };
+      const { id } = await subscribe(scope, asked);
+      const stopped = await interruptedSetup(id, 120_000);
+
+      await expect(subscribe(scope, asked)).resolves.toMatchObject({ id });
+
+      const stored = await subscriptionsOf(scope).store.get(id);
+      expect(onSubscribe).toHaveBeenCalledTimes(2);
+      expect(stored).toMatchObject({ ready: true });
+      expect(stored?.createdAt).toBeGreaterThan(stopped.createdAt);
+    });
+
+    it('answers a conflict while its setup lease runs, and keeps it', async () => {
+      const asked = { arguments: { status: 'setup-running' } };
+      const { id } = await subscribe(scope, asked);
+      const running = await interruptedSetup(id, 1_000);
+
+      await expect(subscribe(scope, asked)).rejects.toBeInstanceOf(EventSubscribeConflictError);
+
+      await expect(subscriptionsOf(scope).store.get(id)).resolves.toEqual(running);
+    });
+
+    it('is created anew once when two subscribes find it at the same time', async () => {
+      const asked = { arguments: { status: 'setup-taken-twice' } };
+      const { id } = await subscribe(scope, asked);
+      const stopped = await interruptedSetup(id, 120_000);
+      const { store } = subscriptionsOf(scope);
+      raceFirstReads(store);
+      holdSecondWriteUntil(store, (stored) => stored?.ready === true && stored.createdAt !== stopped.createdAt);
+
+      const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
+
+      expect(second).toEqual(first);
+      expect(onSubscribe).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not count against the limit of the caller who creates it anew', async () => {
+      const limited = await startScope([orderCreated], { events: { subscriptions: { maxPerPrincipal: 1 } } });
+      verifyAs(limited);
+      const asked = { arguments: { status: 'setup-at-limit' } };
+      const { id } = await subscribe(limited, asked);
+      const { store } = subscriptionsOf(limited);
+      const stored = (await store.get(id)) as EventSubscriptionRecord;
+      await store.upsert({ ...stored, ready: false, updatedAt: Date.now() - 120_000 });
+
+      await expect(subscribe(limited, asked)).resolves.toMatchObject({ id });
+      await limited.dispose();
+    });
+  });
+
   describe('limits', () => {
     it('does not start with a misspelled events key, where it started with the default limit', async () => {
       const misspelled = { events: { subscriptons: { maxPerPrincipal: 2 } } } as never;

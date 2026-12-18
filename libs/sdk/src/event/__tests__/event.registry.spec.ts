@@ -20,6 +20,7 @@ const configDefaults = {
     maxPerPrincipal: 100,
     reauthorizeEveryMs: 300_000,
     suspendedTtlMs: 604_800_000,
+    setupLeaseMs: 60_000,
   },
   webhook: {
     enabled: true,

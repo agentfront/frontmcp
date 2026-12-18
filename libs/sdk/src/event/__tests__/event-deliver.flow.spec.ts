@@ -365,6 +365,13 @@ describe('events:deliver', () => {
       });
     });
 
+    it('is dropped when the setup of its subscription stopped before onSubscribe returned', async () => {
+      const abandoned = await storedSubscription({ ready: false, updatedAt: Date.now() - 120_000 });
+
+      await expect(deliver(deliveryTo(abandoned.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
+      expect(received).toHaveLength(0);
+    });
+
     it('sends a terminated envelope to the target it carries, and changes no subscription', async () => {
       const envelope = JSON.stringify({ type: 'terminated', error: { code: -32024, message: 'Forbidden', data: {} } });
       const delivery = deliveryTo('sub_removed', {

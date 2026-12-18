@@ -312,6 +312,10 @@ the other's `onSubscribe` has returned. Otherwise it fails with JSON-RPC `-32603
 subscription's `onSubscribe` still runs fails the same way. Send the same call again: it refreshes the stored
 subscription. SEP-3415 defines no error for this case.
 
+A setup that stopped before `onSubscribe` returned, because the process exited, leaves a subscription that is not set
+up. Once `subscriptions.setupLeaseMs` (1 minute) has passed since it was stored, it gets no deliveries, and the next
+`events/subscribe` for it creates it anew: `onSubscribe` runs again, so it may run more than once for one subscription.
+
 ### What is checked
 
 In this order. The first check that fails answers the request:
@@ -1502,6 +1506,7 @@ unknown keys.
 | `maxPerPrincipal?`    | `number`  | `100`                 | One caller's limit of webhook subscriptions, of poll leases and of streams  |
 | `reauthorizeEveryMs?` | `number`  | `300000` (5 minutes)  | How often a publish checks an owner against `authorities` and `authorize()` |
 | `suspendedTtlMs?`     | `number`  | `604800000` (7 days)  | How long a suspended subscription without expiry is kept                    |
+| `setupLeaseMs?`       | `number`  | `60000` (1 minute)    | How long `onSubscribe` may run before its setup counts as abandoned         |
 
 The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after defaults: a server that lowers
 `maxTtlMs` below one hour sets `defaultTtlMs` too.

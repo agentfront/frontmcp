@@ -20,7 +20,11 @@ import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-
 import { assertEventAuthorities } from '../event-gates';
 import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
-import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
+import {
+  isAbandonedSetup,
+  type EventSubscriptionRecord,
+  type EventSubscriptionStatus,
+} from '../subscription/event-subscription.store';
 import { deliveryStatusOf, type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const inputSchema = z.object({
@@ -39,6 +43,8 @@ const stateSchema = z.object({
   subscriptionId: z.string(),
   argumentsKey: z.string(),
   existing: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
+  /** A subscription whose setup stopped before `onSubscribe` returned: this request creates it anew over it. */
+  abandoned: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
   verifiedAt: z.number(),
   expiresAt: z.number().nullable(),
   record: z.any() as z.ZodType<EventSubscriptionRecord>,
@@ -249,11 +255,14 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     const identity = this.subscriptions.identityOf(owner.principalKey, url, event.name, this.state.required.arguments);
     this.subscriptions.sweepIfDue();
 
-    const existing = await this.subscriptions.store.get(identity.id);
-    // A refresh waits until onSubscribe of the one it read has returned
-    if (existing?.ready === false) throw new EventSubscribeConflictError(event.name);
-    if (!existing) await this.subscriptions.expire(identity.id);
-    this.state.set({ subscriptionId: identity.id, argumentsKey: identity.argumentsKey, existing });
+    const stored = await this.subscriptions.store.get(identity.id);
+    const { setupLeaseMs } = this.subscriptions.settings;
+    const abandoned = stored && isAbandonedSetup(stored, Date.now(), setupLeaseMs) ? stored : undefined;
+    // A refresh waits until onSubscribe of the one it read has returned, or its lease ran out
+    if (stored?.ready === false && !abandoned) throw new EventSubscribeConflictError(event.name);
+    if (!stored) await this.subscriptions.expire(identity.id);
+    const existing = abandoned ? undefined : stored;
+    this.state.set({ subscriptionId: identity.id, argumentsKey: identity.argumentsKey, existing, abandoned });
   }
 
   /** A new subscription counts against the caller's limit; a refresh does not. */
@@ -261,7 +270,9 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   async enforceLimits() {
     if (this.state.existing) return;
     const { maxPerPrincipal } = this.subscriptions.settings;
-    const held = await this.subscriptions.store.countByPrincipal(this.state.required.owner.principalKey);
+    const counted = await this.subscriptions.store.countByPrincipal(this.state.required.owner.principalKey);
+    // The abandoned subscription this one replaces is the caller's own
+    const held = this.state.abandoned ? counted - 1 : counted;
     if (held >= maxPerPrincipal) throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
   }
 
@@ -332,7 +343,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     };
     this.state.set('record', record);
     // Written only over what findSubscription read; only an explicit false is a write another subscribe won
-    const written = await this.subscriptions.store.upsert(record, existing ?? null);
+    const written = await this.subscriptions.store.upsert(record, existing ?? this.state.abandoned ?? null);
     if (written === false) await this.adoptStored(!existing);
   }
 

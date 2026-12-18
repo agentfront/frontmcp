@@ -23,6 +23,9 @@ interface RpcReply {
   error?: { code: number; message: string };
 }
 
+/** The setup lease of the server: longer than the 1.5 s onSubscribe of order.created for the slow-setup region. */
+const SETUP_LEASE_MS = 3_000;
+
 describe('Events replay over webhook E2E', () => {
   let mockOAuth: MockOAuthServer;
   let tokenFactory: TestTokenFactory;
@@ -54,6 +57,7 @@ describe('Events replay over webhook E2E', () => {
       EVENTS_NEXT_POLL_MS: '200',
       EVENTS_SQLITE_PATH: path.join(directory, 'events.sqlite'),
       EVENTS_TICKETS_FILE: path.join(directory, 'tickets.json'),
+      EVENTS_SETUP_LEASE_MS: String(SETUP_LEASE_MS),
       // A value made for this run: the store refuses to keep webhook secrets without one
       MCP_EVENTS_SECRET: base64urlEncode(randomBytes(32)),
     };
@@ -208,5 +212,43 @@ describe('Events replay over webhook E2E', () => {
 
     expect(ticketIdsOf(await deliveredTo(subscriptionId, 2))).toEqual(['t-5', 't-6']);
     expect(deliveries.every((delivery) => delivery.signatureCheck === 'valid')).toBe(true);
+  }, 120_000);
+
+  // Last: the process it kills leaves the replay loop's lease to run out, which a later test would wait for
+  it('creates a subscription anew once its setup lease ran out after the server stopped during onSubscribe', async () => {
+    // A callback of its own, so its verification is not one an earlier test cached
+    const url = new URL('/setup-interrupted', receiver.url).toString();
+    const subscribeSlowSetup = (client: McpTestClient) =>
+      client.raw.request({
+        jsonrpc: '2.0',
+        id: `replay-${nextRequestId++}`,
+        method: 'events/subscribe',
+        params: { name: 'order.created', arguments: { region: 'slow-setup' }, delivery: { url, secret } },
+      }) as Promise<RpcReply>;
+    const before = await connect();
+    const verified = receiver.verifications().length;
+    const interrupted = subscribeSlowSetup(before).catch((error: unknown) => error);
+    for (let waited = 0; receiver.verifications().length === verified && waited < 10_000; waited += 50) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    // The subscription is stored right after its callback answered; onSubscribe then runs for 1.5 s
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // The whole process group, as a crash ends it: no shutdown runs
+    process.kill(-((server as TestServer).info.shellPid as number), 'SIGKILL');
+    const stoppedAt = Date.now();
+    expect(await interrupted).not.toHaveProperty('result');
+    await before.disconnect().catch(() => undefined);
+    clients.length = 0;
+    await (server as TestServer).stop();
+
+    server = await startServer();
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, stoppedAt + SETUP_LEASE_MS - Date.now())));
+    const after = await connect();
+    const created = await subscribeSlowSetup(after);
+    await after.tools.call('place-order', { orderId: 'o-setup' });
+
+    expect(created.result).toMatchObject({ id: expect.stringMatching(/^sub_/) });
+    const [delivery] = await deliveredTo(created.result?.['id'], 1);
+    expect(delivery.json?.['data']).toMatchObject({ orderId: 'o-setup' });
   }, 120_000);
 });
