@@ -1,7 +1,8 @@
 /**
  * The tokens a server issues name it (`frontmcp_server`, its `info.name`). While nothing configures the server's
  * address, it serves only tokens that name it or name no server. A configured address (FRONTMCP_PUBLIC_URL,
- * `local.issuer`, `expectedAudience`, allowed hosts) decides as before.
+ * `local.issuer`, `expectedAudience`, allowed hosts) decides as before, and one other than `local.issuer` says so at
+ * startup. With `future.strictRequestHost`, only `local.issuer` skips the check of the server a token names.
  */
 import 'reflect-metadata';
 
@@ -21,9 +22,20 @@ import {
   postForm,
   redirectParams,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, HttpRoute, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import {
+  App,
+  HttpRoute,
+  LogLevel,
+  LogTransport,
+  LogTransportInterface,
+  Tool,
+  ToolContext,
+  type FrontMcpConfigInput,
+  type LogRecord,
+} from '../../common';
 import { HttpRouteContext } from '../../common/interfaces/http-route.interface';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { ISSUING_SERVER_NOT_CHECKED_WARNING } from '../request-host-checks';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
@@ -41,6 +53,20 @@ class MeRoute extends HttpRouteContext {
 
 @App({ id: 'desk', name: 'Desk', tools: [WhoAmITool], routes: [MeRoute] })
 class DeskApp {}
+
+const warnings: string[] = [];
+
+@LogTransport({ name: 'IssuingServerWarningCapture', description: 'Keeps the warnings for assertions' })
+class WarningCapture extends LogTransportInterface {
+  log(record: LogRecord): void {
+    if (record.level === LogLevel.Warn) warnings.push(record.message);
+  }
+}
+
+const CAPTURE_WARNINGS = {
+  logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+} as Partial<FrontMcpConfigInput>;
+const STRICT = { future: { strictRequestHost: true } } as Partial<FrontMcpConfigInput>;
 
 const JWT_SECRET = 'i'.repeat(64);
 const CLIENT_ID = 'desk-client';
@@ -284,6 +310,76 @@ describe('a server with no configured address', () => {
   });
 });
 
+describe('a configured address with future.strictRequestHost', () => {
+  it.each<[string, () => Promise<TestFetchServer>]>([
+    [
+      'FRONTMCP_PUBLIC_URL',
+      () => {
+        process.env['FRONTMCP_PUBLIC_URL'] = `http://${DESK}`;
+        return serverNamed('desk-pinned-s', localAuth(), STRICT);
+      },
+    ],
+    [
+      'FRONTMCP_PUBLIC_HOST',
+      () => {
+        process.env['FRONTMCP_PUBLIC_HOST'] = DESK;
+        return serverNamed('desk-host-s', localAuth(), STRICT);
+      },
+    ],
+    [
+      'expectedAudience',
+      () => serverNamed('desk-audience-s', localAuth({ expectedAudience: `http://${DESK}` }), STRICT),
+    ],
+    [
+      'dnsRebindingProtection.allowedHosts',
+      () =>
+        serverNamed('desk-hosts-s', localAuth(), {
+          ...STRICT,
+          http: { security: { dnsRebindingProtection: { allowedHosts: [DESK] } } },
+        } as Partial<FrontMcpConfigInput>),
+    ],
+    [
+      'FRONTMCP_ALLOWED_HOSTS',
+      () => {
+        process.env['FRONTMCP_ALLOWED_HOSTS'] = DESK;
+        return serverNamed('desk-env-hosts-s', localAuth(), STRICT);
+      },
+    ],
+  ])('with %s, refuses a token whose issuer and audience match when it names another server', async (_l, start) => {
+    const server = await start();
+
+    expect(localAuthOf(server).addressFollowsRequest()).toBe(false);
+    expect(
+      (await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK, 'billing'), DESK)).status,
+    ).toBe(401);
+    expect((await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK), DESK)).status).toBe(200);
+  });
+
+  it('with local.issuer, serves a token whose issuer and audience match whichever server it names', async () => {
+    const server = await serverNamed('desk-issuer-s', localAuth({ local: { issuer: `http://${DESK}` } }), STRICT);
+
+    expect(
+      (await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK, 'billing'), DESK)).status,
+    ).toBe(200);
+  });
+
+  it('refuses a token a sibling whose address follows the Host issued under this server’s Host', async () => {
+    const sibling = await serverNamed('billing-unpinned-s');
+    const { access } = await signIn(sibling, DESK);
+    const strict = await serverNamed('desk-listed-s', localAuth(), {
+      ...STRICT,
+      http: { security: { dnsRebindingProtection: { allowedHosts: [DESK] } } },
+    } as Partial<FrontMcpConfigInput>);
+    const lenient = await serverNamed('desk-listed-l', localAuth(), {
+      http: { security: { dnsRebindingProtection: { allowedHosts: [DESK] } } },
+    } as Partial<FrontMcpConfigInput>);
+
+    expect(decodeJwtPayload(access)['frontmcp_server']).toBe('billing-unpinned-s');
+    expect((await callToolWithToken(strict.handler, 'whoami', access, DESK)).status).toBe(401);
+    expect((await callToolWithToken(lenient.handler, 'whoami', access, DESK)).status).toBe(200);
+  });
+});
+
 describe('a configured address decides as before', () => {
   it.each<[string, () => Promise<TestFetchServer>]>([
     [
@@ -332,6 +428,58 @@ describe('a configured address decides as before', () => {
     const desk = await serverNamed('desk-pinned-2');
 
     expect((await callToolWithToken(desk.handler, 'whoami', access, BILLING)).status).toBe(401);
+  });
+
+  it.each<[string, () => Promise<TestFetchServer>]>([
+    [
+      'FRONTMCP_PUBLIC_URL',
+      () => {
+        process.env['FRONTMCP_PUBLIC_URL'] = `http://${DESK}`;
+        return serverNamed('desk-pinned-w', localAuth(), CAPTURE_WARNINGS);
+      },
+    ],
+    [
+      'expectedAudience',
+      () => serverNamed('desk-audience-w', localAuth({ expectedAudience: `http://${DESK}` }), CAPTURE_WARNINGS),
+    ],
+    [
+      'dnsRebindingProtection.allowedHosts',
+      () =>
+        serverNamed('desk-hosts-w', localAuth(), {
+          ...CAPTURE_WARNINGS,
+          http: { security: { dnsRebindingProtection: { allowedHosts: [DESK] } } },
+        } as Partial<FrontMcpConfigInput>),
+    ],
+  ])(
+    'with %s and no local.issuer, warns once at startup that it does not check the issuing server',
+    async (_l, start) => {
+      warnings.length = 0;
+      await start();
+
+      const found = warnings.filter((message) => message === ISSUING_SERVER_NOT_CHECKED_WARNING);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain('future: { strictRequestHost: true }');
+    },
+  );
+
+  it.each<[string, () => Promise<TestFetchServer>]>([
+    ['no configured address', () => serverNamed('desk-open-w', localAuth(), CAPTURE_WARNINGS)],
+    [
+      'local.issuer',
+      () => serverNamed('desk-issuer-w', localAuth({ local: { issuer: `http://${DESK}` } }), CAPTURE_WARNINGS),
+    ],
+    [
+      'future.strictRequestHost',
+      () => {
+        process.env['FRONTMCP_PUBLIC_URL'] = `http://${DESK}`;
+        return serverNamed('desk-strict-w', localAuth(), { ...CAPTURE_WARNINGS, ...STRICT });
+      },
+    ],
+  ])('with %s, says nothing about the issuing server at startup', async (_label, start) => {
+    warnings.length = 0;
+    await start();
+
+    expect(warnings.filter((message) => message === ISSUING_SERVER_NOT_CHECKED_WARNING)).toEqual([]);
   });
 
   it('with an allow-list that turns dnsRebindingProtection off, the address follows the request again', async () => {

@@ -25,7 +25,16 @@ import {
   postForm,
   redirectParams,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import {
+  App,
+  LogLevel,
+  LogTransport,
+  LogTransportInterface,
+  Tool,
+  ToolContext,
+  type FrontMcpConfigInput,
+  type LogRecord,
+} from '../../common';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
@@ -50,6 +59,15 @@ class ApproveRefundTool extends ToolContext {
 
 @App({ id: 'desk', name: 'Desk', tools: [WhoAmITool, RunReportTool, ApproveRefundTool] })
 class DeskApp {}
+
+const warnings: string[] = [];
+
+@LogTransport({ name: 'ClientCredentialsWarningCapture', description: 'Keeps the warnings for assertions' })
+class WarningCapture extends LogTransportInterface {
+  log(record: LogRecord): void {
+    if (record.level === LogLevel.Warn) warnings.push(record.message);
+  }
+}
 
 const HOST = 'desk.example.com';
 const RESOURCE = `http://${HOST}`;
@@ -84,6 +102,7 @@ async function serverWith(
     clientCredentials?: boolean;
     extra?: Record<string, unknown>;
     future?: FrontMcpConfigInput['future'];
+    captureWarnings?: boolean;
   } = {},
 ) {
   const auth = {
@@ -124,6 +143,9 @@ async function serverWith(
     auth,
     authorities: authoritiesConfig,
     future: options.future,
+    ...(options.captureWarnings && {
+      logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningCapture] },
+    }),
   });
   servers.push(server);
   return server;
@@ -372,6 +394,137 @@ describe('client_credentials with private_key_jwt', () => {
 
     expect([missing.status, missing.body['error']]).toEqual([401, 'invalid_client']);
     expect([both.status, both.body['error']]).toEqual([400, 'invalid_request']);
+  });
+});
+
+describe('client_credentials with private_key_jwt on a server that names no address', () => {
+  const OTHER_HOST = 'billing.example.com';
+  const STRICT = { strictRequestHost: true };
+  const assertionFor = (audience: string) =>
+    new SignJWT({ jti: `jti-${Math.random()}` })
+      .setProtectedHeader({ alg: 'ES256', kid: 'agent-1' })
+      .setIssuer(KEY_AGENT_ID)
+      .setSubject(KEY_AGENT_ID)
+      .setAudience(audience)
+      .setIssuedAt()
+      .setExpirationTime('2m')
+      .sign(privateKey);
+  const tokenUnder = async (server: TestFetchServer, host: string, audience: string) => {
+    const response = await postForm(
+      server.handler,
+      '/oauth/token',
+      {
+        grant_type: 'client_credentials',
+        client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
+        client_assertion: await assertionFor(audience),
+      },
+      host,
+    );
+    return { status: response.status, body: JSON.parse(await response.text()) as Record<string, unknown> };
+  };
+
+  it('takes an assertion for the token endpoint of the Host the request names, as earlier 1.x releases did', async () => {
+    const server = await serverWith();
+
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect(answer.status).toBe(200);
+  });
+
+  it('with future.strictRequestHost, refuses an assertion for another server’s token endpoint under its Host', async () => {
+    const server = await serverWith({ future: STRICT });
+
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
+    expect(answer.body['access_token']).toBeUndefined();
+  });
+
+  it('with future.strictRequestHost, refuses an assertion for its own Host too, since the client chooses it', async () => {
+    const server = await serverWith({ future: STRICT });
+
+    const answer = await tokenUnder(server, HOST, TOKEN_ENDPOINT);
+
+    expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
+  });
+
+  it('with future.strictRequestHost, takes an assertion for its loopback address, for local development', async () => {
+    const server = await serverWith({ future: STRICT });
+
+    const answer = await tokenUnder(server, 'localhost:3001', 'http://localhost:3001/oauth/token');
+
+    expect(answer.status).toBe(200);
+    expect(typeof answer.body['access_token']).toBe('string');
+  });
+
+  it('with future.strictRequestHost, takes an assertion for the address local.issuer names', async () => {
+    const server = await serverWith({ future: STRICT, extra: { local: { issuer: `http://${HOST}` } } });
+
+    const answer = await tokenUnder(server, OTHER_HOST, TOKEN_ENDPOINT);
+
+    expect(answer.status).toBe(200);
+  });
+
+  it('with future.strictRequestHost, notes a refused assertion only when the request carries one', async () => {
+    const server = await serverWith({ future: STRICT, captureWarnings: true });
+    warnings.length = 0;
+    const refusedNotes = () => warnings.filter((message) => message.includes('client assertion refused'));
+
+    const secretAnswer = await postForm(
+      server.handler,
+      '/oauth/token',
+      { grant_type: 'client_credentials' },
+      OTHER_HOST,
+      { authorization: basic(AGENT_ID, AGENT_SECRET) },
+    );
+    expect(secretAnswer.status).toBe(200);
+    expect(refusedNotes()).toEqual([]);
+
+    await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+    expect(refusedNotes()).toHaveLength(1);
+  });
+
+  it('with auth.expectedAudience alone, takes an assertion for the token endpoint of the Host, as before', async () => {
+    const server = await serverWith({ extra: { expectedAudience: RESOURCE } });
+
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect(answer.status).toBe(200);
+  });
+
+  it('with future.strictRequestHost and auth.expectedAudience, refuses an assertion for the Host’s endpoint', async () => {
+    const server = await serverWith({ future: STRICT, extra: { expectedAudience: RESOURCE } });
+
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
+    expect(answer.body['access_token']).toBeUndefined();
+  });
+
+  it('with future.strictRequestHost and auth.expectedAudience, takes an assertion for the address it lists', async () => {
+    const server = await serverWith({ future: STRICT, extra: { expectedAudience: [RESOURCE] } });
+
+    expect((await tokenUnder(server, OTHER_HOST, TOKEN_ENDPOINT)).status).toBe(200);
+    expect((await tokenUnder(server, HOST, TOKEN_ENDPOINT)).status).toBe(200);
+  });
+
+  it('with future.strictRequestHost and a non-URL auth.expectedAudience, refuses every assertion', async () => {
+    const server = await serverWith({ future: STRICT, extra: { expectedAudience: 'desk-api' } });
+
+    expect((await tokenUnder(server, HOST, TOKEN_ENDPOINT)).status).toBe(401);
+  });
+
+  it('with future.strictRequestHost, takes an assertion for a host the allowed hosts name', async () => {
+    const previous = process.env['FRONTMCP_ALLOWED_HOSTS'];
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
+    try {
+      const server = await serverWith({ future: STRICT });
+
+      expect((await tokenUnder(server, HOST, TOKEN_ENDPOINT)).status).toBe(200);
+    } finally {
+      if (previous === undefined) delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+      else process.env['FRONTMCP_ALLOWED_HOSTS'] = previous;
+    }
   });
 });
 

@@ -47,6 +47,31 @@ describe('getRequestBaseUrl — FRONTMCP_PUBLIC_URL pin + trust-proxy gating (SE
     expect(issuer).toBe('https://mcp.example.com/mcp/app1');
   });
 
+  it('behind a trusted proxy, takes a forwarded scheme only when it is http or https', () => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    process.env['FRONTMCP_TRUST_PROXY'] = '1';
+    const withProto = (proto: string) =>
+      getRequestBaseUrl(mkReq({ host: 'mcp.example.com', 'x-forwarded-proto': proto }));
+
+    expect(withProto('HTTPS')).toBe('https://mcp.example.com');
+    expect(withProto(' http ')).toBe('http://mcp.example.com');
+    for (const other of ['https://other.example/#', 'https://other.example?', 'javascript', 'https, http', '']) {
+      expect(new URL(withProto(other)).host).toBe('mcp.example.com');
+    }
+  });
+
+  it('behind a trusted proxy, ignores a forwarded host that would end the URL authority early', () => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    process.env['FRONTMCP_TRUST_PROXY'] = '1';
+    const withHost = (forwarded: string) =>
+      getRequestBaseUrl(mkReq({ host: 'mcp.example.com', 'x-forwarded-host': forwarded }), '/mcp');
+
+    expect(withHost('public.example.com:8443')).toBe('http://public.example.com:8443/mcp');
+    for (const other of ['other.example/#', 'other.example?x', 'mcp.example.com@other.example', 'a\\b', 'a, b']) {
+      expect(withHost(other)).toBe('http://mcp.example.com/mcp');
+    }
+  });
+
   it('appends entryPath to the pinned origin', () => {
     process.env['FRONTMCP_PUBLIC_URL'] = 'https://mcp.example.com';
     expect(getRequestBaseUrl(mkReq({ host: 'evil.com' }), '/mcp')).toBe('https://mcp.example.com/mcp');

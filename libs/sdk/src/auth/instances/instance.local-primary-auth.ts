@@ -99,6 +99,7 @@ import SessionVerifyFlow from '../flows/session.verify.flow';
 import WellKnownJwksFlow from '../flows/well-known.jwks.flow';
 import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow';
 import WellKnownPrmFlow from '../flows/well-known.prm.flow';
+import { ISSUING_SERVER_NOT_CHECKED_WARNING, strictRequestHost } from '../request-host-checks';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
@@ -438,6 +439,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private readonly secretConfigured: boolean;
   /** `future.reservedClaims`: verifier claims lose those FrontMCP reads to tell a person from a machine. */
   private readonly reservedClaims: boolean;
+  /** `future.strictRequestHost`: the 2.0 checks of what the request Host may decide. */
+  readonly strictRequestHost: boolean;
   readonly logger: FrontMcpLogger;
   private jwks = new JwksService();
   /** The keys this server signs and verifies its own tokens with: `signKey`, else HS256 with {@link secret}. */
@@ -661,6 +664,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.logger = this.providers.getActiveScope().logger.child('LocalPrimaryAuth');
     this.port = this.providers.getActiveScope().metadata.http?.port ?? defaultHttpPort();
     this.reservedClaims = this.providers.getActiveScope().metadata.future?.reservedClaims === true;
+    this.strictRequestHost = strictRequestHost(this.providers.getActiveScope());
     // Boot-time host fallback for the issuer. Previously hard-coded to
     // 'localhost', which produced wrong issuer/discovery URLs behind a proxy
     // or tunnel (#467). An explicit `local.issuer` (preferred) or the
@@ -749,8 +753,24 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.cimdService = new CimdService(this.logger, cimdConfig);
     }
     if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
+    if (isOrchestratedMode(options)) this.noteUncheckedIssuingServer();
 
     this.ready = this.initialize();
+  }
+
+  /** Warn that a configured address other than `local.issuer` skips the issuing-server check. */
+  private noteUncheckedIssuingServer(): void {
+    if (this.strictRequestHost || !this.serverName) return;
+    if (this.configuredIssuer(this.options) !== undefined || this.addressFollowsRequest()) return;
+    this.logger.warn(ISSUING_SERVER_NOT_CHECKED_WARNING);
+  }
+
+  /** Whether a token's `frontmcp_server` is not checked: always with `local.issuer`; without it, see below. */
+  private issuingServerUnchecked(): boolean {
+    // With future.strictRequestHost only `local.issuer` says servers share an issuer on purpose. Off, any configured
+    // address (FRONTMCP_PUBLIC_URL, expectedAudience, allowed hosts) skips the check, as in earlier 1.x releases.
+    if (this.strictRequestHost) return this.configuredIssuer(this.options) !== undefined;
+    return !this.addressFollowsRequest();
   }
 
   /**
@@ -851,13 +871,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       getPinnedPublicUrl() === undefined &&
       !this.publicHostPinned;
     if (!followsRequest || !isOrchestratedMode(options) || options.expectedAudience === undefined) return issuer;
+    return [...new Set<string>([issuer, this.issuer, ...this.expectedAudienceIssuers()])];
+  }
+
+  /** The issuer of each address `expectedAudience` lists (local and remote mode): its origin plus the scope path. */
+  expectedAudienceIssuers(): string[] {
+    const options = this.options;
+    if (!isOrchestratedMode(options) || options.expectedAudience === undefined) return [];
     const listed = Array.isArray(options.expectedAudience) ? options.expectedAudience : [options.expectedAudience];
-    const accepted = new Set<string>([issuer, this.issuer]);
-    for (const audience of listed) {
+    return listed.flatMap((audience) => {
       const origin = originOf(audience);
-      if (origin) accepted.add(`${origin}${this.scope.fullPath}`);
-    }
-    return [...accepted];
+      return origin ? [`${origin}${this.scope.fullPath}`] : [];
+    });
   }
 
   /**
@@ -866,12 +891,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * mode) or allowed hosts.
    */
   addressFollowsRequest(): boolean {
-    const options = this.options;
-    if (this.configuredIssuer(options) !== undefined || getPinnedPublicUrl() !== undefined || this.publicHostPinned) {
-      return false;
-    }
-    if (isOrchestratedMode(options) && options.expectedAudience !== undefined) return false;
-    return !checkedAllowedHosts(this.scope)?.length;
+    if (!this.issuerFollowsAnyHost()) return false;
+    return !(isOrchestratedMode(this.options) && this.options.expectedAudience !== undefined);
+  }
+
+  /** Whether the issuer follows any Host: no `local.issuer`, FRONTMCP_PUBLIC_URL or _HOST, or allowed hosts. */
+  issuerFollowsAnyHost(): boolean {
+    if (this.configuredIssuer(this.options) !== undefined || getPinnedPublicUrl() !== undefined) return false;
+    return !this.publicHostPinned && !checkedAllowedHosts(this.scope)?.length;
   }
 
   /**
@@ -1291,8 +1318,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    *   or one of those resources (`aud`, compared as RFC 8707 resource URIs).
    *   `session:verify` passes the request's resource URL, or the configured
    *   `auth.expectedAudience` when there is one.
-   * - while nothing configures this server's address ({@link addressFollowsRequest}), not name another server as the
-   *   one that issued it (`frontmcp_server`, its `info.name`).
+   * - while nothing configures this server's address ({@link addressFollowsRequest}), or with
+   *   `future.strictRequestHost` unless `local.issuer` is set, not name another server as the one that issued it
+   *   (`frontmcp_server`, its `info.name`).
    *
    * Lifetime: `exp` is required (#272) and checked with `nbf` by `jose`. The
    * algorithms are pinned to the ones the keys sign with, to block `alg` confusion.
@@ -1315,7 +1343,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (
         !acceptsIssuingServer(payload, {
           serverName: this.serverName,
-          addressConfigured: !this.addressFollowsRequest(),
+          addressConfigured: this.issuingServerUnchecked(),
         })
       ) {
         return { ok: false, error: 'Token was issued by another server' };

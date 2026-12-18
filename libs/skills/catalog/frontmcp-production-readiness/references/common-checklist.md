@@ -25,6 +25,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 - [ ] `auth.requireRegisteredClients` left at its default `true` (local/remote) so unknown clients can't present an attacker-chosen `redirect_uri` (auth-code interception). Clients register via DCR / `dcr.clients` / CIMD; a production remote-mode server has neither DCR nor `dcr.clients`, so its MCP clients must use CIMD
 - [ ] `auth.allowedScopes` lists the scopes the server may grant (local/remote); anything else a client asks for is dropped
 - [ ] Transparent mode sets `auth.expectedAudience` (bind tokens to this resource) and validates issuer (`providerConfig.verifyIssuer`, default on)
+- [ ] `future: { strictRequestHost: true }` is set in `@FrontMcp`, and the server starts without a warning about client assertions, the issuing server or several allowed hosts (the 2.0 request Host checks; see `configure-auth`, Upgrading to 1.15)
 
 ### CORS Configuration
 

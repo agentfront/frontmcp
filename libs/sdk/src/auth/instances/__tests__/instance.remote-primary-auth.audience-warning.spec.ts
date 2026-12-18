@@ -6,6 +6,7 @@
  */
 import 'reflect-metadata';
 
+import { severalAllowedHostsStrictWarning, severalAllowedHostsWarning } from '../../request-host-checks';
 import { RemotePrimaryAuth } from '../instance.remote-primary-auth';
 
 function startServer(
@@ -17,6 +18,7 @@ function startServer(
     requireAudience?: boolean;
     clientId?: string;
     resourceMetadata?: { clientId?: string | true; audience?: string | true };
+    strictRequestHost?: boolean;
   } = {},
 ) {
   const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(), verbose: jest.fn() };
@@ -26,7 +28,10 @@ function startServer(
   };
   const scope = {
     logger,
-    metadata: { http: { security: { dnsRebindingProtection } } },
+    metadata: {
+      http: { security: { dnsRebindingProtection } },
+      ...(options.strictRequestHost && { future: { strictRequestHost: true } }),
+    },
     registryFlows: jest.fn().mockResolvedValue(undefined),
   };
   const providers = { getActiveScope: () => scope, injectProvider: jest.fn() };
@@ -146,6 +151,87 @@ describe('RemotePrimaryAuth — warning for a token audience that is not configu
   it('does not warn with FRONTMCP_ALLOWED_HOSTS', async () => {
     process.env['FRONTMCP_ALLOWED_HOSTS'] = 'mcp.example.com';
     const { auth, warn } = startServer();
+    await auth.ready;
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('RemotePrimaryAuth — warning for allowed hosts that name several hosts', () => {
+  const originalEnv = {
+    FRONTMCP_PUBLIC_URL: process.env['FRONTMCP_PUBLIC_URL'],
+    FRONTMCP_ALLOWED_HOSTS: process.env['FRONTMCP_ALLOWED_HOSTS'],
+  };
+
+  beforeEach(() => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+  });
+
+  afterEach(() => {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  it('warns once that a token for any of them is accepted, naming expectedAudience and the opt-in', async () => {
+    const { auth, warn } = startServer({ allowedHosts: ['desk.example.com', 'billing.example.com:8443'] });
+    await auth.ready;
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe(severalAllowedHostsWarning(['desk.example.com', 'billing.example.com']));
+    expect(warn.mock.calls[0][0]).toContain('auth.expectedAudience');
+    expect(warn.mock.calls[0][0]).toContain('future: { strictRequestHost: true }');
+  });
+
+  it('warns the same for hosts from FRONTMCP_ALLOWED_HOSTS', async () => {
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = 'desk.example.com,billing.example.com';
+    const { auth, warn } = startServer();
+    await auth.ready;
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe(severalAllowedHostsWarning(['desk.example.com', 'billing.example.com']));
+  });
+
+  it('with future.strictRequestHost, warns instead that tokens with an aud are refused', async () => {
+    const { auth, warn } = startServer({
+      allowedHosts: ['desk.example.com', 'billing.example.com'],
+      strictRequestHost: true,
+    });
+    await auth.ready;
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe(severalAllowedHostsStrictWarning(['desk.example.com', 'billing.example.com']));
+  });
+
+  it.each<[string, Parameters<typeof startServer>[0]]>([
+    ['one host beside loopback names', { allowedHosts: ['desk.example.com', 'desk.example.com:8443', 'localhost'] }],
+    ['loopback names only', { allowedHosts: ['localhost:3000', '127.0.0.1:3000', '[::1]:3000'] }],
+    [
+      'auth.expectedAudience',
+      { allowedHosts: ['desk.example.com', 'billing.example.com'], expectedAudience: 'https://desk.example.com' },
+    ],
+    [
+      'audienceFromRequestHost',
+      { allowedHosts: ['desk.example.com', 'billing.example.com'], audienceFromRequestHost: true },
+    ],
+    [
+      'DNS-rebinding protection off',
+      { allowedHosts: ['desk.example.com', 'billing.example.com'], protectionOff: true },
+    ],
+  ])('says nothing about several hosts with %s', async (_label, options) => {
+    const { auth, warn } = startServer(options);
+    await auth.ready;
+
+    const messages = warn.mock.calls.map((call) => String(call[0]));
+    expect(messages.filter((message) => message.includes('the allowed hosts'))).toEqual([]);
+    expect(messages.filter((message) => message.includes('future.strictRequestHost'))).toEqual([]);
+  });
+
+  it('says nothing about several hosts with FRONTMCP_PUBLIC_URL', async () => {
+    process.env['FRONTMCP_PUBLIC_URL'] = 'https://desk.example.com';
+    const { auth, warn } = startServer({ allowedHosts: ['desk.example.com', 'billing.example.com'] });
     await auth.ready;
 
     expect(warn).not.toHaveBeenCalled();

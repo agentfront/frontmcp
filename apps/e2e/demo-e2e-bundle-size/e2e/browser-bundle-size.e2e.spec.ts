@@ -113,8 +113,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +293 and +295: grants record who named their user, and local mode names its own users in sub_id
   // Then +4 and +4: CodeCall budgets count the user claimsMapping.userId names
   // Then +283 and +283: rate-limit and concurrency partitions name a user of another issuer by issuer and subject
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_400_191 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_407_379 },
+  // Then +664 and +664: forwarded headers taken only when they are a scheme and a host, and the request Host checks
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_400_855 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_408_043 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -146,7 +147,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then -966: one copy each of @noble/ciphers and @noble/hashes
 // Then +932: session end listeners and auth.reopenEndedSessions
 // Then +973: the dev machine-id file checked and created with O_EXCL
-const VITE_INITIAL_CHUNK_MAX_BYTES = 813_319;
+// Then +207: forwarded headers taken only when they are a scheme and a host
+const VITE_INITIAL_CHUNK_MAX_BYTES = 813_526;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

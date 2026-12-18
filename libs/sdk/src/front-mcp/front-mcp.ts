@@ -252,6 +252,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
     if (addressCheck.addressFollowsRequestHost(server, this.getScopes())) {
       this.log?.warn(addressCheck.ADDRESS_FROM_REQUEST_HOST_WARNING);
     }
+    if (addressCheck.clientAssertionsFollowRequestHost(server, this.getScopes())) {
+      this.log?.warn(addressCheck.CLIENT_ASSERTION_FROM_REQUEST_HOST_WARNING);
+    }
     await server.start();
 
     // Emit server-started lifecycle event to all scopes
@@ -278,6 +281,14 @@ export class FrontMcpInstance implements FrontMcpInterface {
       await this.start();
     } catch (error) {
       return this.releaseFailedStart(error);
+    }
+  }
+
+  /** A handler a platform calls answers any Host it is given: say so when client assertions follow that Host. */
+  private async warnOfHandlerClientAssertions(): Promise<void> {
+    const addressCheck = await import('./server-address.check.js');
+    if (addressCheck.clientAssertionsFollowRequestHost(undefined, this.getScopes())) {
+      this.log?.warn(addressCheck.CLIENT_ASSERTION_FROM_REQUEST_HOST_WARNING);
     }
   }
 
@@ -609,6 +620,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
       server.prepare();
       await frontMcp.emitProvidersReady();
+      await frontMcp.warnOfHandlerClientAssertions();
     } catch (error) {
       // shutdown() logs any step that fails; the caller needs the reason no handler was returned
       await frontMcp.shutdown().catch(() => undefined);
@@ -691,6 +703,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
       const metricsService = await frontMcp.createMetricsService();
       const metricsConfig = frontMcp.config.metrics;
       await frontMcp.emitProvidersReady();
+      await frontMcp.warnOfHandlerClientAssertions();
       warnUserContentIgnored(
         frontMcp.log,
         frontMcp.config.http,
