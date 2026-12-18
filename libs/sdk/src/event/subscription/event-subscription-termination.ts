@@ -60,7 +60,6 @@ export async function terminateEventSubscription(args: TerminateEventSubscriptio
   await outbox.enqueue({
     kind: 'terminated',
     subscriptionId: removed.id,
-    subscriptionCreatedAt: removed.createdAt,
     principalKey: removed.principalKey,
     eventName: removed.eventName,
     body: JSON.stringify({ type: 'terminated', error }),
