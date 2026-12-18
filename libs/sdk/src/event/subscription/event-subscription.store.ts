@@ -46,6 +46,8 @@ export interface EventReplayState {
   queuedAtCursor?: number;
   /** The oldest event time a deferred first read may deliver: the request's `maxAgeMs` from when it was made. */
   notBefore?: number;
+  /** Whether the first read of the subscription skipped events, which a concurrent subscribe that adopts it answers. */
+  firstReadTruncated?: boolean;
 }
 
 export interface EventSubscriptionRecord {
@@ -75,6 +77,8 @@ export interface EventSubscriptionRecord {
   replay?: EventReplayState;
   /** What the last `events/subscribe` asked for besides its key and secret; `update` keeps it. */
   requested?: EventSubscribeTerms;
+  /** `false` until a new subscription's `onSubscribe` returned; absent on one stored before this field. */
+  ready?: boolean;
 }
 
 /** The lifetime and replay start an `events/subscribe` asked for. */
@@ -104,7 +108,7 @@ export function subscriptionWithoutSecrets(record: EventSubscriptionWithoutSecre
 export type EventSubscriptionChanges = Partial<
   Pick<
     EventSubscriptionRecord,
-    'active' | 'status' | 'verifiedAt' | 'lastAuthorizedAt' | 'subscriber' | 'delivery' | 'replay'
+    'active' | 'status' | 'verifiedAt' | 'lastAuthorizedAt' | 'subscriber' | 'delivery' | 'replay' | 'ready'
   >
 >;
 
@@ -171,6 +175,11 @@ function ttlOptionsOf(record: EventSubscriptionRecord): { ttlSeconds?: number } 
 }
 
 /** Whether a stored subscription is the one `revision` names; any is, without a revision. */
+/** Whether a new subscription's setup stopped before `onSubscribe` returned: still unready once its lease ran out. */
+export function isAbandonedSetup(record: EventSubscriptionRecord, now: number, setupLeaseMs: number): boolean {
+  return record.ready === false && now - record.updatedAt >= setupLeaseMs;
+}
+
 export function isRevision(record: EventSubscriptionRecord, revision: EventSubscriptionRevision | undefined): boolean {
   if (!revision) return true;
   return (

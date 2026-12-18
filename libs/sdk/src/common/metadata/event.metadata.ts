@@ -163,6 +163,8 @@ export interface EventSubscriptionsOptions {
   reauthorizeEveryMs?: number;
   /** How long a suspended subscription without expiry is kept before it is ended. @default 604_800_000 (7 days) */
   suspendedTtlMs?: number;
+  /** Longer than the slowest `onSubscribe`: past it, a subscribe sets an unready one up anew. @default 60_000 */
+  setupLeaseMs?: number;
 }
 
 export interface EventsWebhookVerificationOptions {
@@ -292,6 +294,7 @@ const eventSubscriptionsSchema = z
     maxPerPrincipal: positiveIntegerSchema.optional().default(100),
     reauthorizeEveryMs: positiveIntegerSchema.optional().default(300_000),
     suspendedTtlMs: positiveIntegerSchema.optional().default(604_800_000),
+    setupLeaseMs: positiveIntegerSchema.optional().default(60_000),
   } satisfies RawZodShape<EventSubscriptionsOptions>)
   .strict()
   .refine((ttl) => ttl.minTtlMs <= ttl.defaultTtlMs && ttl.defaultTtlMs <= ttl.maxTtlMs, {

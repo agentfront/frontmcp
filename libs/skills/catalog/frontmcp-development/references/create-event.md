@@ -306,9 +306,17 @@ Subscribing again with the same identity refreshes the subscription instead of c
 - adds `deliveryStatus` to the answer: `{ active, lastDeliveryAt, lastError, failedSince }`
 
 Two `events/subscribe` calls for one subscription at the same time store it once. The call that loses answers with
-what the other stored when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs`. Otherwise it fails with
-JSON-RPC `-32603` and `data.code: 'EVENT_SUBSCRIBE_CONFLICT'` (`EventSubscribeConflictError`). Send the same call
-again: it refreshes the stored subscription. SEP-3415 defines no error for this case.
+what the other stored, `truncated` included, when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs` and
+the other's `onSubscribe` has returned. Otherwise it fails with JSON-RPC `-32603` and
+`data.code: 'EVENT_SUBSCRIBE_CONFLICT'` (`EventSubscribeConflictError`). A refresh that arrives while the
+subscription's `onSubscribe` still runs fails the same way. Send the same call again: it refreshes the stored
+subscription. SEP-3415 defines no error for this case.
+
+A setup that stopped before `onSubscribe` returned, because the process exited, leaves a subscription that is not set
+up. Once `subscriptions.setupLeaseMs` (1 minute) has passed since it was stored, the next `events/subscribe` for the
+same subscription creates it anew and calls `onSubscribe` again, so set `setupLeaseMs` longer than your slowest
+`onSubscribe`. Whether a setup has finished does not affect delivery: events are delivered to the subscription from
+when it is stored.
 
 ### What is checked
 
@@ -1033,8 +1041,9 @@ delivery and with `webhook-id: msg_terminated_…`:
 
 Subscriptions of the design-sketch dialect get no envelope.
 
-The envelope is for the subscription that ended. When the same owner subscribes again under the same id before it is
-sent, it is dropped: the new subscription does not get it.
+The envelope is for the subscription that ended. Whether the same owner subscribed again under the same id is checked
+just before it is sent: if so, the envelope is dropped, and the new subscription does not get it. When the
+subscriptions cannot be read for that check, the envelope is sent.
 
 ### Events with `check()` over webhook
 
@@ -1499,6 +1508,7 @@ unknown keys.
 | `maxPerPrincipal?`    | `number`  | `100`                 | One caller's limit of webhook subscriptions, of poll leases and of streams  |
 | `reauthorizeEveryMs?` | `number`  | `300000` (5 minutes)  | How often a publish checks an owner against `authorities` and `authorize()` |
 | `suspendedTtlMs?`     | `number`  | `604800000` (7 days)  | How long a suspended subscription without expiry is kept                    |
+| `setupLeaseMs?`       | `number`  | `60000` (1 minute)    | Longer than the slowest `onSubscribe`; past it, a subscribe sets it up anew |
 
 The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after defaults: a server that lowers
 `maxTtlMs` below one hour sets `defaultTtlMs` too.

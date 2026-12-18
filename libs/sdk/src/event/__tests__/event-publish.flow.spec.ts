@@ -841,6 +841,16 @@ describe('events:publish', () => {
     });
   });
 
+  it('delivers to a subscription whose setup is unready, also past its setup lease', async () => {
+    const unready = await subscribed({ eventName: 'order.shipped', ready: false, updatedAt: Date.now() - HOUR_MS });
+
+    const result = await publisher().publish(OrderShipped, { orderId: 'o-23' });
+
+    expect(result.matched).toBe(1);
+    const [delivery] = await deliveries(1);
+    expect(delivery.headers['x-mcp-subscription-id']).toBe(unready.id);
+  });
+
   describe('a subscription without expiry that stayed suspended', () => {
     it('is ended once it was suspended for longer than suspendedTtlMs, with a terminated envelope', async () => {
       const eightDaysAgo = Date.now() - 8 * 24 * HOUR_MS;

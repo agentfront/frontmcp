@@ -193,6 +193,7 @@ describe('events configuration', () => {
     maxPerPrincipal: 100,
     reauthorizeEveryMs: 300_000,
     suspendedTtlMs: 604_800_000,
+    setupLeaseMs: 60_000,
   };
   const delivery = {
     timeoutMs: 10_000,
@@ -298,6 +299,7 @@ describe('events configuration', () => {
           maxPerPrincipal: 5,
           reauthorizeEveryMs: 60_000,
           suspendedTtlMs: 86_400_000,
+          setupLeaseMs: 5_000,
         },
       });
 
@@ -309,6 +311,7 @@ describe('events configuration', () => {
         maxPerPrincipal: 5,
         reauthorizeEveryMs: 60_000,
         suspendedTtlMs: 86_400_000,
+        setupLeaseMs: 5_000,
       });
     });
 

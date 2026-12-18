@@ -96,11 +96,9 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
   @Stage('loadSubscription')
   async loadSubscription() {
     const { delivery } = this.input;
-    const subscription = await this.subscriptions.store.get(delivery.subscriptionId);
-    const sameLifetime =
-      delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
     if (delivery.target) {
-      if (subscription && !sameLifetime) {
+      // The ended subscription was removed before its envelope was queued: any stored under its id is a newer one
+      if (await this.isSubscribedAgain(delivery.subscriptionId)) {
         this.logger.info(
           `loadSubscription: the terminated envelope of subscription ${delivery.subscriptionId} is dropped: ` +
             'the id was subscribed to again since it ended',
@@ -111,6 +109,9 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       this.state.set('target', delivery.target);
       return;
     }
+    const subscription = await this.subscriptions.store.get(delivery.subscriptionId);
+    const sameLifetime =
+      delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
     if (!subscription || !sameLifetime) {
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;
@@ -120,6 +121,19 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       return;
     }
     this.state.set({ subscription, target: subscription.delivery });
+  }
+
+  /** Whether a subscription holds an ended one's id; a store that cannot be read counts as none, so the envelope is sent. */
+  private async isSubscribedAgain(subscriptionId: string): Promise<boolean> {
+    try {
+      return (await this.subscriptions.store.get(subscriptionId)) !== undefined;
+    } catch (error) {
+      this.logger.warn(
+        `loadSubscription: subscription ${subscriptionId} could not be read; its envelope is sent`,
+        error,
+      );
+      return false;
+    }
   }
 
   /**

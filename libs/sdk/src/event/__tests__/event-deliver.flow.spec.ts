@@ -365,6 +365,13 @@ describe('events:deliver', () => {
       });
     });
 
+    it('is sent to a subscription whose setup is unready, also past its setup lease', async () => {
+      const unready = await storedSubscription({ ready: false, updatedAt: Date.now() - 120_000 });
+
+      await expect(deliver(deliveryTo(unready.id))).resolves.toEqual({ result: 'delivered' });
+      expect(received).toHaveLength(1);
+    });
+
     it('sends a terminated envelope to the target it carries, and changes no subscription', async () => {
       const envelope = JSON.stringify({ type: 'terminated', error: { code: -32024, message: 'Forbidden', data: {} } });
       const delivery = deliveryTo('sub_removed', {
@@ -396,24 +403,34 @@ describe('events:deliver', () => {
           target: { url: callback, secret: SECRET },
         });
 
-      it('is dropped once a newer lifetime holds the id, which is left unchanged', async () => {
+      it('is dropped once a newer lifetime holds the id, also one created in the same millisecond', async () => {
         const renewed = await storedSubscription();
+        const sameMillisecond = await storedSubscription({ revision: 'rev-new' });
 
-        const outcome = await deliver(noticeFor(renewed.id, renewed.createdAt - 60_000));
-
-        expect(outcome).toEqual({ result: 'dropped', reason: 'gone' });
+        await expect(deliver(noticeFor(renewed.id, renewed.createdAt - 60_000))).resolves.toEqual({
+          result: 'dropped',
+          reason: 'gone',
+        });
+        await expect(deliver(noticeFor(sameMillisecond.id, sameMillisecond.createdAt))).resolves.toEqual({
+          result: 'dropped',
+          reason: 'gone',
+        });
         expect(received).toHaveLength(0);
         await expect(subscriptions().store.get(renewed.id)).resolves.toEqual(renewed);
       });
 
-      it('is sent while no subscription holds the id, or the lifetime it ended is still stored', async () => {
-        const stillStored = await storedSubscription();
+      it('is sent while no subscription holds the id', async () => {
+        await expect(deliver(noticeFor('sub_ended', Date.now() - 60_000))).resolves.toEqual({ result: 'delivered' });
+        expect(received.map((request) => request.body)).toEqual([envelope]);
+      });
+
+      it('is sent, not retried, when the subscriptions cannot be read', async () => {
+        const read = jest.spyOn(subscriptions().store, 'get').mockRejectedValueOnce(new Error('store unavailable'));
 
         await expect(deliver(noticeFor('sub_ended', Date.now() - 60_000))).resolves.toEqual({ result: 'delivered' });
-        await expect(deliver(noticeFor(stillStored.id, stillStored.createdAt))).resolves.toEqual({
-          result: 'delivered',
-        });
-        expect(received.map((request) => request.body)).toEqual([envelope, envelope]);
+
+        expect(received.map((request) => request.body)).toEqual([envelope]);
+        read.mockRestore();
       });
     });
   });

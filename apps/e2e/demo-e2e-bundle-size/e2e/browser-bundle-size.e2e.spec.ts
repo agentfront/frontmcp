@@ -224,8 +224,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +285 and +285: rate-limit and concurrency partitions name a user of another issuer by issuer and subject
   // Then +959 and +959: a client IP read in one spelling per address (normalizeIp, #1975)
   // Then +3,900 and +3,911: tasks/update through the tasks:update flow, with its WAG entry check (#2023)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_504_424 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_511_636 },
+  // Then +40 and +40: the events.subscriptions.setupLeaseMs setting and its default
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_504_464 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_511_676 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

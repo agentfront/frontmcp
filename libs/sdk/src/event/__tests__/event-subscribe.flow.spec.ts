@@ -4,6 +4,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { type SubscribeEventResult } from '@frontmcp/protocol';
 import { generateStandardWebhookSecret } from '@frontmcp/utils';
 
+import { holdSecondWriteUntil, raceFirstReads } from '../../__test-utils__/helpers/event-subscribe-race.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   App,
@@ -27,6 +28,7 @@ import {
 import { EventSubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventCallbackVerification } from '../subscription/event-callback-verifier';
+import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const CALLBACK = 'https://hooks.example.com/mcp';
@@ -109,22 +111,6 @@ function verifyAs(scope: Scope, verification?: EventCallbackVerification): jest.
   const verifier = subscriptionsOf(scope).verifier;
   const outcome = verification ?? { outcome: 'verified', verifiedAt: Date.now() };
   return jest.spyOn(verifier, 'verify').mockResolvedValue(outcome);
-}
-
-/** Hold the first two reads of the store until both are made, so two concurrent subscribes both find none. */
-function raceFirstReads(scope: Scope): void {
-  const { store } = subscriptionsOf(scope);
-  const read = store.get.bind(store);
-  const held: Array<() => void> = [];
-  jest.spyOn(store, 'get').mockImplementation(async (id) => {
-    if (held.length < 2) {
-      await new Promise<void>((release) => {
-        held.push(release);
-        if (held.length === 2) held.forEach((releaseHeld) => releaseHeld());
-      });
-    }
-    return read(id);
-  });
 }
 
 function subscribe(scope: Scope, overrides: SubscribeOverrides = {}): Promise<SubscribeEventResult> {
@@ -326,8 +312,9 @@ describe('events:subscribe', () => {
   });
 
   describe('two concurrent subscribes for one subscription', () => {
-    it('store one and both answer with it when they ask the same', async () => {
-      raceFirstReads(scope);
+    it('store one and both answer with it when they ask the same and the other is set up', async () => {
+      raceFirstReads(subscriptionsOf(scope).store);
+      holdSecondWriteUntil(subscriptionsOf(scope).store, (stored) => stored?.ready === true);
       const asked = { arguments: { status: 'race-same' } };
 
       const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
@@ -335,14 +322,74 @@ describe('events:subscribe', () => {
       const stored = await subscriptionsOf(scope).store.get(first.id);
       expect(second).toEqual(first);
       expect(first.refreshBefore).toBe(new Date(stored?.expiresAt as number).toISOString());
+      expect(stored?.ready).toBe(true);
       expect(onSubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it('answer the one that lost with a conflict while onSubscribe of the other runs', async () => {
+      raceFirstReads(subscriptionsOf(scope).store);
+      let finishSetup = () => undefined as void;
+      onSubscribe.mockImplementationOnce(() => new Promise<void>((resolve) => (finishSetup = resolve)));
+      const asked = { arguments: { status: 'race-setting-up' } };
+
+      const requests = [subscribe(scope, asked), subscribe(scope, asked)];
+      const lost = await Promise.race(requests.map((request) => request.catch((error: unknown) => error)));
+      finishSetup();
+      const settled = await Promise.allSettled(requests);
+
+      expect(lost).toBeInstanceOf(EventSubscribeConflictError);
+      expect(settled.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected']);
+    });
+
+    it('answer a refresh with a conflict while onSubscribe of the one it read runs, and keep that one', async () => {
+      const asked = { arguments: { status: 'refreshed-during-setup' } };
+      let refresh: unknown;
+      onSubscribe.mockImplementationOnce(async () => {
+        refresh = await subscribe(scope, asked).catch((error: unknown) => error);
+      });
+
+      const subscribed = await subscribe(scope, asked);
+
+      const stored = await subscriptionsOf(scope).store.get(subscribed.id);
+      expect(refresh).toBeInstanceOf(EventSubscribeConflictError);
+      expect(stored?.ready).toBe(true);
+      expect(verify).toHaveBeenCalledTimes(1);
+    });
+
+    it('count a write as stored when the store answers no boolean, as one written before conditional writes', async () => {
+      const { store } = subscriptionsOf(scope);
+      const write = store.upsert.bind(store);
+      jest.spyOn(store, 'upsert').mockImplementation(async (record) => {
+        await write(record);
+        return undefined as unknown as boolean;
+      });
+
+      const subscribed = await subscribe(scope, { arguments: { status: 'old-store' } });
+
+      await expect(store.get(subscribed.id)).resolves.toMatchObject({ id: subscribed.id, ready: true });
+    });
+
+    it('take back only their own subscription when onSubscribe throws, never one stored over it meanwhile', async () => {
+      const store = subscriptionsOf(scope).store;
+      const refusal = new PublicMcpError('the upstream refused', 'UPSTREAM_REFUSED', 403);
+      let replacement: EventSubscriptionRecord | undefined;
+      onSubscribe.mockImplementationOnce(async (_args: unknown, { id }: { id: string }) => {
+        const winner = (await store.get(id)) as EventSubscriptionRecord;
+        replacement = { ...winner, revision: 'rev-refresh', updatedAt: winner.updatedAt + 1 };
+        await store.upsert(replacement);
+        throw refusal;
+      });
+
+      await expect(subscribe(scope, { arguments: { status: 'setup-refused' } })).rejects.toBe(refusal);
+
+      await expect(store.get(replacement?.id as string)).resolves.toEqual(replacement);
     });
 
     it.each([
       ['another secret', { delivery: { secret: generateStandardWebhookSecret() } }],
       ['another lifetime', { ttlMs: 600_000 }],
     ])('answer the one that lost with a conflict when it asks for %s, and its retry refreshes', async (_, other) => {
-      raceFirstReads(scope);
+      raceFirstReads(subscriptionsOf(scope).store);
       const status = `race-${Object.keys(other)[0]}`;
       const requests: SubscribeOverrides[] = [{ arguments: { status } }, { arguments: { status }, ...other }];
 
@@ -568,6 +615,89 @@ describe('events:subscribe', () => {
 
       await expect(subscribe(pinned, { name: 'order.refunded' })).rejects.toMatchObject({ jsonRpcCode: -32011 });
       await pinned.dispose();
+    });
+  });
+
+  describe('a subscription whose setup stopped before onSubscribe returned', () => {
+    /** Store `id` as a setup that stopped `ago` ms back, unready and not yet told it is set up. */
+    async function interruptedSetup(id: string, ago: number): Promise<EventSubscriptionRecord> {
+      const { store } = subscriptionsOf(scope);
+      const stored = (await store.get(id)) as EventSubscriptionRecord;
+      const stopped = { ...stored, ready: false, createdAt: stored.createdAt - ago, updatedAt: Date.now() - ago };
+      await store.upsert(stopped);
+      return stopped;
+    }
+
+    it('is created anew, with onSubscribe called again, once its setup lease ran out', async () => {
+      const asked = { arguments: { status: 'setup-stopped' } };
+      const { id } = await subscribe(scope, asked);
+      const stopped = await interruptedSetup(id, 120_000);
+
+      await expect(subscribe(scope, asked)).resolves.toMatchObject({ id });
+
+      const stored = await subscriptionsOf(scope).store.get(id);
+      expect(onSubscribe).toHaveBeenCalledTimes(2);
+      expect(stored).toMatchObject({ ready: true });
+      expect(stored?.createdAt).toBeGreaterThan(stopped.createdAt);
+    });
+
+    it('answers a conflict while its setup lease runs, and keeps it', async () => {
+      const asked = { arguments: { status: 'setup-running' } };
+      const { id } = await subscribe(scope, asked);
+      const running = await interruptedSetup(id, 1_000);
+
+      await expect(subscribe(scope, asked)).rejects.toBeInstanceOf(EventSubscribeConflictError);
+
+      await expect(subscriptionsOf(scope).store.get(id)).resolves.toEqual(running);
+    });
+
+    it('is created anew once when two subscribes find it at the same time', async () => {
+      const asked = { arguments: { status: 'setup-taken-twice' } };
+      const { id } = await subscribe(scope, asked);
+      const stopped = await interruptedSetup(id, 120_000);
+      const { store } = subscriptionsOf(scope);
+      raceFirstReads(store);
+      holdSecondWriteUntil(store, (stored) => stored?.ready === true && stored.createdAt !== stopped.createdAt);
+
+      const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
+
+      expect(second).toEqual(first);
+      expect(onSubscribe).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers the request whose onSubscribe outlasted the lease with the id, and leaves the takeover as stored', async () => {
+      const leased = await startScope([orderCreated], { events: { subscriptions: { setupLeaseMs: 50 } } });
+      verifyAs(leased);
+      const { store } = subscriptionsOf(leased);
+      const asked = { arguments: { status: 'setup-outlasted' } };
+      let takeover: SubscribeEventResult | undefined;
+      let afterTakeover: EventSubscriptionRecord | undefined;
+      onSubscribe.mockImplementationOnce(async (_args: unknown, { id }: { id: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        takeover = await subscribe(leased, asked);
+        afterTakeover = await store.get(id);
+      });
+
+      const slow = await subscribe(leased, asked);
+
+      expect(slow.id).toBe(takeover?.id);
+      expect(afterTakeover).toMatchObject({ ready: true });
+      await expect(store.get(slow.id)).resolves.toEqual(afterTakeover);
+      expect(onSubscribe).toHaveBeenCalledTimes(2);
+      await leased.dispose();
+    });
+
+    it('does not count against the limit of the caller who creates it anew', async () => {
+      const limited = await startScope([orderCreated], { events: { subscriptions: { maxPerPrincipal: 1 } } });
+      verifyAs(limited);
+      const asked = { arguments: { status: 'setup-at-limit' } };
+      const { id } = await subscribe(limited, asked);
+      const { store } = subscriptionsOf(limited);
+      const stored = (await store.get(id)) as EventSubscriptionRecord;
+      await store.upsert({ ...stored, ready: false, updatedAt: Date.now() - 120_000 });
+
+      await expect(subscribe(limited, asked)).resolves.toMatchObject({ id });
+      await limited.dispose();
     });
   });
 

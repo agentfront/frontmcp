@@ -19,6 +19,7 @@ function publishEndpoint() {
 
 const heartbeatMs = parseInt(process.env['EVENTS_HEARTBEAT_MS'] ?? '25000', 10);
 const nextPollMs = parseInt(process.env['EVENTS_NEXT_POLL_MS'] ?? '30000', 10);
+const setupLeaseMs = parseInt(process.env['EVENTS_SETUP_LEASE_MS'] ?? '60000', 10);
 
 @FrontMcp({
   info: { name: 'Demo E2E Events', version: '0.1.0' },
@@ -50,6 +51,8 @@ const nextPollMs = parseInt(process.env['EVENTS_NEXT_POLL_MS'] ?? '30000', 10);
     push: { heartbeatMs },
     // Tests of webhook delivery for an event with check() and of a polling client shorten the poll interval
     poll: { nextPollMs },
+    // A test that stops the server during onSubscribe shortens the time before the setup counts as abandoned
+    subscriptions: { setupLeaseMs },
   },
 })
 export default class Server {}
