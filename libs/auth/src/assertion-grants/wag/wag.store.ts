@@ -16,7 +16,8 @@ export type WagStore = Pick<
 export const WAG_AGENT_KEY_PREFIX = 'wag-agent:';
 
 /**
- * Where an entry's admitted agents are counted: `wag-agent-count:<entry id>`.
+ * Where an entry's admitted agents are counted: `wag-agent-count:<entry id>`, holding `<generation>:<count>`; each
+ * recount starts a new generation, so a recount write delayed past another recount never matches.
  * @experimental
  */
 export const WAG_AGENT_COUNT_KEY_PREFIX = 'wag-agent-count:';
@@ -51,6 +52,16 @@ const ADMITTED = 'admitted';
 const RESERVING_PREFIX = 'reserving:';
 /** How many times a recount retries when the count moves under it. */
 const REPAIR_ATTEMPTS = 3;
+/** How many times counting a new agent retries when other admissions change the count first. */
+const COUNT_ATTEMPTS = 32;
+/** `<generation>:<count>`, or a bare count written before generations. */
+const AGENT_COUNT_PATTERN = /^(\d+)(?::(\d+))?$/;
+
+/** An entry's agent count, and the generation of the recount that last wrote it. */
+interface AgentCount {
+  generation: number;
+  count: number;
+}
 
 /**
  * Store `key` only where it is absent, and say whether this call stored it; a storage failure throws.
@@ -101,19 +112,23 @@ export async function repairWagAgentCount(store: WagStore, entryId: string, maxA
   const startedAt = Date.now();
   const countKey = `${WAG_AGENT_COUNT_KEY_PREFIX}${entryId}`;
   // The count is read before the records: an increment it holds has its record written already
-  const observed = parseCount(await store.get(countKey));
+  const observedRaw = await store.get(countKey);
+  const observed = parseAgentCount(observedRaw);
   if (observed === undefined) return false;
   const recordKeys = await store.keys(`${WAG_AGENT_KEY_PREFIX}${entryId}:*`);
   const records = recordKeys.length === 0 ? [] : await store.mget(recordKeys);
-  const leaked = observed - records.filter((value) => value !== null).length;
+  const leaked = observed.count - records.filter((value) => value !== null).length;
   if (leaked <= 0) return false;
   for (let attempt = 0; attempt < REPAIR_ATTEMPTS; attempt++) {
     // A recount that outlives its period could overlap the next one and take the same increments back twice
     if (Date.now() - startedAt > (WAG_AGENT_REPAIR_INTERVAL_SECONDS * 1000) / 2) return false;
-    const current = attempt === 0 ? observed : parseCount(await store.get(countKey));
-    if (current === undefined || current < observed) return false;
-    const repaired = current - leaked;
-    if (await compareAndSet(store, countKey, String(current), String(repaired))) return repaired < maxAgents;
+    const currentRaw = attempt === 0 ? observedRaw : await store.get(countKey);
+    const current = parseAgentCount(currentRaw);
+    if (currentRaw === null || current === undefined) return false;
+    // Another recount since the observation started a new generation: its count describes other agents
+    if (current.generation !== observed.generation || current.count < observed.count) return false;
+    const repaired = { generation: current.generation + 1, count: current.count - leaked };
+    if (await compareAndSet(store, countKey, currentRaw, formatAgentCount(repaired))) return repaired.count < maxAgents;
   }
   return false;
 }
@@ -134,7 +149,11 @@ async function reserveAndCount(
   }
   const countKey = `${WAG_AGENT_COUNT_KEY_PREFIX}${entryId}`;
   try {
-    const count = await store.incr(countKey);
+    const count = await countNewAgent(store, countKey);
+    if (count === undefined) {
+      await releaseReservation(store, agentKey, reservation);
+      return 'pending';
+    }
     if (count > maxAgents) {
       await releaseReservation(store, agentKey, reservation);
       return 'over';
@@ -152,9 +171,31 @@ function isReservation(value: string): boolean {
   return value.startsWith(RESERVING_PREFIX);
 }
 
-function parseCount(value: string | null): number | undefined {
-  if (value === null || !/^-?\d+$/.test(value)) return undefined;
-  return Number(value);
+/** Add one to an entry's agent count in its generation; undefined when other admissions kept changing it first. */
+async function countNewAgent(store: WagStore, countKey: string): Promise<number | undefined> {
+  for (let attempt = 0; attempt < COUNT_ATTEMPTS; attempt++) {
+    const raw = await store.get(countKey);
+    if (raw === null) {
+      if (await claimWagKeyWithValue(store, countKey, formatAgentCount({ generation: 0, count: 1 }))) return 1;
+      continue;
+    }
+    const current = parseAgentCount(raw);
+    if (current === undefined) throw new Error(`The WAG agent count ${countKey} is malformed`);
+    const next = { generation: current.generation, count: current.count + 1 };
+    if (await compareAndSet(store, countKey, raw, formatAgentCount(next))) return next.count;
+  }
+  return undefined;
+}
+
+function parseAgentCount(value: string | null): AgentCount | undefined {
+  const match = value === null ? null : AGENT_COUNT_PATTERN.exec(value);
+  if (!match) return undefined;
+  if (match[2] === undefined) return { generation: 0, count: Number(match[1]) };
+  return { generation: Number(match[1]), count: Number(match[2]) };
+}
+
+function formatAgentCount({ generation, count }: AgentCount): string {
+  return `${generation}:${count}`;
 }
 
 async function compareAndSet(store: WagStore, key: string, expected: string, value: string): Promise<boolean> {

@@ -369,7 +369,7 @@ describe('admitWagAgent', () => {
     ]);
     expect(admissions).toContain('admitted');
     expect(admissions).not.toContain('limit');
-    expect(await store.get(countKey)).toBe('1');
+    expect(await store.get(countKey)).toBe('0:1');
     expect(await admitWagAgent(store, 'acme', 'same', 2)).toBe('admitted');
     expect(await admitWagAgent(store, 'acme', 'other', 2)).toBe('admitted');
     expect(await admitWagAgent(store, 'acme', 'third', 2)).toBe('limit');
@@ -387,22 +387,26 @@ describe('admitWagAgent', () => {
     jest.spyOn(store, 'setIfEquals').mockRejectedValueOnce(new Error('connection reset'));
     jest.spyOn(store, 'deleteIfEquals').mockRejectedValueOnce(new Error('connection reset'));
     await expect(admitWagAgent(store, 'acme', 'agent', 1)).rejects.toThrow('connection reset');
-    expect(await store.get(countKey)).toBe('1');
+    expect(await store.get(countKey)).toBe('0:1');
     expect(await admitWagAgent(store, 'acme', 'agent', 1)).toBe('pending');
 
     jest.advanceTimersByTime((WAG_AGENT_RESERVATION_TTL_SECONDS + 1) * 1000);
     expect(await admitWagAgent(store, 'acme', 'agent', 1)).toBe('admitted');
-    expect(await store.get(countKey)).toBe('1');
+    expect(await store.get(countKey)).toBe('1:1');
     expect(await admitWagAgent(store, 'acme', 'another', 1)).toBe('limit');
   });
 
   it('lets go of the reservation when the count fails, and never decrements', async () => {
     const store = await memoryStore();
-    const incr = jest.spyOn(store, 'incr').mockRejectedValueOnce(new Error('connection reset'));
+    const setIfAbsent = store.setIfAbsent.bind(store);
+    const countWrite = jest.spyOn(store, 'setIfAbsent').mockImplementation(async (key, value, options) => {
+      if (key === countKey) throw new Error('connection reset');
+      return setIfAbsent(key, value, options);
+    });
     const decr = jest.spyOn(store, 'decr');
     await expect(admitWagAgent(store, 'acme', 'agent', 1)).rejects.toThrow('connection reset');
     expect(await store.keys('wag-agent:acme:*')).toEqual([]);
-    incr.mockRestore();
+    countWrite.mockRestore();
     expect(await admitWagAgent(store, 'acme', 'agent', 1)).toBe('admitted');
     expect(decr).not.toHaveBeenCalled();
   });
@@ -411,14 +415,14 @@ describe('admitWagAgent', () => {
     const store = await memoryStore();
     jest.spyOn(store, 'setIfEquals').mockResolvedValueOnce(false);
     expect(await admitWagAgent(store, 'acme', 'slow', 2)).toBe('pending');
-    expect(await store.get(countKey)).toBe('1');
+    expect(await store.get(countKey)).toBe('0:1');
   });
 
   it('admits a new agent once a recount takes back a leaked count', async () => {
     const store = await memoryStore();
     await store.set(countKey, '1');
     expect(await admitWagAgent(store, 'acme', 'new', 1)).toBe('admitted');
-    expect(await store.get(countKey)).toBe('1');
+    expect(await store.get(countKey)).toBe('1:1');
     expect(await admitWagAgent(store, 'acme', 'second', 1)).toBe('limit');
   });
 
@@ -437,7 +441,7 @@ describe('admitWagAgent', () => {
     jest.advanceTimersByTime(31_000);
     expect(await admitWagAgent(store, 'acme', 'second', 1)).toBe('limit');
     expect(keys).toHaveBeenCalledTimes(2);
-    expect(await store.get(countKey)).toBe('1');
+    expect(await store.get(countKey)).toBe('1:1');
   });
 
   it('keeps budgets per entry', async () => {
@@ -470,7 +474,7 @@ describe('repairWagAgentCount', () => {
     await store.set('wag-agent:acme:b', 'reserving:x', { ttlSeconds: 60 });
     await store.set('wag-agent:acme-other:c', 'admitted');
     expect(await repairWagAgentCount(store, 'acme', 3)).toBe(true);
-    expect(await store.get('wag-agent-count:acme')).toBe('2');
+    expect(await store.get('wag-agent-count:acme')).toBe('1:2');
   });
 
   it('takes back only the leaked increments when the count moves during the recount', async () => {
@@ -480,11 +484,37 @@ describe('repairWagAgentCount', () => {
     const mget = store.mget.bind(store);
     jest.spyOn(store, 'mget').mockImplementationOnce(async (keys) => {
       const values = await mget(keys);
-      await store.incr('wag-agent-count:acme');
+      await store.set('wag-agent-count:acme', '0:5');
       return values;
     });
     expect(await repairWagAgentCount(store, 'acme', 3)).toBe(true);
-    expect(await store.get('wag-agent-count:acme')).toBe('2');
+    expect(await store.get('wag-agent-count:acme')).toBe('1:2');
+  });
+
+  it('never lowers a count another recount wrote while its own write was delayed', async () => {
+    const store = await memoryStore();
+    const countKey = 'wag-agent-count:acme';
+    await store.set(countKey, '0:3');
+    await store.set('wag-agent:acme:a', 'admitted');
+    const setIfEquals = store.setIfEquals.bind(store);
+    jest.spyOn(store, 'setIfEquals').mockImplementationOnce(async (key, expected, value) => {
+      // While this write is in flight, another recount takes back two increments and two new agents are admitted
+      await store.set(countKey, '1:1');
+      await store.set('wag-agent:acme:b', 'admitted');
+      await store.set('wag-agent:acme:c', 'admitted');
+      await store.set(countKey, '1:3');
+      return setIfEquals(key, expected, value);
+    });
+    expect(await repairWagAgentCount(store, 'acme', 3)).toBe(false);
+    expect(await store.get(countKey)).toBe('1:3');
+    expect(await admitWagAgent(store, 'acme', 'd', 3)).toBe('limit');
+  });
+
+  it('reads a count written before generations', async () => {
+    const store = await memoryStore();
+    await store.set('wag-agent-count:acme', '1');
+    expect(await admitWagAgent(store, 'acme', 'second', 2)).toBe('admitted');
+    expect(await store.get('wag-agent-count:acme')).toBe('0:2');
   });
 
   it('leaves a count that is not above the records', async () => {
