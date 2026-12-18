@@ -75,11 +75,15 @@ describe('transparent auth: allowed hosts that name two hosts', () => {
     mockOAuth = new MockOAuthServer(tokenFactory, { debug: false, port: first.port });
     await mockOAuth.start();
 
-    [lenient, strict, strictWithAudience] = await Promise.all([
+    const results = await Promise.allSettled([
       startServer({}),
       startServer({ STRICT_REQUEST_HOST: '1' }),
       startServer({ STRICT_REQUEST_HOST: '1', EXPECTED_AUDIENCE: `http://${DESK}` }),
     ]);
+    const started = results.map((result) => (result.status === 'fulfilled' ? result.value : undefined));
+    [lenient, strict, strictWithAudience] = started as TestServer[];
+    const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }, 120000);
 
   afterAll(async () => {
