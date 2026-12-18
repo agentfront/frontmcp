@@ -21,7 +21,7 @@ export async function bodyOf(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** A callback in front of `receiverUrl`: each request goes through `intercept`, then on to the receiver. */
+/** A callback in front of `receiverUrl`: each request goes through `intercept`, then to `receiverUrl` itself. */
 export async function startCallbackProxy(receiverUrl: string, intercept: CallbackInterceptor): Promise<CallbackProxy> {
   const proxy: Server = createServer(async (request, response) => {
     const body = await bodyOf(request);
@@ -29,7 +29,7 @@ export async function startCallbackProxy(receiverUrl: string, intercept: Callbac
     const headers = Object.fromEntries(
       Object.entries(request.headers).filter(([name]) => !['host', 'connection', 'content-length'].includes(name)),
     ) as Record<string, string>;
-    const answer = await fetch(new URL(request.url ?? '/', receiverUrl), {
+    const answer = await fetch(receiverUrl, {
       method: request.method,
       headers,
       body: body || undefined,
