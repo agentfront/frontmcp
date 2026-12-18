@@ -209,12 +209,16 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** Change the status of the delivery's subscription; a `terminated` envelope has none to change. */
+  /** Change the status of the delivery's subscription, while it is the one the attempt was made for; else nothing. */
   private async recordStatus(
     change: (status: EventSubscriptionStatus, active: boolean) => { active?: boolean; status: EventSubscriptionStatus },
   ): Promise<EventSubscriptionRecord | undefined> {
     const { subscription } = this.state;
     if (!subscription) return undefined;
-    return this.subscriptions.store.update(subscription.id, (current) => change(current.status, current.active));
+    const isSameLifetime = (current: EventSubscriptionRecord) => current.createdAt === subscription.createdAt;
+    const updated = await this.subscriptions.store.update(subscription.id, (current) =>
+      isSameLifetime(current) ? change(current.status, current.active) : {},
+    );
+    return updated && isSameLifetime(updated) ? updated : undefined;
   }
 }

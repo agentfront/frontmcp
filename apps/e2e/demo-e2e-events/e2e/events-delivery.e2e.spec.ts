@@ -2,6 +2,9 @@
  * E2E tests for publishing and webhook delivery of MCP Events: a tool publishes, and a local receiver gets signed
  * deliveries from a real server in transparent auth mode.
  */
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { type AddressInfo } from 'node:net';
+
 import {
   expect,
   McpTestClient,
@@ -18,6 +21,13 @@ interface RpcReply {
   error?: { code: number; message: string };
 }
 
+/** The body of a request, read whole. */
+async function bodyOf(request: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 describe('Events delivery E2E', () => {
   let mockOAuth: MockOAuthServer;
   let tokenFactory: TestTokenFactory;
@@ -25,7 +35,7 @@ describe('Events delivery E2E', () => {
   let receiver: WebhookReceiver;
   const secret = generateStandardWebhookSecret();
   const clients: McpTestClient[] = [];
-  const subscribed: Array<{ client: McpTestClient; args: Record<string, unknown> }> = [];
+  const subscribed: Array<{ client: McpTestClient; args: Record<string, unknown>; url: string }> = [];
   let nextRequestId = 1;
 
   beforeAll(async () => {
@@ -51,7 +61,7 @@ describe('Events delivery E2E', () => {
   }, 60000);
 
   afterEach(async () => {
-    for (const { client, args } of subscribed.splice(0)) await unsubscribe(client, args);
+    for (const { client, args, url } of subscribed.splice(0)) await unsubscribe(client, args, url);
     await Promise.all(clients.splice(0).map((client) => client.disconnect()));
     receiver.clear();
   });
@@ -78,24 +88,34 @@ describe('Events delivery E2E', () => {
     client: McpTestClient,
     args: Record<string, unknown>,
     secretToUse = secret,
+    url = receiver.url,
   ): Promise<string> {
-    const reply = (await client.raw.request({
-      jsonrpc: '2.0',
-      id: `events-${nextRequestId++}`,
-      method: 'events/subscribe',
-      params: { name: 'order.created', arguments: args, delivery: { url: receiver.url, secret: secretToUse } },
-    })) as RpcReply;
+    const reply = await subscribeRequest(client, args, secretToUse, url);
     if (reply.error) throw new Error(`events/subscribe failed: ${reply.error.message}`);
-    subscribed.push({ client, args });
+    subscribed.push({ client, args, url });
     return reply.result?.['id'] as string;
   }
 
-  async function unsubscribe(client: McpTestClient, args: Record<string, unknown>): Promise<void> {
+  function subscribeRequest(
+    client: McpTestClient,
+    args: Record<string, unknown>,
+    secretToUse = secret,
+    url = receiver.url,
+  ): Promise<RpcReply> {
+    return client.raw.request({
+      jsonrpc: '2.0',
+      id: `events-${nextRequestId++}`,
+      method: 'events/subscribe',
+      params: { name: 'order.created', arguments: args, delivery: { url, secret: secretToUse } },
+    }) as Promise<RpcReply>;
+  }
+
+  async function unsubscribe(client: McpTestClient, args: Record<string, unknown>, url = receiver.url): Promise<void> {
     await client.raw.request({
       jsonrpc: '2.0',
       id: `events-${nextRequestId++}`,
       method: 'events/unsubscribe',
-      params: { name: 'order.created', arguments: args, delivery: { url: receiver.url } },
+      params: { name: 'order.created', arguments: args, delivery: { url } },
     });
   }
 
@@ -206,6 +226,46 @@ describe('Events delivery E2E', () => {
     await new Promise((resolve) => setTimeout(resolve, 2_000));
 
     expect(receiver.deliveries().filter((delivery) => delivery.answeredStatus === 200)).toEqual([]);
+  });
+
+  it('records a late callback answer only on the subscription it was sent to, not on one stored anew', async () => {
+    // A callback in front of the receiver that holds the delivery of order o-9 for 3 s, then fails it
+    let heldArrived = false;
+    const callback: Server = createServer(async (request, response) => {
+      const body = await bodyOf(request);
+      if (body.includes('"o-9"')) {
+        heldArrived = true;
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        response.writeHead(503).end();
+        return;
+      }
+      const headers = Object.fromEntries(
+        Object.entries(request.headers).filter(([name]) => !['host', 'connection', 'content-length'].includes(name)),
+      ) as Record<string, string>;
+      const target = new URL(request.url ?? '/', receiver.url);
+      const answer = await fetch(target, { method: request.method, headers, body: body || undefined });
+      response.writeHead(answer.status, { 'content-type': 'application/json' }).end(await answer.text());
+    });
+    await new Promise<void>((resolve) => callback.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(callback.address() as AddressInfo).port}/hooks/mcp`;
+    try {
+      const client = await connectAs('judy');
+      const subscriptionId = await subscribe(client, { region: 'late-answer' }, secret, url);
+      await client.tools.call('place-order', { orderId: 'o-9' });
+      for (let waited = 0; !heldArrived && waited < 5_000; waited += 50) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(heldArrived).toBe(true);
+
+      await unsubscribe(client, { region: 'late-answer' }, url);
+      expect(await subscribe(client, { region: 'late-answer' }, secret, url)).toBe(subscriptionId);
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+
+      const refreshed = await subscribeRequest(client, { region: 'late-answer' }, secret, url);
+      expect(refreshed.result?.['deliveryStatus']).toMatchObject({ active: true, lastError: null, failedSince: null });
+    } finally {
+      await new Promise((resolve) => callback.close(resolve));
+    }
   });
 
   it('signs with the old and the new secret after a refresh replaced it', async () => {

@@ -48,6 +48,7 @@ describe('events:deliver', () => {
   let receiver: http.Server;
   let callback: string;
   let answerWith = 200;
+  let beforeAnswer: (() => Promise<unknown>) | undefined;
   const received: Received[] = [];
   let nextSubscription = 1;
 
@@ -107,8 +108,9 @@ describe('events:deliver', () => {
     receiver = http.createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
-      request.on('end', () => {
+      request.on('end', async () => {
         received.push({ headers: request.headers, body: Buffer.concat(chunks).toString('utf8') });
+        await beforeAnswer?.();
         response.writeHead(answerWith).end();
       });
     });
@@ -128,6 +130,7 @@ describe('events:deliver', () => {
   beforeEach(() => {
     received.length = 0;
     answerWith = 200;
+    beforeAnswer = undefined;
     attempts.mockClear();
   });
 
@@ -313,6 +316,17 @@ describe('events:deliver', () => {
       expect(stored?.status.failures).toBe(SUSPEND_AFTER_FAILURES);
       expect(stored?.status.suspendedSince).toBeGreaterThanOrEqual(before);
     });
+  });
+
+  it('records the answer only on the subscription it was sent for, not on one stored anew under its id meanwhile', async () => {
+    const subscription = await storedSubscription();
+    const successor = { ...subscription, createdAt: subscription.createdAt + 1, updatedAt: subscription.updatedAt + 1 };
+    beforeAnswer = () => subscriptions().store.upsert(successor);
+    answerWith = 500;
+
+    await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'failed', category: 'http_5xx' });
+
+    await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(successor);
   });
 
   describe('a delivery without a live subscription', () => {
