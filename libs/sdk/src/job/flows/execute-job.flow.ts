@@ -535,6 +535,9 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
       this.logger.warn(`checkJobAuthorization: the WAG owner could not be checked, again in ${waitMs} ms`, error);
     try {
       await untilOwnerChecked(check, waiting.signal, onWait);
+    } catch (error) {
+      this.throwIfAborted();
+      throw error;
     } finally {
       stopTimer?.();
     }
