@@ -9,6 +9,7 @@ import {
 } from '@frontmcp/utils';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
+import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import {
   type EventDeliveryOutcome,
   type EventDeliveryRecord,
@@ -112,22 +113,36 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
   /**
    * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
    * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery until the check is made.
+   * The subscription is then read again, so the delivery goes only to the one it was checked for, as the lookup would.
    */
   @Stage('checkOwner')
   async checkOwner() {
     const { subscription } = this.state;
     if (this.state.outcome || !subscription) return;
+    const waited = this.input.delivery.ownerWaitSince !== undefined;
+    if (!isWorkloadOwned(subscription.subscriber) && !waited) return;
     const check = await this.checkAccess(subscription);
-    if (check.outcome === 'granted') return;
     if (check.outcome === 'failed') {
       this.logger.warn(`checkOwner: the access of subscription ${subscription.id} could not be checked`, check.error);
       this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
       return;
     }
-    const { subscriptions, outbox, metrics } = this.events;
-    const error = refusedAccessError(subscription.dialect, check.reason);
-    await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
-    this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+    if (check.outcome === 'refused') {
+      const { subscriptions, outbox, metrics } = this.events;
+      const error = refusedAccessError(subscription.dialect, check.reason);
+      await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
+    }
+    const current = await this.subscriptions.store.get(subscription.id);
+    if (current?.createdAt !== subscription.createdAt) {
+      this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+    } else if (check.outcome === 'refused') {
+      // A refresh replaced the refused snapshot, so it was not ended: the next attempt checks the refresh
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
+    } else if (!current.active) {
+      this.state.set('outcome', { result: 'waiting' });
+    } else {
+      this.state.set({ subscription: current, target: current.delivery });
+    }
   }
 
   /** Sign the stored body for this attempt: the same `webhook-id`, a fresh timestamp, every secret in use. */

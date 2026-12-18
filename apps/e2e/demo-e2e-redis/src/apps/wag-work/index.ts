@@ -15,8 +15,11 @@ const FLOOD_FILLER = 'x'.repeat(100_000);
 /** Whether the policy service authorize() asks is down: a check of a reader's access cannot then be made. */
 let policyServiceDown = false;
 
-/** How long the next check of a `review.posted` subscriber's access takes before it refuses; 0 for none. */
-let refuseNextReviewCheckAfterMs = 0;
+/** How the next check of a `review.posted` subscriber's access goes: it takes afterMs, then refuses or grants. */
+let nextReviewCheck: { afterMs: number; refuses: boolean } | undefined;
+
+/** How many checks of a `review.posted` subscriber's access started. */
+let reviewChecksStarted = 0;
 
 /** The tags whose first end of a subscription `ledger.changed`'s onUnsubscribe already held back. */
 const heldUnsubscribes = new Set<string>();
@@ -76,17 +79,18 @@ export const ledgerChanged = event({
   },
 });
 
-/** Published by `post-review`; `refuse-next-review-check` makes the next check of a subscriber slow and refused. */
+/** Published by `post-review`; `hold-next-review-check` makes the next check of a subscriber slow, then refused or not. */
 export const reviewPosted = event({
   name: 'review.posted',
   description: 'Fires when a review is posted',
   payloadSchema: { reviewId: z.string() },
   async authorize() {
-    const delayMs = refuseNextReviewCheckAfterMs;
-    if (delayMs === 0) return;
-    refuseNextReviewCheckAfterMs = 0;
-    await pause(delayMs);
-    throw new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403);
+    reviewChecksStarted++;
+    const check = nextReviewCheck;
+    if (!check) return;
+    nextReviewCheck = undefined;
+    await pause(check.afterMs);
+    if (check.refuses) throw new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403);
   },
 });
 
@@ -189,14 +193,21 @@ class PostReviewTool extends ToolContext {
 }
 
 @Tool({
-  name: 'refuse-next-review-check',
-  description: "Make review.posted's next check of a subscriber take afterMs, then refuse",
-  inputSchema: { afterMs: z.number() },
+  name: 'hold-next-review-check',
+  description: "Make review.posted's next check of a subscriber take afterMs, then refuse or grant",
+  inputSchema: { afterMs: z.number(), refuses: z.boolean() },
 })
-class RefuseNextReviewCheckTool extends ToolContext {
-  async execute({ afterMs }: { afterMs: number }) {
-    refuseNextReviewCheckAfterMs = afterMs;
-    return { afterMs };
+class HoldNextReviewCheckTool extends ToolContext {
+  async execute(check: { afterMs: number; refuses: boolean }) {
+    nextReviewCheck = check;
+    return check;
+  }
+}
+
+@Tool({ name: 'review-checks', description: "How many of review.posted's checks started", inputSchema: {} })
+class ReviewChecksTool extends ToolContext {
+  async execute() {
+    return { started: reviewChecksStarted };
   }
 }
 
@@ -236,7 +247,8 @@ class PolicyServiceTool extends ToolContext {
     PublishReportTool,
     PostNoticeTool,
     PostReviewTool,
-    RefuseNextReviewCheckTool,
+    HoldNextReviewCheckTool,
+    ReviewChecksTool,
     ReportAttemptsTool,
     LedgerChecksTool,
     PolicyServiceTool,

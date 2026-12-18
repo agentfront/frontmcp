@@ -298,7 +298,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     const restore = await breakRegistryRecord();
     try {
       await sleep(40_000);
-      await callTool(second, rootToken, 'refuse-next-review-check', { afterMs: 1 });
+      await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 1, refuses: true });
     } finally {
       await restore();
     }
@@ -313,6 +313,62 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
       json: { error: { data: { reason: 'Access revoked' } } },
     });
     await sleep(500);
+    expect(receiver.deliveries()).toHaveLength(1);
+  }, 120_000);
+
+  /** Fail a `review.posted` delivery, hold it while the registry cannot be read, then hold its next check. */
+  async function holdReviewDelivery(reviewId: string, refuses: boolean): Promise<string | undefined> {
+    const subscriptionId = await subscribeAgent('review.posted');
+    receiver.failNext(1);
+    await callTool(second, rootToken, 'post-review', { reviewId });
+    const [failed] = await receiver.waitForDeliveries(1);
+    expect(failed.answeredStatus).toBe(500);
+
+    // The retry 3 to 6 s later cannot check the owner and waits; its next attempt holds its check 5 s
+    const restore = await breakRegistryRecord();
+    const checksBefore = Number((await callTool(second, rootToken, 'review-checks', {})).json()['started']);
+    try {
+      await sleep(8_000);
+      await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 5_000, refuses });
+    } finally {
+      await restore();
+    }
+    for (let deadline = Date.now() + 40_000; Date.now() < deadline; await sleep(200)) {
+      const checks = Number((await callTool(second, rootToken, 'review-checks', {})).json()['started']);
+      if (checks > checksBefore) return subscriptionId;
+    }
+    throw new Error('the held delivery was not checked again');
+  }
+
+  it('keeps a held delivery whose refused check a refresh of the subscription replaced, and sends it then', async () => {
+    const subscriptionId = await holdReviewDelivery('v-refreshed', true);
+    expect(await subscribeAgent('review.posted')).toBe(subscriptionId);
+
+    const deliveries = await receiver.waitForDeliveries(2, 45_000);
+    expect(deliveries[1]).toMatchObject({ subscriptionId, answeredStatus: 200 });
+    expect(deliveries[1].json).toMatchObject({ name: 'review.posted', data: { reviewId: 'v-refreshed' } });
+    expect(receiver.requests.filter((request) => request.kind === 'terminated')).toHaveLength(0);
+  }, 120_000);
+
+  it('does not send a held delivery whose subscription is removed while it is checked', async () => {
+    await holdReviewDelivery('v-removed', false);
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    try {
+      await agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'unsubscribe-held',
+        method: 'events/unsubscribe',
+        params: { name: 'review.posted', arguments: {}, delivery: { url: receiver.url } },
+      });
+    } finally {
+      await agent.disconnect();
+    }
+
+    await sleep(8_000);
     expect(receiver.deliveries()).toHaveLength(1);
   }, 120_000);
 
@@ -471,7 +527,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     const subscriptionId = await subscribeAgent('review.posted');
     // The next publish checks the subscriber again: its check takes 3 s, then refuses the snapshot it read
     await sleep(2_500);
-    await callTool(second, rootToken, 'refuse-next-review-check', { afterMs: 3_000 });
+    await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 3_000, refuses: true });
     const publishing = callTool(second, rootToken, 'post-review', { reviewId: 'v-refused' });
     await sleep(1_000);
     expect(await subscribeAgent('review.posted')).toBe(subscriptionId);

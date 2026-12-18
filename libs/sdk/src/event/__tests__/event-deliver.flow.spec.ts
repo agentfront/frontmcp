@@ -416,7 +416,7 @@ describe('events:deliver', () => {
       live.mockRestore();
     });
 
-    it('ends only the snapshot that was refused: a refresh stored during the check is kept, with no notice', async () => {
+    it('ends only the snapshot that was refused: a refresh stored during the check is kept and checked next', async () => {
       const subscription = await storedSubscription({ subscriber: agent });
       const refreshed = { ...subscription, updatedAt: subscription.updatedAt + 1 };
       const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockImplementationOnce(async () => {
@@ -424,9 +424,24 @@ describe('events:deliver', () => {
         return false;
       });
 
-      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({
+        result: 'waiting',
+        reason: 'owner-unchecked',
+      });
       await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(refreshed);
       await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(received).toHaveLength(0);
+      live.mockRestore();
+    });
+
+    it('is not sent when its subscription is removed while the entry is checked', async () => {
+      const subscription = await storedSubscription({ subscriber: agent });
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockImplementationOnce(async () => {
+        await subscriptions().store.delete(subscription.id);
+        return true;
+      });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
       expect(received).toHaveLength(0);
       live.mockRestore();
     });
@@ -472,6 +487,29 @@ describe('events:deliver', () => {
         expect(received.map((request) => JSON.parse(request.body))).toEqual([
           { type: 'terminated', error: { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } } },
         ]);
+        live.mockRestore();
+      });
+
+      it('keeps waiting, not dropped, when a refresh replaced the snapshot authorize() refused', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        const subscription = await storedSubscription(checkedLongAgo());
+        const refreshed = { ...subscription, updatedAt: subscription.updatedAt + 1, lastAuthorizedAt: Date.now() };
+        reviewAccess.mockImplementationOnce(async () => {
+          await subscriptions().store.upsert(refreshed);
+          throw new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403);
+        });
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'waiting',
+          reason: 'owner-unchecked',
+        });
+        await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(refreshed);
+        expect(received).toHaveLength(0);
+
+        // The next attempt checks the refresh, authorized just now, and sends
+        live.mockResolvedValueOnce(true);
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        expect(reviewAccess).toHaveBeenCalledTimes(1);
         live.mockRestore();
       });
 
