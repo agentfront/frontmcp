@@ -664,6 +664,7 @@
   "ToolNotFoundError": "class",
   "ToolRegistry": "class",
   "ToolUiConfigurationError": "class",
+  "TransparentAudienceRequiredError": "class",
   "TransportAlreadyStartedError": "class",
   "TransportBusRequiredError": "class",
   "TransportNotConnectedError": "class",
