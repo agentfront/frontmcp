@@ -2,9 +2,6 @@
  * E2E tests for publishing and webhook delivery of MCP Events: a tool publishes, and a local receiver gets signed
  * deliveries from a real server in transparent auth mode.
  */
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { type AddressInfo } from 'node:net';
-
 import {
   expect,
   McpTestClient,
@@ -16,17 +13,15 @@ import {
 } from '@frontmcp/testing';
 import { generateStandardWebhookSecret } from '@frontmcp/utils';
 
+import { holdTwoChallenges, startCallbackProxy } from './callback-proxy.helpers';
+
 interface RpcReply {
   result?: Record<string, unknown>;
-  error?: { code: number; message: string };
+  error?: { code: number; message: string; data?: Record<string, unknown> };
 }
 
-/** The body of a request, read whole. */
-async function bodyOf(request: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString('utf8');
-}
+/** The region whose subscriptions `order.created` sets up slowly, in `onSubscribe`. */
+const SLOW_SETUP_REGION = 'slow-setup';
 
 describe('Events delivery E2E', () => {
   let mockOAuth: MockOAuthServer;
@@ -117,16 +112,6 @@ describe('Events delivery E2E', () => {
       method: 'events/unsubscribe',
       params: { name: 'order.created', arguments: args, delivery: { url } },
     });
-  }
-
-  /** Send a request a callback in front of the receiver got on to the receiver, and answer with its answer. */
-  async function forwardToReceiver(request: IncomingMessage, body: string, response: ServerResponse): Promise<void> {
-    const headers = Object.fromEntries(
-      Object.entries(request.headers).filter(([name]) => !['host', 'connection', 'content-length'].includes(name)),
-    ) as Record<string, string>;
-    const target = new URL(request.url ?? '/', receiver.url);
-    const answer = await fetch(target, { method: request.method, headers, body: body || undefined });
-    response.writeHead(answer.status, { 'content-type': 'application/json' }).end(await answer.text());
   }
 
   /** Waits long enough for a delivery that should not come to have come. */
@@ -241,18 +226,14 @@ describe('Events delivery E2E', () => {
   it('records a late callback answer only on the subscription it was sent to, not on one stored anew', async () => {
     // A callback in front of the receiver that holds the delivery of order o-9 for 3 s, then fails it
     let heldArrived = false;
-    const callback: Server = createServer(async (request, response) => {
-      const body = await bodyOf(request);
-      if (body.includes('"o-9"')) {
-        heldArrived = true;
-        await new Promise((resolve) => setTimeout(resolve, 3_000));
-        response.writeHead(503).end();
-        return;
-      }
-      await forwardToReceiver(request, body, response);
+    const callback = await startCallbackProxy(receiver.url, async (_request, body, response) => {
+      if (!body.includes('"o-9"')) return false;
+      heldArrived = true;
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      response.writeHead(503).end();
+      return true;
     });
-    await new Promise<void>((resolve) => callback.listen(0, '127.0.0.1', resolve));
-    const url = `http://127.0.0.1:${(callback.address() as AddressInfo).port}/hooks/mcp`;
+    const { url } = callback;
     try {
       const client = await connectAs('judy');
       const subscriptionId = await subscribe(client, { region: 'late-answer' }, secret, url);
@@ -269,39 +250,26 @@ describe('Events delivery E2E', () => {
       const refreshed = await subscribeRequest(client, { region: 'late-answer' }, secret, url);
       expect(refreshed.result?.['deliveryStatus']).toMatchObject({ active: true, lastError: null, failedSince: null });
     } finally {
-      await new Promise((resolve) => callback.close(resolve));
+      await callback.close();
     }
   });
 
   it('stores one subscription for two concurrent subscribes that ask the same, and delivers an event once', async () => {
     // Failures an earlier test asked for and did not use would make retries look like a second delivery
     receiver.failNext(0);
-    // A callback in front of the receiver that answers the verification challenges once both subscribes sent theirs
-    const challenges: Array<() => void> = [];
-    const callback: Server = createServer(async (request, response) => {
-      const body = await bodyOf(request);
-      if (body.includes('"type":"verification"')) {
-        await new Promise<void>((release) => {
-          challenges.push(release);
-          if (challenges.length === 2) challenges.forEach((releaseHeld) => releaseHeld());
-          setTimeout(release, 5_000).unref();
-        });
-      }
-      await forwardToReceiver(request, body, response);
-    });
-    await new Promise<void>((resolve) => callback.listen(0, '127.0.0.1', resolve));
-    const url = `http://127.0.0.1:${(callback.address() as AddressInfo).port}/hooks/mcp`;
+    const challenges = holdTwoChallenges(300);
+    const callback = await startCallbackProxy(receiver.url, challenges.intercept);
     try {
       const [replica, otherReplica] = await Promise.all([connectAs('kim'), connectAs('kim')]);
       const args = { region: 'concurrent' };
 
       const replies = await Promise.all([
-        subscribeRequest(replica, args, secret, url),
-        subscribeRequest(otherReplica, args, secret, url),
+        subscribeRequest(replica, args, secret, callback.url),
+        subscribeRequest(otherReplica, args, secret, callback.url),
       ]);
-      subscribed.push({ client: replica, args, url });
+      subscribed.push({ client: replica, args, url: callback.url });
 
-      expect(challenges).toHaveLength(2);
+      expect(challenges.count()).toBe(2);
       const [first, second] = replies.map((reply) => reply.result);
       expect(first).toMatchObject({ id: expect.stringMatching(/^sub_/), cursor: null, truncated: false });
       expect(second).toEqual(first);
@@ -317,7 +285,33 @@ describe('Events delivery E2E', () => {
       expect(delivery.subscriptionId).toBe(first?.['id']);
       expect(await quietDeliveries()).toHaveLength(1);
     } finally {
-      await new Promise((resolve) => callback.close(resolve));
+      await callback.close();
+    }
+  });
+
+  it('answers a conflict to a concurrent subscribe that lands while onSubscribe of the first still runs', async () => {
+    const challenges = holdTwoChallenges(300);
+    const callback = await startCallbackProxy(receiver.url, challenges.intercept);
+    try {
+      const [replica, otherReplica] = await Promise.all([connectAs('lena'), connectAs('lena')]);
+      // order.created's onSubscribe takes 1.5 s for this region
+      const args = { region: SLOW_SETUP_REGION };
+
+      const replies = await Promise.all([
+        subscribeRequest(replica, args, secret, callback.url),
+        subscribeRequest(otherReplica, args, secret, callback.url),
+      ]);
+      subscribed.push({ client: replica, args, url: callback.url });
+
+      // Whichever challenge arrived first is answered first, so either replica may be the one that lost
+      const lostIndex = replies.findIndex((reply) => reply.error !== undefined);
+      const created = replies[1 - lostIndex];
+      expect(created.result).toMatchObject({ id: expect.stringMatching(/^sub_/) });
+      expect(replies[lostIndex].error).toMatchObject({ code: -32603, data: { code: 'EVENT_SUBSCRIBE_CONFLICT' } });
+      const retried = await subscribeRequest([replica, otherReplica][lostIndex], args, secret, callback.url);
+      expect(retried.result).toMatchObject({ id: created.result?.['id'], deliveryStatus: { active: true } });
+    } finally {
+      await callback.close();
     }
   });
 

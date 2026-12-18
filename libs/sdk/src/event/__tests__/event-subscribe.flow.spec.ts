@@ -4,6 +4,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { type SubscribeEventResult } from '@frontmcp/protocol';
 import { generateStandardWebhookSecret } from '@frontmcp/utils';
 
+import { holdSecondWriteUntil, raceFirstReads } from '../../__test-utils__/helpers/event-subscribe-race.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   App,
@@ -27,6 +28,7 @@ import {
 import { EventSubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventCallbackVerification } from '../subscription/event-callback-verifier';
+import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const CALLBACK = 'https://hooks.example.com/mcp';
@@ -109,22 +111,6 @@ function verifyAs(scope: Scope, verification?: EventCallbackVerification): jest.
   const verifier = subscriptionsOf(scope).verifier;
   const outcome = verification ?? { outcome: 'verified', verifiedAt: Date.now() };
   return jest.spyOn(verifier, 'verify').mockResolvedValue(outcome);
-}
-
-/** Hold the first two reads of the store until both are made, so two concurrent subscribes both find none. */
-function raceFirstReads(scope: Scope): void {
-  const { store } = subscriptionsOf(scope);
-  const read = store.get.bind(store);
-  const held: Array<() => void> = [];
-  jest.spyOn(store, 'get').mockImplementation(async (id) => {
-    if (held.length < 2) {
-      await new Promise<void>((release) => {
-        held.push(release);
-        if (held.length === 2) held.forEach((releaseHeld) => releaseHeld());
-      });
-    }
-    return read(id);
-  });
 }
 
 function subscribe(scope: Scope, overrides: SubscribeOverrides = {}): Promise<SubscribeEventResult> {
@@ -326,8 +312,9 @@ describe('events:subscribe', () => {
   });
 
   describe('two concurrent subscribes for one subscription', () => {
-    it('store one and both answer with it when they ask the same', async () => {
-      raceFirstReads(scope);
+    it('store one and both answer with it when they ask the same and the other is set up', async () => {
+      raceFirstReads(subscriptionsOf(scope).store);
+      holdSecondWriteUntil(subscriptionsOf(scope).store, (stored) => stored?.ready === true);
       const asked = { arguments: { status: 'race-same' } };
 
       const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
@@ -335,14 +322,71 @@ describe('events:subscribe', () => {
       const stored = await subscriptionsOf(scope).store.get(first.id);
       expect(second).toEqual(first);
       expect(first.refreshBefore).toBe(new Date(stored?.expiresAt as number).toISOString());
+      expect(stored?.ready).toBe(true);
       expect(onSubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it('answer the one that lost with a conflict while onSubscribe of the other runs', async () => {
+      raceFirstReads(subscriptionsOf(scope).store);
+      let finishSetup = () => undefined as void;
+      onSubscribe.mockImplementationOnce(() => new Promise<void>((resolve) => (finishSetup = resolve)));
+      const asked = { arguments: { status: 'race-setting-up' } };
+
+      const requests = [subscribe(scope, asked), subscribe(scope, asked)];
+      const lost = await Promise.race(requests.map((request) => request.catch((error: unknown) => error)));
+      finishSetup();
+      const settled = await Promise.allSettled(requests);
+
+      expect(lost).toBeInstanceOf(EventSubscribeConflictError);
+      expect(settled.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected']);
+    });
+
+    it('count one as set up once a refresh replaced it while onSubscribe ran', async () => {
+      const asked = { arguments: { status: 'refreshed-during-setup' } };
+      onSubscribe.mockImplementationOnce(async () => {
+        await subscribe(scope, asked);
+      });
+
+      const subscribed = await subscribe(scope, asked);
+
+      const stored = await subscriptionsOf(scope).store.get(subscribed.id);
+      expect(stored?.ready).not.toBe(false);
+    });
+
+    it('count a write as stored when the store answers no boolean, as one written before conditional writes', async () => {
+      const { store } = subscriptionsOf(scope);
+      const write = store.upsert.bind(store);
+      jest.spyOn(store, 'upsert').mockImplementation(async (record) => {
+        await write(record);
+        return undefined as unknown as boolean;
+      });
+
+      const subscribed = await subscribe(scope, { arguments: { status: 'old-store' } });
+
+      await expect(store.get(subscribed.id)).resolves.toMatchObject({ id: subscribed.id, ready: true });
+    });
+
+    it('take back only their own subscription when onSubscribe throws, never one stored over it meanwhile', async () => {
+      const store = subscriptionsOf(scope).store;
+      const refusal = new PublicMcpError('the upstream refused', 'UPSTREAM_REFUSED', 403);
+      let replacement: EventSubscriptionRecord | undefined;
+      onSubscribe.mockImplementationOnce(async (_args: unknown, { id }: { id: string }) => {
+        const winner = (await store.get(id)) as EventSubscriptionRecord;
+        replacement = { ...winner, revision: 'rev-refresh', updatedAt: winner.updatedAt + 1 };
+        await store.upsert(replacement);
+        throw refusal;
+      });
+
+      await expect(subscribe(scope, { arguments: { status: 'setup-refused' } })).rejects.toBe(refusal);
+
+      await expect(store.get(replacement?.id as string)).resolves.toEqual(replacement);
     });
 
     it.each([
       ['another secret', { delivery: { secret: generateStandardWebhookSecret() } }],
       ['another lifetime', { ttlMs: 600_000 }],
     ])('answer the one that lost with a conflict when it asks for %s, and its retry refreshes', async (_, other) => {
-      raceFirstReads(scope);
+      raceFirstReads(subscriptionsOf(scope).store);
       const status = `race-${Object.keys(other)[0]}`;
       const requests: SubscribeOverrides[] = [{ arguments: { status } }, { arguments: { status }, ...other }];
 

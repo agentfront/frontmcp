@@ -16,6 +16,8 @@ import {
 } from '@frontmcp/testing';
 import { base64urlEncode, generateStandardWebhookSecret, mkdtemp, randomBytes, rm } from '@frontmcp/utils';
 
+import { holdTwoChallenges, startCallbackProxy } from './callback-proxy.helpers';
+
 interface RpcReply {
   result?: Record<string, unknown>;
   error?: { code: number; message: string };
@@ -94,12 +96,13 @@ describe('Events replay over webhook E2E', () => {
     client: McpTestClient,
     queue: string,
     extra: Record<string, unknown> = {},
+    url = receiver.url,
   ): Promise<RpcReply> {
     const reply = await client.raw.request({
       jsonrpc: '2.0',
       id: `replay-${nextRequestId++}`,
       method: 'events/subscribe',
-      params: { name: 'ticket.updated', arguments: { queue }, delivery: { url: receiver.url, secret }, ...extra },
+      params: { name: 'ticket.updated', arguments: { queue }, delivery: { url, secret }, ...extra },
     });
     return reply as RpcReply;
   }
@@ -163,6 +166,27 @@ describe('Events replay over webhook E2E', () => {
     const replayed = await deliveredTo(subscribed.result?.['id'], 2);
 
     expect(ticketIdsOf(replayed)).toEqual(['t-3', 't-4']);
+  });
+
+  it('answers truncated to both of two concurrent subscribes whose first read skipped events', async () => {
+    const challenges = holdTwoChallenges(500);
+    const callback = await startCallbackProxy(receiver.url, challenges.intercept);
+    try {
+      const [client, otherClient] = await Promise.all([connect(), connect()]);
+      // A cursor the ticket upstream never gave: the first read restarts from now, as a gap
+      const asked = { cursor: 'never-given' };
+
+      const [first, second] = await Promise.all([
+        subscribe(client, 'concurrent-gap', asked, callback.url),
+        subscribe(otherClient, 'concurrent-gap', asked, callback.url),
+      ]);
+
+      expect(challenges.count()).toBe(2);
+      expect(first.result).toMatchObject({ id: expect.stringMatching(/^sub_/), truncated: true });
+      expect(second.result).toEqual(first.result);
+    } finally {
+      await callback.close();
+    }
   });
 
   it('resumes after a restart without losing or repeating what was acknowledged', async () => {

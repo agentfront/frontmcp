@@ -217,6 +217,7 @@ describe('EventReplays', () => {
       const aged = await replays.begin(event, subscription({ id: 'sub_0002' }), '9', 60_000);
 
       expect(cut.truncated).toBe(true);
+      expect(cut.replay.firstReadTruncated).toBe(true);
       expect(check).toHaveBeenLastCalledWith({ queue: 'billing' }, '9', { maxEvents: 100, maxAgeMs: 60_000 });
       expect(aged.truncated).toBe(true);
       expect(enqueue).toHaveBeenCalledTimes(1);

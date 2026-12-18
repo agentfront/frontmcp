@@ -306,9 +306,10 @@ Subscribing again with the same identity refreshes the subscription instead of c
 - adds `deliveryStatus` to the answer: `{ active, lastDeliveryAt, lastError, failedSince }`
 
 Two `events/subscribe` calls for one subscription at the same time store it once. The call that loses answers with
-what the other stored when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs`. Otherwise it fails with
-JSON-RPC `-32603` and `data.code: 'EVENT_SUBSCRIBE_CONFLICT'` (`EventSubscribeConflictError`). Send the same call
-again: it refreshes the stored subscription. SEP-3415 defines no error for this case.
+what the other stored, `truncated` included, when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs` and
+the other's `onSubscribe` has returned. Otherwise it fails with JSON-RPC `-32603` and
+`data.code: 'EVENT_SUBSCRIBE_CONFLICT'` (`EventSubscribeConflictError`). Send the same call again: it refreshes the
+stored subscription. SEP-3415 defines no error for this case.
 
 ### What is checked
 
@@ -1033,8 +1034,9 @@ delivery and with `webhook-id: msg_terminated_…`:
 
 Subscriptions of the design-sketch dialect get no envelope.
 
-The envelope is for the subscription that ended. When the same owner subscribes again under the same id before it is
-sent, it is dropped: the new subscription does not get it.
+The envelope is for the subscription that ended. Whether the same owner subscribed again under the same id is checked
+just before it is sent: if so, the envelope is dropped, and the new subscription does not get it. When the
+subscriptions cannot be read for that check, the envelope is sent.
 
 ### Events with `check()` over webhook
 

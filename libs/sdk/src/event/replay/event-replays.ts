@@ -139,11 +139,12 @@ export class EventReplays {
     const step = allowed
       ? await this.advance(event, record, start, maxAgeMs)
       : { replay: deferred, truncated: false, hasMore: false };
+    const replay = step.truncated ? { ...step.replay, firstReadTruncated: true } : step.replay;
     // Stored on this subscription only: one that replaced it under the same id meanwhile has a position of its own
-    const stored = await this.options.store.update(record.id, { replay: step.replay }, record);
+    const stored = await this.options.store.update(record.id, { replay }, record);
     if (step.failure) throw step.failure;
     // Nothing stored: another subscribe replaced it, unless a refused owner ended it here
-    return { ...step, replaced: stored === undefined && allowed };
+    return { ...step, replay, replaced: stored === undefined && allowed };
   }
 
   /**

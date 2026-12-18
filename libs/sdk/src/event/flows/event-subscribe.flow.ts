@@ -326,13 +326,16 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       status: reactivatedStatus(existing?.status),
       ...(replay && { replay }),
       requested: { cursor, maxAgeMs, ttlMs },
+      // Only a new one starts unready: a refresh that races onSubscribe must not undo its marker
+      ...(!existing && { ready: false }),
     };
     this.state.set('record', record);
-    // Written only over what findSubscription read: of two concurrent subscribes, one writes
-    if (!(await this.subscriptions.store.upsert(record, existing ?? null))) await this.adoptStored();
+    // Written only over what findSubscription read; only an explicit false is a write another subscribe won
+    const written = await this.subscriptions.store.upsert(record, existing ?? null);
+    if (written === false) await this.adoptStored(!existing);
   }
 
-  /** Call `onSubscribe` for a new subscription only; when it throws, the subscription is taken back. */
+  /** Call `onSubscribe` for a new subscription only, then mark it ready; when it throws, this one is taken back. */
   @Stage('notifySubscribed')
   async notifySubscribed() {
     if (this.state.existing || this.state.adopted) return;
@@ -340,9 +343,11 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     try {
       await this.subscriptions.notifySubscribed(event, record, authInfo);
     } catch (error) {
-      await this.subscriptions.store.delete(record.id);
+      await this.subscriptions.store.delete(record.id, record);
       throw error;
     }
+    // A refresh stored meanwhile carries no marker and already counts as set up
+    await this.subscriptions.store.update(record.id, { ready: true }, record);
     this.logger.verbose(`notifySubscribed: subscription ${record.id} created for event "${event.name}"`);
   }
 
@@ -357,16 +362,20 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       ? await replays.refresh(record, record.replay)
       : await replays.begin(event, record, cursor, maxAgeMs);
     this.state.set({ record: { ...record, replay: step.replay }, truncated: step.truncated });
-    if ('replaced' in step && step.replaced) await this.adoptStored(step.truncated);
+    if ('replaced' in step && step.replaced) await this.adoptStored(true);
   }
 
-  /** Answer with what a concurrent subscribe stored when it holds what this one asked, else refuse with a conflict. */
-  private async adoptStored(truncated = false): Promise<void> {
+  /** Answer with what a concurrent subscribe stored once it is set up and holds what this one asked, else a conflict. */
+  private async adoptStored(firstRead: boolean): Promise<void> {
     const { event, record } = this.state.required;
     const stored = await this.subscriptions.store.get(record.id);
     const positioned = stored?.replay !== undefined || !this.events.replays?.isReplayable(event);
-    if (!stored || !positioned || !holdsAsked(stored, record)) throw new EventSubscribeConflictError(event.name);
+    if (!stored || stored.ready === false || !positioned || !holdsAsked(stored, record)) {
+      throw new EventSubscribeConflictError(event.name);
+    }
     this.logger.verbose(`adoptStored: subscription ${record.id} was stored by a concurrent events/subscribe`);
+    // Only a first read answers the gap the stored first read found
+    const truncated = firstRead && stored.replay?.firstReadTruncated === true;
     this.state.set({ record: stored, adopted: true, truncated });
   }
 

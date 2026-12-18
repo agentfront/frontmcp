@@ -7,6 +7,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { EVENTS_ERROR_CODES, type SubscribeEventResult } from '@frontmcp/protocol';
 import { generateStandardWebhookSecret, getRuntimeContext } from '@frontmcp/utils';
 
+import { holdSecondWriteUntil, raceFirstReads } from '../../__test-utils__/helpers/event-subscribe-race.helpers';
 import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, LogLevel, type FrontMcpConfigInput } from '../../common';
@@ -22,12 +23,15 @@ const SECRET = generateStandardWebhookSecret();
 const ada = { sessionId: 'ada-session', user: { sub: 'ada', iss: 'https://auth.example.com' } };
 const asAda = { authInfo: ada, surface: 'mcp' };
 const tickets: string[] = [];
+/** A cursor the ticket upstream no longer holds: reading from it answers `truncated`. */
+const CUT_CURSOR = 'cut';
 
 const ticketUpdated = event({
   name: 'ticket.updated',
   payloadSchema: { ticketId: z.string() },
   check(_args, cursor) {
     if (cursor === null) return { events: [], cursor: String(tickets.length) };
+    if (cursor === CUT_CURSOR) return { events: [], cursor: String(tickets.length), truncated: true };
     const position = Number(cursor);
     return {
       events: tickets.slice(position).map((ticketId) => ({ data: { ticketId } })),
@@ -236,6 +240,25 @@ describe('webhook subscriptions of an event with check()', () => {
         held.restore();
       }
     });
+  });
+
+  it('answers truncated to both of two concurrent new subscriptions when the first read skipped events', async () => {
+    const store = scope.events?.subscriptions?.store;
+    if (!store) throw new Error('the scope has no subscription store');
+    const spies = [
+      raceFirstReads(store),
+      holdSecondWriteUntil(store, (stored) => stored?.ready === true && stored.replay !== undefined),
+    ];
+    try {
+      const asked = { cursor: CUT_CURSOR };
+
+      const [first, second] = await Promise.all([subscribe('race-cut', asked), subscribe('race-cut', asked)]);
+
+      expect(first).toEqual(second);
+      expect(first.truncated).toBe(true);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 
   it('stops delivering once the subscription is removed', async () => {
