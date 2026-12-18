@@ -314,3 +314,19 @@ export class ServerAddressRequiredError extends InternalMcpError {
     );
   }
 }
+
+/**
+ * Transparent mode whose allowed hosts name more than one host, with no configured audience: the audience a token must
+ * name would be the address of whichever listed host the request names, so a token for any of them would be accepted.
+ */
+export class TransparentAudienceRequiredError extends InternalMcpError {
+  constructor(hosts: readonly string[]) {
+    super(
+      `transparent auth takes the audience a token must name from the request's host, and the allowed hosts name ` +
+        `${hosts.length} hosts (${hosts.join(', ')}), so a token issued for any of them would be accepted. Set ` +
+        'auth.expectedAudience to the audience your identity provider puts in tokens for this server, or ' +
+        'FRONTMCP_PUBLIC_URL to the URL clients use (or auth.audienceFromRequestHost: true while migrating) (BC2-212)',
+      'TRANSPARENT_AUDIENCE_REQUIRED',
+    );
+  }
+}

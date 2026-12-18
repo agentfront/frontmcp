@@ -149,8 +149,8 @@ describe('SessionVerifyFlow — transparent audience validation (GHSA-hvvp-67p3-
     expect(output?.kind).toBe('unauthorized');
   });
 
-  it('accepts a token for a host listed in FRONTMCP_ALLOWED_HOSTS', async () => {
-    process.env['FRONTMCP_ALLOWED_HOSTS'] = `other.example, ${VICTIM_HOST.toUpperCase()}`;
+  it('accepts a token for a host listed in FRONTMCP_ALLOWED_HOSTS, with and without a port', async () => {
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = `${VICTIM_HOST}:8443, ${VICTIM_HOST.toUpperCase()}`;
     try {
       const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
       const { output, error } = await runVerify({ jwt, providerJwks });
@@ -160,6 +160,40 @@ describe('SessionVerifyFlow — transparent audience validation (GHSA-hvvp-67p3-
     } finally {
       delete process.env['FRONTMCP_ALLOWED_HOSTS'];
     }
+  });
+
+  it('refuses a token for a listed host when the allowed hosts name several (BC2-212)', async () => {
+    const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+    const listed = await runVerify({ jwt, providerJwks, allowedHosts: [VICTIM_HOST, 'other.example'] });
+
+    expect(listed.output?.kind).toBe('unauthorized');
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = `other.example,${VICTIM_HOST}`;
+    try {
+      const fromEnv = await runVerify({ jwt, providerJwks });
+      expect(fromEnv.output?.kind).toBe('unauthorized');
+    } finally {
+      delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    }
+  });
+
+  it('accepts a token for a listed host beside loopback names, which do not count as hosts', async () => {
+    const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+    const { output, error } = await runVerify({ jwt, providerJwks, allowedHosts: ['localhost:3000', VICTIM_HOST] });
+
+    expect(output).toBeUndefined();
+    expect(error).toBeUndefined();
+  });
+
+  it('accepts a token for any of several listed hosts with audienceFromRequestHost', async () => {
+    const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+    const optedIn = await runVerify({
+      jwt,
+      providerJwks,
+      allowedHosts: [VICTIM_HOST, 'other.example'],
+      audienceFromRequestHost: true,
+    });
+    expect(optedIn.output).toBeUndefined();
+    expect(optedIn.error).toBeUndefined();
   });
 
   it('accepts a token for the host the server is configured to answer under (allowedHosts)', async () => {

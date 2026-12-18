@@ -6,8 +6,14 @@ import { deriveExpectedAudience } from '@frontmcp/auth';
 import { getNodeEnv } from '@frontmcp/utils';
 
 import { defaultHttpPort, isPublicUrlPinned, normalizeEntryPrefix, type ScopeEntry } from '../common';
+import { TransparentAudienceRequiredError } from '../errors';
 import { normalizeHost } from '../server/security/host-validation';
-import { allowedHostsFromEnv, LOOPBACK_NAMES } from '../server/security/resolve-allowed-hosts';
+import {
+  allowedHostsFromEnv,
+  hostnameOf,
+  isLoopbackAddress,
+  LOOPBACK_NAMES,
+} from '../server/security/resolve-allowed-hosts';
 
 /** The audience settings of transparent auth. */
 export interface TransparentAudienceOptions {
@@ -33,10 +39,36 @@ export function acceptsLoopbackAudience(): boolean {
 }
 
 /**
+ * The hostnames, ports and loopback names left out, among which a request would choose the audience of a
+ * transparent-mode token: those of the configured allowed hosts (`allowedHosts`, else `FRONTMCP_ALLOWED_HOSTS`), while
+ * the protection is on and neither `expectedAudience`, `FRONTMCP_PUBLIC_URL` nor `audienceFromRequestHost` decides the
+ * audience. A loopback name reaches the server only from this machine, and the loopback names a loopback bind adds by
+ * itself are not configured, so neither counts.
+ */
+export function requestChosenAudienceHosts(options: TransparentAudienceOptions, scope: ScopeEntry): string[] {
+  if (options.expectedAudience || options.audienceFromRequestHost || isPublicUrlPinned()) {
+    return [];
+  }
+  const names = (checkedAllowedHosts(scope) ?? []).map(hostnameOf);
+  return [...new Set(names.filter((name) => name !== '' && !isLoopbackAddress(name)))];
+}
+
+/**
+ * Refuse to start transparent mode whose allowed hosts name more than one host while nothing else configures the
+ * token audience: each listed host would be an audience this server accepts.
+ *
+ * @throws TransparentAudienceRequiredError naming the hosts and what to set
+ */
+export function assertTransparentAudienceConfigured(options: TransparentAudienceOptions, scope: ScopeEntry): void {
+  const hosts = requestChosenAudienceHosts(options, scope);
+  if (hosts.length > 1) throw new TransparentAudienceRequiredError(hosts);
+}
+
+/**
  * The audiences a transparent-mode token must name: `expectedAudience`; else the server's address, from the pinned
- * `FRONTMCP_PUBLIC_URL`, a request host listed in the allowed hosts, or, with `audienceFromRequestHost`, any request
- * host; else, in development and tests, its loopback address on `http.port`. None otherwise, which refuses every
- * token that names an audience.
+ * `FRONTMCP_PUBLIC_URL`, a request host listed in the allowed hosts when they name one host, or, with
+ * `audienceFromRequestHost`, any request host; else, in development and tests, its loopback address on `http.port`.
+ * None otherwise, which refuses every token that names an audience.
  */
 export function transparentTokenAudiences(
   options: TransparentAudienceOptions,
@@ -47,7 +79,11 @@ export function transparentTokenAudiences(
   if (configured) {
     return Array.isArray(configured) ? configured : [configured];
   }
-  if (isPublicUrlPinned() || options.audienceFromRequestHost || isAllowedHost(requestBaseUrl, scope)) {
+  if (
+    isPublicUrlPinned() ||
+    options.audienceFromRequestHost ||
+    (isAllowedHost(requestBaseUrl, scope) && requestChosenAudienceHosts(options, scope).length <= 1)
+  ) {
     return deriveExpectedAudience(requestBaseUrl);
   }
   if (!acceptsLoopbackAudience()) {

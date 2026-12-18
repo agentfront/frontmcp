@@ -8,7 +8,9 @@ const port = parseInt(process.env['PORT'] ?? '3109', 10);
 // For E2E testing, this points to a MockOAuthServer instance
 // For production, this should be your real IdP (e.g., Frontegg, Auth0, etc.)
 const idpProviderUrl = process.env['IDP_PROVIDER_URL'] || 'https://sample-app.frontegg.com';
-const expectedAudience = process.env['IDP_EXPECTED_AUDIENCE'] || idpProviderUrl;
+// IDP_EXPECTED_AUDIENCE=none leaves auth.expectedAudience unset (e2e/transparent-allowed-hosts.e2e.spec.ts)
+const audienceSetting = process.env['IDP_EXPECTED_AUDIENCE'] || idpProviderUrl;
+const expectedAudience = audienceSetting === 'none' ? undefined : audienceSetting;
 
 @FrontMcp({
   info: { name: 'Demo E2E Transparent', version: '0.1.0' },
@@ -22,7 +24,7 @@ const expectedAudience = process.env['IDP_EXPECTED_AUDIENCE'] || idpProviderUrl;
       name: 'mock-idp',
       dcrEnabled: false,
     },
-    expectedAudience,
+    ...(expectedAudience !== undefined && { expectedAudience }),
     clientId: 'demo-e2e-transparent-cli',
     resourceMetadata: { clientId: true, audience: true },
     requiredScopes: [],

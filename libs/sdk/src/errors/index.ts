@@ -337,6 +337,7 @@ export {
   UserContentConfigurationError,
   HttpHostFeatureError,
   ServerAddressRequiredError,
+  TransparentAudienceRequiredError,
 } from './transport.errors';
 
 // Export auth internal errors

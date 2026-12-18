@@ -6,7 +6,11 @@ import type ProviderRegistry from '../../provider/provider.registry';
 import { oauthConnectFlow } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
 import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
-import { acceptsLoopbackAudience, checkedAllowedHosts } from '../transparent-audience';
+import {
+  acceptsLoopbackAudience,
+  assertTransparentAudienceConfigured,
+  checkedAllowedHosts,
+} from '../transparent-audience';
 import { wagUpstreamNotice } from '../wag/wag-upstream-notice';
 
 export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
@@ -39,6 +43,8 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
 
   protected async initialize() {
     const scope = this.providers.getActiveScope();
+    // Allowed hosts that name several hosts are several audiences unless one is configured (BC2-212)
+    assertTransparentAudienceConfigured(this.options, scope);
 
     this.providers.injectProvider({
       value: this.jwks,
@@ -63,7 +69,11 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
 
   /** Warn once at startup when nothing configures the token audience: say what this server accepts, and what to set. */
   private warnWithoutConfiguredAudience(scope: ScopeEntry): void {
-    if (this.options.expectedAudience || isPublicUrlPinned() || checkedAllowedHosts(scope)?.length) {
+    if (this.options.expectedAudience || isPublicUrlPinned()) {
+      return;
+    }
+    // audienceFromRequestHost takes any host the request names, the allowed ones included: warn while it is set
+    if (!this.options.audienceFromRequestHost && checkedAllowedHosts(scope)?.length) {
       return;
     }
     scope.logger.warn(

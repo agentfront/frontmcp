@@ -167,7 +167,7 @@ export function deriveAllowedHosts(input: DeriveAllowedHostsInput): string[] {
 }
 
 /** The hostname of a `Host` value, without its port. */
-function hostnameOf(host: string): string {
+export function hostnameOf(host: string): string {
   try {
     return new URL(`http://${host.trim()}`).hostname;
   } catch {
