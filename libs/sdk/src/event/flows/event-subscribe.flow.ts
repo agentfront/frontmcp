@@ -10,6 +10,7 @@ import {
   EventNotFoundError,
   EventProtocolError,
   EventResourceExhaustedError,
+  EventSubscribeConflictError,
   EventUnsupportedError,
   InvalidInputError,
   isPublicError,
@@ -43,6 +44,8 @@ const stateSchema = z.object({
   record: z.any() as z.ZodType<EventSubscriptionRecord>,
   /** Whether a replay skipped events: the cursor of the request was cut, or a gap was found since the last refresh. */
   truncated: z.boolean().optional(),
+  /** Whether the answer is the subscription a concurrent `events/subscribe` stored for this same request. */
+  adopted: z.boolean().optional(),
 });
 
 const plan = {
@@ -97,6 +100,18 @@ const URL_PROBLEMS: Record<OutboundUrlProblem, string> = {
 function reactivatedStatus(status: EventSubscriptionStatus = {}): EventSubscriptionStatus {
   const { failures: _failures, suspendedSince: _suspendedSince, ...kept } = status;
   return kept;
+}
+
+/** Whether a stored subscription holds what a request asked for: its secret, dialect, lifetime and replay start. */
+function holdsAsked(stored: EventSubscriptionRecord, asked: EventSubscriptionRecord): boolean {
+  const [held, wanted] = [stored.requested, asked.requested];
+  return (
+    stored.delivery.secret === asked.delivery.secret &&
+    stored.dialect === asked.dialect &&
+    held?.cursor === wanted?.cursor &&
+    held?.maxAgeMs === wanted?.maxAgeMs &&
+    held?.ttlMs === wanted?.ttlMs
+  );
 }
 
 /** `events/subscribe`: create or refresh the caller's webhook subscription to one event. */
@@ -280,7 +295,12 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   /** Store the subscription; a refresh replaces the secret, the owner snapshot and the lifetime, and reactivates it. */
   @Stage('upsertSubscription')
   async upsertSubscription() {
-    const { url, secret } = this.input.request.params.delivery;
+    const {
+      delivery: { url, secret },
+      cursor = null,
+      maxAgeMs,
+      ttlMs,
+    } = this.input.request.params;
     const { owner, event, dialect, subscriptionId, argumentsKey, verifiedAt } = this.state.required;
     // A grant without expiry is null, which the required view would refuse
     const expiresAt = this.state.get('expiresAt') ?? null;
@@ -305,15 +325,17 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       active: true,
       status: reactivatedStatus(existing?.status),
       ...(replay && { replay }),
+      requested: { cursor, maxAgeMs, ttlMs },
     };
-    await this.subscriptions.store.upsert(record);
     this.state.set('record', record);
+    // Written only over what findSubscription read: of two concurrent subscribes, one writes
+    if (!(await this.subscriptions.store.upsert(record, existing ?? null))) await this.adoptStored();
   }
 
   /** Call `onSubscribe` for a new subscription only; when it throws, the subscription is taken back. */
   @Stage('notifySubscribed')
   async notifySubscribed() {
-    if (this.state.existing) return;
+    if (this.state.existing || this.state.adopted) return;
     const { event, record, authInfo } = this.state.required;
     try {
       await this.subscriptions.notifySubscribed(event, record, authInfo);
@@ -329,12 +351,23 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   async startReplay() {
     const { replays } = this.events;
     const { event, record } = this.state.required;
-    if (!replays?.isReplayable(event)) return;
+    if (this.state.adopted || !replays?.isReplayable(event)) return;
     const { cursor = null, maxAgeMs } = this.input.request.params;
     const step = record.replay
       ? await replays.refresh(record, record.replay)
       : await replays.begin(event, record, cursor, maxAgeMs);
     this.state.set({ record: { ...record, replay: step.replay }, truncated: step.truncated });
+    if ('replaced' in step && step.replaced) await this.adoptStored(step.truncated);
+  }
+
+  /** Answer with what a concurrent subscribe stored when it holds what this one asked, else refuse with a conflict. */
+  private async adoptStored(truncated = false): Promise<void> {
+    const { event, record } = this.state.required;
+    const stored = await this.subscriptions.store.get(record.id);
+    const positioned = stored?.replay !== undefined || !this.events.replays?.isReplayable(event);
+    if (!stored || !positioned || !holdsAsked(stored, record)) throw new EventSubscribeConflictError(event.name);
+    this.logger.verbose(`adoptStored: subscription ${record.id} was stored by a concurrent events/subscribe`);
+    this.state.set({ record: stored, adopted: true, truncated });
   }
 
   /** Where the loop stands for a stored subscription now: it may have moved on while the callback was verified. */

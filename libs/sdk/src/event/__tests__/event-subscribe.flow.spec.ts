@@ -19,6 +19,7 @@ import {
   EventForbiddenError,
   EventNotFoundError,
   EventResourceExhaustedError,
+  EventSubscribeConflictError,
   EventUnsupportedError,
   InvalidInputError,
   PublicMcpError,
@@ -108,6 +109,22 @@ function verifyAs(scope: Scope, verification?: EventCallbackVerification): jest.
   const verifier = subscriptionsOf(scope).verifier;
   const outcome = verification ?? { outcome: 'verified', verifiedAt: Date.now() };
   return jest.spyOn(verifier, 'verify').mockResolvedValue(outcome);
+}
+
+/** Hold the first two reads of the store until both are made, so two concurrent subscribes both find none. */
+function raceFirstReads(scope: Scope): void {
+  const { store } = subscriptionsOf(scope);
+  const read = store.get.bind(store);
+  const held: Array<() => void> = [];
+  jest.spyOn(store, 'get').mockImplementation(async (id) => {
+    if (held.length < 2) {
+      await new Promise<void>((release) => {
+        held.push(release);
+        if (held.length === 2) held.forEach((releaseHeld) => releaseHeld());
+      });
+    }
+    return read(id);
+  });
 }
 
 function subscribe(scope: Scope, overrides: SubscribeOverrides = {}): Promise<SubscribeEventResult> {
@@ -305,6 +322,45 @@ describe('events:subscribe', () => {
       expect(onUnsubscribe).toHaveBeenCalledWith({ status: 'expiry-case' }, expect.anything(), 'expired');
       expect(onSubscribe).toHaveBeenCalledTimes(1);
       expect(onUnsubscribe.mock.invocationCallOrder[0]).toBeLessThan(onSubscribe.mock.invocationCallOrder[0]);
+    });
+  });
+
+  describe('two concurrent subscribes for one subscription', () => {
+    it('store one and both answer with it when they ask the same', async () => {
+      raceFirstReads(scope);
+      const asked = { arguments: { status: 'race-same' } };
+
+      const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
+
+      const stored = await subscriptionsOf(scope).store.get(first.id);
+      expect(second).toEqual(first);
+      expect(first.refreshBefore).toBe(new Date(stored?.expiresAt as number).toISOString());
+      expect(onSubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['another secret', { delivery: { secret: generateStandardWebhookSecret() } }],
+      ['another lifetime', { ttlMs: 600_000 }],
+    ])('answer the one that lost with a conflict when it asks for %s, and its retry refreshes', async (_, other) => {
+      raceFirstReads(scope);
+      const status = `race-${Object.keys(other)[0]}`;
+      const requests: SubscribeOverrides[] = [{ arguments: { status } }, { arguments: { status }, ...other }];
+
+      const settled = await Promise.allSettled(requests.map((request) => subscribe(scope, request)));
+
+      const lost = settled.findIndex((outcome) => outcome.status === 'rejected');
+      const won = settled[1 - lost] as PromiseFulfilledResult<SubscribeEventResult>;
+      expect((settled[lost] as PromiseRejectedResult).reason).toBeInstanceOf(EventSubscribeConflictError);
+      const stored = await subscriptionsOf(scope).store.get(won.value.id);
+      expect(won.value.refreshBefore).toBe(new Date(stored?.expiresAt as number).toISOString());
+      expect(onSubscribe).toHaveBeenCalledTimes(1);
+
+      const retried = await subscribe(scope, requests[lost]);
+
+      const refreshed = await subscriptionsOf(scope).store.get(won.value.id);
+      expect(retried.deliveryStatus).toBeDefined();
+      expect(retried.refreshBefore).toBe(new Date(refreshed?.expiresAt as number).toISOString());
+      expect(refreshed?.delivery.secret).toBe(requests[lost].delivery?.['secret'] ?? SECRET);
     });
   });
 

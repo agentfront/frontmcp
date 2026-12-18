@@ -123,15 +123,35 @@ describe('EventReplays', () => {
 
   describe('a new subscription', () => {
     it('starts from now on a null cursor: the position of the upstream is its cursor and its watermark', async () => {
-      const { replays, event, check, enqueue, update } = await harness();
+      const { replays, event, check, enqueue, update, records } = await harness();
+      records.set('sub_0001', subscription());
       check.mockResolvedValue({ events: [], cursor: '5' });
 
       const step = await replays.begin(event, subscription(), null, 60_000);
 
       expect(check).toHaveBeenCalledWith({ queue: 'billing' }, null, { maxEvents: 100 });
-      expect(step).toEqual({ replay: { cursor: '5', watermark: '5', pending: [] }, truncated: false, hasMore: false });
+      expect(step).toMatchObject({
+        replay: { cursor: '5', watermark: '5', pending: [] },
+        truncated: false,
+        hasMore: false,
+        replaced: false,
+      });
       expect(enqueue).not.toHaveBeenCalled();
       expect(update).toHaveBeenCalledWith('sub_0001', { replay: step.replay }, subscription());
+    });
+
+    it('says its position was not stored when another subscribe replaced the subscription while it read', async () => {
+      const { replays, event, check, records } = await harness();
+      const successor = subscription({ createdAt: NOW + 1, updatedAt: NOW + 1 });
+      check.mockImplementation(async () => {
+        records.set(successor.id, successor);
+        return { events: [], cursor: '5' };
+      });
+
+      const step = await replays.begin(event, subscription(), null, undefined);
+
+      expect(step.replaced).toBe(true);
+      expect(records.get(successor.id)).toEqual(successor);
     });
 
     it('replays from the cursor of its request, and keeps the watermark behind what is not acknowledged', async () => {
@@ -700,7 +720,7 @@ describe('EventReplays', () => {
       expect(check).not.toHaveBeenCalled();
       expect(enqueue).not.toHaveBeenCalled();
       expect(terminate).toHaveBeenCalledWith(agent, 'entry_disabled');
-      expect(step).toEqual({ replay: position, truncated: false, hasMore: false });
+      expect(step).toEqual({ replay: position, truncated: false, hasMore: false, replaced: false });
     });
 
     it('stores no first position on a subscription that replaced the refused one under the same id', async () => {

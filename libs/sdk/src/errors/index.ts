@@ -269,6 +269,8 @@ export {
   EventResourceExhaustedError,
   EventUnsupportedError,
   EventCallbackEndpointError,
+  EventSubscribeConflictError,
+  EVENT_SUBSCRIBE_CONFLICT,
   EventPublishEndpointError,
   EventSubscriptionStoreError,
   EventsNotEnabledError,

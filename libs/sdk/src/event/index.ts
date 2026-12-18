@@ -38,6 +38,7 @@ export type {
   EventSubscriptionRevision,
   EventReplayBatch,
   EventReplayState,
+  EventSubscribeTerms,
   EventSubscriptionRecord,
   EventSubscriptionStatus,
   EventSubscriptionStore,

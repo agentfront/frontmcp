@@ -305,6 +305,11 @@ Subscribing again with the same identity refreshes the subscription instead of c
 - sets the subscription active again
 - adds `deliveryStatus` to the answer: `{ active, lastDeliveryAt, lastError, failedSince }`
 
+Two `events/subscribe` calls for one subscription at the same time store it once. The call that loses answers with
+what the other stored when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs`. Otherwise it fails with
+JSON-RPC `-32603` and `data.code: 'EVENT_SUBSCRIBE_CONFLICT'` (`EventSubscribeConflictError`). Send the same call
+again: it refreshes the stored subscription. SEP-3415 defines no error for this case.
+
 ### What is checked
 
 In this order. The first check that fails answers the request:
@@ -1344,7 +1349,7 @@ throws an `EventSubscriptionTerminatedError` that carries the server's `error`.
 A refusal ends a subscription when it is `-32602`, `NotFound`, `Forbidden` or `Unsupported` (in either dialect).
 `ResourceExhausted`, `CallbackEndpointError` and any other failure are retried: after `pollFloorMs`, doubled after
 each failure in a row, at most 60 seconds (`MAX_RETRY_DELAY_MS`). A subscribe that is refused at once rejects, whatever
-the code.
+the code. A webhook subscribe that fails with `EVENT_SUBSCRIBE_CONFLICT` is sent again once, at once.
 
 The delivery mode is the first of these that the event lists and the client can use:
 

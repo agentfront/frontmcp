@@ -10,7 +10,7 @@ import { generateStandardWebhookSecret, getRuntimeContext } from '@frontmcp/util
 import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, LogLevel, type FrontMcpConfigInput } from '../../common';
-import { EventForbiddenError, EventUnsupportedError } from '../../errors';
+import { EventForbiddenError, EventSubscribeConflictError, EventUnsupportedError } from '../../errors';
 import { type Scope } from '../../scope/scope.instance';
 
 jest.mock('@frontmcp/utils', () => {
@@ -181,6 +181,61 @@ describe('webhook subscriptions of an event with check()', () => {
     expect(replayed.map((delivery) => delivery.json.data.ticketId)).toEqual(['t-3', 't-4']);
     expect(replayed.every((delivery) => delivery.json.cursor === String(before))).toBe(true);
     expect(subscribed.truncated).toBe(false);
+  });
+
+  describe('a subscribe that lands while a new subscription reads its upstream', () => {
+    /** Hold the first write of a new subscription's position until `release()`. */
+    function holdFirstPositionWrite(): { reached: Promise<void>; release: () => void; restore: () => void } {
+      const store = scope.events?.subscriptions?.store;
+      if (!store) throw new Error('the scope has no subscription store');
+      const update = store.update.bind(store);
+      let reach = () => undefined as void;
+      let release = () => undefined as void;
+      const reached = new Promise<void>((resolve) => (reach = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let holding = true;
+      const spy = jest.spyOn(store, 'update').mockImplementation(async (id, patch, revision) => {
+        if (holding && revision && typeof patch === 'object' && 'replay' in patch) {
+          holding = false;
+          reach();
+          await released;
+        }
+        return update(id, patch, revision);
+      });
+      return { reached, release, restore: () => spy.mockRestore() };
+    }
+
+    it('answers the first with what the second stored when both ask the same', async () => {
+      const held = holdFirstPositionWrite();
+      try {
+        const first = subscribe('race-same');
+        await held.reached;
+        const { deliveryStatus: _status, ...second } = await subscribe('race-same');
+        held.release();
+
+        await expect(first).resolves.toEqual(second);
+        const stored = await scope.events?.subscriptions?.store.get(second.id);
+        expect(second.cursor).toBe(stored?.replay?.watermark);
+      } finally {
+        held.restore();
+      }
+    });
+
+    it('answers the first with a conflict when the second asks for something else, and its retry refreshes', async () => {
+      const held = holdFirstPositionWrite();
+      try {
+        const first = subscribe('race-other');
+        await held.reached;
+        const second = await subscribe('race-other', { ttlMs: 600_000 });
+        held.release();
+
+        await expect(first).rejects.toBeInstanceOf(EventSubscribeConflictError);
+        const retried = await subscribe('race-other');
+        expect(retried).toMatchObject({ id: second.id, cursor: second.cursor });
+      } finally {
+        held.restore();
+      }
+    });
   });
 
   it('stops delivering once the subscription is removed', async () => {

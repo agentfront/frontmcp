@@ -112,6 +112,23 @@ export class EventCallbackEndpointError extends EventProtocolError {
   }
 }
 
+/** The `data.code` of {@link EventSubscribeConflictError}, which a client retries on. */
+export const EVENT_SUBSCRIBE_CONFLICT = 'EVENT_SUBSCRIBE_CONFLICT';
+
+/** Another `events/subscribe` for the same subscription changed it while this one ran, and asked for something else. */
+export class EventSubscribeConflictError extends PublicMcpError {
+  /** Names the event of the subscription. */
+  constructor(readonly eventName: string) {
+    super(
+      `Another events/subscribe for this subscription to "${eventName}" changed it at the same time.`,
+      EVENT_SUBSCRIBE_CONFLICT,
+      409,
+      undefined,
+      { say: 'Send the same events/subscribe again: it refreshes the subscription that was stored' },
+    );
+  }
+}
+
 /** The subscription store cannot be opened as configured, or a record could not be written. */
 export class EventSubscriptionStoreError extends InternalMcpError {
   /** An internal store failure, with its message. */
