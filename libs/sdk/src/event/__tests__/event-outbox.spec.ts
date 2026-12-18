@@ -508,6 +508,19 @@ describe('EventOutbox', () => {
       jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
     });
 
+    it('leaves the whole owner wait off the retry window when the next sweep comes late', async () => {
+      const unchecked: EventDeliveryOutcome = { result: 'waiting', reason: 'owner-unchecked' };
+      const { outbox, attempt, count } = await newOutbox({}, [unchecked, failed]);
+
+      await outbox.enqueue(delivery());
+      jest.setSystemTime(NOW + settings.retryWindowMs * 2);
+      await outbox.sweep();
+
+      expect(attempt).toHaveBeenCalledTimes(2);
+      expect(count).not.toHaveBeenCalledWith('abandoned', expect.anything());
+      await expect(outbox.depth()).resolves.toBe(1);
+    });
+
     it('makes the first attempt before enqueue returns, and starts no timer', async () => {
       const { outbox, attempt } = await newOutbox({}, [failed]);
       const timersBefore = jest.getTimerCount();

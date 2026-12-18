@@ -31,6 +31,8 @@ export interface EventDeliveryRecord {
   nextAttemptAt: number;
   /** Where the retry window starts; moved on by the time the delivery waited for its owner to be checked. */
   firstAttemptAt: number;
+  /** When the delivery began waiting for its owner to be checked; set only while it waits. */
+  ownerWaitSince?: number;
   /** The process that holds the delivery until `leaseUntil`. */
   leaseOwner: string;
   leaseUntil: number;
@@ -301,7 +303,7 @@ export class EventOutbox {
       this.options.metrics.count(outcome.result, held.record.eventName);
       return;
     }
-    await this.retryOrAbandon(held, outcome);
+    await this.retryOrAbandon(held, outcome, startedAt);
   }
 
   /** The outcome of one attempt; an attempt that throws counts as a failed one, so the delivery is not left behind. */
@@ -318,14 +320,17 @@ export class EventOutbox {
    * Keep a delivery for a later attempt, or give it up when its attempts or its retry window are used. One whose owner
    * could not be checked is kept until the check is made, and the time it waits does not count against its window.
    */
-  private async retryOrAbandon(held: StoredDelivery, outcome: UnfinishedOutcome): Promise<void> {
+  private async retryOrAbandon(held: StoredDelivery, outcome: UnfinishedOutcome, startedAt: number): Promise<void> {
     const { settings, metrics, storage } = this.options;
     const { record } = held;
     const now = Date.now();
     const isWaiting = outcome.result === 'waiting';
     const waitsForOwner = isWaiting && outcome.reason === 'owner-unchecked';
     const attemptsMade = isWaiting ? record.attempt : record.attempt + 1;
-    const windowIsOver = !waitsForOwner && now - record.firstAttemptAt >= settings.retryWindowMs;
+    // An owner wait ends when this attempt's check was made: all of it, between sweeps too, is left off the window
+    const ownerWaitMs = !waitsForOwner && record.ownerWaitSince !== undefined ? startedAt - record.ownerWaitSince : 0;
+    const firstAttemptAt = record.firstAttemptAt + Math.max(0, ownerWaitMs);
+    const windowIsOver = !waitsForOwner && now - firstAttemptAt >= settings.retryWindowMs;
     if (attemptsMade >= settings.maxAttempts || windowIsOver) {
       await storage.delete(RECORD_PREFIX + record.id);
       metrics.count('abandoned', record.eventName);
@@ -338,12 +343,12 @@ export class EventOutbox {
 
     const waitMs = isWaiting ? SUSPENDED_RECHECK_MS : this.backoffMs(attemptsMade);
     const nextAttemptAt = now + waitMs;
-    const firstAttemptAt = waitsForOwner ? record.firstAttemptAt + waitMs : record.firstAttemptAt;
     const next = {
       ...record,
       attempt: attemptsMade,
       nextAttemptAt,
       firstAttemptAt,
+      ownerWaitSince: waitsForOwner ? (record.ownerWaitSince ?? now) : undefined,
       leaseUntil: this.leaseEnd(nextAttemptAt),
     };
     if (!(await this.replace(held, next))) return;
