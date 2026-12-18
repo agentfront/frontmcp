@@ -941,7 +941,8 @@ While the registry can't be read, work an entry owns waits for the check instead
   attempt ends with `JobTimeoutError`, and a job with retries left retries it, with a new wait.
 - **A workflow step** waits within its step timeout, and also within the workflow's `timeout`. When the workflow's
   passes first, the run fails, as at any workflow timeout. This holds for a step with `continueOnError` too, so the
-  steps that would run after it fails never start: give such a step a `timeout` shorter than the workflow's.
+  steps that would run after it fails never start: give such a step a `timeout` shorter than the workflow's. A waiting
+  step keeps its `maxConcurrency` slot, as a running step does.
 
 ### Transparent mode
 
