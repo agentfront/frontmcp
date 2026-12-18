@@ -580,6 +580,18 @@ describe('federated-auth.session', () => {
         expect(retrieved?.completedProviders.get('google')).toBeDefined();
         expect(retrieved?.completedProviders.get('google')?.providerId).toBe('google');
       });
+
+      it('does not bring back a session that a claim removed, so a stale copy cannot be claimed again', async () => {
+        const session = store.createSession(makeCreateParams());
+        await store.store(session);
+        const staleCopy = await store.get(session.id);
+
+        expect(await store.delete(session.id)).toBe(true);
+        await store.update(staleCopy as FederatedAuthSession);
+
+        expect(await store.get(session.id)).toBeNull();
+        expect(await store.delete(session.id)).toBe(false);
+      });
     });
 
     // -----------------------------------------------------------------------

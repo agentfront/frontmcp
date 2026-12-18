@@ -1349,8 +1349,8 @@
     "category": "change",
     "severity": "low",
     "since": "2.0.0",
-    "old": "async delete(id: string): Promise<void> {\n  await this.sessions.delete(id);\n}",
-    "new": "async delete(id: string): Promise<boolean> {\n  return this.sessions.delete(id);\n}",
-    "migration": "In 1.x `FederatedAuthSessionStore.delete(id)` resolves to `void`. In 2.0 it resolves to `true` when it removed the session and `false` when there was none, and the SDK ends a federated sign-in only for the caller whose `delete` answered `true`: of an approval and a denial sent together, the other gets a 400 (#2035). `InMemoryFederatedAuthSessionStore` and `StorageFederatedAuthSessionStore` answer this way. To prepare: a class of your own that implements `FederatedAuthSessionStore` returns whether it removed the session, atomically where more than one instance shares the store."
+    "old": "async delete(id: string): Promise<void> {\n  await this.sessions.delete(id);\n}\n\nasync update(session: FederatedAuthSession): Promise<void> {\n  this.sessions.set(session.id, session);\n}",
+    "new": "async delete(id: string): Promise<boolean> {\n  return this.sessions.delete(id);\n}\n\nasync update(session: FederatedAuthSession): Promise<void> {\n  if (this.sessions.has(session.id)) this.sessions.set(session.id, session);\n}",
+    "migration": "In 1.x `FederatedAuthSessionStore.delete(id)` resolves to `void`. In 2.0 it resolves to `true` when it removed the session and `false` when there was none, and the SDK ends a federated sign-in only for the caller whose `delete` answered `true`: of an approval and a denial sent together, the other gets a 400 (#2035). `update(session)` now writes only while the session is still stored, so a provider callback that loaded the session before another request removed it cannot bring it back and issue a second code. `InMemoryFederatedAuthSessionStore` and `StorageFederatedAuthSessionStore` work this way. To prepare: a class of your own that implements `FederatedAuthSessionStore` returns whether it removed the session, and its `update` leaves a removed session removed (a conditional write such as Redis `SET ... XX`), atomically where more than one instance shares the store."
   }
 ]

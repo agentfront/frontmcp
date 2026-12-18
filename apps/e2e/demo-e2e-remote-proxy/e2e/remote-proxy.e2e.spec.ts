@@ -245,6 +245,58 @@ test.describe('Remote OAuth Proxy E2E', () => {
     expect(await signInAgain(server.info.baseUrl, clientId)).toBe(code ? 'client' : 'approval page');
   });
 
+  test('of two provider callbacks that loaded one sign-in together, the one finishing after the approval issues no code', async ({
+    server,
+  }) => {
+    const { generateCodeVerifier, sha256Base64url } = await import('@frontmcp/utils');
+    const clientId = 'e2e-duplicate-callback-client';
+    const upstreamUrl = (
+      await authorize(server.info.baseUrl, sha256Base64url(generateCodeVerifier()), clientId)
+    ).headers.get('location')!;
+    // The user signs in at the provider twice, so two codes come back with the sign-in's one state
+    const callbackUrls = await Promise.all(
+      [1, 2].map(async () => (await browserFetch(upstreamUrl, { redirect: 'manual' })).headers.get('location')!),
+    );
+
+    // Hold both code exchanges until both callbacks have loaded the sign-in, then let them through one at a time
+    const mock = upstreamServer as unknown as { handleTokenEndpoint(...args: unknown[]): Promise<void> };
+    const exchange = mock.handleTokenEndpoint.bind(mock);
+    const releases: Array<() => void> = [];
+    let bothLoaded!: () => void;
+    const loaded = new Promise<void>((resolve) => (bothLoaded = resolve));
+    mock.handleTokenEndpoint = async (...args) => {
+      await new Promise<void>((resolve) => {
+        releases.push(resolve);
+        if (releases.length === 2) bothLoaded();
+      });
+      return exchange(...args);
+    };
+    try {
+      const pages = callbackUrls.map(async (url, index) => {
+        const page = await browserFetch(url, { redirect: 'manual' });
+        return { url, index, html: await page.text() };
+      });
+      await loaded;
+      releases[0]();
+      const first = await Promise.race(pages);
+      expect(first.html).toContain('Approve this app');
+      const approved = await answerApprovalPage(first.url, first.html);
+      expect(new URL(approved.headers.get('location')!).searchParams.get('code')).toBeTruthy();
+
+      releases[1]();
+      const late = await pages[1 - first.index];
+      if (late.html.includes('Approve this app')) {
+        const lateAnswer = await answerApprovalPage(late.url, late.html);
+        expect(lateAnswer.status).toBe(400);
+        expect(await lateAnswer.text()).toContain('Authentication session expired');
+      } else {
+        expect(late.html).toContain('Authentication session expired');
+      }
+    } finally {
+      delete (mock as { handleTokenEndpoint?: unknown }).handleTokenEndpoint;
+    }
+  });
+
   /** Sign `clientId` in again and report where the browser lands: back at the client, or on the approval page. */
   async function signInAgain(baseUrl: string, clientId: string): Promise<'client' | 'approval page'> {
     const { generateCodeVerifier, sha256Base64url } = await import('@frontmcp/utils');

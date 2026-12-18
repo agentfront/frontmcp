@@ -2233,10 +2233,13 @@ dual-stack listener.
 rg -n "FederatedAuthSessionStore"
 ```
 
-**Change:** make its `delete(id)` resolve to `true` when it removed the session and `false` when there was none. Where
-more than one instance shares the store, the removal and the answer come from one atomic operation.
+**Change:** make its `delete(id)` resolve to `true` when it removed the session and `false` when there was none, and
+make its `update(session)` write only while the session is still stored, so it never brings back a removed one. Where
+more than one instance shares the store, each of them is one atomic operation (a conditional write such as Redis
+`SET ... XX` for `update`).
 
-**Verify:** the project type-checks, and two `delete` calls for one stored session answer `true` once and `false` once.
+**Verify:** the project type-checks, two `delete` calls for one stored session answer `true` once and `false` once,
+and an `update` after the `delete` leaves `get` answering `null`.
 
 ### Removals
 
