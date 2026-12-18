@@ -640,4 +640,17 @@ describe('bindStaticWagEntries', () => {
       /already bound/,
     );
   });
+
+  it('with allowPerInstanceReplay, lets only one of two instances starting at once with other settings use an id', async () => {
+    const store = await kvBindingStore();
+    const instance = () => ({ store, allowPerInstanceReplay: true, logger: new CapturingLogger() });
+    const outcomes = await Promise.allSettled([
+      bindStaticWagEntries(instance(), [entry]),
+      bindStaticWagEntries(instance(), [{ ...entry, issuer: 'https://other.example.com' }]),
+    ]);
+    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.find((outcome) => outcome.status === 'rejected')).toMatchObject({
+      reason: expect.objectContaining({ message: expect.stringMatching(/already bound/) }),
+    });
+  });
 });

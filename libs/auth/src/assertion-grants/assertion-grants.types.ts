@@ -57,7 +57,7 @@ export interface AssertionGrantsOptions {
    * Accept a replay store that holds a used `jti` in this instance only (no conditional write, or memory in a
    * distributed or serverless deployment); logs one warning (default false: such a store fails startup). With it,
    * `maxAgents` counts agents in the shared token storage without a lock (per instance when there is none), and static
-   * entry ids are bound without a lock.
+   * entry ids are recorded without a lock and read back.
    * @experimental
    */
   allowPerInstanceReplay?: boolean;

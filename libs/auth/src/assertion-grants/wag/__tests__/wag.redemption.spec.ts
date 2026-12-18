@@ -581,4 +581,15 @@ describe('checkWagEntryBinding', () => {
     expect(await checkWagEntryBinding(store, binding)).toBeUndefined();
     expect(await checkWagEntryBinding(store, { ...binding, tenant: 'other' })).toBeDefined();
   });
+
+  it('refuses a binding another instance overwrote before it was read back', async () => {
+    const store = await memoryStore();
+    const set = store.set.bind(store);
+    jest.spyOn(store, 'set').mockImplementationOnce(async (key, value, options) => {
+      await set(key, value, options);
+      // Another instance that read no binding either writes its own right after
+      setTimeout(() => void set(key, JSON.stringify(['https://other.example.com', null, 'acme', null])), 1);
+    });
+    expect(await checkWagEntryBinding(store, binding, 20)).toBeDefined();
+  });
 });

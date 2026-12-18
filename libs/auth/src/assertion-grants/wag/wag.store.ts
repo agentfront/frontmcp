@@ -46,6 +46,9 @@ export const WAG_AGENT_REPAIR_INTERVAL_SECONDS = 30;
  */
 export const WAG_ENTRY_BINDING_KEY_PREFIX = 'wag-entry:';
 
+/** How long a binding recorded without a conditional write settles before it is read back, in milliseconds. */
+const BINDING_SETTLE_MS = 500;
+
 /** The value of an agent record once the agent is admitted. */
 const ADMITTED = 'admitted';
 /** The value prefix of an agent record a request is still admitting. */
@@ -263,18 +266,27 @@ export async function bindWagEntry(store: WagStore, binding: WagEntryBinding): P
 }
 
 /**
- * For a store without a conditional write: compare a static entry's binding with the recorded one, and record it where
- * there is none. Not atomic: two instances that start at once with other settings for one id are not told apart.
+ * For a store without a conditional write: compare a static entry's binding with the recorded one, or record it where
+ * there is none and read it back after `settleMs`, so an instance whose binding another one overwrote refuses it. Not
+ * atomic: two instances that each read back their own binding before the other writes are not told apart.
  * @returns a description of the recorded binding when it differs
  * @experimental
  */
-export async function checkWagEntryBinding(store: WagStore, binding: WagEntryBinding): Promise<string | undefined> {
+export async function checkWagEntryBinding(
+  store: WagStore,
+  binding: WagEntryBinding,
+  settleMs = BINDING_SETTLE_MS,
+): Promise<string | undefined> {
   const key = `${WAG_ENTRY_BINDING_KEY_PREFIX}${binding.id}`;
   const value = canonicalBinding(binding);
-  const recorded = await store.get(key);
+  let recorded = await store.get(key);
   if (recorded === null) {
     await store.set(key, value);
-    return undefined;
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    recorded = await store.get(key);
+    if (recorded === null) {
+      throw new Error(`The binding of WAG entry '${binding.id}' was not found after it was recorded`);
+    }
   }
   return recorded === value ? undefined : recorded;
 }

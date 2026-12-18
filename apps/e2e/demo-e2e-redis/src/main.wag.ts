@@ -2,7 +2,7 @@
  * A local-mode server that redeems Workload Authorization Grants with its token storage on Redis (REDIS_URL), so
  * several instances share one record of the used grants. WAG_JWKS holds the platform's public keys (JSON), and
  * WAG_MAX_AGENTS, when set, the entry's maxAgents. WAG_WITHOUT_CONDITIONAL_WRITES=1 serves the storage without
- * conditional writes, as Cloudflare KV, with allowPerInstanceReplay.
+ * conditional writes, as Cloudflare KV, with allowPerInstanceReplay. WAG_ENTRY_ISSUER overrides the entry's issuer.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 import { RedisStorageAdapter, StorageNotSupportedError, type SetOptions } from '@frontmcp/utils';
@@ -51,7 +51,7 @@ class StorageWithoutConditionalWrites extends RedisStorageAdapter {
         {
           profile: 'wag',
           id: 'platform',
-          issuer: 'https://wip.wag-e2e.example.test',
+          issuer: process.env['WAG_ENTRY_ISSUER'] ?? 'https://wip.wag-e2e.example.test',
           jwks: JSON.parse(process.env['WAG_JWKS'] ?? '{"keys":[]}'),
           scopes: ['chat.read'],
           ...(maxAgents !== undefined && { maxAgents: Number(maxAgents) }),

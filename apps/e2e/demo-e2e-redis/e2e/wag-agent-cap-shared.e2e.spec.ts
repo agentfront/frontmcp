@@ -1,6 +1,6 @@
 /**
  * E2E: with allowPerInstanceReplay on a token storage without conditional writes (as Cloudflare KV), maxAgents is
- * counted in that shared storage, not per instance (#2035). Needs Docker for the testcontainers Redis, and is skipped
+ * counted in that shared storage, not per instance, and an entry id is bound by one instance (#2035). Needs Docker for the testcontainers Redis, and is skipped
  * with SKIP_REDIS_TESTS=1.
  */
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
@@ -78,4 +78,20 @@ describeWithRedis('WAG agent cap on a shared storage without conditional writes'
     expect((await redeemAt(first, await grant('agent-b'))).status).toBe(400);
     expect((await redeemAt(first, await grant('agent-a'))).status).toBe(200);
   });
+
+  it('starts only one of two instances that bind one entry id to other issuers at the same moment', async () => {
+    const started = await Promise.allSettled(
+      ['https://one.wip.wag-e2e.example.test', 'https://two.wip.wag-e2e.example.test'].map((issuer) =>
+        TestServer.start({
+          command: SERVER,
+          project: 'demo-e2e-redis',
+          env: { ...env, WAG_ENTRY_ISSUER: issuer, REDIS_URL: `${redis?.url}/1` },
+          startupTimeout: 60000,
+        }),
+      ),
+    );
+    const servers = started.flatMap((outcome) => (outcome.status === 'fulfilled' ? [outcome.value] : []));
+    await Promise.all(servers.map((server) => server.stop()));
+    expect(servers).toHaveLength(1);
+  }, 180000);
 });
