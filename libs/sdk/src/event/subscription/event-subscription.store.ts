@@ -100,19 +100,26 @@ export type EventSubscriptionChanges = Partial<
 export type EventSubscriptionPatch =
   EventSubscriptionChanges | ((current: EventSubscriptionRecord) => EventSubscriptionChanges);
 
+/** What one `events/subscribe` stored: a refresh, or a new subscription under the same id, stores another. */
+export type EventSubscriptionRevision = Pick<EventSubscriptionRecord, 'createdAt' | 'updatedAt'>;
+
 /** Stored subscriptions, shared by every node of a server. Reads leave out a subscription whose lifetime is over. */
 export interface EventSubscriptionStore {
   /** Create the subscription, or replace the one with the same id. */
   upsert(record: EventSubscriptionRecord): Promise<void>;
   get(id: string): Promise<EventSubscriptionRecord | undefined>;
-  /** Remove a subscription, expired or not; resolves to it for the one caller that removed it. */
-  delete(id: string): Promise<EventSubscriptionRecord | undefined>;
+  /** Remove a subscription, expired or not, with `revision` only while it is that one; resolves to it for its remover. */
+  delete(id: string, revision?: EventSubscriptionRevision): Promise<EventSubscriptionRecord | undefined>;
   /** Remove a subscription whose lifetime ended at or before `now`; resolves to it for the caller that removed it. */
   deleteExpired(id: string, now: number): Promise<EventSubscriptionRecord | undefined>;
   listByEvent(eventName: string): Promise<EventSubscriptionRecord[]>;
   countByPrincipal(principalKey: string): Promise<number>;
-  /** Change a subscription in place; undefined when it is gone. */
-  update(id: string, patch: EventSubscriptionPatch): Promise<EventSubscriptionRecord | undefined>;
+  /** Change a subscription in place, and with `revision` only while it is still that one; undefined when it is not. */
+  update(
+    id: string,
+    patch: EventSubscriptionPatch,
+    revision?: EventSubscriptionRevision,
+  ): Promise<EventSubscriptionRecord | undefined>;
   /** The subscriptions whose lifetime ended at or before `now` and that are still stored. */
   listExpired(now: number): Promise<EventSubscriptionRecord[]>;
   close(): Promise<void>;
@@ -152,6 +159,12 @@ function ttlOptionsOf(record: EventSubscriptionRecord): { ttlSeconds?: number } 
   return { ttlSeconds: remainingSeconds + EXPIRED_RETENTION_SECONDS };
 }
 
+/** Whether a stored subscription is the one `revision` names; any is, without a revision. */
+function isRevision(record: EventSubscriptionRecord, revision: EventSubscriptionRevision | undefined): boolean {
+  if (!revision) return true;
+  return record.createdAt === revision.createdAt && record.updatedAt === revision.updatedAt;
+}
+
 /** The subscription id an index key ends with. */
 function idOfIndexKey(indexKey: string): string {
   return indexKey.slice(indexKey.lastIndexOf(':') + 1);
@@ -180,9 +193,9 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
     return stored && !isExpired(stored.record, Date.now()) ? stored.record : undefined;
   }
 
-  /** Remove a subscription, expired or not. */
-  async delete(id: string): Promise<EventSubscriptionRecord | undefined> {
-    return this.remove(id, () => true);
+  /** Remove a subscription, expired or not, while it is still `revision` when one is given. */
+  async delete(id: string, revision?: EventSubscriptionRevision): Promise<EventSubscriptionRecord | undefined> {
+    return this.remove(id, (record) => isRevision(record, revision));
   }
 
   /** Remove a subscription only when its lifetime is over. */
@@ -201,13 +214,18 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
     return records.length;
   }
 
-  /** Apply a patch with compare-and-set, on top of whatever another writer stored first. */
-  async update(id: string, patch: EventSubscriptionPatch): Promise<EventSubscriptionRecord | undefined> {
+  /** Apply a patch with compare-and-set, on top of whatever another writer stored first, to `revision` when given. */
+  async update(
+    id: string,
+    patch: EventSubscriptionPatch,
+    revision?: EventSubscriptionRevision,
+  ): Promise<EventSubscriptionRecord | undefined> {
     const { storage } = this.options;
     const recordKey = RECORD_PREFIX + id;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const stored = await this.read(id);
       if (!stored || isExpired(stored.record, Date.now())) return undefined;
+      if (!isRevision(stored.record, revision)) return undefined;
       const changes = typeof patch === 'function' ? patch(stored.record) : patch;
       const next: EventSubscriptionRecord = { ...stored.record, ...changes };
       const nextRaw = await this.encode(next);

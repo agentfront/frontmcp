@@ -138,7 +138,8 @@ export class EventReplays {
     const step = (await this.ownerAllows(record))
       ? await this.advance(event, record, start, maxAgeMs)
       : { replay: deferred, truncated: false, hasMore: false };
-    await this.options.store.update(record.id, { replay: step.replay });
+    // Stored on this subscription only: one that replaced it under the same id meanwhile has a position of its own
+    await this.options.store.update(record.id, { replay: step.replay }, record);
     if (step.failure) throw step.failure;
     return step;
   }
@@ -149,8 +150,10 @@ export class EventReplays {
    */
   async refresh(record: EventSubscriptionRecord, replay: EventReplayState): Promise<EventReplayStep> {
     const { truncated, ...settled } = await this.settled(replay);
-    await this.options.store.update(record.id, (current) =>
-      isSamePosition(current.replay, replay) ? { replay: settled } : {},
+    await this.options.store.update(
+      record.id,
+      (current) => (isSamePosition(current.replay, replay) ? { replay: settled } : {}),
+      record,
     );
     return { replay: settled, truncated: truncated === true, hasMore: false };
   }

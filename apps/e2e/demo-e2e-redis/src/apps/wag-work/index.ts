@@ -1,5 +1,5 @@
 import { z } from '@frontmcp/lazy-zod';
-import { App, event, Job, JobContext, Tool, ToolContext, Workflow } from '@frontmcp/sdk';
+import { App, event, Job, JobContext, PublicMcpError, Tool, ToolContext, Workflow } from '@frontmcp/sdk';
 
 /** Fires when a report is ready; an agent subscribes to it by webhook. */
 export const reportReady = event({
@@ -14,6 +14,12 @@ const FLOOD_FILLER = 'x'.repeat(100_000);
 
 /** Whether the policy service authorize() asks is down: a check of a reader's access cannot then be made. */
 let policyServiceDown = false;
+
+/** How long the next check of a `review.posted` subscriber's access takes before it refuses; 0 for none. */
+let refuseNextReviewCheckAfterMs = 0;
+
+/** The tags whose first end of a subscription `ledger.changed`'s onUnsubscribe already held back. */
+const heldUnsubscribes = new Set<string>();
 
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -53,6 +59,26 @@ export const ledgerChanged = event({
   },
   async onSubscribe(args) {
     if (args.tag.startsWith('slow-')) await pause(3_000);
+  },
+  // The first end of a `-successor` subscription takes 8 s: its owner subscribes again meanwhile
+  async onUnsubscribe(args) {
+    if (!args.tag.endsWith('-successor') || heldUnsubscribes.has(args.tag)) return;
+    heldUnsubscribes.add(args.tag);
+    await pause(8_000);
+  },
+});
+
+/** Published by `post-review`; `refuse-next-review-check` makes the next check of a subscriber slow and refused. */
+export const reviewPosted = event({
+  name: 'review.posted',
+  description: 'Fires when a review is posted',
+  payloadSchema: { reviewId: z.string() },
+  async authorize() {
+    const delayMs = refuseNextReviewCheckAfterMs;
+    if (delayMs === 0) return;
+    refuseNextReviewCheckAfterMs = 0;
+    await pause(delayMs);
+    throw new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403);
   },
 });
 
@@ -147,6 +173,25 @@ class PostNoticeTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'post-review', description: 'Publishes review.posted', inputSchema: { reviewId: z.string() } })
+class PostReviewTool extends ToolContext {
+  async execute({ reviewId }: { reviewId: string }) {
+    return this.events.publish(reviewPosted, { reviewId });
+  }
+}
+
+@Tool({
+  name: 'refuse-next-review-check',
+  description: "Make review.posted's next check of a subscriber take afterMs, then refuse",
+  inputSchema: { afterMs: z.number() },
+})
+class RefuseNextReviewCheckTool extends ToolContext {
+  async execute({ afterMs }: { afterMs: number }) {
+    refuseNextReviewCheckAfterMs = afterMs;
+    return { afterMs };
+  }
+}
+
 @Tool({ name: 'report-attempts', description: 'The attempts of nightly-report that started', inputSchema: {} })
 class ReportAttemptsTool extends ToolContext {
   async execute() {
@@ -176,9 +221,17 @@ class PolicyServiceTool extends ToolContext {
 @App({
   id: 'wag-work',
   name: 'WAG work',
-  events: [reportReady, ledgerChanged, noticePosted],
+  events: [reportReady, ledgerChanged, noticePosted, reviewPosted],
   jobs: [NightlyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
-  tools: [PublishReportTool, PostNoticeTool, ReportAttemptsTool, LedgerChecksTool, PolicyServiceTool],
+  tools: [
+    PublishReportTool,
+    PostNoticeTool,
+    PostReviewTool,
+    RefuseNextReviewCheckTool,
+    ReportAttemptsTool,
+    LedgerChecksTool,
+    PolicyServiceTool,
+  ],
 })
 export class WagWorkApp {}

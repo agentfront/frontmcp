@@ -436,6 +436,66 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     }
   });
 
+  it('keeps a subscription its owner refreshed while a check that refused it ran, and sends it no termination', async () => {
+    const subscriptionId = await subscribeAgent('review.posted');
+    // The next publish checks the subscriber again: its check takes 3 s, then refuses the snapshot it read
+    await sleep(2_500);
+    await callTool(second, rootToken, 'refuse-next-review-check', { afterMs: 3_000 });
+    const publishing = callTool(second, rootToken, 'post-review', { reviewId: 'v-refused' });
+    await sleep(1_000);
+    expect(await subscribeAgent('review.posted')).toBe(subscriptionId);
+    expect((await publishing).json()).toMatchObject({ matched: 0 });
+
+    expect((await callTool(second, rootToken, 'post-review', { reviewId: 'v-kept' })).json()).toMatchObject({
+      matched: 1,
+    });
+    const [delivered] = await receiver.waitForDeliveries(1);
+    expect(delivered).toMatchObject({ subscriptionId });
+    expect(delivered.json).toMatchObject({ name: 'review.posted', data: { reviewId: 'v-kept' } });
+    await sleep(500);
+    expect(receiver.deliveries().filter((delivery) => delivery.json?.['type'] === 'terminated')).toEqual([]);
+  }, 30_000);
+
+  it('does not give the first position of a refused subscription to the one its owner created in its place', async () => {
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    try {
+      // onSubscribe takes 3 s and the entry is disabled meanwhile: the first read is refused, and the end takes 8 s
+      const subscribing = agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'subscribe-refused',
+        method: 'events/subscribe',
+        params: {
+          name: 'ledger.changed',
+          arguments: { tag: 'slow-successor' },
+          cursor: '50',
+          delivery: { url: receiver.url, secret },
+        },
+      }) as Promise<{ result?: { id?: string }; error?: { message: string } }>;
+      await sleep(500);
+      await registry(first, rootToken, { op: 'disable', id: 'platform' });
+      await sleep(3_500);
+      await registry(first, rootToken, { op: 'approve', id: 'platform' });
+      await afterStaleness();
+
+      // The owner subscribes again from now while the refused subscription is still ending
+      const successorId = await subscribeAgent('ledger.changed', { tag: 'slow-successor' });
+      const refused = await subscribing;
+      expect(refused.error).toBeUndefined();
+      expect(refused.result?.id).toBe(successorId);
+
+      await sleep(3_000);
+      const cursors = await ledgerChecks('slow-successor');
+      expect(cursors.slice(0, 2)).toEqual([null, '0']);
+      expect(cursors).not.toContain('50');
+    } finally {
+      await agent.disconnect();
+    }
+  }, 60_000);
+
   it('reads the upstream no further in a turn once the entry is disabled between two of its reads', async () => {
     await subscribeAgent('ledger.changed', { tag: 'rounds' });
     // The loop's first read from cursor 0 takes 3 s and has more after it

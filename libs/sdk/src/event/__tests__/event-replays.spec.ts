@@ -7,6 +7,7 @@ import {
   type EventReplayState,
   type EventSubscriptionPatch,
   type EventSubscriptionRecord,
+  type EventSubscriptionRevision,
 } from '../subscription/event-subscription.store';
 
 const NOW = 1_800_000_000_000;
@@ -55,9 +56,12 @@ async function harness(storage?: NamespacedStorage) {
     pendingDeliveries.add(id);
     return id;
   });
-  const update = jest.fn(async (id: string, patch: EventSubscriptionPatch) => {
+  const update = jest.fn(async (id: string, patch: EventSubscriptionPatch, revision?: EventSubscriptionRevision) => {
     const record = records.get(id);
-    if (record) records.set(id, { ...record, ...(typeof patch === 'function' ? patch(record) : patch) });
+    const isRevision =
+      !revision || (record?.createdAt === revision.createdAt && record.updatedAt === revision.updatedAt);
+    if (!record || !isRevision) return undefined;
+    records.set(id, { ...record, ...(typeof patch === 'function' ? patch(record) : patch) });
     return records.get(id);
   });
   const warn = jest.fn();
@@ -127,7 +131,7 @@ describe('EventReplays', () => {
       expect(check).toHaveBeenCalledWith({ queue: 'billing' }, null, { maxEvents: 100 });
       expect(step).toEqual({ replay: { cursor: '5', watermark: '5', pending: [] }, truncated: false, hasMore: false });
       expect(enqueue).not.toHaveBeenCalled();
-      expect(update).toHaveBeenCalledWith('sub_0001', { replay: step.replay });
+      expect(update).toHaveBeenCalledWith('sub_0001', { replay: step.replay }, subscription());
     });
 
     it('replays from the cursor of its request, and keeps the watermark behind what is not acknowledged', async () => {
@@ -668,6 +672,37 @@ describe('EventReplays', () => {
       expect(step).toEqual({ replay: position, truncated: false, hasMore: false });
     });
 
+    it('stores no first position on a subscription that replaced the refused one under the same id', async () => {
+      const { replays, event, records, checkOwner, terminate } = await harness();
+      const agent = subscription();
+      const successor = subscription({ createdAt: NOW + 1, updatedAt: NOW + 1, replay: { ...position, cursor: '7' } });
+      records.set(agent.id, agent);
+      checkOwner.mockResolvedValueOnce({ outcome: 'refused', reason: 'entry_disabled' });
+      terminate.mockImplementationOnce(async () => {
+        records.set(agent.id, successor);
+      });
+
+      await replays.begin(event, agent, '1', undefined);
+
+      expect(records.get(agent.id)).toEqual(successor);
+    });
+
+    it('stores no first position on a subscription that replaced it under the same id during the first read', async () => {
+      const { replays, event, check, records } = await harness();
+      const agent = subscription();
+      const successor = subscription({ createdAt: NOW + 1, updatedAt: NOW + 1, replay: { ...position, cursor: '7' } });
+      records.set(agent.id, agent);
+      check.mockImplementationOnce(async () => {
+        records.set(agent.id, successor);
+        return { events: [], cursor: '2' };
+      });
+
+      const step = await replays.begin(event, agent, '1', undefined);
+
+      expect(step.replay.cursor).toBe('2');
+      expect(records.get(agent.id)).toEqual(successor);
+    });
+
     it('leaves a new subscription at the cursor of its request while the entry cannot be checked', async () => {
       const { replays, event, check, records, checkOwner, terminate } = await harness();
       const agent = subscription();
@@ -734,6 +769,17 @@ describe('EventReplays', () => {
 
       expect(step.replay.watermark).toBe('4');
       expect(records.get('sub_0001')?.replay).toEqual(advanced);
+    });
+
+    it('stores nothing on a subscription that replaced it under the same id', async () => {
+      const { replays, records } = await harness();
+      const replay = { cursor: '4', watermark: '2', pending: [] };
+      const successor = subscription({ createdAt: NOW + 1, updatedAt: NOW + 1, replay });
+      records.set('sub_0001', successor);
+
+      await replays.refresh(subscription({ replay }), replay);
+
+      expect(records.get('sub_0001')).toEqual(successor);
     });
   });
 

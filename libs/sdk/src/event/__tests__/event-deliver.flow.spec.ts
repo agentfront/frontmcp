@@ -379,6 +379,21 @@ describe('events:deliver', () => {
       live.mockRestore();
     });
 
+    it('ends only the snapshot that was refused: a refresh stored during the check is kept, with no notice', async () => {
+      const subscription = await storedSubscription({ subscriber: agent });
+      const refreshed = { ...subscription, updatedAt: subscription.updatedAt + 1 };
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockImplementationOnce(async () => {
+        await subscriptions().store.upsert(refreshed);
+        return false;
+      });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
+      await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(refreshed);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(received).toHaveLength(0);
+      live.mockRestore();
+    });
+
     it('is neither sent nor ended, and waits for its owner to be checked, when the registry cannot be read', async () => {
       const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockRejectedValueOnce(new Error('registry down'));
       const subscription = await storedSubscription({ subscriber: agent });
