@@ -45,7 +45,8 @@ export function refusedAccessError(dialect: EventDialect, reason: string): Event
  */
 export async function terminateEventSubscription(args: TerminateEventSubscriptionArgs): Promise<void> {
   const { subscriptions, outbox, metrics, logger, subscription, error } = args;
-  const removed = await subscriptions?.store.delete(subscription.id);
+  // Only the refused snapshot: a refresh or a new subscription stored under its id since is left alone
+  const removed = await subscriptions?.store.delete(subscription.id, subscription);
   if (!removed || !subscriptions || !outbox) return;
   await subscriptions.notifyUnsubscribed(removed, 'terminated');
   await subscriptions.notifyEnded({ record: removed, reason: 'terminated', termination: error });

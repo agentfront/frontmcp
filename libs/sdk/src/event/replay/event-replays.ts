@@ -138,7 +138,8 @@ export class EventReplays {
     const step = (await this.ownerAllows(record))
       ? await this.advance(event, record, start, maxAgeMs)
       : { replay: deferred, truncated: false, hasMore: false };
-    await this.options.store.update(record.id, { replay: step.replay });
+    // Stored on this subscription only: one that replaced it under the same id meanwhile has a position of its own
+    await this.options.store.update(record.id, { replay: step.replay }, record);
     if (step.failure) throw step.failure;
     return step;
   }
@@ -149,8 +150,10 @@ export class EventReplays {
    */
   async refresh(record: EventSubscriptionRecord, replay: EventReplayState): Promise<EventReplayStep> {
     const { truncated, ...settled } = await this.settled(replay);
-    await this.options.store.update(record.id, (current) =>
-      isSamePosition(current.replay, replay) ? { replay: settled } : {},
+    await this.options.store.update(
+      record.id,
+      (current) => (isSamePosition(current.replay, replay) ? { replay: settled } : {}),
+      record,
     );
     return { replay: settled, truncated: truncated === true, hasMore: false };
   }
@@ -260,25 +263,25 @@ export class EventReplays {
         if (!step.hasMore) break;
       }
     } finally {
-      if (replay !== from) await this.storeReplay(event.name, record.id, from, replay);
+      if (replay !== from) await this.storeReplay(event.name, record, from, replay);
     }
   }
 
   /**
    * Store where a subscription stands, only while this process holds the lease of the event's loop (renewed now, so
-   * no other process can take it before the write) and while no other holder moved the subscription on since this
-   * turn read it.
+   * no other process can take it before the write), while no other holder moved the subscription on since this
+   * turn read it, and while it is the subscription this turn read for, not one stored anew under its id.
    */
   private async storeReplay(
     eventName: string,
-    subscriptionId: string,
+    record: EventSubscriptionRecord,
     from: EventReplayState,
     replay: EventReplayState,
   ): Promise<void> {
     const holder = this.holders.get(eventName);
     if (!holder?.holding || !(await holder.renew())) return;
-    await this.options.store.update(subscriptionId, (current) =>
-      isSameReadPosition(current.replay, from) ? { replay } : {},
+    await this.options.store.update(record.id, (current) =>
+      current.createdAt === record.createdAt && isSameReadPosition(current.replay, from) ? { replay } : {},
     );
   }
 
@@ -288,6 +291,7 @@ export class EventReplays {
     await this.options.outbox.enqueue({
       kind: 'gap',
       subscriptionId: record.id,
+      subscriptionCreatedAt: record.createdAt,
       principalKey: record.principalKey,
       eventName: record.eventName,
       body: JSON.stringify({ type: 'gap', cursor: replay.watermark }),
@@ -396,6 +400,7 @@ export class EventReplays {
     return this.options.outbox.enqueue({
       kind: 'event',
       subscriptionId: record.id,
+      subscriptionCreatedAt: record.createdAt,
       principalKey: record.principalKey,
       eventName: event.name,
       body,

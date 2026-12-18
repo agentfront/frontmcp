@@ -1,5 +1,5 @@
 import { z } from '@frontmcp/lazy-zod';
-import { App, event, Job, JobContext, Tool, ToolContext, Workflow } from '@frontmcp/sdk';
+import { App, event, Job, JobContext, PublicMcpError, Tool, ToolContext, Workflow } from '@frontmcp/sdk';
 
 /** Fires when a report is ready; an agent subscribes to it by webhook. */
 export const reportReady = event({
@@ -15,11 +15,23 @@ const FLOOD_FILLER = 'x'.repeat(100_000);
 /** Whether the policy service authorize() asks is down: a check of a reader's access cannot then be made. */
 let policyServiceDown = false;
 
+/** How the next check of a `review.posted` subscriber's access goes: it takes afterMs, then refuses or grants. */
+let nextReviewCheck: { afterMs: number; refuses: boolean } | undefined;
+
+/** How many checks of a `review.posted` subscriber's access started. */
+let reviewChecksStarted = 0;
+
+/** The tags whose first end of a subscription `ledger.changed`'s onUnsubscribe already held back. */
+const heldUnsubscribes = new Set<string>();
+
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** A ledger read by check(), by tag: `slow-` subscribes in 3 s, `rounds` has more, `flood` is 20 MB, `-aged` is old. */
+/**
+ * A ledger read by check(), by tag: `slow-` subscribes in 3 s, `rounds` has more, `flood` is 20 MB, `-aged` is old, and
+ * `slow-late-read` takes 8 s to read its one event.
+ */
 export const ledgerChanged = event({
   name: 'ledger.changed',
   description: 'Fires when the upstream ledger changes',
@@ -46,6 +58,11 @@ export const ledgerChanged = event({
       return { events: [{ data: { n: 0 } }], cursor: '1', hasMore: true };
     }
     if (args.tag === 'rounds' && position > 1) return { events: [], cursor };
+    if (args.tag === 'slow-late-read' && position > 0) return { events: [], cursor };
+    if (args.tag === 'slow-late-read') {
+      await pause(8_000);
+      return { events: [{ data: { n: 0 } }], cursor: '1' };
+    }
     return { events: [{ data: { n: position } }], cursor: String(position + 1) };
   },
   async authorize(args) {
@@ -53,6 +70,27 @@ export const ledgerChanged = event({
   },
   async onSubscribe(args) {
     if (args.tag.startsWith('slow-')) await pause(3_000);
+  },
+  // The first end of a `-successor` subscription takes 8 s: its owner subscribes again meanwhile
+  async onUnsubscribe(args) {
+    if (!args.tag.endsWith('-successor') || heldUnsubscribes.has(args.tag)) return;
+    heldUnsubscribes.add(args.tag);
+    await pause(8_000);
+  },
+});
+
+/** Published by `post-review`; `hold-next-review-check` makes the next check of a subscriber slow, then refused or not. */
+export const reviewPosted = event({
+  name: 'review.posted',
+  description: 'Fires when a review is posted',
+  payloadSchema: { reviewId: z.string() },
+  async authorize() {
+    reviewChecksStarted++;
+    const check = nextReviewCheck;
+    if (!check) return;
+    nextReviewCheck = undefined;
+    await pause(check.afterMs);
+    if (check.refuses) throw new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403);
   },
 });
 
@@ -147,6 +185,32 @@ class PostNoticeTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'post-review', description: 'Publishes review.posted', inputSchema: { reviewId: z.string() } })
+class PostReviewTool extends ToolContext {
+  async execute({ reviewId }: { reviewId: string }) {
+    return this.events.publish(reviewPosted, { reviewId });
+  }
+}
+
+@Tool({
+  name: 'hold-next-review-check',
+  description: "Make review.posted's next check of a subscriber take afterMs, then refuse or grant",
+  inputSchema: { afterMs: z.number(), refuses: z.boolean() },
+})
+class HoldNextReviewCheckTool extends ToolContext {
+  async execute(check: { afterMs: number; refuses: boolean }) {
+    nextReviewCheck = check;
+    return check;
+  }
+}
+
+@Tool({ name: 'review-checks', description: "How many of review.posted's checks started", inputSchema: {} })
+class ReviewChecksTool extends ToolContext {
+  async execute() {
+    return { started: reviewChecksStarted };
+  }
+}
+
 @Tool({ name: 'report-attempts', description: 'The attempts of nightly-report that started', inputSchema: {} })
 class ReportAttemptsTool extends ToolContext {
   async execute() {
@@ -176,9 +240,18 @@ class PolicyServiceTool extends ToolContext {
 @App({
   id: 'wag-work',
   name: 'WAG work',
-  events: [reportReady, ledgerChanged, noticePosted],
+  events: [reportReady, ledgerChanged, noticePosted, reviewPosted],
   jobs: [NightlyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
-  tools: [PublishReportTool, PostNoticeTool, ReportAttemptsTool, LedgerChecksTool, PolicyServiceTool],
+  tools: [
+    PublishReportTool,
+    PostNoticeTool,
+    PostReviewTool,
+    HoldNextReviewCheckTool,
+    ReviewChecksTool,
+    ReportAttemptsTool,
+    LedgerChecksTool,
+    PolicyServiceTool,
+  ],
 })
 export class WagWorkApp {}

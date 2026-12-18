@@ -179,7 +179,10 @@ export interface EventsWebhookDeliveryOptions {
   timeoutMs?: number;
   /** How many times one delivery is attempted. @default 5 */
   maxAttempts?: number;
-  /** How long after its first attempt a delivery is still retried. @default 900_000 (15 minutes) */
+  /**
+   * How long after its first attempt a delivery is still retried; a wait for its WAG owner to be checked does not count.
+   * @default 900_000 (15 minutes)
+   */
   retryWindowMs?: number;
   /** The wait before the second attempt; it doubles with each attempt. @default 1_000 */
   backoffMs?: number;

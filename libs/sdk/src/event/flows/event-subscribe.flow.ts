@@ -1,6 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { SubscribeEventRequestSchema, SubscribeEventResultSchema, type AuthInfo } from '@frontmcp/protocol';
-import { isStandardWebhookSecret, validateOutboundUrl, type OutboundUrlProblem } from '@frontmcp/utils';
+import { isStandardWebhookSecret, randomUUID, validateOutboundUrl, type OutboundUrlProblem } from '@frontmcp/utils';
 
 import { EventEntry, Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
@@ -298,6 +298,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       dialect,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
+      revision: randomUUID(),
       expiresAt,
       verifiedAt,
       lastAuthorizedAt: now,

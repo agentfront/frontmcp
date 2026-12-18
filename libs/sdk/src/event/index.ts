@@ -35,6 +35,7 @@ export { StorageEventSubscriptionStore } from './subscription/event-subscription
 export type {
   EventSubscriptionChanges,
   EventSubscriptionPatch,
+  EventSubscriptionRevision,
   EventReplayBatch,
   EventReplayState,
   EventSubscriptionRecord,

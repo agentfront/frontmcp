@@ -237,6 +237,39 @@ describe('EventOutbox', () => {
     });
   });
 
+  describe('a delivery whose owner could not be checked', () => {
+    const unchecked: EventDeliveryOutcome = { result: 'waiting', reason: 'owner-unchecked' };
+
+    it('is kept past the retry window while the check cannot be made, and sent once it can', async () => {
+      const { outbox, attempt, count } = await newOutbox();
+      attempt.mockResolvedValue(unchecked);
+
+      await outbox.enqueue(delivery());
+      await advance(settings.retryWindowMs * 2);
+      await expect(outbox.depth()).resolves.toBe(1);
+      expect(count).not.toHaveBeenCalledWith('abandoned', expect.anything());
+
+      attempt.mockResolvedValue(delivered);
+      await advance(30_000);
+      await expect(outbox.depth()).resolves.toBe(0);
+      expect(count).toHaveBeenLastCalledWith('delivered', 'order.created');
+      expect(attempt.mock.calls.every(([record]) => record.attempt === 0)).toBe(true);
+    });
+
+    it('keeps the retry window it had left for the attempts after the wait', async () => {
+      const patient = { ...settings, maxAttempts: 100, retryWindowMs: 10_000, maxBackoffMs: 4_000 };
+      const { outbox, attempt, count } = await newOutbox({ settings: patient }, [unchecked, unchecked, unchecked]);
+      attempt.mockResolvedValue(failed);
+
+      await outbox.enqueue(delivery());
+      await advance(150_000);
+
+      // Three waits of 30 s, then the five failed attempts a 10 s window holds, as without a wait
+      expect(attempt).toHaveBeenCalledTimes(8);
+      expect(count).toHaveBeenLastCalledWith('abandoned', 'order.created');
+    });
+  });
+
   describe('concurrency', () => {
     it('keeps at most `concurrency` attempts in flight', async () => {
       const narrow = { ...settings, concurrency: 2 };
@@ -473,6 +506,19 @@ describe('EventOutbox', () => {
   describe('where no process is long-lived', () => {
     beforeEach(() => {
       jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
+    });
+
+    it('leaves the whole owner wait off the retry window when the next sweep comes late', async () => {
+      const unchecked: EventDeliveryOutcome = { result: 'waiting', reason: 'owner-unchecked' };
+      const { outbox, attempt, count } = await newOutbox({}, [unchecked, failed]);
+
+      await outbox.enqueue(delivery());
+      jest.setSystemTime(NOW + settings.retryWindowMs * 2);
+      await outbox.sweep();
+
+      expect(attempt).toHaveBeenCalledTimes(2);
+      expect(count).not.toHaveBeenCalledWith('abandoned', expect.anything());
+      await expect(outbox.depth()).resolves.toBe(1);
     });
 
     it('makes the first attempt before enqueue returns, and starts no timer', async () => {

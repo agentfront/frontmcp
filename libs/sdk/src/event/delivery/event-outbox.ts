@@ -21,6 +21,8 @@ export interface EventDeliveryRecord {
   id: string;
   kind: EventDeliveryKind;
   subscriptionId: string;
+  /** The `createdAt` of the subscription it was queued for: one stored anew under the same id since does not get it. */
+  subscriptionCreatedAt?: number;
   eventName: string;
   /** The body, serialized once: these exact bytes are signed and sent on every attempt. */
   body: string;
@@ -29,7 +31,10 @@ export interface EventDeliveryRecord {
   /** How many attempts were made. */
   attempt: number;
   nextAttemptAt: number;
+  /** Where the retry window starts; moved on by the time the delivery waited for its owner to be checked. */
   firstAttemptAt: number;
+  /** When the delivery began waiting for its owner to be checked; set only while it waits. */
+  ownerWaitSince?: number;
   /** The process that holds the delivery until `leaseUntil`. */
   leaseOwner: string;
   leaseUntil: number;
@@ -42,14 +47,15 @@ export interface EventDeliveryRecord {
 /** What `enqueue` takes: the outbox adds the id, the attempt count, the times and the lease. */
 export type NewEventDelivery = Pick<
   EventDeliveryRecord,
-  'kind' | 'subscriptionId' | 'eventName' | 'body' | 'webhookId' | 'target' | 'principalKey'
+  'kind' | 'subscriptionId' | 'subscriptionCreatedAt' | 'eventName' | 'body' | 'webhookId' | 'target' | 'principalKey'
 >;
 
 export type EventDeliveryOutcome =
   | { result: 'delivered' }
   | { result: 'dropped'; reason: 'gone' | 'refused' }
   | { result: 'failed'; category: EventDeliveryErrorCategory }
-  | { result: 'waiting' };
+  /** Sent nothing: the subscription is suspended, or (`owner-unchecked`) its owner's WAG entry could not be checked. */
+  | { result: 'waiting'; reason?: 'owner-unchecked' };
 
 export interface EventOutboxOptions {
   /** The storage of the subscription store: the outbox keeps its records under `outbox:`. */
@@ -299,7 +305,7 @@ export class EventOutbox {
       this.options.metrics.count(outcome.result, held.record.eventName);
       return;
     }
-    await this.retryOrAbandon(held, outcome);
+    await this.retryOrAbandon(held, outcome, startedAt);
   }
 
   /** The outcome of one attempt; an attempt that throws counts as a failed one, so the delivery is not left behind. */
@@ -312,14 +318,21 @@ export class EventOutbox {
     }
   }
 
-  /** Keep a delivery for a later attempt, or give it up when its attempts or its retry window are used. */
-  private async retryOrAbandon(held: StoredDelivery, outcome: UnfinishedOutcome): Promise<void> {
+  /**
+   * Keep a delivery for a later attempt, or give it up when its attempts or its retry window are used. One whose owner
+   * could not be checked is kept until the check is made, and the time it waits does not count against its window.
+   */
+  private async retryOrAbandon(held: StoredDelivery, outcome: UnfinishedOutcome, startedAt: number): Promise<void> {
     const { settings, metrics, storage } = this.options;
     const { record } = held;
     const now = Date.now();
     const isWaiting = outcome.result === 'waiting';
+    const waitsForOwner = isWaiting && outcome.reason === 'owner-unchecked';
     const attemptsMade = isWaiting ? record.attempt : record.attempt + 1;
-    const windowIsOver = now - record.firstAttemptAt >= settings.retryWindowMs;
+    // An owner wait ends when this attempt's check was made: all of it, between sweeps too, is left off the window
+    const ownerWaitMs = !waitsForOwner && record.ownerWaitSince !== undefined ? startedAt - record.ownerWaitSince : 0;
+    const firstAttemptAt = record.firstAttemptAt + Math.max(0, ownerWaitMs);
+    const windowIsOver = !waitsForOwner && now - firstAttemptAt >= settings.retryWindowMs;
     if (attemptsMade >= settings.maxAttempts || windowIsOver) {
       await storage.delete(RECORD_PREFIX + record.id);
       metrics.count('abandoned', record.eventName);
@@ -332,7 +345,14 @@ export class EventOutbox {
 
     const waitMs = isWaiting ? SUSPENDED_RECHECK_MS : this.backoffMs(attemptsMade);
     const nextAttemptAt = now + waitMs;
-    const next = { ...record, attempt: attemptsMade, nextAttemptAt, leaseUntil: this.leaseEnd(nextAttemptAt) };
+    const next = {
+      ...record,
+      attempt: attemptsMade,
+      nextAttemptAt,
+      firstAttemptAt,
+      ownerWaitSince: waitsForOwner ? (record.ownerWaitSince ?? now) : undefined,
+      leaseUntil: this.leaseEnd(nextAttemptAt),
+    };
     if (!(await this.replace(held, next))) return;
     if (!isWaiting) metrics.count('retried', record.eventName);
     if (this.usesTimers) this.schedule(record.id, waitMs);

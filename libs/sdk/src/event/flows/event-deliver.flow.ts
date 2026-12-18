@@ -9,16 +9,21 @@ import {
 } from '@frontmcp/utils';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
+import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import {
   type EventDeliveryOutcome,
   type EventDeliveryRecord,
   type EventDeliveryTarget,
 } from '../delivery/event-outbox';
 import { eventOutboundTargetOptions } from '../event-outbound';
-import { reauthorizeWorkloadOwner } from '../event-reauthorization';
+import { reauthorizeSubscriber, reauthorizeWorkloadOwner, type EventReauthorization } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { refusedAccessError, terminateEventSubscription } from '../subscription/event-subscription-termination';
-import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
+import {
+  isRevision,
+  type EventSubscriptionRecord,
+  type EventSubscriptionStatus,
+} from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 const inputSchema = z.object({
@@ -29,7 +34,7 @@ const outputSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('delivered') }),
   z.object({ result: z.literal('dropped'), reason: z.enum(['gone', 'refused']) }),
   z.object({ result: z.literal('failed'), category: EventDeliveryErrorCategorySchema }),
-  z.object({ result: z.literal('waiting') }),
+  z.object({ result: z.literal('waiting'), reason: z.literal('owner-unchecked').optional() }),
 ]);
 
 const stateSchema = z.object({
@@ -96,7 +101,9 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       return;
     }
     const subscription = await this.subscriptions.store.get(delivery.subscriptionId);
-    if (!subscription) {
+    const sameLifetime =
+      delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
+    if (!subscription || !sameLifetime) {
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;
     }
@@ -109,23 +116,37 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
 
   /**
    * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
-   * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery for a later attempt.
+   * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery until the check is made.
+   * The subscription is then read again, and the delivery is sent only while it is still the revision that was checked.
    */
   @Stage('checkOwner')
   async checkOwner() {
     const { subscription } = this.state;
     if (this.state.outcome || !subscription) return;
-    const check = await reauthorizeWorkloadOwner(this.scope, subscription.subscriber);
-    if (check.outcome === 'granted') return;
+    const waited = this.input.delivery.ownerWaitSince !== undefined;
+    if (!isWorkloadOwned(subscription.subscriber) && !waited) return;
+    const check = await this.checkAccess(subscription);
     if (check.outcome === 'failed') {
-      this.logger.warn(`checkOwner: the owner of subscription ${subscription.id} could not be checked`, check.error);
-      this.state.set('outcome', { result: 'waiting' });
+      this.logger.warn(`checkOwner: the access of subscription ${subscription.id} could not be checked`, check.error);
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
       return;
     }
-    const { subscriptions, outbox, metrics } = this.events;
-    const error = refusedAccessError(subscription.dialect, check.reason);
-    await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
-    this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+    if (check.outcome === 'refused') {
+      const { subscriptions, outbox, metrics } = this.events;
+      const error = refusedAccessError(subscription.dialect, check.reason);
+      await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
+    }
+    const current = await this.subscriptions.store.get(subscription.id);
+    if (current?.createdAt !== subscription.createdAt) {
+      this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+    } else if (check.outcome === 'refused' || !isRevision(current, subscription)) {
+      // A refresh replaced the checked snapshot (a refused one was not ended): the next attempt checks the refresh
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
+    } else if (!current.active) {
+      this.state.set('outcome', { result: 'waiting' });
+    } else {
+      this.state.set({ subscription: current, target: current.delivery });
+    }
   }
 
   /** Sign the stored body for this attempt: the same `webhook-id`, a fresh timestamp, every secret in use. */
@@ -207,12 +228,36 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** Change the status of the delivery's subscription; a `terminated` envelope has none to change. */
+  /** The owner's WAG entry; after a wait for it, once `reauthorizeEveryMs` passed, the event's own checks too. */
+  private async checkAccess(subscription: EventSubscriptionRecord): Promise<EventReauthorization> {
+    const { subscriber } = subscription;
+    const now = Date.now();
+    const isDue = now - subscription.lastAuthorizedAt > this.events.config.subscriptions.reauthorizeEveryMs;
+    const waited = this.input.delivery.ownerWaitSince !== undefined;
+    const event = waited && isDue ? this.events.findByName(subscription.eventName) : undefined;
+    if (!event) return reauthorizeWorkloadOwner(this.scope, subscriber);
+    const check = await reauthorizeSubscriber({
+      scope: this.scope,
+      event,
+      subscriber,
+      arguments: subscription.arguments,
+    });
+    if (check.outcome === 'granted') {
+      await this.subscriptions.store.update(subscription.id, { lastAuthorizedAt: now }, subscription);
+    }
+    return check;
+  }
+
+  /** Change the status of the delivery's subscription, while it is the one the attempt was made for; else nothing. */
   private async recordStatus(
     change: (status: EventSubscriptionStatus, active: boolean) => { active?: boolean; status: EventSubscriptionStatus },
   ): Promise<EventSubscriptionRecord | undefined> {
     const { subscription } = this.state;
     if (!subscription) return undefined;
-    return this.subscriptions.store.update(subscription.id, (current) => change(current.status, current.active));
+    const isSameLifetime = (current: EventSubscriptionRecord) => current.createdAt === subscription.createdAt;
+    const updated = await this.subscriptions.store.update(subscription.id, (current) =>
+      isSameLifetime(current) ? change(current.status, current.active) : {},
+    );
+    return updated && isSameLifetime(updated) ? updated : undefined;
   }
 }

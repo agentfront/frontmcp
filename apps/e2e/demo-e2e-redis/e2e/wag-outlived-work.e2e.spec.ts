@@ -262,6 +262,133 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     });
   }, 30_000);
 
+  it('keeps a queued delivery past the retry window while the registry cannot be read, and sends it once it can', async () => {
+    const subscriptionId = await subscribeAgent();
+    receiver.failNext(1);
+    expect((await callTool(second, rootToken, 'publish-report', { reportId: 'r-held' })).json()).toMatchObject({
+      matched: 1,
+    });
+    const [failed] = await receiver.waitForDeliveries(1);
+    expect(failed.answeredStatus).toBe(500);
+
+    // The retry 3 to 6 s later cannot check the owner and waits 30 s; the next look is past the 10 s window
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(40_000);
+      expect(receiver.deliveries()).toHaveLength(1);
+    } finally {
+      await restore();
+    }
+
+    const held = await receiver.waitForDeliveries(2, 40_000);
+    expect(held[1]).toMatchObject({ subscriptionId, answeredStatus: 200 });
+    expect(held[1].json).toMatchObject({ name: 'report.ready', data: { reportId: 'r-held' } });
+  }, 120_000);
+
+  it("does not send a delivery held while the registry could not be read once the event's authorize() refuses", async () => {
+    const subscriptionId = await subscribeAgent('review.posted');
+    receiver.failNext(1);
+    expect((await callTool(second, rootToken, 'post-review', { reviewId: 'v-held' })).json()).toMatchObject({
+      matched: 1,
+    });
+    const [failed] = await receiver.waitForDeliveries(1);
+    expect(failed.answeredStatus).toBe(500);
+
+    // The owner's access is revoked while the delivery waits for its owner to be checked
+    const restore = await breakRegistryRecord();
+    try {
+      await sleep(40_000);
+      await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 1, refuses: true });
+    } finally {
+      await restore();
+    }
+
+    const terminations = () => receiver.requests.filter((request) => request.kind === 'terminated');
+    for (let deadline = Date.now() + 40_000; Date.now() < deadline; await sleep(200)) {
+      if (terminations().length > 0) break;
+    }
+    expect(terminations()).toHaveLength(1);
+    expect(terminations()[0]).toMatchObject({
+      subscriptionId,
+      json: { error: { data: { reason: 'Access revoked' } } },
+    });
+    await sleep(500);
+    expect(receiver.deliveries()).toHaveLength(1);
+  }, 120_000);
+
+  /** Fail a `review.posted` delivery, hold it while the registry cannot be read, then hold its next check. */
+  async function holdReviewDelivery(reviewId: string, refuses: boolean): Promise<string | undefined> {
+    const subscriptionId = await subscribeAgent('review.posted');
+    receiver.failNext(1);
+    await callTool(second, rootToken, 'post-review', { reviewId });
+    const [failed] = await receiver.waitForDeliveries(1);
+    expect(failed.answeredStatus).toBe(500);
+
+    // The retry 3 to 6 s later cannot check the owner and waits; its next attempt holds its check 5 s
+    const restore = await breakRegistryRecord();
+    const checksBefore = Number((await callTool(second, rootToken, 'review-checks', {})).json()['started']);
+    try {
+      await sleep(8_000);
+      await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 5_000, refuses });
+    } finally {
+      await restore();
+    }
+    for (let deadline = Date.now() + 40_000; Date.now() < deadline; await sleep(200)) {
+      const checks = Number((await callTool(second, rootToken, 'review-checks', {})).json()['started']);
+      if (checks > checksBefore) return subscriptionId;
+    }
+    throw new Error('the held delivery was not checked again');
+  }
+
+  it('keeps a held delivery whose refused check a refresh of the subscription replaced, and sends it then', async () => {
+    const subscriptionId = await holdReviewDelivery('v-refreshed', true);
+    expect(await subscribeAgent('review.posted')).toBe(subscriptionId);
+
+    const deliveries = await receiver.waitForDeliveries(2, 45_000);
+    expect(deliveries[1]).toMatchObject({ subscriptionId, answeredStatus: 200 });
+    expect(deliveries[1].json).toMatchObject({ name: 'review.posted', data: { reviewId: 'v-refreshed' } });
+    expect(receiver.requests.filter((request) => request.kind === 'terminated')).toHaveLength(0);
+  }, 120_000);
+
+  it('does not send a held delivery whose subscription is removed while it is checked', async () => {
+    await holdReviewDelivery('v-removed', false);
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    try {
+      await agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'unsubscribe-held',
+        method: 'events/unsubscribe',
+        params: { name: 'review.posted', arguments: {}, delivery: { url: receiver.url } },
+      });
+    } finally {
+      await agent.disconnect();
+    }
+
+    await sleep(8_000);
+    expect(receiver.deliveries()).toHaveLength(1);
+  }, 120_000);
+
+  it('does not send a held delivery on a refresh stored while its check granted, until the refresh is checked', async () => {
+    const subscriptionId = await holdReviewDelivery('v-revised', false);
+    expect(await subscribeAgent('review.posted')).toBe(subscriptionId);
+    await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 1, refuses: true });
+
+    const terminations = () => receiver.requests.filter((request) => request.kind === 'terminated');
+    for (let deadline = Date.now() + 45_000; Date.now() < deadline; await sleep(200)) {
+      if (terminations().length > 0) break;
+    }
+    expect(terminations()).toHaveLength(1);
+    expect(terminations()[0]).toMatchObject({
+      subscriptionId,
+      json: { error: { data: { reason: 'Access revoked' } } },
+    });
+    expect(receiver.deliveries()).toHaveLength(1);
+  }, 120_000);
+
   it('stops a stream at its next event once the entry is disabled on the other instance', async () => {
     const stream = await openStream(second, await agentToken(), 'report.ready');
     try {
@@ -412,6 +539,118 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
       await agent.disconnect();
     }
   });
+
+  it('keeps a subscription its owner refreshed while a check that refused it ran, and sends it no termination', async () => {
+    const subscriptionId = await subscribeAgent('review.posted');
+    // The next publish checks the subscriber again: its check takes 3 s, then refuses the snapshot it read
+    await sleep(2_500);
+    await callTool(second, rootToken, 'hold-next-review-check', { afterMs: 3_000, refuses: true });
+    const publishing = callTool(second, rootToken, 'post-review', { reviewId: 'v-refused' });
+    await sleep(1_000);
+    expect(await subscribeAgent('review.posted')).toBe(subscriptionId);
+    expect((await publishing).json()).toMatchObject({ matched: 0 });
+
+    expect((await callTool(second, rootToken, 'post-review', { reviewId: 'v-kept' })).json()).toMatchObject({
+      matched: 1,
+    });
+    const [delivered] = await receiver.waitForDeliveries(1);
+    expect(delivered).toMatchObject({ subscriptionId });
+    expect(delivered.json).toMatchObject({ name: 'review.posted', data: { reviewId: 'v-kept' } });
+    await sleep(500);
+    expect(receiver.deliveries().filter((delivery) => delivery.json?.['type'] === 'terminated')).toEqual([]);
+  }, 30_000);
+
+  it('does not give the first position of a refused subscription to the one its owner created in its place', async () => {
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    try {
+      // onSubscribe takes 3 s and the entry is disabled meanwhile: the first read is refused, and the end takes 8 s
+      const subscribing = agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'subscribe-refused',
+        method: 'events/subscribe',
+        params: {
+          name: 'ledger.changed',
+          arguments: { tag: 'slow-successor' },
+          cursor: '50',
+          delivery: { url: receiver.url, secret },
+        },
+      }) as Promise<{ result?: { id?: string }; error?: { message: string } }>;
+      await sleep(500);
+      await registry(first, rootToken, { op: 'disable', id: 'platform' });
+      await sleep(3_500);
+      await registry(first, rootToken, { op: 'approve', id: 'platform' });
+      await afterStaleness();
+
+      // The owner subscribes again from now while the refused subscription is still ending
+      const successorId = await subscribeAgent('ledger.changed', { tag: 'slow-successor' });
+      const refused = await subscribing;
+      expect(refused.error).toBeUndefined();
+      expect(refused.result?.id).toBe(successorId);
+
+      await sleep(3_000);
+      const cursors = await ledgerChecks('slow-successor');
+      expect(cursors.slice(0, 2)).toEqual([null, '0']);
+      expect(cursors).not.toContain('50');
+    } finally {
+      await agent.disconnect();
+    }
+  }, 60_000);
+
+  it('does not move a subscription stored anew under the same id past an event its predecessor read late', async () => {
+    const agent = await McpTestClient.create({
+      baseUrl: String(second?.info.baseUrl),
+      transport: 'streamable-http',
+      auth: { token: await agentToken() },
+    }).buildAndConnect();
+    const params = { name: 'ledger.changed', arguments: { tag: 'slow-late-read' } };
+    const delivery = { url: receiver.url, secret };
+    try {
+      const firstId = await subscribeAgent('ledger.changed', { tag: 'slow-late-read' });
+      // The loop's read from cursor 0 takes 8 s and finds one event
+      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(100)) {
+        if ((await ledgerChecks('slow-late-read')).includes('0')) break;
+      }
+      expect(await ledgerChecks('slow-late-read')).toContain('0');
+
+      await agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'unsubscribe-late',
+        method: 'events/unsubscribe',
+        params: { ...params, delivery: { url: receiver.url } },
+      });
+      // The successor starts at cursor 0 without a read: the registry is unreadable while it subscribes
+      const subscribing = agent.raw.request({
+        jsonrpc: '2.0',
+        id: 'subscribe-late',
+        method: 'events/subscribe',
+        params: { ...params, cursor: '0', delivery },
+      }) as Promise<{ result?: { id?: string }; error?: { message: string } }>;
+      await sleep(500);
+      const restore = await breakRegistryRecord();
+      try {
+        const successor = await subscribing;
+        expect(successor.error).toBeUndefined();
+        expect(successor.result?.id).toBe(firstId);
+        await sleep(6_000);
+      } finally {
+        await restore();
+      }
+
+      // The predecessor's event is dropped; the successor reads it again from cursor 0
+      const events = () => receiver.deliveries().filter((received) => received.subscriptionId === firstId);
+      for (let deadline = Date.now() + 20_000; Date.now() < deadline; await sleep(200)) {
+        if (events().length > 0) break;
+      }
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({ answeredStatus: 200, json: { name: 'ledger.changed', data: { n: 0 } } });
+    } finally {
+      await agent.disconnect();
+    }
+  }, 60_000);
 
   it('reads the upstream no further in a turn once the entry is disabled between two of its reads', async () => {
     await subscribeAgent('ledger.changed', { tag: 'rounds' });

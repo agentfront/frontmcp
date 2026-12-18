@@ -8,6 +8,7 @@ import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } f
 
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Plugin, type FlowCtxOf } from '../../common';
+import { PublicMcpError } from '../../errors';
 import { EventDeliverHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventDeliveryOutcome, type EventDeliveryRecord } from '../delivery/event-outbox';
@@ -25,6 +26,14 @@ const BODY = JSON.stringify({
 });
 
 const orderCreated = event({ name: 'order.created', payloadSchema: { orderId: z.string().optional() } });
+const reviewAccess = jest.fn(async () => undefined);
+const reviewPosted = event({
+  name: 'review.posted',
+  payloadSchema: { reviewId: z.string().optional() },
+  async authorize() {
+    await reviewAccess();
+  },
+});
 const attempts = jest.fn();
 
 @Plugin({ name: 'delivery-audit' })
@@ -35,7 +44,7 @@ class DeliveryAuditPlugin {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', events: [orderCreated] })
+@App({ id: 'shop', name: 'Shop', events: [orderCreated, reviewPosted] })
 class ShopApp {}
 
 interface Received {
@@ -48,6 +57,7 @@ describe('events:deliver', () => {
   let receiver: http.Server;
   let callback: string;
   let answerWith = 200;
+  let beforeAnswer: (() => Promise<unknown>) | undefined;
   const received: Received[] = [];
   let nextSubscription = 1;
 
@@ -107,8 +117,9 @@ describe('events:deliver', () => {
     receiver = http.createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
-      request.on('end', () => {
+      request.on('end', async () => {
         received.push({ headers: request.headers, body: Buffer.concat(chunks).toString('utf8') });
+        await beforeAnswer?.();
         response.writeHead(answerWith).end();
       });
     });
@@ -128,6 +139,7 @@ describe('events:deliver', () => {
   beforeEach(() => {
     received.length = 0;
     answerWith = 200;
+    beforeAnswer = undefined;
     attempts.mockClear();
   });
 
@@ -315,10 +327,35 @@ describe('events:deliver', () => {
     });
   });
 
+  it('records the answer only on the subscription it was sent for, not on one stored anew under its id meanwhile', async () => {
+    const subscription = await storedSubscription();
+    const successor = { ...subscription, createdAt: subscription.createdAt + 1, updatedAt: subscription.updatedAt + 1 };
+    beforeAnswer = () => subscriptions().store.upsert(successor);
+    answerWith = 500;
+
+    await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'failed', category: 'http_5xx' });
+
+    await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(successor);
+  });
+
   describe('a delivery without a live subscription', () => {
     it('is dropped when the subscription is gone', async () => {
       await expect(deliver(deliveryTo('sub_missing'))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
       expect(received).toHaveLength(0);
+    });
+
+    it('is dropped when the subscription it was queued for was stored anew under the same id', async () => {
+      const recreated = await storedSubscription();
+      const queuedFor = recreated.createdAt - 60_000;
+
+      const outcome = await deliver(deliveryTo(recreated.id, { subscriptionCreatedAt: queuedFor }));
+
+      expect(outcome).toEqual({ result: 'dropped', reason: 'gone' });
+      expect(received).toHaveLength(0);
+      await expect(subscriptions().store.get(recreated.id)).resolves.toEqual(recreated);
+      await expect(deliver(deliveryTo(recreated.id, { subscriptionCreatedAt: recreated.createdAt }))).resolves.toEqual({
+        result: 'delivered',
+      });
     });
 
     it('sends a terminated envelope to the target it carries, and changes no subscription', async () => {
@@ -379,14 +416,166 @@ describe('events:deliver', () => {
       live.mockRestore();
     });
 
-    it('is neither sent nor ended, and waits for a later attempt, when the registry cannot be read', async () => {
+    it('ends only the snapshot that was refused: a refresh stored during the check is kept and checked next', async () => {
+      const subscription = await storedSubscription({ subscriber: agent });
+      const refreshed = { ...subscription, updatedAt: subscription.updatedAt + 1 };
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockImplementationOnce(async () => {
+        await subscriptions().store.upsert(refreshed);
+        return false;
+      });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({
+        result: 'waiting',
+        reason: 'owner-unchecked',
+      });
+      await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(refreshed);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(received).toHaveLength(0);
+      live.mockRestore();
+    });
+
+    it('is not sent when its subscription is removed while the entry is checked', async () => {
+      const subscription = await storedSubscription({ subscriber: agent });
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockImplementationOnce(async () => {
+        await subscriptions().store.delete(subscription.id);
+        return true;
+      });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
+      expect(received).toHaveLength(0);
+      live.mockRestore();
+    });
+
+    it('is neither sent nor ended, and waits for its owner to be checked, when the registry cannot be read', async () => {
       const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockRejectedValueOnce(new Error('registry down'));
       const subscription = await storedSubscription({ subscriber: agent });
 
-      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'waiting' });
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({
+        result: 'waiting',
+        reason: 'owner-unchecked',
+      });
       await expect(subscriptions().store.get(subscription.id)).resolves.toBeDefined();
       expect(received).toHaveLength(0);
       live.mockRestore();
+    });
+
+    describe('that waited for its owner to be checked', () => {
+      const waitedSince = () => ({ eventName: 'review.posted', ownerWaitSince: Date.now() - 60_000 });
+      const checkedLongAgo = () => ({
+        subscriber: agent,
+        eventName: 'review.posted',
+        lastAuthorizedAt: Date.now() - 600_000,
+      });
+
+      beforeEach(() => reviewAccess.mockReset().mockResolvedValue(undefined));
+
+      it("is not sent once the event's authorize() refuses the owner, and its subscription ends", async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        reviewAccess.mockRejectedValueOnce(
+          new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403),
+        );
+        const subscription = await storedSubscription(checkedLongAgo());
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'dropped',
+          reason: 'gone',
+        });
+        await expect(subscriptions().store.get(subscription.id)).resolves.toBeUndefined();
+        for (let waited = 0; received.length === 0 && waited < 2_000; waited += 20) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(received.map((request) => JSON.parse(request.body))).toEqual([
+          { type: 'terminated', error: { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } } },
+        ]);
+        live.mockRestore();
+      });
+
+      it('keeps waiting, not dropped, when a refresh replaced the snapshot authorize() refused', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        const subscription = await storedSubscription(checkedLongAgo());
+        const refreshed = { ...subscription, updatedAt: subscription.updatedAt + 1, lastAuthorizedAt: Date.now() };
+        reviewAccess.mockImplementationOnce(async () => {
+          await subscriptions().store.upsert(refreshed);
+          throw new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403);
+        });
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'waiting',
+          reason: 'owner-unchecked',
+        });
+        await expect(subscriptions().store.get(subscription.id)).resolves.toEqual(refreshed);
+        expect(received).toHaveLength(0);
+
+        // The next attempt checks the refresh, authorized just now, and sends
+        live.mockResolvedValueOnce(true);
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        expect(reviewAccess).toHaveBeenCalledTimes(1);
+        live.mockRestore();
+      });
+
+      it('is not sent with the settings of a refresh stored while authorize() granted the old snapshot', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValue(true);
+        const subscription = await storedSubscription(checkedLongAgo());
+        const refreshed = {
+          ...subscription,
+          updatedAt: subscription.updatedAt + 1,
+          revision: 'refreshed',
+          delivery: { ...subscription.delivery, secret: OLD_SECRET },
+        };
+        reviewAccess.mockImplementationOnce(async () => {
+          await subscriptions().store.upsert(refreshed);
+        });
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'waiting',
+          reason: 'owner-unchecked',
+        });
+        expect(received).toHaveLength(0);
+
+        // The next attempt checks the refresh itself, then sends with its settings
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        expect(reviewAccess).toHaveBeenCalledTimes(2);
+        expect(received).toHaveLength(1);
+        live.mockRestore();
+      });
+
+      it('keeps waiting while authorize() cannot answer', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        reviewAccess.mockRejectedValueOnce(new Error('policy service down'));
+        const subscription = await storedSubscription(checkedLongAgo());
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
+          result: 'waiting',
+          reason: 'owner-unchecked',
+        });
+        expect(received).toHaveLength(0);
+        live.mockRestore();
+      });
+
+      it('is sent once authorize() grants, and the check is noted', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        const subscription = await storedSubscription(checkedLongAgo());
+        const before = Date.now();
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        expect(reviewAccess).toHaveBeenCalledTimes(1);
+        const stored = await subscriptions().store.get(subscription.id);
+        expect(stored?.lastAuthorizedAt).toBeGreaterThanOrEqual(before);
+        live.mockRestore();
+      });
+
+      it('is not checked against the event again within reauthorizeEveryMs, nor without a wait', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValue(true);
+        const recent = await storedSubscription({ subscriber: agent, eventName: 'review.posted' });
+        const old = await storedSubscription(checkedLongAgo());
+
+        await expect(deliver(deliveryTo(recent.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+        await expect(deliver(deliveryTo(old.id, { eventName: 'review.posted' }))).resolves.toEqual({
+          result: 'delivered',
+        });
+        expect(reviewAccess).not.toHaveBeenCalled();
+        live.mockRestore();
+      });
     });
 
     it('is not checked against the registry for a person-owned subscription', async () => {
