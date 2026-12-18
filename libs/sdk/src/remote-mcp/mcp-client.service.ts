@@ -216,6 +216,7 @@ export class McpClientService {
     try {
       const headers = await this.connectionHeaders(request);
       const requestScopes = createRemoteRequestScopes();
+      this.requireStatelessForCallerIdentity(request);
       // Protocol 2026-07-28 remotes are stateless and have no `initialize`, so
       // the upstream SDK client cannot drive them. When selected (or discovered
       // via `auto`), swap in FrontMCP's own client behind an adapter that
@@ -829,6 +830,19 @@ export class McpClientService {
     const auth = this.configs.get(appId)?.auth;
     if (auth?.mode !== 'wag' || auth.identity === undefined) return false;
     return this.authFailureOf(appId, error) !== undefined;
+  }
+
+  /** Per-caller WAG identities need the stateless revision, set explicitly: `auto` asks for a grant before it knows. */
+  private requireStatelessForCallerIdentity(request: McpConnectRequest): void {
+    if (request.auth?.mode !== 'wag' || request.auth.identity === undefined) return;
+    const httpOptions = request.transportOptions as McpHttpTransportOptions | undefined;
+    if (request.transportType === 'http' && httpOptions?.protocolVersion === '2026-07-28') return;
+    throw new InternalMcpError(
+      'remoteAuth.identity needs a remote on MCP 2026-07-28, set as transportOptions.protocolVersion "2026-07-28" ' +
+        '("auto" would send a grant to a remote before knowing it serves that revision): a session would be opened ' +
+        'for one identity and refused for the others',
+      'UNSUPPORTED_REMOTE_AUTH',
+    );
   }
 
   /** The headers every request to the remote carries: `transportOptions.headers` and static `remoteAuth` credentials. */

@@ -20,7 +20,8 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-function fakeRemoteWithAuthServer() {
+/** `stateless` makes the remote answer `server/discover` for MCP 2026-07-28. */
+function fakeRemoteWithAuthServer({ stateless = false } = {}) {
   const tokenForms: URLSearchParams[] = [];
   const mcpAuthorizations: Array<string | null> = [];
   const mcpProofs: Array<string | null> = [];
@@ -63,19 +64,23 @@ function fakeRemoteWithAuthServer() {
       },
       'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] },
       'tools/call': { content: [{ type: 'text', text: 'ok' }] },
+      ...(stateless && { 'server/discover': { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } } }),
     };
     return json({ jsonrpc: '2.0', id: message.id, result: results[message.method] ?? {} });
   });
   return { tokenForms, mcpAuthorizations, mcpProofs };
 }
 
-function connectRequest(auth: McpRemoteAuthConfig): McpConnectRequest {
+function connectRequest(
+  auth: McpRemoteAuthConfig,
+  protocolVersion?: 'legacy' | '2026-07-28' | 'auto',
+): McpConnectRequest {
   return {
     appId: 'status',
     name: 'status',
     transportType: 'http',
     url: REMOTE,
-    transportOptions: { fallbackToSSE: false },
+    transportOptions: { fallbackToSSE: false, protocolVersion },
     auth,
   };
 }
@@ -119,14 +124,14 @@ describe("McpClientService: remoteAuth: { mode: 'wag' }", () => {
   });
 
   it("passes each call's auth info to remoteAuth.identity and asks a token per identity", async () => {
-    const { mcpAuthorizations } = fakeRemoteWithAuthServer();
+    const { mcpAuthorizations } = fakeRemoteWithAuthServer({ stateless: true });
     const assertion = jest.fn(async (request: RemoteWagAssertionRequest) => ({
       assertion: `wag-${request.identity}`,
       identity: request.identity,
     }));
 
     await service.connect(
-      connectRequest({ mode: 'wag', assertion, identity: (authInfo) => authInfo?.clientId ?? 'gateway' }),
+      connectRequest({ mode: 'wag', assertion, identity: (authInfo) => authInfo?.clientId ?? 'gateway' }, '2026-07-28'),
     );
     await service.callTool('status', 'echo', {}, { authInfo: { clientId: 'tenant-a' } });
     await service.callTool('status', 'echo', {}, { authInfo: { clientId: 'tenant-b' } });
@@ -185,13 +190,13 @@ describe("McpClientService: remoteAuth: { mode: 'wag' }", () => {
   });
 
   it("does not open the circuit breaker for other callers when one caller's identity is refused", async () => {
-    fakeRemoteWithAuthServer();
+    fakeRemoteWithAuthServer({ stateless: true });
     const assertion = jest.fn(async (request: RemoteWagAssertionRequest) => {
       if (request.identity === 'tenant-refused') throw new Error('no grant for this tenant');
       return { assertion: `wag-${request.identity}`, identity: request.identity };
     });
     await service.connect(
-      connectRequest({ mode: 'wag', assertion, identity: (authInfo) => authInfo?.clientId ?? 'gateway' }),
+      connectRequest({ mode: 'wag', assertion, identity: (authInfo) => authInfo?.clientId ?? 'gateway' }, '2026-07-28'),
     );
 
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -204,6 +209,31 @@ describe("McpClientService: remoteAuth: { mode: 'wag' }", () => {
       service.callTool('status', 'echo', {}, { authInfo: { clientId: 'tenant-ok' } }),
     ).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
     expect(service.getCircuitBreakerStatus('status')?.state).toBe('closed');
+  });
+
+  it.each([undefined, 'legacy', 'auto'] as const)(
+    'refuses remoteAuth.identity with protocolVersion %s before asking for a grant or probing the remote',
+    async (protocolVersion) => {
+      const { tokenForms, mcpAuthorizations } = fakeRemoteWithAuthServer({ stateless: true });
+      const assertion = jest.fn(async () => 'wag-1');
+
+      await expect(
+        service.connect(connectRequest({ mode: 'wag', assertion, identity: () => 'tenant-a' }, protocolVersion)),
+      ).rejects.toMatchObject({ originalError: { code: 'UNSUPPORTED_REMOTE_AUTH' } });
+
+      expect(assertion).not.toHaveBeenCalled();
+      expect(tokenForms).toHaveLength(0);
+      expect(mcpAuthorizations).toHaveLength(0);
+      expect(service.isConnected('status')).toBe(false);
+    },
+  );
+
+  it('still opens a session for remoteAuth wag without identity', async () => {
+    fakeRemoteWithAuthServer();
+
+    await service.connect(connectRequest({ mode: 'wag', assertion: async () => 'wag-1' }, 'legacy'));
+
+    expect(service.isConnected('status')).toBe(true);
   });
 });
 
