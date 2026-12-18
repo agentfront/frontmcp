@@ -135,6 +135,32 @@ class GuardedJob extends JobContext {
   }
 }
 
+/** Whether the custom `execute` rule of `revocable_job` refuses, and how often it was asked. */
+let revoked = false;
+let revocableChecks = 0;
+let revocableRuns = 0;
+
+@Job({
+  name: 'revocable_job',
+  inputSchema: {},
+  outputSchema: {},
+  permissions: [
+    {
+      action: 'execute',
+      custom: () => {
+        revocableChecks++;
+        return !revoked;
+      },
+    },
+  ],
+})
+class RevocableJob extends JobContext {
+  async execute() {
+    revocableRuns++;
+    return {};
+  }
+}
+
 @Job({ name: 'cached_job', inputSchema: {}, outputSchema: { cached: z.boolean() } })
 class CachedJob extends JobContext {
   async execute(): Promise<{ cached: boolean }> {
@@ -345,6 +371,7 @@ class WhoAmIFlow {}
     CountJob,
     FlakyJob,
     GuardedJob,
+    RevocableJob,
     CachedJob,
     StaleCacheJob,
     PaddedCacheJob,
@@ -563,6 +590,53 @@ describe('jobs:execute-job flow (#700)', () => {
       }),
     );
     delete auth.isWorkloadOwnerLive;
+  });
+
+  it('checks the execute permissions again after a wait for the WAG registry, and refuses when they now deny', async () => {
+    const sub = 'wag:acme-agents:agent-7';
+    const workload = { issuer: 'https://wip.acme.example', subject: 'agent-7', entry: 'acme-agents' };
+    const authInfo = { clientId: sub, user: { sub }, extra: { principal: { kind: 'machine', sub, workload } } };
+    // Live at the start; the attempt's first read fails, and the rule refuses by the time the registry answers
+    const live = jest
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('store down'))
+      .mockImplementation(async () => {
+        revoked = true;
+        return true;
+      });
+    const auth = scope.auth as unknown as { isWorkloadOwnerLive?: typeof live };
+    auth.isWorkloadOwnerLive = live;
+    revoked = false;
+    revocableChecks = 0;
+    revocableRuns = 0;
+    try {
+      await expect(manager.executeJob(jobNamed('revocable_job'), {}, { authInfo })).rejects.toBeInstanceOf(
+        JobNotAuthorizedError,
+      );
+
+      // At the start, before the attempt's wait, and after it
+      expect(revocableChecks).toBe(3);
+      expect(revocableRuns).toBe(0);
+      const [run] = await manager.listRuns({ jobId: 'revocable_job' });
+      expect(run).toEqual(
+        expect.objectContaining({
+          state: 'failed',
+          attempt: 1,
+          error: expect.objectContaining({ name: 'JobNotAuthorizedError' }),
+        }),
+      );
+
+      // Without a wait the attempt asks the rule once
+      revoked = false;
+      revocableChecks = 0;
+      live.mockReset().mockResolvedValue(true);
+      await manager.executeJob(jobNamed('revocable_job'), {}, { authInfo });
+      expect(revocableChecks).toBe(2);
+      expect(revocableRuns).toBe(1);
+    } finally {
+      delete auth.isWorkloadOwnerLive;
+    }
   });
 
   it("records a hook's answer as the job's result", async () => {

@@ -145,6 +145,30 @@ class WeeklyReportJob extends JobContext {
   }
 }
 
+/** The attempts of `audit-report` that started, in order, and whether its custom `execute` rule refuses. */
+const auditAttempts: number[] = [];
+let auditRevoked = false;
+
+/** The twin of `weekly-report` with a custom `execute` rule, which `revoke-audit-report` turns to refuse. */
+@Job({
+  name: 'audit-report',
+  description: 'Builds the audit report',
+  inputSchema: {},
+  outputSchema: { attempt: z.number() },
+  retry: { maxAttempts: 2, backoffMs: 4_000 },
+  permissions: [
+    { action: 'read', roles: ['registry-admin'] },
+    { action: 'execute', custom: () => !auditRevoked },
+  ],
+})
+class AuditReportJob extends JobContext {
+  async execute() {
+    auditAttempts.push(this.attempt);
+    if (this.attempt < 2) throw new Error(`attempt ${this.attempt} failed`);
+    return { attempt: this.attempt };
+  }
+}
+
 /** The detached twin of `nightly-report`: it runs in a process of its own, so its attempts go to the run's logs. */
 @Job({
   name: 'nightly-report-detached',
@@ -231,10 +255,22 @@ class ReviewChecksTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'revoke-audit-report',
+  description: "Make audit-report's custom execute rule refuse, or allow again",
+  inputSchema: { revoked: z.boolean() },
+})
+class RevokeAuditReportTool extends ToolContext {
+  async execute({ revoked }: { revoked: boolean }) {
+    auditRevoked = revoked;
+    return { revoked };
+  }
+}
+
 @Tool({ name: 'report-attempts', description: 'The attempts of nightly-report that started', inputSchema: {} })
 class ReportAttemptsTool extends ToolContext {
   async execute() {
-    return { attempts: [...startedAttempts], weeklyAttempts: [...weeklyAttempts] };
+    return { attempts: [...startedAttempts], weeklyAttempts: [...weeklyAttempts], auditAttempts: [...auditAttempts] };
   }
 }
 
@@ -261,7 +297,7 @@ class PolicyServiceTool extends ToolContext {
   id: 'wag-work',
   name: 'WAG work',
   events: [reportReady, ledgerChanged, noticePosted, reviewPosted],
-  jobs: [NightlyReportJob, WeeklyReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
+  jobs: [NightlyReportJob, WeeklyReportJob, AuditReportJob, NightlyReportDetachedJob, CollectStepJob, SummaryStepJob],
   workflows: [NightlyPipelineWorkflow],
   tools: [
     PublishReportTool,
@@ -269,6 +305,7 @@ class PolicyServiceTool extends ToolContext {
     PostReviewTool,
     HoldNextReviewCheckTool,
     ReviewChecksTool,
+    RevokeAuditReportTool,
     ReportAttemptsTool,
     LedgerChecksTool,
     PolicyServiceTool,
