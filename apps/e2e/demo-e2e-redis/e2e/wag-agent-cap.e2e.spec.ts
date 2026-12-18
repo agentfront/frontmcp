@@ -68,7 +68,7 @@ describeWithRedis('WAG agent cap on Redis', () => {
 
     const first = await redeem(await grant('agent-new'));
     expect(first.status).toBe(200);
-    expect(await client?.get(COUNT_KEY)).toBe('1');
+    expect(await client?.get(COUNT_KEY)).toBe('1:1');
     expect(await client?.get(`${KEY_PREFIX}wag-agent:platform:${sha256Base64url('agent-new')}`)).toBe('admitted');
     expect(await client?.ttl(`${KEY_PREFIX}wag-agent:platform:${sha256Base64url('agent-new')}`)).toBe(-1);
 

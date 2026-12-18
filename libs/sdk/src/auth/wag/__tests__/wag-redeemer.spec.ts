@@ -119,6 +119,7 @@ function redeemerWith(
       now: () => deps.clock.seconds * 1000,
       tracer: capturingTracer(spans),
       ...(deps.registry !== undefined && { registry: deps.registry }),
+      ...(deps.sharedAgentStore !== undefined && { sharedAgentStore: deps.sharedAgentStore }),
       ...(deps.limiter !== undefined && { limiter: deps.limiter }),
       ...(deps.verifierDeps !== undefined && { verifierDeps: deps.verifierDeps }),
     },
@@ -228,6 +229,29 @@ describe('WagRedeemer replay', () => {
     const { redeemer } = redeemerWith({ clock: { seconds: iat }, store: async () => noConditionalWrite });
     const result = await redeemer.redeem(request(await grantAt(iat, iat + 60)));
     expect(result).toMatchObject({ refusal: { status: 503 } });
+  });
+
+  it('admits agents under maxAgents through the shared store when replay is kept per instance', async () => {
+    const iat = Math.floor(Date.now() / 1000);
+    const shared = await memory();
+    const instance = () =>
+      redeemerWith({
+        clock: { seconds: iat },
+        entry: { maxAgents: 1 },
+        store: memory,
+        sharedAgentStore: async () => shared,
+      }).redeemer;
+    const [first, second] = [instance(), instance()];
+
+    expect(await first.redeem(request(await grantAt(iat, iat + 60, { sub: 'agent-a', jti: 'a' })))).toMatchObject({
+      token: { access_token: 'signed-token' },
+    });
+    expect(await second.redeem(request(await grantAt(iat, iat + 60, { sub: 'agent-b', jti: 'b' })))).toMatchObject({
+      refusal: { status: 400 },
+    });
+    expect(await second.redeem(request(await grantAt(iat, iat + 60, { sub: 'agent-a', jti: 'c' })))).toMatchObject({
+      token: { access_token: 'signed-token' },
+    });
   });
 });
 
@@ -615,5 +639,18 @@ describe('bindStaticWagEntries', () => {
     await expect(bindStaticWagEntries(setup, [{ ...entry, issuer: 'https://other.example.com' }])).rejects.toThrow(
       /already bound/,
     );
+  });
+
+  it('with allowPerInstanceReplay, lets only one of two instances starting at once with other settings use an id', async () => {
+    const store = await kvBindingStore();
+    const instance = () => ({ store, allowPerInstanceReplay: true, logger: new CapturingLogger() });
+    const outcomes = await Promise.allSettled([
+      bindStaticWagEntries(instance(), [entry]),
+      bindStaticWagEntries(instance(), [{ ...entry, issuer: 'https://other.example.com' }]),
+    ]);
+    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.find((outcome) => outcome.status === 'rejected')).toMatchObject({
+      reason: expect.objectContaining({ message: expect.stringMatching(/already bound/) }),
+    });
   });
 });

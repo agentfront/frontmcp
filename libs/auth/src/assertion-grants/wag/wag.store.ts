@@ -16,7 +16,8 @@ export type WagStore = Pick<
 export const WAG_AGENT_KEY_PREFIX = 'wag-agent:';
 
 /**
- * Where an entry's admitted agents are counted: `wag-agent-count:<entry id>`.
+ * Where an entry's admitted agents are counted: `wag-agent-count:<entry id>`, holding `<generation>:<count>`; each
+ * recount starts a new generation, so a recount write delayed past another recount never matches.
  * @experimental
  */
 export const WAG_AGENT_COUNT_KEY_PREFIX = 'wag-agent-count:';
@@ -45,12 +46,25 @@ export const WAG_AGENT_REPAIR_INTERVAL_SECONDS = 30;
  */
 export const WAG_ENTRY_BINDING_KEY_PREFIX = 'wag-entry:';
 
+/** How long a binding recorded without a conditional write settles before it is read back, in milliseconds. */
+const BINDING_SETTLE_MS = 500;
+
 /** The value of an agent record once the agent is admitted. */
 const ADMITTED = 'admitted';
 /** The value prefix of an agent record a request is still admitting. */
 const RESERVING_PREFIX = 'reserving:';
 /** How many times a recount retries when the count moves under it. */
 const REPAIR_ATTEMPTS = 3;
+/** How many times counting a new agent retries when other admissions change the count first. */
+const COUNT_ATTEMPTS = 32;
+/** `<generation>:<count>`, or a bare count written before generations. */
+const AGENT_COUNT_PATTERN = /^(\d+)(?::(\d+))?$/;
+
+/** An entry's agent count, and the generation of the recount that last wrote it. */
+interface AgentCount {
+  generation: number;
+  count: number;
+}
 
 /**
  * Store `key` only where it is absent, and say whether this call stored it; a storage failure throws.
@@ -90,6 +104,26 @@ export async function admitWagAgent(
 }
 
 /**
+ * Admit an agent through a store without conditional writes (KV) that every instance shares, without a lock: a known
+ * agent always, a new one while fewer than `maxAgents` agent records are listed. Agents admitted at the same moment on
+ * other instances, or not listed yet by an eventually consistent store, can pass `maxAgents` by their number.
+ * @experimental
+ */
+export async function admitWagAgentWithoutLock(
+  store: WagStore,
+  entryId: string,
+  sub: string,
+  maxAgents: number,
+): Promise<'admitted' | 'limit'> {
+  const agentKey = `${WAG_AGENT_KEY_PREFIX}${entryId}:${sha256Base64url(sub)}`;
+  if ((await store.get(agentKey)) !== null) return 'admitted';
+  const known = await store.keys(`${WAG_AGENT_KEY_PREFIX}${entryId}:*`);
+  if (known.length >= maxAgents) return 'limit';
+  await store.set(agentKey, ADMITTED);
+  return 'admitted';
+}
+
+/**
  * Take back the increments of an entry's agent count that have no live agent record, at most once per
  * {@link WAG_AGENT_REPAIR_INTERVAL_SECONDS}; the count never drops below the agents admitted or being admitted.
  * @returns whether the count was lowered below `maxAgents`
@@ -101,19 +135,23 @@ export async function repairWagAgentCount(store: WagStore, entryId: string, maxA
   const startedAt = Date.now();
   const countKey = `${WAG_AGENT_COUNT_KEY_PREFIX}${entryId}`;
   // The count is read before the records: an increment it holds has its record written already
-  const observed = parseCount(await store.get(countKey));
+  const observedRaw = await store.get(countKey);
+  const observed = parseAgentCount(observedRaw);
   if (observed === undefined) return false;
   const recordKeys = await store.keys(`${WAG_AGENT_KEY_PREFIX}${entryId}:*`);
   const records = recordKeys.length === 0 ? [] : await store.mget(recordKeys);
-  const leaked = observed - records.filter((value) => value !== null).length;
+  const leaked = observed.count - records.filter((value) => value !== null).length;
   if (leaked <= 0) return false;
   for (let attempt = 0; attempt < REPAIR_ATTEMPTS; attempt++) {
     // A recount that outlives its period could overlap the next one and take the same increments back twice
     if (Date.now() - startedAt > (WAG_AGENT_REPAIR_INTERVAL_SECONDS * 1000) / 2) return false;
-    const current = attempt === 0 ? observed : parseCount(await store.get(countKey));
-    if (current === undefined || current < observed) return false;
-    const repaired = current - leaked;
-    if (await compareAndSet(store, countKey, String(current), String(repaired))) return repaired < maxAgents;
+    const currentRaw = attempt === 0 ? observedRaw : await store.get(countKey);
+    const current = parseAgentCount(currentRaw);
+    if (currentRaw === null || current === undefined) return false;
+    // Another recount since the observation started a new generation: its count describes other agents
+    if (current.generation !== observed.generation || current.count < observed.count) return false;
+    const repaired = { generation: current.generation + 1, count: current.count - leaked };
+    if (await compareAndSet(store, countKey, currentRaw, formatAgentCount(repaired))) return repaired.count < maxAgents;
   }
   return false;
 }
@@ -134,7 +172,11 @@ async function reserveAndCount(
   }
   const countKey = `${WAG_AGENT_COUNT_KEY_PREFIX}${entryId}`;
   try {
-    const count = await store.incr(countKey);
+    const count = await countNewAgent(store, countKey);
+    if (count === undefined) {
+      await releaseReservation(store, agentKey, reservation);
+      return 'pending';
+    }
     if (count > maxAgents) {
       await releaseReservation(store, agentKey, reservation);
       return 'over';
@@ -152,9 +194,32 @@ function isReservation(value: string): boolean {
   return value.startsWith(RESERVING_PREFIX);
 }
 
-function parseCount(value: string | null): number | undefined {
-  if (value === null || !/^-?\d+$/.test(value)) return undefined;
-  return Number(value);
+/** Add one to an entry's agent count in its generation; undefined when other admissions kept changing it first. */
+async function countNewAgent(store: WagStore, countKey: string): Promise<number | undefined> {
+  for (let attempt = 0; attempt < COUNT_ATTEMPTS; attempt++) {
+    const raw = await store.get(countKey);
+    if (raw === null) {
+      // Start at zero and count by compare-and-set, as a read-back cannot tell which caller created the count
+      await claimWagKeyWithValue(store, countKey, formatAgentCount({ generation: 0, count: 0 }));
+      continue;
+    }
+    const current = parseAgentCount(raw);
+    if (current === undefined) throw new Error(`The WAG agent count ${countKey} is malformed`);
+    const next = { generation: current.generation, count: current.count + 1 };
+    if (await compareAndSet(store, countKey, raw, formatAgentCount(next))) return next.count;
+  }
+  return undefined;
+}
+
+function parseAgentCount(value: string | null): AgentCount | undefined {
+  const match = value === null ? null : AGENT_COUNT_PATTERN.exec(value);
+  if (!match) return undefined;
+  if (match[2] === undefined) return { generation: 0, count: Number(match[1]) };
+  return { generation: Number(match[1]), count: Number(match[2]) };
+}
+
+function formatAgentCount({ generation, count }: AgentCount): string {
+  return `${generation}:${count}`;
 }
 
 async function compareAndSet(store: WagStore, key: string, expected: string, value: string): Promise<boolean> {
@@ -202,18 +267,27 @@ export async function bindWagEntry(store: WagStore, binding: WagEntryBinding): P
 }
 
 /**
- * For a store without a conditional write: compare a static entry's binding with the recorded one, and record it where
- * there is none. Not atomic: two instances that start at once with other settings for one id are not told apart.
+ * For a store without a conditional write: compare a static entry's binding with the recorded one, or record it where
+ * there is none and read it back after `settleMs`, so an instance whose binding another one overwrote refuses it. Not
+ * atomic: two instances that each read back their own binding before the other writes are not told apart.
  * @returns a description of the recorded binding when it differs
  * @experimental
  */
-export async function checkWagEntryBinding(store: WagStore, binding: WagEntryBinding): Promise<string | undefined> {
+export async function checkWagEntryBinding(
+  store: WagStore,
+  binding: WagEntryBinding,
+  settleMs = BINDING_SETTLE_MS,
+): Promise<string | undefined> {
   const key = `${WAG_ENTRY_BINDING_KEY_PREFIX}${binding.id}`;
   const value = canonicalBinding(binding);
-  const recorded = await store.get(key);
+  let recorded = await store.get(key);
   if (recorded === null) {
     await store.set(key, value);
-    return undefined;
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    recorded = await store.get(key);
+    if (recorded === null) {
+      throw new Error(`The binding of WAG entry '${binding.id}' was not found after it was recorded`);
+    }
   }
   return recorded === value ? undefined : recorded;
 }

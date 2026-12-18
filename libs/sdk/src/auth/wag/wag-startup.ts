@@ -198,8 +198,8 @@ export async function bindStaticWagEntries(setup: WagBindingSetup, entries: read
         warned = true;
         setup.logger.warn(
           'auth.assertionGrants.allowPerInstanceReplay: the token storage has no conditional write, so WAG entry ids ' +
-            'are checked against their recorded settings but not bound atomically; two instances that start at once ' +
-            'with other settings for one id are not told apart',
+            'are recorded without a lock and read back; two instances that start at the same moment with other ' +
+            'settings for one id may still both use it',
         );
       }
       conflict = await checkWagEntryBinding(setup.store, binding);
