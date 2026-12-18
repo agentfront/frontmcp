@@ -533,6 +533,28 @@ describe('work a WAG principal owns', () => {
       }
     });
 
+    it('time out an attempt whose registry read settles only after its timeout, its job never started', async () => {
+      const isLive = jest
+        .spyOn(registry, 'isLive')
+        .mockResolvedValueOnce(true)
+        .mockImplementation(() => new Promise((live) => setTimeout(() => live(true), 2_500)));
+      try {
+        const store = new MemoryJobStateStore();
+        const run = storedRun('timed_report', { maxAttempts: 1 });
+        await store.createRun(run);
+
+        await managerFor(store).runDetached(run.runId);
+
+        expect(started).toEqual([]);
+        await expect(store.getRun(run.runId)).resolves.toMatchObject({
+          state: 'timed_out',
+          error: { name: 'JobTimeoutError' },
+        });
+      } finally {
+        isLive.mockRestore();
+      }
+    });
+
     it('end a run that waits for the registry once the entry is refused, without starting it', async () => {
       const isLive = jest.spyOn(registry, 'isLive').mockImplementationOnce(async () => {
         await registry.disable(ADMIN, STORED.entry);

@@ -10,7 +10,7 @@ import { resolvePrincipal } from '../common/utils/principal.utils';
 import { isWorkloadOwnerLive, workloadEntryOf, workloadOwnerOf } from '../common/utils/workload-owner.utils';
 import { WorkloadEntryDisabledError } from '../errors';
 import type { JobExecutionManager } from './execution/job-execution.manager';
-import { abortableDelay } from './job-attempt';
+import { abortableDelay, untilAborted } from './job-attempt';
 import { JobPermissionGuard } from './job-permission.guard';
 import { type JobRunRecord, type WorkflowRunRecord } from './store/job-state.interface';
 
@@ -75,7 +75,7 @@ export async function assertRunOwnerLive(auth: unknown, owner: RunOwnerRef): Pro
   if (!(await isWorkloadOwnerLive(auth, workloadOwner))) throw new WorkloadEntryDisabledError();
 }
 
-/** Run a WAG owner check until it is made, waiting longer each time the registry can't be read; `signal` stops it. */
+/** Run a WAG owner check until it is made, backing off while the registry can't be read; `signal` stops it mid-check. */
 export async function untilOwnerChecked(
   check: () => Promise<void>,
   signal: AbortSignal,
@@ -83,10 +83,11 @@ export async function untilOwnerChecked(
 ): Promise<void> {
   for (let waitMs = OWNER_RECHECK_MS; ; waitMs = Math.min(waitMs * 2, MAX_OWNER_RECHECK_MS)) {
     try {
-      await check();
+      await untilAborted(check(), signal);
       return;
     } catch (error) {
       if (error instanceof WorkloadEntryDisabledError) throw error;
+      if (signal.aborted) throw signal.reason;
       onWait(error, waitMs);
     }
     await abortableDelay(waitMs, signal);
