@@ -55,7 +55,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +12 KB: a caller named by the issuer of its subject (subjectIssuerOf, principalScopeIdentity) (#2026)
 // Then +5 KB: a client IP read in one spelling per address (normalizeIp) (#1975)
 // Then +16 KB: the tasks:update flow and TaskUpdateRefusedError (#2023)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_095_000;
+// Then +16 KB: the concurrent subscribe answer, EventSubscribeConflictError and the client resend (#2063)
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_111_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
