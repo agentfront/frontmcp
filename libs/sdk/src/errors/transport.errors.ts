@@ -315,10 +315,7 @@ export class ServerAddressRequiredError extends InternalMcpError {
   }
 }
 
-/**
- * Transparent mode whose allowed hosts name more than one host, with no configured audience: the audience a token must
- * name would be the address of whichever listed host the request names, so a token for any of them would be accepted.
- */
+/** Transparent mode whose allowed hosts name several hosts, with no configured token audience. */
 export class TransparentAudienceRequiredError extends InternalMcpError {
   constructor(hosts: readonly string[]) {
     super(

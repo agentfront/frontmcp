@@ -10,10 +10,7 @@ export function issuingServerClaim(serverName: string | undefined): Record<strin
 export interface IssuingServerCheck {
   /** This server's `info.name`. */
   serverName: string | undefined;
-  /**
-   * Whether the server a token names is not checked: servers that share an issuer on purpose (`local.issuer`). Another
-   * configured address (`FRONTMCP_PUBLIC_URL`, `expectedAudience`, allowed hosts) does not make servers share tokens.
-   */
+  /** Whether the server a token names is not checked: only servers that share `local.issuer` on purpose. */
   addressConfigured: boolean;
 }
 
