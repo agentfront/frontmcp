@@ -2,7 +2,7 @@
  * The audience a transparent-mode token must name, from the server's configuration only (#1393).
  */
 
-import { deriveExpectedAudience } from '@frontmcp/auth';
+import { ambiguousAudienceHosts, deriveExpectedAudience, type TransparentAudienceConfig } from '@frontmcp/auth';
 import { getNodeEnv } from '@frontmcp/utils';
 
 import { defaultHttpPort, isPublicUrlPinned, normalizeEntryPrefix, type ScopeEntry } from '../common';
@@ -38,19 +38,21 @@ export function acceptsLoopbackAudience(): boolean {
   return nodeEnv === 'development' || nodeEnv === 'test';
 }
 
-/** The configured non-loopback hostnames (ports left out) a request could pick a transparent token audience from. */
-export function requestChosenAudienceHosts(options: TransparentAudienceOptions, scope: ScopeEntry): string[] {
-  if (options.expectedAudience || options.audienceFromRequestHost || isPublicUrlPinned()) {
-    return [];
-  }
-  const names = (checkedAllowedHosts(scope) ?? []).map(hostnameOf);
-  return [...new Set(names.filter((name) => name !== '' && !isLoopbackAddress(name)))];
+/** The audience configuration of a transparent server, with the hostnames its checked allowed hosts name. */
+function audienceConfig(options: TransparentAudienceOptions, scope: ScopeEntry): TransparentAudienceConfig {
+  const hostnames = (checkedAllowedHosts(scope) ?? []).map(hostnameOf).filter((name) => !isLoopbackAddress(name));
+  return {
+    expectedAudience: options.expectedAudience,
+    audienceFromRequestHost: options.audienceFromRequestHost,
+    publicUrlPinned: isPublicUrlPinned(),
+    allowedHostnames: hostnames,
+  };
 }
 
 /** Refuse to start transparent mode whose allowed hosts name several hosts and nothing else sets the audience. */
 export function assertTransparentAudienceConfigured(options: TransparentAudienceOptions, scope: ScopeEntry): void {
-  const hosts = requestChosenAudienceHosts(options, scope);
-  if (hosts.length > 1) throw new TransparentAudienceRequiredError(hosts);
+  const hosts = ambiguousAudienceHosts(audienceConfig(options, scope));
+  if (hosts.length) throw new TransparentAudienceRequiredError(hosts);
 }
 
 /**
@@ -71,7 +73,7 @@ export function transparentTokenAudiences(
   if (
     isPublicUrlPinned() ||
     options.audienceFromRequestHost ||
-    (isAllowedHost(requestBaseUrl, scope) && requestChosenAudienceHosts(options, scope).length <= 1)
+    (isAllowedHost(requestBaseUrl, scope) && !ambiguousAudienceHosts(audienceConfig(options, scope)).length)
   ) {
     return deriveExpectedAudience(requestBaseUrl);
   }

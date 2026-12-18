@@ -641,6 +641,10 @@ export {
   ISSUING_SERVER_CLAIM,
   issuingServerClaim,
   type IssuingServerCheck,
+  // Transparent token audiences
+  ambiguousAudienceHosts,
+  requestChosenAudienceHosts,
+  type TransparentAudienceConfig,
   // Authorization ID
   deriveAuthorizationId,
   // Scope grants
