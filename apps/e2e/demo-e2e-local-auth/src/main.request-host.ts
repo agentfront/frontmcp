@@ -2,7 +2,7 @@
  * LOCAL-mode auth server for e2e/local-auth-request-host-checks.e2e.spec.ts. Its `info.name` comes from SERVER_NAME,
  * so one entry runs several servers that share JWT_SECRET. Two clients may use client_credentials: `machine-agent`
  * with a client secret, and `signing-agent` with private_key_jwt, its public key given as the JSON JWK in
- * SIGNING_AGENT_JWK. STRICT_REQUEST_HOST=1 sets `future.strictRequestHost`.
+ * SIGNING_AGENT_JWK. STRICT_REQUEST_HOST=1 sets `future.strictRequestHost`, EXPECTED_AUDIENCE `auth.expectedAudience`.
  */
 import { FrontMcp, LogLevel, type LocalDcrClient, type LocalDcrConfig } from '@frontmcp/sdk';
 
@@ -48,6 +48,7 @@ const dcr: LocalDcrConfig = {
     clientCredentials: true,
     allowedScopes: ['read'],
     dcr,
+    ...(process.env['EXPECTED_AUDIENCE'] && { expectedAudience: process.env['EXPECTED_AUDIENCE'] }),
   },
   transport: {
     sessionMode: 'stateful',

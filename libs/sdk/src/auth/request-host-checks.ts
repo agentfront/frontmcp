@@ -28,13 +28,14 @@ function hostnameOf(host: string): string {
   }
 }
 
-/** Local or remote mode with no configured address, while `future.strictRequestHost` is off. */
+/** Local or remote mode whose issuer follows any Host, while `future.strictRequestHost` is off. */
 export const CLIENT_ASSERTION_FROM_REQUEST_HOST_WARNING =
-  'Auth takes client assertions (private_key_jwt) for the address each request names, since this server names no ' +
-  "address: an assertion a client signed for another server's token endpoint is accepted when the request's Host " +
-  'names that server. Set FRONTMCP_PUBLIC_URL (or auth.local.issuer, auth.expectedAudience, or ' +
+  'Auth takes client assertions (private_key_jwt) for the address each request names, since nothing pins its ' +
+  "issuer: an assertion a client signed for another server's token endpoint is accepted when the request's Host " +
+  'names that server, with or without auth.expectedAudience. Set FRONTMCP_PUBLIC_URL (or auth.local.issuer, or ' +
   'security.dnsRebindingProtection.allowedHosts / FRONTMCP_ALLOWED_HOSTS), or set future: { strictRequestHost: true } ' +
-  'to refuse such assertions now (an assertion for a loopback address is still taken). 2.0 refuses them by default.';
+  'to take only assertions for the addresses auth.expectedAudience lists, and none without it (an assertion for a ' +
+  'loopback address is still taken). 2.0 refuses them by default.';
 
 /** Local or remote mode with a configured address but no `local.issuer`, while `future.strictRequestHost` is off. */
 export const ISSUING_SERVER_NOT_CHECKED_WARNING =

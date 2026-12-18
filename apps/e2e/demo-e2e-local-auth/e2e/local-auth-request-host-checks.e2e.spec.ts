@@ -3,7 +3,8 @@
  *
  * - A server that names no address takes a client assertion (private_key_jwt) for the token endpoint of the Host the
  *   request names, and says so at startup. With `future.strictRequestHost` it refuses one, apart from one for a
- *   loopback address.
+ *   loopback address. With `auth.expectedAudience` alone it does the same by default, and with the opt-in it takes only
+ *   an assertion for the address `expectedAudience` lists.
  * - A server with FRONTMCP_PUBLIC_URL and no `auth.local.issuer` accepts a token another server with the same
  *   JWT_SECRET issued for its address, and says so at startup. With `future.strictRequestHost` it refuses one.
  * - Behind a trusted proxy, an X-Forwarded-Proto that is not http or https is ignored.
@@ -21,6 +22,7 @@ const OTHER_HOST = 'billing.example.com';
 const PINNED_HOST = 'desk.example.com';
 const ASSERTION_NOTE = 'Auth takes client assertions (private_key_jwt) for the address each request names';
 const ISSUING_SERVER_NOTE = 'so it does not check which server issued a token';
+const REFUSED_NOTE = 'client assertion refused';
 
 let signingKey: CryptoKey;
 let signingJwk: string;
@@ -164,19 +166,25 @@ describe('local auth: what the request Host decides', () => {
   let unpinned: TestServer;
   let pinned: TestServer;
   let pinnedStrict: TestServer;
+  let audience: TestServer;
+  let audienceStrict: TestServer;
 
   beforeAll(async () => {
-    [open, openStrict, unpinned, pinned, pinnedStrict] = await startAll([
+    [open, openStrict, unpinned, pinned, pinnedStrict, audience, audienceStrict] = await startAll([
       startServer('Desk open', { FRONTMCP_TRUST_PROXY: 'true' }),
       startServer('Desk open strict', { STRICT_REQUEST_HOST: '1' }),
       startServer('Billing'),
       startServer('Desk pinned', { FRONTMCP_PUBLIC_URL: `http://${PINNED_HOST}` }),
       startServer('Desk pinned strict', { FRONTMCP_PUBLIC_URL: `http://${PINNED_HOST}`, STRICT_REQUEST_HOST: '1' }),
+      startServer('Desk audience', { EXPECTED_AUDIENCE: `http://${PINNED_HOST}` }),
+      startServer('Desk audience strict', { EXPECTED_AUDIENCE: `http://${PINNED_HOST}`, STRICT_REQUEST_HOST: '1' }),
     ]);
   }, 120000);
 
   afterAll(async () => {
-    await Promise.all([open, openStrict, unpinned, pinned, pinnedStrict].map((server) => server?.stop()));
+    await Promise.all(
+      [open, openStrict, unpinned, pinned, pinnedStrict, audience, audienceStrict].map((server) => server?.stop()),
+    );
   });
 
   describe('client assertions on a server that names no address', () => {
@@ -205,6 +213,40 @@ describe('local auth: what the request Host decides', () => {
     it('with future.strictRequestHost, takes an assertion for its loopback address', async () => {
       const host = `localhost:${openStrict.info.port}`;
       const answer = await assertionTokenRequest(openStrict, host, `http://${host}/oauth/token`);
+
+      expect(answer.status).toBe(200);
+    });
+
+    it('with future.strictRequestHost, notes no refused assertion for a request that carries none', async () => {
+      const before = notes(openStrict, REFUSED_NOTE).length;
+
+      await machineToken(openStrict, OTHER_HOST);
+
+      expect(notes(openStrict, REFUSED_NOTE)).toHaveLength(before);
+    });
+  });
+
+  describe('client assertions on a server with auth.expectedAudience alone', () => {
+    it('says at startup that it takes them for the address the request names, and not with the opt-in', () => {
+      expect(notes(audience, ASSERTION_NOTE)).toHaveLength(1);
+      expect(notes(audienceStrict, ASSERTION_NOTE)).toEqual([]);
+    });
+
+    it('by default, takes an assertion for the token endpoint of the Host the request names', async () => {
+      const answer = await assertionTokenRequest(audience, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+      expect(answer.status).toBe(200);
+    });
+
+    it('with future.strictRequestHost, refuses that assertion', async () => {
+      const answer = await assertionTokenRequest(audienceStrict, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+      expect(answer.status).toBe(401);
+      expect(JSON.parse(answer.body)).toMatchObject({ error: 'invalid_client' });
+    });
+
+    it('with future.strictRequestHost, takes an assertion for the address auth.expectedAudience lists', async () => {
+      const answer = await assertionTokenRequest(audienceStrict, OTHER_HOST, `http://${PINNED_HOST}/oauth/token`);
 
       expect(answer.status).toBe(200);
     });

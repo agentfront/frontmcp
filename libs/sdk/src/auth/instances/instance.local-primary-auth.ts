@@ -871,13 +871,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       getPinnedPublicUrl() === undefined &&
       !this.publicHostPinned;
     if (!followsRequest || !isOrchestratedMode(options) || options.expectedAudience === undefined) return issuer;
+    return [...new Set<string>([issuer, this.issuer, ...this.expectedAudienceIssuers()])];
+  }
+
+  /** The issuer of each address `expectedAudience` lists (local and remote mode): its origin plus the scope path. */
+  expectedAudienceIssuers(): string[] {
+    const options = this.options;
+    if (!isOrchestratedMode(options) || options.expectedAudience === undefined) return [];
     const listed = Array.isArray(options.expectedAudience) ? options.expectedAudience : [options.expectedAudience];
-    const accepted = new Set<string>([issuer, this.issuer]);
-    for (const audience of listed) {
+    return listed.flatMap((audience) => {
       const origin = originOf(audience);
-      if (origin) accepted.add(`${origin}${this.scope.fullPath}`);
-    }
-    return [...accepted];
+      return origin ? [`${origin}${this.scope.fullPath}`] : [];
+    });
   }
 
   /**
@@ -886,12 +891,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * mode) or allowed hosts.
    */
   addressFollowsRequest(): boolean {
-    const options = this.options;
-    if (this.configuredIssuer(options) !== undefined || getPinnedPublicUrl() !== undefined || this.publicHostPinned) {
-      return false;
-    }
-    if (isOrchestratedMode(options) && options.expectedAudience !== undefined) return false;
-    return !checkedAllowedHosts(this.scope)?.length;
+    if (!this.issuerFollowsAnyHost()) return false;
+    return !(isOrchestratedMode(this.options) && this.options.expectedAudience !== undefined);
+  }
+
+  /** Whether the issuer follows any Host: no `local.issuer`, FRONTMCP_PUBLIC_URL or _HOST, or allowed hosts. */
+  issuerFollowsAnyHost(): boolean {
+    if (this.configuredIssuer(this.options) !== undefined || getPinnedPublicUrl() !== undefined) return false;
+    return !this.publicHostPinned && !checkedAllowedHosts(this.scope)?.length;
   }
 
   /**

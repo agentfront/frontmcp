@@ -174,8 +174,24 @@ describe('a server that takes client assertions for the address the request name
     expect(found[0]).toContain('future: { strictRequestHost: true }');
   });
 
+  it('warns with auth.expectedAudience alone, since it does not pin the issuer', async () => {
+    const found = await startupWarnings(
+      config({ mode: 'local', expectedAudience: 'https://mcp.example.com' } as never),
+      CLIENT_ASSERTION_FROM_REQUEST_HOST_WARNING,
+    );
+
+    expect(found).toHaveLength(1);
+  });
+
   it.each<[string, () => FrontMcpConfigInput]>([
     ['future.strictRequestHost', () => config({ mode: 'local' }, { future: { strictRequestHost: true } })],
+    [
+      'future.strictRequestHost and auth.expectedAudience',
+      () =>
+        config({ mode: 'local', expectedAudience: 'https://mcp.example.com' } as never, {
+          future: { strictRequestHost: true },
+        }),
+    ],
     [
       'a loopback bind',
       () => {
@@ -200,9 +216,9 @@ describe('a server that takes client assertions for the address the request name
 describe('clientAssertionsFollowRequestHost', () => {
   const server = (anyHost: boolean) => ({ acceptsAnyHostFromNetwork: () => anyHost }) as never;
   const scope = (mode: string, follows: boolean, strict = false) =>
-    ({ auth: { options: { mode }, addressFollowsRequest: () => follows, strictRequestHost: strict } }) as never;
+    ({ auth: { options: { mode }, issuerFollowsAnyHost: () => follows, strictRequestHost: strict } }) as never;
 
-  it('is true for local or remote mode whose address follows the request, on a listener or handler that takes any Host', () => {
+  it('is true for local or remote mode whose issuer follows any Host, on a listener or handler that takes any Host', () => {
     expect(clientAssertionsFollowRequestHost(server(true), [scope('local', true)])).toBe(true);
     expect(clientAssertionsFollowRequestHost(undefined, [scope('remote', true)])).toBe(true);
   });

@@ -684,9 +684,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
    * the issuer's origin, and the token endpoint as the authorization server metadata advertises it for this
    * request when the request's Host is the issuer's host. A Host naming another server never sets the audience.
    *
-   * With `future.strictRequestHost`, a server that names no address takes no assertion, apart from one for a loopback
-   * address (local development): its issuer follows the Host the client names, so an assertion a client signed for
-   * another server would match under that server's Host.
+   * With `future.strictRequestHost`, an issuer following any Host gives way to the addresses `expectedAudience` lists.
    */
   private clientAssertion(
     body: { client_assertion_type?: string; client_assertion?: string },
@@ -694,19 +692,29 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
   ): ClientAssertionInput {
     const { request } = this.rawInput;
     const issuer = localAuth.issuerFor(request);
-    if (localAuth.strictRequestHost && localAuth.addressFollowsRequest() && !isLoopbackUrl(issuer)) {
-      this.logger.warn(
-        'client assertion refused: this server names no address, so the audience an assertion must name would ' +
-          'follow the Host of the request (future.strictRequestHost). Set FRONTMCP_PUBLIC_URL, auth.local.issuer, ' +
-          'auth.expectedAudience or security.dnsRebindingProtection.allowedHosts.',
-      );
+    const issuers =
+      localAuth.strictRequestHost && localAuth.issuerFollowsAnyHost() && !isLoopbackUrl(issuer)
+        ? localAuth.expectedAudienceIssuers()
+        : [issuer];
+    if (issuers.length === 0) {
+      if (body.client_assertion !== undefined) {
+        this.logger.warn(
+          'client assertion refused: no configured address names the audience an assertion must name, so it would ' +
+            'follow the Host of the request (future.strictRequestHost). Set FRONTMCP_PUBLIC_URL, auth.local.issuer, ' +
+            'auth.expectedAudience (a URL) or security.dnsRebindingProtection.allowedHosts.',
+        );
+      }
       return { type: body.client_assertion_type, assertion: body.client_assertion, audiences: [] };
     }
     const tokenPath = `${oauthBasePath(this.scope)}/oauth/token`;
     const requestEndpoint = `${getRequestBaseUrl(request)}${tokenPath}`;
-    const issuerUrl = parseUrl(issuer);
-    const audiences = issuerUrl ? [`${issuerUrl.origin}${tokenPath}`, issuer] : [issuer];
-    if (issuerUrl && parseUrl(requestEndpoint)?.host === issuerUrl.host) audiences.push(requestEndpoint);
+    const requestHost = parseUrl(requestEndpoint)?.host;
+    const audiences = issuers.flatMap((named) => {
+      const namedUrl = parseUrl(named);
+      if (!namedUrl) return [named];
+      const endpoints = [`${namedUrl.origin}${tokenPath}`, named];
+      return namedUrl.host === requestHost ? [...endpoints, requestEndpoint] : endpoints;
+    });
     return { type: body.client_assertion_type, assertion: body.client_assertion, audiences };
   }
 }
