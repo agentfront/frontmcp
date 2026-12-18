@@ -31,6 +31,7 @@ import {
   settledWithin,
   toJobError,
   untilAborted,
+  untilOwnerChecked,
   willRetryJobAttempt,
   type JobAttemptOutcome,
   type JobAttemptResult,
@@ -40,13 +41,7 @@ import {
 } from '../job-attempt';
 import { jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
-import {
-  assertRunOwnerLive,
-  assertWorkloadCallerLive,
-  registrantRefOf,
-  untilOwnerChecked,
-  type RunOwnerRef,
-} from '../job-run-access';
+import { assertRunOwnerLive, assertWorkloadCallerLive, registrantRefOf, type RunOwnerRef } from '../job-run-access';
 import { runnerOf } from '../runner/job-runner';
 import { type JobRunProgress } from '../store/job-state.interface';
 

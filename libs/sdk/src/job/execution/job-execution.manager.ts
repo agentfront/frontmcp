@@ -33,6 +33,8 @@ import { type JobAdmissionGate } from '../job-admission';
 import {
   abortableDelay,
   cleanupTimeoutMs,
+  MAX_OWNER_RECHECK_MS,
+  OWNER_RECHECK_MS,
   retryDelayMs,
   runJobAttemptFlow,
   runJobCleanup,
@@ -49,8 +51,6 @@ import {
   assertRunOwnerLive,
   assertWorkloadCallerLive,
   jobRunUri,
-  MAX_OWNER_RECHECK_MS,
-  OWNER_RECHECK_MS,
   registrantRefOf,
   runOwnerOf,
   runOwnerRefOf,
