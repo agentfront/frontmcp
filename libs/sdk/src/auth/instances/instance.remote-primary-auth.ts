@@ -77,10 +77,7 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
     );
   }
 
-  /**
-   * Warn once at startup when the audience comes from allowed hosts that name several hosts: a token for any of them
-   * matches while `future.strictRequestHost` is off; with it, none does.
-   */
+  /** Warn once when the audience comes from allowed hosts that name several hosts. */
   private warnOfSeveralAllowedHosts(scope: ScopeEntry): void {
     if (this.options.expectedAudience || isPublicUrlPinned() || this.options.audienceFromRequestHost) return;
     const hostnames = severalAllowedHostnames(scope);

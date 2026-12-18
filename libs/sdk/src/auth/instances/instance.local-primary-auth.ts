@@ -758,10 +758,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.ready = this.initialize();
   }
 
-  /**
-   * A configured address other than `local.issuer` does not make this server check which server issued a token, so
-   * say so at startup while `future.strictRequestHost` is off.
-   */
+  /** Warn that a configured address other than `local.issuer` skips the issuing-server check. */
   private noteUncheckedIssuingServer(): void {
     if (this.strictRequestHost || !this.serverName) return;
     if (this.configuredIssuer(this.options) !== undefined || this.addressFollowsRequest()) return;

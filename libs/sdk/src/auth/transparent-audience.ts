@@ -33,10 +33,7 @@ export function acceptsLoopbackAudience(): boolean {
   return nodeEnv === 'development' || nodeEnv === 'test';
 }
 
-/**
- * The hostnames, loopback names left out, of the allowed hosts when they name more than one: such a list does not say
- * which of them is this server. Empty otherwise.
- */
+/** The non-loopback hostnames of the allowed hosts when there are several, else none. */
 export function severalAllowedHostnames(scope: ScopeEntry): string[] {
   const hostnames = nonLoopbackHostnames(checkedAllowedHosts(scope));
   return hostnames.length > 1 ? hostnames : [];

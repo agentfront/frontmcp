@@ -128,10 +128,7 @@ export function getRequestBaseUrl(req: ServerRequest, entryPath?: string) {
   return `${proto}://${host}${entryPath ?? ''}`;
 }
 
-/**
- * A forwarded scheme, only when it is `http` or `https`. Any other value (`https://other.example/#`) would be put in
- * front of the host as it is and change the host the URL names.
- */
+/** A forwarded scheme, only when it is `http` or `https`; anything else could change the host the URL names. */
 function forwardedScheme(value: string | string[] | undefined): string | undefined {
   const scheme = (Array.isArray(value) ? value[0] : value)?.trim().toLowerCase();
   return scheme === 'http' || scheme === 'https' ? scheme : undefined;

@@ -1,7 +1,4 @@
-/**
- * `future.strictRequestHost`: the 2.0 checks of what the request Host may decide, and the 1.x startup warnings while
- * it is off.
- */
+/** `future.strictRequestHost`: what the request Host may decide, and the warnings while it is off. */
 
 import type { ScopeEntry } from '../common';
 import { isLoopbackAddress } from '../server/security/resolve-allowed-hosts';

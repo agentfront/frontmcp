@@ -20,11 +20,7 @@ export function addressFollowsRequestHost(server: FrontMcpServer, scopes: readon
   return scopes.some((scope) => orchestratedAuthOf(scope)?.addressFollowsRequest?.() === true);
 }
 
-/**
- * Whether a local or remote scope takes client assertions for the address the request names: it has no configured
- * address and `future.strictRequestHost` is off. `server` is the listener `start()` opens, which must accept any Host
- * from the network; a handler a platform calls (`server` undefined) accepts any Host it is given.
- */
+/** Whether a local or remote scope with no configured address takes client assertions for any Host it is given. */
 export function clientAssertionsFollowRequestHost(
   server: FrontMcpServer | undefined,
   scopes: readonly ScopeEntry[],
