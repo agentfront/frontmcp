@@ -1,5 +1,6 @@
 import {
   admitWagAgent,
+  admitWagAgentWithoutLock,
   claimWagKey,
   parseWagScope,
   runWagPolicy,
@@ -93,6 +94,8 @@ export interface WagRedeemerDeps {
   logger: FrontMcpLogger;
   /** The replay record, agent cap and entry binding store; never falls back to memory on a failure. */
   store: () => Promise<WagStore>;
+  /** With replay in memory: the shared token storage without conditional writes that admits agents, without a lock. */
+  sharedAgentStore?: () => Promise<WagStore | undefined>;
   /** The rate limiter of the per-entry budgets. */
   limiter: () => Promise<GuardManager>;
   /** Signs an access token's claims with this server's keys. */
@@ -284,8 +287,12 @@ export class WagRedeemer {
 
   private async admitAgent(store: WagStore, entry: WagGrantEntry, sub: string): Promise<void> {
     let admission: WagAgentAdmission;
+    const maxAgents = entry.maxAgents ?? Number.POSITIVE_INFINITY;
     try {
-      admission = await admitWagAgent(store, entry.id, sub, entry.maxAgents ?? Number.POSITIVE_INFINITY);
+      const shared = await this.deps.sharedAgentStore?.();
+      admission = shared
+        ? await admitWagAgentWithoutLock(shared, entry.id, sub, maxAgents)
+        : await admitWagAgent(store, entry.id, sub, maxAgents);
     } catch (error) {
       throw new WagRefusalError('replay_store_failed', { cause: error });
     }

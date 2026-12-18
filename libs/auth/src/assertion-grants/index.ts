@@ -188,6 +188,7 @@ export {
 } from './wag/wag.messages';
 export {
   admitWagAgent,
+  admitWagAgentWithoutLock,
   bindWagEntry,
   checkWagEntryBinding,
   claimWagKey,

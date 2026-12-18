@@ -1,14 +1,38 @@
 /**
  * A local-mode server that redeems Workload Authorization Grants with its token storage on Redis (REDIS_URL), so
  * several instances share one record of the used grants. WAG_JWKS holds the platform's public keys (JSON), and
- * WAG_MAX_AGENTS, when set, the entry's maxAgents.
+ * WAG_MAX_AGENTS, when set, the entry's maxAgents. WAG_WITHOUT_CONDITIONAL_WRITES=1 serves the storage without
+ * conditional writes, as Cloudflare KV, with allowPerInstanceReplay.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
+import { RedisStorageAdapter, StorageNotSupportedError, type SetOptions } from '@frontmcp/utils';
 
 import { SessionsApp } from './apps/sessions';
 
 const port = parseInt(process.env['PORT'] ?? '50300', 10);
 const maxAgents = process.env['WAG_MAX_AGENTS'];
+const redisUrl = process.env['REDIS_URL'] ?? 'redis://localhost:6379';
+const withoutConditionalWrites = process.env['WAG_WITHOUT_CONDITIONAL_WRITES'] === '1';
+
+/** Redis with no conditional write, as Cloudflare KV. */
+class StorageWithoutConditionalWrites extends RedisStorageAdapter {
+  override async set(key: string, value: string, options?: SetOptions): Promise<void> {
+    if (options?.ifNotExists || options?.ifExists) throw new StorageNotSupportedError('conditional set', 'kv-like');
+    return super.set(key, value, options);
+  }
+
+  override async setIfAbsent(): Promise<boolean> {
+    throw new StorageNotSupportedError('setIfAbsent', 'kv-like');
+  }
+
+  override async setIfEquals(): Promise<boolean> {
+    throw new StorageNotSupportedError('setIfEquals', 'kv-like');
+  }
+
+  override async deleteIfEquals(): Promise<boolean> {
+    throw new StorageNotSupportedError('deleteIfEquals', 'kv-like');
+  }
+}
 
 @FrontMcp({
   info: { name: 'Demo E2E Redis WAG', version: '0.1.0' },
@@ -18,8 +42,11 @@ const maxAgents = process.env['WAG_MAX_AGENTS'];
   auth: {
     mode: 'local',
     local: { issuer: 'https://mcp.wag-e2e.example.test' },
-    tokenStorage: { redis: { url: process.env['REDIS_URL'] ?? 'redis://localhost:6379', keyPrefix: 'wag-e2e:' } },
+    tokenStorage: withoutConditionalWrites
+      ? { adapter: new StorageWithoutConditionalWrites({ url: redisUrl, keyPrefix: 'wag-e2e:' }) }
+      : { redis: { url: redisUrl, keyPrefix: 'wag-e2e:' } },
     assertionGrants: {
+      allowPerInstanceReplay: withoutConditionalWrites,
       issuers: [
         {
           profile: 'wag',

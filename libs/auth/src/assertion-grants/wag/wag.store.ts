@@ -101,6 +101,26 @@ export async function admitWagAgent(
 }
 
 /**
+ * Admit an agent through a store without conditional writes (KV) that every instance shares, without a lock: a known
+ * agent always, a new one while fewer than `maxAgents` agent records are listed. Agents admitted at the same moment on
+ * other instances, or not listed yet by an eventually consistent store, can pass `maxAgents` by their number.
+ * @experimental
+ */
+export async function admitWagAgentWithoutLock(
+  store: WagStore,
+  entryId: string,
+  sub: string,
+  maxAgents: number,
+): Promise<'admitted' | 'limit'> {
+  const agentKey = `${WAG_AGENT_KEY_PREFIX}${entryId}:${sha256Base64url(sub)}`;
+  if ((await store.get(agentKey)) !== null) return 'admitted';
+  const known = await store.keys(`${WAG_AGENT_KEY_PREFIX}${entryId}:*`);
+  if (known.length >= maxAgents) return 'limit';
+  await store.set(agentKey, ADMITTED);
+  return 'admitted';
+}
+
+/**
  * Take back the increments of an entry's agent count that have no live agent record, at most once per
  * {@link WAG_AGENT_REPAIR_INTERVAL_SECONDS}; the count never drops below the agents admitted or being admitted.
  * @returns whether the count was lowered below `maxAgents`

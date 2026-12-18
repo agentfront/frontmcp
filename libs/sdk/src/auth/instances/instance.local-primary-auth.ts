@@ -2220,6 +2220,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** The store used WAG `jti` values and admitted agents are recorded in; set at startup. */
   private wagStore?: WagStore;
+  private wagSharedAgentStore?: WagStore;
   private wagRedeemerImpl?: WagRedeemer;
   /** The store-backed registry of `wag` entries (`auth.assertionGrants.registry`); set at startup. */
   private wagRegistryImpl?: WagRegistry;
@@ -2254,6 +2255,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       entries,
     );
     this.wagStore = store;
+    // Replay kept in memory next to a shared store without conditional writes (KV): agents are admitted there
+    if (
+      this.storageAdapter &&
+      store !== this.storageAdapter &&
+      !(this.storageAdapter instanceof MemoryStorageAdapter)
+    ) {
+      this.wagSharedAgentStore = this.storageAdapter;
+    }
     if (grants.registry) await this.initializeWagRegistry(wag, grants, store);
   }
 
@@ -2393,6 +2402,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           await this.ready;
           if (!this.wagStore) throw new Error('The WAG replay store is not ready');
           return this.wagStore;
+        },
+        sharedAgentStore: async () => {
+          await this.ready;
+          return this.wagSharedAgentStore;
         },
         limiter: () => this.ownRateLimiter(),
         sign: (claims) => this.signWagToken(claims),

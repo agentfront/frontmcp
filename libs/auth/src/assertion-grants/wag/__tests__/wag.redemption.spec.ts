@@ -13,6 +13,7 @@ import {
 } from '../wag.redemption';
 import {
   admitWagAgent,
+  admitWagAgentWithoutLock,
   bindWagEntry,
   checkWagEntryBinding,
   claimWagKey,
@@ -463,6 +464,19 @@ describe('admitWagAgent', () => {
       setIfAbsent: (key, value, options) => store.setIfAbsent(key, value, options),
     };
     await expect(admitWagAgent(noCompareAndSet, 'acme', 'agent', 1)).rejects.toBeInstanceOf(StorageNotSupportedError);
+  });
+});
+
+describe('admitWagAgentWithoutLock', () => {
+  it('admits up to maxAgents agents, keeps admitting a known one, and keeps them in the store', async () => {
+    const store = await memoryStore();
+    const set = jest.spyOn(store, 'set');
+    expect(await admitWagAgentWithoutLock(store, 'acme', 'first', 2)).toBe('admitted');
+    expect(await admitWagAgentWithoutLock(store, 'acme', 'second', 2)).toBe('admitted');
+    expect(await admitWagAgentWithoutLock(store, 'acme', 'third', 2)).toBe('limit');
+    expect(await admitWagAgentWithoutLock(store, 'acme', 'first', 2)).toBe('admitted');
+    expect(await admitWagAgentWithoutLock(store, 'other', 'third', 2)).toBe('admitted');
+    expect(set.mock.calls.every(([, , options]) => options === undefined)).toBe(true);
   });
 });
 
