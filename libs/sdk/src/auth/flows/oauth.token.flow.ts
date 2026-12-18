@@ -99,6 +99,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { LOOPBACK_NAMES } from '../../server/security/resolve-allowed-hosts';
 import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { redactingLogger } from '../wag/wag-log-redaction';
@@ -921,6 +922,10 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
    * The request's client assertion, and what its `aud` may name (RFC 7523 §3): the issuer, the token endpoint on
    * the issuer's origin, and the token endpoint as the authorization server metadata advertises it for this
    * request when the request's Host is the issuer's host. A Host naming another server never sets the audience.
+   *
+   * While nothing configures this server's address, its issuer follows the Host the client names, so an assertion a
+   * client signed for another server would match under that server's Host: such a server accepts no assertion, apart
+   * from one for a loopback address (local development).
    */
   private clientAssertion(
     body: { client_assertion_type?: string; client_assertion?: string },
@@ -928,6 +933,14 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
   ): ClientAssertionInput {
     const { request } = this.rawInput;
     const issuer = localAuth.issuerFor(request);
+    if (localAuth.addressFollowsRequest() && !isLoopbackUrl(issuer)) {
+      this.logger.warn(
+        'client assertion refused: this server names no address, so the audience an assertion must name would ' +
+          'follow the Host of the request. Set FRONTMCP_PUBLIC_URL, auth.local.issuer, auth.expectedAudience or ' +
+          'security.dnsRebindingProtection.allowedHosts.',
+      );
+      return { type: body.client_assertion_type, assertion: body.client_assertion, audiences: [] };
+    }
     const tokenPath = `${oauthBasePath(this.scope)}/oauth/token`;
     const requestEndpoint = `${getRequestBaseUrl(request)}${tokenPath}`;
     const issuerUrl = parseUrl(issuer);
@@ -935,6 +948,12 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     if (issuerUrl && parseUrl(requestEndpoint)?.host === issuerUrl.host) audiences.push(requestEndpoint);
     return { type: body.client_assertion_type, assertion: body.client_assertion, audiences };
   }
+}
+
+/** Whether `value` is a URL on a loopback name. */
+function isLoopbackUrl(value: string): boolean {
+  const host = parseUrl(value)?.hostname;
+  return host !== undefined && LOOPBACK_NAMES.includes(host);
 }
 
 /** A URL, or undefined when the value is not one. */

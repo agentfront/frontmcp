@@ -120,6 +120,18 @@ function codeExchange(code: string, extra: Record<string, string> = {}): Record<
 }
 
 describe('CIMD clients authenticate with private_key_jwt', () => {
+  const previousAllowedHosts = process.env['FRONTMCP_ALLOWED_HOSTS'];
+
+  // The server names its address, as a server that takes client assertions has to.
+  beforeAll(() => {
+    process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
+  });
+
+  afterAll(() => {
+    if (previousAllowedHosts === undefined) delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    else process.env['FRONTMCP_ALLOWED_HOSTS'] = previousAllowedHosts;
+  });
+
   it('serves the sign-in page to the client and exchanges its code for an assertion naming the token endpoint', async () => {
     const server = await localServer();
     const code = await authorizationCode(server);

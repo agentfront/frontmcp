@@ -1475,10 +1475,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (expectedAudience !== undefined && !audienceMatchesResource(payload.aud, expectedAudience)) {
         return { ok: false, error: 'Token audience does not match this resource', failure: 'wrong_audience' };
       }
+      // Only `local.issuer` says servers share an issuer on purpose. Any other configured address (FRONTMCP_PUBLIC_URL,
+      // expectedAudience, allowed hosts) still refuses a token another server named itself on: a sibling with the same
+      // key whose address follows the Host issues tokens for this server's address when asked under its Host.
       if (
         !acceptsIssuingServer(payload, {
           serverName: this.serverName,
-          addressConfigured: !this.addressFollowsRequest(),
+          addressConfigured: this.configuredIssuer(this.options) !== undefined,
         })
       ) {
         return { ok: false, error: 'Token was issued by another server' };
