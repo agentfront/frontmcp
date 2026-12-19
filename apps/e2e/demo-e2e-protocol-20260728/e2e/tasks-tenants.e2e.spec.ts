@@ -48,4 +48,30 @@ test.describe('protocol 2026-07-28 — tasks with auth.tenant', () => {
     });
     expect(own.json().result.taskId).toBe(taskId);
   });
+
+  test('keeps a task to the user who started it, though another user signed in through the same client', async ({
+    server,
+    auth,
+  }) => {
+    const client = { org_id: 'acme', azp: 'shared-desktop-client', client_id: 'shared-desktop-client' };
+    const nour = await auth.createToken({ sub: 'nour', scopes: ['anonymous'], claims: client });
+    const omar = await auth.createToken({ sub: 'omar', scopes: ['anonymous'], claims: client });
+    const created = await mcpStatelessFetch(server.info.baseUrl, {
+      method: 'tools/call',
+      id: 4,
+      params: { name: 'slow-job', arguments: { label: 'nour' } },
+      clientCapabilities: TASKS_EXT,
+      headers: { authorization: `Bearer ${nour}` },
+    });
+    const taskId = created.json().result.task.taskId as string;
+
+    const other = await mcpStatelessFetch(server.info.baseUrl, {
+      method: 'tasks/get',
+      id: 5,
+      params: { taskId },
+      clientCapabilities: TASKS_EXT,
+      headers: { authorization: `Bearer ${omar}` },
+    });
+    expect(other.json().error?.message).toBe('Task not found');
+  });
 });

@@ -176,12 +176,20 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     await outbox.sweepIfDue();
 
     const { subscriptionId, occurrence } = this.input;
+    let loaded: EventSubscriptionRecord[];
     if (subscriptionId === undefined) {
-      this.state.set('subscriptions', await subscriptions.store.listByEvent(occurrence.name));
-      return;
+      loaded = await subscriptions.store.listByEvent(occurrence.name);
+    } else {
+      const targeted = await subscriptions.store.get(subscriptionId);
+      loaded = targeted?.eventName === occurrence.name ? [targeted] : [];
     }
-    const targeted = await subscriptions.store.get(subscriptionId);
-    this.state.set('subscriptions', targeted?.eventName === occurrence.name ? [targeted] : []);
+    // One stored before owner keys had the tenant (`auth.tenant`) is ended, so its owner subscribes again
+    const served: EventSubscriptionRecord[] = [];
+    for (const subscription of loaded) {
+      if (!subscriptions.isStoredWithoutTenant(subscription)) served.push(subscription);
+      else await this.terminate(subscription, accessRevokedError(subscription.dialect));
+    }
+    this.state.set('subscriptions', served);
   }
 
   /** Leave out suspended subscriptions, and end one without expiry that stayed suspended too long. */

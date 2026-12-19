@@ -116,6 +116,11 @@ function canIdentifyCallers(scope: ScopeEntry): boolean {
   return authOptions !== undefined && !isPublicMode(authOptions);
 }
 
+/** Whether the server reads a tenant from its callers' tokens (`auth.tenant`), which subscription owner keys then have. */
+function keysByTenant(scope: ScopeEntry): boolean {
+  return (scope.auth?.options as { tenant?: unknown } | undefined)?.tenant !== undefined;
+}
+
 /** The key prefix of the server's subscriptions: its own, so servers that share a store never see each other's. */
 function storeKeyPrefixOf(scope: ScopeEntry, eventsConfig: EventsConfig): string {
   const configuredPrefix = eventsConfig.store?.keyPrefix;
@@ -181,6 +186,7 @@ async function enableWebhookDelivery(
     settings: eventsConfig.subscriptions,
     rotationGraceMs: webhook.rotationGraceMs,
     logger,
+    keysByTenant: keysByTenant(scope),
     // An end its owner did not ask for runs as a request of its own, not in the context of whichever request found it
     ended: (ending) =>
       scope.runFlow(
@@ -213,6 +219,7 @@ async function enableWebhookDelivery(
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
     reauthorize: (event, record) =>
       reauthorizeSubscriber({ scope, event, subscriber: record.subscriber, arguments: record.arguments }),
+    storedWithoutTenant: (record) => subscriptions.isStoredWithoutTenant(record),
     terminate: (record) =>
       terminateEventSubscription({
         subscriptions,

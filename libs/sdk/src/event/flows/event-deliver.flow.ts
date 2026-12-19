@@ -16,6 +16,7 @@ import {
 } from '../delivery/event-outbox';
 import { eventOutboundTargetOptions } from '../event-outbound';
 import type EventRegistry from '../event.registry';
+import { accessRevokedError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
@@ -95,6 +96,15 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     }
     const subscription = await this.subscriptions.store.get(delivery.subscriptionId);
     if (!subscription) {
+      this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+      return;
+    }
+    if (this.subscriptions.isStoredWithoutTenant(subscription)) {
+      // Stored before owner keys had the tenant (`auth.tenant`): ended, and nothing more is sent to it
+      const { outbox, metrics } = this.events;
+      const error = accessRevokedError(subscription.dialect);
+      const ending = { subscriptions: this.subscriptions, outbox, metrics, logger: this.logger, subscription, error };
+      await terminateEventSubscription(ending);
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;
     }

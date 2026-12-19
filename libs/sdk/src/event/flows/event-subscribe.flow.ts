@@ -19,6 +19,7 @@ import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-
 import { assertEventAuthorities } from '../event-gates';
 import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
+import { accessRevokedError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import { type EventSubscriptionRecord, type EventSubscriptionStatus } from '../subscription/event-subscription.store';
 import { deliveryStatusOf, type EventSubscriptions } from '../subscription/event-subscriptions';
 
@@ -234,7 +235,21 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     const identity = this.subscriptions.identityOf(owner.principalKey, url, event.name, this.state.required.arguments);
     this.subscriptions.sweepIfDue();
 
-    const existing = await this.subscriptions.store.get(identity.id);
+    let existing = await this.subscriptions.store.get(identity.id);
+    if (existing && this.subscriptions.isStoredWithoutTenant(existing)) {
+      // Stored before owner keys had the tenant (`auth.tenant`): ended, never taken over by this caller
+      const { outbox, metrics } = this.events;
+      const error = accessRevokedError(existing.dialect);
+      await terminateEventSubscription({
+        subscriptions: this.subscriptions,
+        outbox,
+        metrics,
+        logger: this.logger,
+        subscription: existing,
+        error,
+      });
+      existing = undefined;
+    }
     if (!existing) await this.subscriptions.expire(identity.id);
     this.state.set({ subscriptionId: identity.id, argumentsKey: identity.argumentsKey, existing });
   }
@@ -304,6 +319,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       active: true,
       status: reactivatedStatus(existing?.status),
       ...(replay && { replay }),
+      ...(this.subscriptions.keysByTenant && { tenantKeyed: true }),
     };
     await this.subscriptions.store.upsert(record);
     this.state.set('record', record);
