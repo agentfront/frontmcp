@@ -22,6 +22,8 @@ const port = parseInt(process.env['PORT'] ?? '3161', 10);
     mode: 'local',
     allowDefaultPublic: false,
     anonymousScopes: ['anonymous'],
+    // `TASKS_E2E_TENANT_CLAIM` reads the caller's tenant from that claim (`auth.tenant`)
+    ...(process.env['TASKS_E2E_TENANT_CLAIM'] && { tenant: process.env['TASKS_E2E_TENANT_CLAIM'] }),
   },
   elicitation: { enabled: true },
   tasks: {

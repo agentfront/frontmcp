@@ -25,6 +25,8 @@ const expectedAudience = process.env['IDP_EXPECTED_AUDIENCE'] || idpProviderUrl;
     expectedAudience,
     requiredScopes: [],
     allowAnonymous: false,
+    // `QUESTIONS_E2E_TENANT_CLAIM` reads the caller's tenant from that claim (`auth.tenant`)
+    ...(process.env['QUESTIONS_E2E_TENANT_CLAIM'] && { tenant: process.env['QUESTIONS_E2E_TENANT_CLAIM'] }),
   },
   // The test reads each inbox link from the server's piped stderr, which is no terminal
   elicitation: { enabled: true, persistent: { inboxLinks: 'stderr' } },

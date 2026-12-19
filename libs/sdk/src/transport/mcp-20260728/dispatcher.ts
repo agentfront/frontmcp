@@ -7,7 +7,7 @@
  * behaviour: method admission (removed methods now 404), the MRTR exchange,
  * and result decoration.
  */
-import { isAnonymousSubject } from '@frontmcp/auth';
+import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_ERROR_CODES,
@@ -17,7 +17,7 @@ import {
 } from '@frontmcp/protocol';
 import { sha256Hex } from '@frontmcp/utils';
 
-import { issuerSubjectKey, resolveIssuer } from '../../common/utils/issuer-subject.utils';
+import { issuerTenantSubjectKey, resolveIssuer } from '../../common/utils/issuer-subject.utils';
 import { type FrontMcpContext } from '../../context';
 import { InputRequiredSignal, MissingClientCapabilityError } from '../../errors';
 import { type Scope } from '../../scope';
@@ -115,8 +115,8 @@ export function resolvePrincipal(authInfo: Record<string, unknown> | undefined):
  * short-lived `requestState` but must NOT be mistaken for an identity that can
  * own a durable task. Anonymous callers resolve to `'anonymous'` so task
  * creation is refused rather than pooled across unrelated users. A signed-in
- * caller is its token's issuer and subject together (see {@link issuerSubjectKey}),
- * so two issuers' users with the same subject own separate tasks.
+ * caller is its token's issuer, tenant and subject together (see {@link issuerTenantSubjectKey}),
+ * so two issuers' or two tenants' users with the same subject own separate tasks.
  */
 export function resolveTaskPrincipal(authInfo: Record<string, unknown> | undefined, isAnonymous = false): string {
   // A public-mode server mints an anonymous session — complete with a synthetic
@@ -127,7 +127,7 @@ export function resolveTaskPrincipal(authInfo: Record<string, unknown> | undefin
 
   const clientId = authInfo?.['clientId'];
   if (typeof clientId !== 'string' || clientId.length === 0) return 'anonymous';
-  return issuerSubjectKey(resolveIssuer(authInfo), clientId);
+  return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(authInfo), clientId);
 }
 
 type TaskDecision = { kind: 'skip' } | { kind: 'create'; owner: string } | { kind: 'refuse'; reason: string };
