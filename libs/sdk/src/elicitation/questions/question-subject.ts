@@ -1,4 +1,4 @@
-import { isAnonymousSubject } from '@frontmcp/auth';
+import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 
 import { subjectIssuerOf } from '../../common/utils/issuer-subject.utils';
@@ -7,7 +7,8 @@ import { resolveElicitationOwner } from '../helpers/fallback.helper';
 
 /**
  * The key of a signed-in caller: `principal:<iss>#<sub>`, or `principal:<sub>` when its token names no issuer, so a
- * user of another issuer never shares it. Undefined for an anonymous caller.
+ * user of another issuer never shares it, behind `tenant-principal:<tenant>:` for a caller with a tenant. Undefined
+ * for an anonymous caller.
  */
 export function principalKeyOf(authInfo: Partial<AuthInfo> | undefined): string | undefined {
   const { sub, claims } = resolvePrincipal(authInfo as Partial<Record<string, unknown>> | undefined);
@@ -17,7 +18,10 @@ export function principalKeyOf(authInfo: Partial<AuthInfo> | undefined): string 
     tokenIssuer,
     (authInfo?.extra as { principalIssuer?: unknown } | undefined)?.principalIssuer,
   );
-  return issuer ? `principal:${issuer}#${sub}` : `principal:${sub}`;
+  const key = issuer ? `principal:${issuer}#${sub}` : `principal:${sub}`;
+  // A tenant (`auth.tenant`) qualifies the key; without one it stays as it was
+  const tenant = tenantOf(authInfo);
+  return tenant === undefined ? key : `tenant-principal:${encodeURIComponent(tenant)}:${key}`;
 }
 
 /**

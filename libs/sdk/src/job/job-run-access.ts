@@ -1,4 +1,4 @@
-import { isAnonymousSubject, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { isAnonymousSubject, tenantOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
 import { type ScopeEntry } from '../common';
@@ -23,15 +23,29 @@ export function jobExecutionManagerOf(scope: ScopeEntry): JobExecutionManager | 
   return (scope as unknown as { _jobExecutionManager?: JobExecutionManager })._jobExecutionManager;
 }
 
-/** The owner of a run the caller starts: their subject and their token's issuer; none for an anonymous caller. */
+/**
+ * The owner of a run the caller starts: their subject, their token's issuer and their tenant (`auth.tenant`), each
+ * when there is one; none for an anonymous caller.
+ */
 export function runOwnerOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
   builder: AuthoritiesContextBuilder | undefined,
-): Pick<JobRunRecord, 'ownerSub' | 'ownerIss'> {
+): Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'> {
   const sub = resolvePrincipal(authInfo, builder).sub;
   if (!sub) return {};
   const iss = resolveIssuer(authInfo);
-  return iss ? { ownerSub: sub, ownerIss: iss } : { ownerSub: sub };
+  const tenant = tenantOf(authInfo);
+  return { ownerSub: sub, ...(iss && { ownerIss: iss }), ...(tenant !== undefined && { ownerTenant: tenant }) };
+}
+
+/** Whether a stored owner is this caller: the same subject, issuer and tenant (none matches only none). */
+function isSameOwner(
+  owner: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'>,
+  caller: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'>,
+): boolean {
+  return (
+    owner.ownerSub === caller.ownerSub && owner.ownerIss === caller.ownerIss && owner.ownerTenant === caller.ownerTenant
+  );
 }
 
 /** The WAG entry of the owner of a run the caller starts; none for a caller that is not a WAG principal. */
@@ -94,7 +108,7 @@ function holdsRunToken(record: JobRunRecord, runToken: string | undefined): bool
 
 /**
  * Whether the caller may read (`'read'`) or cancel (`'delete'`) a run. The caller who started it may: a
- * match on the owning issuer and subject, or on the session for a run without one (anonymous and public
+ * match on the owning issuer, subject and tenant, or on the session for a run without one (anonymous and public
  * servers), or the run token it got at start (`runToken`). Anyone else may only when the job or workflow declares `permissions` for that action and the
  * caller passes them, so a job with no such rule keeps its runs private (GHSA-58v2-gpcc-jmqv). A run another
  * scope started is not reachable here, even when the scopes share a store.
@@ -109,8 +123,7 @@ export async function mayAccessRun(
   if (record.scopeId !== undefined && record.scopeId !== scope.id) return false;
   const builder = scope.authoritiesContextBuilder;
   if (record.ownerSub) {
-    const caller = runOwnerOf(authInfo, builder);
-    if (record.ownerSub === caller.ownerSub && record.ownerIss === caller.ownerIss) return true;
+    if (isSameOwner(record, runOwnerOf(authInfo, builder))) return true;
   } else if (record.sessionId && record.sessionId === authInfo['sessionId']) {
     return true;
   }
@@ -121,7 +134,7 @@ export async function mayAccessRun(
 }
 
 /**
- * Who registered a runtime job or workflow: their subject and issuer, with the entry of a WAG principal, or their
+ * Who registered a runtime job or workflow: their subject, issuer and tenant, with the entry of a WAG principal, or their
  * session for an anonymous caller.
  */
 export function registrantOf(
@@ -138,6 +151,7 @@ export function registrantOf(
 export interface RuntimeEntryOwner {
   ownerSub?: string;
   ownerIss?: string;
+  ownerTenant?: string;
   ownerWorkload?: { entry: string; issuer: string };
   ownerSessionId?: string;
 }
@@ -158,8 +172,7 @@ export async function mayChangeRuntimeEntry(
   const builder = scope.authoritiesContextBuilder;
   const { owner } = entry;
   if (owner.ownerSub) {
-    const caller = runOwnerOf(authInfo, builder);
-    if (owner.ownerSub === caller.ownerSub && owner.ownerIss === caller.ownerIss) return true;
+    if (isSameOwner(owner, runOwnerOf(authInfo, builder))) return true;
   } else if (owner.ownerSessionId && owner.ownerSessionId === authInfo['sessionId']) {
     return true;
   }
