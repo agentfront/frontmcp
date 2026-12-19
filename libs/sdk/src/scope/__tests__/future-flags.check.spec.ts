@@ -42,7 +42,7 @@ describe('warnIfUnknownFutureFlags', () => {
     ]);
   });
 
-  it('names the entry of future.strictRequestHost (1.15.10), set true or false', () => {
+  it('names the entry of future.strictRequestHost (1.15.9), set true or false', () => {
     for (const value of [true, false]) {
       const warn = jest.fn();
 

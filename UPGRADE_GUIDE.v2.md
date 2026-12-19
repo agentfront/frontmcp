@@ -140,7 +140,7 @@ a warning naming its entry, a TypeScript config fails to compile), so delete the
 | `future: { strictAvailableWhen: true }`                  | BC2-014                   |
 | `future: { uniqueEntryNames: true }`                     | BC2-015                   |
 | `future: { strictThrottleStorage: true }`                | BC2-016                   |
-| `future: { strictRequestHost: true }` (1.15.10)          | BC2-210, BC2-211, BC2-212 |
+| `future: { strictRequestHost: true }` (1.15.9)           | BC2-210, BC2-211, BC2-212 |
 | `transport.sessions.missingSessionStatus: 400`           | BC2-020                   |
 | `health.keepLegacyRoute: true`                           | BC2-021                   |
 | `transport.http.preferEnvPort`, ConfigPlugin `applyPort` | BC2-022                   |
@@ -2250,9 +2250,9 @@ and an `update` after the `delete` leaves `get` answering `null`.
 whose document declares it, registered clients with a `jwks`/`jwks_uri`, `client_credentials` with a key), answers
 under a name other than loopback, and sets none of `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`,
 `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS` (with or without
-`auth.expectedAudience`). 1.15.10 logs `Auth takes client assertions (private_key_jwt) for the address each request
+`auth.expectedAudience`). 1.15.9 logs `Auth takes client assertions (private_key_jwt) for the address each request
 names` at startup on such a server.
-Also applies when the config sets `future.strictRequestHost` (1.15.10), for BC2-210, BC2-211 and BC2-212 alike:
+Also applies when the config sets `future.strictRequestHost` (1.15.9), for BC2-210, BC2-211 and BC2-212 alike:
 
 ```bash
 rg -n -uu -g '!node_modules' 'strictRequestHost'
@@ -2266,7 +2266,7 @@ rg -n -uu -g '!node_modules' 'FRONTMCP_PUBLIC_URL|FRONTMCP_PUBLIC_HOST|issuer|ex
 FRONTMCP_PUBLIC_URL=https://mcp.example.com   # or auth.local.issuer, or the hosts in allowedHosts
 ```
 
-1.15.10's `future.strictRequestHost` is now the default: remove the flag from `@FrontMcp` (a TypeScript config no
+1.15.9's `future.strictRequestHost` is now the default: remove the flag from `@FrontMcp` (a TypeScript config no
 longer compiles with it).
 
 A server that sets only `auth.expectedAudience` (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`
@@ -2283,7 +2283,7 @@ no warning naming `future.strictRequestHost`.
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-211-only-localissuer-lets-a-server-accept-a-token-another-server-issued)
 
 **Applies when:** two or more `local` or `remote` servers with different `info.name`s share a signing key (one
-`JWT_SECRET`, or one `auth.local.signKey`), and a client sends one server's token to another. 1.15.10 logs
+`JWT_SECRET`, or one `auth.local.signKey`), and a client sends one server's token to another. 1.15.9 logs
 `does not check which server issued a token` at startup on a server with a configured address and no
 `auth.local.issuer`:
 
@@ -2293,7 +2293,7 @@ rg -n -uu -g '!node_modules' 'JWT_SECRET|signKey|info:\s*\{|local:\s*\{'
 
 **Change:** where the servers are meant to accept each other's tokens, set the same `auth.local.issuer` (the URL of the
 server users sign in on) on each of them. Where they are not, give each server its own `JWT_SECRET`. Remove
-`future.strictRequestHost` (1.15.10), now the default.
+`future.strictRequestHost` (1.15.9), now the default.
 
 ```ts
 auth: { mode: 'local', local: { issuer: 'https://sign-in.example.com' } },
@@ -2309,7 +2309,7 @@ serves its own tokens.
 **Applies when:** the server is in `transparent` mode, sets neither `auth.expectedAudience` nor `FRONTMCP_PUBLIC_URL`
 nor `auth.audienceFromRequestHost`, and `http.security.dnsRebindingProtection.allowedHosts` (or
 `FRONTMCP_ALLOWED_HOSTS`) lists more than one host name, with ports and loopback names (`localhost`, `127.0.0.1`,
-`[::1]`) left out. 1.15.10 logs `Transparent auth takes the token audience from the host each request names` at
+`[::1]`) left out. 1.15.9 logs `Transparent auth takes the token audience from the host each request names` at
 startup on such a server:
 
 ```bash
@@ -2324,7 +2324,7 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com', expectedAudien
 ```
 
 Keep `auth.audienceFromRequestHost: true` only while migrating: it accepts a token for any host the request names.
-1.15.10's `future.strictRequestHost` is now the default (2.0 refuses to start where 1.15.10 took no audience): remove
+1.15.9's `future.strictRequestHost` is now the default (2.0 refuses to start where 1.15.9 took no audience): remove
 the flag.
 
 **Verify:** the server starts (without the setting: `TRANSPARENT_AUDIENCE_REQUIRED`, naming the hosts), a token for that
