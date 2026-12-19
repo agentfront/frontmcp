@@ -20,6 +20,7 @@ import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-
 import { assertEventAuthorities } from '../event-gates';
 import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
+import { accessRevokedError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import {
   isAbandonedSetup,
   type EventSubscriptionRecord,
@@ -255,7 +256,21 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     const identity = this.subscriptions.identityOf(owner.principalKey, url, event.name, this.state.required.arguments);
     this.subscriptions.sweepIfDue();
 
-    const stored = await this.subscriptions.store.get(identity.id);
+    let stored = await this.subscriptions.store.get(identity.id);
+    if (stored && this.subscriptions.isStoredWithoutTenant(stored)) {
+      // Stored before owner keys had the tenant (`auth.tenant`): ended, never taken over by this caller
+      const { outbox, metrics } = this.events;
+      const error = accessRevokedError(stored.dialect);
+      await terminateEventSubscription({
+        subscriptions: this.subscriptions,
+        outbox,
+        metrics,
+        logger: this.logger,
+        subscription: stored,
+        error,
+      });
+      stored = undefined;
+    }
     const { setupLeaseMs } = this.subscriptions.settings;
     const abandoned = stored && isAbandonedSetup(stored, Date.now(), setupLeaseMs) ? stored : undefined;
     // A refresh waits until onSubscribe of the one it read has returned, or its lease ran out
@@ -340,6 +355,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       ...(replay && { replay }),
       requested: { cursor, maxAgeMs, ttlMs },
       ...(!existing && { ready: false }),
+      ...(this.subscriptions.keysByTenant && { tenantKeyed: true }),
     };
     this.state.set('record', record);
     // Written only over what findSubscription read; only an explicit false is a write another subscribe won

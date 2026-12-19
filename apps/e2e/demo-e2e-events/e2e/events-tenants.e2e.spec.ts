@@ -89,7 +89,10 @@ describe('Events subscriptions with auth.tenant E2E', () => {
     const mine = await rpc(acme, 'events/subscribe', subscription('tenant-own'));
     const theirs = await rpc(globex, 'events/subscribe', subscription('tenant-own'));
 
+    expect(mine.error).toBeUndefined();
+    expect(theirs.error).toBeUndefined();
     expect(mine.result?.['id']).toEqual(expect.any(String));
+    expect(theirs.result?.['id']).toEqual(expect.any(String));
     expect(theirs.result?.['id']).not.toBe(mine.result?.['id']);
   });
 
@@ -97,7 +100,9 @@ describe('Events subscriptions with auth.tenant E2E', () => {
     const acme = await connectAt('acme');
     const globex = await connectAt('globex');
     const created = await rpc(acme, 'events/subscribe', subscription('tenant-end'));
+    expect(created.error).toBeUndefined();
     const id = created.result?.['id'];
+    expect(id).toEqual(expect.any(String));
 
     await rpc(globex, 'events/unsubscribe', {
       name: 'order.created',

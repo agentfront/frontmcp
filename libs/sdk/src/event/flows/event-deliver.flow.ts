@@ -18,7 +18,11 @@ import {
 import { eventOutboundTargetOptions } from '../event-outbound';
 import { reauthorizeSubscriber, reauthorizeWorkloadOwner, type EventReauthorization } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
-import { refusedAccessError, terminateEventSubscription } from '../subscription/event-subscription-termination';
+import {
+  accessRevokedError,
+  refusedAccessError,
+  terminateEventSubscription,
+} from '../subscription/event-subscription-termination';
 import {
   isRevision,
   type EventSubscriptionRecord,
@@ -113,6 +117,15 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     const sameLifetime =
       delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
     if (!subscription || !sameLifetime) {
+      this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+      return;
+    }
+    if (this.subscriptions.isStoredWithoutTenant(subscription)) {
+      // Stored before owner keys had the tenant (`auth.tenant`): ended, and nothing more is sent to it
+      const { outbox, metrics } = this.events;
+      const error = accessRevokedError(subscription.dialect);
+      const ending = { subscriptions: this.subscriptions, outbox, metrics, logger: this.logger, subscription, error };
+      await terminateEventSubscription(ending);
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;
     }

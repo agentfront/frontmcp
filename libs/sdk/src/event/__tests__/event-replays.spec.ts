@@ -36,7 +36,10 @@ function subscription(overrides: Partial<EventSubscriptionRecord> = {}): EventSu
   };
 }
 
-async function harness(storage?: NamespacedStorage) {
+async function harness(
+  storage?: NamespacedStorage,
+  storedWithoutTenant?: (record: EventSubscriptionRecord) => boolean,
+) {
   const leaseStorage = storage ?? createMemoryStorage({ prefix: 'spec:events:' });
   if (!storage) await leaseStorage.connect();
   const check = jest.fn<Promise<Checked> | Checked, [Record<string, unknown>, string | null, unknown]>();
@@ -82,6 +85,7 @@ async function harness(storage?: NamespacedStorage) {
     reauthorize,
     checkOwner,
     terminate,
+    storedWithoutTenant,
     logger: logger as never,
   });
   const acknowledge = (...ids: string[]) => ids.forEach((id) => pendingDeliveries.delete(id));
@@ -604,6 +608,25 @@ describe('EventReplays', () => {
 
       await jest.advanceTimersByTimeAsync(INTERVAL_MS);
       expect(reauthorize).toHaveBeenCalledTimes(1);
+      await replays.stop();
+    });
+
+    it('ends a subscription stored before owner keys had the tenant, and reads nothing for it', async () => {
+      const storedWithoutTenant = (record: EventSubscriptionRecord) => record.tenantKeyed !== true;
+      const { replays, event, check, records, terminate, enqueue } = await harness(undefined, storedWithoutTenant);
+      const stored = subscription({ replay: position });
+      const current = subscription({ id: 'sub_current', replay: position, tenantKeyed: true });
+      records.set(stored.id, stored);
+      records.set(current.id, current);
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(terminate).toHaveBeenCalledTimes(1);
+      expect(terminate).toHaveBeenCalledWith(stored, expect.any(String));
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(enqueue.mock.calls[0][0]).toMatchObject({ subscriptionId: 'sub_current' });
       await replays.stop();
     });
 
