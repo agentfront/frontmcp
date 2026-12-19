@@ -208,7 +208,7 @@ there and needs no configuration. A rebound browser cannot reach a unix socket a
 **explicit** `allowedHosts` / `allowedOrigins` still applies to a socket server, and because the
 client's `Host` is a placeholder it will reject every request — leave it unset.
 
-Behind `FRONTMCP_TRUST_PROXY`, the server's address (the OAuth issuer, discovery URLs, the token audience) is read from `X-Forwarded-Proto` and `X-Forwarded-Host`. `X-Forwarded-Proto` counts only when it is `http` or `https`, and `X-Forwarded-Host` only when it holds no `/`, `?`, `#`, `@`, `\` or space. Any other value is ignored, and the request's own scheme and `Host` are used (since 1.15.10).
+Behind `FRONTMCP_TRUST_PROXY`, the server's address (the OAuth issuer, discovery URLs, the token audience) is read from `X-Forwarded-Proto` and `X-Forwarded-Host`. `X-Forwarded-Proto` counts only when it is `http` or `https`, and `X-Forwarded-Host` only when it holds no `/`, `?`, `#`, `@`, `\` or space. Any other value is ignored, and the request's own scheme and `Host` are used (since 1.15.9).
 
 To turn it off entirely: `dnsRebindingProtection: { enabled: false }`. It wins over any `allowedHosts` /
 `allowedOrigins` (and `FRONTMCP_ALLOWED_HOSTS`): no header is checked while it is set, so remove it to
@@ -823,7 +823,7 @@ to its entry in [`BREAKING_CHANGES.v2.md`](https://github.com/agentfront/frontmc
 Under `future: { builtInHost: true }` with `@frontmcp/host-express` installed, the server logs
 `Serving HTTP on the Express host of @frontmcp/host-express, which is installed.` instead; nothing to do.
 
-From 1.15.10, `future: { strictRequestHost: true }` turns on the 2.0 checks of what the request Host decides
+From 1.15.9, `future: { strictRequestHost: true }` turns on the 2.0 checks of what the request Host decides
 (client assertions, the issuing server of a token, several allowed hosts in transparent mode). Its three startup
 warnings are listed in `configure-auth` (Upgrading to 1.15).
 
