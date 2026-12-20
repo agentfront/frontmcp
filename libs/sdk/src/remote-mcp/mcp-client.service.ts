@@ -135,6 +135,8 @@ interface RemoteTokenSourceEntry {
 
 /** The upstream sessions a forward or mapped remote keeps open, one per caller, unless `remoteAuth.maxSessions` says. */
 const DEFAULT_CALLER_SESSIONS = 100;
+/** The longest a caller session's end request may hold a close, before the client closes anyway. */
+const CALLER_SESSION_END_MAX_MS = 5_000;
 
 /** One caller's upstream session at a remote, and the credentials it was opened with. */
 interface CallerSession {
@@ -142,6 +144,8 @@ interface CallerSession {
   headers: Record<string, string>;
   /** Operations running on the session: a busy session is never evicted. */
   inFlight: number;
+  /** Out of use after a lost connection: it closes when its last operation ends. */
+  retired?: boolean;
 }
 
 /** A caller's connection, held until `release` so its session is not evicted mid-operation. */
@@ -172,6 +176,8 @@ export class McpClientService {
   private readonly closingCallerSessions = new Set<string>();
   /** Closes of caller sessions already out of a remote's map, which `disconnect` awaits. */
   private readonly pendingCallerCloses: Map<string, Set<Promise<void>>> = new Map();
+  /** Sessions out of use with operations still running, which `disconnect` also closes. */
+  private readonly retiredCallerSessions: Map<string, Set<CallerSession>> = new Map();
   private readonly options: Required<McpClientServiceOptions>;
   private readonly logger: FrontMcpLogger;
 
@@ -923,7 +929,7 @@ export class McpClientService {
       lease.release();
       if (this.callerSessions.get(appId)?.get(key) === cached) {
         sessions.delete(key);
-        this.closeDetachedCallerSession(appId, cached);
+        this.retireCallerSession(appId, cached);
       }
     }
 
@@ -947,7 +953,12 @@ export class McpClientService {
     session.inFlight++;
     const release = () => {
       session.inFlight--;
-      if (session.inFlight === 0) this.trimCallerSessions(appId);
+      if (session.inFlight > 0) return;
+      if (!session.retired) return this.trimCallerSessions(appId);
+      const retired = this.retiredCallerSessions.get(appId);
+      if (!retired?.delete(session)) return;
+      if (retired.size === 0) this.retiredCallerSessions.delete(appId);
+      this.closeDetachedCallerSession(appId, session);
     };
     try {
       return { connection: await session.connection, release };
@@ -969,6 +980,15 @@ export class McpClientService {
       sessions.delete(key);
       this.closeDetachedCallerSession(appId, session);
     }
+  }
+
+  /** Takes a session that lost its connection out of use; it closes once no operation runs on it. */
+  private retireCallerSession(appId: string, session: CallerSession): void {
+    if (session.inFlight === 0) return this.closeDetachedCallerSession(appId, session);
+    session.retired = true;
+    const retired = this.retiredCallerSessions.get(appId) ?? new Set<CallerSession>();
+    this.retiredCallerSessions.set(appId, retired);
+    retired.add(session);
   }
 
   /** A remote's caller sessions, while it is connected and not disconnecting. */
@@ -1014,9 +1034,15 @@ export class McpClientService {
     try {
       const connection = await session.connection;
       const transport = connection.transport as { terminateSession?: () => Promise<void> } | undefined;
-      await withRemoteRequestHeaders(connection.requestScopes, session.headers, async () => {
+      const ending = withRemoteRequestHeaders(connection.requestScopes, session.headers, async () => {
         await transport?.terminateSession?.();
       }).catch(() => undefined);
+      // A remote that never answers the end request does not hold the close; closing the client cancels it
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.min(this.timeoutOf(appId), CALLER_SESSION_END_MAX_MS));
+      });
+      await Promise.race([ending, deadline]).finally(() => clearTimeout(timer));
       await connection.client.close();
     } catch (error) {
       this.logger.debug(`Closing an upstream session of ${appId} failed: ${(error as Error).message}`);
@@ -1036,8 +1062,12 @@ export class McpClientService {
 
   /** Closes every caller session of a remote, and awaits the closes of sessions it already let go. */
   private async closeCallerSessions(appId: string): Promise<void> {
-    const sessions = [...(this.callerSessions.get(appId)?.values() ?? [])];
+    const sessions = [
+      ...(this.callerSessions.get(appId)?.values() ?? []),
+      ...(this.retiredCallerSessions.get(appId) ?? []),
+    ];
     this.callerSessions.delete(appId);
+    this.retiredCallerSessions.delete(appId);
     const pending = [...(this.pendingCallerCloses.get(appId) ?? [])];
     await Promise.all([...sessions.map((session) => this.closeCallerSession(appId, session)), ...pending]);
   }
@@ -1093,8 +1123,7 @@ export class McpClientService {
     return (this.configs.get(appId)?.transportOptions as McpHttpTransportOptions | undefined)?.timeout ?? 30000;
   }
 
-  /** `run`, failing with `RemoteTimeoutError` naming `operation` once it takes longer than the app's timeout. */
-  /** Runs `run` within the app's timeout; `settled` runs when the request itself ends, even after a timeout. */
+  /** Runs `run` within the app's timeout (`RemoteTimeoutError`); `settled` runs when the request itself ends. */
   private async withinTimeout<T>(
     appId: string,
     operation: string,

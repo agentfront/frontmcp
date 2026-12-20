@@ -359,6 +359,52 @@ describe('McpClientService — remoteAuth and retries', () => {
     expect(sessions[0]).not.toEqual(sessions[1]);
   });
 
+  it('closes a session that lost its connection only after its other calls end', async () => {
+    const { requests, fetchMock } = fakeMcpServer();
+    const serveMcp = fetchMock.getMockImplementation();
+    let finishHeld: () => void = () => undefined;
+    const heldFinished = new Promise<void>((resolve) => (finishHeld = resolve));
+    let toolCalls = 0;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(init?.body).includes('"tools/call"')) {
+        toolCalls++;
+        if (toolCalls === 1) await heldFinished;
+        if (toolCalls === 2) throw new Error('fetch failed: ECONNRESET');
+      }
+      return serveMcp ? serveMcp(input, init) : new Response(null, { status: 500 });
+    });
+    await service.connect(connectRequest({ auth: { mode: 'forward' }, transportOptions: { retryAttempts: 0 } }));
+    const ended = () => requests.filter((request) => request.method === 'DELETE');
+
+    const held = service.callTool('upstream', 'echo', {}, ADA);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(service.callTool('upstream', 'echo', {}, ADA)).rejects.toThrow();
+    await service.callTool('upstream', 'echo', {}, ADA);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(ended()).toEqual([]);
+    finishHeld();
+    await expect(held).resolves.toEqual(expect.objectContaining({ content: [{ type: 'text', text: 'ok' }] }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ended()).toHaveLength(1);
+  });
+
+  it('closes a caller session at a deadline when the remote never answers its end request', async () => {
+    const { fetchMock } = fakeMcpServer();
+    const serveMcp = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'DELETE') return new Promise<Response>(() => undefined);
+      return serveMcp ? serveMcp(input, init) : new Response(null, { status: 500 });
+    });
+    await service.connect(connectRequest({ auth: { mode: 'forward' }, transportOptions: { timeout: 50 } }));
+    await service.callTool('upstream', 'echo', {}, ADA);
+
+    const started = Date.now();
+    await service.disconnect('upstream');
+
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
   it('refuses a caller session while the remote disconnects, so none outlives it', async () => {
     const { requests, fetchMock } = fakeMcpServer();
     const serveMcp = fetchMock.getMockImplementation();
