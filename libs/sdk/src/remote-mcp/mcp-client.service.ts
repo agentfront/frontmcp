@@ -875,20 +875,23 @@ export class McpClientService {
     if (!request || shared.transport === undefined || (auth?.mode !== 'forward' && auth?.mode !== 'mapped')) {
       return shared;
     }
-    let sessions = this.callerSessions.get(appId);
-    if (!sessions) {
-      sessions = new Map();
-      this.callerSessions.set(appId, sessions);
-    }
     const key = sha256Hex(JSON.stringify([questionSubjectOf(authInfo) ?? '', callerHeaders]));
-    const cached = sessions.get(key);
-    sessions.delete(key);
-    const connection = await cached?.connection.catch(() => undefined);
-    if (cached && connection?.status === 'connected') {
+    for (;;) {
+      const sessions = this.admittingCallerSessions(appId);
+      const cached = sessions.get(key);
+      if (!cached) break;
+      // Marked most recently used; a pending entry stays in the map while awaited, so concurrent calls share it
+      sessions.delete(key);
       sessions.set(key, cached);
-      return connection;
+      const connection = await cached.connection;
+      if (connection.status === 'connected') return connection;
+      if (this.callerSessions.get(appId)?.get(key) === cached) {
+        sessions.delete(key);
+        void this.closeCallerSession(appId, cached);
+      }
     }
 
+    const sessions = this.admittingCallerSessions(appId);
     const session: CallerSession = {
       connection: this.openCallerSession(request, callerHeaders, authInfo),
       headers: callerHeaders,
@@ -904,6 +907,17 @@ export class McpClientService {
       void this.closeCallerSession(appId, oldest);
     }
     return session.connection;
+  }
+
+  /** A remote's caller sessions, while it is connected. */
+  private admittingCallerSessions(appId: string): Map<string, CallerSession> {
+    this.getConnection(appId);
+    let sessions = this.callerSessions.get(appId);
+    if (!sessions) {
+      sessions = new Map();
+      this.callerSessions.set(appId, sessions);
+    }
+    return sessions;
   }
 
   /** Opens an upstream session for one caller: its `initialize` already carries the caller's credentials. */

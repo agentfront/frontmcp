@@ -215,6 +215,46 @@ describe('McpClientService — remoteAuth and retries', () => {
     expect(requests.filter((request) => request.method === 'initialize')).toHaveLength(4);
   });
 
+  it('opens one session for concurrent calls of one caller, and reuses it for the next burst', async () => {
+    const { requests } = fakeMcpServer();
+    await service.connect(connectRequest({ auth: { mode: 'forward' } }));
+    const ada = { authInfo: { token: 'token-ada' } };
+
+    await Promise.all([service.callTool('upstream', 'echo', {}, ada), service.callTool('upstream', 'echo', {}, ada)]);
+    await Promise.all([1, 2, 3].map(() => service.callTool('upstream', 'echo', {}, ada)));
+
+    const opened = requests.filter((request) => request.method === 'initialize' && request.authorization);
+    expect(opened).toHaveLength(1);
+    expect(requests.filter((request) => request.method === 'DELETE')).toEqual([]);
+  });
+
+  it('lets the next call open a session after an open that failed', async () => {
+    const { requests, fetchMock } = fakeMcpServer();
+    const serveMcp = fetchMock.getMockImplementation();
+    let refuseOpen = true;
+    fetchMock.mockImplementation(async (input, init) => {
+      const isOpen = init?.method === 'POST' && String(init.body).includes('"initialize"');
+      if (isOpen && new Headers(init?.headers).has('authorization') && refuseOpen) {
+        refuseOpen = false;
+        throw new Error('fetch failed: ECONNREFUSED');
+      }
+      return serveMcp ? serveMcp(input, init) : new Response(null, { status: 500 });
+    });
+    await service.connect(
+      connectRequest({ auth: { mode: 'forward' }, transportOptions: { fallbackToSSE: false, retryAttempts: 0 } }),
+    );
+    const ada = { authInfo: { token: 'token-ada' } };
+
+    const first = await Promise.allSettled([
+      service.callTool('upstream', 'echo', {}, ada),
+      service.callTool('upstream', 'echo', {}, ada),
+    ]);
+    await service.callTool('upstream', 'echo', {}, ada);
+
+    expect(first.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+    expect(requests.filter((request) => request.method === 'tools/call')).toHaveLength(1);
+  });
+
   it.each([
     ['readResource', 'resources/read', (s: McpClientService) => s.readResource('upstream', 'res://x', ADA)],
     ['getPrompt', 'prompts/get', (s: McpClientService) => s.getPrompt('upstream', 'greet', {}, ADA)],

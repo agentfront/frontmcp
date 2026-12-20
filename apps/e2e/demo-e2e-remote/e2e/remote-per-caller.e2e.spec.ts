@@ -54,6 +54,15 @@ test.describe('remote apps keep one upstream session per caller', () => {
     expect(await upstreamSession(other)).toBe(second);
   });
 
+  test('concurrent first calls of one caller share one upstream session', async ({ server }) => {
+    const caller = await server.createClient();
+
+    const sessions = await Promise.all([1, 2, 3, 4].map(() => upstreamSession(caller)));
+
+    expect(sessions[0]).toEqual(expect.any(String));
+    expect(new Set(sessions).size).toBe(1);
+  });
+
   test('closes the least recently used session past maxSessions', async ({ mcp, server }) => {
     const second = await server.createClient();
     const third = await server.createClient();
