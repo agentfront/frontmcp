@@ -153,6 +153,8 @@ const stateSchema = z.object({
    * historical allow-all behavior).
    */
   authorizedAppIds: z.array(z.string()).optional(),
+  /** On an "authorize this app" link: the user it was made for, whom a federated session keeps. */
+  incrementalSubject: z.object({ sub: z.string(), subjectIssuer: z.string().optional() }).optional(),
   // Federated Login
   isFederated: z.boolean().default(false),
   selectedProviders: z.array(z.string()).optional(),
@@ -861,6 +863,15 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // subject; OR-ing a client-supplied flag in here is what let a caller
       // override the server's `false` (GHSA-2c4g-9c8x-6m8g).
       isIncremental,
+      incrementalSubject:
+        isIncremental && pendingAuth.incrementalSub
+          ? {
+              sub: pendingAuth.incrementalSub,
+              ...(pendingAuth.incrementalSubjectIssuer !== undefined && {
+                subjectIssuer: pendingAuth.incrementalSubjectIssuer,
+              }),
+            }
+          : undefined,
       targetAppId,
       targetToolId: isIncremental ? pendingAuth.targetToolId : undefined,
       existingSessionId: pendingAuth.existingSessionId,
@@ -1050,6 +1061,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       clientAuthMethod: this.state.clientAuthMethod,
       // The provider callback's consent screen shows the same name.
       clientName: await resolveClientDisplayName(this.scope, { clientId, clientName: this.state.clientName }),
+      // The provider callback refuses another user, and sets no sign-in cookie for this grant
+      ...(this.state.incrementalSubject && { incrementalSubject: this.state.incrementalSubject }),
     });
 
     // Store the session
