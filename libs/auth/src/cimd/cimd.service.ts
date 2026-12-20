@@ -357,11 +357,12 @@ export class CimdService {
    */
   private async fetchMetadataDocument(clientId: string): Promise<{ document: unknown; headers: Headers }> {
     const cache = await this.cache();
+    // The entry the request revalidates, kept in case other fetches drop it from the cache before the 304 arrives
+    const staleEntry = await cache.getStale(clientId);
     const conditionalHeaders = await cache.getConditionalHeaders(clientId);
     const fetched = await this.fetchJson(clientId, conditionalHeaders);
     if (!fetched.notModified) return fetched;
 
-    const staleEntry = await cache.getStale(clientId);
     if (!staleEntry) {
       throw new CimdFetchError(clientId, '304 Not Modified but no cached entry', { httpStatus: 304 });
     }
