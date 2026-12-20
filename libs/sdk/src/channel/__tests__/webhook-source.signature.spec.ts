@@ -22,8 +22,9 @@ import {
   type FrontMcpLogger,
 } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { WorkflowWebhookReplayGuard } from '../../workflow/trigger/workflow-webhook.signature';
 import type { ChannelInstance } from '../channel.instance';
-import { createWebhookMiddleware } from '../sources/webhook.source';
+import { checkWebhookSender, createWebhookMiddleware } from '../sources/webhook.source';
 
 const HMAC_SECRET = 'channel-webhook-signing-secret-0123456789';
 const BEARER_SECRET = 'channel-webhook-bearer-secret-0123456789ab';
@@ -195,6 +196,25 @@ describe('webhook channel with auth: bearer', () => {
 
     expect(response.status).toBe(200);
     expect(received.map((entry) => entry.channel)).toEqual(['bearer']);
+  });
+
+  it('reads the secret as parseBearerToken reads the Authorization header', async () => {
+    const source = { auth: { type: 'bearer' as const, secret: 'two word secret' } };
+    const logger = { error: jest.fn() } as unknown as FrontMcpLogger;
+    const check = (authorization: string) =>
+      checkWebhookSender(
+        source,
+        { headers: { authorization } } as unknown as ChannelWebhookRequest,
+        new WorkflowWebhookReplayGuard(),
+        'bearer',
+        logger,
+      );
+
+    expect(await check('Bearer two word secret')).toBeUndefined();
+    expect(await check('bearer \t two word secret ')).toBeUndefined();
+    expect(await check('Bearer two word')).toBe('bad secret');
+    expect(await check('Bearer ')).toBe('malformed');
+    expect(await check('Basic two word secret')).toBe('malformed');
   });
 });
 

@@ -1,6 +1,6 @@
 // file: libs/sdk/src/channel/sources/webhook.source.ts
 
-import { sha256, timingSafeEqual } from '@frontmcp/utils';
+import { parseBearerToken, sha256, timingSafeEqual } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 import type { ChannelWebhookRequest, ChannelWebhookSource } from '../../common/metadata/channel.metadata';
@@ -139,8 +139,8 @@ function hasBody(headers: Record<string, string | string[] | undefined>): boolea
 function checkBearer(header: string | string[] | undefined, secret: string): ChannelWebhookRefusal | undefined {
   const value = Array.isArray(header) ? header[0] : header;
   if (value === undefined) return 'unsigned';
-  const match = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(value);
-  if (!match) return 'malformed';
-  const presented = sha256(encoder.encode(match[1]));
+  const token = parseBearerToken(value);
+  if (token === undefined) return 'malformed';
+  const presented = sha256(encoder.encode(token));
   return timingSafeEqual(presented, sha256(encoder.encode(secret))) ? undefined : 'bad secret';
 }

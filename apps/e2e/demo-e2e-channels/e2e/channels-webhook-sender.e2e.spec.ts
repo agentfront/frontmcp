@@ -1,12 +1,14 @@
 /**
  * E2E: a webhook channel with `source.auth` delivers only requests its sender signed. An unsigned request, one
  * signed with another secret, and a signed request sent again are answered 401 and reach no session. A signed body
- * whose raw bytes the server does not keep (text/plain) is answered 415 and reaches no session.
+ * whose raw bytes the server does not keep (text/plain) is answered 415 and reaches no session. A channel with a
+ * bearer secret delivers a request that sends it, with the scheme in any case, and refuses one that does not.
  */
 import { createHmac } from 'node:crypto';
 
 import { expect, test } from '@frontmcp/testing';
 
+import { BEARER_DEPLOY_HOOK_SECRET } from '../src/apps/channels/channels/bearer-deploy.channel';
 import { SIGNED_DEPLOY_HOOK_SECRET } from '../src/apps/channels/channels/signed-deploy.channel';
 
 interface ToolCaller {
@@ -92,5 +94,23 @@ test.describe('Webhook channel sender check over HTTP', () => {
     expect(response.status).toBe(415);
     expect(await notificationsOf(mcp, 'hook-text')).toEqual([]);
     await mcp.tools.call('unregister-test-session', { sessionId: 'hook-text' });
+  });
+
+  test('delivers a request with the bearer secret, and refuses one without it', async ({ server, mcp }) => {
+    await mcp.tools.call('register-test-session', { sessionId: 'hook-bearer' });
+    const post = (authorization?: string) =>
+      fetch(`${server.info.baseUrl}/hooks/bearer-deploy`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(authorization !== undefined && { authorization }) },
+        body: JSON.stringify({ status: 'succeeded', version: '3.1.0' }),
+      });
+
+    expect((await post()).status).toBe(401);
+    expect((await post('Bearer another-secret')).status).toBe(401);
+    expect((await post(BEARER_DEPLOY_HOOK_SECRET)).status).toBe(401);
+    expect((await post(`bearer \t${BEARER_DEPLOY_HOOK_SECRET}`)).status).toBe(200);
+
+    expect(await notificationsOf(mcp, 'hook-bearer')).toEqual(['Bearer deploy succeeded: 3.1.0']);
+    await mcp.tools.call('unregister-test-session', { sessionId: 'hook-bearer' });
   });
 });

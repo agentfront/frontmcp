@@ -1,5 +1,6 @@
 import { App } from '@frontmcp/sdk';
 
+import { BearerDeployChannel } from './channels/bearer-deploy.channel';
 import { ChatBridgeChannel } from './channels/chat-bridge.channel';
 import { DeployAlertChannel } from './channels/deploy-alert.channel';
 import { ErrorAlertChannel } from './channels/error-alert.channel';
@@ -43,6 +44,7 @@ import SimulateIncomingTool, { ListSentMessagesTool } from './tools/simulate-inc
     FileWatcherChannel,
     TicketIntakeChannel,
     SignedDeployChannel,
+    BearerDeployChannel,
   ],
   events: [DeployStarted, deployFinished],
   tools: [
