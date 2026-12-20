@@ -2499,8 +2499,9 @@ session got it:
 auth: { mode: 'local', incrementalAuth: { enabled: true }, authenticate: async (input) => ({ ok: true, sub: userOf(input) }) },
 ```
 
-**Verify:** a link opened in the browser that signed the user in adds the app without a sign-in, one opened in another
-browser shows the sign-in page, and a sign-in as another user is refused.
+**Verify:** a link opened in the browser that signed the user in adds the app without a sign-in (whatever
+`connect.requireSignedInBrowser` says), one opened in another browser shows the sign-in page, and a sign-in as another
+user is refused.
 
 #### BC2-220: A webhook channel names who may send to it
 

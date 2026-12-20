@@ -209,3 +209,45 @@ describe('Incremental authorization with incrementalAuth.requireSignIn by defaul
     }, 60000);
   });
 });
+
+describe('Incremental authorization with connect.requireSignedInBrowser: false', () => {
+  let server: TestServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    clearBrowserCookies();
+    server = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-orchestrated',
+      startupTimeout: 60000,
+      debug: process.env['DEBUG'] === '1',
+      env: { REQUIRE_SIGNED_IN_BROWSER: 'false' },
+    });
+    baseUrl = server.info.baseUrl;
+  }, 90000);
+
+  afterAll(async () => {
+    clearBrowserCookies();
+    if (server) await server.stop();
+  });
+
+  it('adds the app without a second sign-in in the browser that signed its user in', async () => {
+    const first = await openAuthorize(baseUrl, CLIENT_ID, { apps: 'Notes' });
+    const signedIn = await submitSignIn(baseUrl, first.pendingAuthId, { apiKey: ADA_KEY });
+    expect(setsBrowserCookie(signedIn)).toBe(true);
+    const adaToken = await exchange(baseUrl, CLIENT_ID, signedIn, first.verifier);
+    const denied = await callTool(baseUrl, adaToken, 'create-task', { title: 'needs Tasks' });
+    const ticket = new URL(String(denied.result?._meta?.['authUrl']), baseUrl).searchParams.get('ticket') ?? '';
+    expect(ticket).not.toBe('');
+
+    const { html, pendingAuthId, verifier } = await openAuthorize(baseUrl, CLIENT_ID, { ticket });
+    expect(html).toContain('Authorization Required');
+    expect(html).not.toContain('name="apiKey"');
+    const authorized = await submitSignIn(baseUrl, pendingAuthId, {});
+    expect(setsBrowserCookie(authorized)).toBe(false);
+    const expanded = await exchange(baseUrl, CLIENT_ID, authorized, verifier);
+
+    expect(claimsOf(expanded)['sub']).toBe('user-ada');
+    expect(new Set(claimsOf(expanded)['authorized_apps'] as string[])).toEqual(new Set(['Notes', 'Tasks']));
+  }, 60000);
+});

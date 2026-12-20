@@ -1200,6 +1200,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return requiresSignedInBrowser(this.options);
   }
 
+  /** Whether an ordinary sign-in names its user in the browser's sign-in cookie: in local and remote mode, always. */
+  get remembersSignedInBrowser(): boolean {
+    return isOrchestratedMode(this.options);
+  }
+
   /**
    * Claim an incremental-authorization ticket, exactly once.
    *

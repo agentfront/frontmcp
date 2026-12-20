@@ -22,6 +22,7 @@ const USERS: Record<string, string> = { 'sk-test-ada': 'user-ada', 'sk-test-bob'
     mode: 'local',
     requireRegisteredClients: false,
     incrementalAuth: { enabled: true, skippedAppBehavior: 'require-auth' },
+    connect: { requireSignedInBrowser: process.env['REQUIRE_SIGNED_IN_BROWSER'] !== 'false' },
     tokenStorage: 'memory',
     allowDefaultPublic: false,
     anonymousScopes: ['anonymous'],

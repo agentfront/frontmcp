@@ -1314,7 +1314,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     let redirect = httpRespond.redirect(url.toString());
     if (pendingAuthId) redirect = withCookie(redirect, clearedSigninBindingCookie(request, pendingAuthId, cookiePath));
     // An "authorize this app" grant never names its user in this browser's sign-in cookie
-    if (userSub && localAuth.requiresSignedInBrowser && !isIncremental) {
+    if (userSub && localAuth.remembersSignedInBrowser && !isIncremental) {
       const owner = userQualified === undefined ? userSub : qualifiedUser(userSub, userQualified);
       redirect = withCookie(redirect, browserSigninCookie(request, owner, localAuth.signingSecret, cookiePath));
     }
