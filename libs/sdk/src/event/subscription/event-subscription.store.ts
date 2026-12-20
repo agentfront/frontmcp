@@ -79,6 +79,11 @@ export interface EventSubscriptionRecord {
   requested?: EventSubscribeTerms;
   /** `false` until a new subscription's `onSubscribe` returned; absent on one stored before this field. */
   ready?: boolean;
+  /**
+   * `true` on a subscription a server with `auth.tenant` stored, whose owner key has the caller's tenant; absent on one
+   * stored before or without it, which such a server ends instead of serving.
+   */
+  tenantKeyed?: boolean;
 }
 
 /** The lifetime and replay start an `events/subscribe` asked for. */
