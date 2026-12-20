@@ -39,6 +39,8 @@ export class PayrollApp {}
   auth: {
     ...ownAuth('sk-ledger'),
     tenant: 'org_id',
+    // Its tokens name no tenant: served without one
+    tenantRequired: false,
     authenticate: async (input: { fields: Record<string, string | undefined> }) =>
       input.fields['apiKey'] === 'sk-ledger'
         ? { ok: true as const, sub: SUBJECT, credentials: [{ key: 'ledger', secret: 'synthetic-ledger-secret' }] }
