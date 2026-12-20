@@ -143,3 +143,32 @@ test.describe('Workflow triggers', () => {
     });
   });
 });
+
+test.describe('Workflow webhooks behind a server that reads the body first', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-jobs/src/main.triggers.read-body.ts',
+    project: 'demo-e2e-jobs',
+    publicMode: true,
+    env: { DEPLOY_WEBHOOK_SECRET: DEPLOY_SECRET, RELEASE_WEBHOOK_SECRET: RELEASE_SECRET, FRONTMCP_HOME: LEASE_HOME },
+  });
+
+  test('a signed body whose raw bytes FrontMCP never got is answered 415, and starts no run', async ({
+    mcp,
+    server,
+  }) => {
+    const body = JSON.stringify({ ref: 'refs/heads/unread' });
+    const response = await fetch(`${server.info.baseUrl}/hooks/deploy`, {
+      method: 'POST',
+      headers: signedHeaders(DEPLOY_SECRET, body),
+      body,
+    });
+
+    expect(response.status).toBe(415);
+    expect(await response.json()).toEqual({ error: 'The body must be application/json, read by the server as sent' });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const { deliveries } = (await mcp.tools.call('get-deliveries', {})).json<{
+      deliveries: Array<Record<string, unknown>>;
+    }>();
+    expect(deliveries.filter((delivery) => delivery['ref'] === 'refs/heads/unread')).toEqual([]);
+  });
+});

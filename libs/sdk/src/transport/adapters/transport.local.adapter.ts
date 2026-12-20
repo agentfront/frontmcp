@@ -16,6 +16,7 @@ import {
   sessionIdPresentedBy,
   type FrontMcpLogger,
   type ServerResponse,
+  type StatelessRequestMode,
 } from '../../common';
 import {
   type ElicitationStore,
@@ -345,9 +346,12 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     const authorization = req[ServerRequestTokens.auth];
     // The stateless transport serves a verified token without a session of its own
     const statelessSession = { id: STATELESS_SESSION_ID, payload: { protocol: 'stateless-http' as const } };
-    // A session minted for an anonymous stateless request identifies nothing beyond it, so it is not served in it either
+    // A session minted for an anonymous stateless request is not served; only the mode its flow chose is kept
+    const requestNamed = (req as unknown as Record<PropertyKey, StatelessRequestMode | undefined>)[
+      ServerRequestTokens.requestMode
+    ];
     const session = this.servesOneRequest
-      ? statelessSession
+      ? { ...statelessSession, payload: { ...statelessSession.payload, ...requestNamed } }
       : (authorization.session ?? (this.key.sessionId === STATELESS_SESSION_ID ? statelessSession : undefined));
 
     // Session must always exist at this point — created in session.verify (public mode)

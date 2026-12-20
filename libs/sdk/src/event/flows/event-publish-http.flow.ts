@@ -23,7 +23,7 @@ import {
 } from '../../common';
 import { PublicMcpError } from '../../errors';
 import { matchRoutePath } from '../../flows/flow.http-path';
-import { verifyWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
+import { keptNoBodyBytes, verifyWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
 import { eventSubscriberOf } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { type EventPublishEndpoint } from '../publish-endpoint/event-publish-endpoint';
@@ -215,6 +215,10 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     const request = this.httpRequest;
     if (mediaTypeOf(request.headers['content-type']) !== 'application/json') {
       this.refuse(415, 'The body must be application/json');
+    }
+    // A signature covers the raw bytes, so a body the host kept no bytes of can't be checked
+    if (this.endpoint.secret !== undefined && keptNoBodyBytes(request)) {
+      this.refuse(415, 'The body must be application/json, read by the server as sent');
     }
     const body = request.bodyBytes ?? new Uint8Array();
     if (body.length > EVENT_PUBLISH_MAX_BODY_BYTES) this.refuse(413, 'Payload too large');

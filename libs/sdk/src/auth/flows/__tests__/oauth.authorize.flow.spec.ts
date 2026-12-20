@@ -43,6 +43,7 @@ import {
   HttpRedirectSchema,
   HttpTextSchema,
   type FlowMetadata,
+  type FlowOutputOf,
 } from '../../../common';
 import type { LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
 import OauthAuthorizeFlow from '../oauth.authorize.flow';
@@ -842,7 +843,9 @@ describe('OAuth Authorize Flow', () => {
   });
 
   describe('Flow Execution - parameter lengths', () => {
-    async function authorizeWith(overrides: Record<string, string>) {
+    async function authorizeWith(
+      overrides: Record<string, string>,
+    ): Promise<FlowOutputOf<'oauth:authorize'> | undefined> {
       const scope = createMockScopeEntry({ auth: { mode: 'local' } as never });
       const input = createOAuthInput(createValidOAuthRequest(overrides));
       const flow = new OauthAuthorizeFlow(createFlowMetadata(), input, scope, jest.fn(), new Map());
@@ -851,7 +854,7 @@ describe('OAuth Authorize Flow', () => {
 
     it('accepts a state and a scope of 4,096 characters', async () => {
       const output = await authorizeWith({ state: 's'.repeat(4096), scope: `openid ${'p'.repeat(4089)}` });
-      expect((output as { status?: number } | undefined)?.status).not.toBe(400);
+      expect(output?.status).not.toBe(400);
     });
 
     it('refuses a state longer than 4,096 characters with invalid_request', async () => {

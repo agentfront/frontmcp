@@ -125,6 +125,34 @@ describe('Events publish endpoint E2E', () => {
     return receiver.deliveries();
   }
 
+  describe('with events.publishEndpoint.secret, behind a server that reads the body first', () => {
+    let server: TestServer;
+
+    beforeAll(async () => {
+      server = await TestServer.start({
+        project: 'demo-e2e-events',
+        command: 'npx tsx apps/e2e/demo-e2e-events/src/main.read-body.ts',
+        env: { ...oauthEnv, EVENTS_PUBLISH_SECRET: PUBLISH_SECRET },
+        startupTimeout: 30000,
+        debug: false,
+      });
+    }, 60000);
+
+    afterAll(async () => {
+      if (server) await server.stop();
+    });
+
+    it('answers a signed body whose raw bytes FrontMCP never got with 415, and delivers nothing', async () => {
+      await subscribeAs(server, 'dana', 'unread');
+      const body = JSON.stringify({ name: 'order.created', data: { orderId: 'o-9', status: 'paid', total: 9 } });
+
+      const answer = await post(server, body, signature(body));
+
+      expect(answer.status).toBe(415);
+      expect(await quietDeliveries()).toHaveLength(0);
+    });
+  });
+
   describe('with events.publishEndpoint.secret', () => {
     let server: TestServer;
 

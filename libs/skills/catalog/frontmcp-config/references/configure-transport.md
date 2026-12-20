@@ -87,7 +87,7 @@ Choose a preset that matches your deployment:
 
 - **`'legacy'`** — Default. Maximum compatibility with all MCP clients (Claude Desktop, etc.). Best for Node.js deployments.
 - **`'modern'`** — Drop legacy SSE support. Use when all clients support modern MCP protocol.
-- **`'stateless-api'`** — No sessions, pure request/response. Use for **Vercel**, **Lambda**, and other serverless targets.
+- **`'stateless-api'`** — No sessions, pure request/response. Use for **Vercel**, **Lambda**, and other serverless targets. Each request is served on an MCP server of its own, dropped once it is answered: its answer, logs and progress go only to that request, and the answer carries no `Mcp-Session-Id`. A task started over it belongs to the signed-in caller (issuer, tenant and subject), who reads it in a later request; an anonymous caller starts none. Up to 1.15.8 the stateless requests of a token (and all anonymous ones) shared one server and one session id, `__stateless__`.
 - **`'full'`** — All protocols enabled. Use for development or when you need every transport option.
 
 ### Custom Protocol Config

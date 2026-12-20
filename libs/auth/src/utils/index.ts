@@ -53,3 +53,8 @@ export {
 export type { IssuerSubjectIdentifier, OpaqueSubjectIdentifier } from './subject-identifier';
 export { acceptsIssuingServer, ISSUING_SERVER_CLAIM, issuingServerClaim } from './issuing-server.utils';
 export type { IssuingServerCheck } from './issuing-server.utils';
+export { isReservedJwtClaim, signInClaimsOf } from './sign-in-claims';
+export { subjectFromProvider, type SubjectFromOptions } from './sign-in-subject';
+export { isOwnResource } from './own-resource';
+export { userStoreIssuerOf, type ServerSignInLayout } from './user-store-issuer';
+export { MAX_AUTHORIZE_PARAM_LENGTH } from './authorize-params';

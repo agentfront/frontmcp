@@ -294,6 +294,45 @@ describe('CimdService', () => {
         CimdClientIdMismatchError,
       );
     });
+
+    it('serves the document it revalidated when a 304 arrives after its entry was dropped from the cache', async () => {
+      const clientId = validCimdDocument.client_id;
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'cache-control': 'max-age=60', etag: '"v1"' }),
+        body: {
+          getReader: () => ({
+            read: jest
+              .fn()
+              .mockResolvedValueOnce({
+                done: false,
+                value: new TextEncoder().encode(JSON.stringify(validCimdDocument)),
+              })
+              .mockResolvedValueOnce({ done: true }),
+            releaseLock: jest.fn(),
+          }),
+        },
+      });
+      await service.resolveClientMetadata(clientId);
+      const later = Date.now() + 24 * 60 * 60 * 1000;
+      const now = jest.spyOn(Date, 'now').mockReturnValue(later);
+      mockFetch.mockImplementationOnce(async (_url: string, init: RequestInit) => {
+        expect((init.headers as Record<string, string>)['If-None-Match']).toBe('"v1"');
+        await service.clearCache(clientId);
+        return { ok: false, status: 304, headers: new Headers({ 'cache-control': 'max-age=60', etag: '"v1"' }) };
+      });
+
+      try {
+        const result = await service.resolveClientMetadata(clientId);
+
+        expect(result.fromCache).toBe(false);
+        expect(result.metadata?.client_name).toBe('Test Client');
+        expect((await service.resolveClientMetadata(clientId)).fromCache).toBe(true);
+      } finally {
+        now.mockRestore();
+      }
+    });
   });
 
   describe('a document that leaves out the optional fields', () => {

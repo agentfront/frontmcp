@@ -1,4 +1,5 @@
 import { type Authorization, type RawMetadataShape } from '../types';
+import { type AIPlatformType } from '../types/auth/session.types';
 import { type HttpRequestIntent } from '../utils';
 import { tokenFactory } from './base.tokens';
 
@@ -61,6 +62,13 @@ interface ServerRequestTokenValue {
   relayedFrom: string | undefined;
   /** Set on an MCP 2026-07-28 request that arrived over stdio: no header rules apply, and notifications stream. */
   stdio: StdioRequestOrigin | undefined;
+  /** The platform and skills-only mode a stateless request asked for, as its flow chose them. */
+  requestMode: StatelessRequestMode | undefined;
+}
+
+export interface StatelessRequestMode {
+  platformType?: AIPlatformType;
+  skillsOnlyMode?: true;
 }
 
 export const ServerRequestTokens = {
@@ -75,4 +83,5 @@ export const ServerRequestTokens = {
   webTransport: tokenFactory.meta('webTransport'),
   relayedFrom: tokenFactory.meta('relayedFrom'),
   stdio: tokenFactory.meta('stdio'),
+  requestMode: tokenFactory.meta('requestMode'),
 } satisfies RawMetadataShape<ServerRequestTokenValue>;
