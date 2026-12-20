@@ -151,6 +151,9 @@ const safeRedirectUriSchema = z.url().refine(
   { message: 'redirect_uri must use http or https scheme' },
 );
 
+/** Longest `state` or `scope` a sign-in keeps while it waits; far above what clients send. */
+const MAX_AUTHORIZE_PARAM_LENGTH = 4096;
+
 /**
  * Validated OAuth authorization request for orchestrated mode
  */
@@ -160,8 +163,8 @@ const oauthAuthorizeRequestSchema = z.object({
   redirect_uri: safeRedirectUriSchema,
   code_challenge: pkceChallengeSchema,
   code_challenge_method: codeChallengeMethodSchema.optional().default('S256'),
-  scope: z.string().optional(),
-  state: z.string().optional(),
+  scope: z.string().max(MAX_AUTHORIZE_PARAM_LENGTH).optional(),
+  state: z.string().max(MAX_AUTHORIZE_PARAM_LENGTH).optional(),
   resource: z.string().url().optional(),
 });
 

@@ -841,6 +841,34 @@ describe('OAuth Authorize Flow', () => {
     });
   });
 
+  describe('Flow Execution - parameter lengths', () => {
+    async function authorizeWith(overrides: Record<string, string>) {
+      const scope = createMockScopeEntry({ auth: { mode: 'local' } as never });
+      const input = createOAuthInput(createValidOAuthRequest(overrides));
+      const flow = new OauthAuthorizeFlow(createFlowMetadata(), input, scope, jest.fn(), new Map());
+      return (await runFlowStages(flow, ['parseInput', 'validateInput', 'checkIfAuthorized'])).output;
+    }
+
+    it('accepts a state and a scope of 4,096 characters', async () => {
+      const output = await authorizeWith({ state: 's'.repeat(4096), scope: `openid ${'p'.repeat(4089)}` });
+      expect((output as { status?: number } | undefined)?.status).not.toBe(400);
+    });
+
+    it('refuses a state longer than 4,096 characters with invalid_request', async () => {
+      expectOAuthHtmlPage(await authorizeWith({ state: 's'.repeat(4097) }), {
+        status: 400,
+        contains: ['invalid_request', 'state'],
+      });
+    });
+
+    it('refuses a scope longer than 4,096 characters with invalid_request', async () => {
+      expectOAuthHtmlPage(await authorizeWith({ scope: `openid ${'p'.repeat(4090)}` }), {
+        status: 400,
+        contains: ['invalid_request', 'scope'],
+      });
+    });
+  });
+
   // ============================================
   // Flow Execution Tests - DCR allowlist (#462)
   // ============================================
