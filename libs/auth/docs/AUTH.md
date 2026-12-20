@@ -618,6 +618,17 @@ sequenceDiagram
   FrontMCP -->> Agent: Success
 ```
 
+#### Signing in to add an app
+
+The `authUrl` carries a signed, single-use ticket for the user who called the tool. By default whoever opens the `authUrl` first, within its 5 minutes, adds the app to that user's grant without signing in, and the server says so in a startup warning. `incrementalAuth.requireSignIn: true` (the default in 2.0) asks for a sign-in instead: local mode shows the sign-in page and runs `authenticate()`, remote mode sends the browser to the identity provider, and the app is added only when the user who signed in is the user the link was made for; anyone else gets an error page and no code, and the link stays used. In local mode a link for a user that a provider named is refused, as the sign-in page cannot sign that user in.
+
+```typescript
+auth: {
+  mode: 'local',
+  incrementalAuth: { enabled: true, requireSignIn: true },
+}
+```
+
 ### Token Vault Evolution
 
 The token vault expands as users authorize more apps:
