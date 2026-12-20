@@ -404,7 +404,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       if (verifiedLogin.credentials?.length) this.state.set('credentials', verifiedLogin.credentials);
     }
 
-    // An incremental grant keeps the email and name its ticket proved, never ones submitted with the form.
+    // An incremental grant keeps the email, name and custom claims its ticket proved, never ones submitted with the form.
     if (isIncremental) {
       const ticketLogin = pendingAuth.verifiedLogin
         ? openPendingLogin(localAuth.secret, pendingAuth.id, pendingAuth.verifiedLogin)
@@ -413,6 +413,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       email = provenLogin?.email;
       name = provenLogin?.name;
       this.state.set({ email, name });
+      if (provenLogin?.claims) this.state.set('customClaims', provenLogin.claims);
     }
 
     // #468 — email opt-out for single-operator local setups.

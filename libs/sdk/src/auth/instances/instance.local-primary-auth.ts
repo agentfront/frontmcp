@@ -48,12 +48,7 @@ import {
   type OrchestratedTokenStore as TokenStore,
   type VerifyResult,
 } from '@frontmcp/auth';
-import {
-  acceptsIssuingServer,
-  ISSUING_SERVER_CLAIM,
-  issuingServerClaim,
-  TokenNotAvailableError,
-} from '@frontmcp/auth/schemas';
+import { acceptsIssuingServer, issuingServerClaim, TokenNotAvailableError } from '@frontmcp/auth/schemas';
 import {
   getEnv,
   isProduction,
@@ -102,6 +97,7 @@ import WellKnownPrmFlow from '../flows/well-known.prm.flow';
 import { ISSUING_SERVER_NOT_CHECKED_WARNING, strictRequestHost } from '../request-host-checks';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
+import { RESERVED_JWT_CLAIMS } from '../sign-in-claims';
 import { checkedAllowedHosts } from '../transparent-audience';
 
 let jose: Promise<typeof import('jose')> | undefined;
@@ -195,30 +191,6 @@ export interface ConsentMetadata {
    */
   customClaims?: Record<string, unknown>;
 }
-
-/**
- * Reserved JWT claim names that a custom `authenticate` verifier must never be
- * able to override. Any such keys in `customClaims` are dropped before signing.
- */
-const RESERVED_JWT_CLAIMS = new Set<string>([
-  'sub',
-  'iss',
-  'aud',
-  'exp',
-  'iat',
-  'nbf',
-  'jti',
-  'scope',
-  'email',
-  'name',
-  'picture',
-  'roles',
-  'consent',
-  'federated',
-  'authorized_apps',
-  SUBJECT_ID_CLAIM,
-  ISSUING_SERVER_CLAIM,
-]);
 
 /**
  * Extended token response from upstream providers (includes id_token)

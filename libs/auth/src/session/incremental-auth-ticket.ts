@@ -40,7 +40,7 @@ export interface IncrementalAuthTicketPayload {
   toolId?: string;
   /** Apps the caller already holds a grant for, carried forward. */
   priorAppIds?: string[];
-  /** The subject's email and name, sealed because the ticket travels in URLs and logs. */
+  /** The subject's email, name and custom sign-in claims, sealed because the ticket travels in URLs and logs. */
   profile?: string;
   /** The server and endpoint the ticket was minted for; the authorize flow refuses it anywhere else. */
   aud?: string;
@@ -78,6 +78,8 @@ export function signIncrementalAuthTicket(
     priorAppIds?: string[];
     email?: string;
     name?: string;
+    /** The custom claims of the subject's sign-in, so the token the grant expansion mints keeps them. */
+    claims?: Record<string, unknown>;
     /** The server and endpoint the ticket is for, so it is refused at another one sharing the secret. */
     audience?: string;
     ttlMs?: number;
@@ -85,7 +87,8 @@ export function signIncrementalAuthTicket(
   secret: string,
 ): string {
   const jti = randomUUID();
-  const hasProfile = input.email !== undefined || input.name !== undefined;
+  const claims = input.claims && Object.keys(input.claims).length > 0 ? input.claims : undefined;
+  const hasProfile = input.email !== undefined || input.name !== undefined || claims !== undefined;
   const payload: IncrementalAuthTicketPayload = {
     sub: input.sub,
     ...(input.subjectIssuer !== undefined ? { subjectIssuer: input.subjectIssuer } : {}),
@@ -99,6 +102,7 @@ export function signIncrementalAuthTicket(
             sub: input.sub,
             email: input.email,
             name: input.name,
+            ...(claims !== undefined ? { claims } : {}),
           }),
         }
       : {}),
@@ -167,8 +171,8 @@ export function verifyIncrementalAuthTicket(
 }
 
 /**
- * The subject, email and name a verified ticket carries, for the token its grant expansion mints. Undefined when the
- * ticket carries no profile, or one that doesn't open for its subject.
+ * The subject, email, name and custom sign-in claims a verified ticket carries, for the token its grant expansion
+ * mints. Undefined when the ticket carries no profile, or one that doesn't open for its subject.
  */
 export function openIncrementalAuthTicketProfile(
   payload: IncrementalAuthTicketPayload,
@@ -176,5 +180,6 @@ export function openIncrementalAuthTicketProfile(
 ): PendingLoginState | undefined {
   if (!payload.profile) return undefined;
   const login = openPendingLogin(profileKey(secret), profileBinding(payload.jti), payload.profile);
-  return login?.sub === payload.sub ? { sub: login.sub, email: login.email, name: login.name } : undefined;
+  if (login?.sub !== payload.sub) return undefined;
+  return { sub: login.sub, email: login.email, name: login.name, ...(login.claims ? { claims: login.claims } : {}) };
 }

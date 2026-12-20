@@ -149,6 +149,21 @@ describe('openIncrementalAuthTicketProfile', () => {
     });
   });
 
+  it("carries the custom claims of the subject's sign-in, sealed rather than readable in the URL", () => {
+    const token = signIncrementalAuthTicket(
+      { sub: 'user-1', appId: 'B', claims: { org_id: 'acme', roles_in_org: ['admin'] } },
+      SECRET,
+    );
+    const payload = verifyIncrementalAuthTicket(token, SECRET);
+    if (!payload) throw new Error('expected a verifiable ticket');
+
+    expect(Buffer.from(token, 'base64url').toString('utf8')).not.toContain('acme');
+    expect(openIncrementalAuthTicketProfile(payload, SECRET)).toEqual({
+      sub: 'user-1',
+      claims: { org_id: 'acme', roles_in_org: ['admin'] },
+    });
+  });
+
   it('is undefined for a ticket without a profile', () => {
     const payload = verifyIncrementalAuthTicket(signIncrementalAuthTicket({ sub: 'u', appId: 'B' }, SECRET), SECRET);
     if (!payload) throw new Error('expected a verifiable ticket');

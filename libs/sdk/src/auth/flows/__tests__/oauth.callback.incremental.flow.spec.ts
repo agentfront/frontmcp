@@ -54,7 +54,7 @@ async function seedIncrementalPending(
   opts: {
     targetAppId: string;
     priorAuthorizedAppIds?: string[];
-    ticketProfile?: { email?: string; name?: string };
+    ticketProfile?: { email?: string; name?: string; claims?: Record<string, unknown> };
     federatedProviderIds?: string[];
     consentToolIds?: string[];
     subjectIssuer?: string;
@@ -165,6 +165,23 @@ describe('OAuth Callback Flow — incremental authorization expansion', () => {
 
     expect(captured).toBeDefined();
     expect(new Set(captured.authorizedAppIds)).toEqual(new Set(['notes', 'tasks']));
+  });
+
+  it('keeps the custom claims of the sign-in the ticket proved in the code it mints', async () => {
+    const scope = createMockScopeEntry({
+      auth: { mode: 'local', incrementalAuth: { enabled: true } } as any,
+      apps: APPS,
+    });
+    const captured = captureMint(scope);
+    const pendingAuthId = await seedIncrementalPending(scope, {
+      targetAppId: 'tasks',
+      priorAuthorizedAppIds: ['notes'],
+      ticketProfile: { email: 'ada@example.com', claims: { org_id: 'acme' } },
+    });
+
+    await runFlowStages(makeCallback(scope, pendingAuthId), MINT_STAGES);
+
+    expect(captured.params?.customClaims).toEqual({ org_id: 'acme' });
   });
 
   it('keeps the subject session vault: an incremental authorize is the same session', async () => {
