@@ -345,9 +345,10 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     const authorization = req[ServerRequestTokens.auth];
     // The stateless transport serves a verified token without a session of its own
     const statelessSession = { id: STATELESS_SESSION_ID, payload: { protocol: 'stateless-http' as const } };
-    // A session minted for an anonymous stateless request identifies nothing beyond it, so it is not served in it either
+    // A session minted for an anonymous stateless request is not served; only the platform its User-Agent named is kept
+    const platformType = authorization.session?.payload?.platformType;
     const session = this.servesOneRequest
-      ? statelessSession
+      ? { ...statelessSession, payload: { ...statelessSession.payload, ...(platformType && { platformType }) } }
       : (authorization.session ?? (this.key.sessionId === STATELESS_SESSION_ID ? statelessSession : undefined));
 
     // Session must always exist at this point — created in session.verify (public mode)
