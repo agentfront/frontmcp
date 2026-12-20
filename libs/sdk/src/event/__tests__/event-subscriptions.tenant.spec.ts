@@ -166,7 +166,7 @@ describe('webhook subscriptions stored before owner keys had the tenant', () => 
       }
     });
 
-    it('drops a delivery for a subscription without the mark when ending it fails', async () => {
+    it('fails the delivery attempt when ending a subscription without the mark fails, so the outbox tries again', async () => {
       const store = subscriptionsOf(scope).store;
       const legacy = await stored(scope);
       const failing = jest.spyOn(store, 'delete').mockRejectedValueOnce(new Error('store unavailable'));
@@ -185,8 +185,8 @@ describe('webhook subscriptions stored before owner keys had the tenant', () => 
       };
 
       try {
-        const outcome: EventDeliveryOutcome = await scope.runFlowForOutput('events:deliver', { delivery });
-        expect(outcome).toMatchObject({ result: 'dropped', reason: 'gone' });
+        await expect(scope.runFlowForOutput('events:deliver', { delivery })).rejects.toThrow('store unavailable');
+        await expect(store.get(legacy.id)).resolves.toBeDefined();
         expect((await settled()).some((body) => body.name === 'order.created')).toBe(false);
       } finally {
         failing.mockRestore();
