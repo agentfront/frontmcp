@@ -582,6 +582,8 @@ export interface IncrementalAuthConfig {
 
   /**
    * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
+   * The sign-in must give a user the same subject every time: with `authenticate()`, return `sub` or use
+   * `login.subject` with `strategy: 'per-account'`.
    * @default false
    */
   requireSignIn?: boolean;

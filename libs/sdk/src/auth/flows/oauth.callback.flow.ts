@@ -88,6 +88,7 @@ import { parseFormBody } from './form-body.utils';
 import {
   clearedSigninBindingCookie,
   INCREMENTAL_OTHER_USER,
+  INCREMENTAL_SESSION_SUBJECT,
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
   SIGNIN_BINDING_REFUSED,
@@ -413,10 +414,13 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // carries no login fields: the verified sign-in is sealed on the pending
     // record, and the consent submission completes it instead of running the
     // credential gate again on fields round-tripped through the browser.
-    const verifiedLogin =
+    const storedLogin =
       !skipsSignIn && pendingAuth.verifiedLogin
         ? openPendingLogin(localAuth.secret, pendingAuth.id, pendingAuth.verifiedLogin)
         : undefined;
+    // With `requireSignIn`, an incremental record completes only from a sign-in made here, never from a ticket profile
+    const verifiedLogin = isIncremental && !storedLogin?.signedIn ? undefined : storedLogin;
+    if (storedLogin && !verifiedLogin) pendingAuth.verifiedLogin = undefined;
     if (verifiedLogin) {
       email = verifiedLogin.email;
       name = verifiedLogin.name;
@@ -494,6 +498,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // login derived), so we derive it here too when no email is supplied. This
     // keeps the expanded token's `sub` identical to the original session's.
     let userSub: string | undefined;
+    // Set when the subject was made up for this sign-in alone (`login.subject` per-session, no `sub` returned)
+    let sessionSubject = false;
     if (skipsSignIn) {
       // The ticket proved exactly who this is; the grant expands for THAT
       // subject and no other. Never fall back to the anonymous subject here —
@@ -539,7 +545,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         );
         return;
       }
-      userSub = result.sub ?? this.deriveSubjectFromStrategy(localOptions.login, loginFields ?? {});
+      const accountSubject = result.sub ?? this.accountSubjectOf(localOptions.login, loginFields ?? {});
+      sessionSubject = accountSubject === undefined;
+      userSub = accountSubject ?? randomUUID();
       if (result.claims) {
         this.state.set('customClaims', result.claims);
       }
@@ -562,8 +570,16 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const ticketUser = { sub: pendingAuth.incrementalSub ?? '', subjectIssuer: pendingAuth.incrementalSubjectIssuer };
     const signedInUser = { sub: userSub ?? '' };
     if (isIncremental && !skipsSignIn && !isSameSubject(ticketUser, signedInUser, localAuth.ownSubjectIssuer())) {
-      this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
+      if (sessionSubject) {
+        this.logger.warn(
+          'Incremental authorization refused: incrementalAuth.requireSignIn needs the same subject on every sign-in ' +
+            "of a user; return sub from authenticate(), or set login.subject to { strategy: 'per-account', fromField }",
+        );
+        this.respond(this.htmlPage(this.renderErrorPage('server_error', INCREMENTAL_SESSION_SUBJECT), 500));
+        return;
+      }
+      this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
       this.respond(this.htmlPage(this.renderErrorPage('access_denied', INCREMENTAL_OTHER_USER), 400));
       return;
     }
@@ -671,7 +687,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // The sign-in this submission verified, kept server-side while the consent
     // screen is shown (#263): the consent form itself carries no login fields.
     const signIn: PendingLoginState | undefined = userSub
-      ? { sub: userSub, email, name, claims: this.state.customClaims, credentials: this.state.credentials }
+      ? {
+          sub: userSub,
+          email,
+          name,
+          claims: this.state.customClaims,
+          credentials: this.state.credentials,
+          ...(!skipsSignIn && { signedIn: true }),
+        }
       : undefined;
     const subjectIssuer = skipsSignIn ? pendingAuth.incrementalSubjectIssuer : undefined;
     const subjectOrigin = skipsSignIn ? pendingAuth.incrementalSubjectOrigin : 'server';
@@ -1476,20 +1499,20 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Derive the subject of a login whose authenticate() returned no `sub`, from the login subject strategy.
+   * The subject of a login whose authenticate() returned no `sub`, from the login subject strategy.
    *
    * - `per-account`: hash the value of `login.subject.fromField` into a stable
    *   subject (same account → same `sub`).
-   * - otherwise (`per-session` / unset), or a login without that value: a fresh
-   *   subject for this login, never one another login shares.
+   * - otherwise (`per-session` / unset), or a login without that value: undefined,
+   *   and the caller makes a fresh subject for this login, never one another login shares.
    */
-  private deriveSubjectFromStrategy(login: LoginConfig | undefined, fields: Record<string, string>): string {
+  private accountSubjectOf(login: LoginConfig | undefined, fields: Record<string, string>): string | undefined {
     const subject = login?.subject;
     if (subject?.strategy === 'per-account' && subject.fromField) {
       const seed = fields[subject.fromField];
       if (seed) return this.generateUserSub(seed);
     }
-    return randomUUID();
+    return undefined;
   }
 
   /**
