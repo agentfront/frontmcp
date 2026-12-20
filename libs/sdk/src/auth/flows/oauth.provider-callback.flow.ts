@@ -27,6 +27,7 @@ import {
   escapeHtml,
   getNextProvider,
   isOwnResource,
+  isSameSubject,
   isSessionComplete,
   rememberedConsentUser,
   startNextProvider,
@@ -77,6 +78,7 @@ import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
   clearedSigninBindingCookie,
+  INCREMENTAL_OTHER_USER,
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
   SIGNIN_BINDING_REFUSED,
@@ -892,6 +894,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           400,
         ),
       );
+      return;
+    }
+    // An "authorize this app" link adds the app only for the user it was made for
+    if (
+      session.incrementalSubject &&
+      !isSameSubject(session.incrementalSubject, { sub: userSub, subjectIssuer }, localAuth.ownSubjectIssuer())
+    ) {
+      this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
+      await this.abandon(session);
+      this.respond(this.htmlPage(this.renderErrorPage('access_denied', INCREMENTAL_OTHER_USER), 400));
       return;
     }
 

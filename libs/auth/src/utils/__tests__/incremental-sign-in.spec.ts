@@ -1,0 +1,36 @@
+// Whether an "authorize this app" link asks for a sign-in, which sign-in can name its user, and who counts as that user.
+import { incrementalAuthRequiresSignIn, isSameSubject, signInCanNameTicketUser } from '../incremental-sign-in';
+
+describe('incrementalAuthRequiresSignIn', () => {
+  it('asks for a sign-in only in local or remote mode with incremental auth on and requireSignIn: true', () => {
+    expect(incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: { requireSignIn: true } })).toBe(true);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: { requireSignIn: true } })).toBe(true);
+    expect(incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: {} })).toBe(false);
+    expect(
+      incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: { enabled: false, requireSignIn: true } }),
+    ).toBe(false);
+    expect(incrementalAuthRequiresSignIn({ mode: 'transparent', incrementalAuth: { requireSignIn: true } })).toBe(
+      false,
+    );
+    expect(incrementalAuthRequiresSignIn(undefined)).toBe(false);
+  });
+});
+
+describe('signInCanNameTicketUser', () => {
+  it("refuses in local mode a user another issuer named; remote mode's provider can name any of its users", () => {
+    expect(signInCanNameTicketUser({ mode: 'local' }, {})).toBe(true);
+    expect(signInCanNameTicketUser({ mode: 'local' }, { subjectIssuer: 'https://github.example.com' })).toBe(false);
+    expect(signInCanNameTicketUser({ mode: 'remote' }, { subjectIssuer: 'https://partner.example.com' })).toBe(true);
+  });
+});
+
+describe('isSameSubject', () => {
+  const own = 'https://idp.example.com';
+
+  it('matches the same sub named by the same issuer, counting the own issuer as none', () => {
+    expect(isSameSubject({ sub: 'u1' }, { sub: 'u1', subjectIssuer: own }, own)).toBe(true);
+    expect(isSameSubject({ sub: 'u1' }, { sub: 'u2' }, own)).toBe(false);
+    expect(isSameSubject({ sub: 'u1', subjectIssuer: 'https://partner.example.com' }, { sub: 'u1' }, own)).toBe(false);
+    expect(isSameSubject({ sub: 'u1', subjectIssuer: own }, { sub: 'u1', subjectIssuer: own })).toBe(true);
+  });
+});

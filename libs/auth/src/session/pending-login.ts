@@ -26,6 +26,8 @@ export interface PendingLoginState {
   claims?: Record<string, unknown>;
   /** Credentials returned by `authenticate()`, stored in the vault when the code is minted. */
   credentials?: Array<{ key: string; secret: string; metadata?: Record<string, unknown> }>;
+  /** Set for a sign-in `/oauth/callback` verified; absent on the profile an incremental ticket carried. */
+  signedIn?: boolean;
 }
 
 const SALT = new TextEncoder().encode('frontmcp-pending-login');

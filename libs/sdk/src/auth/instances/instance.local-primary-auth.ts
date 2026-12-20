@@ -5,6 +5,7 @@ import {
   DcrClientRegistry,
   deriveAuthorizationId,
   grantScopes,
+  incrementalAuthRequiresSignIn,
   InMemoryAuthorizationStore,
   InMemoryConsentStore,
   InMemoryFederatedAuthSessionStore,
@@ -89,6 +90,7 @@ import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
+import { isIncrementalAuthEnabled } from '../authorized-apps.utils';
 import { CimdService } from '../cimd';
 import { createCredentialsProviders } from '../credentials';
 import { credentialsContextExtension } from '../credentials/credentials.context-extension';
@@ -745,6 +747,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (isLocalMode(options)) this.noteUnverifiedSignIn(options);
     if (isRemoteMode(options)) this.noteUnforwardedTenant(options);
     if (isOrchestratedMode(options)) this.noteUncheckedIssuingServer();
+    if (isOrchestratedMode(options)) this.noteIncrementalWithoutSignIn(options);
 
     this.ready = this.initialize();
   }
@@ -754,6 +757,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (this.strictRequestHost || !this.serverName) return;
     if (this.configuredIssuer(this.options) !== undefined || this.addressFollowsRequest()) return;
     this.logger.warn(ISSUING_SERVER_NOT_CHECKED_WARNING);
+  }
+
+  /** Without `incrementalAuth.requireSignIn`, an "authorize this app" link adds the app without a sign-in: say so. */
+  private noteIncrementalWithoutSignIn(options: LocalPrimaryAuthOptions): void {
+    if (!isIncrementalAuthEnabled(options) || incrementalAuthRequiresSignIn(options)) return;
+    this.logger.warn(
+      'incrementalAuth is enabled: whoever opens an "authorize this app" link first, within its 5 minutes, adds the ' +
+        "app to that user's grant without signing in. Set incrementalAuth.requireSignIn: true to ask for a sign-in " +
+        'as the same user (the default in 2.0).',
+    );
   }
 
   /** Whether a token's `frontmcp_server` is not checked: always with `local.issuer`; without it, see below. */
