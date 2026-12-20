@@ -104,7 +104,11 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       const { outbox, metrics } = this.events;
       const error = accessRevokedError(subscription.dialect);
       const ending = { subscriptions: this.subscriptions, outbox, metrics, logger: this.logger, subscription, error };
-      await terminateEventSubscription(ending);
+      try {
+        await terminateEventSubscription(ending);
+      } catch (failure) {
+        this.logger.warn(`Ending subscription ${subscription.id} failed; its delivery is dropped`, failure);
+      }
       this.state.set('outcome', { result: 'dropped', reason: 'gone' });
       return;
     }
