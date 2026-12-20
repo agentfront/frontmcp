@@ -229,8 +229,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +3,962 and +3,947: one transport per stateless request, sign-in checks and warnings, requireSignIn
   // Then +344 and +344: the event publish endpoint's tenant check, required metrics auth and one upstream session per caller
   // Then +231 and +233: a two-way channel message sent to each session by its id, the landing page counted per client IP
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_509_653 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_516_852 },
+  // Then +838 and +836: production by default, the sign-in, tenant and incremental-grant defaults and the ticket's client
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_510_491 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_517_688 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
