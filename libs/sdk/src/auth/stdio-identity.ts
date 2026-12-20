@@ -84,9 +84,14 @@ async function claimsAuthorization(options: AuthOptions, claims: StdioIdentityCl
   const { tenant, accepted } = tokenTenantOf(claims, resolvers);
   if (!accepted) {
     throw new AuthConfigurationError(
-      'auth.stdio.identity returned claims that name no tenant, and auth.tenant requires one',
+      resolvers.tenant === undefined
+        ? 'auth.tenantRequired is true and no auth.tenant resolver is set, so every auth.stdio.identity caller is refused'
+        : 'auth.stdio.identity returned claims that name no tenant, and auth.tenant requires one',
       {
-        suggestion: 'Return the claim auth.tenant reads, or set auth.tenantRequired: false.',
+        suggestion:
+          resolvers.tenant === undefined
+            ? 'Set auth.tenant to the claim that names the tenant, or remove auth.tenantRequired.'
+            : 'Return the claim auth.tenant reads, or set auth.tenantRequired: false.',
       },
     );
   }

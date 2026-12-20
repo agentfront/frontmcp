@@ -153,6 +153,18 @@ describe('resolveStdioAuthorization', () => {
       expect(authorization).not.toHaveProperty('tenant');
     });
 
+    it('says tenantRequired refuses every caller when no tenant resolver is set', async () => {
+      const { scope } = scopeWith({
+        ...transparent,
+        tenantRequired: true,
+        stdio: { identity: () => ({ sub: 'cli:dana', org: 'acme' }) },
+      });
+
+      await expect(resolveStdioAuthorization(scope, {})).rejects.toThrow(
+        'auth.tenantRequired is true and no auth.tenant resolver is set',
+      );
+    });
+
     it('leaves the caller anonymous when it returns undefined', async () => {
       const { scope } = scopeWith({ mode: 'public', stdio: { identity: async () => undefined } });
       await expect(resolveStdioAuthorization(scope, {})).resolves.toBeUndefined();
