@@ -11,10 +11,8 @@ import {
 } from '../transport.streamable-http.adapter';
 
 describe('resolveSessionIdGenerator', () => {
-  it('returns a generator yielding __stateless__ for stateless transports', () => {
-    const generator = resolveSessionIdGenerator('stateless-http', '__stateless__');
-    expect(typeof generator).toBe('function');
-    expect(generator?.()).toBe('__stateless__');
+  it('returns no generator for a stateless transport, which serves one request without a handshake', () => {
+    expect(resolveSessionIdGenerator('stateless-http', '__stateless__')).toBeUndefined();
   });
 
   it('returns a stable generator for stateful transports', () => {
@@ -49,6 +47,18 @@ describe('TransportStreamableHttpAdapter.destroy', () => {
     transport.onmessage?.({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait', arguments: {} } });
     return { adapter, transport, signal: await handlerSignal };
   }
+
+  it('leaves the notification service alone for a transport that served one stateless request', async () => {
+    const { adapter } = await adapterWithCallInFlight();
+    Object.assign(adapter, { key: { type: 'stateless-http', sessionId: '__stateless__' } });
+
+    await adapter.destroy();
+
+    expect(
+      (adapter as unknown as { scope: { notifications: { unregisterServer: jest.Mock } } }).scope.notifications
+        .unregisterServer,
+    ).not.toHaveBeenCalled();
+  });
 
   it("aborts the session's in-flight calls before a DELETE's destroy resolves", async () => {
     const { adapter, signal } = await adapterWithCallInFlight();
