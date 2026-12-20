@@ -11,6 +11,8 @@ import {
 import { errorResultOf, MCP_ERROR_CODES, PublicMcpError } from '../mcp.error';
 
 const AUTH_URL = 'https://server.example/oauth/authorize?ticket=t';
+// The text the model reads shows the page without its signed ticket
+const AUTH_PAGE = 'https://server.example/oauth/authorize';
 
 describe('AuthorizationRequiredError', () => {
   it('is a public isError result in tools/call, and -32003 (never -32001) elsewhere', () => {
@@ -33,14 +35,14 @@ describe('AuthorizationRequiredError', () => {
 
     it('tells the model what to ask the user, with the authorization page', () => {
       expect(error.message).toBe('Authorize slack to use slack:send_message.');
-      expect(error.getPublicMessage()).toBe(`Authorize slack to use slack:send_message: ${AUTH_URL}`);
+      expect(error.getPublicMessage()).toBe(`Authorize slack to use slack:send_message: ${AUTH_PAGE}`);
     });
 
     it('answers with one camelCase _meta, and no snake_case duplicates', () => {
       const result = errorResultOf(error, false);
 
       expect(result.content).toEqual([
-        { type: 'text', text: `Authorize slack to use slack:send_message: ${AUTH_URL}` },
+        { type: 'text', text: `Authorize slack to use slack:send_message: ${AUTH_PAGE}` },
       ]);
       expect(result._meta).toEqual({
         code: 'AUTHORIZATION_REQUIRED',
@@ -82,6 +84,29 @@ describe('AuthorizationRequiredError', () => {
       },
     );
 
+    it('keeps the ticket of the link out of the text and in authUrl', () => {
+      const authUrl = 'https://example.com/oauth/authorize?app=slack&tool=slack%3Asend&ticket=signed-ticket';
+      const withTicket = new AuthorizationRequiredError({ appId: 'slack', toolId: 'slack:send', authUrl });
+      const result = errorResultOf(withTicket, false);
+
+      expect(result.content[0]).toEqual({
+        type: 'text',
+        text: 'Authorize slack to use slack:send: https://example.com/oauth/authorize?app=slack&tool=slack%3Asend',
+      });
+      expect(result._meta).toMatchObject({ authUrl });
+      expect(withTicket.urlElicitations()[0].url).toBe(authUrl);
+    });
+
+    it('keeps the ticket out of the text of a path-only link', () => {
+      const pathOnly = new AuthorizationRequiredError({
+        appId: 'slack',
+        toolId: 'slack:send',
+        authUrl: '/oauth/authorize?app=slack&ticket=signed-ticket',
+      });
+
+      expect(pathOnly.getPublicMessage()).toBe('Authorize slack to use slack:send: /oauth/authorize?app=slack');
+    });
+
     it('keeps a custom message and adds the page to it', () => {
       const custom = new AuthorizationRequiredError({
         appId: 'slack',
@@ -90,7 +115,7 @@ describe('AuthorizationRequiredError', () => {
         message: 'Please authorize Slack.',
       });
 
-      expect(custom.getPublicMessage()).toBe(`Please authorize Slack: ${AUTH_URL}`);
+      expect(custom.getPublicMessage()).toBe(`Please authorize Slack: ${AUTH_PAGE}`);
     });
   });
 

@@ -24,10 +24,14 @@ import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
 import { openPendingLogin, sealPendingLogin, type PendingLoginState } from './pending-login';
 
+/** The kind every incremental ticket carries, so no other payload signed with the same secret reads as one. */
+export const INCREMENTAL_AUTH_TICKET_KIND = 'incremental-auth';
+
 /**
  * The payload signed into an incremental-authorization ticket.
  */
 export interface IncrementalAuthTicketPayload {
+  kind: typeof INCREMENTAL_AUTH_TICKET_KIND;
   /** The verified subject the expanded grant will be minted for. */
   sub: string;
   /** The issuer that named `sub`, as the caller's token names it (`sub_id`). */
@@ -40,7 +44,7 @@ export interface IncrementalAuthTicketPayload {
   toolId?: string;
   /** Apps the caller already holds a grant for, carried forward. */
   priorAppIds?: string[];
-  /** The subject's email and name, sealed because the ticket travels in URLs and logs. */
+  /** The subject's email, name and custom sign-in claims, sealed because the ticket travels in URLs and logs. */
   profile?: string;
   /** The server and endpoint the ticket was minted for; the authorize flow refuses it anywhere else. */
   aud?: string;
@@ -78,6 +82,8 @@ export function signIncrementalAuthTicket(
     priorAppIds?: string[];
     email?: string;
     name?: string;
+    /** The custom claims of the subject's sign-in, so the token the grant expansion mints keeps them. */
+    claims?: Record<string, unknown>;
     /** The server and endpoint the ticket is for, so it is refused at another one sharing the secret. */
     audience?: string;
     ttlMs?: number;
@@ -85,8 +91,10 @@ export function signIncrementalAuthTicket(
   secret: string,
 ): string {
   const jti = randomUUID();
-  const hasProfile = input.email !== undefined || input.name !== undefined;
+  const claims = input.claims && Object.keys(input.claims).length > 0 ? input.claims : undefined;
+  const hasProfile = input.email !== undefined || input.name !== undefined || claims !== undefined;
   const payload: IncrementalAuthTicketPayload = {
+    kind: INCREMENTAL_AUTH_TICKET_KIND,
     sub: input.sub,
     ...(input.subjectIssuer !== undefined ? { subjectIssuer: input.subjectIssuer } : {}),
     ...(input.subjectOrigin !== undefined ? { subjectOrigin: input.subjectOrigin } : {}),
@@ -99,6 +107,7 @@ export function signIncrementalAuthTicket(
             sub: input.sub,
             email: input.email,
             name: input.name,
+            ...(claims !== undefined ? { claims } : {}),
           }),
         }
       : {}),
@@ -141,6 +150,7 @@ export function verifyIncrementalAuthTicket(
   // Shape + expiry checks (defense in depth — verifyData only proves integrity).
   // `exp` must be finite (reject NaN/Infinity, which `typeof === 'number'` would
   // otherwise admit and make the `now >= exp` comparison meaningless).
+  if (payload.kind !== INCREMENTAL_AUTH_TICKET_KIND) return null;
   if (typeof payload.sub !== 'string' || payload.sub.length === 0) return null;
   if (typeof payload.appId !== 'string' || payload.appId.length === 0) return null;
   if (typeof payload.jti !== 'string' || payload.jti.length === 0) return null;
@@ -167,8 +177,8 @@ export function verifyIncrementalAuthTicket(
 }
 
 /**
- * The subject, email and name a verified ticket carries, for the token its grant expansion mints. Undefined when the
- * ticket carries no profile, or one that doesn't open for its subject.
+ * The subject, email, name and custom sign-in claims a verified ticket carries, for the token its grant expansion
+ * mints. Undefined when the ticket carries no profile, or one that doesn't open for its subject.
  */
 export function openIncrementalAuthTicketProfile(
   payload: IncrementalAuthTicketPayload,
@@ -176,5 +186,6 @@ export function openIncrementalAuthTicketProfile(
 ): PendingLoginState | undefined {
   if (!payload.profile) return undefined;
   const login = openPendingLogin(profileKey(secret), profileBinding(payload.jti), payload.profile);
-  return login?.sub === payload.sub ? { sub: login.sub, email: login.email, name: login.name } : undefined;
+  if (login?.sub !== payload.sub) return undefined;
+  return { sub: login.sub, email: login.email, name: login.name, ...(login.claims ? { claims: login.claims } : {}) };
 }

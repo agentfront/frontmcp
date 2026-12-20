@@ -19,6 +19,8 @@ import { ToolCredentialsRequiredError } from '../tool-credentials-required.error
 
 const CONNECT_URL = 'https://server.example/oauth/connect?token=signed';
 const AUTH_URL = 'https://server.example/oauth/authorize?ticket=t';
+// The text the model reads shows the page without its signed ticket
+const AUTH_PAGE = 'https://server.example/oauth/authorize';
 
 const errors = {
   credentials: () =>
@@ -37,7 +39,7 @@ const expected = {
     key: 'authorize-slack',
     url: AUTH_URL,
     message: 'Authorize slack to continue: tool "send_message" needs it.',
-    text: `Authorize slack to use send_message: ${AUTH_URL}`,
+    text: `Authorize slack to use send_message: ${AUTH_PAGE}`,
     meta: { code: 'AUTHORIZATION_REQUIRED', tool: 'send_message', app: 'slack', authUrl: AUTH_URL },
   },
 };

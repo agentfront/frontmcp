@@ -36,8 +36,9 @@ function createMeta(): FlowMetadata<'oauth:provider-callback'> {
 
 const GOOD_NONCE_STATE = 'federated:sess-1:GOODNONCE';
 
-async function seedSession(store: InMemoryFederatedAuthSessionStore): Promise<void> {
+async function seedSession(store: InMemoryFederatedAuthSessionStore, resource?: string): Promise<void> {
   const session: FederatedAuthSession = {
+    ...(resource !== undefined && { resource }),
     id: 'sess-1',
     pendingAuthId: 'pending-1',
     clientId: 'local-client',
@@ -73,9 +74,9 @@ function makeFakeLocalAuth(store: InMemoryFederatedAuthSessionStore, stateValida
  * Build a scope whose auth is a real `LocalPrimaryAuth` prototype carrying the
  * federated session store + the given stateValidation mode.
  */
-async function buildScope(stateValidation: 'strict' | 'format') {
+async function buildScope(stateValidation: 'strict' | 'format', resource?: string) {
   const store = new InMemoryFederatedAuthSessionStore();
-  await seedSession(store);
+  await seedSession(store, resource);
   const scope = createMockScopeEntry({ auth: { mode: 'local' } as never });
   (scope as unknown as { auth: unknown }).auth = makeFakeLocalAuth(store, stateValidation);
   return scope;
@@ -145,5 +146,28 @@ describe('OauthProviderCallbackFlow — federated state nonce binding', () => {
     const { output } = await run(scope, 'federated:sess-2:anything');
     expect(output?.kind).toBe('html');
     expect(output?.status).toBe(400);
+  });
+});
+
+describe('OauthProviderCallbackFlow — the app a sign-in was started at', () => {
+  it("refuses a provider callback for a sign-in started at another app's authorize endpoint", async () => {
+    const scope = await buildScope('strict', 'https://gateway.example.com/desk');
+    Object.assign(scope, { routeBase: '/payroll', fullPath: '/payroll' });
+
+    const { output, state } = await run(scope, GOOD_NONCE_STATE);
+
+    expect(output?.status).toBe(400);
+    expect(String(output?.body)).toContain('another app');
+    expect(state.federatedSession).toBeUndefined();
+  });
+
+  it("goes on with a provider callback for a sign-in started at this app's authorize endpoint", async () => {
+    const scope = await buildScope('strict', 'https://gateway.example.com/payroll');
+    Object.assign(scope, { routeBase: '/payroll', fullPath: '/payroll' });
+
+    const { output, state } = await run(scope, GOOD_NONCE_STATE);
+
+    expect(output).toBeUndefined();
+    expect(state.federatedSession).toBeDefined();
   });
 });

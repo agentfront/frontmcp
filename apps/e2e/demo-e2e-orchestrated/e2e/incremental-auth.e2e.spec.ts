@@ -251,10 +251,12 @@ describe('Progressive/Incremental Authorization E2E (orchestrated/local)', () =>
     expect(meta['code']).toBe('AUTHORIZATION_REQUIRED');
     expect(meta['app']).toBe(APP_TASKS);
     expect(typeof meta['authUrl']).toBe('string');
-    // One camelCase spelling (#1704 D4), and the model reads the link in the text
+    // One camelCase spelling (#1704 D4)
     expect(meta).not.toHaveProperty('auth_url');
     expect(meta).not.toHaveProperty('authorization_required');
-    expect(tasksDenied.result?.content?.[0]?.text).toContain(meta['authUrl'] as string);
+    // The signed ticket goes to the client in authUrl, never into the text the model reads.
+    expect(ticketFromAuthUrl(meta['authUrl'] as string)).not.toBe('');
+    expect(JSON.stringify(tasksDenied.result?.content)).not.toContain('ticket');
 
     // 4. INCREMENTAL authorize app B (Tasks) by following the server-issued
     //    authUrl — its signed ticket carries the target app and the prior grant.

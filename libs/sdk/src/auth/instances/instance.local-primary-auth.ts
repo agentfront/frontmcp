@@ -76,12 +76,7 @@ import {
   type VerifyResult,
   type WagStore,
 } from '@frontmcp/auth';
-import {
-  acceptsIssuingServer,
-  ISSUING_SERVER_CLAIM,
-  issuingServerClaim,
-  TokenNotAvailableError,
-} from '@frontmcp/auth/schemas';
+import { acceptsIssuingServer, issuingServerClaim, TokenNotAvailableError } from '@frontmcp/auth/schemas';
 import { createGuardManager, type GuardManager, type RateLimitResult } from '@frontmcp/guard';
 import {
   getEnv,
@@ -120,6 +115,7 @@ import {
 } from '../../common/types/options/auth';
 import { installContextExtensions } from '../../context/context-extension';
 import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
+import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
@@ -132,9 +128,12 @@ import { credentialsContextExtension } from '../credentials/credentials.context-
 import { oauthFlows } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
 import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
+import { isOwnResource } from '../own-resource';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
+import { isReservedJwtClaim } from '../sign-in-claims';
 import { checkedAllowedHosts } from '../transparent-audience';
+import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';
 
 let wagModules: Promise<typeof import('../wag/wag-modules')> | undefined;
@@ -234,30 +233,6 @@ export interface ConsentMetadata {
    */
   customClaims?: Record<string, unknown>;
 }
-
-/**
- * Reserved JWT claim names that a custom `authenticate` verifier must never be
- * able to override. Any such keys in `customClaims` are dropped before signing.
- */
-const RESERVED_JWT_CLAIMS = new Set<string>([
-  'sub',
-  'iss',
-  'aud',
-  'exp',
-  'iat',
-  'nbf',
-  'jti',
-  'scope',
-  'email',
-  'name',
-  'picture',
-  'roles',
-  'consent',
-  'federated',
-  'authorized_apps',
-  SUBJECT_ID_CLAIM,
-  ISSUING_SERVER_CLAIM,
-]);
 
 /**
  * Extended token response from upstream providers (includes id_token)
@@ -578,6 +553,20 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private credentialVaultImpl?: SessionCredentialVault;
 
   /** Per-session encrypted credential vault (Checkpoint 3b), if enabled. */
+  /**
+   * The issuer `this.credentials` and the secure store keep this scope's own users under, on a server whose apps sign
+   * users in apart (`userStoreIssuerOf`); undefined keeps the bare subject.
+   */
+  get userStoreIssuer(): string | undefined {
+    let config: ServerAuthLayout | undefined;
+    try {
+      config = this.providers.get(FrontMcpConfig);
+    } catch {
+      config = undefined;
+    }
+    return config && userStoreIssuerOf(config, this.scope.id, this.issuer);
+  }
+
   get credentialVault(): SessionCredentialVault | undefined {
     return this.credentialVaultImpl;
   }
@@ -1307,6 +1296,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         vault: this.credentialVaultImpl,
         signingSecret,
         basePath,
+        userStoreIssuer: this.userStoreIssuer,
       }),
     );
 
@@ -1376,6 +1366,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         backend: resolved.backend,
         scope: resolved.scope,
         ttlMs: resolved.ttlMs,
+        userStoreIssuer: this.userStoreIssuer,
       }),
     );
 
@@ -1573,7 +1564,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (consentMetadata.customClaims) {
         const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims);
         for (const [key, value] of Object.entries(verifierClaims)) {
-          if (RESERVED_JWT_CLAIMS.has(key)) {
+          if (isReservedJwtClaim(key)) {
             warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);
             continue;
           }
@@ -1717,6 +1708,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
       }
       return { error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' };
+    }
+
+    if (defaultAudience !== undefined && !isOwnResource(codeRecord.resource, defaultAudience)) {
+      this.logger.warn("Authorization code was issued for another app's resource");
+      return { error: 'invalid_grant', error_description: 'Authorization code was not issued for this resource' };
     }
 
     const namedBy = this.grantSubject(codeRecord);
@@ -2008,6 +2004,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.warn('Refresh token refused: its subject is in a reserved namespace');
       await this.revokeRefreshTokenAndFamily(refreshToken);
       return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
+    }
+
+    if (defaultAudience !== undefined && !isOwnResource(tokenRecord.resource, defaultAudience)) {
+      this.logger.warn("Refresh token was issued for another app's resource");
+      return { error: 'invalid_grant', error_description: 'Refresh token was not issued for this resource' };
     }
 
     // Generate new access token — rebuild the identity + consent/progressive-

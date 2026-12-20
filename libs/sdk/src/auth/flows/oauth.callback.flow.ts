@@ -45,6 +45,7 @@ import {
 } from '@frontmcp/utils';
 
 import {
+  computeResource,
   enforceGlobalRateLimit,
   enforceIpFilter,
   Flow,
@@ -77,12 +78,14 @@ import {
   renderFederatedStep,
 } from '../federated-steps';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { isOwnResource } from '../own-resource';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
   browserSigninCookie,
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
+  SIGNED_IN_ELSEWHERE,
   signedInOwnerOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
@@ -349,6 +352,18 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
     this.state.set('signinBinding', pendingAuth.signinBinding);
 
+    // A sign-in continues only at the app whose authorize endpoint started it.
+    if (
+      !isOwnResource(
+        pendingAuth.resource,
+        computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase),
+      )
+    ) {
+      this.logger.warn("Callback for a sign-in started at another app's authorize endpoint; refused");
+      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNED_IN_ELSEWHERE), 400));
+      return;
+    }
+
     // An incremental callback must ALSO carry the subject the ticket proved;
     // without it there is no verified identity to mint for, so treat the
     // request as an ordinary login rather than trusting a half-formed record.
@@ -407,7 +422,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       if (verifiedLogin.credentials?.length) this.state.set('credentials', verifiedLogin.credentials);
     }
 
-    // An incremental grant keeps the email and name its ticket proved, never ones submitted with the form.
+    // An incremental grant keeps the email, name and custom claims its ticket proved, never ones submitted with the form.
     if (isIncremental) {
       const ticketLogin = pendingAuth.verifiedLogin
         ? openPendingLogin(localAuth.secret, pendingAuth.id, pendingAuth.verifiedLogin)
@@ -416,6 +431,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       email = provenLogin?.email;
       name = provenLogin?.name;
       this.state.set({ email, name });
+      if (provenLogin?.claims) this.state.set('customClaims', provenLogin.claims);
     }
 
     // #468 — email opt-out for single-operator local setups.
