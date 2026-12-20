@@ -1,10 +1,11 @@
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { CredentialStorageError } from '../../errors/auth-internal.errors';
+import { credentialUserOwner } from '../../utils/credential-user-owner';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
 import { qualifiedUser } from '../../utils/user-store-owner';
 import type { CredentialChangeEvent } from '../auth-providers.types';
-import { AuthProvidersVault, credentialUserOwner } from '../auth-providers.vault';
+import { AuthProvidersVault } from '../auth-providers.vault';
 
 const SECRET = 'sk-live-never-in-an-event';
 const bearer = (token: string) => ({ type: 'bearer' as const, token });
