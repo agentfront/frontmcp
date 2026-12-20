@@ -447,7 +447,7 @@ describe('OAuth Callback Flow — the session credential vault at sign-in', () =
         'createAuthorizationCode',
       ]);
     };
-    return { vault, adapter, run };
+    return { vault, adapter, run, scope };
   }
 
   it('a sign-in that stores no credential empties a vault a mid-session connect created', async () => {
@@ -548,6 +548,27 @@ describe('OAuth Callback Flow — the session credential vault at sign-in', () =
     };
     await expect(credentialsOf(SUBJECT).get('crm')).resolves.toEqual({ secret: 'sk-own' });
     await expect(credentialsOf().get('crm')).resolves.toBeUndefined();
+    await adapter.disconnect();
+  });
+
+  it('keeps the credentials of a sign-in whose token names no tenant where requests read them, under userStoreIssuer', async () => {
+    const USER_STORE_ISSUER = 'https://mcp.example.com/apps/crm';
+    const { vault, adapter, run, scope } = await signIn(
+      { ok: true, sub: SUBJECT, credentials: [{ key: 'crm', secret: 'sk-crm' }] },
+      { tenant: 'org' },
+    );
+    Object.assign(scope.auth, { userStoreIssuer: USER_STORE_ISSUER });
+
+    await run();
+
+    const user = { iss: ISSUER, sub: SUBJECT };
+    const request = new CredentialsAccessorImpl({
+      vault,
+      resolveSub: () => resolveRequestSub({ authInfo: { user, extra: { user } } } as never, USER_STORE_ISSUER),
+      signingSecret: 's',
+      basePath: '/',
+    });
+    await expect(request.get('crm')).resolves.toEqual({ secret: 'sk-crm' });
     await adapter.disconnect();
   });
 });

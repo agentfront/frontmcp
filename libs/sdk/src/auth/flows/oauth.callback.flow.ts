@@ -1228,8 +1228,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
   /**
    * Who the session vault keeps this sign-in's credentials for: the owner `this.credentials` gives a caller holding the
-   * access token the sign-in mints: a user of another issuer than the server's own with that issuer; with `auth.tenant`,
-   * the qualified user of the issuer, the tenant read from the token's claims and the subject; else the subject alone.
+   * access token the sign-in mints (`resolveRequestSub`): with a tenant, the qualified user of the issuer, the tenant
+   * read from the token's claims and the subject; without one, a user of another issuer with that issuer, else the
+   * subject under the scope's `userStoreIssuer`, else the subject alone.
    */
   private vaultOwnerOf(
     localAuth: LocalPrimaryAuth,
@@ -1238,14 +1239,15 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     consentMetadata: ConsentMetadata,
   ): UserStoreOwner {
     const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
+    const ownerIssuer = principalIssuer ?? localAuth.userStoreIssuer;
     const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
     if (tenantResolver === undefined) {
-      return credentialUserOwner({ sub: user.sub, principalIssuer: principalIssuer ?? localAuth.userStoreIssuer });
+      return credentialUserOwner({ sub: user.sub, principalIssuer: ownerIssuer });
     }
     const tokenIssuer = localAuth.issuerFor(this.rawInput.request);
     const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: tokenIssuer };
     const tenant = resolveTenant(claims, tenantResolver);
-    return userStoreOwnerOf(user.sub, principalIssuer ?? tokenIssuer, tenant, principalIssuer);
+    return userStoreOwnerOf(user.sub, principalIssuer ?? tokenIssuer, tenant, ownerIssuer);
   }
 
   /** Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. */
