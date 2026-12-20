@@ -2094,7 +2094,7 @@ const provider = new TracerProvider({
 (Mermaid and PDF pages), installs `mermaid`, `react-player` or `katex`, or reads uipack's CDN registry:
 `rg -n -g 'package.json' '"(mermaid|react-player|katex)"\s*:'` and `rg -n 'DEFAULT_CDN_REGISTRY|createEsmShResolver|getPackageCDNUrl'`.
 
-**Change:** nothing for the renderers: an installed Mermaid 11, react-player 2 or KaTeX 0.16 to 0.18 still works, and diagrams keep
+**Change:** nothing for the renderers: an installed Mermaid 11 or 13, react-player 2 or KaTeX 0.16 to 0.18 still works, and diagrams keep
 Mermaid 11's look. Without the packages, the renderers load Mermaid 12, react-player 3 (which shows a SoundCloud track as a link) and
 KaTeX 0.19, and recharts 3, react-markdown 10, Babel 8 and PDF.js 6. Mermaid 12 needs Safari 17.4 or later. uipack's CDN registry
 serves React 19.3.1 from esm.sh only, as React 19 has no UMD build.

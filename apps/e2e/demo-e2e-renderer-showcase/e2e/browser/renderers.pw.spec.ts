@@ -115,11 +115,17 @@ test.describe('Renderer Showcase - Render-Only Mode', () => {
     await expect(wrapper.locator('svg, .fmcp-mermaid, .MuiAlert-root').first()).toBeVisible({ timeout: 10_000 });
   });
 
-  test('mermaid: draws in the classic look of Mermaid 11, which Mermaid 12 no longer defaults to', async ({ page }) => {
+  test('mermaid: draws in the classic look of Mermaid 11, which Mermaid 13 keeps as its classic theme', async ({
+    page,
+  }) => {
     await navigateToPreview(page, 'mermaid', 0);
     const wrapper = page.locator('[data-testid="preview-content"]');
-    await expect(wrapper.locator('svg [data-look="classic"]').first()).toBeAttached({ timeout: 10_000 });
-    await expect(wrapper.locator('svg [data-look="neo"]')).toHaveCount(0);
+    // The workspace installs Mermaid 13, which has no `look` and marks no element with data-look
+    await expect(wrapper.locator('svg[data-mermaid-version^="13."]')).toBeAttached({ timeout: 10_000 });
+    // The classic theme fills nodes lavender with a purple border; 13's default theme draws indigo on #f0f1fe
+    const node = wrapper.locator('svg .node rect').first();
+    await expect(node).toHaveCSS('fill', 'rgb(236, 236, 255)');
+    await expect(node).toHaveCSS('stroke', 'rgb(147, 112, 219)');
   });
 
   test('flow: should render flow diagram', async ({ page }) => {
