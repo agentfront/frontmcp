@@ -550,14 +550,18 @@ export class McpClientService {
 
         const lease = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
         const callerConnection = (connection = lease.connection);
-        const result = await this.withinTimeout(appId, toolName, () =>
-          withRemoteRequestHeaders(
-            callerConnection.requestScopes,
-            callerHeaders,
-            () => callerConnection.client.callTool({ name: toolName, arguments: args }),
-            authContext?.authInfo,
-          ),
-        ).finally(lease.release);
+        const result = await this.withinTimeout(
+          appId,
+          toolName,
+          () =>
+            withRemoteRequestHeaders(
+              callerConnection.requestScopes,
+              callerHeaders,
+              () => callerConnection.client.callTool({ name: toolName, arguments: args }),
+              authContext?.authInfo,
+            ),
+          lease.release,
+        );
 
         // Update heartbeat
         callerConnection.lastHeartbeat = new Date();
@@ -632,14 +636,18 @@ export class McpClientService {
       const callerHeaders = await this.callerHeaders(appId, authContext);
       const lease = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
       const callerConnection = (connection = lease.connection);
-      const result = await this.withinTimeout(appId, uri, () =>
-        withRemoteRequestHeaders(
-          callerConnection.requestScopes,
-          callerHeaders,
-          () => callerConnection.client.readResource({ uri }),
-          authContext?.authInfo,
-        ),
-      ).finally(lease.release);
+      const result = await this.withinTimeout(
+        appId,
+        uri,
+        () =>
+          withRemoteRequestHeaders(
+            callerConnection.requestScopes,
+            callerHeaders,
+            () => callerConnection.client.readResource({ uri }),
+            authContext?.authInfo,
+          ),
+        lease.release,
+      );
 
       // Update heartbeat
       callerConnection.lastHeartbeat = new Date();
@@ -686,14 +694,18 @@ export class McpClientService {
       const callerHeaders = await this.callerHeaders(appId, authContext);
       const lease = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
       const callerConnection = (connection = lease.connection);
-      const result = await this.withinTimeout(appId, promptName, () =>
-        withRemoteRequestHeaders(
-          callerConnection.requestScopes,
-          callerHeaders,
-          () => callerConnection.client.getPrompt({ name: promptName, arguments: args }),
-          authContext?.authInfo,
-        ),
-      ).finally(lease.release);
+      const result = await this.withinTimeout(
+        appId,
+        promptName,
+        () =>
+          withRemoteRequestHeaders(
+            callerConnection.requestScopes,
+            callerHeaders,
+            () => callerConnection.client.getPrompt({ name: promptName, arguments: args }),
+            authContext?.authInfo,
+          ),
+        lease.release,
+      );
 
       // Update heartbeat
       callerConnection.lastHeartbeat = new Date();
@@ -896,7 +908,9 @@ export class McpClientService {
     if (!request || shared.transport === undefined || (auth?.mode !== 'forward' && auth?.mode !== 'mapped')) {
       return { connection: shared, release: () => undefined };
     }
-    const key = sha256Hex(JSON.stringify([questionSubjectOf(authInfo) ?? '', callerHeaders]));
+    // Header order does not name another caller
+    const headers = Object.entries(callerHeaders).sort(([a], [b]) => (a < b ? -1 : 1));
+    const key = sha256Hex(JSON.stringify([questionSubjectOf(authInfo) ?? '', headers]));
     for (;;) {
       const sessions = this.admittingCallerSessions(appId);
       const cached = sessions.get(key);
@@ -1080,13 +1094,27 @@ export class McpClientService {
   }
 
   /** `run`, failing with `RemoteTimeoutError` naming `operation` once it takes longer than the app's timeout. */
-  private async withinTimeout<T>(appId: string, operation: string, run: () => Promise<T>): Promise<T> {
+  /** Runs `run` within the app's timeout; `settled` runs when the request itself ends, even after a timeout. */
+  private async withinTimeout<T>(
+    appId: string,
+    operation: string,
+    run: () => Promise<T>,
+    settled?: () => void,
+  ): Promise<T> {
+    let running: Promise<T>;
+    try {
+      running = run();
+    } catch (error) {
+      settled?.();
+      throw error;
+    }
+    if (settled) void running.then(settled, settled);
     const timeout = this.timeoutOf(appId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new RemoteTimeoutError(appId, operation, timeout)), timeout);
     });
-    return Promise.race([run(), timedOut]).finally(() => clearTimeout(timer));
+    return Promise.race([running, timedOut]).finally(() => clearTimeout(timer));
   }
 
   /** A client connected to the remote over a session transport: Streamable HTTP, else SSE when the app allows it. */

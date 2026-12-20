@@ -242,6 +242,44 @@ describe('McpClientService — remoteAuth and retries', () => {
     expect(requests.filter((request) => request.method === 'initialize' && request.authorization)).toHaveLength(2);
   });
 
+  it('keeps the session of a call that ran past its timeout until its request ends', async () => {
+    const { requests, fetchMock } = fakeMcpServer();
+    const serveMcp = fetchMock.getMockImplementation();
+    let finishAda: () => void = () => undefined;
+    const adaFinished = new Promise<void>((resolve) => (finishAda = resolve));
+    fetchMock.mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      const isAdaCall =
+        String(init?.body).includes('"tools/call"') && headers.get('authorization') === 'Bearer token-ada';
+      if (isAdaCall) await adaFinished;
+      return serveMcp ? serveMcp(input, init) : new Response(null, { status: 500 });
+    });
+    await service.connect(
+      connectRequest({
+        auth: { mode: 'forward', maxSessions: 1 },
+        transportOptions: { timeout: 50, retryAttempts: 0 },
+      }),
+    );
+    const ended = () => requests.filter((request) => request.method === 'DELETE').map((r) => r.authorization);
+
+    await expect(service.callTool('upstream', 'echo', {}, ADA)).rejects.toThrow(/timed out/);
+    await service.callTool('upstream', 'echo', {}, { authInfo: { token: 'token-bob' } });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(ended()).toEqual(['Bearer token-bob']);
+    finishAda();
+  });
+
+  it('keeps one session for a caller whose headers arrive in another order', async () => {
+    const { requests } = fakeMcpServer();
+    await service.connect(connectRequest({ auth: { mode: 'forward' } }));
+
+    await service.callTool('upstream', 'echo', {}, { ...ADA, headers: { 'x-a': '1', 'x-b': '2' } });
+    await service.callTool('upstream', 'echo', {}, { ...ADA, headers: { 'x-b': '2', 'x-a': '1' } });
+
+    expect(requests.filter((request) => request.method === 'initialize' && request.authorization)).toHaveLength(1);
+  });
+
   it('awaits on disconnect the close of a session the cap let go', async () => {
     const { fetchMock } = fakeMcpServer();
     const serveMcp = fetchMock.getMockImplementation();
