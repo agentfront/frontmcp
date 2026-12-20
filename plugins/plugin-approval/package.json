@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/plugin-approval",
-  "version": "1.15.9",
+  "version": "2.0.0",
   "description": "Approval plugin for FrontMCP: refuses to run marked tools until an approval is recorded for the caller",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -51,16 +51,16 @@
     }
   },
   "dependencies": {
-    "@frontmcp/utils": "1.15.9",
+    "@frontmcp/utils": "2.0.0",
     "ioredis": "^6.2.0",
     "reflect-metadata": "^0.2.2"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.9",
-    "@frontmcp/sdk": "1.15.9"
+    "@frontmcp/lazy-zod": "2.0.0",
+    "@frontmcp/sdk": "2.0.0"
   },
   "devDependencies": {
-    "@frontmcp/sdk": "1.15.9",
+    "@frontmcp/sdk": "2.0.0",
     "reflect-metadata": "^0.2.2"
   }
 }
