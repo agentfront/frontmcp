@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/plugin-codecall",
-  "version": "1.15.8",
+  "version": "1.15.9",
   "description": "CodeCall plugin for FrontMCP: puts many tools behind search, describe, invoke and execute meta-tools, and runs scripts that call them in a sandbox",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -62,19 +62,19 @@
   "dependencies": {
     "@enclave-vm/ast": "^2.21.8",
     "@enclave-vm/core": "^2.21.8",
-    "@frontmcp/plugin-result-handles": "1.15.8",
-    "@frontmcp/protocol": "1.15.8",
-    "@frontmcp/utils": "1.15.8",
+    "@frontmcp/plugin-result-handles": "1.15.9",
+    "@frontmcp/protocol": "1.15.9",
+    "@frontmcp/utils": "1.15.9",
     "acorn": "^8.19.2",
     "vectoriadb": "^2.3.4"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.8",
-    "@frontmcp/plugin-cache": "1.15.8",
-    "@frontmcp/sdk": "1.15.8"
+    "@frontmcp/lazy-zod": "1.15.9",
+    "@frontmcp/plugin-cache": "1.15.9",
+    "@frontmcp/sdk": "1.15.9"
   },
   "devDependencies": {
-    "@frontmcp/sdk": "1.15.8",
+    "@frontmcp/sdk": "1.15.9",
     "reflect-metadata": "^0.2.2"
   }
 }
