@@ -88,14 +88,14 @@ describe('stdio caller identity', () => {
     }, 60000);
 
     it('refuses a tool whose authorities the token does not meet, as over HTTP', async () => {
-      const token = await signToken({ sub: 'user-7', roles: ['viewer'] });
+      const token = await signToken({ sub: 'user-7', roles: ['viewer'], org: 'acme' });
       const client = await connect({ STDIO_IDENTITY: 'env', IDENTITY_JWKS: jwks, FRONTMCP_STDIO_TOKEN: token });
 
       await expect(adminReport(client)).rejects.toThrow(/-32602/);
     }, 60000);
 
     it('serves the same caller to a 2026-07-28 request', async () => {
-      const token = await signToken({ sub: 'user-2026' });
+      const token = await signToken({ sub: 'user-2026', org: 'acme' });
       const server = StdioJsonRpcProcess.start(entrypointPath, projectPath, {
         STDIO_IDENTITY: 'env',
         IDENTITY_JWKS: jwks,
@@ -152,6 +152,7 @@ describe('stdio caller identity', () => {
     it.each([
       ['an expired token', async () => signToken({ sub: 'user-1' }, '-1m'), /refused the token/],
       ['a token from another key', async () => 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln', /refused the token/],
+      ['a token that names no tenant', async () => signToken({ sub: 'user-3' }), /refused the token/],
       ['no token', async () => '', /found no token/],
     ])(
       'fails at startup with %s, saying why on stderr',
@@ -181,7 +182,7 @@ describe('stdio caller identity', () => {
       },
     });
     try {
-      const client = await runtime.connect({ token: await signToken({ sub: 'runtime-user' }) });
+      const client = await runtime.connect({ token: await signToken({ sub: 'runtime-user', org: 'acme' }) });
       const result = await client.callTool({ name: 'whoami', arguments: {} });
       expect(JSON.parse(textOf(result))).toMatchObject({ sub: 'runtime-user', isAnonymous: false });
     } finally {
