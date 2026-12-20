@@ -212,12 +212,12 @@ export class EventReplays {
     for (const record of subscriptions) {
       if (!this.isRunning(event.name)) return;
       if (!record.active || !record.replay) continue;
-      if (this.options.storedWithoutTenant?.(record)) {
-        await this.options.terminate(record, 'stored without tenant');
-        continue;
-      }
-      if ((this.nextCheckAt.get(record.id) ?? 0) > Date.now()) continue;
       try {
+        if (this.options.storedWithoutTenant?.(record)) {
+          await this.options.terminate(record, 'stored without tenant');
+          continue;
+        }
+        if ((this.nextCheckAt.get(record.id) ?? 0) > Date.now()) continue;
         if (await this.isStillAuthorized(event, record)) await this.readFor(event, record, record.replay);
       } catch (error) {
         this.logger.warn(`The webhook loop of event "${event.name}" failed for subscription ${record.id}`, error);
