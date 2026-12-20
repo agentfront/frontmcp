@@ -243,7 +243,7 @@ Find the entries of an area:
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214                                                                                                                                                 |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215                                     |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208                                                                                                                                                                            |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223                                                                                                                                                                   |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                          |
@@ -254,6 +254,7 @@ Find the entries of an area:
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                              |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205                                                                                                             |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                              |
+| Channels                                                       | BC2-220, BC2-221, BC2-222                                                                                                                                                                                     |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                       |
 
 ### Changes
@@ -2400,6 +2401,98 @@ App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSe
 
 **Verify:** two signed-in callers reach two sessions at the remote (its logs show two `initialize` requests, each with
 its caller's credentials), and a forward call without a token fails with `RemoteAuthError`.
+
+#### BC2-220: A webhook channel names who may send to it
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-220-a-webhook-channel-names-who-may-send-to-it)
+
+**Applies when:** a `@Channel` has a `webhook` source with neither `auth` nor `verify`. 1.15 logs
+`Channel "<name>" accepts webhook requests at POST <path> from any sender` at startup for each:
+
+```bash
+rg -n -U "type:\s*['\"]webhook['\"]" -g '!node_modules'
+```
+
+**Change:** check the sender with `source.auth` (`{ type: 'hmac', secret }` or `{ type: 'bearer', secret }`, a secret of at
+least 32 characters your sender uses) or `source.verify` (a provider's own signature over `request.rawBody`); for a
+channel meant to take any sender, set `source.public: true`:
+
+```ts
+source: { type: 'webhook', path: '/hooks/deploy', auth: { type: 'hmac', secret: process.env.DEPLOY_HOOK_SECRET! } },
+```
+
+**Verify:** the server starts (without one: `Channel "<name>" would accept webhook requests at POST <path> from any
+sender`), and a request without the sender's signature or token is answered 401.
+
+#### BC2-221: On a server with auth.tenant a channel message names its audience
+
+**Package:** `@frontmcp/sdk` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-221-on-a-server-with-authtenant-a-channel-message-names-its-audience)
+
+**Applies when:** the server sets `auth.tenant` and declares a `@Channel`. 1.15 logs `Channels are on and the server reads a
+tenant from its callers` at startup on such a server:
+
+```bash
+rg -n "tenant:|@Channel\(|channel\(\{|pushNotification|channelNotifications\.send" -g '!node_modules'
+```
+
+**Change:** give each channel an `audience`, or each message one: an `EventAudience` (`{ tenantId }`, `{ sub }`,
+`{ roles: { any, all } }`) for some callers, `'everyone'` for every subscribed session. A notification's audience wins
+over the channel's:
+
+```ts
+@Channel({ name: 'status', source: { type: 'manual' }, audience: 'everyone' })
+// in onEvent()
+return { content: `Invoice ${id} paid`, audience: { tenantId: invoice.tenantId } };
+```
+
+**Verify:** the startup log names no channel with `has no audience`, no `message not sent` error is logged, and a message for
+one tenant reaches no session of another.
+
+#### BC2-222: channel-reply answers one received message, by its reply_token
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-222-channel-reply-answers-one-received-message-by-its-reply_token)
+
+**Applies when:** a channel has `twoWay: true`, or code calls the `channel-reply` tool itself (Claude Code needs no change), or
+sets `channels.replyRequiresSubscription`:
+
+```bash
+rg -n "twoWay:\s*true|channel-reply|replyRequiresSubscription|onReply\(" -g '!node_modules'
+```
+
+**Change:** a client of your own passes `reply_token`, the attribute of the message it answers, to `channel-reply`; its
+`meta` is no longer used. In `onReply(text, meta)`, `meta` is the answered message's, so have `onEvent()` put the keys
+`onReply()` needs (`chat_id`) in that message's `meta`. Remove `replyRequiresSubscription: true` (now the default), or
+keep it. Set `replyRequiresSubscription: false` only to let requests without a session reply with their own `meta`:
+
+```ts
+await client.callTool('channel-reply', { channel: 'chat', text: 'On it', reply_token: message.meta.reply_token });
+```
+
+**Verify:** a reply with the token reaches the conversation of that message, and one without a token, or with a token another
+session received, is refused.
+
+#### BC2-223: throttle.global counts a request without a verified caller under its client IP
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-223-throttleglobal-counts-a-request-without-a-verified-caller-under-its-client-ip)
+
+**Applies when:** `throttle.global.partitionBy` is `'session'`, `'userId'`, `'tenant'` or `'grantEntry'`. 1.15 logs
+`requests without a verified caller are not limited per caller` at startup on such a server unless it sets
+`unauthenticated: 'ip'`:
+
+```bash
+rg -n "partitionBy|unauthenticated:" -g '!node_modules'
+```
+
+**Change:** nothing, if each client reaches the server from its own address. Behind a load balancer or proxy, set
+`FRONTMCP_TRUST_PROXY=1` so the client IP is read from the forwarded header. To keep 1.x, where those requests were not
+counted, set `unauthenticated: 'none'`; `unauthenticated: 'ip'` can stay or go:
+
+```ts
+throttle: { enabled: true, global: { maxRequests: 600, windowMs: 60_000, partitionBy: 'userId', unauthenticated: 'none' } },
+```
+
+**Verify:** past `maxRequests`, a discovery request (`/.well-known/oauth-protected-resource`) from one IP is answered 429
+and one from another IP is served.
 
 ### Removals
 
