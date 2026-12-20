@@ -185,7 +185,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
    * that was removed by terminateSession → unregisterServer.
    */
   reregisterServer(): void {
-    if (this.server) {
+    if (this.server && !this.servesOneRequest) {
       this.scope.notifications.registerServer(this.key.sessionId, this.server);
     }
   }
@@ -276,10 +276,15 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
       registerMcpHandler(this.server, handler.requestSchema, handler.handler, notificationContext);
     }
 
-    // Register server with notification service for server→client notifications
-    this.scope.notifications.registerServer(this.key.sessionId, this.server);
+    // Register server with notification service for server→client notifications; a stateless one has no session
+    if (!this.servesOneRequest) this.scope.notifications.registerServer(this.key.sessionId, this.server);
 
     return this.server.connect(this.transport);
+  }
+
+  /** Whether this transport serves a single stateless request, so it keeps nothing under the shared stateless id. */
+  protected get servesOneRequest(): boolean {
+    return this.key.type === 'stateless-http';
   }
 
   get newRequestId(): RequestId {
@@ -298,7 +303,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     this.logger.verbose('destroying transporter', { reason });
 
     // Unregister server from notification service
-    this.scope.notifications.unregisterServer(this.key.sessionId);
+    if (!this.servesOneRequest) this.scope.notifications.unregisterServer(this.key.sessionId);
 
     try {
       // if(!this.transport.closed){
@@ -340,8 +345,10 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     const authorization = req[ServerRequestTokens.auth];
     // The stateless transport serves a verified token without a session of its own
     const statelessSession = { id: STATELESS_SESSION_ID, payload: { protocol: 'stateless-http' as const } };
-    const session =
-      authorization.session ?? (this.key.sessionId === STATELESS_SESSION_ID ? statelessSession : undefined);
+    // A session minted for an anonymous stateless request identifies nothing beyond it, so it is not served in it either
+    const session = this.servesOneRequest
+      ? statelessSession
+      : (authorization.session ?? (this.key.sessionId === STATELESS_SESSION_ID ? statelessSession : undefined));
 
     // Session must always exist at this point — created in session.verify (public mode)
     // or synced from flow state in onInitialize (reconnect). A missing session here
@@ -395,8 +402,14 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     };
     req.auth = authInfo;
     // Pushes to the session are checked against this caller: the verified scopes and claims, never the token
-    const verifiedCaller = sessionCallerOf({ ...authInfo, scopes: [...authInfo.scopes], claims: authorization.claims });
-    this.scope.notifications.setCaller(this.key.sessionId, verifiedCaller);
+    if (!this.servesOneRequest) {
+      const verifiedCaller = sessionCallerOf({
+        ...authInfo,
+        scopes: [...authInfo.scopes],
+        claims: authorization.claims,
+      });
+      this.scope.notifications.setCaller(this.key.sessionId, verifiedCaller);
+    }
     return req.auth;
   }
 

@@ -13,6 +13,7 @@ import { ListTasksRequestSchema, ListTasksResultSchema, type AuthInfo } from '@f
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { InternalMcpError, InvalidInputError, InvalidMethodError, TaskStoreNotInitializedError } from '../../errors';
+import { taskOwnerOf } from '../task-owner';
 import { toWireShape } from '../task.types';
 
 const inputSchema = z.object({
@@ -75,10 +76,11 @@ export default class TasksListFlow extends FlowBase<typeof name> {
       throw new InvalidMethodError(method, 'tasks/list');
     }
     const authInfo = ctx?.authInfo;
-    if (!authInfo?.sessionId) {
+    const owner = taskOwnerOf(authInfo);
+    if (!owner) {
       throw new InternalMcpError('Session ID missing in authorized flow', 'AUTH_INFO_MISSING');
     }
-    this.state.set({ sessionId: authInfo.sessionId, cursor: params?.cursor, authInfo });
+    this.state.set({ sessionId: owner, cursor: params?.cursor, authInfo });
   }
 
   @Stage('listAndRespond')

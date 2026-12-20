@@ -807,69 +807,18 @@ describe('TransportService', () => {
       await service.ready;
     });
 
-    it('should create anonymous stateless transport', async () => {
-      const transport = await service.getOrCreateAnonymousStatelessTransport('stateless-http', mockResponse as never);
-      expect(transport).toBeDefined();
+    it('creates a transport of its own for every stateless request', async () => {
+      const first = await service.createStatelessTransport(mockResponse as never);
+      const second = await service.createStatelessTransport(mockResponse as never);
+
+      expect(first).toBeDefined();
+      expect(first).not.toBe(second);
     });
 
-    it('should return same transport for multiple anonymous calls', async () => {
-      const transport1 = await service.getOrCreateAnonymousStatelessTransport('stateless-http', mockResponse as never);
-      const transport2 = await service.getOrCreateAnonymousStatelessTransport('stateless-http', mockResponse as never);
-      expect(transport1).toBe(transport2);
-    });
+    it('keeps no stateless transport once created', async () => {
+      await service.createStatelessTransport(mockResponse as never);
 
-    it('should create authenticated stateless transport', async () => {
-      const transport = await service.getOrCreateAuthenticatedStatelessTransport(
-        'stateless-http',
-        'test-token',
-        mockResponse as never,
-      );
-      expect(transport).toBeDefined();
-    });
-
-    it('should return same transport for same authenticated token', async () => {
-      const transport1 = await service.getOrCreateAuthenticatedStatelessTransport(
-        'stateless-http',
-        'test-token',
-        mockResponse as never,
-      );
-      const transport2 = await service.getOrCreateAuthenticatedStatelessTransport(
-        'stateless-http',
-        'test-token',
-        mockResponse as never,
-      );
-      expect(transport1).toBe(transport2);
-    });
-
-    it('creates one transport when the first requests for a stateless key arrive together', async () => {
-      const { LocalTransporter } = jest.requireMock('../transport.local') as { LocalTransporter: jest.Mock };
-
-      const [anonymous1, anonymous2] = await Promise.all([
-        service.getOrCreateAnonymousStatelessTransport('stateless-http', mockResponse as never),
-        service.getOrCreateAnonymousStatelessTransport('stateless-http', mockResponse as never),
-      ]);
-      const [authenticated1, authenticated2] = await Promise.all([
-        service.getOrCreateAuthenticatedStatelessTransport('stateless-http', 'test-token', mockResponse as never),
-        service.getOrCreateAuthenticatedStatelessTransport('stateless-http', 'test-token', mockResponse as never),
-      ]);
-
-      expect(anonymous1).toBe(anonymous2);
-      expect(authenticated1).toBe(authenticated2);
-      expect(LocalTransporter).toHaveBeenCalledTimes(2);
-    });
-
-    it('should create different transports for different tokens', async () => {
-      const transport1 = await service.getOrCreateAuthenticatedStatelessTransport(
-        'stateless-http',
-        'token-1',
-        mockResponse as never,
-      );
-      const transport2 = await service.getOrCreateAuthenticatedStatelessTransport(
-        'stateless-http',
-        'token-2',
-        mockResponse as never,
-      );
-      expect(transport1).not.toBe(transport2);
+      expect(service.hasLocalTransporter('stateless-http', '', '__stateless__')).toBe(false);
     });
   });
 
