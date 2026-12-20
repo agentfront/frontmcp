@@ -13,7 +13,7 @@ import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { InvalidInputError, JobNotAuthorizedError } from '../../errors';
 import { jobExecutionManagerOf } from '../../job/job-run-access';
 import { resolveWorkflowWebhook, webhookWorkflows, type ResolvedWorkflowWebhook } from './workflow-triggers';
-import { verifyWorkflowWebhook, WorkflowWebhookReplayGuard } from './workflow-webhook.signature';
+import { keptNoBodyBytes, verifyWorkflowWebhook, WorkflowWebhookReplayGuard } from './workflow-webhook.signature';
 
 /** A webhook route, with the workflow it starts. */
 export interface WorkflowWebhookRoute {
@@ -77,6 +77,11 @@ async function startWebhookRun(
   const hasBody = request.method !== 'GET';
   if (hasBody && mediaTypeOf(request.headers['content-type']) !== 'application/json') {
     return problem(415, 'The body must be application/json');
+  }
+  // The signature covers the raw bytes, so a body the host kept no bytes of can't be checked
+  if (hasBody && keptNoBodyBytes(request)) {
+    logger.warn(`Webhook of workflow "${workflowName}" refused a body whose raw bytes the server did not keep`);
+    return problem(415, 'The body must be application/json, read by the server as sent');
   }
   const body = (hasBody && request.bodyBytes) || new Uint8Array();
   if (body.length > webhook.maxBodyBytes) return problem(413, 'Payload too large');
