@@ -805,6 +805,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     return Object.keys(forwarded).length > 0 ? forwarded : undefined;
   }
 
+  /** The claims the token adds: the forwarded provider claims, and `email_verified: false` for a typed email. */
+  private tokenClaimsOf(session: FederatedAuthSession): Record<string, unknown> | undefined {
+    const forwarded = this.forwardedProviderClaims(session);
+    return session.userInfo.emailVerified === false ? { ...forwarded, email_verified: false } : forwarded;
+  }
+
   private async completeFederatedAuth(
     session: FederatedAuthSession,
     consent?: { consentSubmitted?: boolean; selectedTools?: string[] },
@@ -1025,7 +1031,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // Token migration: pendingAuthId links to tokens stored during provider callbacks
       pendingAuthId: session.pendingAuthId,
       clientAuthMethod: session.clientAuthMethod,
-      customClaims: this.forwardedProviderClaims(session),
+      customClaims: this.tokenClaimsOf(session),
     });
 
     // Delete the federated session (no longer needed)

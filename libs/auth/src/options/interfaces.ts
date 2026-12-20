@@ -402,6 +402,14 @@ export interface FederatedAuthConfig {
    * Provider ids that MUST be linked before a JWT is minted.
    */
   requiredProviders?: string[];
+
+  /**
+   * Who names the user of a local sign-in that links an upstream provider and runs no `authenticate` verifier:
+   * the email typed on the sign-in page ('email', as in earlier releases), or the account of the first provider
+   * linked, by its issuer and subject ('provider'), which also gives the email and name.
+   * @default 'email'
+   */
+  subjectFrom?: 'email' | 'provider';
 }
 
 /**

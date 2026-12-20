@@ -742,6 +742,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.cimdService = new CimdService(this.logger, cimdConfig);
     }
     if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
+    if (isLocalMode(options)) this.noteUnverifiedSignIn(options);
     if (isOrchestratedMode(options)) this.noteUncheckedIssuingServer();
 
     this.ready = this.initialize();
@@ -775,6 +776,24 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         "set, so every sign-in is refused with 'Email is required'. Add authenticate to verify the fields, a " +
         'field named email, or requireEmail: false.',
     );
+  }
+
+  /** Without an `authenticate` verifier, the sign-in page takes the user's word for who they are: say so at startup. */
+  private noteUnverifiedSignIn(options: LocalAuthOptions): void {
+    if (typeof options.authenticate === 'function') return;
+    const hasProviders = (options.providers?.length ?? 0) > 0;
+    if (hasProviders && options.federatedAuth?.subjectFrom === 'provider') return;
+    const message =
+      'auth.mode is local with no authenticate verifier: the email typed on the sign-in page names the user, and ' +
+      'nothing checks it, so anyone who can open the page signs in as any email. ' +
+      (hasProviders
+        ? 'Linking a provider does not change who the user is: the provider account does not name the user. Set ' +
+          "federatedAuth.subjectFrom: 'provider' to name users by their provider account, or "
+        : '') +
+      (hasProviders ? 'add' : 'Add') +
+      ' authenticate to verify each sign-in.';
+    if (isProduction()) this.logger.error(message);
+    else this.logger.warn(message);
   }
 
   /**
