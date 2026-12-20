@@ -370,6 +370,10 @@ the hookable `channels:list` flow returns. An HTTP session is channel capable wh
 **Unsubscription:** Channel subscriptions are cleaned up automatically when a session disconnects
 (`unregisterServer()` removes all resource and channel subscriptions).
 
+**Callers and tenants:** A channel has no audience: a channel message goes to every subscribed session, whatever its
+caller or tenant. A server with `auth.tenant` that declares channels logs a warning at startup. For a message only some
+callers may see, publish an `@Event` with the `channel` option, whose rules are checked for each session's caller.
+
 ## Events as Channel Notifications
 
 An `@Event` with the `channel` option is sent to channel capable sessions as `notifications/claude/channel` each time

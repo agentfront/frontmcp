@@ -118,6 +118,13 @@ export async function registerChannelCapabilities(
   // 1. Initialize channel registry
   const channelRegistry = new ChannelRegistry(providers, channelsList, owner, channelProviders);
   await channelRegistry.ready;
+  if (channelRegistry.size > 0 && readsTenant(providers)) {
+    logger.warn(
+      'Channels are on and the server reads a tenant from its callers (auth.tenant): every channel message goes to ' +
+        'every subscribed session, whatever its tenant. For a message only some callers may see, publish an @Event ' +
+        "with the channel option, whose rules are checked for each session's caller.",
+    );
+  }
 
   // 2. Create notification service (with server-level default metadata if configured). Its `send()`
   // runs the hookable `channels:send-notification` flow, as every channel notification does.
@@ -300,4 +307,10 @@ export async function registerChannelCapabilities(
     },
     teardown,
   };
+}
+
+/** Whether the server reads a tenant from its callers' tokens (`auth.tenant`). */
+function readsTenant(providers: ProviderRegistry): boolean {
+  const authOptions = providers.getActiveScope()?.auth?.options as { tenant?: unknown } | undefined;
+  return authOptions?.tenant !== undefined;
 }
