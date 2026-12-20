@@ -2420,10 +2420,10 @@ rg -n -uu -g '!node_modules' 'NODE_ENV' Dockerfile* '*.yaml' '*.yml' '*.json' '*
 **Change:** set `NODE_ENV=production` and the secrets your mode needs (`JWT_SECRET`, `MCP_SESSION_SECRET`,
 `VAULT_SECRET`) in every deployment, and `auth` in `@FrontMcp`. For local runs outside `frontmcp dev` (which sets
 `FRONTMCP_DEV=1`) and outside a test runner (which sets `NODE_ENV=test`), set `NODE_ENV=development` or
-`FRONTMCP_DEV=1`. A server whose clients all use MCP 2026-07-28 can leave `MCP_SESSION_SECRET` unset by setting
+`FRONTMCP_DEV=1` (`1` or `true`; any other value leaves development off). A server whose clients all use MCP 2026-07-28 can leave `MCP_SESSION_SECRET` unset by setting
 `transport.defaultProtocolVersion: '2026-07-28'`; clients that name an older revision then get 500
 `SESSION_SECRET_REQUIRED`. A browser page in development needs its bundler to define `process.env.NODE_ENV` as
-`development` (or a `process` shim with that `NODE_ENV` or `FRONTMCP_DEV=1`):
+`development` (or a `process` shim with that `NODE_ENV` or `FRONTMCP_DEV` set to `1` or `true`):
 
 ```bash
 NODE_ENV=production JWT_SECRET=... MCP_SESSION_SECRET=... node dist/main.js

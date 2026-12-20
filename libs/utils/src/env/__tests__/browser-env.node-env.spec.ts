@@ -7,6 +7,7 @@ import * as path from 'path';
 
 import { getNodeEnv, isDevelopment, isProduction } from '../browser-env';
 import { getRuntimeContext, resetRuntimeContext } from '../browser-runtime-context';
+import { isProduction as nodeIsProduction } from '../node-env';
 
 type BrowserEnvModule = { getNodeEnv: () => string | undefined; isProduction: () => boolean };
 
@@ -77,6 +78,26 @@ describe('browser NODE_ENV (#770)', () => {
     process.env['FRONTMCP_DEV'] = '1';
     try {
       expect(isProduction()).toBe(false);
+    } finally {
+      if (savedDev === undefined) delete process.env['FRONTMCP_DEV'];
+      else process.env['FRONTMCP_DEV'] = savedDev;
+    }
+  });
+
+  it.each([
+    ['1', false],
+    ['true', false],
+    ['yes', true],
+    ['TRUE', true],
+    ['on', true],
+    ['0', true],
+  ])('with no NODE_ENV and FRONTMCP_DEV=%s, is production %s, the same as the Node build', (flag, production) => {
+    delete process.env['NODE_ENV'];
+    const savedDev = process.env['FRONTMCP_DEV'];
+    process.env['FRONTMCP_DEV'] = flag;
+    try {
+      expect(isProduction()).toBe(production);
+      expect(nodeIsProduction()).toBe(production);
     } finally {
       if (savedDev === undefined) delete process.env['FRONTMCP_DEV'];
       else process.env['FRONTMCP_DEV'] = savedDev;

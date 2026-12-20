@@ -3,6 +3,7 @@
  */
 
 import { hasEdgeGlobalScope } from './edge-scope';
+import { isEnvFlagOn } from './env-flag';
 
 export function getEnv(key: string): string | undefined;
 export function getEnv(key: string, defaultValue: string): string;
@@ -31,7 +32,7 @@ export function getNodeEnv(): string | undefined {
   return process.env[NODE_ENV_KEY] || process.env['NODE_ENV'] || undefined;
 }
 
-/** Development behaviour only when NODE_ENV is `development` or `test`, or FRONTMCP_DEV=1; anything else is production. */
+/** Development behaviour only when NODE_ENV is `development` or `test`, or FRONTMCP_DEV is `1` or `true`; anything else is production. */
 export function isProduction(): boolean {
   const env = getNodeEnv();
   if (env === 'production') return true;
@@ -43,8 +44,7 @@ export function isDevelopment(): boolean {
 }
 
 export function getEnvFlag(key: string): boolean {
-  const v = process.env[key];
-  return v === '1' || v === 'true';
+  return isEnvFlagOn(process.env[key]);
 }
 
 export function isDebug(): boolean {

@@ -77,6 +77,12 @@ describe('Node env utilities', () => {
       process.env['NODE_ENV'] = 'production';
       expect(isProduction()).toBe(true);
     });
+
+    it.each(['yes', 'TRUE', 'on', '0', ''])('should stay production with FRONTMCP_DEV=%s', (flag) => {
+      process.env['FRONTMCP_DEV'] = flag;
+      delete process.env['NODE_ENV'];
+      expect(isProduction()).toBe(true);
+    });
   });
 
   describe('isDevelopment', () => {
