@@ -53,8 +53,10 @@ export function createSecureStoreProviders(opts: {
   backend: SecureStoreBackend;
   scope: SecureStoreScope;
   ttlMs?: number;
+  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
+  userStoreIssuer?: string;
 }): ProviderType[] {
-  const { backend, scope, ttlMs } = opts;
+  const { backend, scope, ttlMs, userStoreIssuer } = opts;
 
   // GLOBAL: the backend singleton (so other features can resolve it too).
   const backendProvider: ProviderType = {
@@ -72,7 +74,7 @@ export function createSecureStoreProviders(opts: {
       new SecureStoreAccessorImpl({
         backend,
         scope,
-        resolveSub: () => resolveRequestSub(ctx),
+        resolveSub: () => resolveRequestSub(ctx, userStoreIssuer),
         resolveSessionId: () => resolveRequestSessionId(ctx),
         ttlMs,
         logger: logger.child('SecureStore'),

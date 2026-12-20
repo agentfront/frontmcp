@@ -76,6 +76,8 @@ export interface AuthProvidersConnectSite {
   /** The origin a link names when the request that makes it has no URL (stdio, `createDirect()`) */
   fallbackOrigin: string;
   signingSecret: string;
+  /** The issuer the scope's own users are kept under, on a server whose apps sign in apart. */
+  userStoreIssuer?: string;
 }
 
 /**
@@ -90,6 +92,8 @@ export function createAuthProvidersProviders(
   options: AuthProvidersVaultOptions,
   store: AuthProvidersVaultStore,
   baseVault: AuthorizationVault = new InMemoryAuthorizationVault(),
+  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
+  userStoreIssuer?: string,
 ): ProviderType[] {
   const providers: ProviderType[] = [];
 
@@ -157,7 +161,7 @@ export function createAuthProvidersProviders(
       // Never `ctx.sessionId`, which under MCP 2026-07-28 is the `mcp-session-id` the client sent.
       const user = ctx.authInfo?.user;
       const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
-      const principal = signedIn && principalOf(signedIn.sub, ctx);
+      const principal = signedIn && principalOf(signedIn.sub, ctx, userStoreIssuer);
       const userKey = principal ? userKeyOf(principal) : undefined;
       const factoryContext: CredentialFactoryContext = {
         sessionId: sessionScopeIdentity(ctx) ?? `${UNIDENTIFIED_SESSION_PREFIX}${randomUUID()}`,
@@ -255,6 +259,8 @@ export async function registerAuthProvidersVault(
   options: AuthProvidersVaultOptions | undefined,
   tokenStorage: StorageAdapter | undefined,
   logger: FrontMcpLogger,
+  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
+  userStoreIssuer?: string,
 ): Promise<(() => Promise<void>) | undefined> {
   if (!isAuthProvidersEnabled(options)) return undefined;
   if (options.source !== undefined && typeof options.source?.get !== 'function') {
@@ -264,10 +270,12 @@ export async function registerAuthProvidersVault(
   noteUnappliedProviderOptions(options, logger);
   const { close, ...store } = await vaultStoreOf(options, tokenStorage, logger);
   try {
-    await providers.addDynamicProviders(createAuthProvidersProviders(options, store));
+    await providers.addDynamicProviders(createAuthProvidersProviders(options, store, undefined, userStoreIssuer));
     const connectSite = connectSiteOf(providers, options, logger);
     if (connectSite) {
-      await providers.addDynamicProviders([createAuthProvidersConnectProvider(store.storage, connectSite)]);
+      await providers.addDynamicProviders([
+        createAuthProvidersConnectProvider(store.storage, { ...connectSite, userStoreIssuer }),
+      ]);
     }
   } catch (error) {
     // A store the vault opened is closed when its providers cannot be registered

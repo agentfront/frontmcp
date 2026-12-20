@@ -45,6 +45,7 @@ import {
 } from '@frontmcp/utils';
 
 import {
+  computeResource,
   enforceGlobalRateLimit,
   enforceIpFilter,
   Flow,
@@ -53,6 +54,7 @@ import {
   httpInputSchema,
   HttpRedirectSchema,
   httpRespond,
+  isOwnResource,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
@@ -83,6 +85,7 @@ import { parseFormBody } from './form-body.utils';
 import {
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
+  SIGNED_IN_ELSEWHERE,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -345,6 +348,18 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       return;
     }
     this.state.set('signinBinding', pendingAuth.signinBinding);
+
+    // A sign-in continues only at the app whose authorize endpoint started it.
+    if (
+      !isOwnResource(
+        pendingAuth.resource,
+        computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase),
+      )
+    ) {
+      this.logger.warn("Callback for a sign-in started at another app's authorize endpoint; refused");
+      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNED_IN_ELSEWHERE), 400));
+      return;
+    }
 
     // An incremental callback must ALSO carry the subject the ticket proved;
     // without it there is no verified identity to mint for, so treat the
@@ -1176,7 +1191,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   ): UserStoreOwner {
     const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
     const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
-    if (tenantResolver === undefined) return credentialUserOwner({ sub: user.sub, principalIssuer });
+    if (tenantResolver === undefined) {
+      return credentialUserOwner({ sub: user.sub, principalIssuer: principalIssuer ?? localAuth.userStoreIssuer });
+    }
     const tokenIssuer = localAuth.issuerFor(this.rawInput.request);
     const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: tokenIssuer };
     const tenant = resolveTenant(claims, tenantResolver);

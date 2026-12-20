@@ -64,6 +64,7 @@ import {
   defaultHttpPort,
   FrontMcpAuth,
   getPinnedPublicUrl,
+  isOwnResource,
   ProviderScope,
   resourceUriMatches,
   type FrontMcpLogger,
@@ -83,6 +84,7 @@ import {
 } from '../../common/types/options/auth';
 import { installContextExtensions } from '../../context/context-extension';
 import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
+import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
@@ -99,6 +101,7 @@ import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { RESERVED_JWT_CLAIMS } from '../sign-in-claims';
 import { checkedAllowedHosts } from '../transparent-audience';
+import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 
 let jose: Promise<typeof import('jose')> | undefined;
 
@@ -481,6 +484,20 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private credentialVaultImpl?: SessionCredentialVault;
 
   /** Per-session encrypted credential vault (Checkpoint 3b), if enabled. */
+  /**
+   * The issuer `this.credentials` and the secure store keep this scope's own users under, on a server whose apps sign
+   * users in apart (`userStoreIssuerOf`); undefined keeps the bare subject.
+   */
+  get userStoreIssuer(): string | undefined {
+    let config: ServerAuthLayout | undefined;
+    try {
+      config = this.providers.get(FrontMcpConfig);
+    } catch {
+      config = undefined;
+    }
+    return userStoreIssuerOf(config, this.scope.id, this.issuer);
+  }
+
   get credentialVault(): SessionCredentialVault | undefined {
     return this.credentialVaultImpl;
   }
@@ -1126,6 +1143,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         vault: this.credentialVaultImpl,
         signingSecret,
         basePath,
+        userStoreIssuer: this.userStoreIssuer,
       }),
     );
 
@@ -1195,6 +1213,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         backend: resolved.backend,
         scope: resolved.scope,
         ttlMs: resolved.ttlMs,
+        userStoreIssuer: this.userStoreIssuer,
       }),
     );
 
@@ -1525,6 +1544,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
+    if (defaultAudience !== undefined && !isOwnResource(codeRecord.resource, defaultAudience)) {
+      this.logger.warn("Authorization code was issued for another app's resource");
+      return { error: 'invalid_grant', error_description: 'Authorization code was not issued for this resource' };
+    }
+
     const namedBy = this.grantSubject(codeRecord);
     if (namedBy === 'sign_in_again') {
       this.logger.warn('Authorization code does not name the issuer of its user');
@@ -1777,6 +1801,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (!meetsRecordedClientAuth(tokenRecord.clientAuthMethod, declared.authMethod)) {
       this.logger.warn('Refresh token needs client authentication this client did not provide');
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
+    }
+
+    if (defaultAudience !== undefined && !isOwnResource(tokenRecord.resource, defaultAudience)) {
+      this.logger.warn("Refresh token was issued for another app's resource");
+      return { error: 'invalid_grant', error_description: 'Refresh token was not issued for this resource' };
     }
 
     // Generate new access token — rebuild the identity + consent/progressive-

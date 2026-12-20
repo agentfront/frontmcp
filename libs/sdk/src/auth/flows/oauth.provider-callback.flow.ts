@@ -49,6 +49,7 @@ import {
 } from '@frontmcp/utils';
 
 import {
+  computeResource,
   enforceGlobalRateLimit,
   enforceIpFilter,
   Flow,
@@ -59,6 +60,7 @@ import {
   HttpRedirectSchema,
   httpRespond,
   isOrchestratedMode,
+  isOwnResource,
   isRemoteMode,
   StageHookOf,
   type FlowPlan,
@@ -75,6 +77,7 @@ import { parseFormBody } from './form-body.utils';
 import {
   clearedSigninBindingCookie,
   requestHoldsSigninBinding,
+  SIGNED_IN_ELSEWHERE,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -431,6 +434,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
    * page, and returns false, when it doesn't.
    */
   private fromBrowserThatStarted(session: FederatedAuthSession): boolean {
+    const ownResource = computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase);
+    if (!isOwnResource(session.resource, ownResource)) {
+      this.logger.warn("Provider callback for a sign-in started at another app's authorize endpoint; refused");
+      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNED_IN_ELSEWHERE), 400));
+      return false;
+    }
     if (requestHoldsSigninBinding(this.rawInput.request, session.pendingAuthId, session.signinBinding)) return true;
     this.logger.warn('Provider callback without the sign-in binding cookie of its federated session; refused');
     this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNIN_BINDING_REFUSED), 400));

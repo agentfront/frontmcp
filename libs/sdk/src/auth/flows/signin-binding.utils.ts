@@ -105,3 +105,6 @@ export function withCookie<T extends { cookies?: HttpCookie[] }>(output: T, cook
 /** The error text for a sign-in resumed without its binding cookie. */
 export const SIGNIN_BINDING_REFUSED =
   'This sign-in was started in another browser, or at another address. Start it again from the app.';
+
+/** The answer to a sign-in continued at another app than the one whose authorize endpoint started it. */
+export const SIGNED_IN_ELSEWHERE = 'This sign-in was started at another app. Please start it again from this app.';
