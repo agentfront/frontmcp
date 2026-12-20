@@ -37,7 +37,7 @@ import {
 } from '../job-attempt';
 import { detachedRunContext, jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
-import { jobRunUri, runOwnerOf } from '../job-run-access';
+import { callerSessionOf, jobRunUri, runOwnerOf } from '../job-run-access';
 import { type JobRegistryInterface } from '../job.registry';
 import { runnerOf, spawnDetachedRunner, type DetachedRunnerProcess } from '../runner/job-runner';
 import { LatestValueFlusher, RunnerHeartbeat } from '../runner/run-flusher';
@@ -1328,7 +1328,8 @@ function currentPid(): number {
 /** The caller a detached run counts for: its owner, or the session of a caller without a subject; none for a trigger. */
 function callerKeyOf(record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'sessionId'>): string | undefined {
   if (record.ownerSub) return `owner:${record.ownerIss ?? ''}#${record.ownerSub}`;
-  return record.sessionId ? `session:${record.sessionId}` : undefined;
+  const sessionId = callerSessionOf(record.sessionId);
+  return sessionId ? `session:${sessionId}` : undefined;
 }
 
 /** The CPUs this process may use; 1 where that can't be read. */

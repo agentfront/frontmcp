@@ -4,9 +4,17 @@ import { type ScopeEntry } from '../common';
 import { type JobPermission } from '../common/metadata/job.metadata';
 import { resolveIssuer } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
+import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import type { JobExecutionManager } from './execution/job-execution.manager';
 import { JobPermissionGuard } from './job-permission.guard';
 import { type JobRunRecord, type WorkflowRunRecord } from './store/job-state.interface';
+
+/** The session that identifies a caller: none for the stateless transport's shared id, which every caller has. */
+export function callerSessionOf(sessionId: unknown): string | undefined {
+  return typeof sessionId === 'string' && sessionId !== '' && sessionId !== STATELESS_SESSION_ID
+    ? sessionId
+    : undefined;
+}
 
 /** The resource a run is read from, and subscribed to. */
 export function jobRunUri(runId: string): string {
@@ -57,7 +65,7 @@ export async function mayAccessRun(
   const builder = scope.authoritiesContextBuilder;
   if (record.ownerSub) {
     if (isSameOwner(record, runOwnerOf(authInfo, builder))) return true;
-  } else if (record.sessionId && record.sessionId === authInfo['sessionId']) {
+  } else if (callerSessionOf(record.sessionId) && record.sessionId === authInfo['sessionId']) {
     return true;
   }
   const permissions = permissionsOfRun(scope, record);
@@ -72,8 +80,8 @@ export function registrantOf(
 ): RuntimeEntryOwner {
   const owner = runOwnerOf(authInfo, builder);
   if (owner.ownerSub) return owner;
-  const sessionId = authInfo?.['sessionId'];
-  return typeof sessionId === 'string' && sessionId ? { ownerSessionId: sessionId } : {};
+  const sessionId = callerSessionOf(authInfo?.['sessionId']);
+  return sessionId ? { ownerSessionId: sessionId } : {};
 }
 
 /** The owner fields a job or workflow registered at runtime carries. */
@@ -95,7 +103,7 @@ export async function mayChangeRuntimeEntry(
   const { owner } = entry;
   if (owner.ownerSub) {
     if (isSameOwner(owner, runOwnerOf(authInfo, builder))) return true;
-  } else if (owner.ownerSessionId && owner.ownerSessionId === authInfo['sessionId']) {
+  } else if (callerSessionOf(owner.ownerSessionId) && owner.ownerSessionId === authInfo['sessionId']) {
     return true;
   }
   if (!entry.permissions?.some((rule) => rule.action === action)) return false;

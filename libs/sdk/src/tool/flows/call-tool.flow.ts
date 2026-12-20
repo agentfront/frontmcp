@@ -102,6 +102,7 @@ import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from
 import { generateTaskId } from '../../task/helpers/task-id';
 import { TaskNotifier } from '../../task/helpers/task-notifier';
 import { isTaskRunContext } from '../../task/helpers/task-run-context';
+import { taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { appOwnerIdOf, hookOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
@@ -653,8 +654,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       throw new TaskStoreNotInitializedError();
     }
 
-    const authInfo = this.state.authInfo;
-    const sessionId = authInfo?.sessionId;
+    const sessionId = taskOwnerOf(this.state.authInfo);
     if (!sessionId) {
       // Anonymous callers cannot be safely bound — task records must be session-scoped.
       throw new InternalMcpError('Task-augmented tools/call requires an identified session', 'TASK_SESSION_REQUIRED');

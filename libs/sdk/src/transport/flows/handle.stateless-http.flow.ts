@@ -15,7 +15,6 @@ import {
 } from '../../common';
 import { TransportServiceNotAvailableError } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
-import { STATELESS_SESSION_ID } from '../transport.types';
 
 export const plan = {
   pre: ['applyNodeHeaders', 'parseInput', 'router'],
@@ -109,24 +108,12 @@ export default class HandleStatelessHttpFlow extends FlowBase<typeof name> {
     }
     const logger = this.scope.logger.child('HandleStatelessHttpFlow');
     const { request, response } = this.rawInput;
-    const { token, isAuthenticated, requestType } = this.state;
+    const { isAuthenticated, requestType } = this.state;
 
-    logger.verbose(`handleRequest: using ${isAuthenticated ? 'authenticated' : 'anonymous'} stateless transport`);
+    logger.verbose(`handleRequest: serving ${isAuthenticated ? 'authenticated' : 'anonymous'} stateless request`);
 
-    // Get or create the stateless transport
-    // For anonymous: shared singleton transport
-    // For authenticated: singleton per token
-    const transport =
-      isAuthenticated && token
-        ? await transportService.getOrCreateAuthenticatedStatelessTransport('stateless-http', token, response)
-        : await transportService.getOrCreateAnonymousStatelessTransport('stateless-http', response);
-
-    // For stateless mode, inject the well-known session ID
-    // This satisfies the MCP SDK's session header requirement while keeping requests stateless
-    if (!request.headers['mcp-session-id']) {
-      request.headers['mcp-session-id'] = STATELESS_SESSION_ID;
-      logger.verbose(`handleRequest: injected ${STATELESS_SESSION_ID} session ID`);
-    }
+    // Each request gets its own transport and MCP server, so an answer only reaches the request that asked for it
+    const transport = await transportService.createStatelessTransport(response);
 
     logger.verbose(`handleRequest: requestType=${requestType}, forwarding to transport`);
 
@@ -142,6 +129,8 @@ export default class HandleStatelessHttpFlow extends FlowBase<typeof name> {
         error: error instanceof Error ? { name: error.name, message: error.message } : String(error),
       });
       throw error;
+    } finally {
+      await transport.destroy().catch(() => undefined);
     }
 
     this.handled();

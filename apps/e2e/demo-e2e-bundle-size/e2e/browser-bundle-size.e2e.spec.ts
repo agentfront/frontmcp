@@ -114,8 +114,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +4 and +4: CodeCall budgets count the user claimsMapping.userId names
   // Then +283 and +283: rate-limit and concurrency partitions name a user of another issuer by issuer and subject
   // Then +664 and +664: forwarded headers taken only when they are a scheme and a host, and the request Host checks
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_400_855 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_408_043 },
+  // Then +793 and +793: each stateless HTTP request is served on its own
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_401_648 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_408_836 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

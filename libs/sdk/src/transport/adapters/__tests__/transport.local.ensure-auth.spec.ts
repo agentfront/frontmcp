@@ -144,6 +144,15 @@ describe('LocalTransportAdapter.ensureAuthInfo — one projection of the verifie
     expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http' });
     expect(authInfo.extra.sessionId).toBeUndefined();
   });
+
+  it('keeps no caller under the stateless id, which every stateless request shares', () => {
+    const adapter = makeAdapter();
+    adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
+
+    adapter.ensureAuthInfo(makeReq(undefined), {});
+
+    expect(adapter.scope.notifications.setCaller).not.toHaveBeenCalled();
+  });
 });
 
 describe('LocalTransportAdapter.ensureAuthInfo — verified scopes and claims reach tool code', () => {
