@@ -394,6 +394,18 @@ describe('auditSecurityDefaults() on a server reachable beyond loopback', () => 
     );
   });
 
+  it('warns for a Unix socket published at a public URL', () => {
+    const findings = auditSecurityDefaults(
+      { socketPath: '/tmp/mcp.sock', publicUrl: 'https://mcp.example.com', publicMetricsPath: '/metrics' },
+      false,
+    );
+
+    expect(codes(findings)).toEqual(expect.arrayContaining(['NODE_ENV_NOT_PRODUCTION', 'METRICS_PUBLIC']));
+    expect(findings.find((finding) => finding.code === 'METRICS_PUBLIC')?.message).toContain(
+      'is published at https://mcp.example.com',
+    );
+  });
+
   it.each<[string, SecurityAuditConfig, boolean]>([
     ['a loopback bind', { resolvedBindAddress: '127.0.0.1' }, false],
     ['a loopback public URL', { publicUrl: 'http://localhost:3000' }, false],

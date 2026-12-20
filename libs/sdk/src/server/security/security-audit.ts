@@ -159,11 +159,12 @@ export function auditSecurityDefaults(config: SecurityAuditConfig, isProduction:
 
 /** What a server reachable beyond loopback exposes, in any NODE_ENV: the safeguards that are off, an open `/metrics`. */
 function auditReachableServer(config: SecurityAuditConfig, isProduction: boolean): SecurityFinding[] {
-  if (config.socketPath) return [];
   const bindAddress = config.resolvedBindAddress ?? '127.0.0.1';
-  const reach = isRoutableBind(bindAddress)
-    ? `binds ${bindAddress}`
-    : publicHostOf(config.publicUrl) && `is published at ${config.publicUrl} (FRONTMCP_PUBLIC_URL)`;
+  // A Unix socket binds no address; only a public URL publishes it
+  const reach =
+    !config.socketPath && isRoutableBind(bindAddress)
+      ? `binds ${bindAddress}`
+      : publicHostOf(config.publicUrl) && `is published at ${config.publicUrl} (FRONTMCP_PUBLIC_URL)`;
   if (!reach) return [];
 
   const findings: SecurityFinding[] = [];
