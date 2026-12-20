@@ -40,8 +40,8 @@ export class EventPublishIdempotency {
   ) {}
 
   /** Claim an `eventId` of an event for this request, or learn what became of the request that claimed it. */
-  async claim(eventName: string, eventId: string): Promise<EventPublishClaim> {
-    const key = this.keyOf(eventName, eventId);
+  async claim(eventName: string, eventId: string, tenantId?: string): Promise<EventPublishClaim> {
+    const key = this.keyOf(eventName, eventId, tenantId);
     const token = randomUUID();
     await this.storage.set(key, pendingRecordOf(token), {
       ttlSeconds: PUBLISH_CLAIM_SECONDS,
@@ -55,20 +55,28 @@ export class EventPublishIdempotency {
   }
 
   /** Keep the answer of a publish for the window, unless its claim expired and another request holds the eventId. */
-  async complete(eventName: string, eventId: string, token: string, result: EventPublishResult): Promise<void> {
-    const key = this.keyOf(eventName, eventId);
+  async complete(
+    eventName: string,
+    eventId: string,
+    token: string,
+    result: EventPublishResult,
+    tenantId?: string,
+  ): Promise<void> {
+    const key = this.keyOf(eventName, eventId, tenantId);
     const answer = JSON.stringify(result);
     if (!(await this.storage.setIfEquals(key, pendingRecordOf(token), answer))) return;
     await this.storage.expireIfEquals(key, answer, PUBLISH_IDEMPOTENCY_WINDOW_SECONDS);
   }
 
   /** Give a claim back after its publish failed, so the sender's retry publishes; a newer claim is left alone. */
-  async release(eventName: string, eventId: string, token: string): Promise<void> {
-    await this.storage.deleteIfEquals(this.keyOf(eventName, eventId), pendingRecordOf(token));
+  async release(eventName: string, eventId: string, token: string, tenantId?: string): Promise<void> {
+    await this.storage.deleteIfEquals(this.keyOf(eventName, eventId, tenantId), pendingRecordOf(token));
   }
 
-  /** The storage key of one `eventId` of one event of one scope; hashed, so no id can shape a key. */
-  private keyOf(eventName: string, eventId: string): string {
-    return RECORD_PREFIX + sha256Hex(JSON.stringify([this.scopeId, eventName, eventId])).slice(0, 40);
+  /** The storage key of one `eventId` of one event of one scope, per publishing tenant; hashed, so no id shapes it. */
+  private keyOf(eventName: string, eventId: string, tenantId?: string): string {
+    const parts =
+      tenantId === undefined ? [this.scopeId, eventName, eventId] : [this.scopeId, eventName, eventId, tenantId];
+    return RECORD_PREFIX + sha256Hex(JSON.stringify(parts)).slice(0, 40);
   }
 }

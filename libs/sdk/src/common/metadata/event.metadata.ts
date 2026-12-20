@@ -226,8 +226,17 @@ export interface EventsPublishEndpointOptions {
    * characters. Without it, a caller presents the bearer credentials of the MCP endpoint.
    */
   secret?: string;
-  /** The rule a bearer caller must satisfy, with the request body as its input. Not taken together with `secret`. */
+  /**
+   * The rule a bearer caller must satisfy, with the request body as its input. Not taken together with `secret`.
+   * Without `secret`, it is required: the endpoint does not start with neither.
+   */
   authorities?: AuthoritiesMetadata;
+  /**
+   * The rule a bearer caller must satisfy to publish outside its own tenant, with the request body as its input.
+   * Without it, a caller with a tenant publishes only to that tenant: an `audience.tenantId` naming another one is
+   * refused (403), and a publish without one goes to the caller's tenant alone.
+   */
+  crossTenant?: AuthoritiesMetadata;
 }
 
 /** The recent occurrences of each event `events/poll` and `events/stream` read, in the memory of the publishing process. */
@@ -339,6 +348,15 @@ const eventsWebhookSchema = z
   } satisfies RawZodShape<EventsWebhookOptions>)
   .strict();
 
+/** An optional `authorities` rule of the publish endpoint: a profile name, a list of names or a policy. */
+function authoritiesRuleSchema(option: string) {
+  return z
+    .custom<AuthoritiesMetadata>((rule) => typeof rule === 'string' || (typeof rule === 'object' && rule !== null), {
+      message: `${option} must be a profile name, a list of names or a policy`,
+    })
+    .optional();
+}
+
 /** Literal segments only: the endpoint is one path, without parameters, a query or a fragment. */
 const PUBLISH_ENDPOINT_PATH = /^\/[^?#\s*(){}:]*$/;
 
@@ -358,17 +376,17 @@ const eventsPublishEndpointSchema = z
           '(make one with: openssl rand -hex 32)',
       )
       .optional(),
-    authorities: z
-      .custom<AuthoritiesMetadata>((rule) => typeof rule === 'string' || (typeof rule === 'object' && rule !== null), {
-        message: 'events.publishEndpoint.authorities must be a profile name, a list of names or a policy',
-      })
-      .optional(),
+    authorities: authoritiesRuleSchema('events.publishEndpoint.authorities'),
+    crossTenant: authoritiesRuleSchema('events.publishEndpoint.crossTenant'),
   } satisfies RawZodShape<EventsPublishEndpointOptions>)
   .strict()
   .refine((endpoint) => endpoint.secret === undefined || endpoint.authorities === undefined, {
     message:
       'events.publishEndpoint takes secret or authorities, not both: a signed request names no caller for a rule ' +
       'to check',
+  })
+  .refine((endpoint) => endpoint.crossTenant === undefined || endpoint.authorities !== undefined, {
+    message: 'events.publishEndpoint.crossTenant needs authorities: a signed request names no caller with a tenant',
   });
 
 const eventsBufferSchema = z

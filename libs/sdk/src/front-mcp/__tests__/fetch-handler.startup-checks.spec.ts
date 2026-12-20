@@ -31,6 +31,7 @@ import {
 } from '../../common';
 import { connect } from '../../direct';
 import { AuthConfigurationError, UnenforcedMetadataError } from '../../errors';
+import { MetricsAuthRequiredError } from '../../metrics/metrics.errors';
 import { FrontMcpInstance } from '../front-mcp';
 
 const ToolHook = FlowHooksOf('tools:call-tool');
@@ -187,6 +188,18 @@ describe('createFetchHandler() startup checks', () => {
         code: 'TOOL_ALIAS_CONFLICT',
         message: expect.not.stringContaining('find'),
       });
+    });
+
+    it('refuses to create the handler when metrics are on without metrics.auth, as off the edge', async () => {
+      const config = { ...serverWith({ tools: [tool('lookup')] }), metrics: { enabled: true } };
+
+      const offEdge = await rejectionOf(FrontMcpInstance.createFetchHandler(config));
+      const onEdge = await rejectionOf(createOnEdge(config));
+
+      expect(onEdge).toBeInstanceOf(MetricsAuthRequiredError);
+      expect(onEdge).toEqual(
+        expect.objectContaining({ code: 'METRICS_AUTH_REQUIRED', message: (offEdge as Error).message }),
+      );
     });
 
     it('builds a server that passes them on its first request', async () => {

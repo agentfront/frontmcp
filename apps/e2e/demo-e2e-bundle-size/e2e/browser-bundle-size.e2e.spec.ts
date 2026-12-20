@@ -227,8 +227,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +40 and +40: the events.subscriptions.setupLeaseMs setting and its default
   // Then +652 and +652: forwarded headers taken only when they are a scheme and a host, and the request Host checks
   // Then +3,962 and +3,947: one transport per stateless request, sign-in checks and warnings, requireSignIn
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_509_078 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_516_275 },
+  // Then +344 and +344: the event publish endpoint's tenant check, required metrics auth and one upstream session per caller
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_509_422 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_516_619 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

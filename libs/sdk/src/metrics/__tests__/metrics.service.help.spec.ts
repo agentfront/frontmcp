@@ -17,8 +17,8 @@ describe('MetricsService counter help', () => {
     createCounter('desk_orders_placed_total', 'Orders placed at the help desk').inc(3);
     createCounter('desk_orders_refunded_total').inc();
 
-    const { body } = new MetricsService({ enabled: true, include: ['tools'] }).getMetrics();
-    const all = new MetricsService({ enabled: true }).getMetrics().body;
+    const { body } = new MetricsService({ enabled: true, auth: 'public', include: ['tools'] }).getMetrics();
+    const all = new MetricsService({ enabled: true, auth: 'public' }).getMetrics().body;
 
     expect(body).toBe('');
     expect(all).toContain(
@@ -41,7 +41,7 @@ describe('MetricsService without @frontmcp/observability', () => {
       const isolated = require('../metrics.service') as typeof import('../metrics.service');
       const errors = require('../metrics.errors') as typeof import('../metrics.errors');
 
-      const service = new isolated.MetricsService({ enabled: true, include: ['tools'] });
+      const service = new isolated.MetricsService({ enabled: true, auth: 'public', include: ['tools'] });
 
       expect(() => service.getMetrics()).toThrow(errors.MetricsObservabilityMissingError);
       expect(() => service.getMetrics()).toThrow('npm install @frontmcp/observability');

@@ -39,7 +39,7 @@ class ReportsApp {}
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [ReportsApp],
-  metrics: { enabled: true },
+  metrics: { enabled: true, auth: 'token' },
   observability: { tracing: false, stalls: { thresholdMs: 200 } },
 })
 export default class Server {}
@@ -49,7 +49,7 @@ export default class Server {}
 # Call `checksum` with { "rounds": 500 } from your MCP client, then:
 [CallMonitor] Event loop stalled for 812 ms while running tools/call reports:checksum (809 ms, session 3fa9c2d41b07)
 
-$ curl -s http://localhost:3000/metrics | grep stall
+$ curl -s -H "Authorization: Bearer $FRONTMCP_METRICS_TOKEN" http://localhost:3000/metrics | grep stall
 # TYPE frontmcp_event_loop_stall_seconds_total counter
 frontmcp_event_loop_stall_seconds_total{cause="tools/call",entry="reports:checksum"} 0.812
 ```

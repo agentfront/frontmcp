@@ -58,7 +58,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +16 KB: the concurrent subscribe answer, EventSubscribeConflictError and the client resend (#2063)
 // Then +6 KB: the request Host checks and TransparentAudienceRequiredError
 // Then +12 KB: the 1.15.x batch: one transport per stateless request, bounded stores, sign-in checks and warnings
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_129_000;
+// Then +5 KB: the publish endpoint's tenant check, required metrics auth and remote sessions per caller
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_134_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

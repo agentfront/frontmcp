@@ -70,6 +70,7 @@ const stateSchema = z.object({
   caller: z.custom<Partial<AuthInfo>>().optional(),
   publication: publishRequestSchema,
   event: z.instanceof(EventEntry),
+  callerTenantId: z.string().optional(),
   claimedEventId: z.string().optional(),
   claimToken: z.string().optional(),
   result: z.object({ eventId: z.string(), matched: z.number() }),
@@ -85,6 +86,7 @@ const plan = {
     'authenticate',
     'parseBody',
     'checkAuthorities',
+    'checkTenant',
     'findEvent',
     'validatePayload',
   ],
@@ -265,6 +267,34 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     this.refuse(403, 'Forbidden');
   }
 
+  /** Keep a bearer caller with a tenant in that tenant, unless `crossTenant` lets it name an audience outside it. */
+  @Stage('checkTenant')
+  async checkTenant() {
+    const { caller, publication } = this.state;
+    if (caller === undefined || !publication) return;
+    const tenantId = eventSubscriberOf(caller, this.scope.authoritiesContextBuilder)?.subscriber.tenantId;
+    if (tenantId !== undefined) this.state.set('callerTenantId', tenantId);
+    const named = publication.audience?.tenantId;
+    const namedTenants = named === undefined ? [] : [named].flat();
+    if (named === undefined ? tenantId === undefined : namedTenants.every((name) => name === tenantId)) return;
+    if (await this.allowsCrossTenant(caller)) return;
+    if (named !== undefined) {
+      this.logger.verbose('checkTenant: a publish request named an audience outside the caller tenant');
+      this.refuse(403, 'Forbidden', { message: "audience.tenantId may name only the caller's own tenant" });
+    }
+    this.state.set('publication', { ...publication, audience: { ...publication.audience, tenantId } });
+  }
+
+  /** Whether `events.publishEndpoint.crossTenant` grants the caller, with the request body as input. */
+  private async allowsCrossTenant(caller: Partial<AuthInfo>): Promise<boolean> {
+    const engine = this.scope.authoritiesEngine;
+    const contextBuilder = this.scope.authoritiesContextBuilder;
+    const { crossTenant } = this.endpoint;
+    if (!engine || !contextBuilder || crossTenant === undefined) return false;
+    const evaluationContext = contextBuilder.build(caller as never, this.state.required.publication);
+    return (await engine.evaluate(crossTenant, evaluationContext)).granted;
+  }
+
   /** Find the event the request names. */
   @Stage('findEvent')
   async findEvent() {
@@ -293,7 +323,7 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   async claimEventId() {
     const { name: eventName, eventId } = this.state.required.publication;
     if (eventId === undefined) return;
-    const claim = await this.endpoint.idempotency.claim(eventName, eventId);
+    const claim = await this.endpoint.idempotency.claim(eventName, eventId, this.state.callerTenantId);
     if (claim.state === 'published') return this.respond(httpRespond.json(claim.result, { status: 202 }));
     if (claim.state === 'in-flight') {
       this.refuse(409, `Event "${eventName}" with eventId "${eventId}" is being published; retry for its answer`);
@@ -311,7 +341,7 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     } catch (error) {
       const { claimedEventId, claimToken } = this.state;
       if (claimedEventId !== undefined && claimToken !== undefined) {
-        await this.endpoint.idempotency.release(eventName, claimedEventId, claimToken);
+        await this.endpoint.idempotency.release(eventName, claimedEventId, claimToken, this.state.callerTenantId);
       }
       throw error;
     }
@@ -320,11 +350,11 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   /** Keep the answer of a claimed `eventId`, for a repeat; the event is published, so a store failure only logs. */
   @Stage('rememberResult')
   async rememberResult() {
-    const { claimedEventId, claimToken } = this.state;
+    const { claimedEventId, claimToken, callerTenantId } = this.state;
     if (claimedEventId === undefined || claimToken === undefined) return;
     const { publication, result } = this.state.required;
     try {
-      await this.endpoint.idempotency.complete(publication.name, claimedEventId, claimToken, result);
+      await this.endpoint.idempotency.complete(publication.name, claimedEventId, claimToken, result, callerTenantId);
     } catch (error) {
       this.logger.warn(
         `rememberResult: event "${publication.name}" with eventId "${claimedEventId}" was published, ` +

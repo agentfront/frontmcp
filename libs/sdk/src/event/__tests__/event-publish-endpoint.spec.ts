@@ -91,6 +91,11 @@ describe('events.publishEndpoint configuration', () => {
     ['authorities that are no rule', { authorities: 42 }, 'events.publishEndpoint.authorities must be a profile name'],
     ['authorities of null', { authorities: null }, 'events.publishEndpoint.authorities must be a profile name'],
     [
+      'crossTenant without authorities',
+      { secret: SECRET, crossTenant: 'admin' },
+      'events.publishEndpoint.crossTenant needs authorities',
+    ],
+    [
       'a secret together with authorities',
       { secret: SECRET, authorities: 'admin' },
       'events.publishEndpoint takes secret or authorities, not both',
@@ -185,22 +190,27 @@ describe('enablePublishEndpoint', () => {
     });
   });
 
-  it('says at startup where it listens, and warns when every signed-in caller may publish', async () => {
-    logLines.length = 0;
-    await started({
-      auth: { mode: 'local' } as never,
-      logging: capturedLogging,
-      events: { publishEndpoint: { enabled: true } },
-    });
+  it('refuses to start with neither a secret nor authorities, on a server that signs callers in', async () => {
+    const start = startServer({ auth: { mode: 'local' } as never, events: { publishEndpoint: { enabled: true } } });
 
-    expect(logLines).toContain('Events can be published over HTTP: POST /events/publish (bearer callers)');
-    expect(logLines).toContain(
-      'POST /events/publish lets every signed-in caller publish every event. Set ' +
-        'events.publishEndpoint.authorities to name who may publish.',
+    await expect(start).rejects.toThrow(EventPublishEndpointError);
+    await expect(start).rejects.toThrow(
+      'Event publish endpoint: set events.publishEndpoint.secret (at least 32 characters) for signed requests, or ' +
+        'events.publishEndpoint.authorities to name which signed-in callers may publish.',
     );
   });
 
-  it('does not warn about open publishing with a secret or with authorities', async () => {
+  it('refuses a crossTenant rule the server does not enforce', async () => {
+    const start = startServer({
+      auth: { mode: 'local' } as never,
+      authorities: { profiles: { admin: { roles: { any: ['admin'] } } } },
+      events: { publishEndpoint: { enabled: true, authorities: 'admin', crossTenant: 'operator' } },
+    });
+
+    await expect(start).rejects.toThrow('events.publishEndpoint.crossTenant');
+  });
+
+  it('says at startup where it listens, and warns about nothing with a secret or with authorities', async () => {
     logLines.length = 0;
     await started({ logging: capturedLogging, events: { publishEndpoint: { enabled: true, secret: SECRET } } });
     await started({
@@ -211,6 +221,7 @@ describe('enablePublishEndpoint', () => {
     });
 
     expect(logLines).toContain('Events can be published over HTTP: POST /events/publish (signed requests)');
+    expect(logLines).toContain('Events can be published over HTTP: POST /events/publish (bearer callers)');
     expect(logLines.filter((line) => line.includes('lets every signed-in caller publish'))).toEqual([]);
   });
 

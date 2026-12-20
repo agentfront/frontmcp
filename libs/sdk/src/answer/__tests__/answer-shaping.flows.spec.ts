@@ -116,7 +116,7 @@ const serverConfig = {
   apps: [EventsApp],
   logging: { level: LogLevel.Off },
   output: { budget: { maxBytes: 20_000 } },
-  metrics: { enabled: true },
+  metrics: { enabled: true, auth: 'public' as const },
   clients: {
     'summary-agent': { structured: 'only' as const },
     'text-agent': { structured: 'text' as const, annotations: 'no-numbers' as const },

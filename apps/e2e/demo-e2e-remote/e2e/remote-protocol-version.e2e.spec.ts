@@ -4,9 +4,8 @@
  * The gateway proxies the same local server twice — `legacy:*` over the
  * session transports, `modern:*` over MCP 2026-07-28 — and lists every remote
  * entry once, including after the capability cache expires. A URI template
- * both remotes share is served by the first remote listed, `legacy`. With `remoteAuth: { mode: 'mapped' }` the
- * remote on a session says once at startup that its one upstream session carries every caller; the stateless one does
- * not.
+ * both remotes share is served by the first remote listed, `legacy`. With `remoteAuth: { mode: 'mapped' }` both
+ * are served, and neither logs a shared-session note, since each caller has an upstream session of its own.
  */
 import { expect, test, TestServer } from '@frontmcp/testing';
 
@@ -90,15 +89,12 @@ test.describe("App.remote() with remoteAuth 'mapped'", () => {
     env: mappedAuthEnv,
   });
 
-  test('warns once, for the remote on a session only, and serves both', async ({ mcp, server }) => {
+  test('serves both, with no shared-session note', async ({ mcp, server }) => {
     const legacy = await mcp.tools.call('legacy.connection-info', {});
     const modern = await mcp.tools.call('modern.connection-info', {});
-    const notes = server.getLogs().filter((line) => line.includes(SHARED_SESSION_NOTE));
 
     expect(legacy).toBeSuccessful();
     expect(modern).toBeSuccessful();
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain("uses remoteAuth 'mapped'");
-    expect(notes[0]).not.toContain('stateless-remote');
+    expect(server.getLogs().filter((line) => line.includes(SHARED_SESSION_NOTE))).toEqual([]);
   });
 });

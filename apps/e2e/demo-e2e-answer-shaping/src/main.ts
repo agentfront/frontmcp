@@ -23,6 +23,6 @@ const port = parseInt(process.env['PORT'] ?? '3210', 10);
     'summary-agent*': { structured: 'only' },
     'text-agent*': { structured: 'text' },
   },
-  metrics: { enabled: true },
+  metrics: { enabled: true, auth: 'public' },
 })
 export default class Server {}

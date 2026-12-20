@@ -189,7 +189,7 @@ export interface CreateWebFetchHandlerOptions {
    */
   sessionRouter?: WebFetchSessionRouter;
   /**
-   * The `/metrics` endpoint (`@FrontMcp({ metrics: { enabled: true } })`).
+   * The `/metrics` endpoint (`@FrontMcp({ metrics: { enabled: true, auth } })`).
    * `createFetchHandler()` passes the server's service here, as the Express
    * host registers it as a route, so both answer the same scrape.
    */

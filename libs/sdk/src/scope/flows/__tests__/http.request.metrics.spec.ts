@@ -55,7 +55,7 @@ describe('http:request metrics', () => {
     server = await createTestFetchServer({
       info: { name: 'http-request-metrics', version: '1.0.0' },
       apps: [DeskApp],
-      metrics: { enabled: true },
+      metrics: { enabled: true, auth: 'public' },
     });
   });
 

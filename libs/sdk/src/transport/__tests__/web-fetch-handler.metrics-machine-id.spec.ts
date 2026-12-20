@@ -42,7 +42,7 @@ function handlerFor(overrides: Record<string, unknown>): Promise<WebFetchHandler
 
 describe('createFetchHandler: /metrics', () => {
   it('serves the Prometheus scrape when metrics.enabled is true', async () => {
-    const handler = await handlerFor({ metrics: { enabled: true } });
+    const handler = await handlerFor({ metrics: { enabled: true, auth: 'public' } });
     const res = await handler(new Request(`${BASE}/metrics`));
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/plain');
@@ -52,7 +52,9 @@ describe('createFetchHandler: /metrics', () => {
   });
 
   it('serves JSON on a custom path', async () => {
-    const handler = await handlerFor({ metrics: { enabled: true, path: '/internal/metrics', format: 'json' } });
+    const handler = await handlerFor({
+      metrics: { enabled: true, auth: 'public', path: '/internal/metrics', format: 'json' },
+    });
     const res = await handler(new Request(`${BASE}/internal/metrics/`));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(expect.objectContaining({ counters: expect.any(Array) }));
@@ -74,13 +76,13 @@ describe('createFetchHandler: /metrics', () => {
   });
 
   it('only answers GET', async () => {
-    const handler = await handlerFor({ metrics: { enabled: true } });
+    const handler = await handlerFor({ metrics: { enabled: true, auth: 'public' } });
     const res = await handler(new Request(`${BASE}/metrics`, { method: 'POST', body: '{}' }));
     expect(res.status).toBe(404);
   });
 
   it('answers a health probe path with the probe, as the Express host does, when metrics share it', async () => {
-    const handler = await handlerFor({ metrics: { enabled: true, path: '/healthz' } });
+    const handler = await handlerFor({ metrics: { enabled: true, auth: 'public', path: '/healthz' } });
     const res = await handler(new Request(`${BASE}/healthz`));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(expect.objectContaining({ status: 'ok', transport: 'web-fetch' }));
@@ -88,7 +90,7 @@ describe('createFetchHandler: /metrics', () => {
 
   it('refuses a metrics path that is also the MCP entry path, so it cannot take over GET on the entry', async () => {
     await expect(
-      handlerFor({ http: { entryPath: '/api' }, metrics: { enabled: true, path: '/api/' } }),
+      handlerFor({ http: { entryPath: '/api' }, metrics: { enabled: true, auth: 'public', path: '/api/' } }),
     ).rejects.toBeInstanceOf(MetricsPathConflictError);
   });
 });

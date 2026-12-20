@@ -16,6 +16,7 @@ export {
   type MetricsResponseLike,
 } from './metrics.routes';
 export {
+  MetricsAuthRequiredError,
   MetricsObservabilityMissingError,
   MetricsPathConflictError,
   MetricsTokenNotConfiguredError,

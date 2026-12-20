@@ -240,17 +240,17 @@ Find the entries of an area:
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                              |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                                   |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212                                                       |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214                                                                                                                                                 |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215                                     |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208                                                                                                                                                                            |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                                   |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                          |
 | Skills                                                         | BC2-008                                                                                                                                                                                                       |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                 |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206                                                                                                    |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202                                                                                                                                                                            |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                              |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205                                                                                                             |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                              |
@@ -2330,6 +2330,77 @@ the flag.
 **Verify:** the server starts (without the setting: `TRANSPARENT_AUDIENCE_REQUIRED`, naming the hosts), a token for that
 audience is served, and a token whose `aud` names another listed host is refused (401).
 
+#### BC2-213: The event publish endpoint needs a secret or authorities, and keeps a caller to its own tenant
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-213-the-event-publish-endpoint-needs-a-secret-or-authorities-and-keeps-a-caller-to-its-own-tenant)
+
+**Applies when:** the server sets `events.publishEndpoint.enabled: true` without `secret` (it then refuses to start), or
+a caller with a tenant publishes with an `audience.tenantId` of another tenant, or with none, expecting every tenant's
+subscribers to get it. 1.15 logs `lets every signed-in caller publish every event` at startup on the first kind:
+
+```bash
+rg -n -uu -g '!node_modules' 'publishEndpoint|events/publish'
+```
+
+**Change:** set `events.publishEndpoint.secret` (at least 32 characters) and sign the requests, or
+`events.publishEndpoint.authorities` to the rule a bearer caller must satisfy. A service that publishes for every tenant
+gets a `crossTenant` rule:
+
+```ts
+events: { publishEndpoint: { enabled: true, authorities: 'publisher', crossTenant: 'operator' } },
+// every signed-in caller, as in 1.x:
+// authorities: { attributes: { conditions: [{ path: 'user.sub', op: 'exists', value: true }] } }
+```
+
+**Verify:** the server starts (without either option: `EVENT_PUBLISH_ENDPOINT`, naming both), a caller's publish with an
+`audience.tenantId` of another tenant answers 403, and one without reaches only its own tenant's subscribers. The same
+`eventId` published by callers of two tenants is published twice; repeated within one tenant, it is answered once.
+
+#### BC2-214: metrics.auth is required when metrics are on
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-214-metricsauth-is-required-when-metrics-are-on)
+
+**Applies when:** the server sets `metrics.enabled: true` (or `metrics: { enabled }` from the environment) without
+`metrics.auth`:
+
+```bash
+rg -n -uu -g '!node_modules' -A3 'metrics:\s*\{'
+```
+
+**Change:** set `metrics.auth`: `'token'` with the token in `FRONTMCP_METRICS_TOKEN` (or the variable `metrics.tokenEnv`
+names), `{ token }`, or `'public'` where the network already limits who scrapes. Give the scraper the token as
+`Authorization: Bearer <token>`:
+
+```ts
+metrics: { enabled: true, auth: 'token' },
+```
+
+**Verify:** the server starts (without `auth`: `METRICS_AUTH_REQUIRED`), and with `'token'` `/metrics` answers 401
+without the token and 200 with it.
+
+#### BC2-215: Remote apps in forward and mapped mode open one upstream session per caller
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-215-remote-apps-in-forward-and-mapped-mode-open-one-upstream-session-per-caller)
+
+**Applies when:** a remote app or `.remote()` entry has `remoteAuth` mode `'forward'` or `'mapped'` and does not set
+`transportOptions.protocolVersion: '2026-07-28'`. 1.15 logs `over the stateful MCP protocol: one upstream session` at
+startup for each such app:
+
+```bash
+rg -n -uu -g '!node_modules' "mode:\s*['\"](forward|mapped)"
+```
+
+**Change:** nothing for most servers. Give every caller of a forward remote a token (an anonymous caller now gets
+`RemoteAuthError`), make a mapper give credentials to every caller it serves, set `remoteAuth.maxSessions` when more
+than 100 callers use one remote at once, and raise the remote's own session limit if it caps them:
+
+```ts
+App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSessions: 500 } }),
+```
+
+**Verify:** two signed-in callers reach two sessions at the remote (its logs show two `initialize` requests, each with
+its caller's credentials), and a forward call without a token fails with `RemoteAuthError`.
+
 ### Removals
 
 #### BC2-008: Skills serve only the MCP Skills extension (SEP-2640)
@@ -2690,8 +2761,9 @@ Run each check, compare it with the Phase 1 baseline, and put the results in the
    (or a difference an entry explains), and no finding the baseline didn't have.
 7. **Start the server** as the project does, once in development and once with `NODE_ENV=production` and the
    production environment (it refuses to start on `AUTH_MODE_REQUIRED`, `VAULT_SECRET_REQUIRED`,
-   `SERVER_ADDRESS_REQUIRED`, `GUARD_STORAGE_UNKNOWN_KEYS`, `MISSING_PACKAGE` or an `is removed (BC2-...)` error until
-   its entry is done). Search the startup log for what is left:
+   `SERVER_ADDRESS_REQUIRED`, `GUARD_STORAGE_UNKNOWN_KEYS`, `EVENT_PUBLISH_ENDPOINT`, `METRICS_AUTH_REQUIRED`,
+   `MISSING_PACKAGE` or an `is removed (BC2-...)` error until its entry is done). Search the startup log for what is
+   left:
 
    ```bash
    rg -n 'BC2-|is no longer an option|is not a FrontMCP option|HttpHostFeatureError|MissingPackageError' server.log

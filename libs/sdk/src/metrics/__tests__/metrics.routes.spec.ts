@@ -37,14 +37,14 @@ function makeServer() {
 describe('registerMetricsRoutes (issue #397)', () => {
   it('does not register a route when config.enabled !== true', () => {
     const { server, routes } = makeServer();
-    const service = new MetricsService({ enabled: true }, undefined, { snapshotSource: () => [] });
+    const service = new MetricsService({ enabled: true, auth: 'public' }, undefined, { snapshotSource: () => [] });
     registerMetricsRoutes(server, service, { enabled: false });
     expect(routes).toHaveLength(0);
   });
 
   it("registers GET <path> when enabled: true (default '/metrics')", () => {
     const { server, routes } = makeServer();
-    const service = new MetricsService({ enabled: true }, undefined, { snapshotSource: () => [] });
+    const service = new MetricsService({ enabled: true, auth: 'public' }, undefined, { snapshotSource: () => [] });
     registerMetricsRoutes(server, service, { enabled: true });
     expect(routes).toHaveLength(1);
     expect(routes[0].method).toBe('GET');
@@ -53,7 +53,7 @@ describe('registerMetricsRoutes (issue #397)', () => {
 
   it('honors a custom path', () => {
     const { server, routes } = makeServer();
-    const service = new MetricsService({ enabled: true, path: '/internal/m' }, undefined, {
+    const service = new MetricsService({ enabled: true, auth: 'public', path: '/internal/m' }, undefined, {
       snapshotSource: () => [],
     });
     registerMetricsRoutes(server, service, { enabled: true, path: '/internal/m' });
@@ -62,7 +62,7 @@ describe('registerMetricsRoutes (issue #397)', () => {
 
   it("returns 200 and Prometheus body with auth='public'", async () => {
     const { server, routes } = makeServer();
-    const service = new MetricsService({ enabled: true }, undefined, {
+    const service = new MetricsService({ enabled: true, auth: 'public' }, undefined, {
       snapshotSource: () => [{ name: 'requests_total', count: 1, attributes: {} }],
     });
     registerMetricsRoutes(server, service, { enabled: true });
@@ -120,7 +120,7 @@ describe('registerMetricsRoutes (issue #397)', () => {
 
   it("returns JSON body when format='json'", async () => {
     const { server, routes } = makeServer();
-    const service = new MetricsService({ enabled: true, format: 'json' }, undefined, {
+    const service = new MetricsService({ enabled: true, auth: 'public', format: 'json' }, undefined, {
       snapshotSource: () => [{ name: 'foo_total', count: 1, attributes: {} }],
     });
     registerMetricsRoutes(server, service, { enabled: true, format: 'json' });
@@ -133,7 +133,7 @@ describe('registerMetricsRoutes (issue #397)', () => {
 
   it('returns 500 (not silent text-wrapped JSON) when the adapter lacks res.send for Prometheus output', async () => {
     const { server, routes } = makeServer();
-    const service = new MetricsService({ enabled: true }, undefined, {
+    const service = new MetricsService({ enabled: true, auth: 'public' }, undefined, {
       snapshotSource: () => [{ name: 'foo_total', count: 1, attributes: {} }],
     });
     registerMetricsRoutes(server, service, { enabled: true });
@@ -151,7 +151,7 @@ describe('registerMetricsRoutes (issue #397)', () => {
 
   it('returns 500 instead of throwing when the JSON body is unparseable', async () => {
     const { server, routes } = makeServer();
-    const service = new MetricsService({ enabled: true, format: 'json' }, undefined, {
+    const service = new MetricsService({ enabled: true, auth: 'public', format: 'json' }, undefined, {
       snapshotSource: () => [{ name: 'foo_total', count: 1, attributes: {} }],
     });
     // Stub getMetrics so the body returned is malformed JSON — defends

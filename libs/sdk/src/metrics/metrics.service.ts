@@ -10,6 +10,7 @@ import { requireObservability, resolveObservability } from '#observability';
 import type { MetricsCategory, MetricsOptionsInterface } from '../common';
 import { probeOptionalDependency } from '../scope/optional-dependency.util';
 import {
+  MetricsAuthRequiredError,
   MetricsObservabilityMissingError,
   MetricsPathConflictError,
   MetricsTokenNotConfiguredError,
@@ -163,6 +164,7 @@ export class MetricsService {
       }
     }
 
+    if (config.auth === undefined) throw new MetricsAuthRequiredError();
     if (config.auth === 'token') {
       const envName = config.tokenEnv ?? 'FRONTMCP_METRICS_TOKEN';
       const value = process.env[envName];
@@ -219,7 +221,7 @@ export class MetricsService {
    *   - 403 — wrong credentials
    */
   authorize(authorizationHeader: string | undefined): 200 | 401 | 403 {
-    const auth = this.config.auth ?? 'public';
+    const auth = this.config.auth;
     if (auth === 'public') return 200;
     if (!authorizationHeader) return 401;
     const expected = this.resolvedToken;

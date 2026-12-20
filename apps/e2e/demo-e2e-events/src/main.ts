@@ -9,12 +9,14 @@ const expectedAudience = process.env['IDP_EXPECTED_AUDIENCE'] || idpProviderUrl;
 const sqlitePath = process.env['EVENTS_SQLITE_PATH'];
 const backoffMs = parseInt(process.env['EVENTS_BACKOFF_MS'] ?? '100', 10);
 const publishSecret = process.env['EVENTS_PUBLISH_SECRET'];
-const publishAsAdmin = process.env['EVENTS_PUBLISH_BEARER'] === 'admin';
+const publishBearer = process.env['EVENTS_PUBLISH_BEARER'];
 
-/** The HTTP publish endpoint a test asks for: signed requests, bearer callers with the admin role, or none. */
+/** The HTTP publish endpoint a test asks for: signed requests, bearer callers with the admin role, open, or none. */
 function publishEndpoint() {
   if (publishSecret) return { enabled: true, secret: publishSecret };
-  return publishAsAdmin ? { enabled: true, authorities: 'admin' } : undefined;
+  if (publishBearer === 'admin') return { enabled: true, authorities: 'admin' };
+  // Neither secret nor authorities: the server refuses to start
+  return publishBearer === 'open' ? { enabled: true } : undefined;
 }
 
 const heartbeatMs = parseInt(process.env['EVENTS_HEARTBEAT_MS'] ?? '25000', 10);
