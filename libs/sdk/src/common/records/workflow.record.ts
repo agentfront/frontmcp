@@ -38,6 +38,8 @@ export type WorkflowDynamicRecord = {
   ownerSub?: string;
   /** Issuer of that caller's token. */
   ownerIss?: string;
+  /** Tenant of that caller (`auth.tenant`); none without one. */
+  ownerTenant?: string;
   /**
    * The Workload Identity Provider entry of a registrant that is a WAG principal: it does not run while that entry is
    * disabled, pending or removed.

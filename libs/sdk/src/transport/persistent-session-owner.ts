@@ -36,7 +36,8 @@ const owners = new WeakMap<object, string | null>();
  * The identity a persistent session is bound to for this caller:
  *
  * - a signed-in (or static-key) caller: its verified issuer and subject (a
- *   subject is unique only within its issuer), which a token refresh keeps;
+ *   subject is unique only within its issuer), which a token refresh keeps,
+ *   and its tenant when `auth.tenant` gives it one;
  * - an anonymous caller with a token (an anonymous grant): that token;
  * - an anonymous caller without one: `null`. It has no identity to bind, so,
  *   as for any anonymous session, the unguessable session id is the only
@@ -47,7 +48,9 @@ export function persistentSessionCallerKey(authorization: Authorization | undefi
   if (!isAnonymousSubject(sub)) {
     const tokenIssuer = authorization?.user?.iss;
     const iss = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', authorization?.principalIssuer);
-    return `sub:${sha256Hex(JSON.stringify([iss, sub]))}`;
+    // Without a tenant the key stays as it was, so sessions opened before still match their owner.
+    const identity = authorization?.tenant === undefined ? [iss, sub] : [iss, sub, authorization.tenant];
+    return `sub:${sha256Hex(JSON.stringify(identity))}`;
   }
   if (authorization?.token) return `token:${sha256Hex(authorization.token)}`;
   return null;

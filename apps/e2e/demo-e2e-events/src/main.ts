@@ -35,6 +35,8 @@ const setupLeaseMs = parseInt(process.env['EVENTS_SETUP_LEASE_MS'] ?? '60000', 1
     expectedAudience,
     requiredScopes: [],
     allowAnonymous: true,
+    // `EVENTS_E2E_TENANT_CLAIM` reads the caller's tenant from that claim (`auth.tenant`)
+    ...(process.env['EVENTS_E2E_TENANT_CLAIM'] && { tenant: process.env['EVENTS_E2E_TENANT_CLAIM'] }),
   },
   authorities: {
     claimsMapping: { roles: 'roles', tenantId: 'tenantId' },

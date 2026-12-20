@@ -19,6 +19,7 @@ jest.mock('@frontmcp/sdk', () => ({
   InternalMcpError: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').InternalMcpError,
   ProviderNotAvailableError:
     jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').ProviderNotAvailableError,
+  tenantOf: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').tenantOf,
   ToolHook: {
     Will: () => () => (target: unknown) => target,
   },

@@ -13,6 +13,7 @@ import 'reflect-metadata';
 
 import { deriveTypedUser } from '@frontmcp/auth';
 import { MCP_20260728_META, PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
+import { sha256Hex } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -21,6 +22,7 @@ import {
   type TestJwtIssuer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
+import { sessionScopeIdentity } from '../../auth/session-scope-identity';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
 import { persistentSessionCallerKey, type PersistentSessionOwnerStore } from '../persistent-session-owner';
@@ -34,7 +36,22 @@ class PingTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [PingTool] })
+@Tool({ name: 'scope_identity', inputSchema: {} })
+class ScopeIdentityTool extends ToolContext {
+  async execute() {
+    return { identity: sessionScopeIdentity(this.context) ?? 'none' };
+  }
+}
+
+@Tool({ name: 'slow_note', inputSchema: {}, execution: { taskSupport: 'optional' } })
+class SlowNoteTool extends ToolContext {
+  async execute() {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return { note: 'done' };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [PingTool, ScopeIdentityTool, SlowNoteTool] })
 class DeskApp {}
 
 const PROTOCOL = '2025-06-18';
@@ -49,11 +66,13 @@ async function persistentSession(
   auth: FrontMcpConfigInput['auth'] | undefined,
   sessionId: string,
   owner?: PersistentSessionOwnerStore,
+  extra: Partial<FrontMcpConfigInput> = {},
 ): Promise<{ scope: Scope; pair: WebStandardMcpPair }> {
   const server = await createTestFetchServer({
     info: { name: 'persistent-session-owner', version: '1.0.0' },
     apps: [DeskApp],
     ...(auth ? { auth } : {}),
+    ...extra,
   });
   servers.push(server);
   const scope = server.instance.getScopes()[0] as Scope;
@@ -62,11 +81,11 @@ async function persistentSession(
 
 type Send = (method: 'GET' | 'POST' | 'DELETE', token: string | undefined, body?: unknown) => Promise<Response>;
 
-function sender(scope: Scope, pair: WebStandardMcpPair, sessionId: string): Send {
+function sender(scope: Scope, pair: WebStandardMcpPair, sessionId: string, protocol = PROTOCOL): Send {
   return async (method, token, body) => {
     const headers: Record<string, string> = {
       accept: method === 'GET' ? 'text/event-stream' : 'application/json, text/event-stream',
-      'mcp-protocol-version': PROTOCOL,
+      'mcp-protocol-version': protocol,
     };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (token) headers['authorization'] = `Bearer ${token}`;
@@ -87,12 +106,12 @@ function sender(scope: Scope, pair: WebStandardMcpPair, sessionId: string): Send
 }
 
 /** Initialize the session as its owner would. */
-async function open(send: Send, token: string | undefined): Promise<void> {
+async function open(send: Send, token: string | undefined, protocol = PROTOCOL): Promise<void> {
   const init = await send('POST', token, {
     jsonrpc: '2.0',
     id: 1,
     method: 'initialize',
-    params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'owner', version: '1.0.0' } },
+    params: { protocolVersion: protocol, capabilities: {}, clientInfo: { name: 'owner', version: '1.0.0' } },
   });
   expect(init.status).toBe(200);
   await init.body?.cancel();
@@ -274,6 +293,149 @@ describe('persistent session ownership', () => {
   });
 });
 
+/** The JSON-RPC message of a response, whether it came as JSON or as one SSE event. */
+async function readMessage(response: Response): Promise<{ result?: Record<string, unknown>; error?: unknown }> {
+  const text = await response.text();
+  const data = text.includes('data:')
+    ? text
+        .split('\n')
+        .find((line) => line.startsWith('data:'))
+        ?.slice(5)
+    : text;
+  return JSON.parse(data ?? '{}');
+}
+
+describe('persistent session ownership with auth.tenant', () => {
+  const TASKS_PROTOCOL = '2025-11-25';
+  let issuer: TestJwtIssuer;
+
+  beforeAll(async () => {
+    issuer = await createTestJwtIssuer();
+  });
+
+  const tenantAuth = (): FrontMcpConfigInput['auth'] =>
+    ({
+      mode: 'transparent',
+      provider: issuer.issuer,
+      providerConfig: { jwks: issuer.jwks },
+      requireAudience: false,
+      tenant: 'org_id',
+    }) as FrontMcpConfigInput['auth'];
+
+  const nourAt = (orgId: string) => issuer.sign({ org_id: orgId }, 'nour');
+
+  const callTool = (send: Send, token: string, name: string, extra: Record<string, unknown> = {}) =>
+    send('POST', token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: {}, ...extra } });
+
+  it('serves the same user under the tenant that opened the session', async () => {
+    const { scope, pair } = await persistentSession(tenantAuth(), 'tenant-owner');
+    const send = sender(scope, pair, 'tenant-owner');
+    await open(send, await nourAt('acme'));
+
+    const response = await listTools(send, await nourAt('acme'));
+
+    expect(response.status).toBe(200);
+  });
+
+  it('answers the same user from another tenant as an unknown session, on POST, GET and DELETE', async () => {
+    const { scope, pair } = await persistentSession(tenantAuth(), 'tenant-other');
+    const send = sender(scope, pair, 'tenant-other');
+    const acme = await nourAt('acme');
+    const globex = await nourAt('globex');
+    await open(send, acme);
+
+    await expectSessionNotFound(await listTools(send, globex));
+    await expectSessionNotFound(await callTool(send, globex, 'ping'));
+    await expectSessionNotFound(await send('GET', globex));
+    await expectSessionNotFound(await send('DELETE', globex));
+
+    const after = await listTools(send, acme);
+    expect(after.status).toBe(200);
+  });
+
+  it('answers the same user from another tenant as an unknown session under MCP 2026-07-28', async () => {
+    const { scope, pair } = await persistentSession(tenantAuth(), 'tenant-2026');
+    await open(sender(scope, pair, 'tenant-2026'), await nourAt('acme'));
+
+    await expectSessionNotFound(await callPing2026(scope, pair, 'tenant-2026', await nourAt('globex')));
+
+    const owner = await callPing2026(scope, pair, 'tenant-2026', await nourAt('acme'));
+    expect(owner.status).toBe(200);
+  });
+
+  it("keeps the session's tasks to its tenant: tasks/list, tasks/get, tasks/result, tasks/cancel and tasks/update", async () => {
+    const { scope, pair } = await persistentSession(tenantAuth(), 'tenant-tasks', undefined, {
+      tasks: { enabled: true },
+    } as Partial<FrontMcpConfigInput>);
+    const send = sender(scope, pair, 'tenant-tasks', TASKS_PROTOCOL);
+    const acme = await nourAt('acme');
+    const globex = await nourAt('globex');
+    await open(send, acme, TASKS_PROTOCOL);
+    const created = await readMessage(await callTool(send, acme, 'slow_note', { task: {} }));
+    const taskId = (created.result?.['task'] as { taskId?: string } | undefined)?.taskId;
+    expect(taskId).toEqual(expect.any(String));
+
+    const rpc = (method: string, params: Record<string, unknown>) =>
+      send('POST', globex, { jsonrpc: '2.0', id: 4, method, params });
+    await expectSessionNotFound(await rpc('tasks/list', {}));
+    await expectSessionNotFound(await rpc('tasks/get', { taskId }));
+    await expectSessionNotFound(await rpc('tasks/result', { taskId }));
+    await expectSessionNotFound(await rpc('tasks/cancel', { taskId }));
+    await expectSessionNotFound(await rpc('tasks/update', { taskId, inputResponses: {} }));
+
+    const ownerList = await readMessage(
+      await send('POST', acme, { jsonrpc: '2.0', id: 5, method: 'tasks/list', params: {} }),
+    );
+    expect(JSON.stringify(ownerList.result)).toContain(taskId as string);
+    await send('POST', acme, { jsonrpc: '2.0', id: 6, method: 'tasks/cancel', params: { taskId } });
+  });
+
+  it("keeps the session's session-scoped storage to its tenant", async () => {
+    const { scope, pair } = await persistentSession(tenantAuth(), 'tenant-storage');
+    const send = sender(scope, pair, 'tenant-storage');
+    const acme = await nourAt('acme');
+    await open(send, acme);
+    const owner = await readMessage(await callTool(send, acme, 'scope_identity'));
+    expect(owner.result?.['structuredContent']).toEqual({ identity: 'tenant-principal:acme:principal:nour' });
+
+    await expectSessionNotFound(await callTool(send, await nourAt('globex'), 'scope_identity'));
+  });
+
+  it('keeps the recorded tenant owner when the session is rebuilt, as after a Durable Object eviction', async () => {
+    const acmeKey = persistentSessionCallerKey({
+      token: 'x',
+      user: { iss: issuer.issuer, sub: 'nour' },
+      tenant: 'acme',
+    } as never);
+    const { scope, pair } = await persistentSession(tenantAuth(), 'tenant-rebuilt', {
+      initial: acmeKey,
+      save: async () => undefined,
+    });
+    const send = sender(scope, pair, 'tenant-rebuilt');
+    const initialize = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'nour', version: '1.0.0' } },
+    };
+
+    await expectSessionNotFound(await send('POST', await nourAt('globex'), initialize));
+
+    await open(send, await nourAt('acme'));
+  });
+
+  it('records the tenant with the owner when the session is claimed', async () => {
+    const save = jest.fn(async () => undefined);
+    const { scope, pair } = await persistentSession(tenantAuth(), 'tenant-store', { initial: undefined, save });
+
+    await open(sender(scope, pair, 'tenant-store'), await nourAt('acme'));
+
+    expect(save).toHaveBeenCalledWith(
+      persistentSessionCallerKey({ token: 'x', user: { iss: issuer.issuer, sub: 'nour' }, tenant: 'acme' } as never),
+    );
+  });
+});
+
 describe('persistentSessionCallerKey', () => {
   const as = (user: Record<string, unknown> | undefined, token = 't') => ({ token, user }) as never;
 
@@ -311,6 +473,21 @@ describe('persistentSessionCallerKey', () => {
   it('keeps one key for a user across tokens', () => {
     expect(persistentSessionCallerKey(as({ iss: 'https://a.example', sub: 'nour' }, 'first'))).toBe(
       persistentSessionCallerKey(as({ iss: 'https://a.example', sub: 'nour' }, 'second')),
+    );
+  });
+
+  it('tells apart the same subject of the same issuer in two tenants', () => {
+    const at = (tenant: string) =>
+      persistentSessionCallerKey({ token: 't', user: { iss: 'https://a.example', sub: 'nour' }, tenant } as never);
+
+    expect(at('acme')).not.toBe(at('globex'));
+    expect(at('acme')).not.toBe(persistentSessionCallerKey(as({ iss: 'https://a.example', sub: 'nour' })));
+    expect(at('acme')).toBe(at('acme'));
+  });
+
+  it('keeps the key of a caller without a tenant as it was, so sessions opened before still match', () => {
+    expect(persistentSessionCallerKey(as({ iss: 'https://a.example', sub: 'nour' }))).toBe(
+      `sub:${sha256Hex(JSON.stringify(['https://a.example', 'nour']))}`,
     );
   });
 
