@@ -63,6 +63,7 @@ async function complete(session: FederatedAuthSession, allowSkip: boolean) {
     providerConfigs: { value: new Map(), configurable: true },
     authorizationStore: { value: { deletePendingAuthorization: jest.fn() }, configurable: true },
     issuer: { value: 'http://localhost:3001', configurable: true },
+    userStoreIssuer: { value: 'http://localhost:3001', configurable: true },
     issuerFor: { value: () => 'http://localhost:3001', configurable: true },
     createAuthorizationCode: { value: createAuthorizationCode, configurable: true },
   });

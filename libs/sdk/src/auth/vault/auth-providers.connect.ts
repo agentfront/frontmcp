@@ -78,7 +78,7 @@ export interface AuthProvidersConnectOptions {
   asksByFormElicitation?: (ctx: FrontMcpContext) => boolean;
   /** Whether a link opens only in a browser signed in as its user (`auth.connect.requireSignedInBrowser`). */
   linksBoundToBrowser?: () => boolean;
-  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`), on a server whose apps sign in apart. */
+  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
   userStoreIssuer?: string;
 }
 

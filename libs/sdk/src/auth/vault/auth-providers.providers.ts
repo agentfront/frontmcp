@@ -143,6 +143,7 @@ export function createAuthProvidersProviders(
         legacyKeyScan: options.legacyKeyScan,
         onStoreError: options.onStoreError,
         storeName: store.name,
+        userStoreIssuer,
         ...(registry && {
           knownProviders: () => registry.getNames(),
           connectionProviders: (scope) =>

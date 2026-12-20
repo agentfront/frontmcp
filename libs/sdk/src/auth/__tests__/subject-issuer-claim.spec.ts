@@ -3,7 +3,12 @@ import 'reflect-metadata';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
-import { issuerSubjectIdentifier, serverSubjectIdentifier, signIncrementalAuthTicket } from '@frontmcp/auth';
+import {
+  credentialUserOwner,
+  issuerSubjectIdentifier,
+  serverSubjectIdentifier,
+  signIncrementalAuthTicket,
+} from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -593,8 +598,9 @@ describe('an incremental authorization started with a ticket', () => {
   /** Start an incremental authorization, then keep its pending record as one stored before records named who named its user. */
   async function pendingFromBeforeTheUpgrade(scope: Scope, server: TestFetchServer): Promise<string> {
     const auth = localAuthOf(scope);
+    const owner = credentialUserOwner({ sub: SUBJECT, principalIssuer: auth.userStoreIssuer });
     const ticket = signIncrementalAuthTicket(
-      { sub: SUBJECT, appId: 'desk', subjectOrigin: 'server' },
+      { sub: SUBJECT, owner, appId: 'desk', subjectOrigin: 'server' },
       auth.signingSecret ?? '',
     );
     const page = await httpGet(

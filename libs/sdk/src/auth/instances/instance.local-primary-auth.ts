@@ -101,6 +101,7 @@ import {
   getPinnedPublicUrl,
   ProviderScope,
   resourceUriMatches,
+  type AuthOptionsInput,
   type FrontMcpLogger,
   type JWK,
   type ScopeEntry,
@@ -554,18 +555,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private credentialVaultImpl?: SessionCredentialVault;
 
   /** Per-session encrypted credential vault (Checkpoint 3b), if enabled. */
-  /**
-   * The issuer `this.credentials` and the secure store keep this scope's own users under, on a server whose apps sign
-   * users in apart (`userStoreIssuerOf`); undefined keeps the bare subject.
-   */
+  /** The issuer `this.credentials` and the secure store keep this scope's own users under (`userStoreIssuerOf`). */
   get userStoreIssuer(): string | undefined {
-    let config: ServerAuthLayout | undefined;
+    let config: ServerAuthLayout;
     try {
       config = this.providers.get(FrontMcpConfig);
     } catch {
-      config = undefined;
+      config = { auth: this.options as AuthOptionsInput, apps: [] };
     }
-    return config && userStoreIssuerOf(config, this.scope.id, this.issuer);
+    return userStoreIssuerOf(config, this.scope.id, this.issuer);
   }
 
   get credentialVault(): SessionCredentialVault | undefined {

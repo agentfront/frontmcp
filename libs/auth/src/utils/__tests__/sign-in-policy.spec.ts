@@ -51,12 +51,15 @@ describe('isOwnResource', () => {
 describe('userStoreIssuerOf', () => {
   const transparent = { mode: 'transparent', provider: 'https://idp.example.com/' } as never;
   const local = { mode: 'local' } as never;
+  const publicMode = { mode: 'public' } as never;
 
-  it('keeps the bare subject while the server signs users in one way', () => {
+  it("names a scope's users by the issuer of its sign-in while the server signs users in one way", () => {
     const layout = { auth: local, scopes: new Map([['desk', undefined]]) };
 
-    expect(userStoreIssuerOf(undefined, 'desk', 'https://gateway.example.com')).toBeUndefined();
-    expect(userStoreIssuerOf(layout, 'desk', 'https://gateway.example.com')).toBeUndefined();
+    expect(userStoreIssuerOf(layout, 'desk', 'https://gateway.example.com/')).toBe('https://gateway.example.com');
+    expect(userStoreIssuerOf({ auth: transparent, scopes: new Map() }, 'root', 'ignored')).toBe(
+      'https://idp.example.com',
+    );
   });
 
   it("names a scope's users by its own sign-in when the server's scopes sign in more than one way", () => {
@@ -71,6 +74,31 @@ describe('userStoreIssuerOf', () => {
 
     expect(userStoreIssuerOf(layout, 'desk', 'ignored')).toBe('https://idp.example.com');
     expect(userStoreIssuerOf(layout, 'payroll', 'https://payroll.example.com/')).toBe('https://payroll.example.com');
-    expect(userStoreIssuerOf(layout, 'root', 'https://gateway.example.com')).toBeUndefined();
+    expect(userStoreIssuerOf(layout, 'root', 'https://gateway.example.com')).toBe('https://gateway.example.com');
+  });
+
+  it('keeps the issuer of the sign-in that remains when another is removed', () => {
+    const both = {
+      auth: local,
+      scopes: new Map([
+        ['desk', transparent],
+        ['root', undefined],
+      ]),
+    };
+    const deskOnly = { auth: local, scopes: new Map([['desk', transparent]]) };
+    const rootOnly = { auth: local, scopes: new Map([['root', undefined]]) };
+
+    expect(userStoreIssuerOf(deskOnly, 'desk', 'ignored')).toBe(userStoreIssuerOf(both, 'desk', 'ignored'));
+    expect(userStoreIssuerOf(rootOnly, 'root', 'https://gateway.example.com')).toBe(
+      userStoreIssuerOf(both, 'root', 'https://gateway.example.com'),
+    );
+  });
+
+  it('keeps the bare subject where no one signs in', () => {
+    expect(userStoreIssuerOf(undefined, 'desk', 'https://gateway.example.com')).toBeUndefined();
+    expect(userStoreIssuerOf({ scopes: new Map() }, 'root', 'https://gateway.example.com')).toBeUndefined();
+    expect(
+      userStoreIssuerOf({ auth: publicMode, scopes: new Map() }, 'root', 'https://gateway.example.com'),
+    ).toBeUndefined();
   });
 });

@@ -6,7 +6,7 @@
  */
 import 'reflect-metadata';
 
-import { sealPendingLogin, signIncrementalAuthTicket } from '@frontmcp/auth';
+import { credentialUserOwner, sealPendingLogin, signIncrementalAuthTicket } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -117,9 +117,11 @@ function localAuthOf(scope: Scope): LocalPrimaryAuth {
 
 /** An "authorize this app" link's ticket: add Tasks to the grant of `sub`, which holds Notes. */
 function ticketFor(scope: Scope, sub: string, clientId?: string): string {
+  const auth = localAuthOf(scope);
+  const owner = credentialUserOwner({ sub, principalIssuer: auth.userStoreIssuer });
   return signIncrementalAuthTicket(
-    { sub, appId: 'tasks', priorAppIds: ['notes'], subjectOrigin: 'server', ...(clientId && { clientId }) },
-    localAuthOf(scope).signingSecret ?? '',
+    { sub, owner, appId: 'tasks', priorAppIds: ['notes'], subjectOrigin: 'server', ...(clientId && { clientId }) },
+    auth.signingSecret ?? '',
   );
 }
 

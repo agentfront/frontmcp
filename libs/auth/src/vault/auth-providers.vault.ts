@@ -96,6 +96,8 @@ export interface AuthProvidersVaultStorageOptions {
   onStoreError?: 'reacquire' | 'fail';
   /** The store a `CredentialStoreUnavailableError` names (default: 'adapter') */
   storeName?: string;
+  /** The issuer of the scope's sign-in, whose user a bare subject (or a principal without tenant or issuer) names */
+  userStoreIssuer?: string;
 }
 
 /** A lock the vault holds on every instance that shares the store, until released or for `lockTtl` */
@@ -190,6 +192,7 @@ export class AuthProvidersVault {
   /** Whether a store error fails the call (`onStoreError: 'fail'`) instead of acquiring the credential again */
   readonly failsOnStoreError: boolean;
   private readonly storeName: string;
+  private readonly userStoreIssuer?: string;
   private undecryptable = 0;
   /** How long a lock is held at most, in ms */
   readonly lockTtl: number;
@@ -213,6 +216,7 @@ export class AuthProvidersVault {
     this.upstreamRevoker = options.upstreamRevoker;
     this.failsOnStoreError = options.onStoreError === 'fail';
     this.storeName = options.storeName ?? 'adapter';
+    this.userStoreIssuer = options.userStoreIssuer;
   }
 
   /** The `CredentialStoreUnavailableError` to throw in place of a store error, logged with its error ID. */
@@ -450,10 +454,14 @@ export class AuthProvidersVault {
    * named connection only the source keeps too), then a `source` with `deleteUser` deletes theirs. A `source` that lists
    * connections but has no `deleteUser` refuses it while it keeps one it could neither hand to `onRevoke` nor delete.
    *
-   * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`
+   * @param user - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`; a
+   * user without a tenant or `principalIssuer` is one of the scope's sign-in (`userStoreIssuer`)
    * @returns The providers whose credential was deleted
    */
-  async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
+  async deleteUser(user: CredentialPrincipal): Promise<string[]> {
+    const ownIssuer =
+      user.tenantId === undefined && user.principalIssuer === undefined ? this.userStoreIssuer : undefined;
+    const principal = ownIssuer === undefined ? user : { ...user, principalIssuer: ownIssuer };
     await this.refuseWhereSourceKeepsUser(principal);
     const owner: CredentialOwner = {
       vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(principal)),
@@ -1237,6 +1245,13 @@ export class AuthProvidersVault {
    *   `authproviders:q:user:{sha256(qualified key)}`
    * - session: `authproviders:session:{sha256(sessionId)}`
    */
+  /** A bare subject names a user of the scope's sign-in (`userStoreIssuer`), when the scope has one. */
+  private ownerOf(userId: UserStoreOwner): UserStoreOwner {
+    return typeof userId === 'string' && this.userStoreIssuer
+      ? credentialUserOwner({ sub: userId, principalIssuer: this.userStoreIssuer })
+      : userId;
+  }
+
   private buildVaultKey(sessionId: string, scope: CredentialScope, userId?: UserStoreOwner): string {
     switch (scope) {
       case 'global':
@@ -1247,7 +1262,7 @@ export class AuthProvidersVault {
             `userId is required for user-scoped credentials (namespace: ${this.namespace})`,
           );
         }
-        return `${this.namespace}${userStoreKeyPart(userId, 'user:', sha256Hex)}`;
+        return `${this.namespace}${userStoreKeyPart(this.ownerOf(userId), 'user:', sha256Hex)}`;
       case 'session':
         return `${this.namespace}session:${sha256Hex(sessionId)}`;
       default: {

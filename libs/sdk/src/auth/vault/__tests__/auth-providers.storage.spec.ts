@@ -111,7 +111,7 @@ describe('authProvidersVault.storage on a transparent-mode server', () => {
     const tokens = [await aliceTokenOn(config), await aliceTokenOn(config)];
 
     expect(tokens).toEqual(['jira-1-for-alice', 'jira-1-for-alice']);
-    expect(await adapter.keys('authproviders:user:*:jira')).toHaveLength(1);
+    expect(await adapter.keys('authproviders:q:user:*:jira')).toHaveLength(1);
     expect(disconnect).not.toHaveBeenCalled();
   });
 
@@ -119,7 +119,7 @@ describe('authProvidersVault.storage on a transparent-mode server', () => {
     const adapter = new MemoryStorageAdapter({ enableSweeper: false });
     await aliceTokenOn(transparentServer({ storage: { adapter } }));
 
-    const [key] = await adapter.keys('authproviders:user:*:jira');
+    const [key] = await adapter.keys('authproviders:q:user:*:jira');
     const stored = await adapter.get(key);
 
     expect(stored).not.toContain('jira-1-for-alice');
