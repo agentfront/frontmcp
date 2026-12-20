@@ -27,3 +27,19 @@ export function isSameSubject(a: SignedInSubject, b: SignedInSubject, ownIssuer?
   const other = (issuer: string | undefined) => (issuer === ownIssuer ? undefined : issuer);
   return a.sub === b.sub && other(a.subjectIssuer) === other(b.subjectIssuer);
 }
+
+/** A sign-in at an "authorize this app" link: adds the app, named another user, or got a subject made for it alone. */
+export type IncrementalSignInResult = 'accepted' | 'account-mismatch' | 'per-session-subject';
+
+/**
+ * Whether a sign-in at an "authorize this app" link may add the app: only as the link's user (`isSameSubject`). A
+ * subject made up for that sign-in alone (`perSessionSubject`, `login.subject` per-session) never names that user.
+ */
+export function checkIncrementalSignIn(
+  ticket: SignedInSubject,
+  signedIn: SignedInSubject,
+  options: { ownIssuer?: string; perSessionSubject?: boolean } = {},
+): IncrementalSignInResult {
+  if (isSameSubject(ticket, signedIn, options.ownIssuer)) return 'accepted';
+  return options.perSessionSubject ? 'per-session-subject' : 'account-mismatch';
+}

@@ -1,5 +1,10 @@
 // Whether an "authorize this app" link asks for a sign-in, which sign-in can name its user, and who counts as that user.
-import { incrementalAuthRequiresSignIn, isSameSubject, signInCanNameTicketUser } from '../incremental-sign-in';
+import {
+  checkIncrementalSignIn,
+  incrementalAuthRequiresSignIn,
+  isSameSubject,
+  signInCanNameTicketUser,
+} from '../incremental-sign-in';
 
 describe('incrementalAuthRequiresSignIn', () => {
   it('asks for a sign-in only in local or remote mode with incremental auth on and requireSignIn: true', () => {
@@ -32,5 +37,26 @@ describe('isSameSubject', () => {
     expect(isSameSubject({ sub: 'u1' }, { sub: 'u2' }, own)).toBe(false);
     expect(isSameSubject({ sub: 'u1', subjectIssuer: 'https://partner.example.com' }, { sub: 'u1' }, own)).toBe(false);
     expect(isSameSubject({ sub: 'u1', subjectIssuer: own }, { sub: 'u1', subjectIssuer: own })).toBe(true);
+  });
+});
+
+describe('checkIncrementalSignIn', () => {
+  const own = 'https://idp.example.com';
+
+  it("accepts the link's user, and tells another user from a subject made for one sign-in alone", () => {
+    expect(checkIncrementalSignIn({ sub: 'u1' }, { sub: 'u1', subjectIssuer: own }, { ownIssuer: own })).toBe(
+      'accepted',
+    );
+    expect(checkIncrementalSignIn({ sub: 'u1' }, { sub: 'u2' }, { ownIssuer: own })).toBe('account-mismatch');
+    expect(checkIncrementalSignIn({ sub: 'u1' }, { sub: 'f3c1' }, { ownIssuer: own, perSessionSubject: true })).toBe(
+      'per-session-subject',
+    );
+    expect(
+      checkIncrementalSignIn(
+        { sub: 'u1', subjectIssuer: 'https://partner.example.com' },
+        { sub: 'u1' },
+        { ownIssuer: own },
+      ),
+    ).toBe('account-mismatch');
   });
 });

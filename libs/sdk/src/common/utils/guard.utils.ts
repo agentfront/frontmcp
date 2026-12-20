@@ -120,7 +120,7 @@ export function partitionsByIdentity(partitionBy: PartitionKey | undefined): boo
  * or `'tenant'` limit does not count them, unless `unauthenticated: 'ip'` counts them under the client IP; any other
  * limit does, a function partition resolved with the request's IP and no verified identity, and answers 429 once
  * reached. With `callerVerified`, called once the flow verified its caller (a bearer `@HttpRoute`), every limit
- * counts the request under that caller.
+ * counts the request under that caller; with `unauthenticated: 'ip'`, a caller without a user under its client IP.
  */
 export async function enforceGlobalRateLimit(
   scope: Pick<ScopeEntry, 'rateLimitManager'>,
@@ -136,7 +136,9 @@ export async function enforceGlobalRateLimit(
   let result: Awaited<ReturnType<typeof manager.checkGlobalRateLimit>>;
   try {
     const partition = buildPartitionContext(context);
-    result = unverified
+    // `unauthenticated: 'ip'`: a verified caller without a user (`allowAnonymous`) counts under its IP, as on MCP
+    const byIp = unverified || (countsUnauthenticatedByIp(globalConfig) && partition?.userId === undefined);
+    result = byIp
       ? await manager.checkUnauthenticatedRateLimit(partition?.clientIp)
       : await manager.checkGlobalRateLimit(partition);
   } catch (error) {

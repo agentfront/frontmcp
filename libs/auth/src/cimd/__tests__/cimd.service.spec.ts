@@ -1,5 +1,6 @@
 import * as dns from 'node:dns';
 
+import type { CimdCacheBackend } from '../cimd.cache';
 import {
   CimdClientIdMismatchError,
   CimdFetchError,
@@ -329,6 +330,50 @@ describe('CimdService', () => {
         expect(result.fromCache).toBe(false);
         expect(result.metadata?.client_name).toBe('Test Client');
         expect((await service.resolveClientMetadata(clientId)).fromCache).toBe(true);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it('revalidates with the validators of the entry it saved, when another request replaced the entry meanwhile', async () => {
+      const clientId = validCimdDocument.client_id;
+      const bodyOf = (document: ClientMetadataDocument) => ({
+        getReader: () => ({
+          read: jest
+            .fn()
+            .mockResolvedValueOnce({ done: false, value: new TextEncoder().encode(JSON.stringify(document)) })
+            .mockResolvedValueOnce({ done: true }),
+          releaseLock: jest.fn(),
+        }),
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'cache-control': 'max-age=60', etag: '"v1"' }),
+        body: bodyOf(validCimdDocument),
+      });
+      await service.resolveClientMetadata(clientId);
+      const cache = await (service as unknown as { cache(): Promise<CimdCacheBackend> }).cache();
+      const getStale = cache.getStale.bind(cache);
+      jest.spyOn(cache, 'getStale').mockImplementationOnce(async (id: string) => {
+        const saved = await getStale(id);
+        const replacement = { ...validCimdDocument, client_name: 'Replaced Client' };
+        await cache.set(id, replacement, new Headers({ 'cache-control': 'max-age=0', etag: '"v2"' }));
+        return saved;
+      });
+      const later = Date.now() + 24 * 60 * 60 * 1000;
+      const now = jest.spyOn(Date, 'now').mockReturnValue(later);
+      let sentValidator: string | undefined;
+      mockFetch.mockImplementationOnce(async (_url: string, init: RequestInit) => {
+        sentValidator = (init.headers as Record<string, string>)['If-None-Match'];
+        return { ok: false, status: 304, headers: new Headers({ 'cache-control': 'max-age=60', etag: '"v1"' }) };
+      });
+
+      try {
+        const result = await service.resolveClientMetadata(clientId);
+
+        expect(sentValidator).toBe('"v1"');
+        expect(result.metadata?.client_name).toBe('Test Client');
       } finally {
         now.mockRestore();
       }

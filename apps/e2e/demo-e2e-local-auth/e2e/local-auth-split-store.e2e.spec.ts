@@ -2,7 +2,8 @@
  * E2E: a `splitByApp` server whose two apps each sign users in with their own local auth, on one shared SQLite store.
  *
  * A sign-in continues only at the app whose authorize endpoint started it: the other app's login page does not finish
- * it. And the secrets a user keeps at one app are not read by the same subject signed in at the other app.
+ * it. The secrets a user keeps at one app are not read by the same subject signed in at the other app. And a
+ * credential a sign-in keeps at an app with `auth.tenant` is read back when the token names no tenant.
  */
 import { existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -70,17 +71,26 @@ async function signIn(appUrl: string, apiKey: string): Promise<string> {
   return ((await token.json()) as { access_token: string }).access_token;
 }
 
-async function secretAt(appUrl: string, apiKey: string, args: Record<string, string>): Promise<{ present?: boolean }> {
+async function callAt(
+  appUrl: string,
+  apiKey: string,
+  tool: string,
+  args: Record<string, string>,
+): Promise<{ present?: boolean }> {
   const client = await McpTestClient.create({
     baseUrl: appUrl,
     transport: 'streamable-http',
     auth: { token: await signIn(appUrl, apiKey) },
   }).buildAndConnect();
   try {
-    return (await client.tools.call('secret', args)).json<{ present?: boolean }>();
+    return (await client.tools.call(tool, args)).json<{ present?: boolean }>();
   } finally {
     await client.disconnect();
   }
+}
+
+function secretAt(appUrl: string, apiKey: string, args: Record<string, string>): Promise<{ present?: boolean }> {
+  return callAt(appUrl, apiKey, 'secret', args);
 }
 
 describe('apps with their own local auth on one shared store', () => {
@@ -124,5 +134,11 @@ describe('apps with their own local auth on one shared store', () => {
 
     expect(await secretAt(payrollUrl, 'sk-payroll', { op: 'get', key: 'desk.note' })).toMatchObject({ present: false });
     expect(await secretAt(deskUrl, 'sk-desk', { op: 'get', key: 'desk.note' })).toMatchObject({ present: true });
+  }, 60000);
+
+  it('reads the credential a sign-in kept at an app with auth.tenant, when the token names no tenant', async () => {
+    const ledgerUrl = `${server.info.baseUrl}/ledger`;
+
+    expect(await callAt(ledgerUrl, 'sk-ledger', 'read-credential', { key: 'ledger' })).toMatchObject({ present: true });
   }, 60000);
 });

@@ -119,6 +119,16 @@ export interface CimdCacheBackend {
   close?(): Promise<void>;
 }
 
+/** The `If-None-Match` / `If-Modified-Since` headers that revalidate `entry`, or undefined when it has no validator. */
+export function conditionalHeadersOf(
+  entry: Pick<CimdCacheEntry, 'etag' | 'lastModified'>,
+): Record<string, string> | undefined {
+  const headers: Record<string, string> = {};
+  if (entry.etag) headers['If-None-Match'] = entry.etag;
+  if (entry.lastModified) headers['If-Modified-Since'] = entry.lastModified;
+  return Object.keys(headers).length > 0 ? headers : undefined;
+}
+
 /**
  * Parse cache-relevant headers from a Response or Headers object.
  */
@@ -366,21 +376,7 @@ export class InMemoryCimdCache implements CimdCacheBackend {
    */
   async getConditionalHeaders(clientId: string): Promise<Record<string, string> | undefined> {
     const entry = this.cache.get(clientId);
-    if (!entry) {
-      return undefined;
-    }
-
-    const headers: Record<string, string> = {};
-
-    if (entry.etag) {
-      headers['If-None-Match'] = entry.etag;
-    }
-
-    if (entry.lastModified) {
-      headers['If-Modified-Since'] = entry.lastModified;
-    }
-
-    return Object.keys(headers).length > 0 ? headers : undefined;
+    return entry ? conditionalHeadersOf(entry) : undefined;
   }
 
   /**

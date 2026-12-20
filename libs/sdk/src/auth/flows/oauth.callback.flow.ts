@@ -14,13 +14,13 @@
 import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
+  checkIncrementalSignIn,
   consentRecordUser,
   createFederatedAuthSession,
   credentialUserOwner,
   escapeHtml,
   incrementalAuthRequiresSignIn,
   isOwnResource,
-  isSameSubject,
   openPendingLogin,
   renderLocalLoginPage,
   resolveTenant,
@@ -567,11 +567,17 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     // An "authorize this app" link adds the app only for the user it was made for
-    const ticketUser = { sub: pendingAuth.incrementalSub ?? '', subjectIssuer: pendingAuth.incrementalSubjectIssuer };
-    const signedInUser = { sub: userSub ?? '' };
-    if (isIncremental && !skipsSignIn && !isSameSubject(ticketUser, signedInUser, localAuth.ownSubjectIssuer())) {
+    const signInResult =
+      isIncremental && !skipsSignIn
+        ? checkIncrementalSignIn(
+            { sub: pendingAuth.incrementalSub ?? '', subjectIssuer: pendingAuth.incrementalSubjectIssuer },
+            { sub: userSub ?? '' },
+            { ownIssuer: localAuth.ownSubjectIssuer(), perSessionSubject: sessionSubject },
+          )
+        : 'accepted';
+    if (signInResult !== 'accepted') {
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
-      if (sessionSubject) {
+      if (signInResult === 'per-session-subject') {
         this.logger.warn(
           'Incremental authorization refused: incrementalAuth.requireSignIn needs the same subject on every sign-in ' +
             "of a user; return sub from authenticate(), or set login.subject to { strategy: 'per-account', fromField }",
@@ -1228,8 +1234,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
   /**
    * Who the session vault keeps this sign-in's credentials for: the owner `this.credentials` gives a caller holding the
-   * access token the sign-in mints: a user of another issuer than the server's own with that issuer; with `auth.tenant`,
-   * the qualified user of the issuer, the tenant read from the token's claims and the subject; else the subject alone.
+   * access token the sign-in mints (`resolveRequestSub`): with a tenant, the qualified user of the issuer, the tenant
+   * read from the token's claims and the subject; without one, a user of another issuer with that issuer, else the
+   * subject under the scope's `userStoreIssuer`, else the subject alone.
    */
   private vaultOwnerOf(
     localAuth: LocalPrimaryAuth,
@@ -1238,14 +1245,15 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     consentMetadata: ConsentMetadata,
   ): UserStoreOwner {
     const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
+    const ownerIssuer = principalIssuer ?? localAuth.userStoreIssuer;
     const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
     if (tenantResolver === undefined) {
-      return credentialUserOwner({ sub: user.sub, principalIssuer: principalIssuer ?? localAuth.userStoreIssuer });
+      return credentialUserOwner({ sub: user.sub, principalIssuer: ownerIssuer });
     }
     const tokenIssuer = localAuth.issuerFor(this.rawInput.request);
     const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: tokenIssuer };
     const tenant = resolveTenant(claims, tenantResolver);
-    return userStoreOwnerOf(user.sub, principalIssuer ?? tokenIssuer, tenant, principalIssuer);
+    return userStoreOwnerOf(user.sub, principalIssuer ?? tokenIssuer, tenant, ownerIssuer);
   }
 
   /** Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. */
