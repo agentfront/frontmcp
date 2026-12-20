@@ -40,6 +40,7 @@ import {
   type ProviderPkce,
   type RegisteredClient,
 } from '@frontmcp/auth';
+import { MAX_AUTHORIZE_PARAM_LENGTH } from '@frontmcp/auth/schemas';
 import { internalZ as z, type ZodError } from '@frontmcp/lazy-zod';
 import { generateCodeVerifier, randomUUID, sha256Base64url } from '@frontmcp/utils';
 
@@ -150,9 +151,6 @@ const safeRedirectUriSchema = z.url().refine(
   },
   { message: 'redirect_uri must use http or https scheme' },
 );
-
-/** Longest `state` or `scope` a sign-in keeps while it waits; far above what clients send. */
-const MAX_AUTHORIZE_PARAM_LENGTH = 4096;
 
 /**
  * Validated OAuth authorization request for orchestrated mode

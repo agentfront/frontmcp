@@ -5,7 +5,7 @@
 import { buildAuthContext } from '../../context/frontmcp-auth-context.factory';
 import { localAuthSchema } from '../../options/orchestrated.schema';
 import { transparentAuthOptionsSchema } from '../../options/transparent.schema';
-import { AuthoritiesContextBuilder, resolveTenant, tenantOf } from '../authorities.context';
+import { AuthoritiesContextBuilder, resolveTenant, tenantOf, tokenTenantOf } from '../authorities.context';
 import { evaluateAbac } from '../authorities.evaluator';
 
 const acmeCaller = { user: { sub: 'alice', org: 'acme' }, extra: { tenant: 'acme' } };
@@ -100,5 +100,22 @@ describe('auth.tenant in the options', () => {
         .success,
     ).toBe(false);
     expect(localAuthSchema.safeParse({ mode: 'local', tenant: '' }).success).toBe(false);
+  });
+});
+
+describe('tokenTenantOf', () => {
+  it('accepts every token without auth.tenantRequired, with the tenant auth.tenant reads', () => {
+    expect(tokenTenantOf({ org: 'acme' }, { tenant: 'org' })).toEqual({ tenant: 'acme', accepted: true });
+    expect(tokenTenantOf({}, { tenant: 'org' })).toEqual({ tenant: undefined, accepted: true });
+    expect(tokenTenantOf({ org: 'acme' }, undefined)).toEqual({ tenant: undefined, accepted: true });
+  });
+
+  it('refuses a token that names no tenant under auth.tenantRequired', () => {
+    expect(tokenTenantOf({ org: 'acme' }, { tenant: 'org', tenantRequired: true })).toEqual({
+      tenant: 'acme',
+      accepted: true,
+    });
+    expect(tokenTenantOf({ org: '' }, { tenant: 'org', tenantRequired: true }).accepted).toBe(false);
+    expect(tokenTenantOf({ org: 'acme' }, { tenantRequired: true }).accepted).toBe(false);
   });
 });

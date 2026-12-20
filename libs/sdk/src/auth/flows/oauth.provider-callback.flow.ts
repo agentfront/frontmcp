@@ -26,9 +26,11 @@ import {
   consentRecordUser,
   escapeHtml,
   getNextProvider,
+  isOwnResource,
   isSessionComplete,
   rememberedConsentUser,
   startNextProvider,
+  subjectFromProvider,
   type ConsentConfig,
   type FederatedAuthSession,
   type ProviderPkce,
@@ -71,7 +73,6 @@ import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.ut
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
 import { LocalPrimaryAuth, validateAuthorizationIssuer } from '../instances/instance.local-primary-auth';
-import { isOwnResource } from '../own-resource';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -669,7 +670,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // session does not already carry, so a login-form identity is never
       // overwritten by a later provider. No PII is logged.
       if (userInfo) {
-        const profileFromSubject = this.subjectFromProvider();
+        const profileFromSubject = subjectFromProvider(this.getLocalAuth().options);
         const namesSubject = !session.userInfo.sub && !!userInfo.sub;
         if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
@@ -1083,12 +1084,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
     const subjectIssuer = this.subjectIssuerOf(session, userSub);
     return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.getLocalAuth().ownSubjectIssuer() });
-  }
-
-  /** Whether `federatedAuth.subjectFrom: 'provider'` names the user, as the sign-in page decided (no verifier). */
-  private subjectFromProvider(): boolean {
-    const options = this.getLocalAuth().options as { federatedAuth?: { subjectFrom?: string }; authenticate?: unknown };
-    return options.federatedAuth?.subjectFrom === 'provider' && typeof options.authenticate !== 'function';
   }
 
   /** The issuer that named `userSub`, when a provider of this sign-in named it. */
