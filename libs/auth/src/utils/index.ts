@@ -61,10 +61,12 @@ export { secretFromEnv } from './secret-env';
 export { isReservedJwtClaim, signInClaimsOf } from './sign-in-claims';
 export { subjectFromProvider, type SubjectFromOptions } from './sign-in-subject';
 export {
+  checkIncrementalSignIn,
   incrementalAuthRequiresSignIn,
   isSameSubject,
   signInCanNameTicketUser,
   type IncrementalSignInOptions,
+  type IncrementalSignInResult,
   type SignedInSubject,
 } from './incremental-sign-in';
 export { isOwnResource } from './own-resource';

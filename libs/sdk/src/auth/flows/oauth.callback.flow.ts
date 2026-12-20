@@ -14,6 +14,7 @@
 import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
+  checkIncrementalSignIn,
   consentRecordUser,
   createFederatedAuthSession,
   credentialUserOwner,
@@ -21,7 +22,6 @@ import {
   incrementalAuthRequiresSignIn,
   isOwnResource,
   isQualifiedUser,
-  isSameSubject,
   openPendingLogin,
   qualifiedUser,
   renderLocalLoginPage,
@@ -570,11 +570,17 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     // An "authorize this app" link adds the app only for the user it was made for
-    const ticketUser = { sub: pendingAuth.incrementalSub ?? '', subjectIssuer: pendingAuth.incrementalSubjectIssuer };
-    const signedInUser = { sub: userSub ?? '' };
-    if (isIncremental && !skipsSignIn && !isSameSubject(ticketUser, signedInUser, localAuth.ownSubjectIssuer())) {
+    const signInResult =
+      isIncremental && !skipsSignIn
+        ? checkIncrementalSignIn(
+            { sub: pendingAuth.incrementalSub ?? '', subjectIssuer: pendingAuth.incrementalSubjectIssuer },
+            { sub: userSub ?? '' },
+            { ownIssuer: localAuth.ownSubjectIssuer(), perSessionSubject: sessionSubject },
+          )
+        : 'accepted';
+    if (signInResult !== 'accepted') {
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
-      if (sessionSubject) {
+      if (signInResult === 'per-session-subject') {
         this.logger.warn(
           'Incremental authorization refused: incrementalAuth.requireSignIn needs the same subject on every sign-in ' +
             "of a user; return sub from authenticate(), or set login.subject to { strategy: 'per-account', fromField }",
