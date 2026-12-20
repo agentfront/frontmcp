@@ -20,6 +20,7 @@ import type FlowRegistry from '../flows/flow.registry';
 import { normalizePlugin } from '../plugin/plugin.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import type ResourceRegistry from '../resource/resource.registry';
+import { describeBearerWithoutAudience } from './auth/skill-http-auth';
 import FilterSkillsFlow from './flows/filter-skills.flow';
 import { registerSkillAuditWriter } from './skill-audit.helper';
 import type SkillRegistry from './skill.registry';
@@ -166,6 +167,8 @@ export async function serveSkillMethods(options: Omit<SkillScopeRegistrationOpti
   if (skillsConfig?.enabled) {
     await flowRegistry.registryFlows([LlmTxtFlow, LlmFullTxtFlow, SkillsApiFlow]);
     logger.verbose('Registered skills HTTP flows (llm.txt, llm_full.txt, /skills API)');
+    const unscoped = describeBearerWithoutAudience(skillsConfig);
+    if (unscoped) logger.warn(unscoped);
   }
 }
 
