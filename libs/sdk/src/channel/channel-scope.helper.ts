@@ -26,6 +26,7 @@ import type ToolRegistry from '../tool/tool.registry';
 import { isExternalToolRecord, normalizeTool } from '../tool/tool.utils';
 import { ChannelNotificationService } from './channel-notification.service';
 import ChannelRegistry from './channel.registry';
+import ChannelWebhookQuotaFlow from './flows/channel-webhook-quota.flow';
 import ListChannelsFlow from './flows/list-channels.flow';
 import SendChannelNotificationFlow from './flows/send-channel-notification.flow';
 import { ChannelReplyTool } from './reply/channel-reply.tool';
@@ -183,8 +184,22 @@ export async function registerChannelCapabilities(
         }
         webhookPaths.set(source.path, instance.name);
         const handler = createWebhookMiddleware(instance, source, logger) as unknown as ServerRequestHandler;
-        await http.server.registerRoute('POST', source.path, wrapWithIpFilter(handler, http.checkClientIp));
+        const { checkClientIp } = http;
+        // throttle.ipFilter, then throttle.global, before the sender check and the channel
+        const checkClientIpAndQuota: CheckClientIpFn = async (request, response) =>
+          (await checkClientIp(request, response)) ??
+          (await flowRegistry.runFlow('channels:webhook-quota', {
+            request: request as unknown as Record<string, unknown>,
+            response: response as unknown as Record<string, unknown>,
+          }));
+        await http.server.registerRoute('POST', source.path, wrapWithIpFilter(handler, checkClientIpAndQuota));
         logger.info(`Registered webhook route for channel "${instance.name}": POST ${source.path}`);
+        if (!source.auth && !source.verify) {
+          logger.warn(
+            `Channel "${instance.name}" accepts webhook requests at POST ${source.path} from any sender. ` +
+              `Set source.auth (a signing or bearer secret) or source.verify so only your sender's requests reach it.`,
+          );
+        }
         break;
       }
       case 'manual':
@@ -198,7 +213,7 @@ export async function registerChannelCapabilities(
   }
 
   // 6. Register channel flows
-  await flowRegistry.registryFlows([SendChannelNotificationFlow, ListChannelsFlow]);
+  await flowRegistry.registryFlows([SendChannelNotificationFlow, ListChannelsFlow, ChannelWebhookQuotaFlow]);
 
   // 7. Register reply tool if any channel is two-way
   const hasTwoWayChannels = channelRegistry.getChannelInstances().some((ch) => ch.twoWay);

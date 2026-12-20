@@ -275,6 +275,8 @@ class DeployChannel extends ChannelContext {
 }
 ```
 
+A `webhook` source checks who sends each request with `auth` (`{ type: 'hmac', secret }`, the signature scheme of workflow webhooks, or `{ type: 'bearer', secret }`) and with `verify(request)` for a provider's own scheme; `verify` and `onEvent()` get the raw body bytes as `rawBody`. A request that fails is answered 401 before `onEvent()` runs. A webhook channel with neither logs a startup warning. The route counts against `throttle.global`.
+
 ### 2. Registration
 
 Channels are registered via app metadata:
