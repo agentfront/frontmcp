@@ -865,12 +865,22 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       });
       return;
     }
+    const tenantOptions = this.scope.auth?.options as { tenant?: TenantResolver; tenantRequired?: boolean } | undefined;
+    const tenant =
+      tenantOptions?.tenant !== undefined
+        ? resolveTenant(this.state.required.jwtPayload ?? {}, tenantOptions.tenant)
+        : undefined;
+    if (tenantOptions?.tenantRequired === true && tenant === undefined) {
+      this.logger.warn('deriveUser: verified token names no tenant and tenantRequired is set, returning 401');
+      this.respond({
+        kind: 'unauthorized',
+        prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, 'Token names no tenant'),
+      });
+      return;
+    }
     this.state.set('user', user);
     this.state.set('principal', await this.principalOf(this.state.required.jwtPayload ?? {}));
-    const tenantResolver = (this.scope.auth?.options as { tenant?: TenantResolver } | undefined)?.tenant;
-    if (tenantResolver !== undefined) {
-      this.state.set('tenant', resolveTenant(this.state.required.jwtPayload ?? {}, tenantResolver));
-    }
+    if (tenantOptions?.tenant !== undefined) this.state.set('tenant', tenant);
   }
 
   /** Who the verified token speaks for: as its claims name it, or as the auth options' `principal` resolver decides. */

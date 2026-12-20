@@ -743,6 +743,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
     if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
     if (isLocalMode(options)) this.noteUnverifiedSignIn(options);
+    if (isRemoteMode(options)) this.noteUnforwardedTenant(options);
     if (isOrchestratedMode(options)) this.noteUncheckedIssuingServer();
 
     this.ready = this.initialize();
@@ -794,6 +795,21 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       ' authenticate to verify each sign-in.';
     if (isProduction()) this.logger.error(message);
     else this.logger.warn(message);
+  }
+
+  /** In remote mode the token carries only the provider claims `forwardClaims` names: say so when `tenant` is not one. */
+  private noteUnforwardedTenant(options: RemoteAuthOptions): void {
+    if (typeof options.tenant !== 'string') return;
+    const forward = options.providerConfig?.forwardClaims;
+    const forwardedNames = Array.isArray(forward) ? forward : Object.values(forward ?? {});
+    const claim = options.tenant;
+    if (forwardedNames.some((name) => claim === name || claim.startsWith(`${name}.`))) return;
+    this.logger.warn(
+      `auth.tenant is '${claim}', but in remote mode the token carries only the provider claims ` +
+        `providerConfig.forwardClaims names, and it does not name '${claim}': every caller resolves to no tenant, so ` +
+        `nothing keyed by tenant tells tenants apart. Add the claim to providerConfig.forwardClaims, and set ` +
+        `auth.tenantRequired to refuse a token without a tenant.`,
+    );
   }
 
   /**

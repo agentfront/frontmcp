@@ -17,6 +17,7 @@ const authConfig =
         expectedAudience,
         requiredScopes: [],
         allowAnonymous: false,
+        ...(process.env['TENANT_REQUIRED'] === '1' && { tenant: 'tenantId', tenantRequired: true }),
       };
 
 @FrontMcp({
