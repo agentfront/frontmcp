@@ -27,6 +27,7 @@ import {
   escapeHtml,
   getNextProvider,
   isOwnResource,
+  isSameSubject,
   isSessionComplete,
   rememberedConsentUser,
   startNextProvider,
@@ -898,7 +899,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     // An "authorize this app" link adds the app only for the user it was made for
     if (
       session.incrementalSubject &&
-      !localAuth.isSameUser(session.incrementalSubject, { sub: userSub, subjectIssuer })
+      !isSameSubject(session.incrementalSubject, { sub: userSub, subjectIssuer }, localAuth.ownSubjectIssuer())
     ) {
       this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
       await this.abandon(session);

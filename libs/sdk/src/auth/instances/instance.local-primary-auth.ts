@@ -5,6 +5,7 @@ import {
   DcrClientRegistry,
   deriveAuthorizationId,
   grantScopes,
+  incrementalAuthRequiresSignIn,
   InMemoryAuthorizationStore,
   InMemoryConsentStore,
   InMemoryFederatedAuthSessionStore,
@@ -89,7 +90,7 @@ import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
-import { incrementalAuthRequiresSignIn, isIncrementalAuthEnabled } from '../authorized-apps.utils';
+import { isIncrementalAuthEnabled } from '../authorized-apps.utils';
 import { CimdService } from '../cimd';
 import { createCredentialsProviders } from '../credentials';
 import { credentialsContextExtension } from '../credentials/credentials.context-extension';
@@ -606,11 +607,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** `subjectIssuer` when it is another issuer than {@link ownSubjectIssuer}; undefined for the own one or none. */
   otherSubjectIssuer(subjectIssuer: string | undefined): string | undefined {
     return subjectIssuer === undefined || subjectIssuer === this.ownSubjectIssuer() ? undefined : subjectIssuer;
-  }
-
-  /** Whether two subjects name the same user: the same `sub`, named by the same issuer (the own one counts as none). */
-  isSameUser(a: { sub: string; subjectIssuer?: string }, b: { sub: string; subjectIssuer?: string }): boolean {
-    return a.sub === b.sub && this.otherSubjectIssuer(a.subjectIssuer) === this.otherSubjectIssuer(b.subjectIssuer);
   }
 
   /** The other issuer that the `sub_id` of a token {@link verifyGatewayToken} accepted names; none for own users. */

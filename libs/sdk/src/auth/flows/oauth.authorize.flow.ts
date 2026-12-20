@@ -23,10 +23,12 @@ import {
   createFederatedAuthSession,
   escapeHtml,
   grantScopes,
+  incrementalAuthRequiresSignIn,
   isLoopbackRedirectUri,
   openIncrementalAuthTicketProfile,
   renderLocalLoginPage,
   sealPendingLogin,
+  signInCanNameTicketUser,
   startNextProvider,
   verifyIncrementalAuthTicket,
   type AppAuthCard,
@@ -78,11 +80,7 @@ import {
   type AuthFlowState,
   type AuthUiRegistry,
 } from '../auth-ui';
-import {
-  incrementalAuthRequiresSignIn,
-  incrementalTicketAudience,
-  initialAuthorizedApps,
-} from '../authorized-apps.utils';
+import { incrementalTicketAudience, initialAuthorizedApps } from '../authorized-apps.utils';
 import { CimdDisabledError, CimdError, CimdService, clientMetadataDocumentSchema } from '../cimd';
 import { clientDetailsOf, clientDisplayName, isListedClient } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
@@ -824,7 +822,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     // With `requireSignIn`, local mode's sign-in page names only its own users, not one a provider named
     const signsIn = incrementalAuthRequiresSignIn(this.scope.auth?.options);
-    if (signsIn && incrementalTicket?.subjectIssuer !== undefined && metadata.auth && isLocalMode(metadata.auth)) {
+    if (signsIn && incrementalTicket && !signInCanNameTicketUser(metadata.auth, incrementalTicket)) {
       this.logger.warn('Incremental auth ticket names a user the sign-in page cannot sign in; refused');
       this.respond(
         this.htmlPage(
