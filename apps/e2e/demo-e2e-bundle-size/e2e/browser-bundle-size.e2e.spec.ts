@@ -117,8 +117,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +793 and +793: each stateless HTTP request is served on its own
   // Then +1,414 and +1,411: a sign-in finishes at its own app, keeps its claims, and its ticket stays out of the text
   // Then +46 and +46: in-memory caches and stores filled by callers without a token are bounded
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_403_108 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_410_293 },
+  // Then +308 and +307: webhook channels check their sender, and channel-reply needs a subscribed session
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_403_416 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_410_600 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

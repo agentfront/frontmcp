@@ -89,6 +89,8 @@ sequenceDiagram
     CH->>Ext: Forward reply (Slack, email, etc.)
 ```
 
+A request that runs in a session replies with `channel-reply` only through a channel that session is subscribed to. A request without a session (MCP 2026-07-28, stateless HTTP, an in-process call) replies through any two-way channel unless `channels.replyRequiresSubscription: true` is set; without it, a server with a two-way channel logs a startup warning. A refusal answers the same error as a missing channel and lists no channel names.
+
 ## Capability Handshake
 
 A session gets channel notifications when it is **channel capable**. The rule depends on the transport
@@ -275,6 +277,8 @@ class DeployChannel extends ChannelContext {
 }
 ```
 
+A `webhook` source checks who sends each request with `auth` (`{ type: 'hmac', secret }`, the signature scheme of workflow webhooks, or `{ type: 'bearer', secret }`) and with `verify(request)` for a provider's own scheme; `verify` and `onEvent()` get the raw body bytes as `rawBody`. A request that fails is answered 401 before `onEvent()` runs. A webhook channel with neither logs a startup warning. The route counts against `throttle.global`.
+
 ### 2. Registration
 
 Channels are registered via app metadata:
@@ -365,6 +369,10 @@ the hookable `channels:list` flow returns. An HTTP session is channel capable wh
 
 **Unsubscription:** Channel subscriptions are cleaned up automatically when a session disconnects
 (`unregisterServer()` removes all resource and channel subscriptions).
+
+**Callers and tenants:** A channel has no audience: a channel message goes to every subscribed session, whatever its
+caller or tenant. A server with `auth.tenant` that declares channels logs a warning at startup. For a message only some
+callers may see, publish an `@Event` with the `channel` option, whose rules are checked for each session's caller.
 
 ## Events as Channel Notifications
 

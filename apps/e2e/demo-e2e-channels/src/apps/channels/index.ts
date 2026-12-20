@@ -7,6 +7,7 @@ import { FileWatcherChannel } from './channels/file-watcher.channel';
 import { ManualStatusChannel } from './channels/manual-status.channel';
 import { MessagingServiceChannel } from './channels/messaging-service.channel';
 import { ReplayAlertChannel } from './channels/replay-alert.channel';
+import { SignedDeployChannel } from './channels/signed-deploy.channel';
 import {
   CloseTicketTool,
   GetTicketIntakeLogTool,
@@ -41,6 +42,7 @@ import SimulateIncomingTool, { ListSentMessagesTool } from './tools/simulate-inc
     ReplayAlertChannel,
     FileWatcherChannel,
     TicketIntakeChannel,
+    SignedDeployChannel,
   ],
   events: [DeployStarted, deployFinished],
   tools: [
