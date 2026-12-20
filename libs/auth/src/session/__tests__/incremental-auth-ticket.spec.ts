@@ -6,8 +6,11 @@
  * tampered, expired, or wrong-secret ticket must verify as `null` and leave the
  * caller on the ordinary login path.
  */
+import { signData } from '@frontmcp/utils';
+
 import {
   DEFAULT_INCREMENTAL_TICKET_TTL_MS,
+  INCREMENTAL_AUTH_TICKET_KIND,
   openIncrementalAuthTicketProfile,
   signIncrementalAuthTicket,
   verifyIncrementalAuthTicket,
@@ -49,6 +52,25 @@ describe('signIncrementalAuthTicket / verifyIncrementalAuthTicket', () => {
 
     expect(verifyIncrementalAuthTicket(named, SECRET)?.subjectOrigin).toBe('server');
     expect(verifyIncrementalAuthTicket(unknown, SECRET)).toBeNull();
+  });
+
+  it('marks the ticket with its kind, and refuses a payload signed with the secret that is not a ticket', () => {
+    const token = signIncrementalAuthTicket({ sub: 'u', appId: 'B' }, SECRET);
+    const unmarked = Buffer.from(
+      signData({ sub: 'u', appId: 'B', jti: 'j', exp: Date.now() + 60_000 }, { secret: SECRET }),
+      'utf8',
+    ).toString('base64url');
+    const otherKind = Buffer.from(
+      signData(
+        { kind: 'credential-resume', sub: 'u', appId: 'B', jti: 'j', exp: Date.now() + 60_000 },
+        { secret: SECRET },
+      ),
+      'utf8',
+    ).toString('base64url');
+
+    expect(verifyIncrementalAuthTicket(token, SECRET)?.kind).toBe(INCREMENTAL_AUTH_TICKET_KIND);
+    expect(verifyIncrementalAuthTicket(unmarked, SECRET)).toBeNull();
+    expect(verifyIncrementalAuthTicket(otherKind, SECRET)).toBeNull();
   });
 
   it('carries prior app ids forward', () => {
@@ -102,9 +124,10 @@ describe('signIncrementalAuthTicket / verifyIncrementalAuthTicket', () => {
   it('rejects a correctly-signed payload whose shape is wrong', () => {
     // An attacker with the secret is out of scope, but a malformed payload from
     // an older/newer format must not be accepted as a valid identity claim.
-    const { signData } = require('@frontmcp/utils') as typeof import('@frontmcp/utils');
-    const encode = (payload: unknown): string =>
-      Buffer.from(signData(payload, { secret: SECRET }), 'utf8').toString('base64url');
+    const encode = (payload: Record<string, unknown>): string =>
+      Buffer.from(signData({ kind: INCREMENTAL_AUTH_TICKET_KIND, ...payload }, { secret: SECRET }), 'utf8').toString(
+        'base64url',
+      );
 
     expect(verifyIncrementalAuthTicket(encode({ appId: 'B', jti: 'j', exp: Date.now() + 1000 }), SECRET)).toBeNull();
     expect(

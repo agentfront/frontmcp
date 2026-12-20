@@ -24,10 +24,14 @@ import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
 import { openPendingLogin, sealPendingLogin, type PendingLoginState } from './pending-login';
 
+/** The kind every incremental ticket carries, so no other payload signed with the same secret reads as one. */
+export const INCREMENTAL_AUTH_TICKET_KIND = 'incremental-auth';
+
 /**
  * The payload signed into an incremental-authorization ticket.
  */
 export interface IncrementalAuthTicketPayload {
+  kind: typeof INCREMENTAL_AUTH_TICKET_KIND;
   /** The verified subject the expanded grant will be minted for. */
   sub: string;
   /** The issuer that named `sub`, as the caller's token names it (`sub_id`). */
@@ -90,6 +94,7 @@ export function signIncrementalAuthTicket(
   const claims = input.claims && Object.keys(input.claims).length > 0 ? input.claims : undefined;
   const hasProfile = input.email !== undefined || input.name !== undefined || claims !== undefined;
   const payload: IncrementalAuthTicketPayload = {
+    kind: INCREMENTAL_AUTH_TICKET_KIND,
     sub: input.sub,
     ...(input.subjectIssuer !== undefined ? { subjectIssuer: input.subjectIssuer } : {}),
     ...(input.subjectOrigin !== undefined ? { subjectOrigin: input.subjectOrigin } : {}),
@@ -145,6 +150,7 @@ export function verifyIncrementalAuthTicket(
   // Shape + expiry checks (defense in depth — verifyData only proves integrity).
   // `exp` must be finite (reject NaN/Infinity, which `typeof === 'number'` would
   // otherwise admit and make the `now >= exp` comparison meaningless).
+  if (payload.kind !== INCREMENTAL_AUTH_TICKET_KIND) return null;
   if (typeof payload.sub !== 'string' || payload.sub.length === 0) return null;
   if (typeof payload.appId !== 'string' || payload.appId.length === 0) return null;
   if (typeof payload.jti !== 'string' || payload.jti.length === 0) return null;
