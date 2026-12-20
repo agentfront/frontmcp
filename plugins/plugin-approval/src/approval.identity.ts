@@ -24,7 +24,7 @@ type ApprovalCallerContext = Pick<FrontMcpContext, 'verifiedSessionId' | 'authIn
 export interface ApprovalUserIssuer {
   /** The issuer of a token from another issuer than the server's own (`authInfo.extra.principalIssuer`). */
   principalIssuer?: string;
-  /** The caller's tenant (`auth.tenant`); counts only together with `principalIssuer`. */
+  /** The caller's tenant (`auth.tenant`). */
   tenant?: string;
 }
 
@@ -54,19 +54,19 @@ function statelessSessionIdOf(userId: string): string {
 }
 
 /**
- * The user id a subject's approvals are kept under: the subject itself for the server's own issuer, as before.
- * Another issuer's user, or an own-issuer subject spelled like one, gets `principalScopeIdentity()`.
+ * The user id a subject's approvals are kept under: the subject itself for the server's own issuer without a tenant, as
+ * before. A tenant's user, another issuer's user, or an own-issuer subject spelled like one, gets `principalScopeIdentity()`.
  *
  * @experimental
  */
 export function approvalUserId(subject: string, issuedBy: ApprovalUserIssuer = {}): string {
   const principalIssuer = nonEmptyString(issuedBy.principalIssuer);
-  if (principalIssuer === undefined) {
+  const tenant = nonEmptyString(issuedBy.tenant);
+  if (principalIssuer === undefined && tenant === undefined) {
     if (!isPrincipalFormId(subject)) return subject;
     return principalScopeIdentity({ clientId: subject }) ?? subject;
   }
-  const tenant = nonEmptyString(issuedBy.tenant);
-  const extra = tenant === undefined ? { principalIssuer } : { principalIssuer, tenant };
+  const extra = { ...(principalIssuer !== undefined && { principalIssuer }), ...(tenant !== undefined && { tenant }) };
   return principalScopeIdentity({ clientId: subject, extra }) ?? subject;
 }
 
@@ -81,8 +81,7 @@ export function resolveApprovalIdentity(ctx: ApprovalCallerContext | undefined):
   const subject =
     nonEmptyString(extra?.['userId']) ?? nonEmptyString(extra?.['sub']) ?? nonEmptyString(ctx?.authInfo?.clientId);
   const principalIssuer = nonEmptyString(extra?.['principalIssuer']);
-  const tenant = principalIssuer === undefined ? undefined : tenantOf(ctx?.authInfo);
-  const userId = subject && approvalUserId(subject, { principalIssuer, tenant });
+  const userId = subject && approvalUserId(subject, { principalIssuer, tenant: tenantOf(ctx?.authInfo) });
   const sessionId = nonEmptyString(ctx?.verifiedSessionId);
 
   if (sessionId) {

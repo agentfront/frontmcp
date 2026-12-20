@@ -69,6 +69,11 @@ export interface EventSubscriptionRecord {
   status: EventSubscriptionStatus;
   /** Set for an event with `check()`: the position of the loop that feeds this subscription. */
   replay?: EventReplayState;
+  /**
+   * `true` on a subscription a server with `auth.tenant` stored, whose owner key has the caller's tenant; absent on one
+   * stored before or without it, which such a server ends instead of serving.
+   */
+  tenantKeyed?: boolean;
 }
 
 /** A stored subscription as flow hooks get it: its webhook delivery without the secrets its deliveries are signed with. */

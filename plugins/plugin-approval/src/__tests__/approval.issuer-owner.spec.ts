@@ -44,11 +44,11 @@ describe('approval user id', () => {
     expect(partner.sessionId).toBe(`stateless-caller:${partner.userId}`);
   });
 
-  it('adds the tenant of a user of another issuer, and leaves an own-issuer user’s tenant out as before', () => {
+  it('adds the tenant of a user of any issuer', () => {
     expect(callerOf(PARTNER_ISSUER, undefined, 'acme').userId).toBe(
       `tenant-principal:acme:issuer-principal:${encodeURIComponent(PARTNER_ISSUER)}:${SUBJECT}`,
     );
-    expect(callerOf(OWN_ISSUER, undefined, 'acme').userId).toBe(SUBJECT);
+    expect(callerOf(OWN_ISSUER, undefined, 'acme').userId).toBe(`tenant-principal:acme:principal:${SUBJECT}`);
   });
 
   it('names an own-issuer subject that starts like a qualified id by its principal form', () => {
@@ -59,7 +59,7 @@ describe('approval user id', () => {
     expect(approvalUserId('tenant-principal:x')).toBe('principal:tenant-principal:x');
   });
 
-  it('gives every (issuer, subject) pair its own user id, whatever the subject spells', () => {
+  it('gives every (issuer, tenant, subject) its own user id, whatever the subject spells', () => {
     const subjects = [
       SUBJECT,
       `issuer-principal:${encodeURIComponent(PARTNER_ISSUER)}:${SUBJECT}`,
@@ -72,13 +72,13 @@ describe('approval user id', () => {
     for (const subject of subjects) {
       for (const principalIssuer of issuers) {
         for (const tenant of [undefined, 'acme']) {
-          const pair = JSON.stringify([principalIssuer ?? null, principalIssuer ? (tenant ?? null) : null, subject]);
+          const pair = JSON.stringify([principalIssuer ?? null, tenant ?? null, subject]);
           ids.set(approvalUserId(subject, { principalIssuer, tenant }), pair);
         }
       }
     }
 
-    expect(ids.size).toBe(subjects.length * (1 + (issuers.length - 1) * 2));
+    expect(ids.size).toBe(subjects.length * issuers.length * 2);
   });
 });
 

@@ -30,15 +30,16 @@ const PROTOCOL = '2025-06-18';
 /** The scope a Durable Object serves (as `createEdgeSessionDurableObject` types it). */
 type Scope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableObject>[0]>>;
 
-let signToken: (sub: string) => Promise<string>;
+let signToken: (sub: string, claims?: Record<string, unknown>) => Promise<string>;
 let jwks: { keys: JWK[] };
 let instance: FrontMcpInstance;
+let tenantInstance: FrontMcpInstance;
 
 beforeAll(async () => {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   jwks = { keys: [{ ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }] };
-  signToken = (sub) =>
-    new SignJWT({})
+  signToken = (sub, claims = {}) =>
+    new SignJWT(claims)
       .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
       .setIssuer(ISSUER)
       .setSubject(sub)
@@ -50,6 +51,12 @@ beforeAll(async () => {
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
     auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks }, requireAudience: false },
+  } as never);
+  tenantInstance = await FrontMcpInstance.createForGraph({
+    info: { name: 'edge-tenant-sessions', version: '1.0.0' },
+    apps: [DeskApp],
+    logging: { level: LogLevel.Off },
+    auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks }, requireAudience: false, tenant: 'org_id' },
   } as never);
 });
 
@@ -72,8 +79,8 @@ function durableState(): {
  * A Worker `env` whose Durable Object namespace keeps one real instance per session name, with
  * storage per name. `evict()` drops every instance, as Cloudflare does, and keeps their storage.
  */
-function workerEnv(): { SESSIONS: unknown; evict(): void } {
-  const scope = instance.getScopes()[0] as unknown as Scope;
+function workerEnv(served: FrontMcpInstance = instance): { SESSIONS: unknown; evict(): void } {
+  const scope = served.getScopes()[0] as unknown as Scope;
   const SessionObject = createEdgeSessionDurableObject(
     async () => scope,
     () => undefined,
@@ -207,5 +214,50 @@ describe('Durable Object session ownership', () => {
     const response = await send(env, nour, { method: 'DELETE', sessionId });
 
     expect(response.status).toBe(200);
+  });
+});
+
+describe('Durable Object session ownership with auth.tenant', () => {
+  const acme = () => signToken('nour', { org_id: 'acme' });
+  const globex = () => signToken('nour', { org_id: 'globex' });
+
+  it('refuses the same user from another tenant who presents the session id, on POST, GET and DELETE', async () => {
+    const env = workerEnv(tenantInstance);
+    const sessionId = await openSession(env, await acme());
+
+    for (const method of ['POST', 'GET', 'DELETE'] as const) {
+      const response = await send(env, await globex(), {
+        method,
+        sessionId,
+        ...(method === 'POST' ? { body: toolsList } : {}),
+      });
+      expect(response.status).toBe(404);
+      expect(((await response.json()) as { error?: { message?: string } }).error?.message).toBe('Session not found');
+    }
+
+    const ownerCall = await send(env, await acme(), { method: 'POST', sessionId, body: toolsList });
+    expect(ownerCall.status).toBe(200);
+    await ownerCall.body?.cancel();
+  });
+
+  it('keeps refusing the other tenant after the Durable Object is evicted and rebuilt', async () => {
+    const env = workerEnv(tenantInstance);
+    const sessionId = await openSession(env, await acme());
+
+    env.evict();
+
+    const initialize = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'nour', version: '1.0.0' } },
+    };
+    const other = await send(env, await globex(), { method: 'POST', sessionId, body: initialize });
+    expect(other.status).toBe(404);
+    await other.body?.cancel();
+
+    const owner = await send(env, await acme(), { method: 'POST', sessionId, body: initialize });
+    expect(owner.status).not.toBe(404);
+    await owner.body?.cancel();
   });
 });

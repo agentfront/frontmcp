@@ -38,6 +38,8 @@ export type WorkflowDynamicRecord = {
   ownerSub?: string;
   /** Issuer of that caller's token. */
   ownerIss?: string;
+  /** Tenant of that caller (`auth.tenant`); none without one. */
+  ownerTenant?: string;
   /** Session of an anonymous caller who registered it. */
   ownerSessionId?: string;
 };

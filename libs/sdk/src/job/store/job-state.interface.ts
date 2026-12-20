@@ -47,6 +47,8 @@ export interface JobRunRecord {
   ownerSub?: string;
   /** Issuer of the token `ownerSub` came from; a run written by 1.12.0 has none, as a token without an issuer. */
   ownerIss?: string;
+  /** Tenant of the caller who started the run (`auth.tenant`); none without one, or for a run stored before. */
+  ownerTenant?: string;
   state: JobExecutionState;
   input: unknown;
   result?: unknown;

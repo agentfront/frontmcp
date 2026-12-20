@@ -29,6 +29,8 @@ export interface EventSubscriptionsOptions {
   /** `events.webhook.rotationGraceMs`. */
   rotationGraceMs: number;
   logger: FrontMcpLogger;
+  /** Whether owner keys have the caller's tenant: `auth.tenant` is set. */
+  keysByTenant?: boolean;
   /** Runs the `events:ended` flow for a subscription that ended; the scope sets it. */
   ended?: (ending: EventSubscriptionEnding) => Promise<unknown>;
 }
@@ -96,6 +98,19 @@ export class EventSubscriptions {
   /** The limits of `events.subscriptions`, with their defaults. */
   get settings(): EventsConfig['subscriptions'] {
     return this.options.settings;
+  }
+
+  /** Whether subscriptions stored now are marked `tenantKeyed`: `auth.tenant` is set. */
+  get keysByTenant(): boolean {
+    return this.options.keysByTenant === true;
+  }
+
+  /**
+   * Whether a subscription was stored before its owner key had the tenant (`auth.tenant`): whose tenant owns it is not
+   * known, so it is ended, never served or taken over by a refresh.
+   */
+  isStoredWithoutTenant(record: Pick<EventSubscriptionRecord, 'tenantKeyed'>): boolean {
+    return this.keysByTenant && record.tenantKeyed !== true;
   }
 
   /** The identity of a subscription: the same owner, callback, event and arguments always give the same id. */

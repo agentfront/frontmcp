@@ -1008,7 +1008,10 @@ export interface TransparentAuthOptionsInterface {
    * claim), or a function of the token's claims. The tenant is `this.auth.user.tenantId`, the authorities'
    * `user.tenantId`, and part of the key of every per-user store: Remember's `user` scope, the cache plugin's caller,
    * `authProviders` `user` credentials, the secure store's `user` scope, `this.credentials`, the `userId` rate-limit
-   * partition, and session-scoped storage of a caller without a verified session. Without it those keys are unchanged.
+   * partition, session-scoped storage of a caller without a verified session, the owner of job and workflow runs and
+   * runtime entries, tool approvals, persistent questions, event subscriptions, MCP 2026-07-28 tasks and persistent
+   * (Durable Object) sessions. Without it those keys are unchanged. A webhook event subscription stored before the
+   * server had it is ended (`terminated`) the first time it would be served, and its owner subscribes again.
    * @default no tenant
    */
   tenant?: TenantResolver;
@@ -1073,7 +1076,10 @@ export interface LocalAuthOptionsInterface {
    * claim), or a function of the token's claims. The tenant is `this.auth.user.tenantId`, the authorities'
    * `user.tenantId`, and part of the key of every per-user store: Remember's `user` scope, the cache plugin's caller,
    * `authProviders` `user` credentials, the secure store's `user` scope, `this.credentials`, the `userId` rate-limit
-   * partition, and session-scoped storage of a caller without a verified session. Without it those keys are unchanged.
+   * partition, session-scoped storage of a caller without a verified session, the owner of job and workflow runs and
+   * runtime entries, tool approvals, persistent questions, event subscriptions, MCP 2026-07-28 tasks and persistent
+   * (Durable Object) sessions. Without it those keys are unchanged. A webhook event subscription stored before the
+   * server had it is ended (`terminated`) the first time it would be served, and its owner subscribes again.
    * @default no tenant
    */
   tenant?: TenantResolver;
