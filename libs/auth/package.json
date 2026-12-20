@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/auth",
-  "version": "1.15.8",
+  "version": "1.15.9",
   "description": "Authentication and authorization for FrontMCP servers: auth modes, OAuth 2.1 (local and remote), JWT and session checks, authorities and the credential vault",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/auth",
@@ -118,8 +118,8 @@
     "node": ">=24.0.0"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.8",
-    "@frontmcp/storage-sqlite": "1.15.8",
+    "@frontmcp/lazy-zod": "1.15.9",
+    "@frontmcp/storage-sqlite": "1.15.9",
     "@types/node": "*",
     "ioredis": "^6.1.1"
   },
@@ -135,8 +135,8 @@
     }
   },
   "dependencies": {
-    "@frontmcp/di": "1.15.8",
-    "@frontmcp/utils": "1.15.8",
+    "@frontmcp/di": "1.15.9",
+    "@frontmcp/utils": "1.15.9",
     "jose": "^6.3.1"
   },
   "devDependencies": {
