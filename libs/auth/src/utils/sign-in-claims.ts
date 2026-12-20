@@ -1,5 +1,5 @@
-import { SUBJECT_ID_CLAIM } from '@frontmcp/auth';
-import { ISSUING_SERVER_CLAIM } from '@frontmcp/auth/schemas';
+import { ISSUING_SERVER_CLAIM } from './issuing-server.utils';
+import { SUBJECT_ID_CLAIM } from './subject-identifier';
 
 /** Claims an access token of this server writes itself, besides `SUBJECT_ID_CLAIM` and `ISSUING_SERVER_CLAIM`. */
 const OWN_JWT_CLAIMS = [

@@ -104,6 +104,18 @@ export function resolveTenant(claims: Record<string, unknown>, resolver: TenantR
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+/**
+ * The tenant a verified token names by `auth.tenant` (undefined without it), and whether the server accepts the token:
+ * not with `auth.tenantRequired` when it names none.
+ */
+export function tokenTenantOf(
+  claims: Record<string, unknown>,
+  options: { tenant?: TenantResolver; tenantRequired?: boolean } | undefined,
+): { tenant: string | undefined; accepted: boolean } {
+  const tenant = options?.tenant !== undefined ? resolveTenant(claims, options.tenant) : undefined;
+  return { tenant, accepted: options?.tenantRequired !== true || tenant !== undefined };
+}
+
 /** The caller's tenant, which session verification puts on its auth info when the server sets `auth.tenant`. */
 export function tenantOf(authInfo: object | undefined): string | undefined {
   const tenant = (authInfo as { extra?: Record<string, unknown> } | undefined)?.extra?.['tenant'];

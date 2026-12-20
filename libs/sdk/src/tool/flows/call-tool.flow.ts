@@ -2,6 +2,7 @@
 import {
   AuthorityDeniedError,
   resolveRequiredScopes,
+  signInClaimsOf,
   signIncrementalAuthTicket,
   subjectIdIssuerOf,
   subjectIdOriginOf,
@@ -34,7 +35,6 @@ import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
-import { signInClaimsOf } from '../../auth/sign-in-claims';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
 import {
   argumentsOf,

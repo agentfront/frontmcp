@@ -30,6 +30,8 @@ export * from './jwks/jwks.utils';
 export * from './utils/token-scopes.utils';
 export * from './utils/issuing-server.utils';
 export * from './utils/subject-id-claim';
+export * from './utils/user-store-issuer';
+export * from './utils/authorize-params';
 export * from './authorization/orchestrated.accessor';
 export * from './detection/auth-provider-detection';
 export * from './session/credentials-accessor';

@@ -23,8 +23,10 @@ import {
   isAnonymousSubject,
   isAssertionGrantAddressPinned,
   isGrantRedeemedError,
+  isOwnResource,
   isPersistentTokenStorage,
   isRedisTokenStorage,
+  isReservedJwtClaim,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
   isWorkloadSubject,
@@ -128,10 +130,8 @@ import { credentialsContextExtension } from '../credentials/credentials.context-
 import { oauthFlows } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
 import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
-import { isOwnResource } from '../own-resource';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
-import { isReservedJwtClaim } from '../sign-in-claims';
 import { checkedAllowedHosts } from '../transparent-audience';
 import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';

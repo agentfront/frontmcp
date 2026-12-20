@@ -39,7 +39,7 @@ import {
   isJwt,
   isOwnServerToken,
   JwksService,
-  resolveTenant,
+  tokenTenantOf,
   validateAudience,
   verifyDpopProof,
   type AuthPrincipal,
@@ -954,8 +954,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     }
     const claims = this.state.required.jwtPayload ?? {};
     const tenantOptions = this.scope.auth?.options as { tenant?: TenantResolver; tenantRequired?: boolean } | undefined;
-    const tenant = tenantOptions?.tenant !== undefined ? resolveTenant(claims, tenantOptions.tenant) : undefined;
-    if (tenantOptions?.tenantRequired === true && tenant === undefined) {
+    const { tenant, accepted } = tokenTenantOf(claims, tenantOptions);
+    if (!accepted) {
       this.logger.warn('deriveUser: verified token names no tenant and tenantRequired is set, returning 401');
       this.respond({
         kind: 'unauthorized',
