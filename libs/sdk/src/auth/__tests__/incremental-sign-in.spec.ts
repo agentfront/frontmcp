@@ -193,7 +193,7 @@ describe('incrementalAuth.requireSignIn in local mode', () => {
 
     expect(refused.status).toBe(400);
     expect(refused.headers.get('location')).toBeNull();
-    expect(await refused.text()).toContain(INCREMENTAL_OTHER_USER.slice(0, 40));
+    expect(await refused.text()).toContain('Start again from your client');
     const again = await (await authorizeWith(server, ticket, new CookieJar())).text();
     const pendingAuthId = /name="pending_auth_id" value="([^"]+)"/.exec(again)?.[1] ?? '';
     const pending = await localAuthOf(scope).authorizationStore.getPendingAuthorization(pendingAuthId);
