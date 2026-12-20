@@ -63,6 +63,56 @@ jobs:
       - name: Check internal @frontmcp/* version pins agree
         run: node scripts/normalize-internal-versions.mjs --check
 
+  # Fails on a moderate, high or critical audit finding in the runtime dependencies (`dependencies` of any workspace).
+  dependency-audit:
+    name: "Dependency Audit"
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node + Yarn
+        uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version: ${{ needs.setup.outputs.node-version }}
+          cache: ""
+          install: "false"
+
+      - name: Audit runtime dependencies
+        # To accept a finding, add `--ignore <npm id>` (yarn takes npm ids only) with a reason and a review date.
+        # Accepted until 2027-03-31: tar 7.x (the first 22 ids) runs only in onnxruntime-node 1.21.0's postinstall script,
+        # which unpacks its own release files, and tar 8 breaks that script; minimatch 10.x (the last 2) comes only through
+        # @nx/devkit in @frontmcp/nx, which runs at build time.
+        run: >-
+          yarn npm audit --all --environment production --recursive --severity moderate --no-deprecations
+          --ignore 1251052
+          --ignore 1251100
+          --ignore 1251101
+          --ignore 1251102
+          --ignore 1251103
+          --ignore 1251104
+          --ignore 1251105
+          --ignore 1251106
+          --ignore 1251107
+          --ignore 1251110
+          --ignore 1251111
+          --ignore 1251112
+          --ignore 1251113
+          --ignore 1251114
+          --ignore 1251115
+          --ignore 1251116
+          --ignore 1251117
+          --ignore 1251319
+          --ignore 1251320
+          --ignore 1251643
+          --ignore 1251785
+          --ignore 1251786
+          --ignore 1244623
+          --ignore 1251034
+
   # Lint and format checks (fast, independent)
   lint:
     name: "Lint & Format Checks"
