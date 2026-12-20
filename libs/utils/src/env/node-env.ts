@@ -31,8 +31,11 @@ export function getNodeEnv(): string | undefined {
   return process.env[NODE_ENV_KEY] || process.env['NODE_ENV'] || undefined;
 }
 
+/** Development behaviour only when NODE_ENV is `development` or `test`, or FRONTMCP_DEV=1; anything else is production. */
 export function isProduction(): boolean {
-  return getNodeEnv() === 'production';
+  const env = getNodeEnv();
+  if (env === 'production') return true;
+  return env !== 'development' && env !== 'test' && !getEnvFlag('FRONTMCP_DEV');
 }
 
 export function isDevelopment(): boolean {

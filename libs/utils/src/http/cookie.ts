@@ -5,6 +5,8 @@
  * Auto-detects Secure flag based on environment (localhost, HTTPS, browser).
  */
 
+import { isProduction } from '#env';
+
 import { isNode } from '../crypto/runtime';
 
 // ============================================
@@ -130,7 +132,7 @@ export function buildSetCookie(options: CookieOptions, req?: SecureDetectionRequ
       secure = isSecureRequest(req);
     } else {
       // No request context — default to Secure in production
-      secure = process.env['NODE_ENV'] === 'production';
+      secure = isProduction();
     }
   }
 

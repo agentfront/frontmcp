@@ -40,7 +40,7 @@ describe('Storage Factory', () => {
     delete process.env['UPSTASH_REDIS_REST_TOKEN'];
     delete process.env['KV_REST_API_URL'];
     delete process.env['KV_REST_API_TOKEN'];
-    delete process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'development';
   });
 
   afterEach(() => {

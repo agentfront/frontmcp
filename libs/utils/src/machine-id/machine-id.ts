@@ -30,8 +30,12 @@ function getEnvDirect(key: string): string | undefined {
   return typeof process !== 'undefined' ? process.env[key] : undefined;
 }
 
+/** Development only with NODE_ENV `development` or `test`, or FRONTMCP_DEV=1 (and NODE_ENV not `production`). */
 function isProductionDirect(): boolean {
-  return getEnvDirect('NODE_ENV') === 'production';
+  const env = getEnvDirect('NODE_ENV');
+  if (env === 'production') return true;
+  const devFlag = getEnvDirect('FRONTMCP_DEV');
+  return env !== 'development' && env !== 'test' && devFlag !== '1' && devFlag !== 'true';
 }
 
 const DEFAULT_MACHINE_ID_PATH = '.frontmcp/machine-id';

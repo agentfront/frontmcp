@@ -31,6 +31,13 @@ describe('buildDevChildEnv (#446)', () => {
     expect(env['FRONTMCP_HTTP_ENTRY_PATH']).toBe('');
   });
 
+  it('runs the server in development with FRONTMCP_DEV=1, unless the environment sets FRONTMCP_DEV', () => {
+    expect(buildDevChildEnv({ effectiveEnv: {}, baseEnv: {}, port: 3000 })['FRONTMCP_DEV']).toBe('1');
+    expect(buildDevChildEnv({ effectiveEnv: {}, baseEnv: { FRONTMCP_DEV: '0' }, port: 3000 })['FRONTMCP_DEV']).toBe(
+      '0',
+    );
+  });
+
   it('exports the resolved port as a stringified PORT', () => {
     const env = buildDevChildEnv({ effectiveEnv: {}, baseEnv: {}, port: 4567 });
     expect(env['PORT']).toBe('4567');

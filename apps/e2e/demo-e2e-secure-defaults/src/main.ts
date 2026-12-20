@@ -3,7 +3,7 @@
  * unless `THROTTLE_OFF` turns it off, `STORAGE_MEMORY` sets `storage.memory`, `EGRESS_ALLOW_PRIVATE` lets
  * `this.fetch()` reach private addresses, `EGRESS_ALLOW` and `EGRESS_DENY` (comma lists) set `fetch.egress.allow` and
  * `deny`, `EGRESS_STRICT` sets `fetch.egress.strict`, `PROVIDER_ORIGIN` adds two auth providers, one listing that origin, and `PLUGIN_STORES` adds ApprovalPlugin
- * and ResultHandlesPlugin on their default storage.
+ * and ResultHandlesPlugin on their default storage, and `STATELESS_ONLY` makes MCP 2026-07-28 the fallback revision.
  */
 import { ApprovalPlugin } from '@frontmcp/plugin-approval';
 import { ResultHandlesPlugin } from '@frontmcp/plugin-result-handles';
@@ -38,6 +38,7 @@ function bearerProvider(name: string, origins?: string[]) {
   http: { port },
   auth: { mode: 'public' },
   ...(process.env['THROTTLE_OFF'] === 'true' && { throttle: { enabled: false } }),
+  ...(process.env['STATELESS_ONLY'] === 'true' && { transport: { defaultProtocolVersion: '2026-07-28' as const } }),
   ...(Object.keys(egress).length > 0 && { fetch: { egress } }),
   ...(providerOrigin && {
     authProvidersVault: { providers: [bearerProvider('listed', [providerOrigin]), bearerProvider('unlisted')] },

@@ -116,7 +116,7 @@ class DashboardHttpPlugin extends DynamicPlugin<DashboardPluginOptions, Dashboar
         inject: () => [] as const,
         useFactory: () => {
           const resolved = resolveDashboardOptions(options);
-          const warning = openDashboardWarning(resolved, process.env['NODE_ENV']);
+          const warning = openDashboardWarning(resolved);
           if (warning) console.warn(warning);
           return resolved;
         },

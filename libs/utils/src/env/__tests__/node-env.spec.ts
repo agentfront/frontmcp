@@ -52,14 +52,30 @@ describe('Node env utilities', () => {
       expect(isProduction()).toBe(true);
     });
 
-    it('should return false for other values', () => {
-      process.env['NODE_ENV'] = 'development';
+    it.each(['development', 'test'])('should return false when NODE_ENV is %s', (value) => {
+      process.env['NODE_ENV'] = value;
       expect(isProduction()).toBe(false);
     });
 
-    it('should return false when NODE_ENV is unset', () => {
+    it.each(['prod', 'staging', 'Production', 'Development'])('should return true when NODE_ENV is %s', (value) => {
+      process.env['NODE_ENV'] = value;
+      expect(isProduction()).toBe(true);
+    });
+
+    it('should return true when NODE_ENV is unset', () => {
+      delete process.env['NODE_ENV'];
+      delete process.env['FRONTMCP_DEV'];
+      expect(isProduction()).toBe(true);
+    });
+
+    it.each(['1', 'true'])('should return false with FRONTMCP_DEV=%s unless NODE_ENV is production', (flag) => {
+      process.env['FRONTMCP_DEV'] = flag;
       delete process.env['NODE_ENV'];
       expect(isProduction()).toBe(false);
+      process.env['NODE_ENV'] = 'staging';
+      expect(isProduction()).toBe(false);
+      process.env['NODE_ENV'] = 'production';
+      expect(isProduction()).toBe(true);
     });
   });
 

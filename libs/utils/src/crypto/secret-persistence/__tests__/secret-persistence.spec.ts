@@ -40,7 +40,8 @@ describe('Secret Persistence', () => {
   beforeEach(() => {
     // Reset environment
     process.env = { ...originalEnv };
-    delete process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'development';
+    delete process.env['FRONTMCP_DEV'];
     // Clear all cached secrets
     clearCachedSecret();
   });
@@ -55,9 +56,17 @@ describe('Secret Persistence', () => {
       expect(isSecretPersistenceEnabled()).toBe(true);
     });
 
-    it('should be enabled when NODE_ENV is not set', () => {
-      delete process.env['NODE_ENV'];
+    it('should be enabled in test and with FRONTMCP_DEV=1', () => {
+      process.env['NODE_ENV'] = 'test';
       expect(isSecretPersistenceEnabled()).toBe(true);
+      delete process.env['NODE_ENV'];
+      process.env['FRONTMCP_DEV'] = '1';
+      expect(isSecretPersistenceEnabled()).toBe(true);
+    });
+
+    it('should be disabled when NODE_ENV is not set, which is production', () => {
+      delete process.env['NODE_ENV'];
+      expect(isSecretPersistenceEnabled()).toBe(false);
     });
 
     it('should be disabled in production by default', () => {
