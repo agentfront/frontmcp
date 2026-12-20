@@ -71,6 +71,8 @@ export const transparentAuthOptionsSchema = z.object({
   principal: principalResolverSchema.optional(),
   // How the caller's tenant is read from a verified token (#1630)
   tenant: tenantResolverSchema.optional(),
+  // Refuse a verified token whose tenant resolves to nothing
+  tenantRequired: z.boolean().optional(),
 
   /**
    * Allow anonymous fallback when no token is provided

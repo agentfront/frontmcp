@@ -1,6 +1,7 @@
 /**
  * E2E: a webhook channel with `source.auth` delivers only requests its sender signed. An unsigned request, one
- * signed with another secret, and a signed request sent again are answered 401 and reach no session.
+ * signed with another secret, and a signed request sent again are answered 401 and reach no session. A signed body
+ * whose raw bytes the server does not keep (text/plain) is answered 415 and reaches no session.
  */
 import { createHmac } from 'node:crypto';
 
@@ -77,5 +78,19 @@ test.describe('Webhook channel sender check over HTTP', () => {
 
     expect(await notificationsOf(mcp, 'hook-signed')).toEqual(['Signed deploy succeeded: 2.4.0']);
     await mcp.tools.call('unregister-test-session', { sessionId: 'hook-signed' });
+  });
+
+  test('answers 415 to a signed text/plain request, and no session receives it', async ({ server, mcp }) => {
+    await mcp.tools.call('register-test-session', { sessionId: 'hook-text' });
+    const body = 'status=failed version=x';
+
+    const response = await postDeploy(server.info.baseUrl, body, {
+      'content-type': 'text/plain',
+      ...signedHeaders(SIGNED_DEPLOY_HOOK_SECRET, body),
+    });
+
+    expect(response.status).toBe(415);
+    expect(await notificationsOf(mcp, 'hook-text')).toEqual([]);
+    await mcp.tools.call('unregister-test-session', { sessionId: 'hook-text' });
   });
 });

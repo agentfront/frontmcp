@@ -45,6 +45,28 @@ export interface RateLimitConfigInput {
 }
 
 /**
+ * Input type for the global rate limit configuration.
+ * All fields are optional for IDE autocomplete; required fields
+ * are validated at runtime by globalRateLimitConfigSchema.
+ */
+export interface GlobalRateLimitConfigInput {
+  /** Maximum number of requests allowed within the window. */
+  maxRequests?: number;
+  /**
+   * Time window in milliseconds.
+   * @default 60000
+   */
+  windowMs?: number;
+  /**
+   * Partition key strategy.
+   * @default "global"
+   */
+  partitionBy?: PartitionKey;
+  /** With partitionBy 'session', 'userId' or 'tenant', count a request that has no verified caller under its client IP ('ip'). Unset, such a request is not counted. */
+  unauthenticated?: 'ip';
+}
+
+/**
  * Input type for timeout configuration.
  * All fields are optional for IDE autocomplete; required fields
  * are validated at runtime by timeoutConfigSchema.
@@ -97,7 +119,7 @@ export interface GuardConfigInput {
    */
   keyPrefix?: string;
   /** Global rate limit applied to all requests. */
-  global?: RateLimitConfigInput;
+  global?: GlobalRateLimitConfigInput;
   /** Global concurrency limit. */
   globalConcurrency?: ConcurrencyConfigInput;
   /** Default rate limit for entities without explicit config. */

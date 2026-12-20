@@ -29,6 +29,7 @@ import {
   type ScopeEntry,
   type ServerRequest,
 } from '../../common';
+import { countsUnauthenticatedByIp } from '../../common/utils/unauthenticated-throttle.utils';
 import { CrossOriginRequestError, InvalidHttpRouteResponseError, PersonNotSignedInError } from '../../errors';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { anonymousCallerRefusal, isAnonymousAuthorization } from '../../server/custom-routes.helper';
@@ -296,9 +297,10 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
     return this.state.required.route.auth === 'bearer' && partitionsByIdentity(partitionBy);
   }
 
-  /** Count a bearer request its verification refused against a `throttle.global` keyed by a function, without a caller. */
+  /** Count a refused bearer request against a function `throttle.global`, or under its IP with `unauthenticated: 'ip'`. */
   private async countRefusedBearerRequest(): Promise<void> {
-    if (typeof this.scope.rateLimitManager?.config?.global?.partitionBy !== 'function') return;
+    const globalConfig = this.scope.rateLimitManager?.config?.global;
+    if (typeof globalConfig?.partitionBy !== 'function' && !countsUnauthenticatedByIp(globalConfig)) return;
     await enforceGlobalRateLimit(this.scope, this.tryGetContext());
   }
 

@@ -1,6 +1,6 @@
 import type * as http from 'node:http';
 
-import { getRuntimeContext, isProduction } from '@frontmcp/utils';
+import { getEnv, getNodeEnv, getRuntimeContext, isProduction } from '@frontmcp/utils';
 
 import {
   FrontMcpServer,
@@ -275,6 +275,9 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         resolvedBindAddress: bindAddress,
         socketPath: this.config.socketPath,
         deploymentMode,
+        nodeEnv: getNodeEnv(),
+        publicUrl: getEnv('FRONTMCP_PUBLIC_URL'),
+        publicMetricsPath: this.publicMetricsPath(),
       },
       isProduction(),
     );
@@ -294,6 +297,13 @@ export class FrontMcpServerInstance extends FrontMcpServer {
       await this.userContent.start(mainListener, bindAddress);
       this.warnOfSharedContentHosts(bindAddress);
     }
+  }
+
+  /** The path of `/metrics` when it is served to every caller (`metrics.auth` unset or `'public'`). */
+  private publicMetricsPath(): string | undefined {
+    const config = this._metricsConfig;
+    if (!this._metricsService || config?.enabled !== true || (config.auth ?? 'public') !== 'public') return undefined;
+    return config.path ?? '/metrics';
   }
 
   override loopbackNames(): readonly string[] | undefined {

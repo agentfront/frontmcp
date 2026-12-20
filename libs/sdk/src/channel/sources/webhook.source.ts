@@ -27,7 +27,8 @@ const encoder = new TextEncoder();
  *
  * The middleware:
  * 1. Accepts POST requests at the configured path
- * 2. Checks the sender with the source's `auth` and `verify`, and answers 401 when either refuses
+ * 2. Checks the sender with the source's `auth` and `verify`, and answers 401 when either refuses (415 when an
+ *    `hmac` signature needs the raw bytes of a body the host did not keep; `verify` then gets no `rawBody`)
  * 3. Passes the request body and its raw bytes to the channel's onEvent handler
  * 4. Pushes the resulting notification to all capable Claude Code sessions
  * 5. Returns 200 on success, 500 on error
@@ -62,13 +63,20 @@ export function createWebhookMiddleware(
 
     const payload: WebhookPayload = {
       body: req.body,
-      rawBody: req.bodyBytes ?? new Uint8Array(),
+      rawBody: req.bodyBytes ?? (hasBody(normalizedHeaders) ? undefined : new Uint8Array()),
       headers: normalizedHeaders,
       method: req.method ?? 'POST',
       query: req.query as Record<string, string> | undefined,
     };
 
     logger.verbose(`Webhook received for channel "${channel.name}" at ${sourceConfig.path}`);
+
+    // An hmac signature is over the raw bytes; verify decides for itself from rawBody
+    if (sourceConfig.auth?.type === 'hmac' && payload.rawBody === undefined) {
+      logger.warn(`Webhook of channel "${channel.name}" refused a body whose raw bytes the server did not keep`);
+      res.status(415).json({ ok: false, error: 'Unsupported content type: send the body as JSON or a form' });
+      return;
+    }
 
     const refusal = await checkWebhookSender(sourceConfig, payload, replays, channel.name, logger);
     if (refusal) {
@@ -106,6 +114,7 @@ export async function checkWebhookSender(
 ): Promise<ChannelWebhookRefusal | undefined> {
   const { auth, verify } = source;
   if (auth?.type === 'hmac') {
+    if (!request.rawBody) return 'unsigned';
     const refusal = verifyWorkflowWebhook({ headers: request.headers, body: request.rawBody }, auth.secret, replays);
     if (refusal) return refusal;
   } else if (auth?.type === 'bearer') {
@@ -119,6 +128,11 @@ export async function checkWebhookSender(
     logger.error(`Webhook verify of channel "${channelName}" failed`, { error });
     return 'not verified';
   }
+}
+
+// type-is's hasBody: a request with Transfer-Encoding or a non-zero Content-Length
+function hasBody(headers: Record<string, string | string[] | undefined>): boolean {
+  return headers['transfer-encoding'] !== undefined || Number(headers['content-length'] ?? 0) > 0;
 }
 
 /** `Authorization: Bearer <secret>`, compared as SHA-256 digests in constant time. */

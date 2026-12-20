@@ -6,7 +6,7 @@ import type { StorageConfig } from '@frontmcp/utils';
 
 import type { ConcurrencyConfig } from '../concurrency/types';
 import type { IpFilterConfig } from '../ip-filter/types';
-import type { RateLimitConfig } from '../rate-limit/types';
+import type { GlobalRateLimitConfig, RateLimitConfig } from '../rate-limit/types';
 import type { TimeoutConfig } from '../timeout/types';
 
 /**
@@ -20,7 +20,7 @@ export interface GuardConfig {
   /** Key prefix for all storage keys. @default 'mcp:guard:' */
   keyPrefix?: string;
   /** Global rate limit applied to ALL requests. */
-  global?: RateLimitConfig;
+  global?: GlobalRateLimitConfig;
   /** Global concurrency limit. */
   globalConcurrency?: ConcurrencyConfig;
   /** Default rate limit for entities without explicit config. */

@@ -3,6 +3,8 @@
  * @description Core service backing the `/metrics` endpoint (issue #397).
  */
 
+import { sha256, timingSafeEqual } from '@frontmcp/utils';
+
 import type { MetricsCategory, MetricsOptionsInterface } from '../common';
 import { probeOptionalDependency, requireOptionalModule } from '../scope/optional-dependency.util';
 import {
@@ -224,6 +226,6 @@ export class MetricsService {
     if (!expected) return 401;
     const match = /^Bearer\s+(.+)$/i.exec(authorizationHeader);
     if (!match) return 401;
-    return match[1] === expected ? 200 : 403;
+    return timingSafeEqual(sha256(match[1]), sha256(expected)) ? 200 : 403;
   }
 }

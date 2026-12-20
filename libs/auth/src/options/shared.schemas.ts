@@ -809,6 +809,16 @@ export const federatedAuthConfigSchema = z.object({
    * satisfies {@link minProviders}.
    */
   requiredProviders: z.array(z.string()).optional(),
+
+  /**
+   * Who names the user of a local sign-in that links an upstream provider and runs no `authenticate` verifier.
+   * - 'email': the email typed on the sign-in page (or `anonymousSubject` with `requireEmail: false`), as in
+   *   earlier releases. The provider account does not change it.
+   * - 'provider': the account of the first provider linked (its issuer and subject), with that provider's email
+   *   and name. The email typed on the sign-in page is ignored.
+   * @default 'email'
+   */
+  subjectFrom: z.enum(['email', 'provider']).optional(),
 });
 
 export type FederatedAuthConfig = z.infer<typeof federatedAuthConfigSchema>;

@@ -23,6 +23,19 @@ import {
 import type { SkillsConfigOptions } from '../../common/types/options/skills-http';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 
+/** One remote key set per JWKS URL, so its keys are fetched once and kept, not on every request. */
+const remoteKeySets = new Map<string, ReturnType<typeof import('jose').createRemoteJWKSet>>();
+
+/** The startup warning for skills HTTP `auth: 'bearer'` without `jwt.audience`. */
+export function describeBearerWithoutAudience(skillsConfig: SkillsConfigOptions | undefined): string | undefined {
+  if (skillsConfig?.auth !== 'bearer' || skillsConfig.jwt?.audience) return undefined;
+  return (
+    `skillsConfig.auth is 'bearer' with no jwt.audience: every unexpired token ${skillsConfig.jwt?.issuer ?? 'the issuer'} ` +
+    'signs, for any application, opens the skills HTTP endpoints. Set skillsConfig.jwt.audience to the audience of ' +
+    'tokens meant for this server.'
+  );
+}
+
 /**
  * Request context for auth validation.
  */
@@ -228,7 +241,11 @@ export class SkillHttpAuthValidator {
       );
 
       const jwksUrl = jwtConfig.jwksUrl ?? `${jwtConfig.issuer}/.well-known/jwks.json`;
-      const JWKS = createRemoteJWKSet(new URL(jwksUrl));
+      let JWKS = remoteKeySets.get(jwksUrl);
+      if (!JWKS) {
+        JWKS = createRemoteJWKSet(new URL(jwksUrl));
+        remoteKeySets.set(jwksUrl, JWKS);
+      }
 
       const { payload } = await jwtVerify(token, JWKS, {
         issuer: jwtConfig.issuer,

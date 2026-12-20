@@ -9,6 +9,7 @@ export {
 export type {
   ConcurrencyConfigInput,
   RateLimitConfigInput,
+  GlobalRateLimitConfigInput,
   TimeoutConfigInput,
   IpFilterConfigInput,
   GuardConfigInput,

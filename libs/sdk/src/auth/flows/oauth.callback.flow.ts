@@ -552,6 +552,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       }
     }
 
+    // No verifier checked the typed email: the token says so
+    if (!authenticateFn && !isIncremental && !verifiedLogin && email) {
+      this.state.set('customClaims', { ...this.state.customClaims, email_verified: false });
+    }
+
     if (userSub && localAuth.isReservedPersonSubject?.(userSub)) {
       this.logger.warn('Sign-in refused: the subject takes the client: namespace of client_credentials tokens');
       this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This account cannot sign in here'), 400));
@@ -975,13 +980,17 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       scopes: scopes ?? [],
       state: originalState,
       resource,
-      userInfo: {
-        email,
-        name,
-        sub: userSub,
-        ...(subjectIssuer !== undefined && { subjectIssuer }),
-        ...(subjectOrigin !== undefined && { subjectOrigin }),
-      },
+      // With `federatedAuth.subjectFrom: 'provider'` the first provider linked names the user
+      userInfo: this.subjectFromProvider()
+        ? {}
+        : {
+            email,
+            name,
+            sub: userSub,
+            ...(subjectIssuer !== undefined && { subjectIssuer }),
+            ...(subjectOrigin !== undefined && { subjectOrigin }),
+            ...(this.state.customClaims?.['email_verified'] === false && { emailVerified: false }),
+          },
       frontmcpPkce: {
         challenge: codeChallenge,
         method: 'S256',
@@ -1198,6 +1207,19 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: tokenIssuer };
     const tenant = resolveTenant(claims, tenantResolver);
     return userStoreOwnerOf(user.sub, principalIssuer ?? tokenIssuer, tenant, principalIssuer);
+  }
+
+  /** Whether `federatedAuth.subjectFrom: 'provider'` names the user: not when a verifier ran or a grant expands. */
+  private subjectFromProvider(): boolean {
+    const options = (this.scope.auth as LocalPrimaryAuth).options as {
+      federatedAuth?: { subjectFrom?: string };
+      authenticate?: unknown;
+    };
+    return (
+      options.federatedAuth?.subjectFrom === 'provider' &&
+      typeof options.authenticate !== 'function' &&
+      !this.state.isIncremental
+    );
   }
 
   /** Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. */
