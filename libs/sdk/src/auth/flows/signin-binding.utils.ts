@@ -199,3 +199,9 @@ export const SIGNED_IN_ELSEWHERE = 'This sign-in was started at another app. Ple
 /** The answer to an "authorize this app" link signed in as another user than the one it was made for. */
 export const INCREMENTAL_OTHER_USER =
   'This link adds an app for another account than the one you signed in with. Sign in with that account, or start again from your client.';
+
+/** The answer when the sign-in's subject was made up for that sign-in alone, so no link can match it. */
+export const INCREMENTAL_SESSION_SUBJECT =
+  'This server gives every sign-in a new account id, so it cannot tell that you are the account this link was made ' +
+  "for. Its authenticate() must return sub, or login.subject must use strategy 'per-account'; then start again from " +
+  'your client.';

@@ -5,7 +5,7 @@
  */
 import 'reflect-metadata';
 
-import { signIncrementalAuthTicket } from '@frontmcp/auth';
+import { sealPendingLogin, signIncrementalAuthTicket } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -16,6 +16,7 @@ import {
   disposeServers,
   exchangeCode,
   httpGet,
+  inputValue,
   postForm,
   redirectParams,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
@@ -90,7 +91,7 @@ async function serverWith(auth: Record<string, unknown>): Promise<{ server: Test
   return { server, scope: server.instance.getScopes()[0] as Scope };
 }
 
-function localServer(requireSignIn: boolean) {
+function localServer(requireSignIn: boolean, overrides: Record<string, unknown> = {}) {
   return serverWith({
     mode: 'local',
     dcr: {
@@ -105,6 +106,7 @@ function localServer(requireSignIn: boolean) {
       const sub = KEYS[input.fields['apiKey'] ?? ''];
       return sub ? { ok: true, sub } : { ok: false, message: 'Invalid API key', retryField: 'apiKey' };
     },
+    ...overrides,
   });
 }
 
@@ -131,11 +133,21 @@ function authorizeWith(server: TestFetchServer, ticket: string, browser: CookieJ
 }
 
 function signInOn(server: TestFetchServer, page: string, browser: CookieJar, apiKey?: string) {
+  return submitOn(server, page, browser, apiKey !== undefined ? { apiKey } : {});
+}
+
+/** Submit the form of `page` to the callback, with `fields` beside its pending authorization id. */
+function submitOn(
+  server: TestFetchServer,
+  page: string,
+  browser: CookieJar,
+  fields: Record<string, string | string[]>,
+) {
   const pendingAuthId = /name="pending_auth_id" value="([^"]+)"/.exec(page)?.[1] ?? '';
   return postForm(
     server.handler,
     '/oauth/callback',
-    { pending_auth_id: pendingAuthId, ...(apiKey !== undefined && { apiKey }) },
+    { pending_auth_id: pendingAuthId, ...fields },
     HOST,
     { origin: `http://${HOST}` },
     browser,
@@ -224,6 +236,123 @@ describe('incrementalAuth.requireSignIn in local mode', () => {
 
     expect(page).toContain('Authorization Required');
     expect(page).not.toContain('name="apiKey"');
+  });
+});
+
+describe('incrementalAuth.requireSignIn and the sign-in it runs', () => {
+  /** The `code` a callback answer carries to the client, or undefined when it carries none. */
+  function codeOf(answer: Response): string | undefined {
+    return new URL(answer.headers.get('location') ?? 'http://none').searchParams.get('code') ?? undefined;
+  }
+
+  it('does not complete a record that carries a ticket profile from before the option was on', async () => {
+    const { server, scope } = await localServer(true);
+    const browser = new CookieJar();
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), browser)).text();
+    const auth = localAuthOf(scope);
+    const pendingAuthId = /name="pending_auth_id" value="([^"]+)"/.exec(page)?.[1] ?? '';
+    const pending = await auth.authorizationStore.getPendingAuthorization(pendingAuthId);
+    if (!pending) throw new Error('expected a pending authorization');
+    pending.verifiedLogin = sealPendingLogin(auth.secret, pending.id, { sub: 'user-ada', email: 'ada@example.com' });
+    await auth.authorizationStore.storePendingAuthorization(pending);
+
+    const withoutSignIn = await signInOn(server, page, browser);
+    expect(withoutSignIn.status).toBe(200);
+    expect(codeOf(withoutSignIn)).toBeUndefined();
+
+    const signedIn = await signInOn(server, page, browser, 'ada-key');
+    expect(codeOf(signedIn)).toEqual(expect.any(String));
+  });
+
+  it('completes the consent screen from the sign-in made before it', async () => {
+    const { server, scope } = await localServer(true, { consent: { enabled: true, rememberConsent: false } });
+    const browser = new CookieJar();
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), browser)).text();
+
+    const consent = await (await signInOn(server, page, browser, 'ada-key')).text();
+    const tools = [...consent.matchAll(/name="tools" value="([^"]+)"/g)].map((match) => match[1]);
+    expect(tools.length).toBeGreaterThan(0);
+    const submitted = await submitOn(server, consent, browser, {
+      csrf: inputValue(consent, 'csrf') ?? '',
+      consent_submitted: '1',
+      tools,
+    });
+
+    expect(codeOf(submitted)).toEqual(expect.any(String));
+  });
+
+  it('names the fix when authenticate() returns no sub and every sign-in gets a new subject', async () => {
+    const { server, scope } = await localServer(true, {
+      authenticate: async (input: { fields: Record<string, string> }) =>
+        KEYS[input.fields['apiKey'] ?? ''] ? { ok: true } : { ok: false, message: 'Invalid API key' },
+    });
+    const browser = new CookieJar();
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), browser)).text();
+
+    const refused = await signInOn(server, page, browser, 'ada-key');
+
+    expect(refused.status).toBe(500);
+    expect(codeOf(refused)).toBeUndefined();
+    const html = await refused.text();
+    expect(html).toContain('authenticate() must return sub');
+    expect(html).not.toContain('another account');
+  });
+
+  it('adds the app when login.subject is per-account, without a sub from authenticate()', async () => {
+    const { server, scope } = await localServer(true, {
+      login: {
+        fields: { apiKey: { type: 'password', label: 'API Key', required: true } },
+        subject: { strategy: 'per-account', fromField: 'apiKey' },
+      },
+      authenticate: async (input: { fields: Record<string, string> }) =>
+        KEYS[input.fields['apiKey'] ?? ''] ? { ok: true } : { ok: false, message: 'Invalid API key' },
+    });
+    const browser = new CookieJar();
+    const opened = await httpGet(
+      server.handler,
+      authorizePath({ client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'st', apps: 'notes' }),
+      HOST,
+      {},
+      browser,
+    );
+    const signedIn = await signInOn(server, await opened.text(), browser, 'ada-key');
+    const tokens = await exchangeCode(
+      server.handler,
+      { code: codeOf(signedIn) ?? '', clientId: CLIENT_ID, redirectUri: REDIRECT_URI },
+      HOST,
+    );
+    const sub = String(decodeJwtPayload(String(tokens.body['access_token']))['sub']);
+
+    const linkBrowser = new CookieJar();
+    const page = await (await authorizeWith(server, ticketFor(scope, sub), linkBrowser)).text();
+    const added = await signInOn(server, page, linkBrowser, 'ada-key');
+
+    expect(codeOf(added)).toEqual(expect.any(String));
+  });
+
+  it('keeps one subject per email on the built-in email form, so the same email adds the app', async () => {
+    const { server, scope } = await localServer(true, { login: undefined, authenticate: undefined });
+    const browser = new CookieJar();
+    const opened = await httpGet(
+      server.handler,
+      authorizePath({ client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'st', apps: 'notes' }),
+      HOST,
+      {},
+      browser,
+    );
+    const signedIn = await submitOn(server, await opened.text(), browser, { email: 'ada@example.com' });
+    const tokens = await exchangeCode(
+      server.handler,
+      { code: codeOf(signedIn) ?? '', clientId: CLIENT_ID, redirectUri: REDIRECT_URI },
+      HOST,
+    );
+    const sub = String(decodeJwtPayload(String(tokens.body['access_token']))['sub']);
+
+    const linkBrowser = new CookieJar();
+    const page = await (await authorizeWith(server, ticketFor(scope, sub), linkBrowser)).text();
+    const added = await submitOn(server, page, linkBrowser, { email: 'ada@example.com' });
+
+    expect(codeOf(added)).toEqual(expect.any(String));
   });
 });
 
