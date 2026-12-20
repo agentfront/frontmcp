@@ -160,6 +160,7 @@ export {
   signIncrementalAuthTicket,
   verifyIncrementalAuthTicket,
   openIncrementalAuthTicketProfile,
+  incrementalAuthTicketOwner,
   DEFAULT_INCREMENTAL_TICKET_TTL_MS,
 } from './incremental-auth-ticket';
 export type { IncrementalAuthTicketPayload } from './incremental-auth-ticket';

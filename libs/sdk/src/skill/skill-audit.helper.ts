@@ -11,7 +11,7 @@
 // Vercel Edge) because there is zero `eval`/`require` on the hot path.
 
 import { ProviderScope, type Token } from '@frontmcp/di';
-import { randomBytes } from '@frontmcp/utils';
+import { isProduction, randomBytes } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../common';
 import type { SkillsConfigAuditOptions } from '../common/types/options/skills-http/interfaces';
@@ -127,10 +127,10 @@ function resolveAuditModule(logger: FrontMcpLogger): AuditModuleShape | undefine
  * default is dev-only and silently shipping it would be a security regression.
  */
 function isProductionRuntime(): boolean {
-  // Read NODE_ENV defensively — in some Edge runtimes `process` is undefined.
+  // In some Edge runtimes `process` is undefined.
+  if ((globalThis as { process?: unknown }).process === undefined) return false;
   try {
-    const env = (globalThis as unknown as { process?: { env?: { NODE_ENV?: string } } }).process?.env;
-    return env?.NODE_ENV === 'production';
+    return isProduction();
   } catch {
     return false;
   }

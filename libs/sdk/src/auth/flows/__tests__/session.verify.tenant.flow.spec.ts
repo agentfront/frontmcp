@@ -47,8 +47,12 @@ describe('SessionVerifyFlow — auth.tenant (#1630)', () => {
       .sign(privateKey);
   }
 
-  async function authorizationFor(jwt: string, tenant?: TenantResolver) {
+  let warnings: string[] = [];
+
+  async function authorizationFor(jwt: string, tenant?: TenantResolver, tenantRequired?: boolean) {
     const scope = createMockScopeEntry({ auth: { mode: 'transparent' } as never });
+    warnings = [];
+    (scope.logger.warn as jest.Mock).mockImplementation((message: string) => warnings.push(message));
     const auth = scope.auth as unknown as Record<string, unknown>;
     auth['issuer'] = ISSUER;
     auth['options'] = {
@@ -56,6 +60,7 @@ describe('SessionVerifyFlow — auth.tenant (#1630)', () => {
       expectedAudience: `http://${HOST}`,
       providerConfig: { id: 'idp', jwks: providerJwks },
       ...(tenant !== undefined && { tenant }),
+      ...(tenantRequired !== undefined && { tenantRequired }),
     };
     const input = createMockHttpRequest({
       method: 'POST',
@@ -81,8 +86,20 @@ describe('SessionVerifyFlow — auth.tenant (#1630)', () => {
     expect(authorization?.tenant).toBe('t-7');
   });
 
-  it('gives no tenant for a token without the claim', async () => {
-    const authorization = await authorizationFor(await mint({}), 'org_id');
+  it('refuses a token without the claim', async () => {
+    expect(await authorizationFor(await mint({}), 'org_id')).toBeUndefined();
+    expect(warnings).toEqual([expect.stringContaining('auth.tenant requires one')]);
+  });
+
+  it('says tenantRequired refused the token when no tenant resolver is set', async () => {
+    expect(await authorizationFor(await mint({ org_id: 'acme' }), undefined, true)).toBeUndefined();
+    expect(warnings).toEqual([
+      expect.stringContaining('auth.tenantRequired is true and no auth.tenant resolver is set'),
+    ]);
+  });
+
+  it('gives no tenant for a token without the claim with tenantRequired: false', async () => {
+    const authorization = await authorizationFor(await mint({}), 'org_id', false);
 
     expect(authorization).toBeDefined();
     expect(authorization).not.toHaveProperty('tenant');

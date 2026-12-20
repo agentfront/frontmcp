@@ -1,6 +1,7 @@
 /**
  * LocalPrimaryAuth in remote mode — the token carries only the provider claims `providerConfig.forwardClaims` names,
- * so an `auth.tenant` claim it does not name never resolves. The server says so at startup.
+ * so an `auth.tenant` claim it does not name never resolves, and every token would be refused. The server refuses to
+ * start; with `tenantRequired: false` it says so at startup.
  */
 import 'reflect-metadata';
 
@@ -42,12 +43,18 @@ describe('LocalPrimaryAuth — remote mode tenant claim', () => {
     ['no forwardClaims', {}],
     ['forwardClaims that leave it out', { providerConfig: { forwardClaims: ['roles'] } }],
     ['forwardClaims that rename it', { providerConfig: { forwardClaims: { org_id: 'organization' } } }],
-  ])('warns with %s', async (_label, options) => {
-    const warnings = await warningsFor({ tenant: 'org_id', ...options });
+  ])('refuses to start with %s', async (_label, options) => {
+    await expect(warningsFor({ tenant: 'org_id', ...options })).rejects.toThrow(
+      "auth.tenant is 'org_id', but in remote mode the token carries only the provider claims",
+    );
+  });
+
+  it('warns with tenantRequired: false', async () => {
+    const warnings = await warningsFor({ tenant: 'org_id', tenantRequired: false });
 
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("auth.tenant is 'org_id'");
-    expect(warnings[0]).toContain('auth.tenantRequired');
+    expect(warnings[0]).toContain('every caller resolves to no tenant');
   });
 
   it.each<[string, Record<string, unknown>]>([

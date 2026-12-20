@@ -106,14 +106,15 @@ export function resolveTenant(claims: Record<string, unknown>, resolver: TenantR
 
 /**
  * The tenant a verified token names by `auth.tenant` (undefined without it), and whether the server accepts the token:
- * not with `auth.tenantRequired` when it names none.
+ * not when it names none and `auth.tenantRequired` is true, which it is by default with `auth.tenant`.
  */
 export function tokenTenantOf(
   claims: Record<string, unknown>,
   options: { tenant?: TenantResolver; tenantRequired?: boolean } | undefined,
 ): { tenant: string | undefined; accepted: boolean } {
   const tenant = options?.tenant !== undefined ? resolveTenant(claims, options.tenant) : undefined;
-  return { tenant, accepted: options?.tenantRequired !== true || tenant !== undefined };
+  const required = options?.tenantRequired ?? options?.tenant !== undefined;
+  return { tenant, accepted: !required || tenant !== undefined };
 }
 
 /** The caller's tenant, which session verification puts on its auth info when the server sets `auth.tenant`. */

@@ -38,7 +38,8 @@ export const SESSION_CREDENTIAL_VAULT = Symbol.for(
  * are exposed. A caller with a tenant (`auth.tenant`) is a qualified user (its
  * issuer, tenant and subject together), which every store keeps apart from all
  * bare subjects, and so is a caller whose token comes from another issuer than the
- * server's own (`principalIssuer`); otherwise the subject alone, keyed as before.
+ * server's own (`principalIssuer`), and any user a scope signs in, under its sign-in's issuer (`userStoreIssuer`);
+ * without either (public mode), the subject alone.
  */
 export function resolveRequestSub(ctx: FrontMcpContext, userStoreIssuer?: string): UserStoreOwner | undefined {
   const extra = ctx.authInfo?.extra as { user?: { sub?: unknown } } | undefined;

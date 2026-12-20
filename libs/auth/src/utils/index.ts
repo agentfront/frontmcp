@@ -43,6 +43,7 @@ export {
 export { isLoopbackRedirectUri } from './redirect-uri.utils';
 export { scopesFromClaims } from './token-scopes.utils';
 export { issuerSubjectKey, issuerTenantSubjectKey } from './issuer-subject-key';
+export { credentialUserOwner } from './credential-user-owner';
 export {
   issuerSubjectIdentifier,
   serverSubjectIdentifier,
@@ -60,6 +61,12 @@ export type { TransparentAudienceConfig } from './transparent-audience.utils';
 export { secretFromEnv } from './secret-env';
 export { isReservedJwtClaim, signInClaimsOf } from './sign-in-claims';
 export { subjectFromProvider, type SubjectFromOptions } from './sign-in-subject';
+export {
+  unforwardedTenantClaim,
+  unverifiedLocalSignIn,
+  type TenantForwardingOptions,
+  type UnverifiedSignInOptions,
+} from './sign-in-policy';
 export {
   checkIncrementalSignIn,
   incrementalAuthRequiresSignIn,

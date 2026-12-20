@@ -51,7 +51,11 @@ const STAGES = ['parseInput', 'validateInput', 'checkIfAuthorized', 'prepareAuth
 /** A local-mode scope with a Slack app, which it authorizes incrementally when `incrementalAuth` is enabled. */
 function slackScope(incrementalAuthEnabled = true) {
   return createMockScopeEntry({
-    auth: { mode: 'local', ...(incrementalAuthEnabled ? { incrementalAuth: { enabled: true } } : {}) } as never,
+    // `requireSignIn: false`: these tickets complete here without a sign-in
+    auth: {
+      mode: 'local',
+      ...(incrementalAuthEnabled ? { incrementalAuth: { enabled: true, requireSignIn: false } } : {}),
+    } as never,
     apps: [{ id: 'slack', name: 'Slack' }],
   });
 }

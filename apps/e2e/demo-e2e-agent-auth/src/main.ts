@@ -85,6 +85,8 @@ const grantIssuers = assertionGrantIssuers();
     allowedScopes: ['chat.read', 'chat.history'],
     clientCredentials: true,
     tenant: 'tenant',
+    // Clients, sign-ins and most grants here name no tenant
+    tenantRequired: false,
     dpop: { required: process.env['DPOP_REQUIRED'] === '1' },
     ...(grantIssuers && { assertionGrants: { issuers: grantIssuers } }),
     secureStore: { scope: 'user' },

@@ -1,11 +1,12 @@
 /**
- * `incrementalAuth.requireSignIn: true`: opening an "authorize this app" link asks for a sign-in, as an ordinary
- * sign-in does (the sign-in page in local mode, the identity provider in remote mode), and the app is added only when
- * the user who signed in is the user the link was made for.
+ * `incrementalAuth.requireSignIn` (true by default): opening an "authorize this app" link asks for a sign-in, as an
+ * ordinary sign-in does (the sign-in page in local mode, the identity provider in remote mode), and the app is added
+ * only when the user who signed in is the user the link was made for. The browser that signed that user in here adds
+ * the app without signing in again.
  */
 import 'reflect-metadata';
 
-import { sealPendingLogin, signIncrementalAuthTicket } from '@frontmcp/auth';
+import { credentialUserOwner, sealPendingLogin, signIncrementalAuthTicket } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -91,7 +92,7 @@ async function serverWith(auth: Record<string, unknown>): Promise<{ server: Test
   return { server, scope: server.instance.getScopes()[0] as Scope };
 }
 
-function localServer(requireSignIn: boolean, overrides: Record<string, unknown> = {}) {
+function localServer(requireSignIn: boolean | undefined, overrides: Record<string, unknown> = {}) {
   return serverWith({
     mode: 'local',
     dcr: {
@@ -100,7 +101,7 @@ function localServer(requireSignIn: boolean, overrides: Record<string, unknown> 
         { clientId: OTHER_CLIENT_ID, redirectUris: [REDIRECT_URI] },
       ],
     },
-    incrementalAuth: { enabled: true, requireSignIn },
+    incrementalAuth: { enabled: true, ...(requireSignIn !== undefined && { requireSignIn }) },
     login: { fields: { apiKey: { type: 'password', label: 'API Key', required: true } } },
     authenticate: async (input: { fields: Record<string, string> }) => {
       const sub = KEYS[input.fields['apiKey'] ?? ''];
@@ -115,12 +116,31 @@ function localAuthOf(scope: Scope): LocalPrimaryAuth {
 }
 
 /** An "authorize this app" link's ticket: add Tasks to the grant of `sub`, which holds Notes. */
-function ticketFor(scope: Scope, sub: string): string {
+function ticketFor(scope: Scope, sub: string, clientId?: string): string {
+  const auth = localAuthOf(scope);
+  const owner = credentialUserOwner({ sub, principalIssuer: auth.userStoreIssuer });
   return signIncrementalAuthTicket(
-    { sub, appId: 'tasks', priorAppIds: ['notes'], subjectOrigin: 'server' },
-    localAuthOf(scope).signingSecret ?? '',
+    { sub, owner, appId: 'tasks', priorAppIds: ['notes'], subjectOrigin: 'server', ...(clientId && { clientId }) },
+    auth.signingSecret ?? '',
   );
 }
+
+/** Sign `apiKey`'s user in with an ordinary authorization in `browser`, which keeps the signed-in-browser cookie. */
+async function signInBrowser(server: TestFetchServer, browser: CookieJar, apiKey: string): Promise<void> {
+  const page = await httpGet(
+    server.handler,
+    authorizePath({ client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'st' }),
+    HOST,
+    {},
+    browser,
+  );
+  const signedIn = await signInOn(server, await page.text(), browser, apiKey);
+  expect(signedIn.status).toBe(302);
+  expect(browser.header(HOST, '/oauth/authorize')).toContain('frontmcp_browser=');
+}
+
+const setsBrowserCookie = (response: Response) =>
+  response.headers.getSetCookie().some((cookie) => cookie.includes('frontmcp_browser='));
 
 function authorizeWith(server: TestFetchServer, ticket: string, browser: CookieJar, clientId = CLIENT_ID) {
   return httpGet(
@@ -236,6 +256,108 @@ describe('incrementalAuth.requireSignIn in local mode', () => {
 
     expect(page).toContain('Authorization Required');
     expect(page).not.toContain('name="apiKey"');
+  });
+});
+
+describe('incrementalAuth.requireSignIn by default', () => {
+  it('shows the sign-in page for a ticket opened in a browser that has not signed its user in', async () => {
+    const { server, scope } = await localServer(undefined);
+
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), new CookieJar())).text();
+
+    expect(page).toContain('name="apiKey"');
+    expect(page).not.toContain('Authorization Required');
+  });
+
+  it('shows the sign-in page in a browser that signed another user in', async () => {
+    const { server, scope } = await localServer(undefined);
+    const browser = new CookieJar();
+    await signInBrowser(server, browser, 'bob-key');
+
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), browser)).text();
+
+    expect(page).toContain('name="apiKey"');
+  });
+
+  it('adds the app without a sign-in in the browser that signed its user in, and sets no browser cookie', async () => {
+    const { server, scope } = await localServer(undefined);
+    const browser = new CookieJar();
+    await signInBrowser(server, browser, 'ada-key');
+
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada', CLIENT_ID), browser)).text();
+    expect(page).toContain('Authorization Required');
+    expect(page).not.toContain('name="apiKey"');
+    const authorized = await submitOn(server, page, browser, {});
+
+    expect(authorized.status).toBe(302);
+    expect(setsBrowserCookie(authorized)).toBe(false);
+    const code = redirectParams(authorized).get('code') ?? '';
+    const tokens = await exchangeCode(server.handler, { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI }, HOST);
+    const claims = decodeJwtPayload(String(tokens.body['access_token']));
+    expect(claims['sub']).toBe('user-ada');
+    expect(claims['client_id']).toBe(CLIENT_ID);
+    expect(new Set(claims['authorized_apps'] as string[])).toEqual(new Set(['notes', 'tasks']));
+  });
+
+  it('adds the app without a second sign-in in the browser that signed its user in, with connect.requireSignedInBrowser: false', async () => {
+    const { server, scope } = await localServer(undefined, { connect: { requireSignedInBrowser: false } });
+    const browser = new CookieJar();
+    await signInBrowser(server, browser, 'ada-key');
+
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada', CLIENT_ID), browser)).text();
+    expect(page).toContain('Authorization Required');
+    expect(page).not.toContain('name="apiKey"');
+    const authorized = await submitOn(server, page, browser, {});
+
+    expect(authorized.status).toBe(302);
+    expect(setsBrowserCookie(authorized)).toBe(false);
+    const code = redirectParams(authorized).get('code') ?? '';
+    const tokens = await exchangeCode(server.handler, { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI }, HOST);
+    const claims = decodeJwtPayload(String(tokens.body['access_token']));
+    expect(claims['sub']).toBe('user-ada');
+    expect(new Set(claims['authorized_apps'] as string[])).toEqual(new Set(['notes', 'tasks']));
+  });
+
+  it('asks a browser signed in as another user to sign in, with connect.requireSignedInBrowser: false', async () => {
+    const { server, scope } = await localServer(undefined, { connect: { requireSignedInBrowser: false } });
+    const browser = new CookieJar();
+    await signInBrowser(server, browser, 'bob-key');
+
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada', CLIENT_ID), browser)).text();
+
+    expect(page).toContain('name="apiKey"');
+  });
+
+  it('sets no browser cookie from the sign-in a ticket asks for', async () => {
+    const { server, scope } = await localServer(undefined);
+    const browser = new CookieJar();
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), browser)).text();
+
+    const signedIn = await signInOn(server, page, browser, 'ada-key');
+
+    expect(signedIn.status).toBe(302);
+    expect(setsBrowserCookie(signedIn)).toBe(false);
+  });
+
+  it('refuses a ticket made for another client, even in the browser that signed its user in', async () => {
+    const { server, scope } = await localServer(undefined);
+    const browser = new CookieJar();
+    await signInBrowser(server, browser, 'ada-key');
+
+    const refused = await authorizeWith(server, ticketFor(scope, 'user-ada', CLIENT_ID), browser, OTHER_CLIENT_ID);
+
+    expect(refused.status).toBe(400);
+    const html = await refused.text();
+    expect(html).toContain('This link was made for another app');
+    expect(html).not.toContain('pending_auth_id');
+  });
+
+  it('with requireSignIn: false, adds the app without a sign-in in any browser, as 1.x did', async () => {
+    const { server, scope } = await localServer(false);
+
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), new CookieJar())).text();
+
+    expect(page).toContain('Authorization Required');
   });
 });
 
@@ -357,7 +479,7 @@ describe('incrementalAuth.requireSignIn and the sign-in it runs', () => {
 });
 
 describe('incrementalAuth.requireSignIn in remote mode', () => {
-  async function remoteServer() {
+  async function remoteServer(overrides: Record<string, unknown> = {}) {
     const started = await serverWith({
       mode: 'remote',
       provider: IDP,
@@ -365,6 +487,7 @@ describe('incrementalAuth.requireSignIn in remote mode', () => {
       clientSecret: 'upstream-secret',
       providerConfig: { id: 'idp', jwks: { keys: [] }, discoveryEnabled: false },
       incrementalAuth: { enabled: true, requireSignIn: true },
+      ...overrides,
     });
     const registration = await started.server.handler(
       new Request(`http://${HOST}/oauth/register`, {
@@ -406,6 +529,29 @@ describe('incrementalAuth.requireSignIn in remote mode', () => {
     expect(refused.status).toBe(400);
     expect(refused.headers.get('location')).toBeNull();
     expect(await refused.text()).toContain(INCREMENTAL_OTHER_USER.slice(0, 40));
+  });
+
+  it('adds the app without going to the provider in the browser that signed its user in, with connect.requireSignedInBrowser: false', async () => {
+    const { server, scope, clientId } = await remoteServer({ connect: { requireSignedInBrowser: false } });
+    providerUser = { sub: 'provider|ada', email: 'ada@example.com' };
+    const browser = new CookieJar();
+    const toProvider = await httpGet(
+      server.handler,
+      authorizePath({ client_id: clientId, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'st' }),
+      HOST,
+      {},
+      browser,
+    );
+    const location = new URL(toProvider.headers.get('location') ?? '');
+    const callback = new URL(location.searchParams.get('redirect_uri') ?? '');
+    const query = new URLSearchParams({ code: 'provider-code', state: location.searchParams.get('state') ?? '' });
+    let signedIn = await httpGet(server.handler, `${callback.pathname}?${query}`, HOST, {}, browser);
+    if (signedIn.status === 200) signedIn = await approveClient(scope, signedIn, HOST, browser);
+    expect(signedIn.status).toBe(302);
+
+    const authorize = await authorizeWith(server, ticketFor(scope, 'provider|ada'), browser, clientId);
+
+    expect(authorize.headers.get('location') ?? '').not.toContain(IDP);
   });
 
   it('adds the app for the same user', async () => {

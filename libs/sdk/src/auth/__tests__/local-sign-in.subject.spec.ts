@@ -1,6 +1,7 @@
 /**
  * Local sign-in without an `authenticate` verifier: the typed email is marked `email_verified: false` in the token,
- * and `federatedAuth.subjectFrom: 'provider'` names the user by the provider account linked, not by the typed email.
+ * and a configured provider names the user by the account linked, not by the typed email.
+ * `federatedAuth.subjectFrom: 'email'` names the user by the typed email, as 1.x did.
  */
 import 'reflect-metadata';
 
@@ -163,8 +164,47 @@ describe('local sign-in without a verifier', () => {
     expect(claims).not.toHaveProperty('email_verified');
   });
 
-  it('names the user by the typed email when a provider is linked, as before, and marks it unverified', async () => {
+  it('names each user by the provider account linked by default, not the typed email', async () => {
     const server = await withGithub();
+    const nour = await signIn(
+      server,
+      { federated: 'true', providers: 'github', email: 'shared@example.com' },
+      'code-nour',
+    );
+    const omar = await signIn(
+      server,
+      { federated: 'true', providers: 'github', email: 'shared@example.com' },
+      'code-omar',
+    );
+
+    expect(nour['sub']).toBe('gh|nour');
+    expect(omar['sub']).toBe('gh|omar');
+    expect(nour['email']).toBe('nour@example.com');
+    expect(nour).not.toHaveProperty('email_verified');
+  });
+
+  it('names each user by the provider account with requireEmail: false, not one shared subject', async () => {
+    const server = await serverWith({
+      requireEmail: false,
+      providers: [
+        {
+          id: 'github',
+          authorizeUrl: `${GITHUB}/authorize`,
+          tokenUrl: `${GITHUB}/token`,
+          userInfoEndpoint: `${GITHUB}/userinfo`,
+          clientId: 'github-client',
+        },
+      ],
+    });
+    const nour = await signIn(server, { federated: 'true', providers: 'github' }, 'code-nour');
+    const omar = await signIn(server, { federated: 'true', providers: 'github' }, 'code-omar');
+
+    expect(nour['sub']).toBe('gh|nour');
+    expect(omar['sub']).toBe('gh|omar');
+  });
+
+  it("with subjectFrom: 'email', names the user by the typed email, as 1.x did, and marks it unverified", async () => {
+    const server = await withGithub({ subjectFrom: 'email' });
     const first = await signIn(
       server,
       { federated: 'true', providers: 'github', email: 'shared@example.com' },
@@ -214,8 +254,8 @@ describe('local sign-in without a verifier', () => {
     expect(claims['name']).toBeUndefined();
   });
 
-  it('fills a missing name from a later provider without subjectFrom, as before', async () => {
-    const server = await withGithubAndGitlab();
+  it("fills a missing name from a later provider with subjectFrom: 'email', as 1.x did", async () => {
+    const server = await withGithubAndGitlab({ subjectFrom: 'email' });
     const claims = await signIn(
       server,
       { federated: 'true', providers: ['github', 'gitlab'], email: 'shared@example.com' },

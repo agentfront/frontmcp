@@ -10,11 +10,14 @@ export interface SignedInSubject {
   subjectIssuer?: string;
 }
 
-/** Whether opening an "authorize this app" link asks for a sign-in as its user (`incrementalAuth.requireSignIn`). */
+/**
+ * Whether opening an "authorize this app" link asks for a sign-in as its user outside the browser that signed that user
+ * in here (`incrementalAuth.requireSignIn`, on unless false).
+ */
 export function incrementalAuthRequiresSignIn(options: object | undefined): boolean {
   const { mode, incrementalAuth } = (options ?? {}) as IncrementalSignInOptions;
   if (mode !== 'local' && mode !== 'remote') return false;
-  return incrementalAuth !== undefined && incrementalAuth.enabled !== false && incrementalAuth.requireSignIn === true;
+  return incrementalAuth !== undefined && incrementalAuth.enabled !== false && incrementalAuth.requireSignIn !== false;
 }
 
 /** Whether that sign-in can name the ticket's user: local mode's sign-in page names only users the server named. */

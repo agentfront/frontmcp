@@ -8,9 +8,11 @@
  */
 import { signData } from '@frontmcp/utils';
 
+import { qualifiedUser } from '../../utils/user-store-owner';
 import {
   DEFAULT_INCREMENTAL_TICKET_TTL_MS,
   INCREMENTAL_AUTH_TICKET_KIND,
+  incrementalAuthTicketOwner,
   openIncrementalAuthTicketProfile,
   signIncrementalAuthTicket,
   verifyIncrementalAuthTicket,
@@ -44,6 +46,27 @@ describe('signIncrementalAuthTicket / verifyIncrementalAuthTicket', () => {
 
     expect(verifyIncrementalAuthTicket(named, SECRET)?.subjectIssuer).toBe('https://partner.example');
     expect(verifyIncrementalAuthTicket(unnamed, SECRET)).not.toHaveProperty('subjectIssuer');
+  });
+
+  it('carries the client it was made for and the qualified owner, and omits both when none is given', () => {
+    const owner = qualifiedUser('u', 'issuer|tenant|u');
+    const bound = verifyIncrementalAuthTicket(
+      signIncrementalAuthTicket({ sub: 'u', appId: 'B', clientId: 'desk', owner }, SECRET),
+      SECRET,
+    );
+    const plain = verifyIncrementalAuthTicket(signIncrementalAuthTicket({ sub: 'u', appId: 'B' }, SECRET), SECRET);
+
+    expect(bound?.clientId).toBe('desk');
+    expect(bound && incrementalAuthTicketOwner(bound)).toEqual(owner);
+    expect(plain).not.toHaveProperty('clientId');
+    expect(plain).not.toHaveProperty('qualified');
+    expect(plain && incrementalAuthTicketOwner(plain)).toBe('u');
+  });
+
+  it('refuses a ticket whose client or owner is not a string', () => {
+    const badClient = signIncrementalAuthTicket({ sub: 'u', appId: 'B', clientId: 7 as never }, SECRET);
+
+    expect(verifyIncrementalAuthTicket(badClient, SECRET)).toBeNull();
   });
 
   it('carries who named the subject, and refuses a ticket naming anyone else', () => {

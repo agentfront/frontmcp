@@ -25,6 +25,8 @@ const previousSecrets = process.env['WAG_REGISTRY_PREVIOUS_SECRETS']?.split(',')
       ? { sqlite: { path: sqlitePath } }
       : { redis: { url: process.env['REDIS_URL'] ?? 'redis://localhost:6379', keyPrefix: 'wag-registry-e2e:' } },
     tenant: 'org',
+    // Entries an operator adds name no tenant, and their agents' tokens carry none
+    tenantRequired: false,
     allowedScopes: ['chat.read', 'chat.write'],
     assertionGrants: {
       issuers: staticJwks

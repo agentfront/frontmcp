@@ -58,6 +58,8 @@ async function serverWithRegistry(
     mode: 'local',
     local: { issuer: ISSUER },
     tenant: 'org',
+    // The workload entries here name no tenant
+    tenantRequired: false,
     assertionGrants: { issuers: [], registry: { admins: { roles: { any: ['registry-admin'] } } } },
     ...extra,
   } as NonNullable<FrontMcpConfigInput['auth']>;

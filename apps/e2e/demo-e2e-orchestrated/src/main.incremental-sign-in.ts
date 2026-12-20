@@ -1,6 +1,7 @@
 /**
- * Incremental authorization with `incrementalAuth.requireSignIn: true`: opening an "authorize this app" link shows
- * the sign-in page, and the app is added only for the user the link was made for. Two API keys sign in two users.
+ * Incremental authorization with `incrementalAuth.requireSignIn` left at its default (true): opening an "authorize
+ * this app" link outside the browser that signed its user in shows the sign-in page, and the app is added only for
+ * the user the link was made for. Two API keys sign in two users.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
@@ -20,7 +21,8 @@ const USERS: Record<string, string> = { 'sk-test-ada': 'user-ada', 'sk-test-bob'
   auth: {
     mode: 'local',
     requireRegisteredClients: false,
-    incrementalAuth: { enabled: true, skippedAppBehavior: 'require-auth', requireSignIn: true },
+    incrementalAuth: { enabled: true, skippedAppBehavior: 'require-auth' },
+    connect: { requireSignedInBrowser: process.env['REQUIRE_SIGNED_IN_BROWSER'] !== 'false' },
     tokenStorage: 'memory',
     allowDefaultPublic: false,
     anonymousScopes: ['anonymous'],

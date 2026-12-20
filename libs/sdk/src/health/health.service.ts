@@ -3,7 +3,7 @@
  * @description Core health and readiness orchestrator.
  */
 
-import { getRuntimeContext, sha256Hex } from '@frontmcp/utils';
+import { getRuntimeContext, isProduction, sha256Hex } from '@frontmcp/utils';
 
 import type { HealthOptionsInterface, HealthProbeDefinition, ServerInfoOptions } from '../common';
 import { createRemoteAppProbe, createTransportSessionProbe, type HealthResultProvider } from './health.probes';
@@ -281,7 +281,6 @@ export class HealthService {
     if (this.config.includeDetails !== undefined) {
       return this.config.includeDetails;
     }
-    const ctx = getRuntimeContext();
-    return ctx.env !== 'production';
+    return !isProduction();
   }
 }

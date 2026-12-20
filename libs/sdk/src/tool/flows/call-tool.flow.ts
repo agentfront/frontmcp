@@ -1,6 +1,7 @@
 // tools/flows/call-tool.flow.ts
 import {
   AuthorityDeniedError,
+  credentialUserOwner,
   resolveRequiredScopes,
   signInClaimsOf,
   signIncrementalAuthTicket,
@@ -34,6 +35,7 @@ import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-place
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
+import { principalOfAuthInfo } from '../../auth/credential-principal.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
 import {
@@ -1117,17 +1119,24 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!user?.sub) return undefined;
     const sub = user.sub;
 
-    const secret = (this.scope.auth as { signingSecret?: string } | undefined)?.signingSecret;
+    const auth = this.scope.auth as { signingSecret?: string; userStoreIssuer?: string } | undefined;
+    const secret = auth?.signingSecret;
     if (!secret) return undefined;
     // Only a server with a signing secret verified this token with its own key, so its `sub_id` is its own claim.
     const subjectIssuer = subjectIdIssuerOf(user as Record<string, unknown>);
     const subjectOrigin = subjectIdOriginOf(user as Record<string, unknown>);
+    // The browser that signed this user in redeems the ticket without a sign-in; only the token's client presents it
+    const owner = credentialUserOwner(principalOfAuthInfo(sub, authInfo, auth.userStoreIssuer));
+    const principal = (authInfo?.extra as { principal?: { clientId?: unknown } } | undefined)?.principal;
+    const clientId = typeof principal?.clientId === 'string' && principal.clientId ? principal.clientId : undefined;
 
     return signIncrementalAuthTicket(
       {
         sub,
         ...(subjectIssuer !== undefined && { subjectIssuer }),
         ...(subjectOrigin !== undefined && { subjectOrigin }),
+        owner,
+        ...(clientId !== undefined && { clientId }),
         appId,
         toolId,
         audience: incrementalTicketAudience(this.scope),

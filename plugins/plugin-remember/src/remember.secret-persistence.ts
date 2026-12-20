@@ -13,6 +13,7 @@ import {
   base64urlEncode,
   dirname,
   isAbsolute,
+  isProduction,
   mkdir,
   pathResolve,
   randomBytes,
@@ -112,10 +113,8 @@ function validateSecretData(data: unknown): { valid: boolean; error?: string } {
  * Check if secret persistence is enabled based on environment and options.
  */
 export function isSecretPersistenceEnabled(options?: SecretPersistenceOptions): boolean {
-  const isProduction = process.env['NODE_ENV'] === 'production';
-
   // In production, only enable if explicitly forced
-  if (isProduction) {
+  if (isProduction()) {
     return options?.forceEnable === true;
   }
 

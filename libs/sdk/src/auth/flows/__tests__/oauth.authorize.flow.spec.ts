@@ -1079,10 +1079,10 @@ describe('OAuth Authorize Flow', () => {
   // ============================================
 
   describe('Flow Execution - Incremental Authorization', () => {
-    /** A local-mode scope that authorizes its Slack app incrementally. */
+    /** A local-mode scope that authorizes its Slack app incrementally, without asking for a sign-in. */
     const incrementalScope = () =>
       createMockScopeEntry({
-        auth: { mode: 'local', incrementalAuth: { enabled: true } } as never,
+        auth: { mode: 'local', incrementalAuth: { enabled: true, requireSignIn: false } } as never,
         apps: [{ id: 'slack', name: 'Slack' }],
       });
 

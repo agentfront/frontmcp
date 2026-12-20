@@ -8,7 +8,7 @@
 
 import { createNamespacedStorage, MemoryStorageAdapter } from '@frontmcp/utils';
 
-import { credentialUserOwner } from '../../vault/auth-providers.vault';
+import { credentialUserOwner } from '../../utils/credential-user-owner';
 import {
   consentRecordKey,
   consentRecordUser,

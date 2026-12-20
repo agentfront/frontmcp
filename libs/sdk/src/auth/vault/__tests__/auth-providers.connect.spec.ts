@@ -155,13 +155,15 @@ async function submit(
 /** The `Cookie` header of a browser that signed in to a local or remote server as `subs` (#1694). */
 function signedInBrowser(server: TestFetchServer, ...subs: string[]): Record<string, string> {
   const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+  const ownerOf = (sub: string) => credentialUserOwner({ sub, principalIssuer: auth.userStoreIssuer });
+  const signinOf = (sub: string) => {
+    const owner = ownerOf(sub);
+    const exp = Date.now() + 60_000;
+    return typeof owner === 'string' ? { sub, exp } : { sub, qualified: owner.qualified, exp };
+  };
   let value = '';
   for (const sub of subs) {
-    value = browserSigninCookieValue(
-      subs.slice(0, subs.indexOf(sub)).map((earlier) => ({ sub: earlier, exp: Date.now() + 60_000 })),
-      sub,
-      auth.signingSecret,
-    );
+    value = browserSigninCookieValue(subs.slice(0, subs.indexOf(sub)).map(signinOf), ownerOf(sub), auth.signingSecret);
   }
   return { cookie: `frontmcp_browser=${value}` };
 }
@@ -363,7 +365,7 @@ describe('a credential kept through the connect page', () => {
 
     await submit(server, await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'alice')), 'crm_kept');
 
-    const credentialWrite = writes.mock.calls.find(([key]) => /^authproviders:user:[0-9a-f]+:crm$/.test(key));
+    const credentialWrite = writes.mock.calls.find(([key]) => /^authproviders:q:user:[0-9a-f]+:crm$/.test(key));
     expect(credentialWrite).toBeDefined();
     expect(credentialWrite?.[2]).toBeUndefined();
   });
@@ -454,7 +456,12 @@ describe('the connect page of a user in a tenant, bound to the signed-in browser
   let auth: LocalPrimaryAuth;
 
   beforeAll(async () => {
-    server = await serverWith(remoteMode({ tenant: 'org' } as Partial<AuthConfig>));
+    server = await serverWith(
+      remoteMode({
+        tenant: 'org',
+        providerConfig: { discoveryEnabled: false, forwardClaims: ['org'] },
+      } as Partial<AuthConfig>),
+    );
     auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
   });
 

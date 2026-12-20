@@ -10,7 +10,7 @@
  * @module @frontmcp/utils/secret-persistence
  */
 
-import { getCwd, getEnv } from '#env';
+import { getCwd, isProduction } from '#env';
 
 import { base64urlEncode, randomBytes } from '../';
 import { mkdir, readFile, rename, unlink, writeFile } from '../../fs';
@@ -43,17 +43,15 @@ const DEFAULT_SECRET_DIR = '.frontmcp';
  * Check if secret persistence is enabled based on environment and options.
  *
  * By default, persistence is:
- * - Enabled in development (NODE_ENV !== 'production')
+ * - Enabled in development (NODE_ENV `development` or `test`, or FRONTMCP_DEV=1)
  * - Disabled in production unless forceEnable is true
  *
  * @param options - Persistence options
  * @returns true if persistence is enabled
  */
 export function isSecretPersistenceEnabled(options?: SecretPersistenceOptions): boolean {
-  const isProduction = getEnv('NODE_ENV') === 'production';
-
   // In production, only enable if explicitly forced
-  if (isProduction) {
+  if (isProduction()) {
     return options?.forceEnable === true;
   }
 

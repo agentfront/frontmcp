@@ -22,6 +22,7 @@
 
 import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
+import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import { openPendingLogin, sealPendingLogin, type PendingLoginState } from './pending-login';
 
 /** The kind every incremental ticket carries, so no other payload signed with the same secret reads as one. */
@@ -38,6 +39,10 @@ export interface IncrementalAuthTicketPayload {
   subjectIssuer?: string;
   /** Who named `sub`, as the caller's token names it (`sub_id`); absent for a token that names neither. */
   subjectOrigin?: 'issuer' | 'server';
+  /** The user with their issuer and tenant, as a browser sign-in names them; absent for a bare subject. */
+  qualified?: string;
+  /** The OAuth client of the session that got the ticket; only that client may present it. */
+  clientId?: string;
   /** App id the grant is being expanded to include. */
   appId: string;
   /** Tool whose call triggered the authorization requirement. */
@@ -77,6 +82,10 @@ export function signIncrementalAuthTicket(
     sub: string;
     subjectIssuer?: string;
     subjectOrigin?: 'issuer' | 'server';
+    /** The user as a browser sign-in names them, so the browser that signed them in redeems it without a sign-in. */
+    owner?: UserStoreOwner;
+    /** The OAuth client of the session the ticket is minted for, when its token names one. */
+    clientId?: string;
     appId: string;
     toolId?: string;
     priorAppIds?: string[];
@@ -98,6 +107,8 @@ export function signIncrementalAuthTicket(
     sub: input.sub,
     ...(input.subjectIssuer !== undefined ? { subjectIssuer: input.subjectIssuer } : {}),
     ...(input.subjectOrigin !== undefined ? { subjectOrigin: input.subjectOrigin } : {}),
+    ...(typeof input.owner === 'object' ? { qualified: input.owner.qualified } : {}),
+    ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
     appId: input.appId,
     ...(input.toolId !== undefined ? { toolId: input.toolId } : {}),
     ...(input.priorAppIds !== undefined ? { priorAppIds: input.priorAppIds } : {}),
@@ -158,6 +169,8 @@ export function verifyIncrementalAuthTicket(
   if (payload.toolId !== undefined && typeof payload.toolId !== 'string') return null;
   if (payload.profile !== undefined && typeof payload.profile !== 'string') return null;
   if (payload.aud !== undefined && typeof payload.aud !== 'string') return null;
+  if (payload.qualified !== undefined && (typeof payload.qualified !== 'string' || !payload.qualified)) return null;
+  if (payload.clientId !== undefined && (typeof payload.clientId !== 'string' || !payload.clientId)) return null;
   if (payload.subjectIssuer !== undefined && (typeof payload.subjectIssuer !== 'string' || !payload.subjectIssuer)) {
     return null;
   }
@@ -188,4 +201,9 @@ export function openIncrementalAuthTicketProfile(
   const login = openPendingLogin(profileKey(secret), profileBinding(payload.jti), payload.profile);
   if (login?.sub !== payload.sub) return undefined;
   return { sub: login.sub, email: login.email, name: login.name, ...(login.claims ? { claims: login.claims } : {}) };
+}
+
+/** The user a verified ticket was minted for, as a browser sign-in names them. */
+export function incrementalAuthTicketOwner(payload: IncrementalAuthTicketPayload): UserStoreOwner {
+  return payload.qualified === undefined ? payload.sub : qualifiedUser(payload.sub, payload.qualified);
 }

@@ -156,8 +156,16 @@ describe('Dashboard Types', () => {
       expect(isDashboardEnabled(options)).toBe(false);
     });
 
-    it('should return true when NODE_ENV is not set', () => {
+    it('should return false when NODE_ENV is not set', () => {
       delete process.env['NODE_ENV'];
+      delete process.env['FRONTMCP_DEV'];
+      const options = dashboardPluginOptionsSchema.parse({});
+      expect(isDashboardEnabled(options)).toBe(false);
+    });
+
+    it('should return true with FRONTMCP_DEV=1 when NODE_ENV is not set', () => {
+      delete process.env['NODE_ENV'];
+      process.env['FRONTMCP_DEV'] = '1';
       const options = dashboardPluginOptionsSchema.parse({});
       expect(isDashboardEnabled(options)).toBe(true);
     });

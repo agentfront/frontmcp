@@ -853,11 +853,11 @@ export const federatedAuthConfigSchema = z.object({
 
   /**
    * Who names the user of a local sign-in that links an upstream provider and runs no `authenticate` verifier.
-   * - 'email': the email typed on the sign-in page (or `anonymousSubject` with `requireEmail: false`), as in
-   *   earlier releases. The provider account does not change it.
    * - 'provider': the account of the first provider linked (its issuer and subject), with that provider's email
-   *   and name. The email typed on the sign-in page is ignored.
-   * @default 'email'
+   *   and name, and a sign-in must link one. The email typed on the sign-in page is ignored.
+   * - 'email': the email typed on the sign-in page (or `anonymousSubject` with `requireEmail: false`), as in 1.x.
+   *   The provider account does not change it.
+   * @default 'provider'
    */
   subjectFrom: z.enum(['email', 'provider']).optional(),
 });
@@ -918,10 +918,11 @@ export const incrementalAuthConfigSchema = z.object({
   showAllAppsAtOnce: z.boolean().default(true),
 
   /**
-   * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
-   * The sign-in must give a user the same subject every time: with `authenticate()`, return `sub` or use
-   * `login.subject` with `strategy: 'per-account'`.
-   * @default false
+   * Opening an "authorize this app" link asks for a sign-in as the user it was made for, unless the browser that opens
+   * it signed in here as that user. The sign-in must give a user the same subject every time: with `authenticate()`,
+   * return `sub` or use `login.subject` with `strategy: 'per-account'`. `false` adds the app without a sign-in, in
+   * whichever browser opens the link first.
+   * @default true
    */
   requireSignIn: z.boolean().optional(),
 });

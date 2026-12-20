@@ -83,7 +83,7 @@ afterEach(() => {
   // path picks the global up.
   delete (globalThis as { __frontmcp_skill_audit_module__?: unknown }).__frontmcp_skill_audit_module__;
   // Restore NODE_ENV in case a test mutated it.
-  delete process.env.NODE_ENV;
+  process.env.NODE_ENV = 'test';
   FakeWriter.instances = [];
   FakeSigner.lastArgs = [];
 });

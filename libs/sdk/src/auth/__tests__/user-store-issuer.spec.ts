@@ -2,6 +2,7 @@ import 'reflect-metadata';
 
 import { App } from '../../common';
 import { resolveRequestSub } from '../credentials/credentials.providers';
+import { signedInOwnerOf } from '../flows/signin-binding.utils';
 import { userStoreIssuerOf } from '../user-store-issuer';
 
 const local = (name: string) => ({ mode: 'local' as const, local: { issuer: `https://${name}.example.com` } });
@@ -14,25 +15,28 @@ function app(id: string, auth?: unknown, standalone?: boolean) {
 }
 
 describe('userStoreIssuerOf', () => {
-  it('keeps the bare subject on a server with one auth', () => {
+  it('names the issuer of the sign-in on a server with one auth', () => {
     const server = { auth: local('gateway'), apps: [app('desk', undefined, false), app('payroll')] };
 
-    expect(userStoreIssuerOf(server, 'root', 'https://gateway.example.com')).toBeUndefined();
+    expect(userStoreIssuerOf(server, 'root', 'https://gateway.example.com/')).toBe('https://gateway.example.com');
+    expect(userStoreIssuerOf({ auth: transparent('https://idp.example.com/'), apps: [] }, 'root', 'ignored')).toBe(
+      'https://idp.example.com',
+    );
   });
 
-  it('leaves out an app with its own auth that is part of the root scope', () => {
+  it('names the root issuer for an app with its own auth that is part of the root scope', () => {
     const server = { auth: local('gateway'), apps: [app('desk', local('desk'), false)] };
 
-    expect(userStoreIssuerOf(server, 'root', 'https://gateway.example.com')).toBeUndefined();
+    expect(userStoreIssuerOf(server, 'root', 'https://gateway.example.com')).toBe('https://gateway.example.com');
   });
 
-  it('keeps the bare subject when every split app shares one auth of the server', () => {
+  it("names each split app's own issuer when every split app shares one auth of the server", () => {
     const server = { auth: local('gateway'), apps: [app('desk'), app('payroll')], splitByApp: true };
 
-    expect(userStoreIssuerOf(server, 'desk', 'http://localhost:3000/desk')).toBeUndefined();
+    expect(userStoreIssuerOf(server, 'desk', 'http://localhost:3000/desk')).toBe('http://localhost:3000/desk');
   });
 
-  it("names the issuer of each split app with its own auth, and keeps the server auth's users bare", () => {
+  it('names the issuer of each split app, with its own auth or the server auth', () => {
     const server = {
       auth: local('gateway'),
       apps: [app('desk', local('desk')), app('payroll', local('payroll')), app('notes')],
@@ -43,16 +47,25 @@ describe('userStoreIssuerOf', () => {
       desk: userStoreIssuerOf(server, 'desk', 'https://desk.example.com/'),
       payroll: userStoreIssuerOf(server, 'payroll', 'https://payroll.example.com'),
       notes: userStoreIssuerOf(server, 'notes', 'https://gateway.example.com'),
-    }).toEqual({ desk: 'https://desk.example.com', payroll: 'https://payroll.example.com', notes: undefined });
+    }).toEqual({
+      desk: 'https://desk.example.com',
+      payroll: 'https://payroll.example.com',
+      notes: 'https://gateway.example.com',
+    });
   });
 
-  it('keeps the bare subject when only one scope signs users in', () => {
-    const server = { apps: [app('desk', local('desk')), app('notes')], splitByApp: true };
+  it('keeps the issuer when the other sign-in is removed, and the bare subject for a scope that signs no one in', () => {
+    const both = { apps: [app('desk', local('desk')), app('payroll', local('payroll'))], splitByApp: true };
+    const deskOnly = { apps: [app('desk', local('desk')), app('notes')], splitByApp: true };
 
-    expect(userStoreIssuerOf(server, 'desk', 'https://desk.example.com')).toBeUndefined();
+    expect(userStoreIssuerOf(deskOnly, 'desk', 'https://desk.example.com')).toBe(
+      userStoreIssuerOf(both, 'desk', 'https://desk.example.com'),
+    );
+    expect(userStoreIssuerOf(deskOnly, 'notes', 'http://localhost:3000/notes')).toBeUndefined();
+    expect(userStoreIssuerOf(undefined, 'notes', 'http://localhost:3000/notes')).toBeUndefined();
   });
 
-  it('counts transparent apps of one provider as one sign-in', () => {
+  it('counts transparent apps of one provider as one issuer', () => {
     const server = {
       apps: [
         app('desk', transparent('https://idp.example.com/')),
@@ -61,16 +74,32 @@ describe('userStoreIssuerOf', () => {
       splitByApp: true,
     };
 
-    expect(userStoreIssuerOf(server, 'payroll', 'ignored')).toBeUndefined();
+    expect(userStoreIssuerOf(server, 'payroll', 'ignored')).toBe(userStoreIssuerOf(server, 'desk', 'ignored'));
   });
 
-  it('names the issuer of a standalone app with its own auth next to the root scope', () => {
+  it('names the issuer of a standalone app with its own auth and of the root scope', () => {
     const server = { auth: local('gateway'), apps: [app('desk', local('desk'), true), app('notes')] };
 
     expect({
       desk: userStoreIssuerOf(server, 'desk', 'https://desk.example.com'),
       root: userStoreIssuerOf(server, 'root', 'https://gateway.example.com'),
-    }).toEqual({ desk: 'https://desk.example.com', root: undefined });
+    }).toEqual({ desk: 'https://desk.example.com', root: 'https://gateway.example.com' });
+  });
+
+  it('names a single-auth user at sign-in as request-time reads do', () => {
+    const issuer = userStoreIssuerOf({ auth: local('gateway'), apps: [] }, 'root', 'https://gateway.example.com');
+    const localAuth = {
+      options: {},
+      issuerFor: () => 'https://gateway.example.com',
+      accessTokenClaims: (user: { sub: string }) => ({ sub: user.sub }),
+      otherSubjectIssuer: () => undefined,
+      userStoreIssuer: issuer,
+    } as unknown as Parameters<typeof signedInOwnerOf>[0];
+    const atSignIn = signedInOwnerOf(localAuth, {} as never, { sub: '1042' }, []);
+    const atRequest = resolveRequestSub({ authInfo: { extra: { user: { sub: '1042' } } } } as never, issuer);
+
+    expect(atSignIn).not.toBe('1042');
+    expect(atRequest).toEqual(atSignIn);
   });
 });
 

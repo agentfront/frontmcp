@@ -134,12 +134,28 @@ describe('OAuth Callback Flow — incremental forgery gate', () => {
     expect(state.isIncremental).toBe(false);
   });
 
+  it('runs the sign-in on a genuine incremental record the authorize flow did not let skip it', async () => {
+    const { scope, authenticate } = createVerifierScope();
+    const pendingAuthId = await seedPending(scope, {
+      isIncremental: true,
+      incrementalSub: 'proven-subject',
+      targetAppId: 'tasks',
+    });
+
+    const { state } = await runCallback(scope, { pending_auth_id: pendingAuthId });
+
+    expect(authenticate).toHaveBeenCalledTimes(1);
+    expect(state.userSub).toBeUndefined();
+  });
+
   it('skips the gate and mints for the PROVEN subject on a genuine incremental record', async () => {
     const { scope, authenticate } = createVerifierScope();
     const pendingAuthId = await seedPending(scope, {
       isIncremental: true,
       incrementalSub: 'proven-subject',
       targetAppId: 'tasks',
+      // The authorize flow found the browser that signed this user in
+      incrementalWithoutSignIn: true,
     });
 
     const { output, state } = await runCallback(scope, { pending_auth_id: pendingAuthId });

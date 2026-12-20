@@ -56,7 +56,7 @@ export interface SecurityFinding {
  * Called at server startup to produce log warnings.
  *
  * @param config - Current security-relevant configuration
- * @param isProduction - Whether NODE_ENV is 'production'
+ * @param isProduction - Whether the server runs in production (NODE_ENV not development or test, no FRONTMCP_DEV)
  * @returns Array of security findings
  */
 export function auditSecurityDefaults(config: SecurityAuditConfig, isProduction: boolean): SecurityFinding[] {
@@ -173,11 +173,11 @@ function auditReachableServer(config: SecurityAuditConfig, isProduction: boolean
       level: 'warn',
       code: 'NODE_ENV_NOT_PRODUCTION',
       message:
-        `NODE_ENV is ${config.nodeEnv ? `"${config.nodeEnv}"` : 'not set'} and the server ${reach}, so the ` +
-        'production safeguards are off: error answers carry internal messages and stack traces, /oauth/register ' +
-        'registers any client unless auth.dcr.enabled is set, JWT_SECRET and MCP_SESSION_SECRET are not required, ' +
-        '/readyz shows probe details, and DashboardApp is on unless enabled is set.',
-      recommendation: 'Set NODE_ENV=production.',
+        `The server runs in development (${config.nodeEnv ? `NODE_ENV is "${config.nodeEnv}"` : 'FRONTMCP_DEV is set'}) ` +
+        `and ${reach}, so the production safeguards are off: error answers carry internal messages and stack ` +
+        'traces, /oauth/register registers any client unless auth.dcr.enabled is set, JWT_SECRET and ' +
+        'MCP_SESSION_SECRET are not required, /readyz shows probe details, and DashboardApp is on unless enabled is set.',
+      recommendation: 'Leave NODE_ENV unset or set it to production, and unset FRONTMCP_DEV.',
     });
   }
   if (config.publicMetricsPath) {

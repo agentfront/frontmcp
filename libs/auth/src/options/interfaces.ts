@@ -433,9 +433,9 @@ export interface FederatedAuthConfig {
 
   /**
    * Who names the user of a local sign-in that links an upstream provider and runs no `authenticate` verifier:
-   * the email typed on the sign-in page ('email', as in earlier releases), or the account of the first provider
-   * linked, by its issuer and subject ('provider'), which also gives the email and name.
-   * @default 'email'
+   * the account of the first provider linked, by its issuer and subject ('provider'), which also gives the email and
+   * name, and a sign-in must link one; or the email typed on the sign-in page ('email', as in 1.x).
+   * @default 'provider'
    */
   subjectFrom?: 'email' | 'provider';
 }
@@ -633,10 +633,11 @@ export interface IncrementalAuthConfig {
   showAllAppsAtOnce?: boolean;
 
   /**
-   * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
-   * The sign-in must give a user the same subject every time: with `authenticate()`, return `sub` or use
-   * `login.subject` with `strategy: 'per-account'`.
-   * @default false
+   * Opening an "authorize this app" link asks for a sign-in as the user it was made for, unless the browser that opens
+   * it signed in here as that user. The sign-in must give a user the same subject every time: with `authenticate()`,
+   * return `sub` or use `login.subject` with `strategy: 'per-account'`. `false` adds the app without a sign-in, in
+   * whichever browser opens the link first.
+   * @default true
    */
   requireSignIn?: boolean;
 }
@@ -716,6 +717,13 @@ export interface LoginConfig {
   render?: (ctx: LoginRenderContext) => string;
   /** Controls how the authenticated subject (`sub`) is derived. */
   subject?: LoginSubjectConfig;
+  /**
+   * Accept the email typed on the built-in sign-in page with nothing checking it, so anyone who opens the page signs
+   * in as any email (the token says `email_verified: false`). Without it, a production server in local mode refuses
+   * to start unless `authenticate` verifies each sign-in or `providers` name the user.
+   * @default false
+   */
+  unverified?: boolean;
 }
 
 /**
@@ -1153,9 +1161,9 @@ export interface TransparentAuthOptionsInterface {
    */
   tenant?: TenantResolver;
   /**
-   * Refuse (401) a verified token whose tenant, as `tenant` reads it, resolves to nothing. Without it such a caller is
-   * served without a tenant, as before.
-   * @default false
+   * With `tenant` set, refuse (401) a verified token whose tenant, as `tenant` reads it, resolves to nothing.
+   * `false` serves such a caller without a tenant, as in 1.x.
+   * @default true
    */
   tenantRequired?: boolean;
   allowAnonymous?: boolean;
@@ -1241,9 +1249,9 @@ export interface LocalAuthOptionsInterface {
    */
   tenant?: TenantResolver;
   /**
-   * Refuse (401) a verified token whose tenant, as `tenant` reads it, resolves to nothing. Without it such a caller is
-   * served without a tenant, as before.
-   * @default false
+   * With `tenant` set, refuse (401) a verified token whose tenant, as `tenant` reads it, resolves to nothing.
+   * `false` serves such a caller without a tenant, as in 1.x.
+   * @default true
    */
   tenantRequired?: boolean;
   incrementalAuth?: IncrementalAuthConfig;
@@ -1421,7 +1429,7 @@ export interface RemoteAuthOptionsInterface {
   principal?: PrincipalResolver;
   /** How to read the caller's tenant from a verified token. See {@link LocalAuthOptionsInterface.tenant}. */
   tenant?: TenantResolver;
-  /** Refuse a verified token whose tenant resolves to nothing. See {@link LocalAuthOptionsInterface.tenantRequired}. */
+  /** With `tenant`, refuse a token whose tenant resolves to nothing (`false`: serve it). See {@link LocalAuthOptionsInterface.tenantRequired}. */
   tenantRequired?: boolean;
   incrementalAuth?: IncrementalAuthConfig;
   /** The connect links of this server. See {@link LocalAuthOptionsInterface.connect}. */

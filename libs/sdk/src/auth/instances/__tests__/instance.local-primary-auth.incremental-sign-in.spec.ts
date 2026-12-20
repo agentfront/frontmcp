@@ -1,12 +1,12 @@
 /**
- * LocalPrimaryAuth — with incremental authorization on and `incrementalAuth.requireSignIn` not set, an "authorize this
- * app" link adds the app without a sign-in. The server says so once at startup; `requireSignIn: true` is quiet.
+ * LocalPrimaryAuth — with incremental authorization on and `incrementalAuth.requireSignIn: false`, an "authorize this
+ * app" link adds the app without a sign-in. The server says so once at startup; the default (a sign-in) is quiet.
  */
 import 'reflect-metadata';
 
 import { LocalPrimaryAuth } from '../instance.local-primary-auth';
 
-const NOTE = 'incrementalAuth.requireSignIn: true';
+const NOTE = 'incrementalAuth.requireSignIn is false';
 
 const remote = { mode: 'remote', provider: 'https://idp.example.com', clientId: 'desk-upstream' };
 
@@ -42,19 +42,20 @@ describe('LocalPrimaryAuth — incremental authorization without a sign-in', () 
   it.each([
     ['local mode', {}],
     ['remote mode', remote],
-    ['requireSignIn: false', { incrementalAuth: { enabled: true, requireSignIn: false } }],
-  ])('warns once at startup in %s', (_label, options) => {
-    const warnings = warningsFor({ incrementalAuth: { enabled: true }, ...options });
+  ])('warns once at startup in %s with requireSignIn: false', (_label, options) => {
+    const warnings = warningsFor({ incrementalAuth: { enabled: true, requireSignIn: false }, ...options });
 
     expect(warnings).toEqual([
-      'incrementalAuth is enabled: whoever opens an "authorize this app" link first, within its 5 minutes, adds the ' +
-        "app to that user's grant without signing in. Set incrementalAuth.requireSignIn: true to ask for a sign-in " +
-        'as the same user (the default in 2.0).',
+      'incrementalAuth.requireSignIn is false: whoever opens an "authorize this app" link first, within its 5 ' +
+        "minutes, adds the app to that user's grant without signing in. Remove requireSignIn: false to ask for a " +
+        'sign-in as the same user outside the browser that signed them in.',
     ]);
   });
 
   it.each([
-    ['requireSignIn: true', { incrementalAuth: { enabled: true, requireSignIn: true } }],
+    ['the default', { incrementalAuth: { enabled: true } }],
+    ['the default in remote mode', { ...remote, incrementalAuth: { enabled: true } }],
+    ['requireSignIn: true (the 1.15 opt-in)', { incrementalAuth: { enabled: true, requireSignIn: true } }],
     ['requireSignIn: true in remote mode', { ...remote, incrementalAuth: { enabled: true, requireSignIn: true } }],
     ['incremental authorization off', { incrementalAuth: { enabled: false } }],
     ['no incrementalAuth', {}],

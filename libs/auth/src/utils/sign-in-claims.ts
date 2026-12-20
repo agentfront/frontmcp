@@ -18,6 +18,7 @@ const OWN_JWT_CLAIMS = [
   'consent',
   'federated',
   'authorized_apps',
+  'client_id',
 ];
 
 let reservedJwtClaims: ReadonlySet<string> | undefined;

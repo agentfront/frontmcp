@@ -7,6 +7,7 @@ import * as path from 'path';
 
 import { getNodeEnv, isDevelopment, isProduction } from '../browser-env';
 import { getRuntimeContext, resetRuntimeContext } from '../browser-runtime-context';
+import { isProduction as nodeIsProduction } from '../node-env';
 
 type BrowserEnvModule = { getNodeEnv: () => string | undefined; isProduction: () => boolean };
 
@@ -58,13 +59,55 @@ describe('browser NODE_ENV (#770)', () => {
     expect(getRuntimeContext().env).toBe('development');
   });
 
-  it('defaults the runtime context to development, as on Node, when no NODE_ENV is set', () => {
+  it('is production with no NODE_ENV, as on Node, while the runtime context reports development', () => {
     delete process.env['NODE_ENV'];
 
     expect(getNodeEnv()).toBeUndefined();
-    expect(isProduction()).toBe(false);
+    expect(isProduction()).toBe(true);
     expect(isDevelopment()).toBe(false);
     expect(getRuntimeContext().env).toBe('development');
+  });
+
+  it('is not production with NODE_ENV test, or with FRONTMCP_DEV=1 on the process shim', () => {
+    process.env['NODE_ENV'] = 'test';
+    expect(isProduction()).toBe(false);
+    expect(isDevelopment()).toBe(false);
+
+    delete process.env['NODE_ENV'];
+    const savedDev = process.env['FRONTMCP_DEV'];
+    process.env['FRONTMCP_DEV'] = '1';
+    try {
+      expect(isProduction()).toBe(false);
+    } finally {
+      if (savedDev === undefined) delete process.env['FRONTMCP_DEV'];
+      else process.env['FRONTMCP_DEV'] = savedDev;
+    }
+  });
+
+  it.each([
+    ['1', false],
+    ['true', false],
+    ['yes', true],
+    ['TRUE', true],
+    ['on', true],
+    ['0', true],
+  ])('with no NODE_ENV and FRONTMCP_DEV=%s, is production %s, the same as the Node build', (flag, production) => {
+    delete process.env['NODE_ENV'];
+    const savedDev = process.env['FRONTMCP_DEV'];
+    process.env['FRONTMCP_DEV'] = flag;
+    try {
+      expect(isProduction()).toBe(production);
+      expect(nodeIsProduction()).toBe(production);
+    } finally {
+      if (savedDev === undefined) delete process.env['FRONTMCP_DEV'];
+      else process.env['FRONTMCP_DEV'] = savedDev;
+    }
+  });
+
+  it('is production with NODE_ENV staging, as on Node', () => {
+    process.env['NODE_ENV'] = 'staging';
+
+    expect(isProduction()).toBe(true);
   });
 
   it('follows a NODE_ENV change after the context was first read', () => {
@@ -83,6 +126,11 @@ describe('browser NODE_ENV (#770)', () => {
     expect(bundled.isProduction()).toBe(true);
   });
 
+  it('is not production in a bundle that inlined development or test', () => {
+    expect(loadBundledBrowserEnv({ define: 'development' }).isProduction()).toBe(false);
+    expect(loadBundledBrowserEnv({ define: 'test' }).isProduction()).toBe(false);
+  });
+
   it("prefers a process shim's live value over the inlined one", () => {
     expect(loadBundledBrowserEnv({ define: 'production', shimNodeEnv: 'development' }).getNodeEnv()).toBe(
       'development',
@@ -93,6 +141,6 @@ describe('browser NODE_ENV (#770)', () => {
     const bundled = loadBundledBrowserEnv({});
 
     expect(bundled.getNodeEnv()).toBeUndefined();
-    expect(bundled.isProduction()).toBe(false);
+    expect(bundled.isProduction()).toBe(true);
   });
 });

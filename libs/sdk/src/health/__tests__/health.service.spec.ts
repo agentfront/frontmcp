@@ -1,3 +1,5 @@
+import { isProduction } from '@frontmcp/utils';
+
 import { HealthService, type HealthScopeView } from '../health.service';
 import type { HealthProbe } from '../health.types';
 
@@ -17,6 +19,7 @@ jest.mock('@frontmcp/utils', () => ({
     deployment: 'standalone',
     env: 'test',
   })),
+  isProduction: jest.fn(() => false),
 }));
 
 function createMockScope(overrides: Partial<HealthScopeView> = {}): HealthScopeView {
@@ -293,6 +296,17 @@ describe('HealthService', () => {
 
       expect(result.catalog.toolsHash).toBe('');
       expect(result.catalog.toolCount).toBe(0);
+    });
+
+    it('should omit probes by default in production, NODE_ENV unset included', async () => {
+      jest.mocked(isProduction).mockReturnValueOnce(true);
+      const service = new HealthService(defaultConfig, defaultServerInfo);
+      service.registerProbe({ name: 'p', check: async () => ({ status: 'healthy' }) });
+      service.autoDiscoverProbes(createMockScope());
+
+      const result = await service.getReadyz();
+
+      expect(result.probes).toBeUndefined();
     });
 
     it('should omit probes when includeDetails is false', async () => {

@@ -118,6 +118,8 @@ export function buildDevChildEnv(params: {
   };
   // A PORT from the config's env overlays would win over the code's port, which the config port does not
   if (!portAheadOfCode) delete env['PORT'];
+  // A server without NODE_ENV runs as in production: `frontmcp dev` runs it in development unless told otherwise
+  env['FRONTMCP_DEV'] ??= '1';
   return env;
 }
 

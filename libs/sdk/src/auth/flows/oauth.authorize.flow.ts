@@ -24,6 +24,7 @@ import {
   escapeHtml,
   grantScopes,
   incrementalAuthRequiresSignIn,
+  incrementalAuthTicketOwner,
   isLoopbackRedirectUri,
   openIncrementalAuthTicketProfile,
   renderLocalLoginPage,
@@ -95,7 +96,13 @@ import {
 } from '../federated-steps';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { allowsSkippingApps, requiredProviderIds } from '../required-providers.utils';
-import { createRequestSigninBinding, signinBindingCookie, signinCookiePath, withCookie } from './signin-binding.utils';
+import {
+  createRequestSigninBinding,
+  requestOpensConnectPage,
+  signinBindingCookie,
+  signinCookiePath,
+  withCookie,
+} from './signin-binding.utils';
 
 /**
  * Quick checklist (security & correctness)
@@ -309,6 +316,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
   private signinBindingHash: string | undefined;
   /** The pending authorization, when the picker shows one provider per page (its first step is rendered). */
   private federatedStepRecord: PendingAuthorizationRecord | undefined;
+  /** Whether an "authorize this app" ticket asks its user to sign in here (see `prepareAuthorizationRequest`). */
+  private ticketSignsIn = false;
 
   /**
    * Respond, giving the browser the sign-in binding cookie once a pending
@@ -819,8 +828,36 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const localAuth = auth as LocalPrimaryAuth;
     const store = localAuth.authorizationStore;
 
-    // With `requireSignIn`, local mode's sign-in page names only its own users, not one a provider named
-    const signsIn = incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    // Only the client whose session got the ticket presents it
+    if (incrementalTicket?.clientId !== undefined && incrementalTicket.clientId !== validatedRequest.client_id) {
+      this.logger.warn('Incremental auth ticket presented by another client than the one it was made for; refused');
+      this.respond(
+        this.htmlPage(
+          this.renderErrorPage(
+            'access_denied',
+            'This link was made for another app. Run the tool again from the app that asked for it.',
+          ),
+          400,
+        ),
+      );
+      return;
+    }
+
+    // With `requireSignIn` (the default) a ticket asks for a sign-in, unless this browser signed its user in here
+    const signsIn =
+      incrementalAuthRequiresSignIn(this.scope.auth?.options) &&
+      !(
+        incrementalTicket &&
+        localAuth.signingSecret &&
+        requestOpensConnectPage(
+          this.rawInput.request,
+          true,
+          incrementalAuthTicketOwner(incrementalTicket),
+          localAuth.signingSecret,
+        )
+      );
+    this.ticketSignsIn = signsIn;
+    // Local mode's sign-in page names only its own users, not one a provider named
     if (signsIn && incrementalTicket && !signInCanNameTicketUser(metadata.auth, incrementalTicket)) {
       this.logger.warn('Incremental auth ticket names a user the sign-in page cannot sign in; refused');
       this.respond(
@@ -938,6 +975,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       incrementalSub: effectiveIncremental ? incrementalTicket?.sub : undefined,
       incrementalSubjectIssuer: effectiveIncremental ? incrementalTicket?.subjectIssuer : undefined,
       incrementalSubjectOrigin: effectiveIncremental ? incrementalTicket?.subjectOrigin : undefined,
+      incrementalWithoutSignIn: effectiveIncremental && !signsIn,
       targetAppId: effectiveIncremental ? targetAppId : undefined,
       targetToolId: effectiveIncremental ? targetToolId : undefined,
       existingSessionId,
@@ -1015,8 +1053,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // the federated session for that one provider and redirect straight to the
     // upstream IdP. Incremental auth still renders its own page (handled below).
     const { metadata } = this.scope;
-    // With `incrementalAuth.requireSignIn`, a ticket gets the same sign-in as an ordinary request.
-    const signsIn = !isIncrementalAuth || incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    // A ticket gets the same sign-in as an ordinary request, unless this browser signed its user in here.
+    const signsIn = !isIncrementalAuth || this.ticketSignsIn;
     if (metadata.auth && isRemoteMode(metadata.auth) && signsIn) {
       await this.startRemoteFederation(pendingAuthId, validatedRequest);
       return;

@@ -277,7 +277,7 @@ test.describe('Multi-Provider Orchestrated Auth E2E', () => {
       }
     });
 
-    test('keeps a user its sign-in form named signed in across refreshes', async ({ server }) => {
+    test('keeps a user the linked provider named signed in across refreshes', async ({ server }) => {
       const baseUrl = server.info.baseUrl;
       const tokens = await signInWithGithub(baseUrl, 'refresh@example.com');
 
@@ -300,7 +300,8 @@ test.describe('Multi-Provider Orchestrated Auth E2E', () => {
       }
 
       const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'));
-      expect(claims['sub_id']).toEqual({ format: 'opaque', id: claims['sub'] });
+      // The GitHub account names the user (BC2-217), by its issuer and subject
+      expect(claims['sub_id']).toMatchObject({ format: 'iss_sub', sub: claims['sub'] });
       const client = await server.createClient({ token: accessToken });
       try {
         expect(await client.tools.call('github-repos', { limit: 1 })).toBeSuccessful();

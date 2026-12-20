@@ -45,7 +45,7 @@ test.describe('Step-by-step provider picker E2E', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-orchestrated/src/main-multi-provider.ts',
     project: 'demo-e2e-orchestrated',
-    env: { JWT_SECRET, PROVIDER_STEPS: '1' },
+    env: { JWT_SECRET, PROVIDER_STEPS: '1', INCREMENTAL_SIGN_IN: '0' },
   });
 
   function field(html: string, name: string): string {
@@ -103,9 +103,13 @@ test.describe('Step-by-step provider picker E2E', () => {
   });
 
   /** The page an incremental authorization for the GitHub app shows, with a ticket naming its user as given. */
-  async function incrementalPage(baseUrl: string, provenance: { subjectOrigin?: 'server' }): Promise<string> {
+  async function incrementalPage(
+    baseUrl: string,
+    provenance: { subjectOrigin?: 'server' },
+    codeChallenge?: string,
+  ): Promise<string> {
     const { generatePkcePair } = await import('@frontmcp/utils');
-    const { codeChallenge } = await generatePkcePair();
+    codeChallenge ??= (await generatePkcePair()).codeChallenge;
     const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'github', ...provenance }, JWT_SECRET);
     const authorizeUrl = new URL(`${baseUrl}/oauth/authorize`);
     authorizeUrl.search = new URLSearchParams({
@@ -136,5 +140,83 @@ test.describe('Step-by-step provider picker E2E', () => {
     const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server' });
 
     expect(html).toContain('Authorization Required');
+  });
+
+  test('adds the app through GitHub for the user of the ticket, and names nobody in the sign-in cookie', async ({
+    server,
+  }) => {
+    const { generatePkcePair } = await import('@frontmcp/utils');
+    const { codeVerifier, codeChallenge } = await generatePkcePair();
+    const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server' }, codeChallenge);
+    const baseUrl = server.info.baseUrl;
+    let current = `${baseUrl}/oauth/callback?${new URLSearchParams({
+      pending_auth_id: field(html, 'pending_auth_id'),
+      federated: 'true',
+      providers: 'github',
+    })}`;
+    let form: URLSearchParams | undefined;
+    let clientCode: string | undefined;
+    const cookiesSet: string[] = [];
+
+    for (let hop = 0; hop < 10 && !clientCode; hop++) {
+      const res = await browserFetch(
+        current,
+        form
+          ? {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: form.toString(),
+              redirect: 'manual',
+            }
+          : { redirect: 'manual' },
+      );
+      form = undefined;
+      if (current.startsWith(baseUrl)) cookiesSet.push(...res.headers.getSetCookie());
+      const location = res.headers.get('location');
+      if (!location) {
+        // The consent screen of this server: submit the GitHub tool, and link GitHub with it
+        const page = await res.text();
+        expect(res.status).toBe(200);
+        const action = page.match(/<form[^>]*action="([^"]+)"/)?.[1] ?? '/oauth/callback';
+        form = new URLSearchParams({
+          consent_submitted: '1',
+          tools: 'github-repos',
+          federated: 'true',
+          providers: 'github',
+        });
+        for (const [, name, value] of page.matchAll(
+          /<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g,
+        )) {
+          form.set(name, value);
+        }
+        current = new URL(action.replace(/&amp;/g, '&'), baseUrl).toString();
+        continue;
+      }
+      const next = new URL(location, current);
+      if (next.origin === 'http://127.0.0.1:65000') clientCode = next.searchParams.get('code') ?? undefined;
+      current = next.toString();
+    }
+
+    expect(clientCode).toBeDefined();
+    expect(cookiesSet.some((cookie) => cookie.startsWith('frontmcp_browser='))).toBe(false);
+    const token = await browserFetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: clientCode ?? '',
+        redirect_uri: 'http://127.0.0.1:65000/callback',
+        client_id: 'e2e-client',
+        code_verifier: codeVerifier,
+      }).toString(),
+    });
+    expect(token.status).toBe(200);
+    const accessToken = ((await token.json()) as { access_token: string }).access_token;
+    const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString()) as Record<
+      string,
+      unknown
+    >;
+    expect(claims['sub']).toBe('user-1');
+    expect(claims['authorized_apps']).toContain('github');
   });
 });

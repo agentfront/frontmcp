@@ -57,6 +57,8 @@ const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',')
     tokenStorage: sqlitePath ? { sqlite: { path: sqlitePath } } : 'memory',
     // The claim `auth.tenant` reads the caller's tenant from; none by default
     ...(process.env['AUTH_TENANT'] && { tenant: process.env['AUTH_TENANT'] }),
+    // AUTH_TENANT_OPTIONAL=1 serves a token without that tenant (`tenantRequired: false`)
+    ...(process.env['AUTH_TENANT_OPTIONAL'] === '1' && { tenantRequired: false }),
     providerConfig: {
       // Pin a stable upstream provider id so tools can read its token by id.
       id: 'upstream',

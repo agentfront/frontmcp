@@ -1098,7 +1098,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
     );
-    this.respondToClient(session, { code }, signedInOwner);
+    // An "authorize this app" grant never names its user in this browser's sign-in cookie
+    this.respondToClient(session, { code }, session.incrementalSubject ? undefined : signedInOwner);
   }
 
   /**
@@ -1128,7 +1129,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       clearedSigninBindingCookie(request, session.pendingAuthId, cookiePath),
     );
     this.respond(
-      signedIn !== undefined && localAuth.requiresSignedInBrowser
+      signedIn !== undefined && localAuth.remembersSignedInBrowser
         ? withCookie(redirect, browserSigninCookie(request, signedIn, localAuth.signingSecret, cookiePath))
         : redirect,
     );

@@ -58,6 +58,7 @@ describe('OauthProviderCallbackFlow — duplicate provider callbacks', () => {
       federatedSessionStore: { value: store, configurable: true },
       providerConfigs: { value: new Map(), configurable: true },
       issuer: { value: 'http://localhost:3001', configurable: true },
+      userStoreIssuer: { value: 'http://localhost:3001', configurable: true },
       issuerFor: { value: () => 'http://localhost:3001', configurable: true },
       createAuthorizationCode: { value: createAuthorizationCode, configurable: true },
     });

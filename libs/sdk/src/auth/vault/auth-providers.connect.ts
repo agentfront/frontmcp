@@ -11,7 +11,6 @@ import {
   isCredentialConnection,
   namedConnectionOf,
   storageConnectLinkClaims,
-  tenantOf,
   type AuthProvidersRegistry,
   type AuthProvidersVault,
   type ConnectLinkRefusal,
@@ -32,9 +31,9 @@ import {
 } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
-import { resolveIssuer } from '../../common/utils/issuer-subject.utils';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import type { NotificationService } from '../../notification/notification.service';
+import { principalOfAuthInfo } from '../credential-principal.utils';
 
 /** How long a connect link works: ten minutes, as the `this.credentials` links of local mode. */
 const CONNECT_LINK_TTL_MS = 600_000;
@@ -79,7 +78,7 @@ export interface AuthProvidersConnectOptions {
   asksByFormElicitation?: (ctx: FrontMcpContext) => boolean;
   /** Whether a link opens only in a browser signed in as its user (`auth.connect.requireSignedInBrowser`). */
   linksBoundToBrowser?: () => boolean;
-  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`), on a server whose apps sign in apart. */
+  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
   userStoreIssuer?: string;
 }
 
@@ -301,17 +300,7 @@ const REFUSAL_MESSAGES: Record<ConnectLinkRefusal, string> = {
  * of the scope's own issuer is kept under `userStoreIssuer` when the scope has one (`userStoreIssuerOf`).
  */
 export function principalOf(sub: string, ctx: FrontMcpContext, userStoreIssuer?: string): CredentialPrincipal {
-  const issuer = resolveIssuer(ctx.authInfo);
-  const tenantId = tenantOf(ctx.authInfo);
-  const tokenPrincipalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
-  const principalIssuer =
-    typeof tokenPrincipalIssuer === 'string' && tokenPrincipalIssuer !== '' ? tokenPrincipalIssuer : userStoreIssuer;
-  return {
-    sub,
-    ...(issuer && { issuer }),
-    ...(tenantId !== undefined && { tenantId }),
-    ...(principalIssuer !== undefined && { principalIssuer }),
-  };
+  return principalOfAuthInfo(sub, ctx.authInfo, userStoreIssuer);
 }
 
 /**

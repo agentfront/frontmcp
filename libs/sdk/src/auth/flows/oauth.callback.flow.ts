@@ -19,7 +19,6 @@ import {
   createFederatedAuthSession,
   credentialUserOwner,
   escapeHtml,
-  incrementalAuthRequiresSignIn,
   isOwnResource,
   isQualifiedUser,
   openPendingLogin,
@@ -154,6 +153,8 @@ const stateSchema = z.object({
    * historical allow-all behavior).
    */
   authorizedAppIds: z.array(z.string()).optional(),
+  /** On an "authorize this app" link: the user it was made for, whom a federated session keeps. */
+  incrementalSubject: z.object({ sub: z.string(), subjectIssuer: z.string().optional() }).optional(),
   // Federated Login
   isFederated: z.boolean().default(false),
   selectedProviders: z.array(z.string()).optional(),
@@ -378,8 +379,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     if (isIncremental) {
       this.logger.info(`Incremental auth callback for app: ${targetAppId}`);
     }
-    // With `incrementalAuth.requireSignIn` the user signs in as on any sign-in, and must be the ticket's user
-    const skipsSignIn = isIncremental && !incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    // Unless the authorize step found this browser signed in as the ticket's user (or `requireSignIn` is false), the
+    // user signs in as on any sign-in, and must be the ticket's user
+    const skipsSignIn = isIncremental && pendingAuth.incrementalWithoutSignIn === true;
 
     // A sign-in the provider picker started (not an incremental one, which renders its own page).
     const answersPicker = !isIncremental && !!pendingAuth.federatedLogin;
@@ -861,6 +863,15 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // subject; OR-ing a client-supplied flag in here is what let a caller
       // override the server's `false` (GHSA-2c4g-9c8x-6m8g).
       isIncremental,
+      incrementalSubject:
+        isIncremental && pendingAuth.incrementalSub
+          ? {
+              sub: pendingAuth.incrementalSub,
+              ...(pendingAuth.incrementalSubjectIssuer !== undefined && {
+                subjectIssuer: pendingAuth.incrementalSubjectIssuer,
+              }),
+            }
+          : undefined,
       targetAppId,
       targetToolId: isIncremental ? pendingAuth.targetToolId : undefined,
       existingSessionId: pendingAuth.existingSessionId,
@@ -1050,6 +1061,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       clientAuthMethod: this.state.clientAuthMethod,
       // The provider callback's consent screen shows the same name.
       clientName: await resolveClientDisplayName(this.scope, { clientId, clientName: this.state.clientName }),
+      // The provider callback refuses another user, and sets no sign-in cookie for this grant
+      ...(this.state.incrementalSubject && { incrementalSubject: this.state.incrementalSubject }),
     });
 
     // Store the session
@@ -1313,7 +1326,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const localAuth = this.scope.auth as LocalPrimaryAuth;
     let redirect = httpRespond.redirect(url.toString());
     if (pendingAuthId) redirect = withCookie(redirect, clearedSigninBindingCookie(request, pendingAuthId, cookiePath));
-    if (userSub && localAuth.requiresSignedInBrowser) {
+    // An "authorize this app" grant never names its user in this browser's sign-in cookie
+    if (userSub && localAuth.remembersSignedInBrowser && !isIncremental) {
       const owner = userQualified === undefined ? userSub : qualifiedUser(userSub, userQualified);
       redirect = withCookie(redirect, browserSigninCookie(request, owner, localAuth.signingSecret, cookiePath));
     }

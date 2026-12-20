@@ -1,7 +1,7 @@
 /**
- * LocalPrimaryAuth — without an `authenticate` verifier the sign-in page takes the typed email as the user, and a
- * linked provider does not change that unless `federatedAuth.subjectFrom: 'provider'` is set. The server says so at
- * startup, as an error in production.
+ * LocalPrimaryAuth — without an `authenticate` verifier or a provider that names the user, the sign-in page takes the
+ * typed email as the user. A production server refuses to start unless `login: { unverified: true }` accepts that;
+ * development warns. Providers name the user unless `federatedAuth.subjectFrom: 'email'` is set.
  */
 import 'reflect-metadata';
 
@@ -49,32 +49,47 @@ describe('LocalPrimaryAuth — sign-in without a verifier', () => {
     else process.env['JWT_SECRET'] = jwtSecret;
   });
 
-  it('warns at startup that the typed email names the user', async () => {
+  const inProduction = (nodeEnvValue?: string) => {
+    if (nodeEnvValue === undefined) delete process.env['NODE_ENV'];
+    else process.env['NODE_ENV'] = nodeEnvValue;
+    process.env['JWT_SECRET'] = 'x'.repeat(48);
+  };
+
+  it('warns at startup in development that the typed email names the user', async () => {
     const notes = await notesFor({});
     expect(notes.warn).toHaveLength(1);
-    expect(notes.warn[0]).toContain('Add authenticate to verify each sign-in.');
+    expect(notes.warn[0]).toContain('Add authenticate to verify each sign-in');
+    expect(notes.warn[0]).toContain('login: { unverified: true }');
     expect(notes.warn[0]).not.toContain('provider');
   });
 
-  it('says that a linked provider does not name the user, and names the option that makes it', async () => {
-    const notes = await notesFor({ providers: [github] });
+  it("says that subjectFrom: 'email' does not let the provider account name the user", async () => {
+    const notes = await notesFor({ providers: [github], federatedAuth: { subjectFrom: 'email' } });
     expect(notes.warn).toHaveLength(1);
-    expect(notes.warn[0]).toContain('the provider account does not name the user');
-    expect(notes.warn[0]).toContain("federatedAuth.subjectFrom: 'provider'");
+    expect(notes.warn[0]).toContain("federatedAuth.subjectFrom: 'email' names users by that email");
   });
 
-  it('logs it as an error in production', async () => {
-    process.env['NODE_ENV'] = 'production';
-    process.env['JWT_SECRET'] = 'x'.repeat(48);
-    const notes = await notesFor({});
-    expect(notes.error).toHaveLength(1);
-    expect(notes.warn).toHaveLength(0);
+  it.each([
+    ['NODE_ENV production', 'production'],
+    ['NODE_ENV unset', undefined],
+  ])('refuses to start in production (%s), with the same text', async (_label, value) => {
+    inProduction(value);
+    await expect(notesFor({})).rejects.toThrow(NOTE);
+    await expect(notesFor({ providers: [github], federatedAuth: { subjectFrom: 'email' } })).rejects.toThrow(
+      "federatedAuth.subjectFrom: 'email'",
+    );
   });
 
   it.each([
     ['an authenticate verifier', { authenticate: async () => ({ ok: true }) }],
-    ['providers that name the user', { providers: [github], federatedAuth: { subjectFrom: 'provider' } }],
-  ])('stays quiet with %s', async (_label, options) => {
+    ['providers, which name the user by default', { providers: [github] }],
+    [
+      "providers with subjectFrom: 'provider' (the 1.15 opt-in)",
+      { providers: [github], federatedAuth: { subjectFrom: 'provider' } },
+    ],
+    ['login: { unverified: true }', { login: { unverified: true } }],
+  ])('starts in production and stays quiet with %s', async (_label, options) => {
+    inProduction('production');
     const notes = await notesFor(options);
     expect(notes.warn).toHaveLength(0);
     expect(notes.error).toHaveLength(0);

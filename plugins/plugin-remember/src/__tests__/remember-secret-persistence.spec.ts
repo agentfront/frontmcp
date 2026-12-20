@@ -49,8 +49,17 @@ describe('remember.secret-persistence', () => {
   });
 
   describe('isSecretPersistenceEnabled', () => {
-    it('should return true in development by default', () => {
+    it('should return false when NODE_ENV is not set, which is production', () => {
       delete process.env['NODE_ENV'];
+      delete process.env['FRONTMCP_DEV'];
+      expect(isSecretPersistenceEnabled()).toBe(false);
+    });
+
+    it('should return true in test and with FRONTMCP_DEV=1', () => {
+      process.env['NODE_ENV'] = 'test';
+      expect(isSecretPersistenceEnabled()).toBe(true);
+      delete process.env['NODE_ENV'];
+      process.env['FRONTMCP_DEV'] = '1';
       expect(isSecretPersistenceEnabled()).toBe(true);
     });
 

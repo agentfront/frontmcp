@@ -1,10 +1,11 @@
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { CredentialStorageError } from '../../errors/auth-internal.errors';
+import { credentialUserOwner } from '../../utils/credential-user-owner';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
 import { qualifiedUser } from '../../utils/user-store-owner';
 import type { CredentialChangeEvent } from '../auth-providers.types';
-import { AuthProvidersVault, credentialUserOwner } from '../auth-providers.vault';
+import { AuthProvidersVault } from '../auth-providers.vault';
 
 const SECRET = 'sk-live-never-in-an-event';
 const bearer = (token: string) => ({ type: 'bearer' as const, token });
@@ -74,6 +75,37 @@ describe('AuthProvidersVault lifecycle', () => {
     expect(changes).toEqual([
       { type: 'user-deleted', providers: ['crm'], caller: { user: acme }, at: expect.any(Number) },
     ]);
+  });
+});
+
+describe('AuthProvidersVault deleteUser with the issuer of the sign-in', () => {
+  const SIGN_IN = 'https://gateway.example.com';
+
+  it("deletes a user named by subject alone under the sign-in's issuer, and one of another issuer under theirs", async () => {
+    const storage = new MemoryStorageAdapter({ enableSweeper: false });
+    await storage.connect();
+    const vault = new AuthProvidersVault(storage, { pepper: 'lifecycle-spec', userStoreIssuer: SIGN_IN });
+    const own = credentialUserOwner({ sub: 'alice', principalIssuer: SIGN_IN });
+    const partner = credentialUserOwner({ sub: 'alice', principalIssuer: 'https://partner.example.com' });
+    await vault.storeCredential('s1', 'crm', bearer('own'), 'user', own);
+    await vault.storeCredential('s1', 'crm', bearer('partner'), 'user', partner);
+
+    expect(await vault.deleteUser({ sub: 'alice' })).toEqual(['crm']);
+    expect(await vault.getCredential('s1', 'crm', 'user', own)).toBeNull();
+    expect(await vault.getCredential('s1', 'crm', 'user', partner)).toEqual(bearer('partner'));
+    expect(await vault.deleteUser({ sub: 'alice', principalIssuer: 'https://partner.example.com' })).toEqual(['crm']);
+  });
+
+  it('reads and writes a bare subject as a user of the sign-in', async () => {
+    const storage = new MemoryStorageAdapter({ enableSweeper: false });
+    await storage.connect();
+    const vault = new AuthProvidersVault(storage, { pepper: 'lifecycle-spec', userStoreIssuer: SIGN_IN });
+    await vault.storeCredential('s1', 'crm', bearer('own'), 'user', 'alice');
+
+    expect(
+      await vault.getCredential('s1', 'crm', 'user', credentialUserOwner({ sub: 'alice', principalIssuer: SIGN_IN })),
+    ).toEqual(bearer('own'));
+    expect(await storage.keys('authproviders:user:*')).toEqual([]);
   });
 });
 

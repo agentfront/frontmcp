@@ -298,6 +298,7 @@ export {
   signIncrementalAuthTicket,
   verifyIncrementalAuthTicket,
   openIncrementalAuthTicketProfile,
+  incrementalAuthTicketOwner,
   DEFAULT_INCREMENTAL_TICKET_TTL_MS,
   // Credentials accessor (`this.credentials`)
   CREDENTIALS_ACCESSOR,
@@ -684,6 +685,10 @@ export {
   signInClaimsOf,
   subjectFromProvider,
   type SubjectFromOptions,
+  unforwardedTenantClaim,
+  unverifiedLocalSignIn,
+  type TenantForwardingOptions,
+  type UnverifiedSignInOptions,
   checkIncrementalSignIn,
   incrementalAuthRequiresSignIn,
   isSameSubject,
@@ -695,6 +700,7 @@ export {
   userStoreIssuerOf,
   type ServerSignInLayout,
   MAX_AUTHORIZE_PARAM_LENGTH,
+  credentialUserOwner,
 } from './utils';
 export type {
   QualifiedUser,
@@ -796,7 +802,6 @@ export {
   AuthProvidersVault,
   AUTH_PROVIDERS_VAULT,
   UNIDENTIFIED_SESSION_PREFIX,
-  credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
   type CredentialVaultLock,
   // Credential Loaders

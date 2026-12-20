@@ -204,7 +204,7 @@ describe('the stores a production server lists', () => {
   it.each([
     [
       'local auth',
-      { auth: { mode: 'local' } },
+      { auth: { mode: 'local', login: { unverified: true } } },
       '  - sign-ins, authorization codes and refresh tokens (set auth.tokenStorage)',
     ],
     ['jobs', { jobs: { enabled: true } }, '  - job and workflow runs (set jobs.store)'],

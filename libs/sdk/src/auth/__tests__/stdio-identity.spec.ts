@@ -142,6 +142,29 @@ describe('resolveStdioAuthorization', () => {
       });
     });
 
+    it('refuses claims that name no tenant when auth.tenant is set, and serves them with tenantRequired: false', async () => {
+      const identity = () => ({ sub: 'cli:dana' });
+      const required = scopeWith({ ...transparent, tenant: 'org', stdio: { identity } });
+      const optional = scopeWith({ ...transparent, tenant: 'org', tenantRequired: false, stdio: { identity } });
+
+      await expect(resolveStdioAuthorization(required.scope, {})).rejects.toThrow(/name no tenant/);
+      const authorization = await resolveStdioAuthorization(optional.scope, {});
+      expect(authorization?.user.sub).toBe('cli:dana');
+      expect(authorization).not.toHaveProperty('tenant');
+    });
+
+    it('says tenantRequired refuses every caller when no tenant resolver is set', async () => {
+      const { scope } = scopeWith({
+        ...transparent,
+        tenantRequired: true,
+        stdio: { identity: () => ({ sub: 'cli:dana', org: 'acme' }) },
+      });
+
+      await expect(resolveStdioAuthorization(scope, {})).rejects.toThrow(
+        'auth.tenantRequired is true and no auth.tenant resolver is set',
+      );
+    });
+
     it('leaves the caller anonymous when it returns undefined', async () => {
       const { scope } = scopeWith({ mode: 'public', stdio: { identity: async () => undefined } });
       await expect(resolveStdioAuthorization(scope, {})).resolves.toBeUndefined();

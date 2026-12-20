@@ -372,18 +372,19 @@ describe('auditSecurityDefaults() on a server reachable beyond loopback', () => 
   const codes = (findings: SecurityFinding[]) => findings.map((finding) => finding.code);
 
   it.each([
-    ['unset', undefined],
-    ['development', 'development'],
-    ['a misspelling', 'prod'],
-  ])('warns outside production (NODE_ENV %s) and names the safeguards that are off', (_label, nodeEnv) => {
+    ['development', 'development', 'NODE_ENV is "development"'],
+    ['test', 'test', 'NODE_ENV is "test"'],
+    ['unset, with FRONTMCP_DEV', undefined, 'FRONTMCP_DEV is set'],
+  ])('warns in development (NODE_ENV %s) and names the safeguards that are off', (_label, nodeEnv, mode) => {
     const findings = auditSecurityDefaults({ resolvedBindAddress: '0.0.0.0', nodeEnv }, false);
     const warning = findings.find((finding) => finding.code === 'NODE_ENV_NOT_PRODUCTION');
 
     expect(warning?.level).toBe('warn');
+    expect(warning?.message).toContain(mode);
     expect(warning?.message).toContain('binds 0.0.0.0');
     expect(warning?.message).toContain('stack traces');
     expect(warning?.message).toContain('/oauth/register');
-    expect(warning?.recommendation).toBe('Set NODE_ENV=production.');
+    expect(warning?.recommendation).toBe('Leave NODE_ENV unset or set it to production, and unset FRONTMCP_DEV.');
   });
 
   it('warns for a loopback bind published at a public URL', () => {
@@ -411,6 +412,8 @@ describe('auditSecurityDefaults() on a server reachable beyond loopback', () => 
     ['a loopback public URL', { publicUrl: 'http://localhost:3000' }, false],
     ['a Unix socket', { resolvedBindAddress: '0.0.0.0', socketPath: '/tmp/mcp.sock' }, false],
     ['production', { resolvedBindAddress: '0.0.0.0', nodeEnv: 'production' }, true],
+    ['NODE_ENV unset, which is production', { resolvedBindAddress: '0.0.0.0' }, true],
+    ['a misspelling, which is production', { resolvedBindAddress: '0.0.0.0', nodeEnv: 'prod' }, true],
   ])('stays quiet on %s', (_label, config, isProduction) => {
     expect(codes(auditSecurityDefaults(config, isProduction))).not.toContain('NODE_ENV_NOT_PRODUCTION');
   });

@@ -20,6 +20,8 @@ const idempotencyFile = process.env['IDEMPOTENCY_SQLITE'];
         requiredScopes: [],
         allowAnonymous: false,
         tenant: 'org',
+        // The specs call with tokens that name no tenant too
+        tenantRequired: false,
       }
     : { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
   elicitation: { enabled: true },

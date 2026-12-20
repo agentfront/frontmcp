@@ -3,7 +3,7 @@ import {
   deriveTypedUser,
   isAnonymousSubject,
   resolvePrincipal,
-  resolveTenant,
+  tokenTenantOf,
   type AuthOptions,
   type PrincipalResolver,
   type StdioIdentityClaims,
@@ -80,8 +80,21 @@ async function claimsAuthorization(options: AuthOptions, claims: StdioIdentityCl
   if (typeof claims?.sub !== 'string' || claims.sub === '' || isAnonymousSubject(claims.sub)) {
     throw new AuthConfigurationError('auth.stdio.identity returned claims without a sub naming a caller');
   }
-  const resolvers = options as { principal?: PrincipalResolver; tenant?: TenantResolver };
-  const tenant = resolvers.tenant === undefined ? undefined : resolveTenant(claims, resolvers.tenant);
+  const resolvers = options as { principal?: PrincipalResolver; tenant?: TenantResolver; tenantRequired?: boolean };
+  const { tenant, accepted } = tokenTenantOf(claims, resolvers);
+  if (!accepted) {
+    throw new AuthConfigurationError(
+      resolvers.tenant === undefined
+        ? 'auth.tenantRequired is true and no auth.tenant resolver is set, so every auth.stdio.identity caller is refused'
+        : 'auth.stdio.identity returned claims that name no tenant, and auth.tenant requires one',
+      {
+        suggestion:
+          resolvers.tenant === undefined
+            ? 'Set auth.tenant to the claim that names the tenant, or remove auth.tenantRequired.'
+            : 'Return the claim auth.tenant reads, or set auth.tenantRequired: false.',
+      },
+    );
+  }
   return {
     token: '',
     user: deriveTypedUser(claims),

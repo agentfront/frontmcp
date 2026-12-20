@@ -1,8 +1,9 @@
-// With incrementalAuth.requireSignIn, an "authorize this app" link asks for a sign-in and adds the app only for its user.
+// By default an "authorize this app" link asks for a sign-in outside the browser that signed its user in, and adds the
+// app only for its user and only for the client whose session got the link.
 import { expect, TestServer } from '@frontmcp/testing';
 import { base64urlDecode, generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
 
-import { browserFetch } from './browser-fetch';
+import { browserFetch, clearBrowserCookies } from './browser-fetch';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-orchestrated/src/main.incremental-sign-in.ts';
 const REDIRECT_URI = 'http://127.0.0.1:9878/callback';
@@ -41,6 +42,9 @@ function submitSignIn(baseUrl: string, pendingAuthId: string, fields: Record<str
   callback.search = new URLSearchParams({ pending_auth_id: pendingAuthId, ...fields }).toString();
   return browserFetch(callback.toString(), { redirect: 'manual' });
 }
+
+const setsBrowserCookie = (response: Response) =>
+  response.headers.getSetCookie().some((cookie) => cookie.includes('frontmcp_browser='));
 
 async function exchange(baseUrl: string, clientId: string, redirect: Response, verifier: string): Promise<string> {
   expect([302, 303]).toContain(redirect.status);
@@ -92,7 +96,7 @@ async function callTool(baseUrl: string, token: string, name: string, args: Reco
   return JSON.parse(data ? data.slice('data:'.length) : text);
 }
 
-describe('Incremental authorization with incrementalAuth.requireSignIn', () => {
+describe('Incremental authorization with incrementalAuth.requireSignIn by default', () => {
   let server: TestServer;
   let baseUrl: string;
   let adaToken: string;
@@ -128,41 +132,122 @@ describe('Incremental authorization with incrementalAuth.requireSignIn', () => {
     if (server) await server.stop();
   });
 
-  it('shows a second client presenting a copied ticket the sign-in page, and gives it no code', async () => {
-    const { html, pendingAuthId } = await openAuthorize(baseUrl, OTHER_CLIENT_ID, { ticket: await ticketForAda() });
-    expect(html).toContain('name="apiKey"');
-    expect(html).not.toContain('Authorization Required');
+  it('refuses a ticket presented by another client than the one whose session got it', async () => {
+    const authorize = new URL(`${baseUrl}/oauth/authorize`);
+    authorize.search = new URLSearchParams({
+      response_type: 'code',
+      client_id: OTHER_CLIENT_ID,
+      redirect_uri: REDIRECT_URI,
+      code_challenge: sha256Base64url(generateCodeVerifier()),
+      code_challenge_method: 'S256',
+      scope: 'read write',
+      ticket: await ticketForAda(),
+    }).toString();
 
-    const submitted = await submitSignIn(baseUrl, pendingAuthId, {});
-
-    expect(submitted.status).toBe(200);
-    expect(submitted.headers.get('location')).toBeNull();
-  }, 60000);
-
-  it('refuses a sign-in as another user, with no code', async () => {
-    const { pendingAuthId } = await openAuthorize(baseUrl, OTHER_CLIENT_ID, { ticket: await ticketForAda() });
-
-    const refused = await submitSignIn(baseUrl, pendingAuthId, { apiKey: BOB_KEY });
+    const refused = await browserFetch(authorize.toString(), { redirect: 'manual' });
 
     expect(refused.status).toBe(400);
-    expect(refused.headers.get('location')).toBeNull();
-    expect(await refused.text()).toContain('another account than the one you signed in with');
+    const html = await refused.text();
+    expect(html).toContain('This link was made for another app');
+    expect(html).not.toContain('pending_auth_id');
   }, 60000);
 
-  it('adds the app when the same user signs in', async () => {
-    const { pendingAuthId, verifier } = await openAuthorize(baseUrl, CLIENT_ID, { ticket: await ticketForAda() });
+  it('adds the app without a sign-in in the browser that signed its user in, and sets no browser cookie', async () => {
+    const { html, pendingAuthId, verifier } = await openAuthorize(baseUrl, CLIENT_ID, { ticket: await ticketForAda() });
+    expect(html).toContain('Authorization Required');
+    expect(html).not.toContain('name="apiKey"');
 
-    const expanded = await exchange(
-      baseUrl,
-      CLIENT_ID,
-      await submitSignIn(baseUrl, pendingAuthId, { apiKey: ADA_KEY }),
-      verifier,
-    );
+    const authorized = await submitSignIn(baseUrl, pendingAuthId, {});
+    expect(setsBrowserCookie(authorized)).toBe(false);
+    const expanded = await exchange(baseUrl, CLIENT_ID, authorized, verifier);
+
+    expect(claimsOf(expanded)).toMatchObject({ sub: 'user-ada', client_id: CLIENT_ID });
+    expect(new Set(claimsOf(expanded)['authorized_apps'] as string[])).toEqual(new Set(['Notes', 'Tasks']));
+  }, 60000);
+
+  describe('in another browser', () => {
+    let ticket: string;
+
+    beforeEach(async () => {
+      ticket = await ticketForAda();
+      clearBrowserCookies();
+    });
+
+    it('shows the sign-in page, and gives no code without one', async () => {
+      const { html, pendingAuthId } = await openAuthorize(baseUrl, CLIENT_ID, { ticket });
+      expect(html).toContain('name="apiKey"');
+      expect(html).not.toContain('Authorization Required');
+
+      const submitted = await submitSignIn(baseUrl, pendingAuthId, {});
+
+      expect(submitted.status).toBe(200);
+      expect(submitted.headers.get('location')).toBeNull();
+    }, 60000);
+
+    it('refuses a sign-in as another user, with no code', async () => {
+      const { pendingAuthId } = await openAuthorize(baseUrl, CLIENT_ID, { ticket });
+
+      const refused = await submitSignIn(baseUrl, pendingAuthId, { apiKey: BOB_KEY });
+
+      expect(refused.status).toBe(400);
+      expect(refused.headers.get('location')).toBeNull();
+      expect(await refused.text()).toContain('another account than the one you signed in with');
+    }, 60000);
+
+    it('adds the app when the same user signs in, and sets no browser cookie', async () => {
+      const { pendingAuthId, verifier } = await openAuthorize(baseUrl, CLIENT_ID, { ticket });
+
+      const signedIn = await submitSignIn(baseUrl, pendingAuthId, { apiKey: ADA_KEY });
+      expect(setsBrowserCookie(signedIn)).toBe(false);
+      const expanded = await exchange(baseUrl, CLIENT_ID, signedIn, verifier);
+
+      expect(claimsOf(expanded)['sub']).toBe('user-ada');
+      expect(new Set(claimsOf(expanded)['authorized_apps'] as string[])).toEqual(new Set(['Notes', 'Tasks']));
+      const allowed = await callTool(baseUrl, expanded, 'create-task', { title: 'now allowed' });
+      expect(allowed.error).toBeUndefined();
+      expect(allowed.result?.isError).toBeFalsy();
+    }, 60000);
+  });
+});
+
+describe('Incremental authorization with connect.requireSignedInBrowser: false', () => {
+  let server: TestServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    clearBrowserCookies();
+    server = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-orchestrated',
+      startupTimeout: 60000,
+      debug: process.env['DEBUG'] === '1',
+      env: { REQUIRE_SIGNED_IN_BROWSER: 'false' },
+    });
+    baseUrl = server.info.baseUrl;
+  }, 90000);
+
+  afterAll(async () => {
+    clearBrowserCookies();
+    if (server) await server.stop();
+  });
+
+  it('adds the app without a second sign-in in the browser that signed its user in', async () => {
+    const first = await openAuthorize(baseUrl, CLIENT_ID, { apps: 'Notes' });
+    const signedIn = await submitSignIn(baseUrl, first.pendingAuthId, { apiKey: ADA_KEY });
+    expect(setsBrowserCookie(signedIn)).toBe(true);
+    const adaToken = await exchange(baseUrl, CLIENT_ID, signedIn, first.verifier);
+    const denied = await callTool(baseUrl, adaToken, 'create-task', { title: 'needs Tasks' });
+    const ticket = new URL(String(denied.result?._meta?.['authUrl']), baseUrl).searchParams.get('ticket') ?? '';
+    expect(ticket).not.toBe('');
+
+    const { html, pendingAuthId, verifier } = await openAuthorize(baseUrl, CLIENT_ID, { ticket });
+    expect(html).toContain('Authorization Required');
+    expect(html).not.toContain('name="apiKey"');
+    const authorized = await submitSignIn(baseUrl, pendingAuthId, {});
+    expect(setsBrowserCookie(authorized)).toBe(false);
+    const expanded = await exchange(baseUrl, CLIENT_ID, authorized, verifier);
 
     expect(claimsOf(expanded)['sub']).toBe('user-ada');
     expect(new Set(claimsOf(expanded)['authorized_apps'] as string[])).toEqual(new Set(['Notes', 'Tasks']));
-    const allowed = await callTool(baseUrl, expanded, 'create-task', { title: 'now allowed' });
-    expect(allowed.error).toBeUndefined();
-    expect(allowed.result?.isError).toBeFalsy();
   }, 60000);
 });

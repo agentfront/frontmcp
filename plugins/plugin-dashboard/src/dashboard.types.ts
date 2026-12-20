@@ -1,4 +1,5 @@
 import { z } from '@frontmcp/lazy-zod';
+import { isProduction } from '@frontmcp/utils';
 
 /**
  * CDN configuration for loading dashboard UI from external sources.
@@ -84,18 +85,19 @@ export function isDashboardEnabled(options: DashboardPluginOptions): boolean {
   if (options.enabled !== undefined) {
     return options.enabled;
   }
-  // Auto-detect: enabled in development, disabled in production
-  return process.env['NODE_ENV'] !== 'production';
+  // Auto-detect: on only in development (NODE_ENV development or test, or FRONTMCP_DEV=1)
+  return !isProduction();
 }
 
-/** The startup warning for a dashboard that is on without its own auth outside development and test, if it is. */
-export function openDashboardWarning(options: DashboardPluginOptions, nodeEnv: string | undefined): string | undefined {
-  const enabled = options.enabled ?? nodeEnv !== 'production';
-  if (!enabled || options.auth?.enabled) return undefined;
-  if (nodeEnv === 'development' || nodeEnv === 'test') return undefined;
+/** The startup warning for a dashboard turned on without its own auth outside development, if it is. */
+export function openDashboardWarning(
+  options: DashboardPluginOptions,
+  production: boolean = isProduction(),
+): string | undefined {
+  if (!production || !(options.enabled ?? !production) || options.auth?.enabled) return undefined;
   return (
-    `[frontmcp:dashboard] The dashboard at ${options.basePath} is on without auth while NODE_ENV is ` +
-    `${nodeEnv ? `"${nodeEnv}"` : 'not set'}: every caller the server lets in reads the tools, resources and prompts ` +
-    'of every app. Set auth: { enabled: true, token } in DashboardPlugin.init(), or enabled: false.'
+    `[frontmcp:dashboard] The dashboard at ${options.basePath} is on without auth outside development (NODE_ENV is ` +
+    'not development or test): every caller the server lets in reads the tools, resources and prompts of every app. ' +
+    'Set auth: { enabled: true, token } in DashboardPlugin.init(), or remove enabled: true.'
   );
 }
