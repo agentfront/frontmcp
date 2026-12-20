@@ -31,6 +31,7 @@ const HOST = 'desk.example.com';
 const CLIENT_ID = 'desk-client';
 const REDIRECT_URI = 'http://127.0.0.1:5555/cb';
 const GITHUB = 'https://github.example.com';
+const GITLAB = 'https://gitlab.example.com';
 
 type AuthConfig = NonNullable<FrontMcpConfigInput['auth']>;
 
@@ -38,15 +39,17 @@ const servers: TestFetchServer[] = [];
 const realFetch = globalThis.fetch;
 
 /** The provider account each upstream code signs in to. */
-const accounts: Record<string, { sub: string; email: string; name: string }> = {
+const accounts: Record<string, { sub: string; email?: string; name?: string }> = {
   'code-nour': { sub: 'gh|nour', email: 'nour@example.com', name: 'Nour' },
   'code-omar': { sub: 'gh|omar', email: 'omar@example.com', name: 'Omar' },
+  'code-lina': { sub: 'gh|lina' },
+  'code-gitlab-omar': { sub: 'gl|omar', email: 'omar@gitlab.example.com', name: 'Omar GitLab' },
 };
 
 beforeAll(() => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
-    if (url.origin !== GITHUB) return realFetch(input, init);
+    if (url.origin !== GITHUB && url.origin !== GITLAB) return realFetch(input, init);
     if (url.pathname === '/token') {
       const code = new URLSearchParams(String(init?.body)).get('code') ?? '';
       return Response.json({ access_token: `at-${code}`, token_type: 'Bearer', expires_in: 3600 });
@@ -92,11 +95,26 @@ const withGithub = (federatedAuth: Record<string, unknown> = {}) =>
     federatedAuth,
   });
 
+const withGithubAndGitlab = (federatedAuth: Record<string, unknown> = {}) =>
+  serverWith({
+    providers: ['github', 'gitlab'].map((id) => {
+      const origin = id === 'github' ? GITHUB : GITLAB;
+      return {
+        id,
+        authorizeUrl: `${origin}/authorize`,
+        tokenUrl: `${origin}/token`,
+        userInfoEndpoint: `${origin}/userinfo`,
+        clientId: `${id}-client`,
+      };
+    }),
+    federatedAuth,
+  });
+
 /** Sign in with `form` on the sign-in page, then at GitHub with `upstreamCode`; the claims of the token minted. */
 async function signIn(
   server: TestFetchServer,
-  form: Record<string, string>,
-  upstreamCode?: string,
+  form: Record<string, string | string[]>,
+  ...upstreamCodes: string[]
 ): Promise<Record<string, unknown>> {
   const browser = new CookieJar();
   const page = await httpGet(
@@ -115,10 +133,11 @@ async function signIn(
     {},
     browser,
   );
-  const providerUrl = new URL(response.headers.get('location') ?? '');
-  if (upstreamCode && providerUrl.origin === GITHUB) {
+  for (const upstreamCode of upstreamCodes) {
+    const providerUrl = new URL(response.headers.get('location') ?? '');
+    const providerId = providerUrl.origin === GITLAB ? 'gitlab' : 'github';
     const query = new URLSearchParams({ code: upstreamCode, state: providerUrl.searchParams.get('state') ?? '' });
-    response = await httpGet(server.handler, `/oauth/provider/github/callback?${query}`, HOST, {}, browser);
+    response = await httpGet(server.handler, `/oauth/provider/${providerId}/callback?${query}`, HOST, {}, browser);
   }
   const location = response.headers.get('location') ?? '';
   expect(location.startsWith(REDIRECT_URI)).toBe(true);
@@ -179,5 +198,32 @@ describe('local sign-in without a verifier', () => {
     expect(omar['sub']).toBe('gh|omar');
     expect(nour['email']).toBe('nour@example.com');
     expect(nour).not.toHaveProperty('email_verified');
+  });
+
+  it("with subjectFrom: 'provider', takes the email and name only from the provider that named the user", async () => {
+    const server = await withGithubAndGitlab({ subjectFrom: 'provider' });
+    const claims = await signIn(
+      server,
+      { federated: 'true', providers: ['github', 'gitlab'], email: 'shared@example.com' },
+      'code-lina',
+      'code-gitlab-omar',
+    );
+
+    expect(claims['sub']).toBe('gh|lina');
+    expect(claims['email']).toBeUndefined();
+    expect(claims['name']).toBeUndefined();
+  });
+
+  it('fills a missing name from a later provider without subjectFrom, as before', async () => {
+    const server = await withGithubAndGitlab();
+    const claims = await signIn(
+      server,
+      { federated: 'true', providers: ['github', 'gitlab'], email: 'shared@example.com' },
+      'code-lina',
+      'code-gitlab-omar',
+    );
+
+    expect(claims['email']).toBe('shared@example.com');
+    expect(claims['name']).toBe('Omar GitLab');
   });
 });

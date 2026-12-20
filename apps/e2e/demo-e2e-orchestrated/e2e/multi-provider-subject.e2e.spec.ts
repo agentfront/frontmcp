@@ -1,9 +1,9 @@
 /**
  * E2E: who a local sign-in with a linked provider and no `authenticate` verifier names as the user. By default the
  * typed email does, marked `email_verified: false`; with `federatedAuth.subjectFrom: 'provider'` the GitHub account
- * linked does, so two people who type the same email are two users.
+ * linked does, so two people who type the same email are two users, and the email and name come from that account only.
  */
-import { expect, MockOAuthServer, test, TestTokenFactory } from '@frontmcp/testing';
+import { expect, MockOAuthServer, test, TestTokenFactory, type MockTestUser } from '@frontmcp/testing';
 
 import { browserFetch } from './browser-fetch';
 
@@ -12,8 +12,11 @@ const REDIRECT_URI = 'http://127.0.0.1:65000/callback';
 
 const nour = { sub: 'github-nour', email: 'nour@github.example.com', name: 'Nour' };
 const omar = { sub: 'github-omar', email: 'omar@github.example.com', name: 'Omar' };
+const lina: MockTestUser = { sub: 'github-lina' };
+const slackOmar = { sub: 'slack-omar', email: 'omar@slack.example.com', name: 'Omar Slack' };
 
 let githubServer: MockOAuthServer;
+let slackServer: MockOAuthServer;
 
 beforeAll(async () => {
   githubServer = new MockOAuthServer(new TestTokenFactory({ issuer: 'https://github.mock.local' }), {
@@ -22,24 +25,40 @@ beforeAll(async () => {
     clientId: 'github-client',
     validRedirectUris: ['http://localhost:*/oauth/provider/github/callback'],
   });
-  await githubServer.start();
+  slackServer = new MockOAuthServer(new TestTokenFactory({ issuer: 'https://slack.mock.local' }), {
+    autoApprove: true,
+    testUser: slackOmar,
+    clientId: 'slack-client',
+    validRedirectUris: ['http://localhost:*/oauth/provider/slack/callback'],
+  });
+  await Promise.all([githubServer.start(), slackServer.start()]);
   process.env['GITHUB_ISSUER'] = githubServer.info.issuer;
   process.env['GITHUB_CLIENT_ID'] = 'github-client';
+  process.env['SLACK_ISSUER'] = slackServer.info.issuer;
+  process.env['SLACK_CLIENT_ID'] = 'slack-client';
 });
 
 afterAll(async () => {
   delete process.env['GITHUB_ISSUER'];
   delete process.env['GITHUB_CLIENT_ID'];
-  await githubServer?.stop();
+  delete process.env['SLACK_ISSUER'];
+  delete process.env['SLACK_CLIENT_ID'];
+  await Promise.all([githubServer?.stop(), slackServer?.stop()]);
 });
 
 function claimsOf(token: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')) as Record<string, unknown>;
 }
 
-/** Type `email` on the picker, link GitHub as `account`, consent, and return the claims of the token minted. */
-async function signIn(baseUrl: string, email: string, account: typeof nour): Promise<Record<string, unknown>> {
+/** Type `email` on the picker, link GitHub as `account` (then Slack as `slackAccount`), consent, return the claims. */
+async function signIn(
+  baseUrl: string,
+  email: string,
+  account: MockTestUser,
+  slackAccount?: MockTestUser,
+): Promise<Record<string, unknown>> {
   githubServer.setTestUser(account);
+  if (slackAccount) slackServer.setTestUser(slackAccount);
   const { generateCodeVerifier, sha256Base64url } = await import('@frontmcp/utils');
   const verifier = generateCodeVerifier();
   const authorizeUrl = new URL(`${baseUrl}/oauth/authorize`);
@@ -56,12 +75,13 @@ async function signIn(baseUrl: string, email: string, account: typeof nour): Pro
   const pendingAuthId = (await page.text()).match(/name="pending_auth_id" value="([^"]+)"/)?.[1] ?? '';
 
   const callbackUrl = new URL(`${baseUrl}/oauth/callback`);
-  callbackUrl.search = new URLSearchParams({
-    pending_auth_id: pendingAuthId,
-    federated: 'true',
-    email,
-    providers: 'github',
-  }).toString();
+  callbackUrl.search = new URLSearchParams([
+    ['pending_auth_id', pendingAuthId],
+    ['federated', 'true'],
+    ['email', email],
+    ['providers', 'github'],
+    ...(slackAccount ? [['providers', 'slack']] : []),
+  ]).toString();
 
   let current = callbackUrl.toString();
   let consentForm: URLSearchParams | undefined;
@@ -145,5 +165,13 @@ test.describe("Provider sign-in with federatedAuth.subjectFrom: 'provider'", () 
     expect(second['sub']).toBe(omar.sub);
     expect(first['email']).toBe(nour.email);
     expect(first).not.toHaveProperty('email_verified');
+  });
+
+  test('takes the email and name only from the account that names the user', async ({ server }) => {
+    const claims = await signIn(server.info.baseUrl, 'shared@example.com', lina, slackOmar);
+
+    expect(claims['sub']).toBe(lina.sub);
+    expect(claims['email']).toBeUndefined();
+    expect(claims['name']).toBeUndefined();
   });
 });
