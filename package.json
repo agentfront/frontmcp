@@ -157,6 +157,8 @@
     "body-parser": "^2.2.1",
     "react": "19.2.7",
     "react-dom": "19.2.7",
+    "sharp": "^0.35.6",
+    "tar": "^8.1.10",
     "test-exclude": "^7.0.1",
     "websocket-driver": "^0.8.2",
     "zod": "4.6.7"
