@@ -3545,3 +3545,25 @@ throttle: { enabled: true, global: { maxRequests: 600, windowMs: 60_000, partiti
 ```
 
 **Automatic fix:** no
+
+## BC2-224: Per-user credentials and secure-store entries are kept under the issuer of the sign-in
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x the per-user stores (the `user` credentials of `authProvidersVault`, `this.credentials` with the credentials `authenticate()` returns, and `this.secureStore`) keep a signed-in user without a tenant under their bare subject, unless their token comes from another issuer than the server's own or the server's scopes sign users in more than one way; on such a server, removing one of the sign-ins moved the users of the others back onto bare-subject keys, which may hold an earlier sign-in's entries for the same subject. In 2.0 every scope that signs users in keeps them under the issuer of its sign-in together with the subject, whether the server signs users in one way or many: a transparent provider's issuer, else the scope's own issuer (`auth.local.issuer` when set, else the address the scope serves on, such as `http://localhost:3000`). Entries 1.x wrote under the bare subject are not read, and there is no migration: each user connects their apps again once (an `authProvidersVault` provider asks again, and `this.credentials` and `this.secureStore` read as empty for them until written), and the credentials `authenticate()` returns are kept under the new key at the user's next sign-in. A bare subject given to the vault itself (`vault.deleteUser({ sub })`, `vault.storeCredential(sessionId, provider, credential, 'user', sub)`) names a user of the scope's sign-in; a user of another issuer is still named with `principalIssuer`. A scope without a configured issuer keys by the address it serves on, so a change of its port or of `FRONTMCP_PUBLIC_HOST` moves its users' entries too: set `auth.local.issuer` (local and remote mode) to keep it fixed. Unchanged: public mode (no sign-in), a caller with a tenant (`auth.tenant`), already kept under issuer and tenant, and a token of another issuer, already kept under that issuer. To prepare: tell users they connect their apps once after the upgrade, and set `auth.local.issuer` where the address can change; delete the 1.x entries (vault keys `authproviders:user:<hash>:<provider>`) to free their space. Verify: after a user connects again, a restart keeps their credential, and the keys of their entries start with `q:` after the store's prefix (`authproviders:q:user:` in the vault).
+
+**Before:**
+
+```typescript
+// 1.x: one sign-in keeps alice's crm credential under the subject 'alice'
+auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvidersVault: { providers: [crm] },
+```
+
+**After:**
+
+```typescript
+// 2.0: under https://idp.example.com and 'alice', with no migration: alice connects crm once again
+auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvidersVault: { providers: [crm] },
+```
+
+**Automatic fix:** no

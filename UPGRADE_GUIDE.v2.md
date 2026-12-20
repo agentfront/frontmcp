@@ -245,7 +245,7 @@ Find the entries of an area:
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                               |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219          |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224                                                                                                                      |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223                                                                                                                                                                   |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
@@ -2593,6 +2593,31 @@ throttle: { enabled: true, global: { maxRequests: 600, windowMs: 60_000, partiti
 
 **Verify:** past `maxRequests`, a discovery request (`/.well-known/oauth-protected-resource`) from one IP is answered 429
 and one from another IP is served.
+
+#### BC2-224: Per-user credentials and secure-store entries are kept under the issuer of the sign-in
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-224-per-user-credentials-and-secure-store-entries-are-kept-under-the-issuer-of-the-sign-in)
+
+**Applies when:** the server signs users in (any auth mode but public) and keeps per-user entries for callers without a
+tenant: `authProvidersVault` providers with `scope: 'user'`, `this.credentials` (or `authenticate()` returning
+`credentials`), or `this.secureStore`:
+
+```bash
+rg -n "authProvidersVault|scope: 'user'|this\.credentials|this\.secureStore|secureStore:|credentials:" -g '!node_modules'
+```
+
+**Change:** nothing in code. Entries 1.x wrote under the bare subject are not read after the upgrade, with no
+migration: tell users they connect their apps once more. Where the scope has no configured issuer and its port or
+`FRONTMCP_PUBLIC_HOST` can change, set `auth.local.issuer` so the key stays the same. A call of your own to the vault names
+a user as before: a bare subject (`vault.deleteUser({ sub })`, `storeCredential(..., 'user', sub)`) is a user of the
+scope's sign-in, and `principalIssuer` names another issuer's:
+
+```ts
+auth: { mode: 'local', local: { issuer: 'https://mcp.example.com' } },
+```
+
+**Verify:** a user who connects an app again keeps it across a restart, and the store's keys for them start with `q:`
+after its prefix (`authproviders:q:user:` in the vault).
 
 ### Removals
 
