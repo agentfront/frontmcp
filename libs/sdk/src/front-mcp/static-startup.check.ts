@@ -22,7 +22,8 @@
  *   one of its hooks is `appliesTo: 'uncovered-apps'` or `'all-apps'`, or its hooks can't be read
  *   here. Skills, and entries outside every app, are reached by every plugin outside an agent. A tool
  *   declared inside an `@Agent` is reached only by that agent's plugins (by none with
- *   `execution.useToolFlow: false`), and an agent's plugins reach nothing else.
+ *   `execution.useToolFlow: false`), and an agent's plugins reach nothing else;
+ * - `metrics.enabled` is on and `metrics.auth` is not set.
  *
  * Entries the config names are read from their decorators. An entry whose `availableWhen` depends on
  * the process (os, runtime, env, ...) is left to the full checks, as are entries only the built server
@@ -48,6 +49,7 @@ import {
 } from '../common/utils/enforced-metadata.utils';
 import { AuthConfigurationError, UnenforcedMetadataError } from '../errors';
 import { collectHook } from '../hooks/hooks.utils';
+import { MetricsAuthRequiredError } from '../metrics/metrics.errors';
 import { normalizePlugin } from '../plugin/plugin.utils';
 import { normalizePrompt } from '../prompt/prompt.utils';
 import { isResourceTemplate, normalizeResource, normalizeResourceTemplate } from '../resource/resource.utils';
@@ -244,7 +246,8 @@ function collectStaticEntries(config: FrontMcpConfigInput | FrontMcpConfigType):
 /**
  * Throw the startup error the full checks throw for what a server config's metadata alone shows:
  * `AuthConfigurationError` for `authorities` without the `authorities` option, then
- * `UnenforcedMetadataError` for a plugin-enforced field no plugin in the config enforces.
+ * `UnenforcedMetadataError` for a plugin-enforced field no plugin in the config enforces, then
+ * `MetricsAuthRequiredError` for `metrics.enabled` without `metrics.auth`.
  *
  * For entry points that build the server later than they are created (`createFetchHandler` on an
  * edge isolate, `createEdgeMcp`); a server they build still runs the full checks. Reads decorator
@@ -287,4 +290,6 @@ export function assertStaticStartupConfig(config: FrontMcpConfigInput | FrontMcp
       }),
   );
   if (problems.length > 0) throw new UnenforcedMetadataError(problems);
+
+  if (config.metrics?.enabled === true && config.metrics.auth === undefined) throw new MetricsAuthRequiredError();
 }

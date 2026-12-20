@@ -212,6 +212,19 @@ describe('/metrics without metrics.auth', () => {
     expect(run.status).not.toBe(0);
     expect(`${run.stdout}${run.stderr}`).toContain('metrics.enabled is true but metrics.auth is not set');
   });
+
+  it('refuses to create a fetch handler on an edge runtime, before its first request', () => {
+    const run = spawnSync('node', [join(__dirname, '../src/esm-metrics.mjs')], {
+      cwd: join(__dirname, '..'),
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, NODE_OPTIONS: '', EDGE_RUNTIME: '1', METRICS_AUTH: 'unset' },
+    });
+
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('metrics.enabled is true but metrics.auth is not set');
+  });
 });
 
 test.describe('health.enabled: false, by default', () => {
