@@ -83,6 +83,22 @@ describe('Stateless HTTP transport, public server', () => {
     expect(labelOf(second)).toBe('second');
   });
 
+  it('answers without an Mcp-Session-Id, since no session is kept', async () => {
+    const response = await fetch(`${server.info.baseUrl}/`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-11-25',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', ...slowEcho(1, 'plain', 0) }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('mcp-session-id')).toBeNull();
+    expect(labelOf(messageOf(await response.text()))).toBe('plain');
+  });
+
   it('answers many overlapping requests, each with its own result', async () => {
     const labels = Array.from({ length: 8 }, (_, n) => `caller-${n}`);
 
