@@ -26,6 +26,7 @@ import type ToolRegistry from '../tool/tool.registry';
 import { isExternalToolRecord, normalizeTool } from '../tool/tool.utils';
 import { ChannelNotificationService } from './channel-notification.service';
 import ChannelRegistry from './channel.registry';
+import ChannelWebhookQuotaFlow from './flows/channel-webhook-quota.flow';
 import ListChannelsFlow from './flows/list-channels.flow';
 import SendChannelNotificationFlow from './flows/send-channel-notification.flow';
 import { ChannelReplyTool } from './reply/channel-reply.tool';
@@ -117,6 +118,13 @@ export async function registerChannelCapabilities(
   // 1. Initialize channel registry
   const channelRegistry = new ChannelRegistry(providers, channelsList, owner, channelProviders);
   await channelRegistry.ready;
+  if (channelRegistry.size > 0 && readsTenant(providers)) {
+    logger.warn(
+      'Channels are on and the server reads a tenant from its callers (auth.tenant): every channel message goes to ' +
+        'every subscribed session, whatever its tenant. For a message only some callers may see, publish an @Event ' +
+        "with the channel option, whose rules are checked for each session's caller.",
+    );
+  }
 
   // 2. Create notification service (with server-level default metadata if configured). Its `send()`
   // runs the hookable `channels:send-notification` flow, as every channel notification does.
@@ -183,8 +191,22 @@ export async function registerChannelCapabilities(
         }
         webhookPaths.set(source.path, instance.name);
         const handler = createWebhookMiddleware(instance, source, logger) as unknown as ServerRequestHandler;
-        await http.server.registerRoute('POST', source.path, wrapWithIpFilter(handler, http.checkClientIp));
+        const { checkClientIp } = http;
+        // throttle.ipFilter, then throttle.global, before the sender check and the channel
+        const checkClientIpAndQuota: CheckClientIpFn = async (request, response) =>
+          (await checkClientIp(request, response)) ??
+          (await flowRegistry.runFlow('channels:webhook-quota', {
+            request: request as unknown as Record<string, unknown>,
+            response: response as unknown as Record<string, unknown>,
+          }));
+        await http.server.registerRoute('POST', source.path, wrapWithIpFilter(handler, checkClientIpAndQuota));
         logger.info(`Registered webhook route for channel "${instance.name}": POST ${source.path}`);
+        if (!source.auth && !source.verify) {
+          logger.warn(
+            `Channel "${instance.name}" accepts webhook requests at POST ${source.path} from any sender. ` +
+              `Set source.auth (a signing or bearer secret) or source.verify so only your sender's requests reach it.`,
+          );
+        }
         break;
       }
       case 'manual':
@@ -198,7 +220,7 @@ export async function registerChannelCapabilities(
   }
 
   // 6. Register channel flows
-  await flowRegistry.registryFlows([SendChannelNotificationFlow, ListChannelsFlow]);
+  await flowRegistry.registryFlows([SendChannelNotificationFlow, ListChannelsFlow, ChannelWebhookQuotaFlow]);
 
   // 7. Register reply tool if any channel is two-way
   const hasTwoWayChannels = channelRegistry.getChannelInstances().some((ch) => ch.twoWay);
@@ -208,6 +230,12 @@ export async function registerChannelCapabilities(
     await replyToolInstance.ready;
     toolRegistry.registerToolInstance(replyToolInstance);
     logger.info('Registered channel-reply tool for two-way channel communication');
+    if (channelsConfig?.replyRequiresSubscription !== true) {
+      logger.warn(
+        'A request without a session (MCP 2026-07-28, stateless HTTP) can reply through any two-way channel with ' +
+          'the channel-reply tool. Set channels.replyRequiresSubscription: true to refuse it.',
+      );
+    }
   }
 
   // 8. Register channel-contributed tools (e.g., send-whatsapp-message)
@@ -279,4 +307,10 @@ export async function registerChannelCapabilities(
     },
     teardown,
   };
+}
+
+/** Whether the server reads a tenant from its callers' tokens (`auth.tenant`). */
+function readsTenant(providers: ProviderRegistry): boolean {
+  const authOptions = providers.getActiveScope()?.auth?.options as { tenant?: unknown } | undefined;
+  return authOptions?.tenant !== undefined;
 }
