@@ -4,8 +4,8 @@ import { ExpressHostAdapter } from '@frontmcp/host-express';
 import { describeHostConformance } from '../host-conformance';
 import { quietServerLogs } from './quiet-server-logs';
 
-// The workspace's own Express is 5; express-v4 is Express 4 under another name
-jest.mock('express', () => jest.requireActual('express-v4'));
+// The workspace's own Express is 5; @frontmcp/express-v4-alias is Express 4 under another name
+jest.mock('express', () => jest.requireActual('@frontmcp/express-v4-alias'));
 
 quietServerLogs();
 
