@@ -244,8 +244,9 @@ function startupFailure(env: Record<string, string>): Promise<string | undefined
   });
 }
 
-test.describe('remote mode with auth.tenant and no forwardClaims', () => {
-  test('refuses to start, since every token would be refused', async () => {
+// Started by hand, so no test.use() server: it never starts
+describe('remote mode with auth.tenant and no forwardClaims', () => {
+  it('refuses to start, since every token would be refused', async () => {
     const output = await startupFailure({ JWT_SECRET, AUTH_TENANT: 'tenant' });
 
     expect(output).toContain(TENANT_NOTE);

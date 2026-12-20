@@ -222,7 +222,12 @@ describe('LOCAL-mode auth E2E (single-operator, non-federated)', () => {
         const result = await client.tools.call('whoami', {});
         expect(result).toBeSuccessful();
         expect(claims.auth_time).toBeUndefined();
-        expect(result.json<{ principal: unknown }>().principal).toEqual({ kind: 'person', sub: claims.sub });
+        // The token names the client it was issued to (BC2-219)
+        expect(result.json<{ principal: unknown }>().principal).toEqual({
+          kind: 'person',
+          sub: claims.sub,
+          clientId: 'local-test-client',
+        });
       } finally {
         await client.disconnect();
       }

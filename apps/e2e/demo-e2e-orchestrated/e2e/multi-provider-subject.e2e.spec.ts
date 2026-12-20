@@ -1,7 +1,8 @@
 /**
- * E2E: who a local sign-in with a linked provider and no `authenticate` verifier names as the user. By default the
- * typed email does, marked `email_verified: false`; with `federatedAuth.subjectFrom: 'provider'` the GitHub account
- * linked does, so two people who type the same email are two users, and the email and name come from that account only.
+ * E2E: who a local sign-in with a linked provider and no `authenticate` verifier names as the user. By default (and
+ * with the 1.15 opt-in `federatedAuth.subjectFrom: 'provider'`) the GitHub account linked does, so two people who type
+ * the same email are two users, and the email and name come from that account only. With `subjectFrom: 'email'` the
+ * typed email does, as 1.x did, marked `email_verified: false`.
  */
 import { expect, MockOAuthServer, test, TestTokenFactory, type MockTestUser } from '@frontmcp/testing';
 
@@ -133,11 +134,11 @@ async function signIn(
   return claimsOf(((await tokenRes.json()) as { access_token: string }).access_token);
 }
 
-test.describe('Provider sign-in names the user by the typed email (default)', () => {
+test.describe("Provider sign-in with federatedAuth.subjectFrom: 'email'", () => {
   test.use({
     server: 'apps/e2e/demo-e2e-orchestrated/src/main-multi-provider.ts',
     project: 'demo-e2e-orchestrated',
-    env: { JWT_SECRET },
+    env: { JWT_SECRET, SUBJECT_FROM: 'email' },
   });
 
   test('gives two GitHub accounts that typed one email the same subject, marked unverified', async ({ server }) => {
@@ -150,11 +151,14 @@ test.describe('Provider sign-in names the user by the typed email (default)', ()
   });
 });
 
-test.describe("Provider sign-in with federatedAuth.subjectFrom: 'provider'", () => {
+test.describe.each([
+  ['by default', { JWT_SECRET }],
+  ["with the 1.15 federatedAuth.subjectFrom: 'provider'", { JWT_SECRET, SUBJECT_FROM: 'provider' }],
+])('Provider sign-in %s', (_label, env) => {
   test.use({
     server: 'apps/e2e/demo-e2e-orchestrated/src/main-multi-provider.ts',
     project: 'demo-e2e-orchestrated',
-    env: { JWT_SECRET, SUBJECT_FROM_PROVIDER: '1' },
+    env,
   });
 
   test('names each user by the GitHub account linked, not the typed email', async ({ server }) => {

@@ -85,6 +85,7 @@ describe('Local mode with providers, for an incremental authorization kept from 
       env: {
         JWT_SECRET,
         PROVIDER_STEPS: '1',
+        INCREMENTAL_SIGN_IN: '0',
         GITHUB_ISSUER: github.info.issuer,
         GITHUB_CLIENT_ID: 'github-client',
         TOKEN_STORAGE_SQLITE_PATH: sqlitePath,

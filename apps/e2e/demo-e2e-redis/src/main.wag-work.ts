@@ -42,6 +42,8 @@ const redisUrl = process.env['REDIS_URL'] ?? 'redis://localhost:6379';
       redis: { url: redisUrl, keyPrefix: 'wag-work-e2e:' },
     },
     tenant: 'org',
+    // Entries an operator adds name no tenant, and their agents' tokens carry none
+    tenantRequired: false,
     allowedScopes: ['chat.read', 'chat.write'],
     assertionGrants: {
       issuers: [],

@@ -45,7 +45,7 @@ test.describe('Step-by-step provider picker E2E', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-orchestrated/src/main-multi-provider.ts',
     project: 'demo-e2e-orchestrated',
-    env: { JWT_SECRET, PROVIDER_STEPS: '1' },
+    env: { JWT_SECRET, PROVIDER_STEPS: '1', INCREMENTAL_SIGN_IN: '0' },
   });
 
   function field(html: string, name: string): string {

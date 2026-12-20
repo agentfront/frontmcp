@@ -88,14 +88,23 @@ const sqlitePath = process.env['TOKEN_STORAGE_SQLITE_PATH'];
     // Turnkey multi-OAuth-provider orchestration.
     providers: upstreamProviders,
     // No JWT until at least one provider is linked.
-    // SUBJECT_FROM_PROVIDER=1 names each user by the provider account linked instead of the typed email.
+    // The provider account linked names each user; SUBJECT_FROM=email (or provider, the 1.15 opt-in) sets subjectFrom.
     federatedAuth: {
       stateValidation: 'strict',
       minProviders: 1,
-      ...(process.env['SUBJECT_FROM_PROVIDER'] === '1' ? { subjectFrom: 'provider' as const } : {}),
+      ...(process.env['SUBJECT_FROM'] === 'email' && { subjectFrom: 'email' as const }),
+      ...(process.env['SUBJECT_FROM'] === 'provider' && { subjectFrom: 'provider' as const }),
     },
-    // PROVIDER_STEPS=1 asks about one provider per page instead of one picker page.
-    ...(process.env['PROVIDER_STEPS'] === '1' ? { incrementalAuth: { enabled: true, showAllAppsAtOnce: false } } : {}),
+    // PROVIDER_STEPS=1 asks about one provider per page; INCREMENTAL_SIGN_IN=0 adds an app without a sign-in.
+    ...(process.env['PROVIDER_STEPS'] === '1'
+      ? {
+          incrementalAuth: {
+            enabled: true,
+            showAllAppsAtOnce: false,
+            ...(process.env['INCREMENTAL_SIGN_IN'] === '0' && { requireSignIn: false }),
+          },
+        }
+      : {}),
   },
   transport: {
     protocol: {
