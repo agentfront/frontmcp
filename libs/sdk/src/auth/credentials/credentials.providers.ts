@@ -40,7 +40,7 @@ export const SESSION_CREDENTIAL_VAULT = Symbol.for(
  * bare subjects, and so is a caller whose token comes from another issuer than the
  * server's own (`principalIssuer`); otherwise the subject alone, keyed as before.
  */
-export function resolveRequestSub(ctx: FrontMcpContext): UserStoreOwner | undefined {
+export function resolveRequestSub(ctx: FrontMcpContext, userStoreIssuer?: string): UserStoreOwner | undefined {
   const extra = ctx.authInfo?.extra as { user?: { sub?: unknown } } | undefined;
   const sub = extra?.user?.sub;
   if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
@@ -51,7 +51,7 @@ export function resolveRequestSub(ctx: FrontMcpContext): UserStoreOwner | undefi
     sub,
     resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>),
     tenantOf(ctx.authInfo),
-    typeof principalIssuer === 'string' ? principalIssuer : undefined,
+    typeof principalIssuer === 'string' && principalIssuer !== '' ? principalIssuer : userStoreIssuer,
   );
 }
 
@@ -82,8 +82,10 @@ export function createCredentialsProviders(opts: {
   signingSecret: string;
   basePath: string;
   resumeTtlMs?: number;
+  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
+  userStoreIssuer?: string;
 }): ProviderType[] {
-  const { vault, signingSecret, basePath, resumeTtlMs } = opts;
+  const { vault, signingSecret, basePath, resumeTtlMs, userStoreIssuer } = opts;
 
   // GLOBAL: the vault singleton (so other features can resolve it too).
   const vaultProvider: ProviderType = {
@@ -100,7 +102,7 @@ export function createCredentialsProviders(opts: {
     useFactory: (ctx: FrontMcpContext, logger: FrontMcpLogger) =>
       new CredentialsAccessorImpl({
         vault,
-        resolveSub: () => resolveRequestSub(ctx),
+        resolveSub: () => resolveRequestSub(ctx, userStoreIssuer),
         resolveAccount: () => {
           const user = ctx.authInfo?.user;
           return user?.sub ? connectAccountOf({ ...user, sub: user.sub }) : undefined;

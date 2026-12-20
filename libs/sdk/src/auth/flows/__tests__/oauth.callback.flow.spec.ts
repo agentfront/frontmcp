@@ -551,3 +551,66 @@ describe('OAuth Callback Flow — the session credential vault at sign-in', () =
     await adapter.disconnect();
   });
 });
+
+describe('OAuth Callback Flow — the app a sign-in was started at', () => {
+  async function seedPendingFor(scope: any, resource: string | undefined): Promise<string> {
+    const store = scope.auth.authorizationStore;
+    const pending = store.createPendingRecord({
+      clientId: 'local-client',
+      redirectUri: 'http://127.0.0.1:54321/callback',
+      scopes: ['openid'],
+      pkce: generatePkceChallenge('a'.repeat(64)),
+      state: 'xyz',
+      resource,
+    });
+    await store.storePendingAuthorization(bindSignin(pending, pending.id));
+    return pending.id;
+  }
+
+  async function submit(scope: any, pendingAuthId: string) {
+    const input = createMockHttpRequest({
+      headers: { cookie: signinCookie(pendingAuthId), host: 'gateway.example.com' },
+      method: 'GET',
+      path: '/payroll/oauth/callback',
+      query: { pending_auth_id: pendingAuthId, email: 'ada@example.com' },
+    });
+    const flow = new OauthCallbackFlow(createCallbackMetadata(), input as any, scope, jest.fn(), new Map());
+    return runFlowStages(flow, ['parseInput', 'validatePendingAuth']);
+  }
+
+  function payrollScope() {
+    const scope = createMockScopeEntry({ auth: { mode: 'local' } as any });
+    Object.assign(scope, { routeBase: '/payroll', fullPath: '/payroll' });
+    return scope;
+  }
+
+  it("refuses a sign-in started at another app's authorize endpoint", async () => {
+    const scope = payrollScope();
+    const pendingAuthId = await seedPendingFor(scope, 'https://gateway.example.com/desk');
+
+    const { output, state } = await submit(scope, pendingAuthId);
+
+    expect(output?.status).toBe(400);
+    expect(String(output?.body)).toContain('another app');
+    expect(state.userSub).toBeUndefined();
+  });
+
+  it("goes on with a sign-in started at this app's authorize endpoint, on any host", async () => {
+    const scope = payrollScope();
+    const pendingAuthId = await seedPendingFor(scope, 'http://127.0.0.1:3000/payroll/');
+
+    const { output, state } = await submit(scope, pendingAuthId);
+
+    expect(output).toBeUndefined();
+    expect(state.userSub).toBeDefined();
+  });
+
+  it('goes on with a sign-in stored before records named their resource', async () => {
+    const scope = payrollScope();
+    const pendingAuthId = await seedPendingFor(scope, undefined);
+
+    const { output } = await submit(scope, pendingAuthId);
+
+    expect(output).toBeUndefined();
+  });
+});

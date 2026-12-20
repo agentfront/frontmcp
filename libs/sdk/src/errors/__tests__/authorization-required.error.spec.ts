@@ -411,6 +411,30 @@ describe('AuthorizationRequiredError', () => {
         expect(mcpError.content[0].text).toContain('/oauth/authorize?app=slack');
       });
 
+      it('keeps the ticket of the link out of the text and in auth_url', () => {
+        const authUrl = 'https://example.com/oauth/authorize?app=slack&tool=slack%3Asend&ticket=signed-ticket';
+        const error = new AuthorizationRequiredError({ appId: 'slack', toolId: 'slack:send', authUrl });
+
+        const mcpError = error.toMcpError();
+
+        expect(mcpError.content[0].text).not.toContain('ticket');
+        expect(mcpError.content[0].text).toContain('https://example.com/oauth/authorize?app=slack&tool=slack%3Asend');
+        expect(error.getUserFacingMessage()).not.toContain('ticket');
+        expect(mcpError._meta.auth_url).toBe(authUrl);
+        expect(error.toAuthorizationRequiredData().auth_url).toBe(authUrl);
+      });
+
+      it('keeps the ticket out of the text of a path-only link', () => {
+        const error = new AuthorizationRequiredError({
+          appId: 'slack',
+          toolId: 'slack:send',
+          authUrl: '/oauth/authorize?app=slack&ticket=signed-ticket',
+        });
+
+        expect(error.toMcpError().content[0].text).toContain('/oauth/authorize?app=slack');
+        expect(error.toMcpError().content[0].text).not.toContain('ticket');
+      });
+
       it('should include authorization_required metadata with auth_url', () => {
         const error = new AuthorizationRequiredError({
           appId: 'slack',

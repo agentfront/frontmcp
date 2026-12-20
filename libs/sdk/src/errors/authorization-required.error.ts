@@ -130,6 +130,15 @@ export type AuthorizationRequiredMeta = z.infer<typeof authorizationRequiredMeta
 // Error Class
 // ============================================
 
+/** The link as text may show it: without the signed ticket, which only the client gets (`auth_url`). */
+function linkWithoutTicket(authUrl: string): string {
+  if (!URL.canParse(authUrl, 'http://placeholder.invalid')) return authUrl;
+  const url = new URL(authUrl, 'http://placeholder.invalid');
+  if (!url.searchParams.has('ticket')) return authUrl;
+  url.searchParams.delete('ticket');
+  return url.origin === 'http://placeholder.invalid' ? `${url.pathname}${url.search}` : url.toString();
+}
+
 /**
  * Error thrown when a tool's parent app requires authorization.
  * This enables progressive authorization where users can authorize apps
@@ -233,7 +242,7 @@ export class AuthorizationRequiredError extends PublicMcpError {
     // Build content text based on mode
     let contentText = this.getPublicMessage();
     if (this.supportsIncremental && this.authUrl) {
-      contentText += `\n\nTo authorize, click: ${this.authUrl}`;
+      contentText += `\n\nTo authorize, click: ${linkWithoutTicket(this.authUrl)}`;
     } else if (!this.supportsIncremental) {
       contentText += '\n\nPlease re-authenticate to access this tool.';
     }
@@ -313,7 +322,7 @@ export class AuthorizationRequiredError extends PublicMcpError {
    */
   getUserFacingMessage(): string {
     if (this.supportsIncremental && this.authUrl) {
-      return `${this.getPublicMessage()}\n\nClick here to authorize: ${this.authUrl}`;
+      return `${this.getPublicMessage()}\n\nClick here to authorize: ${linkWithoutTicket(this.authUrl)}`;
     }
     return `${this.getPublicMessage()}\n\nYou are not authorized to use this tool. Please re-authenticate to access it.`;
   }

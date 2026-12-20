@@ -253,6 +253,9 @@ describe('Progressive/Incremental Authorization E2E (orchestrated/local)', () =>
     expect(meta['app']).toBe(APP_TASKS);
     expect(typeof meta['auth_url']).toBe('string');
     expect(meta['supports_incremental']).toBe(true);
+    // The signed ticket goes to the client in auth_url, never into the text the model reads.
+    expect(ticketFromAuthUrl(meta['auth_url'] as string)).not.toBe('');
+    expect(JSON.stringify(tasksDenied.result?.content)).not.toContain('ticket');
 
     // 4. INCREMENTAL authorize app B (Tasks) by following the server-issued
     //    auth_url — its signed ticket carries the target app and the prior grant.
