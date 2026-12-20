@@ -243,6 +243,52 @@ describe('webhook channel without auth or verify', () => {
   });
 });
 
+describe('webhook channel and a body whose raw bytes the server does not keep', () => {
+  beforeEach(() => listen());
+
+  const text = 'status=failed';
+  const asText = { 'content-type': 'text/plain' };
+
+  it('answers 415 to a signed text/plain request instead of checking an empty body', async () => {
+    const timestamp = now();
+    const response = await post('/hooks/signed', text, {
+      ...asText,
+      'x-frontmcp-timestamp': timestamp,
+      'x-frontmcp-signature': signature(HMAC_SECRET, timestamp, text),
+    });
+
+    expect(response.status).toBe(415);
+    expect(received).toEqual([]);
+  });
+
+  it('answers 415 before verify runs', async () => {
+    const response = await post('/hooks/verified', text, asText);
+
+    expect(response.status).toBe(415);
+    expect(verified).toEqual([]);
+    expect(received).toEqual([]);
+  });
+
+  it('still delivers it with a bearer secret alone, or without auth or verify', async () => {
+    const bearer = await post('/hooks/bearer', text, { ...asText, authorization: `Bearer ${BEARER_SECRET}` });
+    const open = await post('/hooks/open', text, asText);
+
+    expect([bearer.status, open.status]).toEqual([200, 200]);
+    expect(received.map((entry) => entry.channel)).toEqual(['bearer', 'open']);
+  });
+
+  it('still checks a signed request without a body', async () => {
+    const timestamp = now();
+    const response = await fetch(`${base}/hooks/signed`, {
+      method: 'POST',
+      headers: { 'x-frontmcp-timestamp': timestamp, 'x-frontmcp-signature': signature(HMAC_SECRET, timestamp, '') },
+    });
+
+    expect(response.status).toBe(200);
+    expect(received.map((entry) => entry.channel)).toEqual(['signed']);
+  });
+});
+
 describe('webhook channel under throttle.global', () => {
   useMidRateLimitWindow(60_000);
 
