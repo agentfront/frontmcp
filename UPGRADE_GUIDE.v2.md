@@ -241,12 +241,12 @@ Find the entries of an area:
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214                                                                                                                                                 |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213                                              |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215                                     |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208                                                                                                                                                                            |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180                                                                                                                                                                   |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                          |
 | Skills                                                         | BC2-008                                                                                                                                                                                                       |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                 |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206                                                                                                    |
@@ -2376,6 +2376,29 @@ metrics: { enabled: true, auth: 'token' },
 
 **Verify:** the server starts (without `auth`: `METRICS_AUTH_REQUIRED`), and with `'token'` `/metrics` answers 401
 without the token and 200 with it.
+
+#### BC2-215: Remote apps in forward and mapped mode open one upstream session per caller
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-215-remote-apps-in-forward-and-mapped-mode-open-one-upstream-session-per-caller)
+
+**Applies when:** a remote app or `.remote()` entry has `remoteAuth` mode `'forward'` or `'mapped'` and does not set
+`transportOptions.protocolVersion: '2026-07-28'`. 1.15 logs `over the stateful MCP protocol: one upstream session` at
+startup for each such app:
+
+```bash
+rg -n -uu -g '!node_modules' "mode:\s*['\"](forward|mapped)"
+```
+
+**Change:** nothing for most servers. Give every caller of a forward remote a token (an anonymous caller now gets
+`RemoteAuthError`), make a mapper give credentials to every caller it serves, set `remoteAuth.maxSessions` when more
+than 100 callers use one remote at once, and raise the remote's own session limit if it caps them:
+
+```ts
+App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSessions: 500 } }),
+```
+
+**Verify:** two signed-in callers reach two sessions at the remote (its logs show two `initialize` requests, each with
+its caller's credentials), and a forward call without a token fails with `RemoteAuthError`.
 
 ### Removals
 

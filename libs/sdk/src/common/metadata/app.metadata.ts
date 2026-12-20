@@ -424,7 +424,8 @@ export type RemoteAuthConfig =
   | {
       /**
        * Forward gateway user's token to remote server.
-       * Enables remote authorization decisions based on gateway user.
+       * Enables remote authorization decisions based on gateway user. Each caller gets its own upstream session,
+       * and a call without a token to forward fails with `RemoteAuthError`.
        */
       mode: 'forward';
       /**
@@ -435,14 +436,24 @@ export type RemoteAuthConfig =
        * Header name to use (default: 'Authorization')
        */
       headerName?: string;
+      /**
+       * Upstream sessions kept open, one per caller, on a remote served over session transports. The least recently
+       * used one is closed past it. Default: 100.
+       */
+      maxSessions?: number;
     }
   | {
       /**
        * Map each caller's auth info to the credentials sent with that caller's calls. A mapper that
-       * throws fails the call with `RemoteAuthError`.
+       * throws, or gives no credentials, fails the call with `RemoteAuthError`.
        */
       mode: 'mapped';
       mapper: (authInfo: AuthInfo | undefined) => RemoteStaticCredentials | Promise<RemoteStaticCredentials>;
+      /**
+       * Upstream sessions kept open, one per caller, on a remote served over session transports. The least recently
+       * used one is closed past it. Default: 100.
+       */
+      maxSessions?: number;
     }
   | {
       /**
@@ -657,12 +668,14 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
     mode: z.literal('forward'),
     tokenClaim: z.string().optional(),
     headerName: z.string().optional(),
+    maxSessions: z.number().int().positive().optional(),
   }),
   z.object({
     mode: z.literal('mapped'),
     mapper: z.custom<Extract<RemoteAuthConfig, { mode: 'mapped' }>['mapper']>((value) => typeof value === 'function', {
       message: 'remoteAuth.mapper must be a function',
     }),
+    maxSessions: z.number().int().positive().optional(),
   }),
   z
     .object({

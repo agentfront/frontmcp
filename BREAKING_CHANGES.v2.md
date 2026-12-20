@@ -3340,3 +3340,25 @@ metrics: { enabled: true, auth: 'token' },
 ```
 
 **Automatic fix:** no
+
+## BC2-215: Remote apps in forward and mapped mode open one upstream session per caller
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a remote app or `.remote()` entry with `remoteAuth: { mode: 'forward' }` or `{ mode: 'mapped' }` over the session transports (the default `protocolVersion`, or `'auto'` falling back to it) opens one session at the remote when the server starts and sends every caller's calls on it, each with that caller's credentials, so whatever the remote keeps per session (session memory, subscriptions, log level, pending requests) is shared by all callers. A forward call whose caller has no token, or whose `tokenClaim` is missing, is sent on that session with no credentials. 1.15 warns once per app at startup (`Remote app <id> uses remoteAuth 'forward' over the stateful MCP protocol: one upstream session ...`). In 2.0 each caller gets its own upstream session, opened on its first call with its credentials (`initialize` included); the session the server opens at startup, without caller credentials, only lists the remote's tools, resources and prompts and checks its health. A caller is its signed-in identity (issuer, subject and tenant), or its session when it is anonymous, together with the credentials it sends, so a renewed token opens a new session. Each remote keeps at most `remoteAuth.maxSessions` of them (default 100): past it, the least recently used one is ended at the remote (`DELETE` with its credentials) and closed, and its caller's next call opens a new one. A forward call without a token to forward, and a mapped call whose mapper gives no credentials (an empty `value`), fail with `RemoteAuthError` and send nothing. Unchanged: `static`, `oauth` and `wag` remotes, and remotes on protocol `'2026-07-28'`, which has no sessions. To prepare: make sure every caller of a forward or mapped remote has a credential (an anonymous caller of a forward remote now gets `RemoteAuthError`), set `maxSessions` to the number of callers active at once, and raise the remote's own session limit if it has one. Verify: two callers reach two sessions at the remote.
+
+**Before:**
+
+```typescript
+// 1.x: one upstream session carries every caller's calls
+App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward' } }),
+```
+
+**After:**
+
+```typescript
+// 2.0: one upstream session per caller, at most maxSessions per remote (default 100)
+App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSessions: 500 } }),
+```
+
+**Automatic fix:** no

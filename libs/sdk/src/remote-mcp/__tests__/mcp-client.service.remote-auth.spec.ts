@@ -13,6 +13,7 @@ interface RecordedRequest {
   method: string;
   authorization: string | null;
   apiKey: string | null;
+  sessionId: string | null;
 }
 
 function jwt(payload: Record<string, unknown>): string {
@@ -23,15 +24,18 @@ function jwt(payload: Record<string, unknown>): string {
 function fakeMcpServer(options: { failCallsBeforeSuccess?: number; failWithStatus?: number; hang?: boolean } = {}) {
   const requests: RecordedRequest[] = [];
   let failuresLeft = options.failCallsBeforeSuccess ?? 0;
+  let sessionsOpened = 0;
   const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
-    if (init?.method !== 'POST') return new Response(null, { status: 405 });
-    const message = JSON.parse(String(init.body)) as { id?: number; method: string };
-    const headers = new Headers(init.headers);
-    requests.push({
-      method: message.method,
+    const headers = new Headers(init?.headers);
+    const recorded = {
       authorization: headers.get('authorization'),
       apiKey: headers.get('x-api-key'),
-    });
+      sessionId: headers.get('mcp-session-id'),
+    };
+    if (init?.method === 'DELETE') requests.push({ method: 'DELETE', ...recorded });
+    if (init?.method !== 'POST') return new Response(null, { status: 405 });
+    const message = JSON.parse(String(init.body)) as { id?: number; method: string };
+    requests.push({ method: message.method, ...recorded });
     if (message.id === undefined) return new Response(null, { status: 202 });
     if (message.method === 'tools/call' && failuresLeft-- > 0) {
       if (options.hang) return new Promise<Response>(() => undefined);
@@ -48,9 +52,10 @@ function fakeMcpServer(options: { failCallsBeforeSuccess?: number; failWithStatu
       'tools/call': { content: [{ type: 'text', text: 'ok' }] },
     };
     const result = results[message.method] ?? { resources: [], resourceTemplates: [], prompts: [] };
+    const sessionId = message.method === 'initialize' ? `session-${++sessionsOpened}` : recorded.sessionId;
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }), {
       status: 200,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(sessionId && { 'mcp-session-id': sessionId }) },
     });
   });
   return { requests, fetchMock };
@@ -137,17 +142,103 @@ describe('McpClientService — remoteAuth and retries', () => {
     }
   });
 
-  it("forwards the caller's token on its own calls only", async () => {
+  it("forwards the caller's token on its own session only", async () => {
     const { requests } = fakeMcpServer();
     await service.connect(connectRequest({ auth: { mode: 'forward' } }));
+    const connectRequests = requests.length;
 
     await service.callTool('upstream', 'echo', {}, { authInfo: { token: 'user-token' } });
 
-    const call = requests.find((request) => request.method === 'tools/call');
-    expect(call?.authorization).toBe('Bearer user-token');
-    expect(requests.filter((request) => request.method !== 'tools/call').map((r) => r.authorization)).toEqual(
-      requests.filter((request) => request.method !== 'tools/call').map(() => null),
+    const ownSession = requests.slice(connectRequests);
+    expect(ownSession.map((request) => request.method)).toEqual([
+      'initialize',
+      'notifications/initialized',
+      'tools/call',
+    ]);
+    expect(ownSession.map((request) => request.authorization)).toEqual(ownSession.map(() => 'Bearer user-token'));
+    expect(requests.slice(0, connectRequests).map((request) => request.authorization)).toEqual(
+      requests.slice(0, connectRequests).map(() => null),
     );
+  });
+
+  it.each([
+    ['forward', { mode: 'forward' as const }, (caller: string) => ({ authInfo: { token: `token-${caller}` } })],
+    [
+      'mapped',
+      {
+        mode: 'mapped' as const,
+        mapper: (authInfo?: { clientId: string }) => ({ type: 'apiKey' as const, value: `key-${authInfo?.clientId}` }),
+      },
+      (caller: string) => ({ authInfo: { clientId: caller } }),
+    ],
+  ])('in %s mode, gives each caller an upstream session of its own and keeps it', async (_mode, auth, callerOf) => {
+    const { requests } = fakeMcpServer();
+    await service.connect(connectRequest({ auth: auth as McpConnectRequest['auth'] }));
+    const sharedSession = requests[0].sessionId ?? requests.find((request) => request.sessionId)?.sessionId;
+
+    await service.callTool('upstream', 'echo', {}, callerOf('ada'));
+    await service.callTool('upstream', 'echo', {}, callerOf('bob'));
+    await service.callTool('upstream', 'echo', {}, callerOf('ada'));
+
+    const calls = requests.filter((request) => request.method === 'tools/call').map((request) => request.sessionId);
+    expect(calls[0]).toEqual(calls[2]);
+    expect(new Set([calls[0], calls[1], sharedSession]).size).toBe(3);
+    expect(requests.filter((request) => request.method === 'initialize')).toHaveLength(3);
+  });
+
+  it('closes the least recently used caller session past remoteAuth.maxSessions', async () => {
+    const { requests } = fakeMcpServer();
+    await service.connect(connectRequest({ auth: { mode: 'forward', maxSessions: 2 } }));
+    const caller = (name: string) => ({ authInfo: { token: `token-${name}` } });
+
+    await service.callTool('upstream', 'echo', {}, caller('ada'));
+    await service.callTool('upstream', 'echo', {}, caller('bob'));
+    await service.callTool('upstream', 'echo', {}, caller('ada'));
+    await service.callTool('upstream', 'echo', {}, caller('cy'));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const sessionOf = (token: string) =>
+      requests.find((request) => request.method === 'tools/call' && request.authorization === `Bearer ${token}`)
+        ?.sessionId;
+    const ended = requests.filter((request) => request.method === 'DELETE');
+    expect(ended).toEqual([
+      expect.objectContaining({ sessionId: sessionOf('token-bob'), authorization: 'Bearer token-bob' }),
+    ]);
+    await service.callTool('upstream', 'echo', {}, caller('ada'));
+    expect(requests.filter((request) => request.method === 'initialize')).toHaveLength(4);
+  });
+
+  it('fails a forward call without a caller token instead of sending it on a shared session', async () => {
+    const { requests } = fakeMcpServer();
+    await service.connect(connectRequest({ auth: { mode: 'forward' } }));
+
+    await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow(RemoteAuthError);
+    await expect(service.readResource('upstream', 'res://x', { authInfo: {} })).rejects.toThrow(
+      'the caller has no token to forward',
+    );
+    expect(requests.filter((request) => request.method === 'tools/call')).toEqual([]);
+  });
+
+  it('fails a mapped call whose mapper gives no credentials', async () => {
+    fakeMcpServer();
+    const mapper = () => ({ type: 'bearer' as const, value: '' });
+    await service.connect(connectRequest({ auth: { mode: 'mapped', mapper } }));
+
+    await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow(
+      'the remoteAuth mapper gave no credentials for the caller',
+    );
+  });
+
+  it('closes every caller session when the remote disconnects', async () => {
+    const { requests } = fakeMcpServer();
+    await service.connect(connectRequest({ auth: { mode: 'forward' } }));
+    await service.callTool('upstream', 'echo', {}, { authInfo: { token: 'user-token' } });
+
+    await service.disconnect('upstream');
+
+    expect(requests.filter((request) => request.method === 'DELETE')).toEqual([
+      expect.objectContaining({ authorization: 'Bearer user-token' }),
+    ]);
   });
 
   it('forwards one claim of the caller token with tokenClaim, under headerName', async () => {

@@ -200,11 +200,15 @@ export type McpRemoteAuthConfig =
       tokenClaim?: string;
       /** Header name to use (default: 'Authorization') */
       headerName?: string;
+      /** Upstream sessions kept open, one per caller; the least recently used is closed past it (default: 100) */
+      maxSessions?: number;
     }
   | {
       /** Map gateway auth info to remote credentials */
       mode: 'mapped';
       mapper: (authInfo: AuthInfo | undefined) => McpStaticCredentials | Promise<McpStaticCredentials>;
+      /** Upstream sessions kept open, one per caller; the least recently used is closed past it (default: 100) */
+      maxSessions?: number;
     }
   | {
       /**
