@@ -180,7 +180,7 @@ describe('createFetchHandler() with several scopes', () => {
       info: { name: 'split-fetch-metrics', version: '1.0.0' },
       apps: [BillingApp, MetricsApp],
       splitByApp: true,
-      metrics: { enabled: true },
+      metrics: { enabled: true, auth: 'public' },
       logging: { level: LogLevel.Off },
     });
 

@@ -28,7 +28,7 @@ function config(ipFilter: Record<string, unknown>): FrontMcpConfigInput {
     info: { name: 'metrics-ip-filter', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
-    metrics: { enabled: true },
+    metrics: { enabled: true, auth: 'public' },
     throttle: { enabled: true, ipFilter },
   } as FrontMcpConfigInput;
 }
@@ -57,7 +57,7 @@ describe('throttle.ipFilter on /metrics', () => {
         const runFlow = jest.spyOn(scope, 'runFlow');
         const env = { METRICS_KV: { name: 'kv' } };
 
-        const metricsConfig = { enabled: true };
+        const metricsConfig = { enabled: true, auth: 'public' as const };
         const metrics = {
           service: new MetricsService(metricsConfig, undefined, { snapshotSource: () => [] }),
           config: metricsConfig,

@@ -1,6 +1,6 @@
 import { metricsOptionsSchema } from '../../common/types/options/metrics';
 import { EVENT_COUNTERS } from '../../event/delivery/event-metrics';
-import { MetricsPathConflictError, MetricsTokenNotConfiguredError } from '../metrics.errors';
+import { MetricsAuthRequiredError, MetricsPathConflictError, MetricsTokenNotConfiguredError } from '../metrics.errors';
 import { createProcessStatsCollectorIfEnabled, MetricsService } from '../metrics.service';
 
 describe('MetricsService (issue #397)', () => {
@@ -8,13 +8,13 @@ describe('MetricsService (issue #397)', () => {
     it.each(['/mcp', '/sse', '/messages', '/mcp/streamable'])(
       'throws MetricsPathConflictError when path is %s',
       (path) => {
-        expect(() => new MetricsService({ enabled: true, path })).toThrow(MetricsPathConflictError);
+        expect(() => new MetricsService({ enabled: true, auth: 'public', path })).toThrow(MetricsPathConflictError);
       },
     );
 
     it('accepts non-MCP paths', () => {
-      expect(() => new MetricsService({ enabled: true, path: '/metrics' })).not.toThrow();
-      expect(() => new MetricsService({ enabled: true, path: '/internal/metrics' })).not.toThrow();
+      expect(() => new MetricsService({ enabled: true, auth: 'public', path: '/metrics' })).not.toThrow();
+      expect(() => new MetricsService({ enabled: true, auth: 'public', path: '/internal/metrics' })).not.toThrow();
     });
   });
 
@@ -22,6 +22,13 @@ describe('MetricsService (issue #397)', () => {
     const origEnv = { ...process.env };
     afterEach(() => {
       process.env = { ...origEnv };
+    });
+
+    it('refuses to start without metrics.auth, naming the option and its values', () => {
+      process.env['FRONTMCP_METRICS_TOKEN'] = 'sekret';
+      const config = metricsOptionsSchema.parse({ enabled: true });
+      expect(() => new MetricsService(config)).toThrow(MetricsAuthRequiredError);
+      expect(() => new MetricsService(config)).toThrow(/metrics\.auth is not set.*"token".*"public"/);
     });
 
     it("throws MetricsTokenNotConfiguredError when auth='token' and env var is unset", () => {
@@ -53,7 +60,7 @@ describe('MetricsService (issue #397)', () => {
 
   describe('authorize()', () => {
     it("returns 200 for any header when auth='public'", () => {
-      const service = new MetricsService({ enabled: true });
+      const service = new MetricsService({ enabled: true, auth: 'public' });
       expect(service.authorize(undefined)).toBe(200);
       expect(service.authorize('Bearer anything')).toBe(200);
     });
@@ -97,7 +104,7 @@ describe('MetricsService (issue #397)', () => {
 
   describe('getMetrics() with injected snapshotSource', () => {
     it('renders Prometheus format by default with the canonical Content-Type', () => {
-      const service = new MetricsService({ enabled: true }, undefined, {
+      const service = new MetricsService({ enabled: true, auth: 'public' }, undefined, {
         snapshotSource: () => [{ name: 'tool_calls_total', count: 7, attributes: { tool: 'echo' } }],
       });
       const result = service.getMetrics();
@@ -107,7 +114,7 @@ describe('MetricsService (issue #397)', () => {
     });
 
     it("renders JSON when format='json'", () => {
-      const service = new MetricsService({ enabled: true, format: 'json' }, undefined, {
+      const service = new MetricsService({ enabled: true, auth: 'public', format: 'json' }, undefined, {
         snapshotSource: () => [{ name: 'tool_calls_total', count: 1, attributes: {} }],
       });
       const result = service.getMetrics();
@@ -117,7 +124,7 @@ describe('MetricsService (issue #397)', () => {
     });
 
     it('applies include[] filter to counters (skills only)', () => {
-      const service = new MetricsService({ enabled: true, include: ['skills'] }, undefined, {
+      const service = new MetricsService({ enabled: true, auth: 'public', include: ['skills'] }, undefined, {
         snapshotSource: () => [
           { name: 'frontmcp_skills_bundle_pulls_total', count: 1, attributes: {} },
           { name: 'frontmcp_tool_calls_total', count: 1, attributes: {} },
@@ -132,7 +139,7 @@ describe('MetricsService (issue #397)', () => {
 
     it("drops gauges entirely when include[] does not contain 'process'", () => {
       const service = new MetricsService(
-        { enabled: true, include: ['skills'] },
+        { enabled: true, auth: 'public', include: ['skills'] },
         {
           collect: () => [{ name: 'frontmcp_process_uptime_seconds', value: 10 }],
           close: () => undefined,
@@ -145,7 +152,7 @@ describe('MetricsService (issue #397)', () => {
 
     it("keeps process gauges when include[] contains 'process'", () => {
       const service = new MetricsService(
-        { enabled: true, include: ['process'] },
+        { enabled: true, auth: 'public', include: ['process'] },
         {
           collect: () => [{ name: 'frontmcp_process_uptime_seconds', value: 99 }],
           close: () => undefined,
@@ -158,10 +165,10 @@ describe('MetricsService (issue #397)', () => {
 
     it("serves the event-loop stall counter under the 'process' category", () => {
       const stall = { name: 'frontmcp_event_loop_stall_seconds_total', count: 0.6, attributes: {} };
-      const kept = new MetricsService({ enabled: true, include: ['process'] }, undefined, {
+      const kept = new MetricsService({ enabled: true, auth: 'public', include: ['process'] }, undefined, {
         snapshotSource: () => [stall],
       });
-      const dropped = new MetricsService({ enabled: true, include: ['tools'] }, undefined, {
+      const dropped = new MetricsService({ enabled: true, auth: 'public', include: ['tools'] }, undefined, {
         snapshotSource: () => [stall],
       });
 
@@ -172,8 +179,10 @@ describe('MetricsService (issue #397)', () => {
     it("serves every event counter under the 'events' category", () => {
       const eventCounters = Object.values(EVENT_COUNTERS).map((name) => ({ name, count: 2, attributes: {} }));
       const include = metricsOptionsSchema.parse({ enabled: true, include: ['events'] }).include;
-      const kept = new MetricsService({ enabled: true, include }, undefined, { snapshotSource: () => eventCounters });
-      const dropped = new MetricsService({ enabled: true, include: ['process'] }, undefined, {
+      const kept = new MetricsService({ enabled: true, auth: 'public', include }, undefined, {
+        snapshotSource: () => eventCounters,
+      });
+      const dropped = new MetricsService({ enabled: true, auth: 'public', include: ['process'] }, undefined, {
         snapshotSource: () => eventCounters,
       });
 

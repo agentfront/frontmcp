@@ -667,9 +667,9 @@ export interface FrontMcpBaseMetadata {
    * `@frontmcp/observability`, so counters emitted via `createCounter()`
    * are scraped without needing an OTel push pipeline.
    *
-   * @example Enable with defaults
+   * @example Enable, open to anyone who reaches the listener (`auth` is required)
    * ```typescript
-   * metrics: { enabled: true }
+   * metrics: { enabled: true, auth: 'public' }
    * ```
    *
    * @example Token-gated for internet-exposed deployments

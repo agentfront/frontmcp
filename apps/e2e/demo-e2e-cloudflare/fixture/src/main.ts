@@ -38,7 +38,7 @@ class CfWorkerApp {}
   // tasks.redis or leave them off.)
   tasks: { enabled: false },
   // The SDK loads @frontmcp/observability lazily; the worker entry must bundle it (#768).
-  metrics: { enabled: true },
+  metrics: { enabled: true, auth: 'public' },
 })
 class CfWorkerServer {}
 

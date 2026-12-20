@@ -47,7 +47,7 @@ class CiApp {}
     'claude-code': { structured: 'only' },
     'rust-mcp-*': { annotations: 'no-numbers' },
   },
-  metrics: { enabled: true },
+  metrics: { enabled: true, auth: 'token' },
 })
 class Server {}
 ```
@@ -68,7 +68,7 @@ A `list_builds` call with `{ "limit": 2 }` from Claude Code is answered with:
 ```
 
 ```bash
-curl -s http://localhost:3000/metrics | grep frontmcp_tool_answer_duplicated_bytes_total
+curl -s -H "Authorization: Bearer $FRONTMCP_METRICS_TOKEN" http://localhost:3000/metrics | grep frontmcp_tool_answer_duplicated_bytes_total
 # frontmcp_tool_answer_duplicated_bytes_total{client="claude-code",tool="ci:list_builds"} 0
 ```
 

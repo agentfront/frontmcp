@@ -18,7 +18,7 @@ export type MetricsFormat = 'prometheus' | 'json';
 /**
  * Authentication shape for the /metrics endpoint.
  *
- * - `'public'` — no auth (cluster-local convention, the default).
+ * - `'public'` — no auth: anyone who reaches the listener reads the scrape. Set it explicitly.
  * - `'token'` — `Authorization: Bearer <token>` required. The token is read
  *   from `process.env[tokenEnv]` at startup; if the env var is unset, the
  *   service constructor throws so misconfig is loud.
@@ -79,18 +79,18 @@ export interface MetricsProcessOptionsInterface {
  * When enabled, the endpoint:
  * - Lives on the same HTTP listener as MCP traffic and `/healthz`.
  * - Defaults to Prometheus text format at `GET /metrics`.
- * - Is `auth: 'public'` by default (cluster-local convention) — switch to
- *   `auth: 'token'` for any internet-exposed deployment.
+ * - Needs `auth`: `'token'`, `{ token }`, or an explicit `'public'`. Without it
+ *   the server does not start (`METRICS_AUTH_REQUIRED`).
  * - Re-uses `@frontmcp/observability`'s in-memory counter snapshot store, so
  *   counters emitted by `createCounter()` are visible without standing up
  *   an OTel push pipeline.
  *
- * @example Enable with defaults
+ * @example Enable, open to anyone who reaches the listener
  * ```typescript
  * @FrontMcp({
  *   info: { name: 'my-server', version: '1.0.0' },
  *   apps: [MyApp],
- *   metrics: { enabled: true },
+ *   metrics: { enabled: true, auth: 'public' },
  * })
  * ```
  *
@@ -110,6 +110,7 @@ export interface MetricsProcessOptionsInterface {
  * @FrontMcp({
  *   metrics: {
  *     enabled: true,
+ *     auth: 'token',
  *     include: ['process'],
  *   },
  * })
@@ -141,12 +142,10 @@ export interface MetricsOptionsInterface {
   format?: MetricsFormat;
 
   /**
-   * Authentication policy. `'public'` is the default to match the
-   * cluster-local convention; switch to `'token'` for any internet-exposed
-   * deployment. When `'token'`, the token is read from
-   * `process.env[tokenEnv]` (default env var: `FRONTMCP_METRICS_TOKEN`).
-   *
-   * @default 'public'
+   * Who may read the scrape; required when `enabled` is true. `'token'` reads the
+   * bearer token from `process.env[tokenEnv]` (default env var:
+   * `FRONTMCP_METRICS_TOKEN`), `{ token }` takes it inline, and `'public'`
+   * serves the scrape to anyone who reaches the listener.
    */
   auth?: MetricsAuth;
 

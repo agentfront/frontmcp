@@ -62,7 +62,7 @@ Each key is a glob of `clientInfo.name` (`*` any characters, `?` one), matched w
 
 ## Measuring the duplicate
 
-With `metrics: { enabled: true }`, `/metrics` counts per tool and per client platform the bytes each answer takes, an estimate of its tokens (bytes / 4), and the bytes of text that repeat `structuredContent` (`frontmcp_tool_answer_duplicated_bytes_total`). Compare a client's counters before and after giving it a profile. See `frontmcp-observability` → `metrics-endpoint`.
+With metrics on (`metrics.enabled`, with `metrics.auth`), `/metrics` counts per tool and per client platform the bytes each answer takes, an estimate of its tokens (bytes / 4), and the bytes of text that repeat `structuredContent` (`frontmcp_tool_answer_duplicated_bytes_total`). Compare a client's counters before and after giving it a profile. See `frontmcp-observability` → `metrics-endpoint`.
 
 ## Verification Checklist
 

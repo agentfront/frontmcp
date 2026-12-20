@@ -24,7 +24,7 @@ export const metricsOptionsSchema = z.object({
     .union([z.literal('prometheus'), z.literal('json')])
     .optional()
     .default('prometheus'),
-  auth: metricsAuthSchema.optional().default('public'),
+  auth: metricsAuthSchema.optional(),
   tokenEnv: z.string().optional().default('FRONTMCP_METRICS_TOKEN'),
   include: z
     .array(
@@ -52,12 +52,11 @@ export const metricsOptionsSchema = z.object({
  */
 export const DEFAULT_METRICS_OPTIONS: Pick<
   Required<MetricsOptionsInterface>,
-  'enabled' | 'path' | 'format' | 'auth' | 'tokenEnv'
+  'enabled' | 'path' | 'format' | 'tokenEnv'
 > = {
   enabled: false,
   path: '/metrics',
   format: 'prometheus',
-  auth: 'public',
   tokenEnv: 'FRONTMCP_METRICS_TOKEN',
 };
 

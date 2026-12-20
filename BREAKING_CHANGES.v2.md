@@ -3318,3 +3318,25 @@ events: { publishEndpoint: { enabled: true, authorities: 'publisher', crossTenan
 ```
 
 **Automatic fix:** no
+
+## BC2-214: metrics.auth is required when metrics are on
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x `metrics: { enabled: true }` without `auth` serves `/metrics` to anyone who reaches the listener, as `auth` defaults to `'public'`: tool names (hidden ones included), call and error counts, session counts and process figures. In 2.0 `metrics.auth` has no default, and a server with metrics on and no `auth` refuses to start with `MetricsAuthRequiredError` (`METRICS_AUTH_REQUIRED`), whose message names `metrics.auth` and its values. `DEFAULT_METRICS_OPTIONS` no longer has `auth`. Unchanged: metrics stay off by default; `auth: 'token'` with the token in `FRONTMCP_METRICS_TOKEN` (or the variable `metrics.tokenEnv` names), `auth: { token }` and an explicit `auth: 'public'` work as in 1.x. To prepare: set `metrics.auth` wherever `metrics.enabled` is true: `'token'` for a listener others can reach, `'public'` only where the network already limits who scrapes. Verify: the server starts, and `/metrics` answers 401 without the token when `auth` is `'token'`.
+
+**Before:**
+
+```typescript
+// 1.x: /metrics answers every caller
+metrics: { enabled: true },
+```
+
+**After:**
+
+```typescript
+// 2.0: refuses to start without auth (METRICS_AUTH_REQUIRED); the token is in FRONTMCP_METRICS_TOKEN
+metrics: { enabled: true, auth: 'token' },
+```
+
+**Automatic fix:** no

@@ -12,7 +12,7 @@ const handler = await FrontMcpInstance.createFetchHandler({
   info: { name: 'esm-metrics', version: '1.0.0' },
   apps: [DeskApp],
   logging: { level: LogLevel.Off },
-  metrics: { enabled: true },
+  metrics: { enabled: true, auth: 'public' },
 });
 
 createCounter('desk_esm_orders_total', 'Orders counted in an ES-module project').inc(3);

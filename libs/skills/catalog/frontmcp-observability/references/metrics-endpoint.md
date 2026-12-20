@@ -5,7 +5,7 @@ description: Configure the off-by-default /metrics endpoint that exposes process
 
 # /metrics Endpoint (issue #397)
 
-Expose process metrics (CPU, RSS, heap, event-loop lag) and every framework counter (`frontmcp_skills_*_total`, plus any counter emitted via `createCounter()`) as a Prometheus scrape endpoint on the same HTTP listener as `/healthz`. The endpoint is **OFF by default** — turn it on with `metrics: { enabled: true }`.
+Expose process metrics (CPU, RSS, heap, event-loop lag) and every framework counter (`frontmcp_skills_*_total`, plus any counter emitted via `createCounter()`) as a Prometheus scrape endpoint on the same HTTP listener as `/healthz`. The endpoint is **OFF by default** — turn it on with `metrics: { enabled: true, auth }`: `auth` is required whenever the endpoint is on.
 
 ## When to use
 
@@ -14,7 +14,7 @@ Expose process metrics (CPU, RSS, heap, event-loop lag) and every framework coun
 - On-call engineers need `curl :PORT/metrics | grep event_loop` without installing cluster-side tooling first.
 - The host wants both push (via OTel `MeterProvider`) and pull (this endpoint) — they read from the same in-memory counter store, so values stay consistent.
 
-## Enable with defaults
+## Enable
 
 ```typescript
 import { FrontMcp } from '@frontmcp/sdk';
@@ -22,10 +22,12 @@ import { FrontMcp } from '@frontmcp/sdk';
 @FrontMcp({
   info: { name: 'my-server', version: '1.0.0' },
   apps: [MyApp],
-  metrics: { enabled: true },
+  metrics: { enabled: true, auth: 'public' }, // or 'token' (FRONTMCP_METRICS_TOKEN) / { token }
 })
 class Server {}
 ```
+
+Without `auth` the server does not start: `MetricsAuthRequiredError` (`METRICS_AUTH_REQUIRED`) names `metrics.auth` and its values.
 
 Then scrape: `curl http://localhost:3000/metrics` (the default port is `PORT`, else 3000) — Content-Type is the canonical Prometheus `text/plain; version=0.0.4; charset=utf-8`.
 
@@ -41,7 +43,7 @@ On Cloudflare Workers `require()` cannot reach bundled modules, so `frontmcp bui
     enabled: true,                       // default: false
     path: '/metrics',                    // default: '/metrics'
     format: 'prometheus',                // 'prometheus' | 'json'
-    auth: 'public',                      // 'public' | 'token' | { token: string }
+    auth: 'token',                       // required: 'public' | 'token' | { token: string }
     tokenEnv: 'FRONTMCP_METRICS_TOKEN',  // env var read at startup when auth: 'token'
     include: ['process', 'skills'],      // optional category filter
     process: {
@@ -158,7 +160,7 @@ Keep label values bounded (status codes, enum members, tool names) — unbounded
 
 | Pattern           | Correct                                                                         | Incorrect                                                     | Why                                                                                                           |
 | ----------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Enable endpoint   | `metrics: { enabled: true }`                                                    | Omit `metrics:` and hope it's on                              | The endpoint is opt-in; default is OFF for security                                                           |
+| Enable endpoint   | `metrics: { enabled: true, auth: 'token' }`                                     | Omit `metrics:` and hope it's on                              | The endpoint is opt-in; default is OFF for security                                                           |
 | Internet exposure | `metrics: { enabled: true, auth: 'token', tokenEnv: 'FRONTMCP_METRICS_TOKEN' }` | `metrics: { enabled: true, auth: 'public' }` on a public host | `auth: 'public'` is for cluster-local convention only                                                         |
 | Custom counters   | `createCounter('foo_total').inc(1, { status: 'ok' })`                           | `prom-client` `new Counter({...})`                            | The framework reads from `@frontmcp/observability`'s in-memory store; only `createCounter()` flows through it |
 | Label cardinality | `{ status: 'ok' \| 'error' }`                                                   | `{ user_id: '<jwt-sub>' }`                                    | Unbounded label values blow up the timeseries count                                                           |
@@ -167,7 +169,7 @@ Keep label values bounded (status codes, enum members, tool names) — unbounded
 
 ### Configuration
 
-- [ ] `metrics: { enabled: true }` is set in `@FrontMcp({ ... })`
+- [ ] `metrics: { enabled: true, auth }` is set in `@FrontMcp({ ... })`
 - [ ] For internet-exposed deployments, `auth: 'token'` + `tokenEnv` are set AND the env var is exported in the deployment
 - [ ] `metrics.path` does NOT start with `/mcp`, `/sse`, or `/messages`
 - [ ] If using `include[]`, every category name is from the enum (`process` | `tools` | `resources` | `http` | `storage` | `skills` | `auth` | `sessions` | `events`). FrontMCP counts the `skills` counters, the `tools` answer-cost counters and the `events` counters (`frontmcp_events_*`; up to 1.12.0 no category covered them, so `include` dropped them) itself (no request, error or duration counters), so `http` and the rest match the counters you create with their prefixes (`frontmcp_http_`, …)
@@ -185,7 +187,8 @@ Keep label values bounded (status codes, enum members, tool names) — unbounded
 
 | Problem                                                 | Cause                                                                                                          | Solution                                                                                             |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `GET /metrics` returns 404                              | `metrics.enabled` is `false` (default)                                                                         | Set `metrics: { enabled: true }`                                                                     |
+| `GET /metrics` returns 404                              | `metrics.enabled` is `false` (default)                                                                         | Set `metrics: { enabled: true, auth: 'token' }`                                                      |
+| Server throws `MetricsAuthRequiredError` at boot        | `metrics.enabled` is `true` and `metrics.auth` is not set                                                      | Set `auth` to `'token'`, `{ token: '...' }` or `'public'`                                            |
 | Server throws `MetricsTokenNotConfiguredError` at boot  | `auth: 'token'` set but the env var is empty                                                                   | Export the env var, or switch `auth` to `'public'` / `{ token: '...' }`                              |
 | Server throws `MetricsPathConflictError` at boot        | `metrics.path` starts with `/mcp`, `/sse`, or `/messages`                                                      | Pick a non-MCP path like `/metrics` or `/internal/metrics`                                           |
 | Custom `createCounter()` values missing from the scrape | Counter was created on a different `@frontmcp/observability` module instance (e.g. duplicated in node_modules) | Ensure single `@frontmcp/observability` install via `yarn dedupe` / `npm ls @frontmcp/observability` |
@@ -193,9 +196,9 @@ Keep label values bounded (status codes, enum members, tool names) — unbounded
 
 ## Examples
 
-| Example                                                                              | Level | Description                                                          |
-| ------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------- |
-| [`enable-metrics-endpoint`](../examples/metrics-endpoint/enable-metrics-endpoint.md) | Basic | Turn on the /metrics endpoint with defaults and scrape it with curl. |
+| Example                                                                              | Level | Description                                                                  |
+| ------------------------------------------------------------------------------------ | ----- | ---------------------------------------------------------------------------- |
+| [`enable-metrics-endpoint`](../examples/metrics-endpoint/enable-metrics-endpoint.md) | Basic | Turn on the /metrics endpoint behind a bearer token and scrape it with curl. |
 
 ## Accessing This Skill
 

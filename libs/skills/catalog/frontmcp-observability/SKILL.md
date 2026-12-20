@@ -197,9 +197,9 @@ Each reference has matching examples under [`examples/<reference>/`](./examples/
 
 ### `metrics-endpoint`
 
-| Example                                                                             | Level | Description                                                          |
-| ----------------------------------------------------------------------------------- | ----- | -------------------------------------------------------------------- |
-| [`enable-metrics-endpoint`](./examples/metrics-endpoint/enable-metrics-endpoint.md) | Basic | Turn on the /metrics endpoint with defaults and scrape it with curl. |
+| Example                                                                             | Level | Description                                                                  |
+| ----------------------------------------------------------------------------------- | ----- | ---------------------------------------------------------------------------- |
+| [`enable-metrics-endpoint`](./examples/metrics-endpoint/enable-metrics-endpoint.md) | Basic | Turn on the /metrics endpoint behind a bearer token and scrape it with curl. |
 
 ### `stall-detection`
 

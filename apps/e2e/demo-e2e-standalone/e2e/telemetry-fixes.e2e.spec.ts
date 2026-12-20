@@ -199,6 +199,21 @@ test.describe('/metrics with a token', () => {
   });
 });
 
+// Plain jest: a server that does not start is run as a process
+describe('/metrics without metrics.auth', () => {
+  it('refuses to start, naming the option and its values', () => {
+    const run = spawnSync('npx', ['tsx', 'apps/e2e/demo-e2e-standalone/src/main-telemetry.ts'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, METRICS_AUTH: 'unset', FRONTMCP_METRICS_TOKEN: 'set-but-not-asked-for', PORT: '0' },
+    });
+
+    expect(run.status).not.toBe(0);
+    expect(`${run.stdout}${run.stderr}`).toContain('metrics.enabled is true but metrics.auth is not set');
+  });
+});
+
 test.describe('health.enabled: false, by default', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-standalone/src/main-health-off.ts',

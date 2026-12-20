@@ -19,6 +19,18 @@ export class MetricsPathConflictError extends InternalMcpError {
   }
 }
 
+/** Raised when `metrics.enabled` is on and `metrics.auth` is not set. */
+export class MetricsAuthRequiredError extends InternalMcpError {
+  constructor() {
+    super(
+      'metrics.enabled is true but metrics.auth is not set. Set metrics.auth to "token" (bearer token in ' +
+        'FRONTMCP_METRICS_TOKEN, or the env var metrics.tokenEnv names), { token: "..." }, or "public" to serve ' +
+        '/metrics to anyone who reaches the server.',
+      'METRICS_AUTH_REQUIRED',
+    );
+  }
+}
+
 /**
  * Raised when `metrics.auth === 'token'` is configured but the env var
  * named by `metrics.tokenEnv` is unset.

@@ -6,7 +6,7 @@ jest.mock('#observability', () => jest.requireActual('../../third-party/browser-
 
 describe('MetricsService in a browser build without a registered @frontmcp/observability', () => {
   it('fails with what to install', () => {
-    const service = new MetricsService({ enabled: true, include: ['tools'] });
+    const service = new MetricsService({ enabled: true, auth: 'public', include: ['tools'] });
 
     expect(() => service.getMetrics()).toThrow(MetricsObservabilityMissingError);
     expect(() => createProcessStatsCollectorIfEnabled({ enabled: true })).toThrow(MetricsObservabilityMissingError);
