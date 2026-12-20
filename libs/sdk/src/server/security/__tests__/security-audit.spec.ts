@@ -367,3 +367,39 @@ describe('resolveBindAddress()', () => {
     });
   });
 });
+
+describe('auditSecurityDefaults() on a server reachable beyond loopback', () => {
+  const codes = (findings: SecurityFinding[]) => findings.map((finding) => finding.code);
+
+  it.each([
+    ['unset', undefined],
+    ['development', 'development'],
+    ['a misspelling', 'prod'],
+  ])('warns outside production (NODE_ENV %s) and names the safeguards that are off', (_label, nodeEnv) => {
+    const findings = auditSecurityDefaults({ resolvedBindAddress: '0.0.0.0', nodeEnv }, false);
+    const warning = findings.find((finding) => finding.code === 'NODE_ENV_NOT_PRODUCTION');
+
+    expect(warning?.level).toBe('warn');
+    expect(warning?.message).toContain('binds 0.0.0.0');
+    expect(warning?.message).toContain('stack traces');
+    expect(warning?.message).toContain('/oauth/register');
+    expect(warning?.recommendation).toBe('Set NODE_ENV=production.');
+  });
+
+  it('warns for a loopback bind published at a public URL', () => {
+    const findings = auditSecurityDefaults({ publicUrl: 'https://mcp.example.com' }, false);
+
+    expect(findings.find((finding) => finding.code === 'NODE_ENV_NOT_PRODUCTION')?.message).toContain(
+      'is published at https://mcp.example.com',
+    );
+  });
+
+  it.each<[string, SecurityAuditConfig, boolean]>([
+    ['a loopback bind', { resolvedBindAddress: '127.0.0.1' }, false],
+    ['a loopback public URL', { publicUrl: 'http://localhost:3000' }, false],
+    ['a Unix socket', { resolvedBindAddress: '0.0.0.0', socketPath: '/tmp/mcp.sock' }, false],
+    ['production', { resolvedBindAddress: '0.0.0.0', nodeEnv: 'production' }, true],
+  ])('stays quiet on %s', (_label, config, isProduction) => {
+    expect(codes(auditSecurityDefaults(config, isProduction))).not.toContain('NODE_ENV_NOT_PRODUCTION');
+  });
+});

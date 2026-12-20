@@ -1,6 +1,6 @@
 import type * as http from 'node:http';
 
-import { getRuntimeContext, isProduction } from '@frontmcp/utils';
+import { getEnv, getNodeEnv, getRuntimeContext, isProduction } from '@frontmcp/utils';
 
 import {
   FrontMcpServer,
@@ -275,6 +275,8 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         resolvedBindAddress: bindAddress,
         socketPath: this.config.socketPath,
         deploymentMode,
+        nodeEnv: getNodeEnv(),
+        publicUrl: getEnv('FRONTMCP_PUBLIC_URL'),
       },
       isProduction(),
     );
