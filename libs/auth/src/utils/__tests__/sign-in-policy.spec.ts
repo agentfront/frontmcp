@@ -1,10 +1,12 @@
 /**
  * The sign-in policy the SDK's flows apply: which claims a sign-in adds, who names its user, which grants belong to an
- * app, and which issuer the per-user stores keep a scope's users under.
+ * app, which issuer the per-user stores keep a scope's users under, and which startup checks refuse a sign-in nothing
+ * verifies or a tenant claim the token never carries.
  */
 import { ISSUING_SERVER_CLAIM } from '../issuing-server.utils';
 import { isOwnResource } from '../own-resource';
 import { isReservedJwtClaim, signInClaimsOf } from '../sign-in-claims';
+import { unforwardedTenantClaim, unverifiedLocalSignIn } from '../sign-in-policy';
 import { subjectFromProvider } from '../sign-in-subject';
 import { SUBJECT_ID_CLAIM } from '../subject-identifier';
 import { userStoreIssuerOf } from '../user-store-issuer';
@@ -100,5 +102,77 @@ describe('userStoreIssuerOf', () => {
     expect(
       userStoreIssuerOf({ auth: publicMode, scopes: new Map() }, 'root', 'https://gateway.example.com'),
     ).toBeUndefined();
+  });
+});
+
+describe('unverifiedLocalSignIn', () => {
+  const provider = { id: 'github' };
+
+  it('names no reason when a verifier runs, or login.unverified accepts the typed email', () => {
+    expect(unverifiedLocalSignIn({ authenticate: () => ({ ok: true }) })).toBeUndefined();
+    expect(unverifiedLocalSignIn({ login: { unverified: true } })).toBeUndefined();
+    expect(
+      unverifiedLocalSignIn({
+        login: { unverified: true },
+        providers: [provider],
+        federatedAuth: { subjectFrom: 'email' },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('names no providers when nothing verifies the sign-in', () => {
+    expect(unverifiedLocalSignIn({})).toBe('no-providers');
+    expect(unverifiedLocalSignIn({ providers: [] })).toBe('no-providers');
+    expect(unverifiedLocalSignIn({ login: { unverified: false } })).toBe('no-providers');
+  });
+
+  it("names subjectFrom: 'email' with providers, and no reason when the provider account names the user", () => {
+    expect(unverifiedLocalSignIn({ providers: [provider], federatedAuth: { subjectFrom: 'email' } })).toBe(
+      'subject-from-email',
+    );
+    expect(unverifiedLocalSignIn({ providers: [provider] })).toBeUndefined();
+    expect(
+      unverifiedLocalSignIn({ providers: [provider], federatedAuth: { subjectFrom: 'provider' } }),
+    ).toBeUndefined();
+  });
+});
+
+describe('unforwardedTenantClaim', () => {
+  it('names the tenant claim forwardClaims leaves out, refusing unless tenantRequired is false', () => {
+    expect(unforwardedTenantClaim({ tenant: 'org_id', providerConfig: { forwardClaims: ['email'] } })).toEqual({
+      claim: 'org_id',
+      refuse: true,
+    });
+    expect(unforwardedTenantClaim({ tenant: 'org_id', tenantRequired: true })).toEqual({
+      claim: 'org_id',
+      refuse: true,
+    });
+    expect(unforwardedTenantClaim({ tenant: 'org_id', tenantRequired: false })).toEqual({
+      claim: 'org_id',
+      refuse: false,
+    });
+  });
+
+  it('names none when the claim or its parent is forwarded, by list or by map', () => {
+    expect(unforwardedTenantClaim({ tenant: 'org_id', providerConfig: { forwardClaims: ['org_id'] } })).toBeUndefined();
+    expect(unforwardedTenantClaim({ tenant: 'org.id', providerConfig: { forwardClaims: ['org'] } })).toBeUndefined();
+    expect(
+      unforwardedTenantClaim({ tenant: 'org_id', providerConfig: { forwardClaims: { tenant: 'org_id' } } }),
+    ).toBeUndefined();
+  });
+
+  it('names none for a claim the server writes itself, a resolver function, or no tenant', () => {
+    expect(unforwardedTenantClaim({ tenant: 'sub' })).toBeUndefined();
+    expect(
+      unforwardedTenantClaim({ tenant: (claims: Record<string, unknown>) => String(claims['org']) }),
+    ).toBeUndefined();
+    expect(unforwardedTenantClaim({})).toBeUndefined();
+  });
+
+  it('does not take a forwarded claim that only shares a prefix', () => {
+    expect(unforwardedTenantClaim({ tenant: 'organization', providerConfig: { forwardClaims: ['org'] } })).toEqual({
+      claim: 'organization',
+      refuse: true,
+    });
   });
 });

@@ -62,6 +62,12 @@ export { secretFromEnv } from './secret-env';
 export { isReservedJwtClaim, signInClaimsOf } from './sign-in-claims';
 export { subjectFromProvider, type SubjectFromOptions } from './sign-in-subject';
 export {
+  unforwardedTenantClaim,
+  unverifiedLocalSignIn,
+  type TenantForwardingOptions,
+  type UnverifiedSignInOptions,
+} from './sign-in-policy';
+export {
   checkIncrementalSignIn,
   incrementalAuthRequiresSignIn,
   isSameSubject,

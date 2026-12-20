@@ -50,6 +50,8 @@ import {
   subjectIdIssuerOf,
   tokenStorageKeyHashSecret,
   tokenVerifyFailureOf,
+  unforwardedTenantClaim,
+  unverifiedLocalSignIn,
   vaultSecretFromEnv,
   verifyClientAssertion,
   verifyDpopProof,
@@ -72,10 +74,12 @@ import {
   type SecureStoreBackend,
   type SecureStoreConfig,
   type SubjectOrigin,
+  type TenantForwardingOptions,
   type TenantResolver,
   type TokenRefreshCallback,
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
+  type UnverifiedSignInOptions,
   type VerifyResult,
   type WagStore,
 } from '@frontmcp/auth';
@@ -876,13 +880,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * who they are: a production server refuses to start unless `login.unverified` accepts that; development warns.
    */
   private noteUnverifiedSignIn(options: LocalAuthOptions): void {
-    if (typeof options.authenticate === 'function' || options.login?.unverified === true) return;
-    const hasProviders = (options.providers?.length ?? 0) > 0;
-    if (hasProviders && options.federatedAuth?.subjectFrom !== 'email') return;
+    const unverified = unverifiedLocalSignIn(options as UnverifiedSignInOptions);
+    if (unverified === undefined) return;
     const message =
       'auth.mode is local with no authenticate verifier: the email typed on the sign-in page names the user, and ' +
       'nothing checks it, so anyone who can open the page signs in as any email. ' +
-      (hasProviders
+      (unverified === 'subject-from-email'
         ? "federatedAuth.subjectFrom: 'email' names users by that email, not by their provider account: remove it " +
           'to name users by their provider account, or add'
         : 'Add') +
@@ -896,17 +899,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * token names no tenant: refuse to start, or with `tenantRequired: false` say so.
    */
   private noteUnforwardedTenant(options: RemoteAuthOptions): void {
-    if (typeof options.tenant !== 'string') return;
-    const forward = options.providerConfig?.forwardClaims;
-    const forwardedNames = Array.isArray(forward) ? forward : Object.values(forward ?? {});
-    const claim = options.tenant;
-    // A claim this server writes itself, such as `sub`, is in every token
-    if (isReservedJwtClaim(claim.split('.')[0])) return;
-    if (forwardedNames.some((name) => claim === name || claim.startsWith(`${name}.`))) return;
+    const unforwardedTenant = unforwardedTenantClaim(options as TenantForwardingOptions);
+    if (unforwardedTenant === undefined) return;
+    const { claim } = unforwardedTenant;
     const unforwarded =
       `auth.tenant is '${claim}', but in remote mode the token carries only the provider claims ` +
       `providerConfig.forwardClaims names, and it does not name '${claim}'`;
-    if (options.tenantRequired !== false) {
+    if (unforwardedTenant.refuse) {
       throw new AuthConfigurationError(`${unforwarded}, so every token would be refused (401).`, {
         suggestion: `Add '${claim.split('.')[0]}' to providerConfig.forwardClaims.`,
       });
