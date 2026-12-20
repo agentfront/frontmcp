@@ -100,6 +100,12 @@ export function isIncrementalAuthEnabled(authOptions: AuthOptions | undefined): 
   return authOptions.incrementalAuth !== undefined && authOptions.incrementalAuth.enabled !== false;
 }
 
+/** Whether opening an "authorize this app" link asks for a sign-in as its user (`incrementalAuth.requireSignIn`). */
+export function incrementalAuthRequiresSignIn(authOptions: AuthOptions | undefined): boolean {
+  if (!authOptions || !isOrchestratedMode(authOptions) || !isIncrementalAuthEnabled(authOptions)) return false;
+  return authOptions.incrementalAuth?.requireSignIn === true;
+}
+
 /** What a tool call of an app the token was not granted falls back to: `incrementalAuth.skippedAppBehavior`. */
 function skippedAppBehaviorOf(authOptions: AuthOptions | undefined): 'anonymous' | 'require-auth' {
   if (!authOptions || !isOrchestratedMode(authOptions) || !authOptions.incrementalAuth) return 'anonymous';

@@ -307,7 +307,13 @@ describe('tokenStorageConfigSchema', () => {
   it('should reject an adapter that is not a StorageAdapter', () => {
     const result = tokenStorageConfigSchema.safeParse({ adapter: { get: () => undefined } });
     expect(tokenStorageConfigSchema.safeParse({ adapter: null }).success).toBe(false);
-    const withoutDisconnect = { connect: jest.fn(), get: jest.fn(), set: jest.fn(), delete: jest.fn(), keys: jest.fn() };
+    const withoutDisconnect = {
+      connect: jest.fn(),
+      get: jest.fn(),
+      set: jest.fn(),
+      delete: jest.fn(),
+      keys: jest.fn(),
+    };
     expect(tokenStorageConfigSchema.safeParse({ adapter: withoutDisconnect }).success).toBe(false);
     expect(result.success).toBe(false);
   });
@@ -778,6 +784,12 @@ describe('incrementalAuthConfigSchema', () => {
   it('should reject invalid type for enabled', () => {
     const result = incrementalAuthConfigSchema.safeParse({ enabled: 'yes' });
     expect(result.success).toBe(false);
+  });
+
+  it('leaves requireSignIn unset by default and accepts true', () => {
+    expect(incrementalAuthConfigSchema.parse({}).requireSignIn).toBeUndefined();
+    expect(incrementalAuthConfigSchema.parse({ requireSignIn: true }).requireSignIn).toBe(true);
+    expect(incrementalAuthConfigSchema.safeParse({ requireSignIn: 'yes' }).success).toBe(false);
   });
 });
 
