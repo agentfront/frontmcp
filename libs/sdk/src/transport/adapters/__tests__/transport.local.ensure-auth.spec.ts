@@ -154,24 +154,18 @@ describe('LocalTransportAdapter.ensureAuthInfo — one projection of the verifie
     expect(adapter.scope.notifications.setCaller).not.toHaveBeenCalled();
   });
 
-  it('keeps the platform the User-Agent named on a stateless request, and nothing else of its session', () => {
+  it('keeps only the mode the stateless flow chose, and nothing else of a minted session', () => {
     const adapter = makeAdapter();
     adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
-    const minted = { id: 'minted-id', payload: { protocol: 'streamable-http', uuid: 'u-1', platformType: 'openai' } };
-
-    const authInfo = adapter.ensureAuthInfo(makeReq(minted), {});
-
-    expect(authInfo.sessionId).toBe(STATELESS_SESSION_ID);
-    expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http', platformType: 'openai' });
-  });
-
-  it('takes the platform and skills-only mode from a signed-in stateless request that has no session', () => {
-    const adapter = makeAdapter();
-    adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
-    const req = { ...makeReq(), headers: { 'user-agent': 'openai-mcp/1.0.0' }, query: { mode: 'skills_only' } };
+    const minted = { id: 'minted-id', payload: { protocol: 'streamable-http', uuid: 'u-1', platformType: 'claude' } };
+    const req = {
+      ...makeReq(minted),
+      [ServerRequestTokens.requestMode]: { platformType: 'openai', skillsOnlyMode: true },
+    };
 
     const authInfo = adapter.ensureAuthInfo(req, {});
 
+    expect(authInfo.sessionId).toBe(STATELESS_SESSION_ID);
     expect(authInfo.sessionIdPayload).toEqual({
       protocol: 'stateless-http',
       platformType: 'openai',
@@ -179,14 +173,13 @@ describe('LocalTransportAdapter.ensureAuthInfo — one projection of the verifie
     });
   });
 
-  it('keeps the skills-only mode the query asked for on a stateless request', () => {
+  it('keeps no mode on a stateless request its flow chose none for', () => {
     const adapter = makeAdapter();
     adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
-    const minted = { id: 'minted-id', payload: { protocol: 'streamable-http', uuid: 'u-1', skillsOnlyMode: true } };
 
-    const authInfo = adapter.ensureAuthInfo(makeReq(minted), {});
+    const authInfo = adapter.ensureAuthInfo(makeReq(), {});
 
-    expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http', skillsOnlyMode: true });
+    expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http' });
   });
 });
 
