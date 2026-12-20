@@ -157,7 +157,7 @@
     "@opentelemetry/sdk-trace": "^3.0.0",
     "@types/node": "*",
     "croner": "^11.0.0",
-    "ioredis": "^6.1.1",
+    "ioredis": "^6.2.0",
     "openai": "^6.0.0 || ^7.0.0",
     "vectoriadb": "^2.3.4"
   },
@@ -214,7 +214,7 @@
   },
   "devDependencies": {
     "croner": "11.1.0",
-    "ioredis": "^6.1.1",
+    "ioredis": "^6.2.0",
     "typescript": "^6.0.3",
     "vectoriadb": "^2.3.4"
   }

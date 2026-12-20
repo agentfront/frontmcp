@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "@frontmcp/utils": "1.15.8",
-    "ioredis": "^6.1.1",
+    "ioredis": "^6.2.0",
     "reflect-metadata": "^0.2.2"
   },
   "peerDependencies": {
