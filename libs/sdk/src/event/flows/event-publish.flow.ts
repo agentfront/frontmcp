@@ -416,9 +416,16 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** End a subscription the server no longer serves: remove it, tell its event, and tell its callback when the dialect does. */
+  /** End a subscription the server no longer serves; a failure is logged so the other subscriptions are still served. */
   private async terminate(subscription: EventSubscriptionRecord, error: EventTerminationError): Promise<void> {
     const { subscriptions, outbox, metrics } = this.events;
-    await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
+    try {
+      await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
+    } catch (failure) {
+      this.logger.warn(
+        `Ending subscription ${subscription.id} failed; it gets nothing now and is ended later`,
+        failure,
+      );
+    }
   }
 }

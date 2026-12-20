@@ -145,6 +145,54 @@ describe('webhook subscriptions stored before owner keys had the tenant', () => 
       await expect(subscriptionsOf(scope).store.get(legacy.id)).resolves.toBeUndefined();
       expect((await settled()).some((body) => body.name === 'order.created')).toBe(false);
     });
+    it('still serves the other subscriptions when ending one without the mark fails', async () => {
+      const store = subscriptionsOf(scope).store;
+      const legacy = await stored(scope);
+      const current = await stored(scope, { tenantKeyed: true });
+      const marked = (await store.listByEvent('order.created')).filter((record) => record.tenantKeyed).length;
+      const failing = jest.spyOn(store, 'delete').mockRejectedValueOnce(new Error('store unavailable'));
+
+      try {
+        await scope.events?.publisher?.publish('order.created', { orderId: 'o-4' });
+        const types = (await settled()).map((body) => body.type ?? body.name);
+        expect(types.filter((type) => type === 'order.created')).toHaveLength(marked);
+        expect(types).not.toContain('terminated');
+        await expect(store.get(legacy.id)).resolves.toBeDefined();
+        await expect(store.get(current.id)).resolves.toBeDefined();
+      } finally {
+        failing.mockRestore();
+        await store.delete(legacy.id);
+        await store.delete(current.id);
+      }
+    });
+
+    it('fails the delivery attempt when ending a subscription without the mark fails, so the outbox tries again', async () => {
+      const store = subscriptionsOf(scope).store;
+      const legacy = await stored(scope);
+      const failing = jest.spyOn(store, 'delete').mockRejectedValueOnce(new Error('store unavailable'));
+      const delivery: EventDeliveryRecord = {
+        id: 'dlv_failing',
+        kind: 'event',
+        subscriptionId: legacy.id,
+        eventName: 'order.created',
+        body: JSON.stringify({ eventId: 'evt_2', name: 'order.created', data: { orderId: 'o-5' } }),
+        webhookId: 'msg_failing',
+        attempt: 0,
+        nextAttemptAt: Date.now(),
+        firstAttemptAt: Date.now(),
+        leaseOwner: 'spec',
+        leaseUntil: Date.now() + 60_000,
+      };
+
+      try {
+        await expect(scope.runFlowForOutput('events:deliver', { delivery })).rejects.toThrow('store unavailable');
+        await expect(store.get(legacy.id)).resolves.toBeDefined();
+        expect((await settled()).some((body) => body.name === 'order.created')).toBe(false);
+      } finally {
+        failing.mockRestore();
+        await store.delete(legacy.id);
+      }
+    });
   });
 
   describe('without auth.tenant', () => {
