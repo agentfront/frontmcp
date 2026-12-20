@@ -162,6 +162,8 @@ export class McpClientService {
   private readonly callerSessions: Map<string, Map<string, CallerSession>> = new Map();
   /** Remotes that disconnect: they admit no new caller session. */
   private readonly closingCallerSessions = new Set<string>();
+  /** Closes of caller sessions already out of a remote's map, which `disconnect` awaits. */
+  private readonly pendingCallerCloses: Map<string, Set<Promise<void>>> = new Map();
   private readonly options: Required<McpClientServiceOptions>;
   private readonly logger: FrontMcpLogger;
 
@@ -898,7 +900,7 @@ export class McpClientService {
       if (connection.status === 'connected') return connection;
       if (this.callerSessions.get(appId)?.get(key) === cached) {
         sessions.delete(key);
-        void this.closeCallerSession(appId, cached);
+        this.closeDetachedCallerSession(appId, cached);
       }
     }
 
@@ -915,7 +917,7 @@ export class McpClientService {
     for (const [oldestKey, oldest] of sessions) {
       if (sessions.size <= maxSessions) break;
       sessions.delete(oldestKey);
-      void this.closeCallerSession(appId, oldest);
+      this.closeDetachedCallerSession(appId, oldest);
     }
     return session.connection;
   }
@@ -972,12 +974,23 @@ export class McpClientService {
     }
   }
 
-  /** Closes every caller session of a remote. */
+  /** Closes a session already out of the remote's map, so that `disconnect` still awaits it. */
+  private closeDetachedCallerSession(appId: string, session: CallerSession): void {
+    const pending = this.pendingCallerCloses.get(appId) ?? new Set<Promise<void>>();
+    this.pendingCallerCloses.set(appId, pending);
+    const closing = this.closeCallerSession(appId, session).finally(() => {
+      pending.delete(closing);
+      if (pending.size === 0 && this.pendingCallerCloses.get(appId) === pending) this.pendingCallerCloses.delete(appId);
+    });
+    pending.add(closing);
+  }
+
+  /** Closes every caller session of a remote, and awaits the closes of sessions it already let go. */
   private async closeCallerSessions(appId: string): Promise<void> {
-    const sessions = this.callerSessions.get(appId);
+    const sessions = [...(this.callerSessions.get(appId)?.values() ?? [])];
     this.callerSessions.delete(appId);
-    if (!sessions) return;
-    await Promise.all([...sessions.values()].map((session) => this.closeCallerSession(appId, session)));
+    const pending = [...(this.pendingCallerCloses.get(appId) ?? [])];
+    await Promise.all([...sessions.map((session) => this.closeCallerSession(appId, session)), ...pending]);
   }
 
   /** Marks a caller session that lost its connection, so the caller's next call opens a new one. */

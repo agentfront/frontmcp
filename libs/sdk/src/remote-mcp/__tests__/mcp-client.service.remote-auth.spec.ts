@@ -215,6 +215,30 @@ describe('McpClientService — remoteAuth and retries', () => {
     expect(requests.filter((request) => request.method === 'initialize')).toHaveLength(4);
   });
 
+  it('awaits on disconnect the close of a session the cap let go', async () => {
+    const { fetchMock } = fakeMcpServer();
+    const serveMcp = fetchMock.getMockImplementation();
+    let releaseAdaEnd: () => void = () => undefined;
+    const adaEndReleased = new Promise<void>((resolve) => (releaseAdaEnd = resolve));
+    fetchMock.mockImplementation(async (input, init) => {
+      const ending = init?.method === 'DELETE' && new Headers(init.headers).get('authorization') === 'Bearer token-ada';
+      if (ending) await adaEndReleased;
+      return serveMcp ? serveMcp(input, init) : new Response(null, { status: 500 });
+    });
+    await service.connect(connectRequest({ auth: { mode: 'forward', maxSessions: 1 } }));
+    await service.callTool('upstream', 'echo', {}, ADA);
+    await service.callTool('upstream', 'echo', {}, { authInfo: { token: 'token-bob' } });
+
+    let disconnected = false;
+    const disconnecting = service.disconnect('upstream').then(() => (disconnected = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(disconnected).toBe(false);
+    releaseAdaEnd();
+    await disconnecting;
+    expect(disconnected).toBe(true);
+  });
+
   it('opens one session for concurrent calls of one caller, and reuses it for the next burst', async () => {
     const { requests } = fakeMcpServer();
     await service.connect(connectRequest({ auth: { mode: 'forward' } }));
