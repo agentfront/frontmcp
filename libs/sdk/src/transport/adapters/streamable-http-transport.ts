@@ -8,7 +8,7 @@
  * This class extends the MCP SDK's transport to expose a public API for
  * session recreation, avoiding the need to access private properties.
  */
-import { StreamableHTTPServerTransport, WebStandardStreamableHTTPServerTransport } from '@frontmcp/protocol';
+import { StreamableHTTPServerTransport } from '@frontmcp/protocol';
 
 import { InvalidTransportSessionError } from '../../errors/transport.errors';
 
@@ -48,11 +48,7 @@ export interface StreamableHTTPServerTransportOptions {
    */
   onsessionclosed?: (sessionId?: string) => void | Promise<void>;
 
-  /**
-   * When true, the transport operates in stateless mode and recreates
-   * the internal WebStandardStreamableHTTPServerTransport for each request.
-   * This is needed because MCP SDK 1.26.0 enforces single-use for stateless transports.
-   */
+  /** @deprecated Ignored: a stateless transport (no `sessionIdGenerator`) serves one request. */
   isStateless?: boolean;
 }
 
@@ -74,24 +70,8 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
    */
   private _pendingInitState?: string;
 
-  /**
-   * Stored constructor options for recreating internal transports.
-   * MCP SDK 1.26.0 enforces single-use for stateless transports,
-   * so we need to create fresh instances for each request.
-   */
-  private readonly _constructorOptions: StreamableHTTPServerTransportOptions;
-
-  /**
-   * When true, the transport recreates the internal transport for each request.
-   * Decoupled from sessionIdGenerator so stateless transports can still
-   * provide a session ID (e.g., '__stateless__') in the response header.
-   */
-  private readonly _isStateless: boolean;
-
   constructor(options: StreamableHTTPServerTransportOptions = {}) {
     super(options);
-    this._constructorOptions = options;
-    this._isStateless = options.isStateless ?? false;
   }
 
   /**
@@ -203,33 +183,8 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
     webTransport.sessionId = sessionId;
   }
 
-  /**
-   * Override handleRequest to:
-   * 1. Recreate the internal transport for stateless mode (MCP SDK 1.26.0 single-use guard)
-   * 2. Apply any pending initialization state before processing
-   */
-
+  /** Override handleRequest to apply any pending initialization state before processing. */
   override async handleRequest(req: any, res: any, body?: any): Promise<void> {
-    const oldWebTransport = (this as any)._webStandardTransport;
-
-    // MCP SDK 1.26.0 enforces single-use for stateless transports.
-    // FrontMCP manages its own session lifecycle and reuses the adapter across requests.
-    // Create a fresh WebStandardStreamableHTTPServerTransport for each subsequent stateless
-    // request to align with the SDK's intended per-request transport lifecycle.
-    // Uses _isStateless flag instead of checking sessionIdGenerator, because stateless
-    // transports now provide a sessionIdGenerator (returning '__stateless__') to ensure
-    // the Mcp-Session-Id response header is set per the MCP spec.
-    if (oldWebTransport && this._isStateless && oldWebTransport._hasHandledRequest) {
-      const fresh = new WebStandardStreamableHTTPServerTransport(this._constructorOptions);
-      // Transfer MCP Server connection handlers to the fresh transport
-      fresh.onmessage = oldWebTransport.onmessage;
-      fresh.onclose = oldWebTransport.onclose;
-      fresh.onerror = oldWebTransport.onerror;
-      await fresh.start();
-
-      (this as any)._webStandardTransport = fresh;
-    }
-
     // Apply deferred initialization state before processing request
     if (this._pendingInitState) {
       const webTransport = (this as any)._webStandardTransport;

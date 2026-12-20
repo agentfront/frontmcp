@@ -114,6 +114,8 @@ export interface FederatedAuthSession {
     subjectIssuer?: string;
     /** Who named `sub`: an upstream issuer, or this server; absent for an incremental grant from an older token. */
     subjectOrigin?: 'issuer' | 'server';
+    /** False for an email typed on the sign-in page that no verifier checked. */
+    emailVerified?: boolean;
   };
 
   /** PKCE challenge for final FrontMCP token exchange */
@@ -160,6 +162,9 @@ export interface FederatedAuthSession {
    */
   authorizedAppIds?: string[];
 
+  /** On an "authorize this app" link that asks for a sign-in: the user the link was made for, who must sign in. */
+  incrementalSubject?: { sub: string; subjectIssuer?: string };
+
   /** How the client authenticates at the token endpoint, from its registration when the authorization started. */
   clientAuthMethod?: string;
 
@@ -190,6 +195,7 @@ export interface FederatedAuthSessionRecord {
     sub?: string;
     subjectIssuer?: string;
     subjectOrigin?: 'issuer' | 'server';
+    emailVerified?: boolean;
   };
   frontmcpPkce: {
     challenge: string;
@@ -204,6 +210,7 @@ export interface FederatedAuthSessionRecord {
   consentCsrf?: string;
   signinBinding?: string;
   authorizedAppIds?: string[];
+  incrementalSubject?: { sub: string; subjectIssuer?: string };
   clientAuthMethod?: string;
   clientName?: string;
   createdAt: number;
@@ -257,13 +264,15 @@ export interface FederatedAuthSessionCreateParams {
   scopes: string[];
   state?: string;
   resource?: string;
-  userInfo: { email?: string; name?: string; sub?: string };
+  userInfo: FederatedAuthSession['userInfo'];
   frontmcpPkce: { challenge: string; method: 'S256' };
   providerIds: string[];
   /** SHA-256 of the sign-in binding cookie, from the pending authorization. */
   signinBinding?: string;
   /** The `authorized_apps` grant (see `FederatedAuthSession.authorizedAppIds`). */
   authorizedAppIds?: string[];
+  /** The user who must sign in (see `FederatedAuthSession.incrementalSubject`). */
+  incrementalSubject?: { sub: string; subjectIssuer?: string };
   /** How the client authenticates (see `FederatedAuthSession.clientAuthMethod`). */
   clientAuthMethod?: string;
   /** The client's display name (see `FederatedAuthSession.clientName`). */
@@ -366,6 +375,7 @@ export class InMemoryFederatedAuthSessionStore implements FederatedAuthSessionSt
       skippedProviders: [],
       signinBinding: params.signinBinding,
       authorizedAppIds: params.authorizedAppIds,
+      ...(params.incrementalSubject && { incrementalSubject: params.incrementalSubject }),
       clientAuthMethod: params.clientAuthMethod,
       clientName: params.clientName,
       createdAt: now,
@@ -417,6 +427,7 @@ export function createFederatedAuthSession(
     skippedProviders: [],
     signinBinding: params.signinBinding,
     authorizedAppIds: params.authorizedAppIds,
+    ...(params.incrementalSubject && { incrementalSubject: params.incrementalSubject }),
     clientAuthMethod: params.clientAuthMethod,
     clientName: params.clientName,
     createdAt: now,

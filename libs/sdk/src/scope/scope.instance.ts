@@ -13,6 +13,7 @@ import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
+import { userStoreIssuerOf } from '../auth/user-store-issuer';
 import { CREDENTIAL_CHANGES } from '../auth/vault/credential-changes.token';
 import { type ChannelNotificationService } from '../channel/channel-notification.service';
 import type ChannelRegistry from '../channel/channel.registry';
@@ -53,6 +54,7 @@ import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
+import { describeUncountedCallers } from '../common/utils/unauthenticated-throttle.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
@@ -67,6 +69,7 @@ import FlowRegistry from '../flows/flow.registry';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
 import { isDirectOnly } from '../front-mcp/direct-only.flag';
+import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import type { HaManager } from '../ha';
 import type { HealthService } from '../health';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
@@ -755,6 +758,8 @@ export class Scope extends ScopeEntry {
             logger: this.logger,
           }).then((mgr) => {
             this._rateLimitManager = mgr;
+            const uncounted = describeUncountedCallers(mgr.config.global);
+            if (uncounted) this.logger.warn(uncounted);
           })
         : undefined;
 
@@ -776,6 +781,7 @@ export class Scope extends ScopeEntry {
         this.metadata.authProvidersVault,
         this.auth.tokenStorageAdapter,
         this.logger,
+        userStoreIssuerOf(this.globalProviders.get(FrontMcpConfig), this.id, this.auth.issuer),
       );
       if (closeVaultStorage) this.onDispose(closeVaultStorage);
     }

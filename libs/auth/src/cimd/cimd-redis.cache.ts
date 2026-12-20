@@ -7,6 +7,7 @@
 import { RedisStorageAdapter, sha256Hex, type RedisAdapterOptions } from '@frontmcp/utils';
 
 import {
+  conditionalHeadersOf,
   extractCacheHeaders,
   parseCacheHeaders,
   type CimdCacheBackend,
@@ -257,18 +258,7 @@ export class RedisCimdCache implements CimdCacheBackend {
     }
 
     try {
-      const entry = JSON.parse(data) as SerializedCimdCacheEntry;
-      const headers: Record<string, string> = {};
-
-      if (entry.etag) {
-        headers['If-None-Match'] = entry.etag;
-      }
-
-      if (entry.lastModified) {
-        headers['If-Modified-Since'] = entry.lastModified;
-      }
-
-      return Object.keys(headers).length > 0 ? headers : undefined;
+      return conditionalHeadersOf(JSON.parse(data) as SerializedCimdCacheEntry);
     } catch {
       return undefined;
     }

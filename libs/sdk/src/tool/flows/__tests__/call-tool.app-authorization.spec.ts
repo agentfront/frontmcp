@@ -103,6 +103,46 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     });
   });
 
+  it("seals the custom claims of the caller's sign-in into the ticket, not the claims the server writes", async () => {
+    const flow = makeFlow({
+      tool: TASKS_TOOL,
+      apps: APPS,
+      incrementalAuth: { enabled: true },
+      authInfo: {
+        extra: {
+          user: {
+            sub: 'u1',
+            iss: 'https://mcp.example.com',
+            aud: 'https://mcp.example.com/mcp',
+            exp: 2_000_000_000,
+            iat: 1_900_000_000,
+            jti: 'token-1',
+            scope: 'read',
+            email: 'ada@example.com',
+            authorized_apps: ['notes'],
+            sub_id: { format: 'opaque', id: 'u1' },
+            frontmcp_server: 'demo',
+            sid: undefined,
+            org_id: 'acme',
+            plan: { tier: 'pro' },
+          },
+        },
+      },
+    });
+
+    const error = (await flow
+      .checkToolAuthorization()
+      .catch((caught: unknown) => caught)) as AuthorizationRequiredError;
+    const ticket = new URL(String(error.authUrl), 'http://localhost').searchParams.get('ticket') ?? '';
+    const payload = verifyIncrementalAuthTicket(ticket, MOCK_SIGNING_SECRET);
+    if (!payload) throw new Error('expected a verifiable ticket');
+
+    expect(openIncrementalAuthTicketProfile(payload, MOCK_SIGNING_SECRET)?.claims).toEqual({
+      org_id: 'acme',
+      plan: { tier: 'pro' },
+    });
+  });
+
   it('binds the ticket of the auth_url to the server and endpoint that minted it', async () => {
     const flow = makeFlow({
       tool: TASKS_TOOL,

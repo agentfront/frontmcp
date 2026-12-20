@@ -3,7 +3,7 @@
  * @description Core service backing the `/metrics` endpoint (issue #397).
  */
 
-import { parseBearerToken } from '@frontmcp/utils';
+import { parseBearerToken, sha256, timingSafeEqual } from '@frontmcp/utils';
 
 import { requireObservability, resolveObservability } from '#observability';
 
@@ -226,6 +226,6 @@ export class MetricsService {
     if (!expected) return 401;
     const token = parseBearerToken(authorizationHeader);
     if (token === undefined) return 401;
-    return token === expected ? 200 : 403;
+    return timingSafeEqual(sha256(token), sha256(expected)) ? 200 : 403;
   }
 }

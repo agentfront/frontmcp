@@ -108,21 +108,25 @@ export function requestHoldsSigninBinding(
 }
 
 /**
- * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: a user of another
- * issuer than the server's own with that issuer; with `auth.tenant`, the qualified user of that issuer (else the token's),
- * the tenant read from the token's claims (with its `aud`, the resource the grant is for) and the subject; else the
- * subject alone.
+ * Who a browser sign-in signs in, as the access token it mints names them to each per-user store (`resolveRequestSub`):
+ * with a tenant (`auth.tenant`, read from the token's claims with its `aud`, the resource the grant is for), the
+ * qualified user of the other issuer (else the token's), the tenant and the subject; without one, a user of another
+ * issuer with that issuer, else the subject under the scope's `userStoreIssuer`, else the subject alone.
  */
 export function signedInOwnerOf(
-  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'>,
+  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'> &
+    Partial<Pick<LocalPrimaryAuth, 'userStoreIssuer'>>,
   request: ServerRequest,
   user: UserInfo,
   scopes: string[],
   token: { audience?: string; consentMetadata?: ConsentMetadata } = {},
 ): UserStoreOwner {
   const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
+  const ownerIssuer = principalIssuer ?? localAuth.userStoreIssuer;
   const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
-  if (tenantResolver === undefined) return credentialUserOwner({ sub: user.sub, principalIssuer });
+  if (tenantResolver === undefined) {
+    return credentialUserOwner({ sub: user.sub, principalIssuer: ownerIssuer });
+  }
   const tokenIssuer = localAuth.issuerFor(request);
   const claims = {
     ...localAuth.accessTokenClaims(user, scopes, token.consentMetadata, () => undefined),
@@ -130,7 +134,12 @@ export function signedInOwnerOf(
     ...(token.audience !== undefined && { aud: token.audience }),
   };
   const tenantId = resolveTenant(claims, tenantResolver);
-  return credentialUserOwner({ sub: user.sub, issuer: principalIssuer ?? tokenIssuer, tenantId, principalIssuer });
+  return credentialUserOwner({
+    sub: user.sub,
+    issuer: principalIssuer ?? tokenIssuer,
+    tenantId,
+    principalIssuer: ownerIssuer,
+  });
 }
 
 /**
@@ -189,3 +198,17 @@ export function withCookie<T extends { cookies?: HttpCookie[] }>(output: T, cook
 /** The error text for a sign-in resumed without its binding cookie. */
 export const SIGNIN_BINDING_REFUSED =
   'This sign-in was started in another browser, or at another address. Start it again from the app.';
+
+/** The answer to a sign-in continued at another app than the one whose authorize endpoint started it. */
+export const SIGNED_IN_ELSEWHERE = 'This sign-in was started at another app. Please start it again from this app.';
+
+/** The answer to an "authorize this app" link signed in as another user than the one it was made for. */
+export const INCREMENTAL_OTHER_USER =
+  'This link adds an app for another account than the one you signed in with. Start again from your client, and ' +
+  'sign in with the account the link was made for.';
+
+/** The answer when the sign-in's subject was made up for that sign-in alone, so no link can match it. */
+export const INCREMENTAL_SESSION_SUBJECT =
+  'This server gives every sign-in a new account id, so it cannot tell that you are the account this link was made ' +
+  "for. Its authenticate() must return sub, or login.subject must use strategy 'per-account'; then start again from " +
+  'your client.';

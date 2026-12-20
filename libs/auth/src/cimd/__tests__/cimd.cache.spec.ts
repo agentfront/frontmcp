@@ -457,6 +457,40 @@ describe('InMemoryCimdCache', () => {
       expect(removed).toBe(0);
     });
   });
+
+  describe('bounds', () => {
+    const headers = makeHeaders({ 'cache-control': 'max-age=3600' });
+
+    it('holds at most 1,000 documents by default, dropping the oldest first', async () => {
+      for (let n = 0; n <= 1000; n++) await cache.set(`https://example.com/c/${n}`, doc, headers);
+
+      expect(await cache.size()).toBe(1000);
+      expect(await cache.getStale('https://example.com/c/0')).toBeUndefined();
+      expect(await cache.get('https://example.com/c/1000')).toBeDefined();
+    });
+
+    it('holds at most cache.maxEntries documents', async () => {
+      const small = new InMemoryCimdCache({ maxEntries: 2 });
+      await small.set('a', doc, headers);
+      await small.set('b', doc, headers);
+      await small.set('a', doc, headers);
+      await small.set('c', doc, headers);
+
+      expect(await small.size()).toBe(2);
+      expect(await small.getStale('b')).toBeUndefined();
+      expect(await small.get('a')).toBeDefined();
+    });
+
+    it('drops documents past their stale window on a later write', async () => {
+      const short = new InMemoryCimdCache({ defaultTtlMs: 1000, minTtlMs: 1000, maxTtlMs: 10_000 });
+      await short.set('old', doc, makeHeaders({ 'cache-control': 'max-age=1' }));
+      jest.advanceTimersByTime(1000 + 20_000 + 1);
+      await short.set('new', doc, headers);
+
+      expect(await short.size()).toBe(1);
+      expect(await short.getStale('old')).toBeUndefined();
+    });
+  });
 });
 
 // ============================================

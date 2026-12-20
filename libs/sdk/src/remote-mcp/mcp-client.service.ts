@@ -145,6 +145,8 @@ export class McpClientService {
   private readonly connections: Map<string, McpClientConnection> = new Map();
   private readonly capabilities: Map<string, McpRemoteCapabilities> = new Map();
   private readonly configs: Map<string, McpConnectRequest> = new Map();
+  /** Remote apps already warned that one upstream session carries every caller. */
+  private readonly sharedSessionNoted = new Set<string>();
   /** Each remote's token source, with the URL and `remoteAuth` it was made for. */
   private readonly tokenSources: Map<string, RemoteTokenSourceEntry> = new Map();
   private readonly options: Required<McpClientServiceOptions>;
@@ -281,6 +283,7 @@ export class McpClientService {
 
       // Store connection
       this.connections.set(appId, connection);
+      this.noteSharedUpstreamSession(request);
 
       // Discover capabilities
       await this.discoverCapabilities(appId);
@@ -842,6 +845,20 @@ export class McpClientService {
         '("auto" would send a grant to a remote before knowing it serves that revision): a session would be opened ' +
         'for one identity and refused for the others',
       'UNSUPPORTED_REMOTE_AUTH',
+    );
+  }
+
+  /** `forward`/`mapped` over a stateful remote: one upstream session carries every caller, so say so once per app. */
+  private noteSharedUpstreamSession(request: McpConnectRequest): void {
+    const mode = request.auth?.mode;
+    if ((mode !== 'forward' && mode !== 'mapped') || this.sharedSessionNoted.has(request.appId)) return;
+    this.sharedSessionNoted.add(request.appId);
+    this.logger.warn(
+      `Remote app ${request.appId} uses remoteAuth '${mode}' over the stateful MCP protocol: one upstream session ` +
+        '(one Mcp-Session-Id) carries the calls of every caller, each with its own credentials, so whatever the remote ' +
+        'keeps per session (session memory, subscriptions, log level, pending requests) is shared by all of them. ' +
+        "Use it only with a remote that keeps no caller state per session, or one that serves protocol '2026-07-28', " +
+        'which has no sessions.',
     );
   }
 

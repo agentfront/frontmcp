@@ -432,6 +432,43 @@ describe('InMemoryAuthorizationStore', () => {
     });
   });
 
+  describe('bounds', () => {
+    const held = (target: InMemoryAuthorizationStore) =>
+      target as unknown as Record<'codes' | 'pending' | 'refreshTokens', Map<string, unknown>>;
+
+    afterEach(() => jest.useRealTimers());
+
+    it('drops expired records nobody reads again within a minute', async () => {
+      jest.useFakeTimers();
+      const swept = new InMemoryAuthorizationStore();
+      const code = makeCodeRecord(swept);
+      const pending = makePendingRecord(swept);
+      const refresh = makeRefreshTokenRecord(swept);
+      code.expiresAt = pending.expiresAt = refresh.expiresAt = Date.now() + 1000;
+      await swept.storeAuthorizationCode(code);
+      await swept.storePendingAuthorization(pending);
+      await swept.storeRefreshToken(refresh);
+
+      jest.advanceTimersByTime(61_000);
+      await Promise.resolve();
+
+      expect(held(swept).codes.size).toBe(0);
+      expect(held(swept).pending.size).toBe(0);
+      expect(held(swept).refreshTokens.size).toBe(0);
+      (swept as unknown as { dispose(): void }).dispose();
+    });
+
+    it('holds at most 10,000 pending authorizations, dropping the oldest first', async () => {
+      const first = makePendingRecord(store);
+      await store.storePendingAuthorization(first);
+      for (let n = 0; n < 10_000; n++) await store.storePendingAuthorization({ ...first, id: `pending-${n}` });
+
+      expect(held(store).pending.size).toBe(10_000);
+      expect(await store.getPendingAuthorization(first.id)).toBeNull();
+      expect(await store.getPendingAuthorization('pending-9999')).not.toBeNull();
+    });
+  });
+
   // ----------------------------------------
   // Factory methods
   // ----------------------------------------

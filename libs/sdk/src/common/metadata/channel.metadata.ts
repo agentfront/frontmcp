@@ -8,13 +8,55 @@ import { type RawZodShape } from '../types';
 // Channel Source Configuration
 // ============================================
 
+/** The shortest secret a webhook channel's `auth` may have. */
+const MIN_CHANNEL_WEBHOOK_SECRET_LENGTH = 32;
+
+/**
+ * How a webhook channel knows a request comes from its sender.
+ *
+ * - `hmac`: the request carries `X-FrontMCP-Timestamp` (Unix seconds) and `X-FrontMCP-Signature: v1=<hex>`, the
+ *   HMAC-SHA256 keyed with `secret` of the timestamp, a `.`, and the body's bytes as sent; the scheme of workflow
+ *   webhooks. A timestamp more than five minutes off, or a signature accepted before, is refused.
+ * - `bearer`: the request carries `Authorization: Bearer <secret>`.
+ */
+export type ChannelWebhookAuth = { type: 'hmac'; secret: string } | { type: 'bearer'; secret: string };
+
+/**
+ * A webhook request, as `verify` and `onEvent()` get it.
+ */
+export interface ChannelWebhookRequest {
+  /** The parsed request body */
+  body: unknown;
+  /** The bytes the body was parsed from; unset when the host did not keep them (on Express: not JSON or a form) */
+  rawBody?: Uint8Array;
+  /** Request headers (lowercase keys) */
+  headers: Record<string, string | string[] | undefined>;
+  /** HTTP method */
+  method: string;
+  /** Query parameters */
+  query?: Record<string, string>;
+}
+
 /**
  * Webhook source — registers an HTTP POST endpoint that receives external events.
+ *
+ * Set `auth`, `verify`, or both, so only your sender's requests reach the channel: a request that fails is answered
+ * 401 before `onEvent()` runs. A webhook channel with neither accepts any sender and logs a warning at startup.
+ *
+ * @example
+ * ```typescript
+ * source: { type: 'webhook', path: '/hooks/deploy', auth: { type: 'hmac', secret: deployHookSecret } }
+ * source: { type: 'webhook', path: '/hooks/github', verify: (request) => checkGitHubSignature(request) }
+ * ```
  */
 export interface ChannelWebhookSource {
   type: 'webhook';
   /** HTTP path for the webhook endpoint (e.g., '/hooks/deploy') */
   path: string;
+  /** The secret requests are signed or sent with, at least 32 characters. */
+  auth?: ChannelWebhookAuth;
+  /** Your own check of a request: `true` lets it reach the channel; a signature check refuses an unset `rawBody`. */
+  verify?: (request: ChannelWebhookRequest) => boolean | Promise<boolean>;
 }
 
 /**
@@ -271,9 +313,20 @@ export interface ChannelMetadata extends ExtendFrontMcpChannelMetadata {
 // Zod Schemas
 // ============================================
 
+const channelWebhookSecretSchema = z.string().min(MIN_CHANNEL_WEBHOOK_SECRET_LENGTH);
+
 const channelWebhookSourceSchema = z.object({
   type: z.literal('webhook'),
   path: z.string().min(1),
+  auth: z
+    .discriminatedUnion('type', [
+      z.object({ type: z.literal('hmac'), secret: channelWebhookSecretSchema }),
+      z.object({ type: z.literal('bearer'), secret: channelWebhookSecretSchema }),
+    ])
+    .optional(),
+  verify: z
+    .custom<ChannelWebhookSource['verify']>((value) => typeof value === 'function', 'verify must be a function')
+    .optional(),
 });
 
 const channelAppEventSourceSchema = z.object({
@@ -366,6 +419,12 @@ export interface ChannelsConfigOptions {
   enabled: boolean;
   /** Default metadata appended to all channel notifications */
   defaultMeta?: Record<string, string>;
+  /**
+   * Refuse `channel-reply` to a request without a session (MCP 2026-07-28, stateless HTTP, an in-process call
+   * without one). A request with a session replies only through a channel it is subscribed to either way.
+   * @default false
+   */
+  replyRequiresSubscription?: boolean;
 }
 
 export type ChannelsConfigInput = ChannelsConfigOptions;
@@ -373,4 +432,5 @@ export type ChannelsConfigInput = ChannelsConfigOptions;
 export const channelsConfigSchema = z.object({
   enabled: z.boolean(),
   defaultMeta: channelMetaSchema.optional(),
+  replyRequiresSubscription: z.boolean().optional(),
 });

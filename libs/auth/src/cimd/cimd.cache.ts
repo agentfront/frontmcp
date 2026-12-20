@@ -119,6 +119,16 @@ export interface CimdCacheBackend {
   close?(): Promise<void>;
 }
 
+/** The `If-None-Match` / `If-Modified-Since` headers that revalidate `entry`, or undefined when it has no validator. */
+export function conditionalHeadersOf(
+  entry: Pick<CimdCacheEntry, 'etag' | 'lastModified'>,
+): Record<string, string> | undefined {
+  const headers: Record<string, string> = {};
+  if (entry.etag) headers['If-None-Match'] = entry.etag;
+  if (entry.lastModified) headers['If-Modified-Since'] = entry.lastModified;
+  return Object.keys(headers).length > 0 ? headers : undefined;
+}
+
 /**
  * Parse cache-relevant headers from a Response or Headers object.
  */
@@ -231,6 +241,9 @@ function parseCacheControlHeader(value: string): Record<string, number | boolean
   return result;
 }
 
+/** Documents the in-memory cache holds unless `cache.maxEntries` says otherwise. */
+const DEFAULT_MAX_CACHED_DOCUMENTS = 1000;
+
 /**
  * In-Memory CIMD document cache.
  *
@@ -240,6 +253,8 @@ function parseCacheControlHeader(value: string): Record<string, number | boolean
 export class InMemoryCimdCache implements CimdCacheBackend {
   private cache = new Map<string, CimdCacheEntry>();
   protected readonly config: CimdCacheTtlConfig;
+  private readonly maxEntries: number;
+  private lastSweepAt = Date.now();
 
   constructor(config?: Partial<CimdCacheConfig>) {
     this.config = {
@@ -247,6 +262,7 @@ export class InMemoryCimdCache implements CimdCacheBackend {
       maxTtlMs: config?.maxTtlMs ?? 86400_000,
       minTtlMs: config?.minTtlMs ?? 60_000,
     };
+    this.maxEntries = config?.maxEntries ?? DEFAULT_MAX_CACHED_DOCUMENTS;
   }
 
   /**
@@ -302,7 +318,21 @@ export class InMemoryCimdCache implements CimdCacheBackend {
       cachedAt: now,
     };
 
+    this.cache.delete(clientId);
     this.cache.set(clientId, entry);
+    await this.sweep(now);
+  }
+
+  /** Drop documents past their stale window (at most once per minimum TTL), then the oldest over the cap. */
+  private async sweep(now: number): Promise<void> {
+    if (now - this.lastSweepAt >= this.config.minTtlMs) {
+      this.lastSweepAt = now;
+      await this.cleanup();
+    }
+    for (const oldest of this.cache.keys()) {
+      if (this.cache.size <= this.maxEntries) break;
+      this.cache.delete(oldest);
+    }
   }
 
   /**
@@ -346,21 +376,7 @@ export class InMemoryCimdCache implements CimdCacheBackend {
    */
   async getConditionalHeaders(clientId: string): Promise<Record<string, string> | undefined> {
     const entry = this.cache.get(clientId);
-    if (!entry) {
-      return undefined;
-    }
-
-    const headers: Record<string, string> = {};
-
-    if (entry.etag) {
-      headers['If-None-Match'] = entry.etag;
-    }
-
-    if (entry.lastModified) {
-      headers['If-Modified-Since'] = entry.lastModified;
-    }
-
-    return Object.keys(headers).length > 0 ? headers : undefined;
+    return entry ? conditionalHeadersOf(entry) : undefined;
   }
 
   /**

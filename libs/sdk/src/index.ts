@@ -787,6 +787,7 @@ export type { default as SharedDrainFlow } from './shared/flows/shared.drain.flo
 export type { default as SubscribeResourceFlow } from './resource/flows/subscribe-resource.flow';
 export type { default as UnsubscribeResourceFlow } from './resource/flows/unsubscribe-resource.flow';
 export type { default as HttpIpFilterFlow } from './scope/flows/http.ip-filter.flow';
+export type { default as ChannelWebhookQuotaFlow } from './channel/flows/channel-webhook-quota.flow';
 export type { default as HandleMcp20260728Flow } from './transport/flows/handle.mcp-20260728.flow';
 
 // `this.wagRegistry` (`auth.assertionGrants.registry`): a type export, so its augmentation is public and its code stays lazy

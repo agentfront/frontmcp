@@ -684,7 +684,8 @@
               "tags": ["webhook", "github", "ci", "notifications"],
               "features": [
                 "Webhook source with HTTP POST endpoint",
-                "GitHub event type routing",
+                "GitHub's request signature checked with `verify`, over the raw body, before `onEvent()` runs",
+                "GitHub event type routing, with a fixed label for event types it does not handle",
                 "Static meta for team context"
               ]
             }

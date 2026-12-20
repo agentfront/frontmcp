@@ -16,6 +16,7 @@ import {
   grantSubjectOf,
   IdJagError,
   IdJagVerifier,
+  incrementalAuthRequiresSignIn,
   InMemoryAuthorizationStore,
   InMemoryConsentStore,
   InMemoryFederatedAuthSessionStore,
@@ -23,8 +24,10 @@ import {
   isAnonymousSubject,
   isAssertionGrantAddressPinned,
   isGrantRedeemedError,
+  isOwnResource,
   isPersistentTokenStorage,
   isRedisTokenStorage,
+  isReservedJwtClaim,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
   isWorkloadSubject,
@@ -76,12 +79,7 @@ import {
   type VerifyResult,
   type WagStore,
 } from '@frontmcp/auth';
-import {
-  acceptsIssuingServer,
-  ISSUING_SERVER_CLAIM,
-  issuingServerClaim,
-  TokenNotAvailableError,
-} from '@frontmcp/auth/schemas';
+import { acceptsIssuingServer, issuingServerClaim, TokenNotAvailableError } from '@frontmcp/auth/schemas';
 import { createGuardManager, type GuardManager, type RateLimitResult } from '@frontmcp/guard';
 import {
   getEnv,
@@ -120,6 +118,7 @@ import {
 } from '../../common/types/options/auth';
 import { installContextExtensions } from '../../context/context-extension';
 import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
+import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
@@ -135,6 +134,7 @@ import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/w
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
+import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';
 
 let wagModules: Promise<typeof import('../wag/wag-modules')> | undefined;
@@ -234,30 +234,6 @@ export interface ConsentMetadata {
    */
   customClaims?: Record<string, unknown>;
 }
-
-/**
- * Reserved JWT claim names that a custom `authenticate` verifier must never be
- * able to override. Any such keys in `customClaims` are dropped before signing.
- */
-const RESERVED_JWT_CLAIMS = new Set<string>([
-  'sub',
-  'iss',
-  'aud',
-  'exp',
-  'iat',
-  'nbf',
-  'jti',
-  'scope',
-  'email',
-  'name',
-  'picture',
-  'roles',
-  'consent',
-  'federated',
-  'authorized_apps',
-  SUBJECT_ID_CLAIM,
-  ISSUING_SERVER_CLAIM,
-]);
 
 /**
  * Extended token response from upstream providers (includes id_token)
@@ -578,6 +554,20 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private credentialVaultImpl?: SessionCredentialVault;
 
   /** Per-session encrypted credential vault (Checkpoint 3b), if enabled. */
+  /**
+   * The issuer `this.credentials` and the secure store keep this scope's own users under, on a server whose apps sign
+   * users in apart (`userStoreIssuerOf`); undefined keeps the bare subject.
+   */
+  get userStoreIssuer(): string | undefined {
+    let config: ServerAuthLayout | undefined;
+    try {
+      config = this.providers.get(FrontMcpConfig);
+    } catch {
+      config = undefined;
+    }
+    return config && userStoreIssuerOf(config, this.scope.id, this.issuer);
+  }
+
   get credentialVault(): SessionCredentialVault | undefined {
     return this.credentialVaultImpl;
   }
@@ -851,8 +841,21 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.cimdService = new CimdService(this.logger, cimdConfig);
     }
     if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
+    if (isLocalMode(options)) this.noteUnverifiedSignIn(options);
+    if (isRemoteMode(options)) this.noteUnforwardedTenant(options);
+    if (isOrchestratedMode(options)) this.noteIncrementalWithoutSignIn(options);
 
     this.ready = this.initialize();
+  }
+
+  /** Without `incrementalAuth.requireSignIn`, an "authorize this app" link adds the app without a sign-in: say so. */
+  private noteIncrementalWithoutSignIn(options: LocalPrimaryAuthOptions): void {
+    if (!isIncrementalAuthEnabled(options) || incrementalAuthRequiresSignIn(options)) return;
+    this.logger.warn(
+      'incrementalAuth is enabled: whoever opens an "authorize this app" link first, within its 5 minutes, adds the ' +
+        "app to that user's grant without signing in. Set incrementalAuth.requireSignIn: true to ask for a sign-in " +
+        'as the same user (the default in 2.0).',
+    );
   }
 
   /**
@@ -867,6 +870,41 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       'auth.login.fields replace the email input of the built-in sign-in page, and no authenticate verifier is ' +
         "set, so every sign-in is refused with 'Email is required'. Add authenticate to verify the fields, a " +
         'field named email, or requireEmail: false.',
+    );
+  }
+
+  /** Without an `authenticate` verifier, the sign-in page takes the user's word for who they are: say so at startup. */
+  private noteUnverifiedSignIn(options: LocalAuthOptions): void {
+    if (typeof options.authenticate === 'function') return;
+    const hasProviders = (options.providers?.length ?? 0) > 0;
+    if (hasProviders && options.federatedAuth?.subjectFrom === 'provider') return;
+    const message =
+      'auth.mode is local with no authenticate verifier: the email typed on the sign-in page names the user, and ' +
+      'nothing checks it, so anyone who can open the page signs in as any email. ' +
+      (hasProviders
+        ? 'Linking a provider does not change who the user is: the provider account does not name the user. Set ' +
+          "federatedAuth.subjectFrom: 'provider' to name users by their provider account, or "
+        : '') +
+      (hasProviders ? 'add' : 'Add') +
+      ' authenticate to verify each sign-in.';
+    if (isProduction()) this.logger.error(message);
+    else this.logger.warn(message);
+  }
+
+  /** In remote mode the token carries only the provider claims `forwardClaims` names: say so when `tenant` is not one. */
+  private noteUnforwardedTenant(options: RemoteAuthOptions): void {
+    if (typeof options.tenant !== 'string') return;
+    const forward = options.providerConfig?.forwardClaims;
+    const forwardedNames = Array.isArray(forward) ? forward : Object.values(forward ?? {});
+    const claim = options.tenant;
+    // A claim this server writes itself, such as `sub`, is in every token
+    if (isReservedJwtClaim(claim.split('.')[0])) return;
+    if (forwardedNames.some((name) => claim === name || claim.startsWith(`${name}.`))) return;
+    this.logger.warn(
+      `auth.tenant is '${claim}', but in remote mode the token carries only the provider claims ` +
+        `providerConfig.forwardClaims names, and it does not name '${claim}': every caller resolves to no tenant, so ` +
+        `nothing keyed by tenant tells tenants apart. Add the claim to providerConfig.forwardClaims, and set ` +
+        `auth.tenantRequired to refuse a token without a tenant.`,
     );
   }
 
@@ -1307,6 +1345,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         vault: this.credentialVaultImpl,
         signingSecret,
         basePath,
+        userStoreIssuer: this.userStoreIssuer,
       }),
     );
 
@@ -1376,6 +1415,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         backend: resolved.backend,
         scope: resolved.scope,
         ttlMs: resolved.ttlMs,
+        userStoreIssuer: this.userStoreIssuer,
       }),
     );
 
@@ -1389,6 +1429,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** Stop the in-memory stores' cleanup timers (they are replaced by persistent stores, or the scope is disposed). */
   private disposeInMemoryStores(): void {
+    if (this.authorizationStoreImpl instanceof InMemoryAuthorizationStore) {
+      this.authorizationStoreImpl.dispose();
+    }
     if (this.federatedSessionStoreImpl && this.federatedSessionStoreImpl instanceof InMemoryFederatedAuthSessionStore) {
       this.federatedSessionStoreImpl.dispose();
     }
@@ -1573,7 +1616,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (consentMetadata.customClaims) {
         const verifierClaims = reservePrincipalClaims(consentMetadata.customClaims);
         for (const [key, value] of Object.entries(verifierClaims)) {
-          if (RESERVED_JWT_CLAIMS.has(key)) {
+          if (isReservedJwtClaim(key)) {
             warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);
             continue;
           }
@@ -1717,6 +1760,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
       }
       return { error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' };
+    }
+
+    if (defaultAudience !== undefined && !isOwnResource(codeRecord.resource, defaultAudience)) {
+      this.logger.warn("Authorization code was issued for another app's resource");
+      return { error: 'invalid_grant', error_description: 'Authorization code was not issued for this resource' };
     }
 
     const namedBy = this.grantSubject(codeRecord);
@@ -2008,6 +2056,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.warn('Refresh token refused: its subject is in a reserved namespace');
       await this.revokeRefreshTokenAndFamily(refreshToken);
       return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
+    }
+
+    if (defaultAudience !== undefined && !isOwnResource(tokenRecord.resource, defaultAudience)) {
+      this.logger.warn("Refresh token was issued for another app's resource");
+      return { error: 'invalid_grant', error_description: 'Refresh token was not issued for this resource' };
     }
 
     // Generate new access token — rebuild the identity + consent/progressive-

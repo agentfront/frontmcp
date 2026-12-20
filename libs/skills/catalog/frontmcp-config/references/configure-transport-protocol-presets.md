@@ -25,7 +25,7 @@ Modern protocol only. Drops legacy SSE support.
 
 ### `'stateless-api'`
 
-No sessions. Pure request/response for serverless.
+No sessions. Pure request/response for serverless. Each request gets an MCP server of its own, dropped once it is answered, and the answer carries no `Mcp-Session-Id`. Tasks belong to the signed-in caller; an anonymous caller starts none.
 
 ```typescript
 { sse: false, streamable: false, json: false, stateless: true, legacy: false, strictSession: false }

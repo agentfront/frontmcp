@@ -22,6 +22,7 @@ import {
   TaskNotFoundError,
   TaskStoreNotInitializedError,
 } from '../../errors';
+import { taskOwnerOf } from '../task-owner';
 import { isTerminal, toWireShape } from '../task.types';
 
 const inputSchema = z.object({
@@ -84,10 +85,11 @@ export default class TasksCancelFlow extends FlowBase<typeof name> {
       throw new InvalidMethodError(method, 'tasks/cancel');
     }
     const authInfo = ctx?.authInfo;
-    if (!authInfo?.sessionId) {
+    const owner = taskOwnerOf(authInfo);
+    if (!owner) {
       throw new InternalMcpError('Session ID missing in authorized flow', 'AUTH_INFO_MISSING');
     }
-    this.state.set({ taskId: params.taskId, sessionId: authInfo.sessionId, authInfo });
+    this.state.set({ taskId: params.taskId, sessionId: owner, authInfo });
   }
 
   @Stage('cancelAndRespond')

@@ -13,6 +13,7 @@ import { principalScopeIdentity } from '../../auth/session-scope-identity';
 import type { ScopeEntry } from '../entries/scope.entry';
 import { FlowControl } from '../interfaces/flow.interface';
 import { httpRespond, type HttpOutput } from '../schemas/http-output.schema';
+import { countsUnauthenticatedByIp, partitionsByVerifiedCaller } from './unauthenticated-throttle.utils';
 
 /** The body a non-JSON-RPC route answers when `throttle.ipFilter` rejects the caller. */
 export const IP_FILTER_REJECTION_BODY = { error: 'forbidden', message: 'Client IP rejected by ipFilter' } as const;
@@ -128,9 +129,10 @@ export function partitionsByIdentity(partitionBy: PartitionKey | undefined): boo
 /**
  * `throttle.global` for the HTTP flows that serve no MCP request (OAuth, discovery, skills, `@HttpRoute`s), from the
  * `acquireQuota` stage each starts with. They run before any caller is verified, so a `'session'`, `'userId'`
- * or `'tenant'` limit does not count them; any other limit does, a function partition resolved with the
- * request's IP and no verified identity, and answers 429 once reached. With `callerVerified`, called once
- * the flow verified its caller (a bearer `@HttpRoute`), every limit counts the request under that caller.
+ * or `'tenant'` limit does not count them, unless `unauthenticated: 'ip'` counts them under the client IP; any other
+ * limit does, a function partition resolved with the request's IP and no verified identity, and answers 429 once
+ * reached. With `callerVerified`, called once the flow verified its caller (a bearer `@HttpRoute`), every limit
+ * counts the request under that caller; with `unauthenticated: 'ip'`, a caller without a user under its client IP.
  */
 export async function enforceGlobalRateLimit(
   scope: Pick<ScopeEntry, 'rateLimitManager'>,
@@ -141,14 +143,16 @@ export async function enforceGlobalRateLimit(
   const globalConfig = manager?.config?.global;
   const partitionBy = globalConfig?.partitionBy;
   if (!manager || !globalConfig) return;
-  const byVerifiedCaller =
-    partitionBy === 'session' || partitionBy === 'userId' || partitionBy === 'tenant' || partitionBy === 'grantEntry';
-  if (!options.callerVerified && byVerifiedCaller) {
-    return;
-  }
+  const unverified = !options.callerVerified && partitionsByVerifiedCaller(partitionBy);
+  if (unverified && !countsUnauthenticatedByIp(globalConfig)) return;
   let result: Awaited<ReturnType<typeof manager.checkGlobalRateLimit>>;
   try {
-    result = await manager.checkGlobalRateLimit(buildPartitionContext(context));
+    const partition = buildPartitionContext(context);
+    // `unauthenticated: 'ip'`: a verified caller without a user (`allowAnonymous`) counts under its IP, as on MCP
+    const byIp = unverified || (countsUnauthenticatedByIp(globalConfig) && partition?.userId === undefined);
+    result = byIp
+      ? await manager.checkUnauthenticatedRateLimit(partition?.clientIp)
+      : await manager.checkGlobalRateLimit(partition);
   } catch (error) {
     // Rate limits fail closed: an unreachable store refuses with the guard's 503, as `http:request` does.
     if (!(error instanceof GuardStorageUnavailableError)) throw error;

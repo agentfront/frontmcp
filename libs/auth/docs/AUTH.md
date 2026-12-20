@@ -618,6 +618,17 @@ sequenceDiagram
   FrontMCP -->> Agent: Success
 ```
 
+#### Signing in to add an app
+
+The `authUrl` carries a signed, single-use ticket for the user who called the tool. By default whoever opens the `authUrl` first, within its 5 minutes, adds the app to that user's grant without signing in, and the server says so in a startup warning. `incrementalAuth.requireSignIn: true` (the default in 2.0) asks for a sign-in instead: local mode shows its sign-in page and runs the configured login, remote mode sends the browser to the identity provider, and the app is added only when the user who signed in is the user the link was made for; anyone else gets an error page and no code, and the link stays used. In local mode a link for a user that a provider named is refused, as the sign-in page cannot sign that user in. The configured login is `authenticate()` when it is set. Without it, it is the built-in email form, which takes the typed email as the user and checks nothing, so anyone who types that user's email completes the link (with `requireEmail: false` and no email, every sign-in is the `anonymousSubject`): set `authenticate()` for a sign-in that proves who the user is. With `authenticate()`, a user needs the same subject on every sign-in: return `sub`, or set `login.subject: { strategy: 'per-account', fromField }`. With the default per-session subject every sign-in is a new user, and the link's own user gets an error page that names this.
+
+```typescript
+auth: {
+  mode: 'local',
+  incrementalAuth: { enabled: true, requireSignIn: true },
+}
+```
+
 ### Token Vault Evolution
 
 The token vault expands as users authorize more apps:

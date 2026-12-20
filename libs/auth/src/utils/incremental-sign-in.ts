@@ -1,0 +1,45 @@
+/** The options that decide whether an "authorize this app" link asks for a sign-in. */
+export interface IncrementalSignInOptions {
+  mode?: string;
+  incrementalAuth?: { enabled?: boolean; requireSignIn?: boolean };
+}
+
+/** A user as an "authorize this app" ticket or a sign-in names them. */
+export interface SignedInSubject {
+  sub: string;
+  subjectIssuer?: string;
+}
+
+/** Whether opening an "authorize this app" link asks for a sign-in as its user (`incrementalAuth.requireSignIn`). */
+export function incrementalAuthRequiresSignIn(options: object | undefined): boolean {
+  const { mode, incrementalAuth } = (options ?? {}) as IncrementalSignInOptions;
+  if (mode !== 'local' && mode !== 'remote') return false;
+  return incrementalAuth !== undefined && incrementalAuth.enabled !== false && incrementalAuth.requireSignIn === true;
+}
+
+/** Whether that sign-in can name the ticket's user: local mode's sign-in page names only users the server named. */
+export function signInCanNameTicketUser(options: object | undefined, ticket: { subjectIssuer?: string }): boolean {
+  return (options as IncrementalSignInOptions | undefined)?.mode !== 'local' || ticket.subjectIssuer === undefined;
+}
+
+/** Whether two subjects name the same user: the same `sub`, named by the same issuer (`ownIssuer` counts as none). */
+export function isSameSubject(a: SignedInSubject, b: SignedInSubject, ownIssuer?: string): boolean {
+  const other = (issuer: string | undefined) => (issuer === ownIssuer ? undefined : issuer);
+  return a.sub === b.sub && other(a.subjectIssuer) === other(b.subjectIssuer);
+}
+
+/** A sign-in at an "authorize this app" link: adds the app, named another user, or got a subject made for it alone. */
+export type IncrementalSignInResult = 'accepted' | 'account-mismatch' | 'per-session-subject';
+
+/**
+ * Whether a sign-in at an "authorize this app" link may add the app: only as the link's user (`isSameSubject`). A
+ * subject made up for that sign-in alone (`perSessionSubject`, `login.subject` per-session) never names that user.
+ */
+export function checkIncrementalSignIn(
+  ticket: SignedInSubject,
+  signedIn: SignedInSubject,
+  options: { ownIssuer?: string; perSessionSubject?: boolean } = {},
+): IncrementalSignInResult {
+  if (isSameSubject(ticket, signedIn, options.ownIssuer)) return 'accepted';
+  return options.perSessionSubject ? 'per-session-subject' : 'account-mismatch';
+}

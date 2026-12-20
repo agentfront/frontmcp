@@ -679,6 +679,22 @@ export {
   secretFromEnv,
   subjectOfOwner,
   userStoreKeyPart,
+  // Sign-in policy
+  isReservedJwtClaim,
+  signInClaimsOf,
+  subjectFromProvider,
+  type SubjectFromOptions,
+  checkIncrementalSignIn,
+  incrementalAuthRequiresSignIn,
+  isSameSubject,
+  signInCanNameTicketUser,
+  type IncrementalSignInOptions,
+  type IncrementalSignInResult,
+  type SignedInSubject,
+  isOwnResource,
+  userStoreIssuerOf,
+  type ServerSignInLayout,
+  MAX_AUTHORIZE_PARAM_LENGTH,
 } from './utils';
 export type {
   QualifiedUser,

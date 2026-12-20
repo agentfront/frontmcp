@@ -148,4 +148,29 @@ describe('TinyTtlCache', () => {
       expect(cache.cleanup()).toBe(0);
     });
   });
+
+  describe('with maxEntries', () => {
+    it('holds at most maxEntries, dropping the oldest first', () => {
+      const bounded = new TinyTtlCache<string, string>(1000, 2);
+      bounded.set('a', '1');
+      bounded.set('b', '2');
+      bounded.set('a', '3');
+      bounded.set('c', '4');
+
+      expect(bounded.size()).toBe(2);
+      expect(bounded.get('b')).toBeUndefined();
+      expect(bounded.get('a')).toBe('3');
+      expect(bounded.get('c')).toBe('4');
+    });
+
+    it('drops entries nobody reads again once their TTL has passed', () => {
+      const bounded = new TinyTtlCache<string, string>(1000, 100);
+      bounded.set('a', '1');
+      bounded.set('b', '2');
+      jest.advanceTimersByTime(1001);
+      bounded.set('c', '3');
+
+      expect(bounded.size()).toBe(1);
+    });
+  });
 });

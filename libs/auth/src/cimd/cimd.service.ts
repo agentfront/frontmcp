@@ -10,7 +10,13 @@ import type { JSONWebKeySet } from 'jose';
 import { isRedirectResponse, trimTrailing } from '@frontmcp/utils';
 
 import { verifyClientAssertion, type ClientAssertionCheck } from './cimd-client-assertion';
-import { createCimdCache, extractCacheHeaders, parseCacheHeaders, type CimdCacheBackend } from './cimd.cache';
+import {
+  conditionalHeadersOf,
+  createCimdCache,
+  extractCacheHeaders,
+  parseCacheHeaders,
+  type CimdCacheBackend,
+} from './cimd.cache';
 import {
   CimdClientAssertionError,
   CimdClientIdMismatchError,
@@ -357,15 +363,14 @@ export class CimdService {
    */
   private async fetchMetadataDocument(clientId: string): Promise<{ document: unknown; headers: Headers }> {
     const cache = await this.cache();
-    const conditionalHeaders = await cache.getConditionalHeaders(clientId);
-    const fetched = await this.fetchJson(clientId, conditionalHeaders);
+    // One read gives the validators sent and the document a 304 confirms, whatever the cache holds by then
+    const staleEntry = await cache.getStale(clientId);
+    const fetched = await this.fetchJson(clientId, staleEntry && conditionalHeadersOf(staleEntry));
     if (!fetched.notModified) return fetched;
 
-    const staleEntry = await cache.getStale(clientId);
     if (!staleEntry) {
       throw new CimdFetchError(clientId, '304 Not Modified but no cached entry', { httpStatus: 304 });
     }
-    await cache.revalidate(clientId, fetched.headers);
     this.logger.debug(`CIMD document not modified: ${clientId}`);
     return { document: staleEntry.document, headers: fetched.headers };
   }

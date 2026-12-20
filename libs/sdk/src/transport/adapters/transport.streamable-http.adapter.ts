@@ -8,7 +8,7 @@ import { type AuthenticatedServerRequest } from '../../server/server.types';
 import { createSessionScopedEventStore } from '../event-stores/session-scoped.event-store';
 import { streamHeartbeatMs } from '../stream-keep-alive';
 import { rpcRequest } from '../transport.error';
-import { STATELESS_SESSION_ID, type TransportType } from '../transport.types';
+import { type TransportType } from '../transport.types';
 import type { RecreateableStreamableHTTPServerTransport } from './streamable-http-transport';
 import { LocalTransportAdapter } from './transport.local.adapter';
 
@@ -19,19 +19,12 @@ export async function loadStreamableHttpTransport(): Promise<void> {
   RecreateableTransport ??= (await import('./streamable-http-transport.js')).RecreateableStreamableHTTPServerTransport;
 }
 
-/**
- * Resolves the session ID generator for the transport.
- *
- * For stateless-http, returns a generator that always yields '__stateless__'
- * so the MCP SDK sets the Mcp-Session-Id response header (required by the
- * MCP spec for streamable HTTP). The per-request recreation logic uses the
- * dedicated `isStateless` flag instead of checking sessionIdGenerator.
- */
+/** The session ID generator of a transport: none for a stateless one, which serves one request in the SDK's stateless mode. */
 export const resolveSessionIdGenerator = (
   transportType: TransportType,
   sessionId: string,
 ): (() => string) | undefined => {
-  return transportType === 'stateless-http' ? () => STATELESS_SESSION_ID : () => sessionId;
+  return transportType === 'stateless-http' ? undefined : () => sessionId;
 };
 
 export class TransportStreamableHttpAdapter extends LocalTransportAdapter<RecreateableStreamableHTTPServerTransport> {
@@ -46,10 +39,9 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     // contract passes no caller identity — so a client could present another
     // session's `Last-Event-ID` and be handed that session's backlog
     // (GHSA-84j6-jc92-77jm). Scope it to this session, which is known right here.
-    const sharedEventStore = this.scope.eventStore;
+    // A transport that serves one request has no stream to resume
+    const sharedEventStore = this.key.type === 'stateless-http' ? undefined : this.scope.eventStore;
     const eventStore = sharedEventStore ? createSessionScopedEventStore(sharedEventStore, sessionId) : undefined;
-
-    const isStateless = this.key.type === 'stateless-http';
 
     if (!RecreateableTransport) {
       throw new InternalMcpError(
@@ -58,7 +50,6 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     }
     return new RecreateableTransport({
       sessionIdGenerator,
-      isStateless,
       onsessionclosed: () => {
         // Note: We don't call this.destroy() here because the adapter
         // lifecycle is managed by the transport registry, not session events.

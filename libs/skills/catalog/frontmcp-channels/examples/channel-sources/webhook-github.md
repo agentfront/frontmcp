@@ -6,7 +6,8 @@ description: Forward GitHub webhook events (PRs, pushes, CI) into Claude Code
 tags: [webhook, github, ci, notifications]
 features:
   - Webhook source with HTTP POST endpoint
-  - GitHub event type routing
+  - "GitHub's request signature checked with `verify`, over the raw body, before `onEvent()` runs"
+  - GitHub event type routing, with a fixed label for event types it does not handle
   - Static meta for team context
 ---
 
@@ -18,17 +19,28 @@ Forward GitHub webhook events (PRs, pushes, CI) into Claude Code
 
 ```typescript
 // src/apps/devops/channels/github-webhook.channel.ts
-import { Channel, ChannelContext, ChannelNotification } from '@frontmcp/sdk';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+import { Channel, ChannelContext, ChannelNotification, type ChannelWebhookRequest } from '@frontmcp/sdk';
 
 interface GitHubWebhookPayload {
   body: Record<string, unknown>;
   headers: Record<string, string | string[] | undefined>;
 }
 
+// GitHub signs the raw body: X-Hub-Signature-256 is `sha256=` and the hex HMAC-SHA256 keyed with the hook's secret
+function isFromGitHub(request: ChannelWebhookRequest): boolean {
+  const sent = Buffer.from(String(request.headers['x-hub-signature-256'] ?? ''));
+  const secret = process.env.GITHUB_WEBHOOK_SECRET ?? '';
+  if (!request.rawBody) return false;
+  const expected = Buffer.from(`sha256=${createHmac('sha256', secret).update(request.rawBody).digest('hex')}`);
+  return secret !== '' && sent.length === expected.length && timingSafeEqual(sent, expected);
+}
+
 @Channel({
   name: 'github',
   description: 'GitHub repository events (PRs, pushes, CI status)',
-  source: { type: 'webhook', path: '/hooks/github' },
+  source: { type: 'webhook', path: '/hooks/github', verify: isFromGitHub },
   meta: { platform: 'github' },
 })
 export class GitHubWebhookChannel extends ChannelContext {
@@ -65,9 +77,10 @@ export class GitHubWebhookChannel extends ChannelContext {
         };
       }
       default:
+        // The event header is not covered by the signature, so it is not echoed back
         return {
-          content: `GitHub event: ${eventType}`,
-          meta: { event: eventType },
+          content: 'GitHub event of a type this channel does not handle',
+          meta: { event: 'other' },
         };
     }
   }
@@ -77,7 +90,8 @@ export class GitHubWebhookChannel extends ChannelContext {
 ## What This Demonstrates
 
 - Webhook source with HTTP POST endpoint
-- GitHub event type routing
+- GitHub's request signature checked with `verify`, over the raw body, before `onEvent()` runs
+- GitHub event type routing, with a fixed label for event types it does not handle
 - Static meta for team context
 
 ## Related

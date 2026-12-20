@@ -58,3 +58,17 @@ export type { ClientAssertionAddress, ClientAssertionEndpoint } from './client-a
 export { ambiguousAudienceHosts, requestChosenAudienceHosts } from './transparent-audience.utils';
 export type { TransparentAudienceConfig } from './transparent-audience.utils';
 export { secretFromEnv } from './secret-env';
+export { isReservedJwtClaim, signInClaimsOf } from './sign-in-claims';
+export { subjectFromProvider, type SubjectFromOptions } from './sign-in-subject';
+export {
+  checkIncrementalSignIn,
+  incrementalAuthRequiresSignIn,
+  isSameSubject,
+  signInCanNameTicketUser,
+  type IncrementalSignInOptions,
+  type IncrementalSignInResult,
+  type SignedInSubject,
+} from './incremental-sign-in';
+export { isOwnResource } from './own-resource';
+export { userStoreIssuerOf, type ServerSignInLayout } from './user-store-issuer';
+export { MAX_AUTHORIZE_PARAM_LENGTH } from './authorize-params';

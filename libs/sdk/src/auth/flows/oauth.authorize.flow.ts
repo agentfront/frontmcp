@@ -23,10 +23,12 @@ import {
   createFederatedAuthSession,
   escapeHtml,
   grantScopes,
+  incrementalAuthRequiresSignIn,
   isLoopbackRedirectUri,
   openIncrementalAuthTicketProfile,
   renderLocalLoginPage,
   sealPendingLogin,
+  signInCanNameTicketUser,
   startNextProvider,
   verifyIncrementalAuthTicket,
   type AppAuthCard,
@@ -40,6 +42,7 @@ import {
   type ProviderPkce,
   type RegisteredClient,
 } from '@frontmcp/auth';
+import { MAX_AUTHORIZE_PARAM_LENGTH } from '@frontmcp/auth/schemas';
 import { internalZ as z, type ZodError } from '@frontmcp/lazy-zod';
 import { generateCodeVerifier, randomUUID, sha256Base64url } from '@frontmcp/utils';
 
@@ -160,8 +163,8 @@ const oauthAuthorizeRequestSchema = z.object({
   redirect_uri: safeRedirectUriSchema,
   code_challenge: pkceChallengeSchema,
   code_challenge_method: codeChallengeMethodSchema.optional().default('S256'),
-  scope: z.string().optional(),
-  state: z.string().optional(),
+  scope: z.string().max(MAX_AUTHORIZE_PARAM_LENGTH).optional(),
+  state: z.string().max(MAX_AUTHORIZE_PARAM_LENGTH).optional(),
   resource: z.string().url().optional(),
 });
 
@@ -816,6 +819,22 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const localAuth = auth as LocalPrimaryAuth;
     const store = localAuth.authorizationStore;
 
+    // With `requireSignIn`, local mode's sign-in page names only its own users, not one a provider named
+    const signsIn = incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    if (signsIn && incrementalTicket && !signInCanNameTicketUser(metadata.auth, incrementalTicket)) {
+      this.logger.warn('Incremental auth ticket names a user the sign-in page cannot sign in; refused');
+      this.respond(
+        this.htmlPage(
+          this.renderErrorPage(
+            'access_denied',
+            'This link adds an app for an account this sign-in cannot sign in. Sign in again from your client.',
+          ),
+          400,
+        ),
+      );
+      return;
+    }
+
     // Claim the incremental ticket — exactly once, and only now that the OAuth
     // request itself has validated, so a rejected request does not burn it. A
     // replayed or unclaimable ticket downgrades to an ordinary login rather
@@ -934,7 +953,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     // The token the grant expansion mints keeps the email and name of the subject the ticket proved.
     const ticketProfile =
-      effectiveIncremental && incrementalTicket && localAuth.signingSecret
+      effectiveIncremental && !signsIn && incrementalTicket && localAuth.signingSecret
         ? openIncrementalAuthTicketProfile(incrementalTicket, localAuth.signingSecret)
         : undefined;
     if (ticketProfile) {
@@ -996,7 +1015,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // the federated session for that one provider and redirect straight to the
     // upstream IdP. Incremental auth still renders its own page (handled below).
     const { metadata } = this.scope;
-    if (metadata.auth && isRemoteMode(metadata.auth) && !isIncrementalAuth) {
+    // With `incrementalAuth.requireSignIn`, a ticket gets the same sign-in as an ordinary request.
+    const signsIn = !isIncrementalAuth || incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    if (metadata.auth && isRemoteMode(metadata.auth) && signsIn) {
       await this.startRemoteFederation(pendingAuthId, validatedRequest);
       return;
     }
@@ -1005,7 +1026,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const clientName = this.clientNameOf(validatedRequest.client_id);
 
     // For incremental auth, render a single-app authorization page
-    if (isIncrementalAuth && targetAppId) {
+    if (isIncrementalAuth && targetAppId && !signsIn) {
       const apps = this.scope.apps.getApps();
       const app = apps.find((a) => a.metadata.id === targetAppId);
       const appName = app?.metadata?.name || targetAppId;
@@ -1040,8 +1061,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // For federated login (multiple providers), render provider selection page
-    if (requiresFederatedLogin) {
+    // For federated login (multiple providers), render provider selection page; a ticket's sign-in is the login page
+    if (requiresFederatedLogin && !isIncrementalAuth) {
       if (this.federatedStepRecord) {
         this.respond(renderFederatedStep(this.scope, this.federatedStepRecord, { clientName }));
         return;
@@ -1236,6 +1257,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     // Build a federated session for the single provider. Identity is left empty
     // on purpose — it is filled from the upstream IdP in the provider callback.
+    const { isIncrementalAuth, incrementalTicket, targetAppId, priorAuthorizedAppIds } = this.state;
+    const ticket = isIncrementalAuth && targetAppId ? incrementalTicket : undefined;
     const session = createFederatedAuthSession({
       pendingAuthId,
       clientId: validatedRequest.client_id,
@@ -1252,8 +1275,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       authorizedAppIds: initialAuthorizedApps(
         this.scope.auth?.options,
         this.scope.apps.getApps(),
-        this.state.priorAuthorizedAppIds,
+        ticket ? [...(priorAuthorizedAppIds ?? []), ticket.appId] : priorAuthorizedAppIds,
       ),
+      ...(ticket && { incrementalSubject: { sub: ticket.sub, subjectIssuer: ticket.subjectIssuer } }),
     });
 
     // Fresh PKCE + state for the upstream authorization-code exchange.

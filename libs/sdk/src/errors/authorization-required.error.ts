@@ -86,6 +86,15 @@ export type AuthorizationRequiredMeta = z.infer<typeof authorizationRequiredMeta
 // Error Class
 // ============================================
 
+/** The link as text may show it: without the signed ticket, which only the client gets (`authUrl`). */
+function linkWithoutTicket(authUrl: string): string {
+  if (!URL.canParse(authUrl, 'http://placeholder.invalid')) return authUrl;
+  const url = new URL(authUrl, 'http://placeholder.invalid');
+  if (!url.searchParams.has('ticket')) return authUrl;
+  url.searchParams.delete('ticket');
+  return url.origin === 'http://placeholder.invalid' ? `${url.pathname}${url.search}` : url.toString();
+}
+
 /**
  * Error thrown when a tool's parent app requires authorization.
  * This enables progressive authorization where users can authorize apps
@@ -176,7 +185,7 @@ export class AuthorizationRequiredError extends PublicMcpError {
    * What the model reads and tells the user: the message, with the authorization page when there is one.
    */
   override getPublicMessage(): string {
-    return this.authUrl ? withLink(this.message, this.authUrl) : this.message;
+    return this.authUrl ? withLink(this.message, linkWithoutTicket(this.authUrl)) : this.message;
   }
 
   override getTelemetryMessage(): string {

@@ -33,6 +33,12 @@ export interface SecurityAuditConfig {
   socketPath?: string;
   /** Deployment mode */
   deploymentMode?: string;
+  /** The NODE_ENV the process runs with */
+  nodeEnv?: string;
+  /** FRONTMCP_PUBLIC_URL, the address clients reach the server at */
+  publicUrl?: string;
+  /** The path of `/metrics` when it is served with `auth: 'public'` */
+  publicMetricsPath?: string;
 }
 
 /**
@@ -54,7 +60,7 @@ export interface SecurityFinding {
  * @returns Array of security findings
  */
 export function auditSecurityDefaults(config: SecurityAuditConfig, isProduction: boolean): SecurityFinding[] {
-  const findings: SecurityFinding[] = [];
+  const findings: SecurityFinding[] = auditReachableServer(config, isProduction);
 
   // Only audit in production or distributed mode
   if (!isProduction && config.deploymentMode !== 'distributed') {
@@ -149,6 +155,51 @@ export function auditSecurityDefaults(config: SecurityAuditConfig, isProduction:
   }
 
   return findings;
+}
+
+/** What a server reachable beyond loopback exposes, in any NODE_ENV: the safeguards that are off, an open `/metrics`. */
+function auditReachableServer(config: SecurityAuditConfig, isProduction: boolean): SecurityFinding[] {
+  const bindAddress = config.resolvedBindAddress ?? '127.0.0.1';
+  // A Unix socket binds no address; only a public URL publishes it
+  const reach =
+    !config.socketPath && isRoutableBind(bindAddress)
+      ? `binds ${bindAddress}`
+      : publicHostOf(config.publicUrl) && `is published at ${config.publicUrl} (FRONTMCP_PUBLIC_URL)`;
+  if (!reach) return [];
+
+  const findings: SecurityFinding[] = [];
+  if (!isProduction) {
+    findings.push({
+      level: 'warn',
+      code: 'NODE_ENV_NOT_PRODUCTION',
+      message:
+        `NODE_ENV is ${config.nodeEnv ? `"${config.nodeEnv}"` : 'not set'} and the server ${reach}, so the ` +
+        'production safeguards are off: error answers carry internal messages and stack traces, /oauth/register ' +
+        'registers any client unless auth.dcr.enabled is set, JWT_SECRET and MCP_SESSION_SECRET are not required, ' +
+        '/readyz shows probe details, and DashboardApp is on unless enabled is set.',
+      recommendation: 'Set NODE_ENV=production.',
+    });
+  }
+  if (config.publicMetricsPath) {
+    findings.push({
+      level: 'warn',
+      code: 'METRICS_PUBLIC',
+      message: `${config.publicMetricsPath} answers every caller: metrics are on with auth 'public' and the server ${reach}.`,
+      recommendation: "Set metrics.auth to 'token' (with FRONTMCP_METRICS_TOKEN) or { token }.",
+    });
+  }
+  return findings;
+}
+
+/** The host of a public URL when it is not a loopback name. */
+function publicHostOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+    return isRoutableBind(host) ? host : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

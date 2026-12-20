@@ -27,7 +27,7 @@ interface CIWebhookBody {
 @Channel({
   name: 'ci-alerts',
   description: 'CI/CD pipeline notifications',
-  source: { type: 'webhook', path: '/hooks/ci' },
+  source: { type: 'webhook', path: '/hooks/ci', auth: { type: 'hmac', secret: process.env.CI_HOOK_SECRET! } },
 })
 class CIAlertChannel extends ChannelContext {
   async onEvent(payload: unknown): Promise<ChannelNotification> {
@@ -41,7 +41,15 @@ class CIAlertChannel extends ChannelContext {
 }
 ```
 
-The path is a `POST` route on FrontMCP's HTTP server (`bootstrap()` / `createHandler()`), guarded like a custom `http.routes` entry: `throttle.ipFilter` runs first, the path may not be a FrontMCP path (MCP endpoint, `/oauth/*`, `/.well-known/*`, `/health`, `/metrics`), and one channel per path (either mistake fails startup). The route does not authenticate the sender: verify signatures (e.g. `X-Hub-Signature-256`) in `onEvent()`. `createFetchHandler()` serves the route too. `createDirect()` and stdio serve no webhook route; `create()`, `createDirect()` and `connect()` log a warning for a webhook source.
+The path is a `POST` route on FrontMCP's HTTP server (`bootstrap()` / `createHandler()`), guarded like a custom `http.routes` entry: `throttle.ipFilter` runs first, the path may not be a FrontMCP path (MCP endpoint, `/oauth/*`, `/.well-known/*`, `/health`, `/metrics`), and one channel per path (either mistake fails startup). The route also counts against `throttle.global` when it is set.
+
+Check the sender with `source.auth`, `source.verify`, or both; a request that fails is answered 401 before `onEvent()` runs, and nothing reaches a session:
+
+- `auth: { type: 'hmac', secret }`: the sender signs as for a workflow webhook. `X-FrontMCP-Timestamp` is the time in Unix seconds, and `X-FrontMCP-Signature` is `v1=` and the hex HMAC-SHA256, keyed with `secret`, of the timestamp, a `.`, and the body's bytes. A timestamp more than five minutes off, or a signature accepted before (by this process), is refused.
+- `auth: { type: 'bearer', secret }`: the sender sends `Authorization: Bearer <secret>`, compared in constant time.
+- `verify(request)`: your own check for a provider with its own scheme (GitHub's `X-Hub-Signature-256`, Stripe, Slack). It gets the parsed `body`, the `rawBody` bytes the body was parsed from, `headers`, `method` and `query`; `true` lets the request through. `rawBody` is unset when the host did not keep the bytes (on Express: a body that is not JSON or a form), so a signature check refuses then; a check of headers alone still works. With `auth: { type: 'hmac' }` such a request is answered 415.
+
+Secrets are at least 32 characters. A webhook channel with neither `auth` nor `verify` accepts any sender, as before, and logs a warning at startup. `onEvent()` gets `rawBody` too. `createFetchHandler()` serves the route too. `createDirect()` and stdio serve no webhook route; `create()`, `createDirect()` and `connect()` log a warning for a webhook source.
 
 ## App Event Source
 

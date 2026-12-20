@@ -23,6 +23,7 @@ import {
   dashboardPluginOptionsSchema,
   defaultDashboardPluginOptions,
   isDashboardEnabled,
+  openDashboardWarning,
   type DashboardPluginOptions,
   type DashboardPluginOptionsInput,
 } from '../dashboard.types';
@@ -113,7 +114,12 @@ class DashboardHttpPlugin extends DynamicPlugin<DashboardPluginOptions, Dashboar
         name: 'dashboard:config',
         provide: DashboardConfigToken,
         inject: () => [] as const,
-        useFactory: () => resolveDashboardOptions(options),
+        useFactory: () => {
+          const resolved = resolveDashboardOptions(options);
+          const warning = openDashboardWarning(resolved, process.env['NODE_ENV']);
+          if (warning) console.warn(warning);
+          return resolved;
+        },
       },
     ];
   }

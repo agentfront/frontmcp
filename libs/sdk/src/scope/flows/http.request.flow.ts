@@ -41,6 +41,7 @@ import {
 } from '../../common';
 import { toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
 import { countBuiltin } from '../../common/utils/builtin-counters';
+import { countsUnauthenticatedByIp } from '../../common/utils/unauthenticated-throttle.utils';
 import {
   InternalMcpError,
   InvalidMcpRequestError,
@@ -324,7 +325,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const context = this.tryGetContext();
     let result: Awaited<ReturnType<GuardManager['checkGlobalRateLimit']>>;
     try {
-      result = await manager.checkGlobalRateLimit(buildPartitionContext(context));
+      const partition = buildPartitionContext(context);
+      // `unauthenticated: 'ip'`: a request without a verified caller (one answered 401 too) counts under its IP
+      const unverified =
+        countsUnauthenticatedByIp(manager.config.global) &&
+        (this.state.verifyResult?.kind !== 'authorized' || partition?.userId === undefined);
+      result = unverified
+        ? await manager.checkUnauthenticatedRateLimit(partition?.clientIp)
+        : await manager.checkGlobalRateLimit(partition);
     } catch (error) {
       // The limit store went away while the server runs. Rate limits fail closed, but the
       // refusal is the public 503 the guard documents, not an unhandled flow error (a bare 500).

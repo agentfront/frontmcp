@@ -26,6 +26,7 @@ import {
   TaskNotFoundError,
   TaskStoreNotInitializedError,
 } from '../../errors';
+import { taskOwnerOf } from '../task-owner';
 import { isTerminal, RELATED_TASK_META_KEY, type TaskRecord } from '../task.types';
 
 const inputSchema = z.object({
@@ -91,10 +92,11 @@ export default class TasksResultFlow extends FlowBase<typeof name> {
       throw new InvalidMethodError(method, 'tasks/result');
     }
     const authInfo = ctx?.authInfo;
-    if (!authInfo?.sessionId) {
+    const owner = taskOwnerOf(authInfo);
+    if (!owner) {
       throw new InternalMcpError('Session ID missing in authorized flow', 'AUTH_INFO_MISSING');
     }
-    this.state.set({ taskId: params.taskId, sessionId: authInfo.sessionId, authInfo });
+    this.state.set({ taskId: params.taskId, sessionId: owner, authInfo });
   }
 
   @Stage('awaitTerminal')

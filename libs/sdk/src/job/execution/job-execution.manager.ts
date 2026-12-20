@@ -50,6 +50,7 @@ import { JobPermissionGuard } from '../job-permission.guard';
 import {
   assertRunOwnerLive,
   assertWorkloadCallerLive,
+  callerSessionOf,
   jobRunUri,
   registrantRefOf,
   runOwnerOf,
@@ -1614,7 +1615,8 @@ function currentPid(): number {
 /** The caller a detached run counts for: its owner, or the session of a caller without a subject; none for a trigger. */
 function callerKeyOf(record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'sessionId'>): string | undefined {
   if (record.ownerSub) return `owner:${record.ownerIss ?? ''}#${record.ownerSub}`;
-  return record.sessionId ? `session:${record.sessionId}` : undefined;
+  const sessionId = callerSessionOf(record.sessionId);
+  return sessionId ? `session:${sessionId}` : undefined;
 }
 
 /** The CPUs this process may use; 1 where that can't be read. */

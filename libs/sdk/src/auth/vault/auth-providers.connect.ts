@@ -79,6 +79,8 @@ export interface AuthProvidersConnectOptions {
   asksByFormElicitation?: (ctx: FrontMcpContext) => boolean;
   /** Whether a link opens only in a browser signed in as its user (`auth.connect.requireSignedInBrowser`). */
   linksBoundToBrowser?: () => boolean;
+  /** The issuer the scope's own users are kept under (`userStoreIssuerOf`), on a server whose apps sign in apart. */
+  userStoreIssuer?: string;
 }
 
 /**
@@ -124,7 +126,7 @@ export class AuthProvidersConnect {
       kind: LINK_KIND,
       provider: providerName,
       ...(named !== undefined && { connection: named }),
-      user: principalOf(user.sub, ctx),
+      user: principalOf(user.sub, ctx, this.options.userStoreIssuer),
       account: connectAccountOf(user),
       jti: randomUUID(),
       exp: Date.now() + CONNECT_LINK_TTL_MS,
@@ -294,16 +296,21 @@ const REFUSAL_MESSAGES: Record<ConnectLinkRefusal, string> = {
   expired: 'This connect link expired. Run the tool again to get a new one.',
 };
 
-/** A signed-in caller as their credentials are kept: their subject, with their token's issuer and their tenant. */
-export function principalOf(sub: string, ctx: FrontMcpContext): CredentialPrincipal {
+/**
+ * A signed-in caller as their credentials are kept: their subject, with their token's issuer and their tenant. A user
+ * of the scope's own issuer is kept under `userStoreIssuer` when the scope has one (`userStoreIssuerOf`).
+ */
+export function principalOf(sub: string, ctx: FrontMcpContext, userStoreIssuer?: string): CredentialPrincipal {
   const issuer = resolveIssuer(ctx.authInfo);
   const tenantId = tenantOf(ctx.authInfo);
-  const principalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
+  const tokenPrincipalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
+  const principalIssuer =
+    typeof tokenPrincipalIssuer === 'string' && tokenPrincipalIssuer !== '' ? tokenPrincipalIssuer : userStoreIssuer;
   return {
     sub,
     ...(issuer && { issuer }),
     ...(tenantId !== undefined && { tenantId }),
-    ...(typeof principalIssuer === 'string' && principalIssuer !== '' && { principalIssuer }),
+    ...(principalIssuer !== undefined && { principalIssuer }),
   };
 }
 

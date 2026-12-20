@@ -246,6 +246,17 @@ describe('events:publish-http with a secret', () => {
       expect(answer.body).toEqual({ error: 'The body must be application/json' });
     });
 
+    it('a signed body whose raw bytes the server did not keep with 415, before its signature is checked', async () => {
+      const request = signedRequest(order, { headers: { 'content-length': '50' } });
+      jest.spyOn(Request.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('read already'));
+
+      const answer = await send(server, request);
+
+      expect(answer.status).toBe(415);
+      expect(authenticated).not.toHaveBeenCalled();
+      expect(published).not.toHaveBeenCalled();
+    });
+
     it('a request without a content type with 415', async () => {
       const request = signedRequest(order);
       request.headers.delete('content-type');
@@ -553,6 +564,18 @@ describe('events:publish-http with bearer credentials', () => {
     expect(answer.body).toEqual({ eventId: expect.stringMatching(/^evt_/), matched: 0 });
     expect(authenticated).toHaveBeenCalledWith('ada');
     expect(published).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a body whose raw bytes the server did not keep as before, since no signature covers it', async () => {
+    const token = await issuer.sign({}, 'ada');
+    const request = bearerRequest(order, token);
+    request.headers.set('content-length', '50');
+    jest.spyOn(Request.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('read already'));
+
+    const answer = await send(server, request);
+
+    expect(answer.status).toBe(400);
+    expect(published).not.toHaveBeenCalled();
   });
 
   it('refuses a request without a token with 401 and a challenge', async () => {

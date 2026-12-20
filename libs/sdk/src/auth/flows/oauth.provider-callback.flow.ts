@@ -26,9 +26,12 @@ import {
   consentRecordUser,
   escapeHtml,
   getNextProvider,
+  isOwnResource,
+  isSameSubject,
   isSessionComplete,
   rememberedConsentUser,
   startNextProvider,
+  subjectFromProvider,
   type ConsentConfig,
   type FederatedAuthSession,
   type ProviderPkce,
@@ -50,6 +53,7 @@ import {
 } from '@frontmcp/utils';
 
 import {
+  computeResource,
   enforceGlobalRateLimit,
   enforceIpFilter,
   Flow,
@@ -76,7 +80,9 @@ import { parseFormBody } from './form-body.utils';
 import {
   browserSigninCookie,
   clearedSigninBindingCookie,
+  INCREMENTAL_OTHER_USER,
   requestHoldsSigninBinding,
+  SIGNED_IN_ELSEWHERE,
   signedInOwnerOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
@@ -441,6 +447,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
    * page, and returns false, when it doesn't.
    */
   private fromBrowserThatStarted(session: FederatedAuthSession): boolean {
+    const ownResource = computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase);
+    if (!isOwnResource(session.resource, ownResource)) {
+      this.logger.warn("Provider callback for a sign-in started at another app's authorize endpoint; refused");
+      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNED_IN_ELSEWHERE), 400));
+      return false;
+    }
     if (requestHoldsSigninBinding(this.rawInput.request, session.pendingAuthId, session.signinBinding)) return true;
     this.logger.warn('Provider callback without the sign-in binding cookie of its federated session; refused');
     this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNIN_BINDING_REFUSED), 400));
@@ -670,15 +682,23 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // session does not already carry, so a login-form identity is never
       // overwritten by a later provider. No PII is logged.
       if (userInfo) {
-        if (!session.userInfo.sub && userInfo.sub) {
+        const profileFromSubject = subjectFromProvider(this.getLocalAuth().options);
+        const namesSubject = !session.userInfo.sub && !!userInfo.sub;
+        if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
           session.userInfo.subjectIssuer = userInfo.issuer ?? providerIssuer;
         }
-        if (!session.userInfo.email && userInfo.email) {
+        if (namesSubject && profileFromSubject) {
+          // With `federatedAuth.subjectFrom: 'provider'` the email and name come from the account that names the user
           session.userInfo.email = userInfo.email;
-        }
-        if (!session.userInfo.name && userInfo.name) {
           session.userInfo.name = userInfo.name;
+        } else if (!profileFromSubject || !session.userInfo.sub) {
+          if (!session.userInfo.email && userInfo.email) {
+            session.userInfo.email = userInfo.email;
+          }
+          if (!session.userInfo.name && userInfo.name) {
+            session.userInfo.name = userInfo.name;
+          }
         }
       }
     } else {
@@ -806,6 +826,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     return Object.keys(forwarded).length > 0 ? forwarded : undefined;
   }
 
+  /** The claims the token adds: the forwarded provider claims, and `email_verified: false` for a typed email. */
+  private tokenClaimsOf(session: FederatedAuthSession): Record<string, unknown> | undefined {
+    const forwarded = this.forwardedProviderClaims(session);
+    return session.userInfo.emailVerified === false ? { ...forwarded, email_verified: false } : forwarded;
+  }
+
   private async completeFederatedAuth(
     session: FederatedAuthSession,
     consent?: { consentSubmitted?: boolean; selectedTools?: string[] },
@@ -879,6 +905,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           400,
         ),
       );
+      return;
+    }
+    // An "authorize this app" link adds the app only for the user it was made for
+    if (
+      session.incrementalSubject &&
+      !isSameSubject(session.incrementalSubject, { sub: userSub, subjectIssuer }, localAuth.ownSubjectIssuer())
+    ) {
+      this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
+      await this.abandon(session);
+      this.respond(this.htmlPage(this.renderErrorPage('access_denied', INCREMENTAL_OTHER_USER), 400));
       return;
     }
 
@@ -997,7 +1033,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
-    const customClaims = this.forwardedProviderClaims(session);
+    const customClaims = this.tokenClaimsOf(session);
     const signedIn = {
       sub: userSub,
       subjectIssuer,

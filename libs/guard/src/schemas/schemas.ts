@@ -25,6 +25,15 @@ export const rateLimitConfigSchema = z.object({
   partitionBy: partitionKeySchema.optional().default('global').describe('Partition key strategy.'),
 });
 
+export const globalRateLimitConfigSchema = rateLimitConfigSchema.extend({
+  unauthenticated: z
+    .enum(['ip'])
+    .optional()
+    .describe(
+      "With partitionBy 'session', 'userId', 'tenant' or 'grantEntry', count a request that has no verified caller under its client IP ('ip'). Unset, such a request is not counted.",
+    ),
+});
+
 export const concurrencyConfigSchema = z.object({
   maxConcurrent: z.number().int().positive().describe('Maximum number of concurrent executions allowed.'),
   queueTimeoutMs: z
@@ -79,7 +88,7 @@ export const guardConfigSchema = z.object({
   enabled: z.boolean().describe('Whether the guard system is enabled.'),
   storage: z.looseObject({}).optional().describe('Storage backend configuration.'),
   keyPrefix: z.string().optional().default('mcp:guard:').describe('Key prefix for all storage keys.'),
-  global: rateLimitConfigSchema.optional().describe('Global rate limit applied to all requests.'),
+  global: globalRateLimitConfigSchema.optional().describe('Global rate limit applied to all requests.'),
   globalConcurrency: concurrencyConfigSchema.optional().describe('Global concurrency limit.'),
   defaultRateLimit: rateLimitConfigSchema
     .optional()

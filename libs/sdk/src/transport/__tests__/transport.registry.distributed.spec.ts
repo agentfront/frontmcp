@@ -697,7 +697,6 @@ describe('TransportService — distributed sessions (#680)', () => {
       const { service } = await createService({ haManager: createHaManager(), bus });
       const streamable = await service.createTransporter('streamable-http', TOKEN, SESSION_ID, response);
       const other = await service.createTransporter('streamable-http', 'other-token', SESSION_ID, response);
-      await service.getOrCreateAuthenticatedStatelessTransport('stateless-http', TOKEN, response);
 
       await expect(service.destroyLocalSession(SESSION_ID, 'remote destroy')).resolves.toBe(true);
 

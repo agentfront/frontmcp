@@ -850,6 +850,16 @@ export const federatedAuthConfigSchema = z.object({
    * satisfies {@link minProviders}.
    */
   requiredProviders: z.array(z.string()).optional(),
+
+  /**
+   * Who names the user of a local sign-in that links an upstream provider and runs no `authenticate` verifier.
+   * - 'email': the email typed on the sign-in page (or `anonymousSubject` with `requireEmail: false`), as in
+   *   earlier releases. The provider account does not change it.
+   * - 'provider': the account of the first provider linked (its issuer and subject), with that provider's email
+   *   and name. The email typed on the sign-in page is ignored.
+   * @default 'email'
+   */
+  subjectFrom: z.enum(['email', 'provider']).optional(),
 });
 
 export type FederatedAuthConfig = z.infer<typeof federatedAuthConfigSchema>;
@@ -906,6 +916,14 @@ export const incrementalAuthConfigSchema = z.object({
    * @default true
    */
   showAllAppsAtOnce: z.boolean().default(true),
+
+  /**
+   * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
+   * The sign-in must give a user the same subject every time: with `authenticate()`, return `sub` or use
+   * `login.subject` with `strategy: 'per-account'`.
+   * @default false
+   */
+  requireSignIn: z.boolean().optional(),
 });
 
 export type IncrementalAuthConfig = z.infer<typeof incrementalAuthConfigSchema>;

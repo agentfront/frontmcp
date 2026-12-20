@@ -1,0 +1,44 @@
+import { STATELESS_SESSION_ID } from '../../transport/transport.types';
+import { taskOwnerOf } from '../task-owner';
+
+const ISSUER = 'https://idp.example';
+
+/** A stateless request of `sub` signed in at `ISSUER`, with a tenant when given. */
+function statelessCaller(sub: string, tenant?: string) {
+  return {
+    sessionId: STATELESS_SESSION_ID,
+    clientId: sub,
+    user: { iss: ISSUER, sub },
+    extra: tenant === undefined ? {} : { tenant },
+  };
+}
+
+describe('the owner of a task', () => {
+  it('is the session a request is served in', () => {
+    expect(taskOwnerOf({ sessionId: 'session-a', clientId: 'nour' })).toBe('session-a');
+  });
+
+  it('is the signed-in caller on the stateless transport, never the shared stateless id', () => {
+    const owner = taskOwnerOf(statelessCaller('nour'));
+
+    expect(owner).toMatch(/^principal:/);
+    expect(owner).not.toContain(STATELESS_SESSION_ID);
+    expect(taskOwnerOf(statelessCaller('nour'))).toBe(owner);
+    expect(taskOwnerOf(statelessCaller('sam'))).not.toBe(owner);
+  });
+
+  it('tells the same subject of another issuer or another tenant apart', () => {
+    const owner = taskOwnerOf(statelessCaller('nour'));
+    const otherIssuer = { ...statelessCaller('nour'), user: { iss: 'https://other.example', sub: 'nour' } };
+
+    expect(taskOwnerOf(otherIssuer)).not.toBe(owner);
+    expect(taskOwnerOf(statelessCaller('nour', 'acme'))).not.toBe(owner);
+    expect(taskOwnerOf(statelessCaller('nour', 'acme'))).not.toBe(taskOwnerOf(statelessCaller('nour', 'globex')));
+  });
+
+  it('is nobody for a stateless caller without a subject', () => {
+    expect(taskOwnerOf({ sessionId: STATELESS_SESSION_ID, clientId: '' })).toBeUndefined();
+    expect(taskOwnerOf({ sessionId: STATELESS_SESSION_ID, clientId: 'anon:1234' })).toBeUndefined();
+    expect(taskOwnerOf(undefined)).toBeUndefined();
+  });
+});

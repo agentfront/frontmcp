@@ -430,6 +430,14 @@ export interface FederatedAuthConfig {
    * Provider ids that MUST be linked before a JWT is minted.
    */
   requiredProviders?: string[];
+
+  /**
+   * Who names the user of a local sign-in that links an upstream provider and runs no `authenticate` verifier:
+   * the email typed on the sign-in page ('email', as in earlier releases), or the account of the first provider
+   * linked, by its issuer and subject ('provider'), which also gives the email and name.
+   * @default 'email'
+   */
+  subjectFrom?: 'email' | 'provider';
 }
 
 /**
@@ -623,6 +631,14 @@ export interface IncrementalAuthConfig {
    * @default true
    */
   showAllAppsAtOnce?: boolean;
+
+  /**
+   * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
+   * The sign-in must give a user the same subject every time: with `authenticate()`, return `sub` or use
+   * `login.subject` with `strategy: 'per-account'`.
+   * @default false
+   */
+  requireSignIn?: boolean;
 }
 
 // ============================================
@@ -1136,6 +1152,12 @@ export interface TransparentAuthOptionsInterface {
    * @default no tenant
    */
   tenant?: TenantResolver;
+  /**
+   * Refuse (401) a verified token whose tenant, as `tenant` reads it, resolves to nothing. Without it such a caller is
+   * served without a tenant, as before.
+   * @default false
+   */
+  tenantRequired?: boolean;
   allowAnonymous?: boolean;
   anonymousScopes?: string[];
   publicAccess?: PublicAccessConfig;
@@ -1218,6 +1240,12 @@ export interface LocalAuthOptionsInterface {
    * @default no tenant
    */
   tenant?: TenantResolver;
+  /**
+   * Refuse (401) a verified token whose tenant, as `tenant` reads it, resolves to nothing. Without it such a caller is
+   * served without a tenant, as before.
+   * @default false
+   */
+  tenantRequired?: boolean;
   incrementalAuth?: IncrementalAuthConfig;
   /** The connect links of this server: open them only in a browser signed in as their user (default). */
   connect?: ConnectLinkConfig;
@@ -1393,6 +1421,8 @@ export interface RemoteAuthOptionsInterface {
   principal?: PrincipalResolver;
   /** How to read the caller's tenant from a verified token. See {@link LocalAuthOptionsInterface.tenant}. */
   tenant?: TenantResolver;
+  /** Refuse a verified token whose tenant resolves to nothing. See {@link LocalAuthOptionsInterface.tenantRequired}. */
+  tenantRequired?: boolean;
   incrementalAuth?: IncrementalAuthConfig;
   /** The connect links of this server. See {@link LocalAuthOptionsInterface.connect}. */
   connect?: ConnectLinkConfig;
