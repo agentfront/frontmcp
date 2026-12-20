@@ -21,7 +21,8 @@ export interface RateLimitConfig {
 export interface GlobalRateLimitConfig extends RateLimitConfig {
   /**
    * With `partitionBy` `'session'`, `'userId'`, `'tenant'` or `'grantEntry'`, a request that has no verified caller counts
-   * under its client IP (`'ip'`), or is not counted (`'none'`). @default 'ip'
+   * under its client IP (`'ip'`), or is not counted (`'none'`). With `'none'`, an MCP request without a verified caller
+   * still counts as in 1.x, under the partition's fallback key. @default 'ip'
    */
   unauthenticated?: 'ip' | 'none';
 }

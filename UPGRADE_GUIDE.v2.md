@@ -2485,7 +2485,7 @@ rg -n "partitionBy|unauthenticated:" -g '!node_modules'
 
 **Change:** nothing, if each client reaches the server from its own address. Behind a load balancer or proxy, set
 `FRONTMCP_TRUST_PROXY=1` so the client IP is read from the forwarded header. To keep 1.x, where those requests were not
-counted, set `unauthenticated: 'none'`; `unauthenticated: 'ip'` can stay or go:
+counted (an MCP request without a verified caller counted under the partition's fallback key), set `unauthenticated: 'none'`; `unauthenticated: 'ip'` can stay or go:
 
 ```ts
 throttle: { enabled: true, global: { maxRequests: 600, windowMs: 60_000, partitionBy: 'userId', unauthenticated: 'none' } },

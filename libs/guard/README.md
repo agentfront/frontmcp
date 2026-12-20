@@ -299,7 +299,8 @@ The manager doesn't apply `defaultTimeout` itself: read it from `guard.config` a
 | `partitionBy` | `PartitionKey` | `'global'` | Which calls share a count     |
 
 `global` also takes `unauthenticated`: with `partitionBy` `'session'`, `'userId'`, `'tenant'` or `'grantEntry'`, a
-request without a verified caller counts under its client IP (`'ip'`, the default), or is not counted (`'none'`).
+request without a verified caller counts under its client IP (`'ip'`, the default), or is not counted (`'none'`). With
+`'none'`, an MCP request without a verified caller still counts as in 1.x, under the partition's fallback key.
 
 ### `ConcurrencyConfig`
 

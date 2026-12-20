@@ -30,7 +30,7 @@ export const globalRateLimitConfigSchema = rateLimitConfigSchema.extend({
     .enum(['ip', 'none'])
     .optional()
     .describe(
-      "With partitionBy 'session', 'userId', 'tenant' or 'grantEntry', a request that has no verified caller counts under its client IP ('ip', the default), or is not counted ('none').",
+      "With partitionBy 'session', 'userId', 'tenant' or 'grantEntry', a request that has no verified caller counts under its client IP ('ip', the default), or is not counted ('none'). With 'none', an MCP request without a verified caller still counts as in 1.x, under the partition's fallback key.",
     ),
 });
 
