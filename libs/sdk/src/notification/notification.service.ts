@@ -322,12 +322,23 @@ export function isChannelCapableSession(session: Pick<RegisteredServer, 'stdio' 
  * event gates read it, and when their credentials expire (epoch seconds, a JWT `exp`). It never holds the bearer
  * token, the session payload or the transport.
  */
-export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user' | 'claims' | 'expiresAt'>>;
+export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user' | 'claims' | 'expiresAt'>> & {
+  /** The caller's tenant (`auth.tenant`), when the token names one. */
+  extra?: { tenant?: string };
+};
 
-/** The caller a request's auth info names, as a session keeps it: its identity and its expiry, without its token. */
+/** The caller a request's auth info names, as a session keeps it: its identity, tenant and expiry, without its token. */
 export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
   const { clientId, scopes, user, claims } = authInfo;
-  return { clientId, scopes, user, claims, expiresAt: authInfo.expiresAt ?? user?.exp };
+  const tenant = authInfo.extra?.['tenant'];
+  return {
+    clientId,
+    scopes,
+    user,
+    claims,
+    expiresAt: authInfo.expiresAt ?? user?.exp,
+    ...(typeof tenant === 'string' && tenant !== '' && { extra: { tenant } }),
+  };
 }
 
 /** How many times an update checks a session's caller that requests keep replacing before it gives the update up. */
@@ -1422,6 +1433,14 @@ export class NotificationService {
     }
 
     this.logger.verbose(`Sent custom notification ${method} to ${sent}/${this.servers.size} session(s)`);
+  }
+
+  /** Sends a custom notification to one session, found by its id; false when no such session is registered. */
+  sendCustomNotificationToSession(sessionId: string, method: string, params: Record<string, unknown>): boolean {
+    const registered = this.servers.get(sessionId);
+    if (!registered) return false;
+    this.sendNotificationToServer(registered.server, sessionId, method as McpNotificationMethod, params);
+    return true;
   }
 
   /** The sessions that are sent channel notifications: the stdio session, and each whose client declared them. */

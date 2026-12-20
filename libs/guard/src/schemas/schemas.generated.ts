@@ -62,8 +62,8 @@ export interface GlobalRateLimitConfigInput {
    * @default "global"
    */
   partitionBy?: PartitionKey;
-  /** With partitionBy 'session', 'userId', 'tenant' or 'grantEntry', count a request that has no verified caller under its client IP ('ip'). Unset, such a request is not counted. */
-  unauthenticated?: 'ip';
+  /** With partitionBy 'session', 'userId', 'tenant' or 'grantEntry', a request that has no verified caller counts under its client IP ('ip', the default), or is not counted ('none'). With 'none', an MCP request without a verified caller still counts as in 1.x, under the partition's fallback key. */
+  unauthenticated?: 'ip' | 'none';
 }
 
 /**

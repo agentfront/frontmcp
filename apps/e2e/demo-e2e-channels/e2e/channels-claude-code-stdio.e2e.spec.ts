@@ -112,7 +112,7 @@ describe('Channels in a Claude Code stdio session', () => {
     const initialized = await server.waitFor((message) => message.id === INITIALIZE.id && !!message.result);
 
     expect(initialized.result?.['instructions']).toContain(
-      'Events arrive as <channel> tags. Reply with the channel-reply tool. ' +
+      'Events arrive as <channel> tags. Reply with the channel-reply tool and the reply_token of the tag. ' +
         'A tag with event and event_id attributes is an event this server published: ' +
         'event is its name, event_id its id.',
     );

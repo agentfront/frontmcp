@@ -342,7 +342,7 @@ export function buildChannelInstructions(
   return sentences.join(' ');
 }
 
-const CHANNEL_REPLY_HINT = 'Reply with the channel-reply tool.';
+const CHANNEL_REPLY_HINT = 'Reply with the channel-reply tool and the reply_token of the tag.';
 const CHANNEL_EVENT_HINT =
   'A tag with event and event_id attributes is an event this server published: event is its name, event_id its id.';
 

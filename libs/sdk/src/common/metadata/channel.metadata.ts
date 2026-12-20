@@ -1,6 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils';
 
+import { type EventAudience } from '../interfaces/event.interface';
 import { type ToolType } from '../interfaces/tool.interface';
 import { type RawZodShape } from '../types';
 
@@ -41,7 +42,7 @@ export interface ChannelWebhookRequest {
  * Webhook source — registers an HTTP POST endpoint that receives external events.
  *
  * Set `auth`, `verify`, or both, so only your sender's requests reach the channel: a request that fails is answered
- * 401 before `onEvent()` runs. A webhook channel with neither accepts any sender and logs a warning at startup.
+ * 401 before `onEvent()` runs. A webhook channel with neither refuses to start unless it sets `public: true`.
  *
  * @example
  * ```typescript
@@ -57,6 +58,8 @@ export interface ChannelWebhookSource {
   auth?: ChannelWebhookAuth;
   /** Your own check of a request: `true` lets it reach the channel; a signature check refuses an unset `rawBody`. */
   verify?: (request: ChannelWebhookRequest) => boolean | Promise<boolean>;
+  /** Accept requests from any sender when the channel has no `auth` or `verify`; without either, it must be set. */
+  public?: boolean;
 }
 
 /**
@@ -184,6 +187,13 @@ export type ChannelSourceConfig =
 // ============================================
 
 /**
+ * Who a channel message is for: the signed-in callers an `EventAudience` names (a subject, a tenant, roles), or
+ * `'everyone'`, every subscribed session. On a server with `auth.tenant` each message needs one, from the notification
+ * or the channel; a message without one is not sent.
+ */
+export type ChannelAudience = EventAudience | 'everyone';
+
+/**
  * The notification payload sent to Claude Code sessions.
  * Maps to `notifications/claude/channel` params.
  */
@@ -195,6 +205,8 @@ export interface ChannelNotification {
    * `null` is left out, an object is sent as its JSON, and any other value as a string.
    */
   meta?: Record<string, unknown>;
+  /** Who this message is for, in place of the channel's `audience`. */
+  audience?: ChannelAudience;
 }
 
 // ============================================
@@ -252,6 +264,18 @@ export interface ChannelMetadata extends ExtendFrontMcpChannelMetadata {
    * Keys must be valid identifiers (letters, digits, underscores).
    */
   meta?: Record<string, string>;
+
+  /**
+   * Who this channel's messages are for, unless a notification names its own `audience`. Unset, a message goes to
+   * every subscribed session, except on a server with `auth.tenant`, where a message without an audience is not sent.
+   *
+   * @example
+   * ```typescript
+   * audience: { tenantId: 'acme' }
+   * audience: 'everyone'
+   * ```
+   */
+  audience?: ChannelAudience;
 
   /**
    * Event replay configuration.
@@ -315,6 +339,33 @@ export interface ChannelMetadata extends ExtendFrontMcpChannelMetadata {
 
 const channelWebhookSecretSchema = z.string().min(MIN_CHANNEL_WEBHOOK_SECRET_LENGTH);
 
+const audienceNamesSchema = z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]);
+
+/** A channel audience: `'everyone'`, or one that names a subject, a tenant or roles. */
+const channelAudienceSchema = z.union([
+  z.literal('everyone'),
+  z
+    .object({
+      sub: audienceNamesSchema.optional(),
+      tenantId: audienceNamesSchema.optional(),
+      roles: z
+        .object({
+          any: z.array(z.string().min(1)).min(1).optional(),
+          all: z.array(z.string().min(1)).min(1).optional(),
+        })
+        .optional(),
+    })
+    .strict()
+    .refine(
+      (audience) =>
+        audience.sub !== undefined ||
+        audience.tenantId !== undefined ||
+        audience.roles?.any !== undefined ||
+        audience.roles?.all !== undefined,
+      "An audience names a sub, a tenantId or roles; use 'everyone' for every subscribed session",
+    ),
+]);
+
 const channelWebhookSourceSchema = z.object({
   type: z.literal('webhook'),
   path: z.string().min(1),
@@ -327,6 +378,7 @@ const channelWebhookSourceSchema = z.object({
   verify: z
     .custom<ChannelWebhookSource['verify']>((value) => typeof value === 'function', 'verify must be a function')
     .optional(),
+  public: z.boolean().optional(),
 });
 
 const channelAppEventSourceSchema = z.object({
@@ -387,6 +439,7 @@ export const frontMcpChannelMetadataSchema = z
     source: channelSourceConfigSchema,
     twoWay: z.boolean().optional().default(false),
     meta: channelMetaSchema.optional(),
+    audience: channelAudienceSchema.optional(),
     replay: z
       .object({
         enabled: z.boolean(),
@@ -405,6 +458,7 @@ export const frontMcpChannelMetadataSchema = z
 export const channelNotificationSchema = z.object({
   content: z.string().min(1),
   meta: channelMetaSchema.optional(),
+  audience: channelAudienceSchema.optional(),
 });
 
 // ============================================
@@ -421,8 +475,9 @@ export interface ChannelsConfigOptions {
   defaultMeta?: Record<string, string>;
   /**
    * Refuse `channel-reply` to a request without a session (MCP 2026-07-28, stateless HTTP, an in-process call
-   * without one). A request with a session replies only through a channel it is subscribed to either way.
-   * @default false
+   * without one); `false` lets it reply through any two-way channel with its own `meta`. A request with a session
+   * replies only with the `reply_token` of a message that session received, either way.
+   * @default true
    */
   replyRequiresSubscription?: boolean;
 }

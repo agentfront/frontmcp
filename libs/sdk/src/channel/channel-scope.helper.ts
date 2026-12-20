@@ -24,6 +24,7 @@ import { loadExternalToolRecords } from '../tool/tool-external.loader';
 import { ToolInstance } from '../tool/tool.instance';
 import type ToolRegistry from '../tool/tool.registry';
 import { isExternalToolRecord, normalizeTool } from '../tool/tool.utils';
+import { channelReaderOf, readsTenant } from './channel-audience';
 import { ChannelNotificationService } from './channel-notification.service';
 import ChannelRegistry from './channel.registry';
 import ChannelWebhookQuotaFlow from './flows/channel-webhook-quota.flow';
@@ -105,7 +106,8 @@ export async function registerChannelCapabilities(
 
   // Agent and job completions come from the scope's completion events (published by the
   // agents:call-agent flow and the job execution manager) unless the caller supplies its own.
-  const completions = completionEventsOf(providers.getActiveScope());
+  const scope = providers.getActiveScope();
+  const completions = completionEventsOf(scope);
   const agentEmitterSubscribe =
     args.agentEmitterSubscribe ?? ((cb: (event: unknown) => void) => completions.agents.subscribe(cb));
   const jobEmitterSubscribe =
@@ -118,12 +120,15 @@ export async function registerChannelCapabilities(
   // 1. Initialize channel registry
   const channelRegistry = new ChannelRegistry(providers, channelsList, owner, channelProviders);
   await channelRegistry.ready;
-  if (channelRegistry.size > 0 && readsTenant(providers)) {
-    logger.warn(
-      'Channels are on and the server reads a tenant from its callers (auth.tenant): every channel message goes to ' +
-        'every subscribed session, whatever its tenant. For a message only some callers may see, publish an @Event ' +
-        "with the channel option, whose rules are checked for each session's caller.",
-    );
+  if (readsTenant(scope)) {
+    for (const instance of channelRegistry.getChannelInstances()) {
+      if (instance.metadata.audience !== undefined || targetsOneSession(instance.source.type)) continue;
+      logger.warn(
+        `Channel "${instance.name}" has no audience, and the server reads a tenant from its callers (auth.tenant): ` +
+          'each of its messages that names no audience is not sent. Set audience on the channel, or on each ' +
+          "notification ({ tenantId }, { sub }, roles, or 'everyone').",
+      );
+    }
   }
 
   // 2. Create notification service (with server-level default metadata if configured). Its `send()`
@@ -133,6 +138,10 @@ export async function registerChannelCapabilities(
     logger,
     channelsConfig?.defaultMeta,
     (input) => flowRegistry.runFlow('channels:send-notification', input),
+    {
+      readerOf: (caller) => channelReaderOf(scope, caller),
+      takesReplies: (channelName) => channelRegistry.findByName(channelName)?.twoWay === true,
+    },
   );
 
   // 3. The event bus app-event sources listen on: the scope's, or one of their own
@@ -176,6 +185,13 @@ export async function registerChannelCapabilities(
       }
       case 'webhook': {
         const source = instance.metadata.source as ChannelWebhookSource;
+        if (!source.auth && !source.verify && source.public !== true) {
+          throw new Error(
+            `Channel "${instance.name}" would accept webhook requests at POST ${source.path} from any sender. ` +
+              `Set source.auth (a signing or bearer secret) or source.verify so only your sender's requests reach ` +
+              `it, or source.public: true to accept any sender.`,
+          );
+        }
         if (!http || !reservedPaths) {
           logger.warn(`Channel "${instance.name}" has a webhook source but no HTTP server to serve ${source.path}`);
           break;
@@ -201,12 +217,6 @@ export async function registerChannelCapabilities(
           }));
         await http.server.registerRoute('POST', source.path, wrapWithIpFilter(handler, checkClientIpAndQuota));
         logger.info(`Registered webhook route for channel "${instance.name}": POST ${source.path}`);
-        if (!source.auth && !source.verify) {
-          logger.warn(
-            `Channel "${instance.name}" accepts webhook requests at POST ${source.path} from any sender. ` +
-              `Set source.auth (a signing or bearer secret) or source.verify so only your sender's requests reach it.`,
-          );
-        }
         break;
       }
       case 'manual':
@@ -230,10 +240,10 @@ export async function registerChannelCapabilities(
     await replyToolInstance.ready;
     toolRegistry.registerToolInstance(replyToolInstance);
     logger.info('Registered channel-reply tool for two-way channel communication');
-    if (channelsConfig?.replyRequiresSubscription !== true) {
+    if (channelsConfig?.replyRequiresSubscription === false) {
       logger.warn(
-        'A request without a session (MCP 2026-07-28, stateless HTTP) can reply through any two-way channel with ' +
-          'the channel-reply tool. Set channels.replyRequiresSubscription: true to refuse it.',
+        'channels.replyRequiresSubscription is false: a request without a session (MCP 2026-07-28, stateless HTTP) ' +
+          'can reply through any two-way channel with the channel-reply tool, with meta of its own.',
       );
     }
   }
@@ -247,7 +257,7 @@ export async function registerChannelCapabilities(
         try {
           const toolRecord = normalizeTool(toolDef);
           const toolRecords = isExternalToolRecord(toolRecord)
-            ? await loadExternalToolRecords(providers.getActiveScope(), toolRecord)
+            ? await loadExternalToolRecords(scope, toolRecord)
             : [toolRecord];
           for (const record of toolRecords) {
             // The channel's own providers: its app's when an app declares it, as its hooks get
@@ -309,8 +319,7 @@ export async function registerChannelCapabilities(
   };
 }
 
-/** Whether the server reads a tenant from its callers' tokens (`auth.tenant`). */
-function readsTenant(providers: ProviderRegistry): boolean {
-  const authOptions = providers.getActiveScope()?.auth?.options as { tenant?: unknown } | undefined;
-  return authOptions?.tenant !== undefined;
+/** Agent and job completions go to the session that started them, never to several. */
+function targetsOneSession(sourceType: string): boolean {
+  return sourceType === 'agent-completion' || sourceType === 'job-completion';
 }

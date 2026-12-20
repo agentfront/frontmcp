@@ -57,7 +57,11 @@ const VerifiedChannel = webhookChannel('verified', {
     return verifyAnswer;
   },
 });
-const OpenChannel = webhookChannel('open', { path: '/hooks/open' });
+const OpenChannel = webhookChannel('open', { path: '/hooks/open', public: true });
+const UncheckedChannel = webhookChannel('unchecked', { path: '/hooks/unchecked' });
+
+@App({ id: 'unchecked', name: 'Unchecked', channels: [UncheckedChannel] })
+class UncheckedApp {}
 
 @App({ id: 'hooks', name: 'Hooks', channels: [SignedChannel, BearerChannel, VerifiedChannel, OpenChannel] })
 class HooksApp {}
@@ -241,7 +245,23 @@ describe('webhook channel with verify', () => {
 });
 
 describe('webhook channel without auth or verify', () => {
-  it('still delivers any request, as before', async () => {
+  it('refuses to start, naming the channel, its path and the options', async () => {
+    const refusal = await FrontMcpInstance.createHandler({ ...config, apps: [UncheckedApp] }).then(
+      () => undefined,
+      (error: Error) => error.message,
+    );
+
+    expect(refusal).toMatch(/Channel "unchecked" .*POST \/hooks\/unchecked from any sender/);
+    expect(refusal).toMatch(/source\.auth .*source\.verify .*source\.public: true/);
+  });
+
+  it('refuses to start on a server that serves no webhook route too', async () => {
+    await expect(FrontMcpInstance.createDirect({ ...config, apps: [UncheckedApp] })).rejects.toThrow(
+      /Channel "unchecked" .*from any sender/,
+    );
+  });
+
+  it('with public: true, delivers any request', async () => {
     await listen();
 
     const response = await post('/hooks/open', '{"status":"ok"}');
@@ -250,16 +270,13 @@ describe('webhook channel without auth or verify', () => {
     expect(received.map((entry) => entry.channel)).toEqual(['open']);
   });
 
-  it('logs a startup warning naming the channel and its path', async () => {
+  it('with public: true, starts without a warning', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await listen({ logging: { level: LogLevel.Warn } });
       const warnings = warn.mock.calls.map((args) => args.map(String).join(' '));
-      const fromAnySender = warnings.filter((line) => line.includes('from any sender'));
 
-      expect(fromAnySender).toHaveLength(1);
-      expect(fromAnySender[0]).toContain('"open"');
-      expect(fromAnySender[0]).toContain('/hooks/open');
+      expect(warnings.filter((line) => line.includes('from any sender'))).toEqual([]);
     } finally {
       warn.mockRestore();
     }

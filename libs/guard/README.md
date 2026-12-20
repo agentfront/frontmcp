@@ -278,17 +278,17 @@ The manager doesn't apply `defaultTimeout` itself: read it from `guard.config` a
 
 ### `GuardConfig`
 
-| Field                | Type                | Default        | Description                                                                     |
-| -------------------- | ------------------- | -------------- | ------------------------------------------------------------------------------- |
-| `enabled`            | `boolean`           | required       | Whether the guard is on. `@frontmcp/sdk` reads it; `createGuardManager` doesn't |
-| `storage`            | `StorageConfig`     | memory         | Storage backend, from `@frontmcp/utils`                                         |
-| `keyPrefix`          | `string`            | `'mcp:guard:'` | Prefix for every storage key (a trailing `:` is dropped)                        |
-| `global`             | `RateLimitConfig`   | none           | Rate limit for every request                                                    |
-| `globalConcurrency`  | `ConcurrencyConfig` | none           | Concurrency limit across every entity                                           |
-| `defaultRateLimit`   | `RateLimitConfig`   | none           | Rate limit for entities without their own                                       |
-| `defaultConcurrency` | `ConcurrencyConfig` | none           | Concurrency limit for entities without their own                                |
-| `defaultTimeout`     | `TimeoutConfig`     | none           | Timeout for entities without their own                                          |
-| `ipFilter`           | `IpFilterConfig`    | none           | IP filtering                                                                    |
+| Field                | Type                    | Default        | Description                                                                     |
+| -------------------- | ----------------------- | -------------- | ------------------------------------------------------------------------------- |
+| `enabled`            | `boolean`               | required       | Whether the guard is on. `@frontmcp/sdk` reads it; `createGuardManager` doesn't |
+| `storage`            | `StorageConfig`         | memory         | Storage backend, from `@frontmcp/utils`                                         |
+| `keyPrefix`          | `string`                | `'mcp:guard:'` | Prefix for every storage key (a trailing `:` is dropped)                        |
+| `global`             | `GlobalRateLimitConfig` | none           | Rate limit for every request                                                    |
+| `globalConcurrency`  | `ConcurrencyConfig`     | none           | Concurrency limit across every entity                                           |
+| `defaultRateLimit`   | `RateLimitConfig`       | none           | Rate limit for entities without their own                                       |
+| `defaultConcurrency` | `ConcurrencyConfig`     | none           | Concurrency limit for entities without their own                                |
+| `defaultTimeout`     | `TimeoutConfig`         | none           | Timeout for entities without their own                                          |
+| `ipFilter`           | `IpFilterConfig`        | none           | IP filtering                                                                    |
 
 ### `RateLimitConfig`
 
@@ -297,6 +297,10 @@ The manager doesn't apply `defaultTimeout` itself: read it from `guard.config` a
 | `maxRequests` | `number`       | required   | Requests allowed per window   |
 | `windowMs`    | `number`       | `60000`    | Window length in milliseconds |
 | `partitionBy` | `PartitionKey` | `'global'` | Which calls share a count     |
+
+`global` also takes `unauthenticated`: with `partitionBy` `'session'`, `'userId'`, `'tenant'` or `'grantEntry'`, a
+request without a verified caller counts under its client IP (`'ip'`, the default), or is not counted (`'none'`). With
+`'none'`, an MCP request without a verified caller still counts as in 1.x, under the partition's fallback key.
 
 ### `ConcurrencyConfig`
 

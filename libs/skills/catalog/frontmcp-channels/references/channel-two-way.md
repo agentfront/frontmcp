@@ -12,7 +12,7 @@ Two-way channels let external users communicate with Claude Code through messagi
 1. **Incoming**: External message arrives (WhatsApp, Telegram, Slack webhook)
 2. **Transform**: `onEvent()` converts to `ChannelNotification`
 3. **Push**: Notification sent to Claude Code session
-4. **Reply**: Claude calls `channel-reply` tool with response text. A request that runs in a session replies only through a channel that session is subscribed to (a client that declared `claude/channel` at initialize, or the stdio session); any other session gets `Channel "<name>" not found among the channels this session is subscribed to.` and nothing is sent. A request without a session (MCP 2026-07-28 `subscriptions/listen` clients, an in-process call) replies as before; set `channels: { enabled: true, replyRequiresSubscription: true }` to refuse it
+4. **Reply**: Claude calls `channel-reply` with the response text and the `reply_token` of the message it answers: each message of a two-way channel carries one, minted for the session it reaches. `onReply()` gets the `meta` of that message, not a `meta` of the tool call, so a reply goes back to the conversation it answers. A token another session received, or none, is refused; a session not subscribed to the channel (a client that did not declare `claude/channel` at initialize) gets `Channel "<name>" not found among the channels this session is subscribed to.` and nothing is sent. A request without a session (MCP 2026-07-28 `subscriptions/listen` clients, an in-process call) is refused; `channels: { enabled: true, replyRequiresSubscription: false }` lets it reply with a `meta` of its own, as 1.x did by default
 5. **Forward**: `onReply()` sends the reply back to the external platform. If it throws, `channel-reply` answers an error result with the message, so Claude knows the reply did not go out (up to 1.8.7 the tool reported success)
 
 ## API Surface
@@ -22,7 +22,7 @@ A two-way channel sets `twoWay: true` and implements two hooks on top of the reg
 ```typescript
 @Channel({
   name: 'whatsapp',
-  source: { type: 'webhook', path: '/hooks/whatsapp' },
+  source: { type: 'webhook', path: '/hooks/whatsapp', verify: isFromWhatsApp }, // see the whatsapp-bridge example
   twoWay: true,
   meta: { platform: 'whatsapp' },
 })
@@ -33,7 +33,7 @@ export class WhatsAppChannel extends ChannelContext {
   }
 
   // Outbound: forward Claude's reply back to the platform.
-  // `meta` carries the keys you returned from onEvent (chat_id, sender, ...).
+  // `meta` carries the keys onEvent returned for the message Claude answers (chat_id, sender, ...).
   async onReply(reply: string, meta?: Record<string, string>): Promise<void> {
     /* call platform send-message API */
   }
@@ -49,7 +49,12 @@ Telegram works the same way — different webhook path, different reply API:
 ```typescript
 @Channel({
   name: 'telegram',
-  source: { type: 'webhook', path: '/hooks/telegram' },
+  // Telegram sends the secret_token given to setWebhook in this header
+  source: {
+    type: 'webhook',
+    path: '/hooks/telegram',
+    verify: (request) => request.headers['x-telegram-bot-api-secret-token'] === process.env['TELEGRAM_WEBHOOK_SECRET'],
+  },
   twoWay: true,
   meta: { platform: 'telegram' },
 })
@@ -102,18 +107,20 @@ if (isGroupMember(chatId)) {
 
 ### Webhook Signature Verification
 
-Webhook handlers must verify the request actually came from the platform. Use the HMAC helper from `@frontmcp/utils` so the same code runs in Node and Edge runtimes:
+A webhook channel must check that each request came from the platform: one with no `auth` and no `verify` refuses to start unless its source sets `public: true`. Check a platform's own signature in `source.verify`, over `request.rawBody` (the bytes the body was parsed from); a request it refuses is answered 401 before `onEvent()` runs. Use the HMAC helper from `@frontmcp/utils` so the same code runs in Node and Edge runtimes:
 
 ```typescript
+import type { ChannelWebhookRequest } from '@frontmcp/sdk';
 import { hmacSha256 } from '@frontmcp/utils';
 
-function verifyWhatsAppSignature(rawBody: string, header: string | undefined, appSecret: string): boolean {
-  if (!header?.startsWith('sha256=')) return false;
-  const expected = header.slice('sha256='.length);
+function isFromWhatsApp(request: ChannelWebhookRequest): boolean {
+  const header = request.headers['x-hub-signature-256'];
+  const sent = Array.isArray(header) ? header[0] : header;
+  const appSecret = process.env['WHATSAPP_APP_SECRET'];
+  if (!appSecret || !request.rawBody || !sent?.startsWith('sha256=')) return false;
+  const expected = sent.slice('sha256='.length);
 
-  const key = new TextEncoder().encode(appSecret);
-  const data = new TextEncoder().encode(rawBody);
-  const digest = hmacSha256(key, data);
+  const digest = hmacSha256(new TextEncoder().encode(appSecret), request.rawBody);
 
   // Constant-time hex compare
   const actual = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -123,20 +130,7 @@ function verifyWhatsAppSignature(rawBody: string, header: string | undefined, ap
   return diff === 0;
 }
 
-// In onEvent:
-//
-// NOTE: WebhookPayload.body is the parsed JSON. For maximum signature fidelity
-// (Meta computes X-Hub-Signature-256 over the exact raw bytes), capture the raw
-// body in a transport-level middleware (e.g. express.json `verify` hook) and
-// pass that string to `verifyWhatsAppSignature` instead of `JSON.stringify(body)`.
-const { body, headers } = payload as { body: unknown; headers: Record<string, string | string[] | undefined> };
-const sig = headers['x-hub-signature-256'];
-if (
-  !verifyWhatsAppSignature(JSON.stringify(body), Array.isArray(sig) ? sig[0] : sig, process.env['WHATSAPP_APP_SECRET']!)
-) {
-  this.logger.warn('WhatsApp: signature mismatch, dropping');
-  return { content: '', meta: { verified: 'false' } };
-}
+// source: { type: 'webhook', path: '/hooks/whatsapp', verify: isFromWhatsApp }
 ```
 
 Per-platform header names:

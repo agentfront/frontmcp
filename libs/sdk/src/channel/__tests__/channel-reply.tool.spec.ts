@@ -1,7 +1,8 @@
 /**
- * The `channel-reply` tool: a session replies only through a channel it is subscribed to, so a caller that was never
- * told a channel's messages cannot write through it. A request without a session (MCP 2026-07-28, an in-process call)
- * replies as before unless `channels.replyRequiresSubscription` is set. A refusal names no other channel.
+ * The `channel-reply` tool: a session replies only to a message it received, named by that message's `reply_token`,
+ * and `onReply()` gets that message's `meta`, so a caller cannot write to a destination of its own choosing or through
+ * a channel it was never told. A request without a session (MCP 2026-07-28, an in-process call) is refused unless
+ * `channels.replyRequiresSubscription` is `false`. A refusal names no other channel.
  */
 import 'reflect-metadata';
 
@@ -14,6 +15,7 @@ import {
   type ChannelNotification,
   type FrontMcpConfigInput,
 } from '../../common';
+import type { DirectClient } from '../../direct';
 import { connect } from '../../direct/connect';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
@@ -62,20 +64,136 @@ beforeEach(() => {
   replies.length = 0;
 });
 
+type Sent = { content: string; meta: Record<string, string> };
+
+/** A server with one client that declared channels, and the channel messages that client received. */
+async function serveClient(input: FrontMcpConfigInput = config) {
+  const direct = await FrontMcpInstance.createDirect(input);
+  const scope = (direct as unknown as { servedScope: Scope }).servedScope;
+  const client: DirectClient = await direct.connect({ capabilities: CHANNEL_CAPABLE });
+  const received: Sent[] = [];
+  client.onNotification((notification) => {
+    if (notification.method === 'notifications/claude/channel') received.push(notification.params as Sent);
+  });
+  const close = async () => {
+    await client.close();
+    await direct.dispose();
+  };
+  return { direct, scope, client, received, close };
+}
+
+/** Register a session that captures its channel messages, subscribed to `channels`. */
+function fakeSession(scope: Scope, sessionId: string, channels: string[]): Sent[] {
+  const received: Sent[] = [];
+  const notification = (message: { method: string; params: Sent }) => {
+    if (message.method === 'notifications/claude/channel') received.push(message.params);
+  };
+  scope.notifications.registerServer(sessionId, { notification, request: async () => ({}) } as never);
+  scope.notifications.setClientCapabilities(sessionId, CHANNEL_CAPABLE);
+  scope.notifications.subscribeAllChannels(sessionId, channels);
+  return received;
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
 describe('channel-reply', () => {
-  it('replies for a session subscribed to the channel', async () => {
-    const client = await connect(config, { capabilities: CHANNEL_CAPABLE });
+  it("replies to a message the session received, with that message's meta", async () => {
+    const { scope, client, received, close } = await serveClient();
     try {
+      await scope.channelNotifications!.send('support-chat', 'Where is my order?', { chat_id: 'c-1' });
+      await settle();
+      const reply_token = received[0].meta['reply_token'];
+
       const result = await client.callTool('channel-reply', {
         channel_name: 'support-chat',
         text: 'On it',
-        meta: { chat_id: 'c-1' },
+        reply_token,
+        meta: { chat_id: 'someone-else' },
       });
 
+      expect(reply_token).toEqual(expect.any(String));
       expect(textOf(result)).toContain('successfully');
-      expect(replies).toEqual([{ channel: 'support-chat', text: 'On it', meta: { chat_id: 'c-1' } }]);
+      expect(replies).toEqual([
+        { channel: 'support-chat', text: 'On it', meta: { chat_id: 'c-1', source: 'support-chat' } },
+      ]);
     } finally {
-      await client.close();
+      await close();
+    }
+  });
+
+  it('refuses a reply without a reply_token, and nothing is sent', async () => {
+    const { client, close } = await serveClient();
+    try {
+      const result = await client.callTool('channel-reply', {
+        channel_name: 'support-chat',
+        text: 'Sent as the bot to someone else',
+        meta: { chat_id: 'another-chat' },
+      });
+
+      expect(textOf(result)).toContain('reply_token names no message of channel "support-chat"');
+      expect(replies).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("refuses another session's reply_token", async () => {
+    const { scope, client, close } = await serveClient();
+    try {
+      const othersMessages = fakeSession(scope, 'other-session', ['support-chat']);
+      await scope.channelNotifications!.send('support-chat', 'Private question', { chat_id: 'c-2' });
+      await settle();
+      const reply_token = othersMessages[0].meta['reply_token'];
+
+      const result = await client.callTool('channel-reply', { channel_name: 'support-chat', text: 'x', reply_token });
+
+      expect(textOf(result)).toContain('reply_token names no message');
+      expect(replies).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  it('refuses a reply_token of another channel', async () => {
+    const { scope, client, received, close } = await serveClient();
+    try {
+      await scope.channelNotifications!.send('ops-chat', 'Ops question', { chat_id: 'ops-1' });
+      await settle();
+      const reply_token = received[0].meta['reply_token'];
+
+      const result = await client.callTool('channel-reply', { channel_name: 'support-chat', text: 'x', reply_token });
+
+      expect(textOf(result)).toContain('reply_token names no message');
+      expect(replies).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  it('gives each session its own reply_token for one message', async () => {
+    const { scope, received, close } = await serveClient();
+    try {
+      const othersMessages = fakeSession(scope, 'other-session', ['support-chat']);
+      await scope.channelNotifications!.send('support-chat', 'Broadcast', { chat_id: 'c-3' });
+      await settle();
+
+      expect(received[0].meta['reply_token']).not.toEqual(othersMessages[0].meta['reply_token']);
+    } finally {
+      await close();
+    }
+  });
+
+  it('sends no reply_token with a message of a one-way channel', async () => {
+    const { scope, received, close } = await serveClient();
+    try {
+      await scope.channelNotifications!.send('status', 'All good', { reply_token: 'forged' });
+      await settle();
+
+      expect(received).toEqual([{ content: 'All good', meta: { source: 'status' } }]);
+    } finally {
+      await close();
     }
   });
 
@@ -94,25 +212,6 @@ describe('channel-reply', () => {
       expect(replies).toEqual([]);
     } finally {
       await client.close();
-    }
-  });
-
-  it('refuses a session subscribed to other channels only', async () => {
-    const direct = await FrontMcpInstance.createDirect(config);
-    try {
-      const { notifications } = (direct as unknown as { servedScope: Scope }).servedScope;
-      notifications.registerServer('ops-only', { notification() {}, request: async () => ({}) } as never);
-      notifications.subscribeChannel('ops-only', 'ops-chat');
-      const asOpsOnly = { authContext: { sessionId: 'ops-only' } };
-
-      const foreign = await direct.callTool('channel-reply', { channel_name: 'support-chat', text: 'x' }, asOpsOnly);
-      const own = await direct.callTool('channel-reply', { channel_name: 'ops-chat', text: 'y' }, asOpsOnly);
-
-      expect(foreign.isError).toBe(true);
-      expect(own.isError).toBeFalsy();
-      expect(replies.map((entry) => entry.channel)).toEqual(['ops-chat']);
-    } finally {
-      await direct.dispose();
     }
   });
 
@@ -142,8 +241,10 @@ describe('channel-reply', () => {
 });
 
 describe('channel-reply without a session', () => {
+  const lenient: FrontMcpConfigInput = { ...config, channels: { enabled: true, replyRequiresSubscription: false } };
   const strict: FrontMcpConfigInput = { ...config, channels: { enabled: true, replyRequiresSubscription: true } };
   const reply = { channel_name: 'support-chat', text: 'From a listener', meta: { chat_id: 'c-9' } };
+  const NOT_FOUND = 'Error: Channel "support-chat" not found among the channels this session is subscribed to.';
 
   async function replyOver20260728(input: FrontMcpConfigInput) {
     const { handler, instance } = await createTestFetchServer(input);
@@ -155,28 +256,27 @@ describe('channel-reply without a session', () => {
     }
   }
 
-  it('replies for a 2026-07-28 request by default, as before', async () => {
-    expect(await replyOver20260728(config)).toContain('successfully');
-    expect(replies.map((entry) => entry.text)).toEqual(['From a listener']);
-  });
-
-  it('refuses a 2026-07-28 request with channels.replyRequiresSubscription', async () => {
-    expect(await replyOver20260728(strict)).toBe(
-      'Error: Channel "support-chat" not found among the channels this session is subscribed to.',
-    );
+  it('refuses a 2026-07-28 request by default, and with replyRequiresSubscription: true', async () => {
+    expect(await replyOver20260728(config)).toBe(NOT_FOUND);
+    expect(await replyOver20260728(strict)).toBe(NOT_FOUND);
     expect(replies).toEqual([]);
   });
 
-  it("replies for the owner's in-process call by default, and refuses it with the option", async () => {
-    const lenient = await FrontMcpInstance.createDirect(config);
-    const refusing = await FrontMcpInstance.createDirect(strict);
+  it('replies for a 2026-07-28 request with its own meta with replyRequiresSubscription: false', async () => {
+    expect(await replyOver20260728(lenient)).toContain('successfully');
+    expect(replies).toEqual([{ channel: 'support-chat', text: 'From a listener', meta: { chat_id: 'c-9' } }]);
+  });
+
+  it("refuses the owner's in-process call by default, and replies with replyRequiresSubscription: false", async () => {
+    const refusing = await FrontMcpInstance.createDirect(config);
+    const allowing = await FrontMcpInstance.createDirect(lenient);
     try {
-      expect((await lenient.callTool('channel-reply', reply)).isError).toBeFalsy();
       expect((await refusing.callTool('channel-reply', reply)).isError).toBe(true);
+      expect((await allowing.callTool('channel-reply', reply)).isError).toBeFalsy();
       expect(replies).toHaveLength(1);
     } finally {
-      await lenient.dispose();
       await refusing.dispose();
+      await allowing.dispose();
     }
   });
 });
@@ -195,14 +295,15 @@ describe('channel-reply startup warning', () => {
     }
   }
 
-  it('warns once that session-less requests can reply, naming the option', async () => {
-    const warnings = await warningsFor(config);
+  it('says nothing by default, or with the option true', async () => {
+    expect(await warningsFor(config)).toEqual([]);
+    expect(await warningsFor({ ...config, channels: { enabled: true, replyRequiresSubscription: true } })).toEqual([]);
+  });
+
+  it('warns once with the option false that session-less requests can reply', async () => {
+    const warnings = await warningsFor({ ...config, channels: { enabled: true, replyRequiresSubscription: false } });
 
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('any two-way channel');
-  });
-
-  it('says nothing with the option set', async () => {
-    expect(await warningsFor({ ...config, channels: { enabled: true, replyRequiresSubscription: true } })).toEqual([]);
   });
 });

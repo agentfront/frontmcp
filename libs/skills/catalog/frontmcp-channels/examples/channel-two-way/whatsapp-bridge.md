@@ -19,7 +19,7 @@ Full WhatsApp Business API bridge allowing users to chat with Claude Code via Wh
 
 ```typescript
 // src/apps/messaging/channels/whatsapp.channel.ts
-import { Channel, ChannelContext, ChannelNotification } from '@frontmcp/sdk';
+import { Channel, ChannelContext, ChannelNotification, type ChannelWebhookRequest } from '@frontmcp/sdk';
 import { hmacSha256 } from '@frontmcp/utils';
 
 const ALLOWED_SENDERS = new Set((process.env['WHATSAPP_ALLOWED_SENDERS'] ?? '').split(',').filter(Boolean));
@@ -30,14 +30,17 @@ const ALLOWED_SENDERS = new Set((process.env['WHATSAPP_ALLOWED_SENDERS'] ?? '').
  * of the raw request body keyed by the app secret. Uses @frontmcp/utils so the
  * same code runs in Node and Edge runtimes.
  */
-function verifyWhatsAppSignature(rawBody: string, header: string | undefined, appSecret: string): boolean {
-  if (!header?.startsWith('sha256=')) return false;
-  const expected = header.slice('sha256='.length);
+function isFromWhatsApp(request: ChannelWebhookRequest): boolean {
+  const header = request.headers['x-hub-signature-256'];
+  const sent = Array.isArray(header) ? header[0] : header;
+  const appSecret = process.env['WHATSAPP_APP_SECRET'];
+  if (!appSecret || !request.rawBody || !sent?.startsWith('sha256=')) return false;
+  const expected = sent.slice('sha256='.length);
 
-  const digest = hmacSha256(new TextEncoder().encode(appSecret), new TextEncoder().encode(rawBody));
+  const digest = hmacSha256(new TextEncoder().encode(appSecret), request.rawBody);
   const actual = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 
-  // Constant-time compare to avoid timing leaks
+  // Constant-time compare
   if (actual.length !== expected.length) return false;
   let diff = 0;
   for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
@@ -47,32 +50,14 @@ function verifyWhatsAppSignature(rawBody: string, header: string | undefined, ap
 @Channel({
   name: 'whatsapp',
   description: 'WhatsApp chat bridge - verified users can message Claude Code',
-  source: { type: 'webhook', path: '/hooks/whatsapp' },
+  // A request whose signature does not match is answered 401 before onEvent() runs
+  source: { type: 'webhook', path: '/hooks/whatsapp', verify: isFromWhatsApp },
   twoWay: true,
   meta: { platform: 'whatsapp' },
 })
 export class WhatsAppChannel extends ChannelContext {
   async onEvent(payload: unknown): Promise<ChannelNotification> {
-    const { body, headers } = payload as {
-      body: Record<string, unknown>;
-      headers: Record<string, string | string[] | undefined>;
-    };
-
-    // 1. Verify webhook signature before trusting anything in the payload.
-    //
-    // NOTE: Meta's X-Hub-Signature-256 is computed over the EXACT raw HTTP body bytes.
-    // FrontMCP's `WebhookPayload.body` is the parsed JSON, so re-serializing here is
-    // approximate — re-stringification can mismatch when Meta's payload contains
-    // characters Meta encoded as `\uXXXX` escapes. For production, capture the raw
-    // body with a transport-level middleware (e.g. an Express `verify` hook on
-    // `express.json()`) and pass that string into `verifyWhatsAppSignature` instead.
-    const sigHeader = headers['x-hub-signature-256'];
-    const sig = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
-    const appSecret = process.env['WHATSAPP_APP_SECRET'];
-    if (!appSecret || !verifyWhatsAppSignature(JSON.stringify(body), sig, appSecret)) {
-      this.logger.warn('WhatsApp: signature mismatch, dropping payload');
-      return { content: '', meta: { verified: 'false', reason: 'bad_signature' } };
-    }
+    const { body } = payload as { body: Record<string, unknown> };
 
     const entry = (body as any).entry?.[0];
     const change = entry?.changes?.[0];
@@ -105,6 +90,7 @@ export class WhatsAppChannel extends ChannelContext {
     };
   }
 
+  // meta is the meta of the message Claude answers (its reply_token names it), so chat_id is that sender's
   async onReply(reply: string, meta?: Record<string, string>): Promise<void> {
     const chatId = meta?.chat_id;
     if (!chatId) {

@@ -54,7 +54,9 @@ A `throttle` with `enabled: true` keeps its own limits and gets the default `glo
       maxRequests: 1000,
       windowMs: 60000, // 1 minute window
       partitionBy: 'global', // shared across all clients
-      // also counts /oauth/*, /.well-known/* and the skills HTTP endpoints (every partition but session/userId)
+      // also counts /oauth/*, /.well-known/* and the skills HTTP endpoints. With partitionBy 'session', 'userId',
+      // 'tenant' or 'grantEntry', a request without a verified caller (those routes, an MCP request answered 401)
+      // counts under its client IP; unauthenticated: 'none' leaves it uncounted (1.x did)
     },
 
     // Global concurrency limit (a tool called with this.callTool(), or by an agent during its run, runs inside its caller's slot)

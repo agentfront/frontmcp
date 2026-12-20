@@ -1,4 +1,4 @@
-/** `global.unauthenticated: 'ip'`: a request without a verified caller counts under its client IP, apart from callers. */
+/** `global.unauthenticated`: a request without a verified caller counts under its client IP, apart from callers. */
 import { createMemoryStorage } from '@frontmcp/utils';
 
 import { guardConfigSchema } from '../../schemas';
@@ -55,6 +55,15 @@ describe('guardConfigSchema global.unauthenticated', () => {
     });
 
     expect(parsed.global?.unauthenticated).toBe('ip');
+  });
+
+  it("keeps 'none', the opt-out", () => {
+    const parsed = guardConfigSchema.parse({
+      enabled: true,
+      global: { maxRequests: 5, partitionBy: 'userId', unauthenticated: 'none' },
+    });
+
+    expect(parsed.global?.unauthenticated).toBe('none');
   });
 
   it('refuses any other value', () => {

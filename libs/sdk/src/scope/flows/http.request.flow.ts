@@ -326,7 +326,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     let result: Awaited<ReturnType<GuardManager['checkGlobalRateLimit']>>;
     try {
       const partition = buildPartitionContext(context);
-      // `unauthenticated: 'ip'`: a request without a verified caller (one answered 401 too) counts under its IP
+      // A request without a verified caller (one answered 401 too) counts under its IP, unless `unauthenticated: 'none'`
       const unverified =
         countsUnauthenticatedByIp(manager.config.global) &&
         (this.state.verifyResult?.kind !== 'authorized' || partition?.userId === undefined);
@@ -392,12 +392,15 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
   /**
    * The page answers before the caller is verified, so `acquireIdentityQuota` never counts it: a `throttle.global`
-   * keyed on the caller or by a function counts it here, under the client IP.
+   * keyed on the caller or by a function counts it here, under the client IP, and one keyed on a verified identity
+   * does too unless `unauthenticated: 'none'`.
    */
   private async acquireLandingPageQuota(): Promise<void> {
     const manager = this.scope.rateLimitManager;
-    const partitionBy = manager?.config?.global?.partitionBy;
-    if (!manager || (partitionBy !== 'caller' && typeof partitionBy !== 'function')) return;
+    const global = manager?.config?.global;
+    const partitionBy = global?.partitionBy;
+    const counted = partitionBy === 'caller' || typeof partitionBy === 'function' || countsUnauthenticatedByIp(global);
+    if (!manager || !counted) return;
     await this.enforceGlobalRateLimit(manager);
   }
 

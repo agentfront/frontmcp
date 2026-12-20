@@ -9,6 +9,32 @@ import { DirectMcpServer, FrontMcpInstance } from '@frontmcp/sdk';
 
 import { serverConfig } from '../src/config';
 
+type ChannelMessage = { content: string; meta: Record<string, string> };
+type ToolResult = { isError?: boolean; content?: unknown };
+
+/** A client that declared channels, and the channel messages it received. */
+async function channelClient(server: DirectMcpServer) {
+  const client = await server.connect({ capabilities: { experimental: { 'claude/channel': {} } } });
+  const messages: ChannelMessage[] = [];
+  client.onNotification((notification) => {
+    if (notification.method === 'notifications/claude/channel') messages.push(notification.params as ChannelMessage);
+  });
+  return { client, messages };
+}
+
+/** Wait for fire-and-forget channel deliveries. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+function textOf(result: ToolResult): string | undefined {
+  return (result.content as Array<{ type: string; text?: string }>)?.find((c) => c.type === 'text')?.text;
+}
+
+function replyTokenOf(messages: ChannelMessage[], content: string): string | undefined {
+  return messages.find((message) => message.content === content)?.meta['reply_token'];
+}
+
 describe('Channels E2E', () => {
   let server: DirectMcpServer;
 
@@ -96,59 +122,80 @@ describe('Channels E2E', () => {
   // ─── Two-Way Communication ────────────────────────────────────
 
   describe('Two-Way Reply', () => {
-    it('should reply to a two-way channel', async () => {
-      const result = await server.callTool('channel-reply', {
-        channel_name: 'chat-bridge',
-        text: 'Hello from Claude!',
+    it("replies to a chat-bridge message the session received, with that message's chat", async () => {
+      const { client, messages } = await channelClient(server);
+      await client.callTool('send-channel-notification', {
+        channelName: 'chat-bridge',
+        content: 'Alice: hello',
         meta: { chat_id: 'test-chat-123' },
       });
+      await settle();
+      const reply_token = replyTokenOf(messages, 'Alice: hello');
 
+      const result = (await client.callTool('channel-reply', {
+        channel_name: 'chat-bridge',
+        text: 'Hello from Claude!',
+        reply_token,
+        meta: { chat_id: 'someone-else' },
+      })) as ToolResult;
+
+      expect(reply_token).toEqual(expect.any(String));
       expect(result.isError).not.toBe(true);
-      const text = (result.content as Array<{ type: string; text?: string }>)?.find((c) => c.type === 'text')?.text;
-      expect(text).toContain('successfully');
+      expect(textOf(result)).toContain('successfully');
+      const log = JSON.parse(textOf((await server.callTool('list-reply-log', {})) as ToolResult)!);
+      const lastReply = log.replies[log.replies.length - 1];
+      expect(lastReply.reply).toBe('Hello from Claude!');
+      expect(lastReply.meta.chat_id).toBe('test-chat-123');
+      await client.close();
     });
 
-    it('should record reply in the reply log', async () => {
-      // Send a reply first
-      await server.callTool('channel-reply', {
+    it('refuses a reply without a reply_token', async () => {
+      const { client } = await channelClient(server);
+
+      const result = (await client.callTool('channel-reply', {
         channel_name: 'chat-bridge',
-        text: 'Test reply message',
+        text: 'To a chat of my choosing',
+        meta: { chat_id: 'chat-456' },
+      })) as ToolResult;
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain('reply_token names no message');
+      await client.close();
+    });
+
+    it('refuses a reply from a call without a session', async () => {
+      const result = await server.callTool('channel-reply', {
+        channel_name: 'chat-bridge',
+        text: 'No session',
         meta: { chat_id: 'chat-456' },
       });
 
-      // Check the reply log
-      const logResult = await server.callTool('list-reply-log', {});
-      expect(logResult.isError).not.toBe(true);
-      const text = (logResult.content as Array<{ type: string; text?: string }>)?.find((c) => c.type === 'text')?.text;
-      expect(text).toBeDefined();
-      const data = JSON.parse(text!);
-      expect(data.count).toBeGreaterThanOrEqual(1);
-
-      const lastReply = data.replies[data.replies.length - 1];
-      expect(lastReply.reply).toBe('Test reply message');
-      expect(lastReply.meta.chat_id).toBe('chat-456');
+      expect(result.isError).toBe(true);
+      expect(textOf(result as ToolResult)).toContain('not found');
     });
 
     it('should reject reply to non-existent channel', async () => {
-      const result = await server.callTool('channel-reply', {
+      const { client } = await channelClient(server);
+      const result = (await client.callTool('channel-reply', {
         channel_name: 'nonexistent-channel',
         text: 'This should fail',
-      });
+      })) as ToolResult;
 
       expect(result.isError).toBe(true);
-      const text = (result.content as Array<{ type: string; text?: string }>)?.find((c) => c.type === 'text')?.text;
-      expect(text).toContain('not found');
+      expect(textOf(result)).toContain('not found');
+      await client.close();
     });
 
     it('should reject reply to one-way channel', async () => {
-      const result = await server.callTool('channel-reply', {
+      const { client } = await channelClient(server);
+      const result = (await client.callTool('channel-reply', {
         channel_name: 'deploy-alerts',
         text: 'This should fail - one-way only',
-      });
+      })) as ToolResult;
 
       expect(result.isError).toBe(true);
-      const text = (result.content as Array<{ type: string; text?: string }>)?.find((c) => c.type === 'text')?.text;
-      expect(text).toContain('does not support replies');
+      expect(textOf(result)).toContain('does not support replies');
+      await client.close();
     });
   });
 
@@ -209,11 +256,16 @@ describe('Channels E2E', () => {
     });
 
     it('should reply through service connector and record in sent messages', async () => {
-      const replyResult = await server.callTool('channel-reply', {
+      const { client, messages } = await channelClient(server);
+      await client.callTool('simulate-incoming', { from: 'Alice', text: 'Can you review my PR?', chatId: 'chat-789' });
+      await settle();
+
+      const replyResult = await client.callTool('channel-reply', {
         channel_name: 'messaging-service',
         text: 'Sure, I will review it now!',
-        meta: { chat_id: 'chat-789' },
+        reply_token: replyTokenOf(messages, 'Alice: Can you review my PR?'),
       });
+      await client.close();
 
       expect(replyResult.isError).not.toBe(true);
 
@@ -228,28 +280,31 @@ describe('Channels E2E', () => {
     });
 
     it('should support full bidirectional conversation flow', async () => {
+      const { client, messages } = await channelClient(server);
       // Step 1: Claude sends a message via the send-message tool
-      const sendResult = await server.callTool('send-message', {
+      const sendResult = await client.callTool('send-message', {
         to: 'Bob',
         text: 'Hi Bob, I need the deploy logs',
       });
       expect(sendResult.isError).not.toBe(true);
 
       // Step 2: Bob replies (simulated incoming)
-      const incomingResult = await server.callTool('simulate-incoming', {
+      const incomingResult = await client.callTool('simulate-incoming', {
         from: 'Bob',
         text: 'Here are the logs: https://ci.example.com/logs/123',
         chatId: 'bob-chat',
       });
       expect(incomingResult.isError).not.toBe(true);
+      await settle();
 
-      // Step 3: Claude replies back via channel-reply
-      const replyResult = await server.callTool('channel-reply', {
+      // Step 3: Claude answers Bob's message via channel-reply
+      const replyResult = await client.callTool('channel-reply', {
         channel_name: 'messaging-service',
         text: 'Thanks Bob, I see the issue now.',
-        meta: { chat_id: 'bob-chat' },
+        reply_token: replyTokenOf(messages, 'Bob: Here are the logs: https://ci.example.com/logs/123'),
       });
       expect(replyResult.isError).not.toBe(true);
+      await client.close();
 
       // Verify full conversation recorded in sent messages
       const logResult = await server.callTool('list-sent-messages', {});
@@ -281,12 +336,20 @@ describe('Channels E2E', () => {
       expect(manualResult.isError).not.toBe(true);
 
       // Reply to chat bridge (webhook source, two-way)
-      const replyResult = await server.callTool('channel-reply', {
-        channel_name: 'chat-bridge',
-        text: 'Acknowledged',
+      const { client, messages } = await channelClient(server);
+      await client.callTool('send-channel-notification', {
+        channelName: 'chat-bridge',
+        content: 'Carol: status?',
         meta: { chat_id: 'multi-test' },
       });
+      await settle();
+      const replyResult = await client.callTool('channel-reply', {
+        channel_name: 'chat-bridge',
+        text: 'Acknowledged',
+        reply_token: replyTokenOf(messages, 'Carol: status?'),
+      });
       expect(replyResult.isError).not.toBe(true);
+      await client.close();
     });
   });
 });

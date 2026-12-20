@@ -6,7 +6,7 @@ export const replyLog: Array<{ reply: string; meta?: Record<string, string> }> =
 @Channel({
   name: 'chat-bridge',
   description: 'Two-way chat bridge (simulated messaging service)',
-  source: { type: 'webhook', path: '/hooks/chat' },
+  source: { type: 'webhook', path: '/hooks/chat', public: true },
   twoWay: true,
   meta: { platform: 'test_chat' },
 })

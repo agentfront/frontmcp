@@ -8,12 +8,11 @@ import {
   Flow,
   FlowBase,
   FlowHooksOf,
-  type EventAudience,
   type EventContext,
-  type EventSubscriber,
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { isInAudience } from '../../common/utils/audience.utils';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { EventNotRegisteredError } from '../../errors';
 import { type RegisteredServer } from '../../notification/notification.service';
@@ -40,6 +39,8 @@ export interface EventDeliveryPlan {
   /** The serialized occurrence, set once it is known to fit. */
   body?: string;
 }
+
+export { isInAudience } from '../../common/utils/audience.utils';
 
 const audienceValueSchema = z.union([z.string(), z.array(z.string())]);
 
@@ -105,24 +106,6 @@ export function eventWebhookIdOf(subscriptionId: string, eventId: string): strin
 const name = 'events:publish' as const;
 const { Stage } = FlowHooksOf<'events:publish'>(name);
 const encoder = new TextEncoder();
-
-/** Whether a value is the one an audience names, or one of several. */
-function isNamed(wanted: string | string[] | undefined, actual: string | undefined): boolean {
-  if (wanted === undefined) return true;
-  if (actual === undefined) return false;
-  return Array.isArray(wanted) ? wanted.includes(actual) : wanted === actual;
-}
-
-/** Whether the owner of a subscription is in the audience of a published event. */
-export function isInAudience(audience: EventAudience | undefined, subscriber: EventSubscriber): boolean {
-  if (!audience) return true;
-  const { any: anyOf, all: allOf } = audience.roles ?? {};
-  const hasOneOf = !anyOf || anyOf.some((role) => subscriber.roles.includes(role));
-  const hasEveryOf = !allOf || allOf.every((role) => subscriber.roles.includes(role));
-  return (
-    isNamed(audience.sub, subscriber.sub) && isNamed(audience.tenantId, subscriber.tenantId) && hasOneOf && hasEveryOf
-  );
-}
 
 /** `events:publish`: queue one delivery of a published event for each subscription that should receive it. */
 @Flow({

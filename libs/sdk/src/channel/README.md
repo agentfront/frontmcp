@@ -89,7 +89,7 @@ sequenceDiagram
     CH->>Ext: Forward reply (Slack, email, etc.)
 ```
 
-A request that runs in a session replies with `channel-reply` only through a channel that session is subscribed to. A request without a session (MCP 2026-07-28, stateless HTTP, an in-process call) replies through any two-way channel unless `channels.replyRequiresSubscription: true` is set; without it, a server with a two-way channel logs a startup warning. A refusal answers the same error as a missing channel and lists no channel names.
+Each message of a two-way channel carries a `reply_token` attribute, minted for the session it reaches (the latest 256 per session are kept). A request that runs in a session replies with `channel-reply` only to a message that session received: it passes that message's `reply_token`, and `onReply()` gets that message's `meta` (the `meta` of the tool call is not used). A token another session received, or one of another channel, is refused. A request without a session (MCP 2026-07-28, stateless HTTP, an in-process call) is refused, unless `channels.replyRequiresSubscription: false` is set: it then replies through any two-way channel with its own `meta`, and the server logs a startup warning. A refusal for an unsubscribed or session-less caller answers the same error as a missing channel and lists no channel names.
 
 ## Capability Handshake
 
@@ -258,7 +258,7 @@ Channels are declared using `@Channel()` decorator or `channel()` function build
 @Channel({
   name: 'deploy-alerts',
   description: 'CI/CD deployment notifications',
-  source: { type: 'webhook', path: '/hooks/deploy' },
+  source: { type: 'webhook', path: '/hooks/deploy', auth: { type: 'hmac', secret: deployHookSecret } },
   twoWay: true,
   meta: { team: 'platform' },
 })
@@ -277,7 +277,7 @@ class DeployChannel extends ChannelContext {
 }
 ```
 
-A `webhook` source checks who sends each request with `auth` (`{ type: 'hmac', secret }`, the signature scheme of workflow webhooks, or `{ type: 'bearer', secret }`) and with `verify(request)` for a provider's own scheme; `verify` and `onEvent()` get the raw body bytes as `rawBody`, unset when the host did not keep them (an `hmac` source answers 415 then). A request that fails is answered 401 before `onEvent()` runs. A webhook channel with neither logs a startup warning. The route counts against `throttle.global`.
+A `webhook` source checks who sends each request with `auth` (`{ type: 'hmac', secret }`, the signature scheme of workflow webhooks, or `{ type: 'bearer', secret }`) and with `verify(request)` for a provider's own scheme; `verify` and `onEvent()` get the raw body bytes as `rawBody`, unset when the host did not keep them (an `hmac` source answers 415 then). A request that fails is answered 401 before `onEvent()` runs. A webhook channel with neither refuses to start, naming the channel and its path, unless it sets `public: true` to accept any sender. The route counts against `throttle.global`.
 
 ### 2. Registration
 
@@ -370,9 +370,17 @@ the hookable `channels:list` flow returns. An HTTP session is channel capable wh
 **Unsubscription:** Channel subscriptions are cleaned up automatically when a session disconnects
 (`unregisterServer()` removes all resource and channel subscriptions).
 
-**Callers and tenants:** A channel has no audience: a channel message goes to every subscribed session, whatever its
-caller or tenant. A server with `auth.tenant` that declares channels logs a warning at startup. For a message only some
-callers may see, publish an `@Event` with the `channel` option, whose rules are checked for each session's caller.
+**Callers and tenants:** A channel message goes to the subscribed sessions its `audience` names: an `EventAudience`
+(`sub`, `tenantId`, `roles`) checked against the caller each session was last seen with (`RegisteredServer.caller`,
+its tenant included), or `'everyone'`. The audience is the notification's (`ChannelNotification.audience`, the
+`audience` option of `channelNotifications.send()` and the fourth argument of `pushNotification()`), else the channel's
+(`@Channel({ audience })`). A session whose caller is not signed in is reached only by `'everyone'`; a
+`subscriptions/listen` stream is checked against the caller that opened it, and replays against the session they are
+sent to. Without an audience a message goes to every subscribed session, except on a server with `auth.tenant`: there a
+message for more than one session that names no audience is not sent (an error is logged, and it is not kept for
+replay), and each channel without an audience of its own is named at startup. A message for one session
+(`targetSessionId`: agent and job completions) needs no audience. An audience object that names nobody (`{}`) is
+refused when the channel is declared; use `'everyone'`.
 
 ## Events as Channel Notifications
 

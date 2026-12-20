@@ -3,7 +3,9 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
+import { channelNotificationSchema, type ChannelAudience } from '../../common/metadata/channel.metadata';
 import { InvalidInputError } from '../../errors';
+import { readsTenant } from '../channel-audience';
 import type { ChannelNotificationMeta } from '../channel-notification.service';
 import type { ChannelInstance } from '../channel.instance';
 import { channelMetaValuesOf } from '../channel.utils';
@@ -15,6 +17,8 @@ const inputSchema = z.object({
   meta: z.record(z.string(), z.unknown()).optional(),
   /** Deliver to this session only (session-scoped events such as agent and job completions). */
   targetSessionId: z.string().min(1).optional(),
+  /** Who it is for, in place of the channel's `audience`. */
+  audience: channelNotificationSchema.shape.audience,
 });
 
 const outputSchema = z.object({
@@ -27,6 +31,7 @@ const stateSchema = z.object({
   content: z.string(),
   meta: z.record(z.string(), z.string()).optional(),
   targetSessionId: z.string().optional(),
+  audience: z.unknown().optional(),
   output: outputSchema.optional(),
 });
 
@@ -82,6 +87,7 @@ export default class SendChannelNotificationFlow extends FlowBase<typeof name> {
       content: data.content,
       meta: data.meta && channelMetaValuesOf(data.meta),
       targetSessionId: data.targetSessionId,
+      audience: data.audience,
     });
     this.logger.verbose('parseInput:done');
   }
@@ -111,10 +117,21 @@ export default class SendChannelNotificationFlow extends FlowBase<typeof name> {
     const { channelName, content } = this.state.required;
     const { targetSessionId } = this.state;
     const meta: ChannelNotificationMeta = { ...(this.state.meta ?? {}), source: channelName };
+    const channel = this.findChannel(channelName);
+    const audience = (this.state.audience as ChannelAudience | undefined) ?? channel?.metadata.audience;
+
+    // On a server that reads tenants, a message for more than one session names who it is for
+    if (!targetSessionId && audience === undefined && readsTenant(this.scope)) {
+      this.logger.error(
+        `Channel "${channelName}" message not sent: on a server with auth.tenant each message names an audience. ` +
+          "Set audience on the channel or the notification ({ tenantId }, { sub }, roles, or 'everyone').",
+      );
+      this.state.set('output', { sent: false, channelName });
+      return;
+    }
 
     // Only global events are buffered: a session-scoped one belongs to its session alone.
-    const channel = this.findChannel(channelName);
-    if (channel && !targetSessionId) channel.recordForReplay({ content, meta });
+    if (channel && !targetSessionId) channel.recordForReplay({ content, meta, ...(audience && { audience }) });
 
     const channelNotifications = this.scope.channelNotifications;
     if (!channelNotifications) {
@@ -124,8 +141,8 @@ export default class SendChannelNotificationFlow extends FlowBase<typeof name> {
     }
 
     const sent = targetSessionId
-      ? channelNotifications.sendToSession(targetSessionId, content, meta)
-      : (channelNotifications.sendToSubscribedSessions(content, meta), true);
+      ? channelNotifications.sendToSession(targetSessionId, content, meta, audience)
+      : (channelNotifications.sendToSubscribedSessions(content, meta, audience), true);
     this.state.set('output', { sent, channelName });
 
     this.logger.verbose('send:done');
