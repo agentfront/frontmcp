@@ -179,7 +179,7 @@ What the framework leaves to the operator, or accepts by design. Each item names
 - The consent screen is off unless `consent.enabled` is set.
 - Transparent mode, and remote MCP apps with `remoteAuth: { mode: 'forward' }`, pass the caller's token downstream by design. Use them only with services that are part of the same trust domain.
 - Signing of stored transport sessions is opt-in (`security.enableSigning`).
-- Error details are masked only when `NODE_ENV` is `production`.
+- Error details are masked outside development: `NODE_ENV` is `development` or `test`, or `FRONTMCP_DEV=1`. Since 2.0 an unset `NODE_ENV` is production.
 - On a routable bind address, Host enforcement needs an issuer or `FRONTMCP_ALLOWED_HOSTS`; without one the server warns. `dnsRebindingProtection.enabled: false` turns it off.
 - `cors: { origin: true }` reflects any origin.
 - There is no default throttle outside production, and `throttle.enabled: false` turns it off there.

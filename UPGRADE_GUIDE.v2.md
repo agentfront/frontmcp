@@ -141,6 +141,9 @@ a warning naming its entry, a TypeScript config fails to compile), so delete the
 | `future: { uniqueEntryNames: true }`                     | BC2-015                   |
 | `future: { strictThrottleStorage: true }`                | BC2-016                   |
 | `future: { strictRequestHost: true }` (1.15.9)           | BC2-210, BC2-211, BC2-212 |
+| `federatedAuth.subjectFrom: 'provider'` (1.15.9)         | BC2-217                   |
+| `auth.tenantRequired: true` (1.15.9)                     | BC2-218                   |
+| `incrementalAuth.requireSignIn: true` (1.15.9)           | BC2-219                   |
 | `transport.sessions.missingSessionStatus: 400`           | BC2-020                   |
 | `health.keepLegacyRoute: true`                           | BC2-021                   |
 | `transport.http.preferEnvPort`, ConfigPlugin `applyPort` | BC2-022                   |
@@ -240,8 +243,8 @@ Find the entries of an area:
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                              |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214                                                                                                                                                 |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215                                     |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                               |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219          |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223                                                                                                                                                                   |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
@@ -249,10 +252,10 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                          |
 | Skills                                                         | BC2-008                                                                                                                                                                                                       |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                 |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206                                                                                                    |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216                                                                                           |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                              |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205                                                                                                             |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                    |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                              |
 | Channels                                                       | BC2-220, BC2-221, BC2-222                                                                                                                                                                                     |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                       |
@@ -2401,6 +2404,103 @@ App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSe
 
 **Verify:** two signed-in callers reach two sessions at the remote (its logs show two `initialize` requests, each with
 its caller's credentials), and a forward call without a token fails with `RemoteAuthError`.
+
+#### BC2-216: Development only with NODE_ENV development or test, or FRONTMCP_DEV=1
+
+**Package:** `@frontmcp/utils, @frontmcp/sdk, @frontmcp/plugin-dashboard, frontmcp` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-216-development-only-with-node_env-development-or-test-or-frontmcp_dev1)
+
+**Applies when:** any server or script starts without `NODE_ENV`, or with a value other than `production`,
+`development` or `test` (`staging`, `prod`). 1.15.9 logs `NODE_ENV_NOT_PRODUCTION` at startup on a server bound beyond
+loopback:
+
+```bash
+rg -n -uu -g '!node_modules' 'NODE_ENV' Dockerfile* '*.yaml' '*.yml' '*.json' '*.env*' '*.sh'
+```
+
+**Change:** set `NODE_ENV=production` and the secrets your mode needs (`JWT_SECRET`, `MCP_SESSION_SECRET`,
+`VAULT_SECRET`) in every deployment, and `auth` in `@FrontMcp`. For local runs outside `frontmcp dev` (which sets
+`FRONTMCP_DEV=1`) and outside a test runner (which sets `NODE_ENV=test`), set `NODE_ENV=development` or
+`FRONTMCP_DEV=1`. A server whose clients all use MCP 2026-07-28 can leave `MCP_SESSION_SECRET` unset by setting
+`transport.defaultProtocolVersion: '2026-07-28'`; clients that name an older revision then get 500
+`SESSION_SECRET_REQUIRED`:
+
+```bash
+NODE_ENV=production JWT_SECRET=... MCP_SESSION_SECRET=... node dist/main.js
+FRONTMCP_DEV=1 node dist/main.js
+```
+
+**Verify:** the deployed server starts, `/readyz` shows no probe details, and a run started without `NODE_ENV` stops
+with the error naming what production needs (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`).
+
+#### BC2-217: Local sign-in names the user by the provider account, and refuses an unverified email in production
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-217-local-sign-in-names-the-user-by-the-provider-account-and-refuses-an-unverified-email-in-production)
+
+**Applies when:** `auth.mode` is `local` without `authenticate`. 1.15.9 logs `auth.mode is local with no
+authenticate verifier` at startup:
+
+```bash
+rg -n -uu -g '!node_modules' -A12 "mode:\s*['\"]local['\"]" | rg -n 'authenticate|providers|subjectFrom|login'
+```
+
+**Change:** with top-level `auth.providers`, users are now named by the provider account they link; to keep the email
+subject, set `federatedAuth.subjectFrom: 'email'` (and `login: { unverified: true }` in production). Without providers,
+add `authenticate` to verify each sign-in, or set `login: { unverified: true }` to accept the typed email as before:
+
+```ts
+auth: { mode: 'local', authenticate: verifyApiKey },
+auth: { mode: 'local', providers: [github] }, // the GitHub account names the user
+```
+
+Users the typed email named in 1.x get a new subject at their first provider sign-in; move their stored data to it if
+it must follow them.
+
+**Verify:** the server starts with `NODE_ENV=production` (without a verifier: `AUTH_CONFIGURATION_ERROR`), and two
+provider accounts that type one email get two subjects.
+
+#### BC2-218: auth.tenant refuses a token without a tenant
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-218-authtenant-refuses-a-token-without-a-tenant)
+
+**Applies when:** the config sets `auth.tenant` without `tenantRequired: true`; with `tenantRequired: true` nothing changes:
+
+```bash
+rg -n -uu -g '!node_modules' 'tenant:\s*|tenantRequired'
+```
+
+**Change:** make the identity provider put the tenant claim in every token this server accepts, or set
+`auth.tenantRequired: false` where callers without a tenant are intended. In remote mode, add the claim to
+`providerConfig.forwardClaims`:
+
+```ts
+auth: { mode: 'transparent', provider: 'https://idp.example.com', tenant: 'org_id', tenantRequired: false },
+```
+
+**Verify:** a token with the claim is served, one without it answers 401 (or is served with `tenantRequired: false`),
+and a remote-mode server starts (without the forwarded claim: `AUTH_CONFIGURATION_ERROR`).
+
+#### BC2-219: An "authorize this app" link asks for a sign-in outside the browser that signed its user in
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-219-an-authorize-this-app-link-asks-for-a-sign-in-outside-the-browser-that-signed-its-user-in)
+
+**Applies when:** the config sets `incrementalAuth.enabled: true` without `requireSignIn: true`. 1.15.9 logs
+`whoever opens an "authorize this app" link first` at startup:
+
+```bash
+rg -n -uu -g '!node_modules' -A4 'incrementalAuth'
+```
+
+**Change:** nothing for a server whose sign-in gives a user the same subject each time (`authenticate` returns `sub`,
+`login.subject` is `per-account`, or a provider names the user). Otherwise make it so, or set
+`incrementalAuth.requireSignIn: false` to keep the 1.x page. A client that opens the link must be the client whose
+session got it:
+
+```ts
+auth: { mode: 'local', incrementalAuth: { enabled: true }, authenticate: async (input) => ({ ok: true, sub: userOf(input) }) },
+```
+
+**Verify:** a link opened in the browser that signed the user in adds the app without a sign-in, one opened in another
+browser shows the sign-in page, and a sign-in as another user is refused.
 
 #### BC2-220: A webhook channel names who may send to it
 

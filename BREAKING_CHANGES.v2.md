@@ -3363,6 +3363,97 @@ App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSe
 
 **Automatic fix:** no
 
+## BC2-216: Development only with NODE_ENV development or test, or FRONTMCP_DEV=1
+
+**Package:** `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/plugin-dashboard`, `frontmcp` | **Category:** change | **Severity:** high
+
+In 1.x every production safeguard runs only when `NODE_ENV` is exactly `production`: a server started with `NODE_ENV` unset, or set to `staging`, `prod` or `Production`, runs as in development. It needs no `JWT_SECRET` or `MCP_SESSION_SECRET`, serves without `auth`, shows probe details on `/readyz`, turns the dashboard on, puts internal messages in error answers, keeps generated secrets in files, sets cookies without `Secure`, and gets no production throttle. 1.15.9 says so in one startup warning (`NODE_ENV_NOT_PRODUCTION`) on a server bound beyond loopback. In 2.0 development is `NODE_ENV=development` or `NODE_ENV=test`, or `FRONTMCP_DEV=1` (or `true`) with any `NODE_ENV` other than `production`; everything else, unset included, is production, so each of those safeguards applies: a server that relied on them refuses to start with the error that names what is missing (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET` for token-minting modes, `VAULT_SECRET_REQUIRED`). `frontmcp dev` sets `FRONTMCP_DEV=1` for the server it starts, and test runners set `NODE_ENV=test`. A server that serves MCP 2026-07-28 to every client that names no revision (`transport.defaultProtocolVersion: '2026-07-28'`, or an entry whose fallback is 2026-07-28) still starts without `MCP_SESSION_SECRET`: only clients that name an older revision need it, and they get 500 `SESSION_SECRET_REQUIRED` on `initialize` while `/readyz` reports `session-secret` as degraded. The dashboard is off by default outside development; an `enabled: true` dashboard without its own `auth` still starts, with the 1.15 warning. The startup warning now names development: `NODE_ENV` or `FRONTMCP_DEV`. Unchanged: `NODE_ENV=production`, `NODE_ENV=development` and `NODE_ENV=test` behave as before; a browser build reads `NODE_ENV` as before. To prepare: set `NODE_ENV=production` and the secrets your mode needs in every deployment; for local runs outside `frontmcp dev` and a test runner, set `NODE_ENV=development` or `FRONTMCP_DEV=1`. Verify: the deployed server starts, and a local run started without `NODE_ENV` stops with the error naming what production needs.
+
+**Before:**
+
+```bash
+# 1.x: NODE_ENV unset (or 'staging', 'prod') runs as development: no JWT_SECRET or MCP_SESSION_SECRET needed,
+# details on /readyz, the dashboard on, error answers with internal messages
+node dist/main.js
+```
+
+**After:**
+
+```bash
+# 2.0: NODE_ENV unset runs as production; development is NODE_ENV=development or test, or FRONTMCP_DEV=1
+NODE_ENV=production JWT_SECRET=... MCP_SESSION_SECRET=... node dist/main.js
+FRONTMCP_DEV=1 node dist/main.js # a development run outside frontmcp dev
+```
+
+**Automatic fix:** no
+
+## BC2-217: Local sign-in names the user by the provider account, and refuses an unverified email in production
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** high
+
+In 1.x local mode without an `authenticate` verifier takes the email typed on the sign-in page as the user, and a linked provider does not change that: anyone who can open the sign-in page signs in as any email, and two provider accounts that type one email are one user. 1.15.9 says so at startup (an error-level line in production), marks the email `email_verified: false` in the token, and `federatedAuth.subjectFrom: 'provider'` names the user by the provider account. In 2.0 `subjectFrom: 'provider'` is the default for a server with top-level `auth.providers` and no `authenticate`: the user is the provider account linked at sign-in (its issuer and subject), its email and name come from that provider, and the 1.15 setting keeps working. `federatedAuth.subjectFrom: 'email'` keeps the 1.x subject, with a startup warning, and refuses to start in production. A production local server that has neither `authenticate` nor a provider that names the user refuses to start with `AuthConfigurationError` (`AUTH_CONFIGURATION_ERROR`), whose message is the 1.15 warning: add `authenticate`, or set the new `login: { unverified: true }` to accept the typed email as before (the token still says `email_verified: false`). Development and tests start, with the warning. Users the typed email named in 1.x get a new subject when they sign in through a provider, so their stored grants, consent, vault credentials and Remember data stay under the old subject. Unchanged: a server with `authenticate`, remote mode, and the incremental sign-in of a user a ticket names. To prepare: add `authenticate`, or keep the email subject with `subjectFrom: 'email'` and `login: { unverified: true }` where that is intended, or move each user's data to the provider subject. Verify: the server starts with `NODE_ENV=production`, and two provider accounts that type one email get two subjects.
+
+**Before:**
+
+```typescript
+// 1.x: every GitHub account that types ada@example.com on the sign-in page signs in as the same user
+auth: { mode: 'local', providers: [github] },
+```
+
+**After:**
+
+```typescript
+// 2.0: the GitHub account names the user ('email' keeps 1.x); without providers or authenticate, production needs:
+auth: { mode: 'local', providers: [github] },
+auth: { mode: 'local', authenticate: verifyApiKey }, // or login: { unverified: true } to accept the typed email
+```
+
+**Automatic fix:** no
+
+## BC2-218: auth.tenant refuses a token without a tenant
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** high
+
+In 1.x a verified token whose `auth.tenant` claim is missing, empty, or not a string or number resolves to no tenant, and that caller is served without one: everything keyed by tenant puts it in one shared no-tenant space. 1.15.9 adds `auth.tenantRequired: true`, which refuses such a token with 401. In 2.0 that is the default whenever `auth.tenant` is set, in transparent, local and remote mode: the token is refused with 401 and `deriveUser: verified token names no tenant and auth.tenant requires one` in the log. `auth.tenantRequired: true` keeps working; `auth.tenantRequired: false` serves such a token without a tenant, as 1.x did. A remote-mode server whose `auth.tenant` names a claim `providerConfig.forwardClaims` does not forward would refuse every token, so it refuses to start with `AuthConfigurationError`, whose message says to add the claim to `forwardClaims`; with `tenantRequired: false` it starts with the 1.15 warning. Unchanged: a server without `auth.tenant`, a tenant function that returns a value, and anonymous callers. To prepare: make the identity provider put the claim in every token this server accepts (service tokens included), or set `tenantRequired: false` where callers without a tenant are intended. Verify: a token with the claim is served, and one without it answers 401.
+
+**Before:**
+
+```typescript
+// 1.x: a token without org_id is served with no tenant, next to the tenants it reads
+auth: { mode: 'transparent', provider: 'https://idp.example.com', tenant: 'org_id' },
+```
+
+**After:**
+
+```typescript
+// 2.0: a token without a usable org_id is refused (401); tenantRequired: false serves it as 1.x did
+auth: { mode: 'transparent', provider: 'https://idp.example.com', tenant: 'org_id', tenantRequired: false },
+```
+
+**Automatic fix:** no
+
+## BC2-219: An "authorize this app" link asks for a sign-in outside the browser that signed its user in
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** high
+
+In 1.x a tool call that needs an app the caller has not authorized answers with an "authorize this app" link, and whoever opens it first, within its 5 minutes, adds the app to that user's grant without signing in. 1.15.9 adds `incrementalAuth.requireSignIn: true`, which asks for the ordinary sign-in (the sign-in page in local mode, the identity provider in remote mode) and adds the app only when the same user signs in. In 2.0 that is the default, with one exception: a link opened in the browser that signed this user in on this server (the signed-in-browser cookie that `connect.requireSignedInBrowser` uses) adds the app without signing in again. The link is also bound to the client whose session got it: another client that presents it is refused with `access_denied`, and access tokens now carry `client_id`. The callback of a link sets no signed-in-browser cookie. `requireSignIn: true` keeps working; `requireSignIn: false` keeps the 1.x page, with a startup warning. Outside that browser a link cannot add the app where the sign-in cannot name the user it was made for: local mode refuses a link for a user a provider named with `access_denied`, and a sign-in that gives each sign-in a new subject ends with an error page that says to return `sub` from `authenticate()`. Unchanged: servers without `incrementalAuth.enabled`, and the grant a sign-in adds the app to. To prepare: make `authenticate` return a stable `sub` (or set `login.subject` to `per-account`) so the same user gets the same subject, or set `requireSignIn: false`. Verify: a link opened in another browser shows the sign-in page, and a sign-in as another user is refused.
+
+**Before:**
+
+```typescript
+// 1.x: whoever opens the link first, within its 5 minutes, adds the app to the user's grant without signing in
+auth: { mode: 'local', incrementalAuth: { enabled: true } },
+```
+
+**After:**
+
+```typescript
+// 2.0: a sign-in as the same user, unless this browser signed them in here; requireSignIn: false keeps 1.x
+auth: { mode: 'local', incrementalAuth: { enabled: true } },
+```
+
+**Automatic fix:** no
+
 ## BC2-220: A webhook channel names who may send to it
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
