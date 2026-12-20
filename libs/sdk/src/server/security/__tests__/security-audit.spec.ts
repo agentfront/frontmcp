@@ -402,4 +402,18 @@ describe('auditSecurityDefaults() on a server reachable beyond loopback', () => 
   ])('stays quiet on %s', (_label, config, isProduction) => {
     expect(codes(auditSecurityDefaults(config, isProduction))).not.toContain('NODE_ENV_NOT_PRODUCTION');
   });
+
+  it('warns when /metrics answers every caller, in production too', () => {
+    const findings = auditSecurityDefaults(
+      { resolvedBindAddress: '0.0.0.0', nodeEnv: 'production', publicMetricsPath: '/metrics' },
+      true,
+    );
+
+    expect(findings).toContainEqual(expect.objectContaining({ code: 'METRICS_PUBLIC', level: 'warn' }));
+  });
+
+  it('stays quiet about /metrics on loopback or with a token', () => {
+    expect(codes(auditSecurityDefaults({ publicMetricsPath: '/metrics' }, true))).not.toContain('METRICS_PUBLIC');
+    expect(codes(auditSecurityDefaults({ resolvedBindAddress: '0.0.0.0' }, true))).not.toContain('METRICS_PUBLIC');
+  });
 });

@@ -3,6 +3,7 @@ import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 import { TelemetryFixesApp } from './apps/telemetry-fixes';
 
 const port = parseInt(process.env['PORT'] ?? '3104', 10);
+const metricsToken = process.env['METRICS_TOKEN'];
 
 /** E2E server for tracing, the request's trace context, warnings at the default level and `/metrics`. */
 @FrontMcp({
@@ -13,6 +14,6 @@ const port = parseInt(process.env['PORT'] ?? '3104', 10);
   auth: { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
   transport: { protocol: { json: true, legacy: true, strictSession: false } },
   observability: { tracing: { startupReport: false } },
-  metrics: { enabled: true },
+  metrics: { enabled: true, ...(metricsToken && { auth: { token: metricsToken } }) },
 })
 export default class Server {}

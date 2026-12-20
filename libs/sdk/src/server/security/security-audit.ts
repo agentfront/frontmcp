@@ -37,6 +37,8 @@ export interface SecurityAuditConfig {
   nodeEnv?: string;
   /** FRONTMCP_PUBLIC_URL, the address clients reach the server at */
   publicUrl?: string;
+  /** The path of `/metrics` when it is served with `auth: 'public'` */
+  publicMetricsPath?: string;
 }
 
 /**
@@ -155,7 +157,7 @@ export function auditSecurityDefaults(config: SecurityAuditConfig, isProduction:
   return findings;
 }
 
-/** What a server reachable beyond loopback exposes, in any NODE_ENV: the safeguards that are off. */
+/** What a server reachable beyond loopback exposes, in any NODE_ENV: the safeguards that are off, an open `/metrics`. */
 function auditReachableServer(config: SecurityAuditConfig, isProduction: boolean): SecurityFinding[] {
   if (config.socketPath) return [];
   const bindAddress = config.resolvedBindAddress ?? '127.0.0.1';
@@ -175,6 +177,14 @@ function auditReachableServer(config: SecurityAuditConfig, isProduction: boolean
         'registers any client unless auth.dcr.enabled is set, JWT_SECRET and MCP_SESSION_SECRET are not required, ' +
         '/readyz shows probe details, and DashboardApp is on unless enabled is set.',
       recommendation: 'Set NODE_ENV=production.',
+    });
+  }
+  if (config.publicMetricsPath) {
+    findings.push({
+      level: 'warn',
+      code: 'METRICS_PUBLIC',
+      message: `${config.publicMetricsPath} answers every caller: metrics are on with auth 'public' and the server ${reach}.`,
+      recommendation: "Set metrics.auth to 'token' (with FRONTMCP_METRICS_TOKEN) or { token }.",
     });
   }
   return findings;
