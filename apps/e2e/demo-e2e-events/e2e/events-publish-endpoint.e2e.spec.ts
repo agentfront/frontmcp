@@ -2,6 +2,8 @@
  * E2E tests for the HTTP publish endpoint of MCP Events: another service publishes with a signed request, or with
  * the bearer credentials of the MCP endpoint, and a subscribed receiver gets the delivery.
  */
+import { spawn } from 'node:child_process';
+
 import {
   expect,
   McpTestClient,
@@ -80,8 +82,13 @@ describe('Events publish endpoint E2E', () => {
   }
 
   /** Subscribes `sub` to order.created for one region, so each test has a subscription of its own. */
-  async function subscribeAs(server: TestServer, sub: string, region: string): Promise<string> {
-    const token = await tokenFactory.createTestToken({ sub, claims: { roles: [] } });
+  async function subscribeAs(
+    server: TestServer,
+    sub: string,
+    region: string,
+    claims: Record<string, unknown> = {},
+  ): Promise<string> {
+    const token = await tokenFactory.createTestToken({ sub, claims: { roles: [], ...claims } });
     const client = await McpTestClient.create({
       baseUrl: server.info.baseUrl,
       transport: 'streamable-http',
@@ -250,8 +257,8 @@ describe('Events publish endpoint E2E', () => {
       if (server) await server.stop();
     });
 
-    async function bearer(sub: string, roles: string[]): Promise<Record<string, string>> {
-      const token = await tokenFactory.createTestToken({ sub, claims: { roles } });
+    async function bearer(sub: string, roles: string[], claims: Record<string, unknown> = {}) {
+      const token = await tokenFactory.createTestToken({ sub, claims: { roles, ...claims } });
       return { authorization: `Bearer ${token}` };
     }
 
@@ -279,5 +286,53 @@ describe('Events publish endpoint E2E', () => {
       expect(anonymous.status).toBe(401);
       expect(await quietDeliveries()).toHaveLength(0);
     });
+
+    it("keeps a caller with a tenant to its own tenant's subscribers", async () => {
+      const acmeSubscription = await subscribeAs(server, 'gina', 'tenants', { tenantId: 'acme' });
+      await subscribeAs(server, 'hugo', 'tenants', { tenantId: 'globex' });
+      const acmeAdmin = await bearer('acme-backend', ['admin'], { tenantId: 'acme' });
+      const data = { orderId: 'o-7', status: 'paid', total: 7 };
+
+      const elsewhere = await post(
+        server,
+        JSON.stringify({ name: 'order.created', data, audience: { tenantId: 'globex' } }),
+        acmeAdmin,
+      );
+      const unnamed = await post(server, JSON.stringify({ name: 'order.created', data }), acmeAdmin);
+
+      expect(elsewhere.status).toBe(403);
+      expect(unnamed.status).toBe(202);
+      expect(unnamed.body['matched']).toBe(1);
+      const [delivery] = await receiver.waitForDeliveries(1);
+      expect(delivery.subscriptionId).toBe(acmeSubscription);
+      expect(await quietDeliveries()).toHaveLength(1);
+    });
+  });
+
+  describe('with neither events.publishEndpoint.secret nor authorities', () => {
+    it('refuses to start, naming both options', async () => {
+      const output = await new Promise<{ code: number | null; text: string }>((resolve, reject) => {
+        const child = spawn('npx', ['tsx', 'apps/e2e/demo-e2e-events/src/main.ts'], {
+          cwd: process.cwd(),
+          env: { ...process.env, ...oauthEnv, EVENTS_PUBLISH_BEARER: 'open', PORT: '0' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let text = '';
+        child.stdout.on('data', (chunk: Buffer) => (text += chunk.toString()));
+        child.stderr.on('data', (chunk: Buffer) => (text += chunk.toString()));
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          reject(new Error(`the server did not exit:\n${text}`));
+        }, 60000);
+        child.on('exit', (code) => {
+          clearTimeout(timer);
+          resolve({ code, text });
+        });
+      });
+
+      expect(output.code).not.toBe(0);
+      expect(output.text).toContain('events.publishEndpoint.secret');
+      expect(output.text).toContain('events.publishEndpoint.authorities to name which signed-in callers may publish');
+    }, 70000);
   });
 });

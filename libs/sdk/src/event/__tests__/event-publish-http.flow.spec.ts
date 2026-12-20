@@ -532,8 +532,14 @@ describe('events:publish-http with bearer credentials', () => {
         requireAudience: false,
         allowAnonymous,
       } as never,
-      authorities: { claimsMapping: { roles: 'roles' }, profiles: { admin: { roles: { any: ['admin'] } } } },
-      events: { publishEndpoint: { enabled: true } },
+      authorities: {
+        claimsMapping: { roles: 'roles', tenantId: 'tenant' },
+        profiles: {
+          admin: { roles: { any: ['admin'] } },
+          signedIn: { attributes: { conditions: [{ path: 'user.sub', op: 'exists', value: true }] } },
+        },
+      },
+      events: { publishEndpoint: { enabled: true, authorities: 'signedIn' } },
       ...extra,
     });
   }
@@ -640,6 +646,68 @@ describe('events:publish-http with bearer credentials', () => {
     expect(answer.body).toEqual({ error: 'Unauthorized', message: 'Publishing needs a signed-in caller' });
     expect(published).not.toHaveBeenCalled();
     await stop(open);
+  });
+
+  describe('for a caller with a tenant', () => {
+    let crossTenant: TestFetchServer;
+
+    beforeAll(async () => {
+      crossTenant = await bearerServer({
+        events: { publishEndpoint: { enabled: true, authorities: 'signedIn', crossTenant: 'admin' } },
+      });
+    });
+
+    afterAll(async () => {
+      await stop(crossTenant);
+    });
+
+    it('refuses an audience naming another tenant with 403, and publishes nothing', async () => {
+      const token = await issuer.sign({ tenant: 'acme' }, 'ada');
+
+      const single = await send(server, bearerRequest({ ...order, audience: { tenantId: 'globex' } }, token));
+      const listed = await send(server, bearerRequest({ ...order, audience: { tenantId: ['acme', 'globex'] } }, token));
+
+      expect(single.status).toBe(403);
+      expect(single.body).toEqual({
+        error: 'Forbidden',
+        message: "audience.tenantId may name only the caller's own tenant",
+      });
+      expect(listed.status).toBe(403);
+      expect(published).not.toHaveBeenCalled();
+    });
+
+    it("publishes to the caller's own tenant when the request names none, or names that one", async () => {
+      const token = await issuer.sign({ tenant: 'acme' }, 'ada');
+
+      const unnamed = await send(server, bearerRequest({ ...order, subscriptionId: 'sub_0001' }, token));
+      const named = await send(server, bearerRequest({ ...order, audience: { tenantId: 'acme', sub: 'bob' } }, token));
+
+      expect([unnamed.status, named.status]).toEqual([202, 202]);
+      expect(published.mock.calls[0][0]).toMatchObject({ audience: { tenantId: 'acme' }, subscriptionId: 'sub_0001' });
+      expect(published.mock.calls[1][0].audience).toEqual({ tenantId: 'acme', sub: 'bob' });
+    });
+
+    it('refuses a caller without a tenant that names one', async () => {
+      const token = await issuer.sign({}, 'ada');
+
+      const answer = await send(server, bearerRequest({ ...order, audience: { tenantId: 'acme' } }, token));
+
+      expect(answer.status).toBe(403);
+      expect(published).not.toHaveBeenCalled();
+    });
+
+    it('publishes outside the tenant for a caller crossTenant allows, and only for that caller', async () => {
+      const admin = await issuer.sign({ tenant: 'acme', roles: ['admin'] }, 'ada');
+      const member = await issuer.sign({ tenant: 'acme', roles: ['member'] }, 'bob');
+
+      const elsewhere = await send(crossTenant, bearerRequest({ ...order, audience: { tenantId: 'globex' } }, admin));
+      const everyone = await send(crossTenant, bearerRequest(order, admin));
+      const refused = await send(crossTenant, bearerRequest({ ...order, audience: { tenantId: 'globex' } }, member));
+
+      expect([elsewhere.status, everyone.status, refused.status]).toEqual([202, 202, 403]);
+      expect(published.mock.calls[0][0].audience).toEqual({ tenantId: 'globex' });
+      expect(published.mock.calls[1][0].audience).toBeUndefined();
+    });
   });
 
   describe('with authorities', () => {

@@ -653,10 +653,9 @@ the events of that app. The endpoint answers `POST` only.
   anonymous callers in. With `events.publishEndpoint.authorities`, the caller must satisfy that rule too. It is
   evaluated with the request body as the rule's input, so a rule can read `input.name`.
 
-Without `secret` and without `authorities`, every signed-in caller may publish every event, to any `audience`. The
-server logs a warning at startup: `POST /events/publish lets every signed-in caller publish every event. ...`. Set
-`authorities` unless every signed-in caller is trusted to publish. This rule lets a caller publish only the event its
-token names in the `publishes` claim:
+Without `secret`, `authorities` is required: the server does not start with neither. A rule that lets every signed-in
+caller publish is `{ attributes: { conditions: [{ path: 'user.sub', op: 'exists', value: true }] } }`. This rule lets a
+caller publish only the event its token names in the `publishes` claim:
 
 ```typescript
 events: {
@@ -667,13 +666,24 @@ events: {
 },
 ```
 
+A bearer caller with a tenant (`authorities.claimsMapping.tenantId`, or its token's tenant claim) publishes only to its
+own tenant: an `audience.tenantId` naming another tenant, alone or in a list, is answered `403`, and a request without
+`audience.tenantId` reaches only the subscribers of the caller's tenant (a `subscriptionId` too). A caller without a
+tenant cannot name one. `events.publishEndpoint.crossTenant`, a rule like `authorities` and checked the same way, lets
+the callers it grants name other tenants, or none for every tenant. Signed requests name no caller and publish as sent.
+
+```typescript
+events: { publishEndpoint: { enabled: true, authorities: 'publisher', crossTenant: 'operator' } },
+```
+
 The server refuses to start when the endpoint could not tell who publishes, or cannot listen on its path. The first,
-fifth and sixth of these are an `EventPublishEndpointError` (`EVENT_PUBLISH_ENDPOINT`), the second and third are
-refused when `@FrontMcp` validates its options, and the fourth is an `AuthConfigurationError`:
+second, sixth and seventh of these are an `EventPublishEndpointError` (`EVENT_PUBLISH_ENDPOINT`), the third and fourth
+are refused when `@FrontMcp` validates its options, and the fifth is an `AuthConfigurationError`:
 
 | Configuration                                                                                          | Message                                                                                              |
 | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `enabled: true`, no `secret`, and `auth.mode` is `public`                                              | `Event publish endpoint: the server runs in public auth mode, so nothing tells who publishes. ...`   |
+| `enabled: true` with neither `secret` nor `authorities`                                                | `Event publish endpoint: set events.publishEndpoint.secret (at least 32 characters) for signed ...`  |
 | `secret` shorter than 32 characters                                                                    | `events.publishEndpoint.secret must be at least 32 characters (make one with: openssl rand -hex 32)` |
 | `secret` together with `authorities`                                                                   | `events.publishEndpoint takes secret or authorities, not both: a signed request names no caller ...` |
 | `authorities` without `@FrontMcp({ authorities })`                                                     | `Authorities configuration required: events.publishEndpoint declare 'authorities' metadata ...`      |
@@ -683,26 +693,27 @@ refused when `@FrontMcp` validates its options, and the fourth is an `AuthConfig
 ### What the endpoint answers
 
 The request runs the hookable `events:publish-http` flow (`EventPublishHttpHook`), with the stages `checkIpFilter`,
-`acquireQuota`, `readBody`, `authenticate`, `parseBody`, `checkAuthorities`, `findEvent`, `validatePayload`,
+`acquireQuota`, `readBody`, `authenticate`, `parseBody`, `checkAuthorities`, `checkTenant`, `findEvent`, `validatePayload`,
 `claimEventId`, `publish`, `rememberResult`, `buildResponse` and `finalize`. `finalize` runs for every request,
 however it ended. The first check that fails answers:
 
-| Status | Body                                                                                       | When                                                                                         |
-| ------ | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `403`  | The answer of `throttle.ipFilter`                                                          | The caller's address is denied                                                               |
-| `429`  | The answer of `throttle.global`                                                            | The server's global rate limit is used up                                                    |
-| `415`  | `{ error: 'The body must be application/json' }`                                           | The `Content-Type` is not `application/json`                                                 |
-| `413`  | `{ error: 'Payload too large' }`                                                           | The body is over 262144 bytes (256 KiB), what one delivery may carry                         |
-| `401`  | `{ error: 'Unauthorized' }`                                                                | With `secret`: unsigned, malformed, outside the 5 minutes, a wrong signature, or sent before |
-| `401`  | `{ error: 'Unauthorized' }`, and `WWW-Authenticate` when the server has a challenge        | Without `secret`: no token, or one the server cannot verify                                  |
-| `401`  | `{ error: 'Unauthorized', message: 'Publishing needs a signed-in caller' }`                | Without `secret`: an anonymous caller                                                        |
-| `403`  | `{ error: 'Forbidden' }`, and `WWW-Authenticate`                                           | Without `secret`: the token lacks the scopes `auth.requiredScopes` asks for                  |
-| `400`  | `{ error: 'Invalid publish request', issues: [{ path, message }] }`                        | The body is not a JSON object of the fields above                                            |
-| `403`  | `{ error: 'Forbidden' }`                                                                   | `events.publishEndpoint.authorities` refuses the caller                                      |
-| `404`  | `{ error: 'Event "<name>" is not registered' }`                                            | The server has no event of that name                                                         |
-| `422`  | `{ error: 'data does not match the payloadSchema of event "<name>"', issues: [...] }`      | `data` does not match `payloadSchema`                                                        |
-| `409`  | `{ error: 'Event "<name>" with eventId "<id>" is being published; retry for its answer' }` | Another request with the same `eventId` is publishing right now                              |
-| `202`  | `{ eventId, matched }`                                                                     | Published, or already published with this `eventId` (see below)                              |
+| Status | Body                                                                                         | When                                                                                         |
+| ------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `403`  | The answer of `throttle.ipFilter`                                                            | The caller's address is denied                                                               |
+| `429`  | The answer of `throttle.global`                                                              | The server's global rate limit is used up                                                    |
+| `415`  | `{ error: 'The body must be application/json' }`                                             | The `Content-Type` is not `application/json`                                                 |
+| `413`  | `{ error: 'Payload too large' }`                                                             | The body is over 262144 bytes (256 KiB), what one delivery may carry                         |
+| `401`  | `{ error: 'Unauthorized' }`                                                                  | With `secret`: unsigned, malformed, outside the 5 minutes, a wrong signature, or sent before |
+| `401`  | `{ error: 'Unauthorized' }`, and `WWW-Authenticate` when the server has a challenge          | Without `secret`: no token, or one the server cannot verify                                  |
+| `401`  | `{ error: 'Unauthorized', message: 'Publishing needs a signed-in caller' }`                  | Without `secret`: an anonymous caller                                                        |
+| `403`  | `{ error: 'Forbidden' }`, and `WWW-Authenticate`                                             | Without `secret`: the token lacks the scopes `auth.requiredScopes` asks for                  |
+| `400`  | `{ error: 'Invalid publish request', issues: [{ path, message }] }`                          | The body is not a JSON object of the fields above                                            |
+| `403`  | `{ error: 'Forbidden' }`                                                                     | `events.publishEndpoint.authorities` refuses the caller                                      |
+| `403`  | `{ error: 'Forbidden', message: "audience.tenantId may name only the caller's own tenant" }` | The caller names a tenant not its own, and `crossTenant` does not allow it                   |
+| `404`  | `{ error: 'Event "<name>" is not registered' }`                                              | The server has no event of that name                                                         |
+| `422`  | `{ error: 'data does not match the payloadSchema of event "<name>"', issues: [...] }`        | `data` does not match `payloadSchema`                                                        |
+| `409`  | `{ error: 'Event "<name>" with eventId "<id>" is being published; retry for its answer' }`   | Another request with the same `eventId` is publishing right now                              |
+| `202`  | `{ eventId, matched }`                                                                       | Published, or already published with this `eventId` (see below)                              |
 
 `issues` name where a problem is (`path`, such as `total` or `audience`) and what it is (`message`). They never
 repeat a value of the request. With a `secret`, every refusal is the same `401`, and the server's log says which
@@ -904,7 +915,7 @@ disabled (channels.enabled: false), so the channel option of 2 event(s) is ignor
 - `events.enabled: false` turns events off, and the option with them.
 - It runs in the `notifyChannelSessions` stage of `events:publish`, after `bridgeToBus`. A hook skips it for some
   events with an `@Around` that does not go on, as for the bridge.
-- With `metrics: { enabled: true }`, `frontmcp_events_channel_notified_total` counts the notifications sent, labelled
+- With metrics on (`metrics.enabled`), `frontmcp_events_channel_notified_total` counts the notifications sent, labelled
   `event`.
 
 ## Events on the Server's Event Bus
@@ -1116,7 +1127,7 @@ A pending delivery is a record in the same store as the subscriptions, removed w
   `send`, `classify`, `buildResult`.
 - With `@frontmcp/observability`, publishing and each attempt are traced as `events/publish` and `events/deliver`
   spans.
-- With `metrics: { enabled: true }`, `/metrics` has these counters, labelled `event`:
+- With metrics on (`metrics.enabled`), `/metrics` has these counters, labelled `event`:
   `frontmcp_events_published_total`, `frontmcp_events_matched_total`, `frontmcp_events_delivered_total`,
   `frontmcp_events_retried_total`, `frontmcp_events_abandoned_total`, `frontmcp_events_dropped_total`,
   `frontmcp_events_suspended_total`, `frontmcp_events_terminated_total`, `frontmcp_events_channel_notified_total`.

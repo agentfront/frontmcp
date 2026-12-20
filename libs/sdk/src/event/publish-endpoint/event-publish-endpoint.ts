@@ -24,6 +24,8 @@ export interface EventPublishEndpoint {
   secret?: string;
   /** The rule a bearer caller must satisfy, with the request body as its input. */
   authorities?: AuthoritiesMetadata;
+  /** The rule a bearer caller must satisfy to publish outside its own tenant. */
+  crossTenant?: AuthoritiesMetadata;
   /** The signatures accepted within their window: a signed request is taken once. */
   replays: WorkflowWebhookReplayGuard;
   idempotency: EventPublishIdempotency;
@@ -64,7 +66,7 @@ function assertPathFree(scope: ScopeEntry, path: string): void {
 /** Serve the HTTP publish endpoint of a scope; the server does not start when it could not tell who publishes. */
 export async function enablePublishEndpoint(args: EnablePublishEndpointArgs): Promise<void> {
   const { scope, eventRegistry, identifiesCallers, keyPrefix, logger } = args;
-  const { secret, authorities, path: configuredPath } = eventRegistry.config.publishEndpoint;
+  const { secret, authorities, crossTenant, path: configuredPath } = eventRegistry.config.publishEndpoint;
   const { store: storeConfig } = eventRegistry.config;
 
   if (!secret && !identifiesCallers) {
@@ -73,9 +75,16 @@ export async function enablePublishEndpoint(args: EnablePublishEndpointArgs): Pr
         '(at least 32 characters) for signed requests, or configure an auth mode that signs callers in.',
     );
   }
+  if (!secret && authorities === undefined) {
+    throw new EventPublishEndpointError(
+      'set events.publishEndpoint.secret (at least 32 characters) for signed requests, or ' +
+        'events.publishEndpoint.authorities to name which signed-in callers may publish.',
+    );
+  }
   if (authorities !== undefined) {
     assertEntryAuthorities(scope.authoritiesEngine, scope.authoritiesContextBuilder, [
       { label: 'events.publishEndpoint', authorities },
+      ...(crossTenant === undefined ? [] : [{ label: 'events.publishEndpoint.crossTenant', authorities: crossTenant }]),
     ]);
   }
   const path = `${normalizeScopeBase(scope.routeBase)}${configuredPath}`;
@@ -92,15 +101,10 @@ export async function enablePublishEndpoint(args: EnablePublishEndpointArgs): Pr
     path,
     secret,
     authorities,
+    crossTenant,
     replays: new WorkflowWebhookReplayGuard(),
     idempotency: new EventPublishIdempotency(storage, scope.id),
   };
   await scope.registryFlows(EventPublishHttpFlow);
   logger.info(`Events can be published over HTTP: POST ${path} (${secret ? 'signed requests' : 'bearer callers'})`);
-  if (!secret && authorities === undefined) {
-    logger.warn(
-      `POST ${path} lets every signed-in caller publish every event. Set events.publishEndpoint.authorities to ` +
-        'name who may publish.',
-    );
-  }
 }

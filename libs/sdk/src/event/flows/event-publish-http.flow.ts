@@ -85,6 +85,7 @@ const plan = {
     'authenticate',
     'parseBody',
     'checkAuthorities',
+    'checkTenant',
     'findEvent',
     'validatePayload',
   ],
@@ -263,6 +264,33 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     if (result.granted) return;
     this.logger.verbose(`checkAuthorities: a publish request was refused: ${result.deniedBy ?? 'policy denied'}`);
     this.refuse(403, 'Forbidden');
+  }
+
+  /** Keep a bearer caller with a tenant in that tenant, unless `crossTenant` lets it name an audience outside it. */
+  @Stage('checkTenant')
+  async checkTenant() {
+    const { caller, publication } = this.state;
+    if (caller === undefined || !publication) return;
+    const tenantId = eventSubscriberOf(caller, this.scope.authoritiesContextBuilder)?.subscriber.tenantId;
+    const named = publication.audience?.tenantId;
+    const namedTenants = named === undefined ? [] : [named].flat();
+    if (named === undefined ? tenantId === undefined : namedTenants.every((name) => name === tenantId)) return;
+    if (await this.allowsCrossTenant(caller)) return;
+    if (named !== undefined) {
+      this.logger.verbose('checkTenant: a publish request named an audience outside the caller tenant');
+      this.refuse(403, 'Forbidden', { message: "audience.tenantId may name only the caller's own tenant" });
+    }
+    this.state.set('publication', { ...publication, audience: { ...publication.audience, tenantId } });
+  }
+
+  /** Whether `events.publishEndpoint.crossTenant` grants the caller, with the request body as input. */
+  private async allowsCrossTenant(caller: Partial<AuthInfo>): Promise<boolean> {
+    const engine = this.scope.authoritiesEngine;
+    const contextBuilder = this.scope.authoritiesContextBuilder;
+    const { crossTenant } = this.endpoint;
+    if (!engine || !contextBuilder || crossTenant === undefined) return false;
+    const evaluationContext = contextBuilder.build(caller as never, this.state.required.publication);
+    return (await engine.evaluate(crossTenant, evaluationContext)).granted;
   }
 
   /** Find the event the request names. */

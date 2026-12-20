@@ -240,8 +240,8 @@ Find the entries of an area:
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                              |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170                                                                                                                                                                   |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212                                                       |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213                                                                                                                                                          |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213                                              |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152                                                                                                                               |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208                                                                                                                                                                            |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
@@ -2330,6 +2330,31 @@ the flag.
 **Verify:** the server starts (without the setting: `TRANSPARENT_AUDIENCE_REQUIRED`, naming the hosts), a token for that
 audience is served, and a token whose `aud` names another listed host is refused (401).
 
+#### BC2-213: The event publish endpoint needs a secret or authorities, and keeps a caller to its own tenant
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-213-the-event-publish-endpoint-needs-a-secret-or-authorities-and-keeps-a-caller-to-its-own-tenant)
+
+**Applies when:** the server sets `events.publishEndpoint.enabled: true` without `secret` (it then refuses to start), or
+a caller with a tenant publishes with an `audience.tenantId` of another tenant, or with none, expecting every tenant's
+subscribers to get it. 1.15 logs `lets every signed-in caller publish every event` at startup on the first kind:
+
+```bash
+rg -n -uu -g '!node_modules' 'publishEndpoint|events/publish'
+```
+
+**Change:** set `events.publishEndpoint.secret` (at least 32 characters) and sign the requests, or
+`events.publishEndpoint.authorities` to the rule a bearer caller must satisfy. A service that publishes for every tenant
+gets a `crossTenant` rule:
+
+```ts
+events: { publishEndpoint: { enabled: true, authorities: 'publisher', crossTenant: 'operator' } },
+// every signed-in caller, as in 1.x:
+// authorities: { attributes: { conditions: [{ path: 'user.sub', op: 'exists', value: true }] } }
+```
+
+**Verify:** the server starts (without either option: `EVENT_PUBLISH_ENDPOINT`, naming both), a caller's publish with an
+`audience.tenantId` of another tenant answers 403, and one without reaches only its own tenant's subscribers.
+
 ### Removals
 
 #### BC2-008: Skills serve only the MCP Skills extension (SEP-2640)
@@ -2690,8 +2715,8 @@ Run each check, compare it with the Phase 1 baseline, and put the results in the
    (or a difference an entry explains), and no finding the baseline didn't have.
 7. **Start the server** as the project does, once in development and once with `NODE_ENV=production` and the
    production environment (it refuses to start on `AUTH_MODE_REQUIRED`, `VAULT_SECRET_REQUIRED`,
-   `SERVER_ADDRESS_REQUIRED`, `GUARD_STORAGE_UNKNOWN_KEYS`, `MISSING_PACKAGE` or an `is removed (BC2-...)` error until
-   its entry is done). Search the startup log for what is left:
+   `SERVER_ADDRESS_REQUIRED`, `GUARD_STORAGE_UNKNOWN_KEYS`, `EVENT_PUBLISH_ENDPOINT`, `MISSING_PACKAGE` or an
+   `is removed (BC2-...)` error until its entry is done). Search the startup log for what is left:
 
    ```bash
    rg -n 'BC2-|is no longer an option|is not a FrontMCP option|HttpHostFeatureError|MissingPackageError' server.log

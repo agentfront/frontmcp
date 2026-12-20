@@ -3295,3 +3295,26 @@ http: { security: { dnsRebindingProtection: { allowedHosts: ['desk.example.com',
 ```
 
 **Automatic fix:** no
+
+## BC2-213: The event publish endpoint needs a secret or authorities, and keeps a caller to its own tenant
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a server with `events.publishEndpoint.enabled` and neither `secret` nor `authorities` lets every signed-in caller publish any declared event, with any `audience` and `subscriptionId`, so an occurrence a user posts reaches other tenants' and users' subscriptions; the server says so once at startup (`POST /events/publish lets every signed-in caller publish every event`). In 2.0 such a server refuses to start with `EventPublishEndpointError` (`EVENT_PUBLISH_ENDPOINT`), whose message names both options. A bearer caller with a tenant (from `authorities.claimsMapping.tenantId`, or the token's tenant claim) also publishes only to its own tenant: an `audience.tenantId` that names another tenant, alone or in a list, is refused with 403 and nothing is published, and a request that names no `audience.tenantId` (with a `subscriptionId` too) reaches only the subscribers of the caller's tenant. A caller without a tenant cannot name one. The new `events.publishEndpoint.crossTenant` rule (a profile name, a list of names or a policy, checked with the request body as its input; it needs `authorities`) lets the callers it grants name other tenants, or none for every tenant. Unchanged: a server that does not enable the endpoint, signed requests (`secret`), which name no caller and publish as given, and the `authorities` rule itself. To prepare: give a service that publishes a `secret` and sign its requests, or set `authorities` to the rule a caller must satisfy; a rule that keeps every signed-in caller is `{ attributes: { conditions: [{ path: 'user.sub', op: 'exists', value: true }] } }`. Give a service that publishes for every tenant a `crossTenant` rule. Verify: the server starts, and a caller's publish that names another tenant answers 403.
+
+**Before:**
+
+```typescript
+// 1.x: starts with a warning; any signed-in caller publishes to any tenant's subscribers
+events: { publishEndpoint: { enabled: true } },
+```
+
+**After:**
+
+```typescript
+// 2.0: refuses to start without one of them; a caller with a tenant publishes to that tenant only
+authorities: { claimsMapping: { tenantId: 'tenant' }, profiles: { publisher: { roles: { any: ['publisher'] } }, operator: { roles: { any: ['operator'] } } } },
+events: { publishEndpoint: { enabled: true, authorities: 'publisher', crossTenant: 'operator' } },
+```
+
+**Automatic fix:** no
