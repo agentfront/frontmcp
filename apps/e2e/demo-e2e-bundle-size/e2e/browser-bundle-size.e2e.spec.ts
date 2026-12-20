@@ -118,8 +118,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,414 and +1,411: a sign-in finishes at its own app, keeps its claims, and its ticket stays out of the text
   // Then +46 and +46: in-memory caches and stores filled by callers without a token are bounded
   // Then +308 and +307: webhook channels check their sender, and channel-reply needs a subscribed session
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_403_416 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_410_600 },
+  // Then +1,827 and +1,828: startup warnings and opt-ins for sign-in, NODE_ENV, rate limits, tenants and remotes
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_243 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_428 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -154,7 +155,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +207: forwarded headers taken only when they are a scheme and a host
 // Then +278: a sign-in finishes at its own app, keeps its claims, and its ticket stays out of the text
 // Then +46: in-memory caches and stores filled by callers without a token are bounded
-const VITE_INITIAL_CHUNK_MAX_BYTES = 813_850;
+// Then +644: startup warnings and opt-ins for sign-in, NODE_ENV, rate limits, tenants and remotes
+const VITE_INITIAL_CHUNK_MAX_BYTES = 814_494;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
