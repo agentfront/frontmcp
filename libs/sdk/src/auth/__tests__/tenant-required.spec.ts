@@ -1,6 +1,6 @@
 /**
- * `auth.tenantRequired`: a verified token whose tenant, as `auth.tenant` reads it, resolves to nothing is refused with
- * 401. Without it such a caller is served without a tenant, as before.
+ * With `auth.tenant`, a verified token whose tenant, as `auth.tenant` reads it, resolves to nothing is refused with 401.
+ * `auth.tenantRequired: false` serves such a caller without a tenant; the 1.15 `tenantRequired: true` keeps working.
  */
 import 'reflect-metadata';
 
@@ -79,26 +79,34 @@ async function initializeStatus(auth: Record<string, unknown>, token: string): P
   return response.status;
 }
 
-describe('auth.tenantRequired', () => {
+describe('auth.tenant refuses a token without a tenant', () => {
   it.each<[string, Record<string, unknown>]>([
     ['no tenant claim', {}],
     ['an empty tenant claim', { org_id: '' }],
-    ['a tenant claim that is not a string or number', { org_id: { id: 'acme' } }],
-  ])('refuses a token with %s', async (_label, claims) => {
+    ['a tenant claim that is an array', { org_id: ['acme'] }],
+    ['a tenant claim that is an object', { org_id: { id: 'acme' } }],
+    ['a tenant claim that is a boolean', { org_id: true }],
+  ])('refuses a token with %s, by default and with the 1.15 tenantRequired: true', async (_label, claims) => {
+    expect(await initializeStatus({ tenant: 'org_id' }, await mint(claims))).toBe(401);
     expect(await initializeStatus({ tenant: 'org_id', tenantRequired: true }, await mint(claims))).toBe(401);
   });
 
   it('serves a token with a tenant', async () => {
+    expect(await initializeStatus({ tenant: 'org_id' }, await mint({ org_id: 'acme' }))).toBe(200);
     expect(await initializeStatus({ tenant: 'org_id', tenantRequired: true }, await mint({ org_id: 'acme' }))).toBe(
       200,
     );
   });
 
   it('refuses when a tenant function returns nothing', async () => {
-    expect(await initializeStatus({ tenant: () => undefined, tenantRequired: true }, await mint({}))).toBe(401);
+    expect(await initializeStatus({ tenant: () => undefined }, await mint({}))).toBe(401);
   });
 
-  it('serves a token without a tenant when it is not set, as before', async () => {
-    expect(await initializeStatus({ tenant: 'org_id' }, await mint({}))).toBe(200);
+  it('serves a token without a tenant with tenantRequired: false', async () => {
+    expect(await initializeStatus({ tenant: 'org_id', tenantRequired: false }, await mint({}))).toBe(200);
+  });
+
+  it('serves every token on a server without auth.tenant', async () => {
+    expect(await initializeStatus({}, await mint({}))).toBe(200);
   });
 });

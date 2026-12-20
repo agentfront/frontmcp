@@ -169,6 +169,11 @@ export interface PendingAuthorizationRecord {
   incrementalSubjectIssuer?: string;
   /** Who named `incrementalSub`, as the ticket carried it; absent for a ticket from a token that names neither. */
   incrementalSubjectOrigin?: SubjectOrigin;
+  /**
+   * Whether the incremental grant completes without a sign-in: the browser that opened the ticket signed in here as
+   * its user, or `incrementalAuth.requireSignIn` is false. Otherwise its user signs in again.
+   */
+  incrementalWithoutSignIn?: boolean;
   /** Target app ID for incremental authorization */
   targetAppId?: string;
   /** Target tool ID that triggered the incremental auth */
@@ -378,6 +383,7 @@ export interface CreatePendingRecordParams {
   incrementalSub?: string;
   incrementalSubjectIssuer?: string;
   incrementalSubjectOrigin?: SubjectOrigin;
+  incrementalWithoutSignIn?: boolean;
   targetAppId?: string;
   targetToolId?: string;
   existingSessionId?: string;
@@ -514,6 +520,7 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
     incrementalSub: params.incrementalSub,
     ...(params.incrementalSubjectIssuer !== undefined && { incrementalSubjectIssuer: params.incrementalSubjectIssuer }),
     ...(params.incrementalSubjectOrigin !== undefined && { incrementalSubjectOrigin: params.incrementalSubjectOrigin }),
+    ...(params.incrementalWithoutSignIn === true && { incrementalWithoutSignIn: true }),
     targetAppId: params.targetAppId,
     targetToolId: params.targetToolId,
     existingSessionId: params.existingSessionId,

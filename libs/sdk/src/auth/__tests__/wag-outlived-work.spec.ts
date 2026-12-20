@@ -155,6 +155,8 @@ async function scopeWithRegistry(): Promise<{
     mode: 'local',
     local: { issuer: ISSUER },
     tenant: 'org',
+    // The workload entries here name no tenant
+    tenantRequired: false,
     assertionGrants: {
       issuers: [{ profile: 'wag', id: 'deployed', issuer: STATIC_WIP, jwksUri: `${STATIC_WIP}/jwks` }],
       registry: { admins: { roles: { any: ['registry-admin'] } } },

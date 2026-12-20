@@ -418,9 +418,10 @@ describe('a grant stored before its records named the issuer of their user', () 
 describe('a local server with an upstream provider', () => {
   const GITHUB = `${IDP}/github`;
 
-  function localServerWithProvider() {
+  function localServerWithProvider(federatedAuth?: Record<string, unknown>) {
     return serverWith({
       mode: 'local',
+      ...(federatedAuth && { federatedAuth }),
       providers: [
         {
           id: 'github',
@@ -482,8 +483,8 @@ describe('a local server with an upstream provider', () => {
     expect(exchanged.body['error']).toBe('invalid_grant');
   });
 
-  it('keeps a user its login form named working across refreshes', async () => {
-    const { server, scope } = await localServerWithProvider();
+  it("keeps a user its login form named (subjectFrom: 'email') working across refreshes", async () => {
+    const { server, scope } = await localServerWithProvider({ subjectFrom: 'email' });
     const tokens = await signInWithLoginForm(scope, server);
 
     const first = await refresh(server, String(tokens['refresh_token']));

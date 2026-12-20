@@ -956,7 +956,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     const tenantOptions = this.scope.auth?.options as { tenant?: TenantResolver; tenantRequired?: boolean } | undefined;
     const { tenant, accepted } = tokenTenantOf(claims, tenantOptions);
     if (!accepted) {
-      this.logger.warn('deriveUser: verified token names no tenant and tenantRequired is set, returning 401');
+      this.logger.warn('deriveUser: verified token names no tenant and auth.tenant requires one, returning 401');
       this.respond({
         kind: 'unauthorized',
         prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, 'Token names no tenant'),

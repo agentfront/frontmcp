@@ -86,7 +86,7 @@ const sharedAuthFields = {
   principal: principalResolverSchema.optional(),
   // How the caller's tenant is read from a verified token (#1630)
   tenant: tenantResolverSchema.optional(),
-  // Refuse a verified token whose tenant resolves to nothing
+  // With `tenant`, refuse a verified token whose tenant resolves to nothing (default true)
   tenantRequired: z.boolean().optional(),
   incrementalAuth: incrementalAuthConfigSchema.optional(),
   connect: connectLinkConfigSchema.optional(),
@@ -148,6 +148,8 @@ export const loginConfigSchema = z.object({
   subtitle: z.string().optional(),
   logoUri: z.string().optional(),
   fields: z.record(z.string(), loginFieldSchema).optional(),
+  // Accept a typed email nothing checks, in production too
+  unverified: z.boolean().optional(),
   // Full HTML override — a function, validated structurally like other callbacks
   // in the codebase (see http/cors handlers using z.custom<…>).
   render: z

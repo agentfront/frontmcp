@@ -8,8 +8,11 @@
  *   stay out, and a claim FrontMCP sets itself (`roles`) is never taken from the provider. Without it, none do, and
  *   no warning names it (a debug line does).
  * - `this.orchestration.getToken()` without an id reads remote mode's one provider.
- * - `auth.tenant` naming a claim `forwardClaims` does not forward: one startup warning names both options.
+ * - `auth.tenant` naming a claim `forwardClaims` does not forward: every token would be refused, so the server refuses
+ *   to start; with `tenantRequired: false` one startup warning names both options.
  */
+import { spawn } from 'node:child_process';
+
 import { decodeJwt } from 'jose';
 
 import { expect, MockOAuthServer, test, TestTokenFactory } from '@frontmcp/testing';
@@ -211,11 +214,50 @@ test.describe('remote mode with no endpoint set and discoveryEnabled: false', ()
 
 const TENANT_NOTE = 'in remote mode the token carries only the provider claims';
 
+/** Start the server by hand and collect what it prints until it exits; undefined when it starts serving instead. */
+function startupFailure(env: Record<string, string>): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('npx', ['tsx', 'apps/e2e/demo-e2e-remote-proxy/src/main.ts'], {
+      cwd: process.cwd(),
+      env: { ...process.env, ...env, PORT: '0', FRONTMCP_DEV_BOOTSTRAP_SENTINEL: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    let started = false;
+    const collect = (chunk: Buffer) => {
+      output += chunk.toString();
+      if (!started && output.includes('__FRONTMCP_BOOTSTRAP_COMPLETE__')) {
+        started = true;
+        child.kill('SIGTERM');
+      }
+    };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`the server neither started nor exited:\n${output}`));
+    }, 45_000);
+    child.on('exit', () => {
+      clearTimeout(timer);
+      resolve(started ? undefined : output);
+    });
+  });
+}
+
 test.describe('remote mode with auth.tenant and no forwardClaims', () => {
+  test('refuses to start, since every token would be refused', async () => {
+    const output = await startupFailure({ JWT_SECRET, AUTH_TENANT: 'tenant' });
+
+    expect(output).toContain(TENANT_NOTE);
+    expect(output).toContain('so every token would be refused (401)');
+  }, 60_000);
+});
+
+test.describe('remote mode with auth.tenant, no forwardClaims and tenantRequired: false', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
     project: 'demo-e2e-remote-proxy',
-    env: { JWT_SECRET, AUTH_TENANT: 'tenant' },
+    env: { JWT_SECRET, AUTH_TENANT: 'tenant', AUTH_TENANT_OPTIONAL: '1' },
   });
 
   test('warns once that the tenant claim is not forwarded', async ({ server }) => {

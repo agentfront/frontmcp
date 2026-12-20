@@ -28,11 +28,15 @@ describe('signInClaimsOf', () => {
 describe('subjectFromProvider', () => {
   const providerNames = { federatedAuth: { subjectFrom: 'provider' } };
 
-  it("names the user from the provider only with subjectFrom 'provider', no verifier and no expanding grant", () => {
+  it('names the user from the provider by default, with no verifier and no expanding grant', () => {
+    expect(subjectFromProvider({})).toBe(true);
     expect(subjectFromProvider(providerNames)).toBe(true);
     expect(subjectFromProvider(providerNames, true)).toBe(false);
-    expect(subjectFromProvider({ ...providerNames, authenticate: () => undefined })).toBe(false);
-    expect(subjectFromProvider({})).toBe(false);
+    expect(subjectFromProvider({ authenticate: () => undefined })).toBe(false);
+  });
+
+  it("names the user by the typed email with subjectFrom 'email'", () => {
+    expect(subjectFromProvider({ federatedAuth: { subjectFrom: 'email' } })).toBe(false);
   });
 });
 

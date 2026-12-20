@@ -96,10 +96,10 @@ export {
   AuthProvidersVault,
   AUTH_PROVIDERS_VAULT,
   UNIDENTIFIED_SESSION_PREFIX,
-  credentialUserOwner,
   type AuthProvidersVaultStorageOptions,
   type CredentialVaultLock,
 } from './auth-providers.vault';
+export { credentialUserOwner } from '../utils/credential-user-owner';
 
 // Connections: several credentials of one caller and provider
 export {

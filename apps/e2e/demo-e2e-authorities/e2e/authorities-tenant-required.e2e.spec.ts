@@ -1,6 +1,6 @@
 /**
- * E2E: with `auth.tenantRequired`, a verified token whose `auth.tenant` claim resolves to nothing is refused with 401,
- * and a token with a tenant is served. Without it the same token is served, as before.
+ * E2E: with `auth.tenant`, a verified token whose tenant claim resolves to nothing is refused with 401 by default and
+ * with the 1.15 `tenantRequired: true`, and a token with a tenant is served. `tenantRequired: false` serves it.
  */
 import { expect, McpTestClient, MockOAuthServer, TestServer, TestTokenFactory } from '@frontmcp/testing';
 
@@ -25,14 +25,14 @@ describe('auth.tenantRequired E2E', () => {
     if (mockOAuth) await mockOAuth.stop();
   });
 
-  async function startServer(tenantRequired: boolean): Promise<TestServer> {
+  async function startServer(tenantRequired: '1' | 'default' | '0'): Promise<TestServer> {
     const server = await TestServer.start({
       command: 'npx tsx apps/e2e/demo-e2e-authorities/src/main.ts',
       project: 'demo-e2e-authorities',
       env: {
         IDP_PROVIDER_URL: mockOAuth.info.baseUrl,
         IDP_EXPECTED_AUDIENCE: mockOAuth.info.issuer,
-        ...(tenantRequired && { TENANT_REQUIRED: '1' }),
+        TENANT_REQUIRED: tenantRequired,
       },
       startupTimeout: 60000,
       debug: false,
@@ -61,15 +61,17 @@ describe('auth.tenantRequired E2E', () => {
     return response.status;
   }
 
-  describe('with tenantRequired', () => {
+  describe.each<['1' | 'default']>([['1'], ['default']])('with TENANT_REQUIRED=%s', (mode) => {
     let server: TestServer;
 
     beforeAll(async () => {
-      server = await startServer(true);
+      server = await startServer(mode);
     }, 90000);
 
-    it('refuses a token without a tenant', async () => {
+    it('refuses a token without a tenant, or with one that is not a string or number', async () => {
       expect(await initializeStatus(server, {})).toBe(401);
+      expect(await initializeStatus(server, { tenantId: '' })).toBe(401);
+      expect(await initializeStatus(server, { tenantId: ['acme'] })).toBe(401);
     });
 
     it('serves a token with a tenant', async () => {
@@ -87,8 +89,8 @@ describe('auth.tenantRequired E2E', () => {
     });
   });
 
-  it('serves a token without a tenant when it is not set, as before', async () => {
-    const server = await startServer(false);
+  it('serves a token without a tenant with tenantRequired: false', async () => {
+    const server = await startServer('0');
 
     expect(await initializeStatus(server, {})).toBe(200);
   }, 90000);

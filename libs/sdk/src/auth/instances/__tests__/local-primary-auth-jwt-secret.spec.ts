@@ -37,7 +37,7 @@ function createServer(mode: 'public' | 'local'): Promise<FrontMcpInstance> {
   return FrontMcpInstance.createForGraph({
     info: { name: `jwt-secret-${mode}`, version: '0.0.0' },
     apps: [JwtSecretApp],
-    auth: mode === 'public' ? { mode: 'public' } : { mode: 'local' },
+    auth: mode === 'public' ? { mode: 'public' } : { mode: 'local', login: { unverified: true } },
   });
 }
 

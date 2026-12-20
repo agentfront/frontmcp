@@ -17,7 +17,10 @@ const authConfig =
         expectedAudience,
         requiredScopes: [],
         allowAnonymous: false,
+        // TENANT_REQUIRED: '1' keeps the 1.15 tenantRequired: true, 'default' sets only auth.tenant, '0' opts out
         ...(process.env['TENANT_REQUIRED'] === '1' && { tenant: 'tenantId', tenantRequired: true }),
+        ...(process.env['TENANT_REQUIRED'] === 'default' && { tenant: 'tenantId' }),
+        ...(process.env['TENANT_REQUIRED'] === '0' && { tenant: 'tenantId', tenantRequired: false }),
       };
 
 @FrontMcp({

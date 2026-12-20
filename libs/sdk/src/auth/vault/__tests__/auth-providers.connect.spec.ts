@@ -454,7 +454,12 @@ describe('the connect page of a user in a tenant, bound to the signed-in browser
   let auth: LocalPrimaryAuth;
 
   beforeAll(async () => {
-    server = await serverWith(remoteMode({ tenant: 'org' } as Partial<AuthConfig>));
+    server = await serverWith(
+      remoteMode({
+        tenant: 'org',
+        providerConfig: { discoveryEnabled: false, forwardClaims: ['org'] },
+      } as Partial<AuthConfig>),
+    );
     auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
   });
 

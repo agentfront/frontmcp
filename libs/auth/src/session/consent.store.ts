@@ -28,6 +28,7 @@
  * configured.
  */
 
+import { credentialUserOwner } from '../utils/credential-user-owner';
 import {
   isQualifiedUser,
   isSameOwner,
@@ -35,7 +36,6 @@ import {
   userStoreKeyPart,
   type UserStoreOwner,
 } from '../utils/user-store-owner';
-import { credentialUserOwner } from '../vault/auth-providers.vault';
 
 /**
  * A remembered per-(user, client) consent selection.

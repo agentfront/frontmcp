@@ -78,6 +78,8 @@ async function seedIncrementalPending(
     incrementalSubjectOrigin: opts.subjectOrigin,
     targetAppId: opts.targetAppId,
     priorAuthorizedAppIds: opts.priorAuthorizedAppIds,
+    // The authorize flow found the browser that signed this user in: no sign-in again
+    incrementalWithoutSignIn: true,
     federatedLogin: opts.federatedProviderIds
       ? { providerIds: opts.federatedProviderIds, selectedProviderIds: undefined, skippedProviderIds: undefined }
       : undefined,

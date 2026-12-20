@@ -288,6 +288,8 @@ describe('the same subject in two tenants, on a transparent server with auth.ten
         providerConfig: { jwks: issuer.jwks },
         expectedAudience: AUDIENCE,
         tenant: 'org',
+        // A caller without a tenant is served too, to show it never reaches a tenant's credentials
+        tenantRequired: false,
       },
       authProvidersVault: { redactToolResults: false, providers, storage: { adapter: shared } },
     } as FrontMcpConfigInput;

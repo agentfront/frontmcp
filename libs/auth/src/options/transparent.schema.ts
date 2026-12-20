@@ -79,7 +79,7 @@ export const transparentAuthOptionsSchema = z.object({
   principal: principalResolverSchema.optional(),
   // How the caller's tenant is read from a verified token (#1630)
   tenant: tenantResolverSchema.optional(),
-  // Refuse a verified token whose tenant resolves to nothing
+  // With `tenant`, refuse a verified token whose tenant resolves to nothing (default true)
   tenantRequired: z.boolean().optional(),
 
   /**

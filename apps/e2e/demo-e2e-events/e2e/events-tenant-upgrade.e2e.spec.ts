@@ -125,7 +125,7 @@ describe('Events subscriptions stored before auth.tenant E2E', () => {
     await Promise.all(clients.splice(0).map((client) => client.disconnect()));
     await server.stop();
 
-    server = await startServer({ EVENTS_E2E_TENANT_CLAIM: 'org_id' });
+    server = await startServer({ EVENTS_E2E_TENANT_CLAIM: 'org_id', EVENTS_E2E_TENANT_OPTIONAL: '1' });
     const acme = await connect(server, 'acme');
 
     // A caller without a tenant has the stored key, yet gets a new subscription rather than the stored one

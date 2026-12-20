@@ -19,7 +19,6 @@ import {
   createFederatedAuthSession,
   credentialUserOwner,
   escapeHtml,
-  incrementalAuthRequiresSignIn,
   isOwnResource,
   isQualifiedUser,
   openPendingLogin,
@@ -378,8 +377,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     if (isIncremental) {
       this.logger.info(`Incremental auth callback for app: ${targetAppId}`);
     }
-    // With `incrementalAuth.requireSignIn` the user signs in as on any sign-in, and must be the ticket's user
-    const skipsSignIn = isIncremental && !incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    // Unless the authorize step found this browser signed in as the ticket's user (or `requireSignIn` is false), the
+    // user signs in as on any sign-in, and must be the ticket's user
+    const skipsSignIn = isIncremental && pendingAuth.incrementalWithoutSignIn === true;
 
     // A sign-in the provider picker started (not an incremental one, which renders its own page).
     const answersPicker = !isIncremental && !!pendingAuth.federatedLogin;
@@ -1313,7 +1313,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const localAuth = this.scope.auth as LocalPrimaryAuth;
     let redirect = httpRespond.redirect(url.toString());
     if (pendingAuthId) redirect = withCookie(redirect, clearedSigninBindingCookie(request, pendingAuthId, cookiePath));
-    if (userSub && localAuth.requiresSignedInBrowser) {
+    // An "authorize this app" grant never names its user in this browser's sign-in cookie
+    if (userSub && localAuth.requiresSignedInBrowser && !isIncremental) {
       const owner = userQualified === undefined ? userSub : qualifiedUser(userSub, userQualified);
       redirect = withCookie(redirect, browserSigninCookie(request, owner, localAuth.signingSecret, cookiePath));
     }

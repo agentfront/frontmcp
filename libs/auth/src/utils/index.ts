@@ -43,6 +43,7 @@ export {
 export { isLoopbackRedirectUri } from './redirect-uri.utils';
 export { scopesFromClaims } from './token-scopes.utils';
 export { issuerSubjectKey, issuerTenantSubjectKey } from './issuer-subject-key';
+export { credentialUserOwner } from './credential-user-owner';
 export {
   issuerSubjectIdentifier,
   serverSubjectIdentifier,

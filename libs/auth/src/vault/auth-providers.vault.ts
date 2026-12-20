@@ -22,8 +22,8 @@ import {
   type CredentialStoreUnavailableError,
 } from '../errors/auth-internal.errors';
 import type { AppCredential, Credential } from '../session';
-import { issuerSubjectKey, issuerTenantSubjectKey } from '../utils/issuer-subject-key';
-import { qualifiedUser, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
+import { credentialUserOwner } from '../utils/credential-user-owner';
+import { userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import type {
   AuthProvidersVaultKey,
   CredentialChangeCaller,
@@ -150,16 +150,6 @@ interface StoredCredential {
 
 function positiveOr(value: number | undefined, fallback: number): number {
   return value !== undefined && value > 0 ? value : fallback;
-}
-
-/**
- * Who a user's `user` credentials belong to: with a tenant, the user qualified by issuer, tenant and subject; for a token
- * of another issuer than the server's own, the user qualified by that issuer and the subject. Else the bare subject, as
- * before. A qualified user's credentials are kept apart from every bare subject's.
- */
-export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: CredentialPrincipal): UserStoreOwner {
-  if (tenantId !== undefined) return qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
-  return principalIssuer ? qualifiedUser(sub, issuerSubjectKey(principalIssuer, sub)) : sub;
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */

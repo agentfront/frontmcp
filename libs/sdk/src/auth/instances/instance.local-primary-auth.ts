@@ -117,7 +117,7 @@ import {
   type StaticAuthOptions,
 } from '../../common/types/options/auth';
 import { installContextExtensions } from '../../context/context-extension';
-import { JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
+import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { normalizeHost } from '../../server/security/host-validation';
@@ -848,13 +848,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.ready = this.initialize();
   }
 
-  /** Without `incrementalAuth.requireSignIn`, an "authorize this app" link adds the app without a sign-in: say so. */
+  /** With `incrementalAuth.requireSignIn: false`, an "authorize this app" link adds the app without a sign-in: say so. */
   private noteIncrementalWithoutSignIn(options: LocalPrimaryAuthOptions): void {
     if (!isIncrementalAuthEnabled(options) || incrementalAuthRequiresSignIn(options)) return;
     this.logger.warn(
-      'incrementalAuth is enabled: whoever opens an "authorize this app" link first, within its 5 minutes, adds the ' +
-        "app to that user's grant without signing in. Set incrementalAuth.requireSignIn: true to ask for a sign-in " +
-        'as the same user (the default in 2.0).',
+      'incrementalAuth.requireSignIn is false: whoever opens an "authorize this app" link first, within its 5 ' +
+        "minutes, adds the app to that user's grant without signing in. Remove requireSignIn: false to ask for a " +
+        'sign-in as the same user outside the browser that signed them in.',
     );
   }
 
@@ -873,25 +873,30 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     );
   }
 
-  /** Without an `authenticate` verifier, the sign-in page takes the user's word for who they are: say so at startup. */
+  /**
+   * Without an `authenticate` verifier or a provider that names the user, the sign-in page takes the user's word for
+   * who they are: a production server refuses to start unless `login.unverified` accepts that; development warns.
+   */
   private noteUnverifiedSignIn(options: LocalAuthOptions): void {
-    if (typeof options.authenticate === 'function') return;
+    if (typeof options.authenticate === 'function' || options.login?.unverified === true) return;
     const hasProviders = (options.providers?.length ?? 0) > 0;
-    if (hasProviders && options.federatedAuth?.subjectFrom === 'provider') return;
+    if (hasProviders && options.federatedAuth?.subjectFrom !== 'email') return;
     const message =
       'auth.mode is local with no authenticate verifier: the email typed on the sign-in page names the user, and ' +
       'nothing checks it, so anyone who can open the page signs in as any email. ' +
       (hasProviders
-        ? 'Linking a provider does not change who the user is: the provider account does not name the user. Set ' +
-          "federatedAuth.subjectFrom: 'provider' to name users by their provider account, or "
-        : '') +
-      (hasProviders ? 'add' : 'Add') +
-      ' authenticate to verify each sign-in.';
-    if (isProduction()) this.logger.error(message);
-    else this.logger.warn(message);
+        ? "federatedAuth.subjectFrom: 'email' names users by that email, not by their provider account: remove it " +
+          'to name users by their provider account, or add'
+        : 'Add') +
+      ' authenticate to verify each sign-in, or set login: { unverified: true } to accept the typed email.';
+    if (isProduction()) throw new AuthConfigurationError(message);
+    this.logger.warn(message);
   }
 
-  /** In remote mode the token carries only the provider claims `forwardClaims` names: say so when `tenant` is not one. */
+  /**
+   * In remote mode the token carries only the provider claims `forwardClaims` names. When `tenant` is not one, every
+   * token names no tenant: refuse to start, or with `tenantRequired: false` say so.
+   */
   private noteUnforwardedTenant(options: RemoteAuthOptions): void {
     if (typeof options.tenant !== 'string') return;
     const forward = options.providerConfig?.forwardClaims;
@@ -900,11 +905,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // A claim this server writes itself, such as `sub`, is in every token
     if (isReservedJwtClaim(claim.split('.')[0])) return;
     if (forwardedNames.some((name) => claim === name || claim.startsWith(`${name}.`))) return;
-    this.logger.warn(
+    const unforwarded =
       `auth.tenant is '${claim}', but in remote mode the token carries only the provider claims ` +
-        `providerConfig.forwardClaims names, and it does not name '${claim}': every caller resolves to no tenant, so ` +
-        `nothing keyed by tenant tells tenants apart. Add the claim to providerConfig.forwardClaims, and set ` +
-        `auth.tenantRequired to refuse a token without a tenant.`,
+      `providerConfig.forwardClaims names, and it does not name '${claim}'`;
+    if (options.tenantRequired !== false) {
+      throw new AuthConfigurationError(`${unforwarded}, so every token would be refused (401).`, {
+        suggestion: `Add '${claim.split('.')[0]}' to providerConfig.forwardClaims.`,
+      });
+    }
+    this.logger.warn(
+      `${unforwarded}: every caller resolves to no tenant, so nothing keyed by tenant tells tenants apart. ` +
+        `Add the claim to providerConfig.forwardClaims.`,
     );
   }
 
@@ -1639,9 +1650,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     issuer?: string,
     /** The thumbprint of the DPoP key the token is bound to (`cnf.jkt`, RFC 9449 §6). */
     dpopJkt?: string,
+    /** The OAuth client the token is issued to (`client_id`, RFC 9068 §2.2). */
+    clientId?: string,
   ): Promise<string> {
     const claims = this.accessTokenClaims(user, scopes, consentMetadata);
     if (dpopJkt !== undefined) claims['cnf'] = { jkt: dpopJkt };
+    if (clientId !== undefined) claims['client_id'] = clientId;
 
     const { SignJWT } = await loadJose();
     const jwt = new SignJWT({ ...claims, ...issuingServerClaim(this.serverName) })
@@ -1816,7 +1830,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Every token names the resource it is for (#269); the authorize flow
     // records one, `defaultAudience` covers a grant that predates that.
     const resource = codeRecord.resource ?? defaultAudience;
-    const accessToken = await this.signAccessToken(user, codeRecord.scopes, resource, consentMetadata, issuer, dpopJkt);
+    const accessToken = await this.signAccessToken(
+      user,
+      codeRecord.scopes,
+      resource,
+      consentMetadata,
+      issuer,
+      dpopJkt,
+      codeRecord.clientId,
+    );
 
     // Migrate tokens from pending to real authorization ID (for federated auth)
     let providerTokensId: string | undefined;
@@ -2105,6 +2127,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       consentMetadata,
       issuer,
       dpopJkt,
+      tokenRecord.clientId,
     );
     // Provider tokens are copied to the new access token, and leave the old one only once the rotation succeeded.
     const sourceId = tokenRecord.providerTokensId;

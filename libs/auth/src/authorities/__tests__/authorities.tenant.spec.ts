@@ -104,13 +104,21 @@ describe('auth.tenant in the options', () => {
 });
 
 describe('tokenTenantOf', () => {
-  it('accepts every token without auth.tenantRequired, with the tenant auth.tenant reads', () => {
+  it('refuses a token that names no tenant when auth.tenant is set, by default', () => {
     expect(tokenTenantOf({ org: 'acme' }, { tenant: 'org' })).toEqual({ tenant: 'acme', accepted: true });
-    expect(tokenTenantOf({}, { tenant: 'org' })).toEqual({ tenant: undefined, accepted: true });
+    expect(tokenTenantOf({}, { tenant: 'org' })).toEqual({ tenant: undefined, accepted: false });
+    for (const org of ['', ['acme'], { id: 'acme' }, true, null]) {
+      expect(tokenTenantOf({ org }, { tenant: 'org' }).accepted).toBe(false);
+    }
     expect(tokenTenantOf({ org: 'acme' }, undefined)).toEqual({ tenant: undefined, accepted: true });
   });
 
-  it('refuses a token that names no tenant under auth.tenantRequired', () => {
+  it('accepts a token that names no tenant with tenantRequired: false', () => {
+    expect(tokenTenantOf({}, { tenant: 'org', tenantRequired: false })).toEqual({ tenant: undefined, accepted: true });
+    expect(tokenTenantOf({ org: 'acme' }, { tenant: 'org', tenantRequired: false }).tenant).toBe('acme');
+  });
+
+  it('keeps the 1.15 tenantRequired: true as it was', () => {
     expect(tokenTenantOf({ org: 'acme' }, { tenant: 'org', tenantRequired: true })).toEqual({
       tenant: 'acme',
       accepted: true,
