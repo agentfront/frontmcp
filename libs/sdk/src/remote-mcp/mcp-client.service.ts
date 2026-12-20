@@ -160,6 +160,8 @@ export class McpClientService {
   private readonly tokenSources: Map<string, RemoteTokenSourceEntry> = new Map();
   /** Each forward or mapped remote's upstream sessions by caller, the least recently used first. */
   private readonly callerSessions: Map<string, Map<string, CallerSession>> = new Map();
+  /** Remotes that disconnect: they admit no new caller session. */
+  private readonly closingCallerSessions = new Set<string>();
   private readonly options: Required<McpClientServiceOptions>;
   private readonly logger: FrontMcpLogger;
 
@@ -306,8 +308,17 @@ export class McpClientService {
     // Remove circuit breaker
     this.circuitBreakerManager.removeBreaker(appId);
 
-    await this.closeCallerSessions(appId);
+    this.closingCallerSessions.add(appId);
+    try {
+      await this.closeCallerSessions(appId);
+      await this.closeSharedConnection(appId);
+    } finally {
+      this.closingCallerSessions.delete(appId);
+    }
+  }
 
+  /** Closes the remote's own connection and forgets the remote. */
+  private async closeSharedConnection(appId: string): Promise<void> {
     const connection = this.connections.get(appId);
     if (!connection) {
       this.configs.delete(appId);
@@ -909,9 +920,10 @@ export class McpClientService {
     return session.connection;
   }
 
-  /** A remote's caller sessions, while it is connected. */
+  /** A remote's caller sessions, while it is connected and not disconnecting. */
   private admittingCallerSessions(appId: string): Map<string, CallerSession> {
     this.getConnection(appId);
+    if (this.closingCallerSessions.has(appId)) throw new RemoteNotConnectedError(appId);
     let sessions = this.callerSessions.get(appId);
     if (!sessions) {
       sessions = new Map();

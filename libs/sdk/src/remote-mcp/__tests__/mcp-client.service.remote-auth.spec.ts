@@ -270,6 +270,31 @@ describe('McpClientService — remoteAuth and retries', () => {
     expect(sessions[0]).not.toEqual(sessions[1]);
   });
 
+  it('refuses a caller session while the remote disconnects, so none outlives it', async () => {
+    const { requests, fetchMock } = fakeMcpServer();
+    const serveMcp = fetchMock.getMockImplementation();
+    let releaseDeletes: () => void = () => undefined;
+    const deletesReleased = new Promise<void>((resolve) => (releaseDeletes = resolve));
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'DELETE') await deletesReleased;
+      return serveMcp ? serveMcp(input, init) : new Response(null, { status: 500 });
+    });
+    await service.connect(connectRequest({ auth: { mode: 'forward' }, transportOptions: { retryAttempts: 0 } }));
+    await service.callTool('upstream', 'echo', {}, ADA);
+
+    const disconnecting = service.disconnect('upstream');
+    await new Promise((resolve) => setImmediate(resolve));
+    const late = await service.callTool('upstream', 'echo', {}, { authInfo: { token: 'token-bob' } }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    releaseDeletes();
+    await disconnecting;
+
+    expect(late).toBeInstanceOf(Error);
+    expect(requests.filter((request) => request.authorization === 'Bearer token-bob')).toEqual([]);
+  });
+
   it('fails a forward call without a caller token instead of sending it on a shared session', async () => {
     const { requests } = fakeMcpServer();
     await service.connect(connectRequest({ auth: { mode: 'forward' } }));
