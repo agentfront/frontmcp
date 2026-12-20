@@ -555,7 +555,7 @@ describe('EventReplays', () => {
     it('ends a subscription stored before owner keys had the tenant, and reads nothing for it', async () => {
       const storedWithoutTenant = (record: EventSubscriptionRecord) => record.tenantKeyed !== true;
       const { replays, event, check, records, terminate, enqueue } = await harness(undefined, storedWithoutTenant);
-      const stored = subscription({ replay: position });
+      const stored = subscription({ replay: position, arguments: { queue: 'legacy' } });
       const current = subscription({ id: 'sub_current', replay: position, tenantKeyed: true });
       records.set(stored.id, stored);
       records.set(current.id, current);
@@ -566,6 +566,33 @@ describe('EventReplays', () => {
 
       expect(terminate).toHaveBeenCalledTimes(1);
       expect(terminate).toHaveBeenCalledWith(stored);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(check).toHaveBeenCalledWith(current.arguments, '1', { maxEvents: 100 });
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(enqueue.mock.calls[0][0]).toMatchObject({ subscriptionId: 'sub_current' });
+      await replays.stop();
+    });
+
+    it('logs an end that fails for a subscription stored before owner keys had the tenant, and reads the next one', async () => {
+      const storedWithoutTenant = (record: EventSubscriptionRecord) => record.tenantKeyed !== true;
+      const { replays, event, check, records, terminate, enqueue, warn } = await harness(
+        undefined,
+        storedWithoutTenant,
+      );
+      const stored = subscription({ replay: position, arguments: { queue: 'legacy' } });
+      const current = subscription({ id: 'sub_current', replay: position, tenantKeyed: true });
+      records.set(stored.id, stored);
+      records.set(current.id, current);
+      terminate.mockRejectedValueOnce(new Error('store unavailable'));
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(terminate).toHaveBeenCalledWith(stored);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(stored.id), expect.any(Error));
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(check).toHaveBeenCalledWith(current.arguments, '1', { maxEvents: 100 });
       expect(enqueue).toHaveBeenCalledTimes(1);
       expect(enqueue.mock.calls[0][0]).toMatchObject({ subscriptionId: 'sub_current' });
       await replays.stop();
