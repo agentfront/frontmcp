@@ -1,6 +1,8 @@
 import { credentialUserOwner, qualifiedUser, readBrowserSignins } from '@frontmcp/auth';
 
 import type { ServerRequest } from '../../../common';
+import type { FrontMcpContext } from '../../../context/frontmcp-context';
+import { resolveRequestSub } from '../../credentials/credentials.providers';
 import type { LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
 import {
   browserSigninCookie,
@@ -133,5 +135,16 @@ describe('signedInOwnerOf', () => {
         principalIssuer: PARTNER_ISSUER,
       }),
     );
+  });
+
+  it('names a user whose token has no tenant as request-time reads do, under the scope user-store issuer', () => {
+    const USER_STORE_ISSUER = 'https://auth.example.com/apps/crm';
+    const withUserStore = { ...localAuth('org_id'), userStoreIssuer: USER_STORE_ISSUER };
+    const request = { authInfo: { extra: { user: { sub: 'alice', iss: ISSUER } } } } as unknown as FrontMcpContext;
+
+    const owner = signedInOwnerOf(withUserStore, requestWith({}), { sub: 'alice' }, []);
+
+    expect(owner).toEqual(resolveRequestSub(request, USER_STORE_ISSUER));
+    expect(owner).toEqual(credentialUserOwner({ sub: 'alice', principalIssuer: USER_STORE_ISSUER }));
   });
 });

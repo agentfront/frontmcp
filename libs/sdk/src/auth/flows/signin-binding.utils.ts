@@ -108,10 +108,10 @@ export function requestHoldsSigninBinding(
 }
 
 /**
- * Who a browser sign-in signs in, as the access token it mints names them to every per-user store: a user of another
- * issuer than the server's own with that issuer; with `auth.tenant`, the qualified user of that issuer (else the token's),
- * the tenant read from the token's claims (with its `aud`, the resource the grant is for) and the subject; else the
- * subject alone.
+ * Who a browser sign-in signs in, as the access token it mints names them to each per-user store (`resolveRequestSub`):
+ * with a tenant (`auth.tenant`, read from the token's claims with its `aud`, the resource the grant is for), the
+ * qualified user of the other issuer (else the token's), the tenant and the subject; without one, a user of another
+ * issuer with that issuer, else the subject under the scope's `userStoreIssuer`, else the subject alone.
  */
 export function signedInOwnerOf(
   localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'> &
@@ -122,9 +122,10 @@ export function signedInOwnerOf(
   token: { audience?: string; consentMetadata?: ConsentMetadata } = {},
 ): UserStoreOwner {
   const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
+  const ownerIssuer = principalIssuer ?? localAuth.userStoreIssuer;
   const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
   if (tenantResolver === undefined) {
-    return credentialUserOwner({ sub: user.sub, principalIssuer: principalIssuer ?? localAuth.userStoreIssuer });
+    return credentialUserOwner({ sub: user.sub, principalIssuer: ownerIssuer });
   }
   const tokenIssuer = localAuth.issuerFor(request);
   const claims = {
@@ -133,7 +134,12 @@ export function signedInOwnerOf(
     ...(token.audience !== undefined && { aud: token.audience }),
   };
   const tenantId = resolveTenant(claims, tenantResolver);
-  return credentialUserOwner({ sub: user.sub, issuer: principalIssuer ?? tokenIssuer, tenantId, principalIssuer });
+  return credentialUserOwner({
+    sub: user.sub,
+    issuer: principalIssuer ?? tokenIssuer,
+    tenantId,
+    principalIssuer: ownerIssuer,
+  });
 }
 
 /**
