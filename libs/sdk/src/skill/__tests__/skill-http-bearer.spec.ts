@@ -4,9 +4,6 @@
  */
 import 'reflect-metadata';
 
-import * as http from 'node:http';
-import type { AddressInfo } from 'node:net';
-
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
@@ -63,8 +60,8 @@ function serve(jwt: Record<string, unknown>): Promise<TestFetchServer> {
 }
 
 describe('skills HTTP bearer key set', () => {
-  let keyServer: http.Server;
-  let jwksUrl: string;
+  const jwksUrl = 'https://keys.example.com/jwks.json';
+  const realFetch = globalThis.fetch;
   let keyFetches = 0;
   let privateKey: CryptoKey;
 
@@ -72,17 +69,17 @@ describe('skills HTTP bearer key set', () => {
     const keys = await generateKeyPair('RS256');
     privateKey = keys.privateKey as CryptoKey;
     const publicJwk = { ...(await exportJWK(keys.publicKey)), kid: 'kid-1', alg: 'RS256', use: 'sig' } as JWK;
-    keyServer = http.createServer((_req, res) => {
+    // The key set answers from memory: no socket is opened
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url !== jwksUrl) return realFetch(input, init);
       keyFetches++;
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ keys: [publicJwk] }));
-    });
-    await new Promise<void>((resolve) => keyServer.listen(0, '127.0.0.1', resolve));
-    jwksUrl = `http://127.0.0.1:${(keyServer.address() as AddressInfo).port}/jwks.json`;
+      return Response.json({ keys: [publicJwk] });
+    }) as typeof fetch;
   });
 
-  afterAll(async () => {
-    await new Promise((resolve) => keyServer.close(resolve));
+  afterAll(() => {
+    globalThis.fetch = realFetch;
   });
 
   it('fetches the keys once for many requests', async () => {
