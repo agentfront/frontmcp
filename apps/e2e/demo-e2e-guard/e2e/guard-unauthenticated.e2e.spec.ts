@@ -1,6 +1,7 @@
 /**
  * `throttle.global.unauthenticated` over a real socket: with a limit per user, requests without a verified caller (MCP
- * requests answered 401, discovery) count under the client IP by default and with `'ip'`, and not with `'none'`.
+ * requests answered 401, discovery, the landing page) count under the client IP by default and with `'ip'`, and not
+ * with `'none'`.
  */
 import { expect, TestServer } from '@frontmcp/testing';
 
@@ -32,6 +33,10 @@ function initializeAs(baseUrl: string, clientIp: string): Promise<Response> {
       params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'guard-e2e', version: '1' } },
     }),
   });
+}
+
+function landingPageAs(baseUrl: string, clientIp: string): Promise<Response> {
+  return fetch(`${baseUrl}/`, { headers: { accept: 'text/html', 'x-forwarded-for': clientIp } });
 }
 
 async function statuses(send: () => Promise<Response>, times: number): Promise<number[]> {
@@ -70,6 +75,13 @@ describe.each<[string, 'ip' | undefined]>([
     expect(await statuses(discovery, 4)).toEqual([200, 200, 200, 429]);
   });
 
+  it('counts landing page requests under the client IP', async () => {
+    const baseUrl = server.info.baseUrl;
+
+    expect(await statuses(() => landingPageAs(baseUrl, '198.51.100.4'), 4)).toEqual([200, 200, 200, 429]);
+    expect((await landingPageAs(baseUrl, '198.51.100.5')).status).toBe(200);
+  });
+
   it('logs no startup warning', () => {
     expect(server.getLogs().filter((line) => line.includes(NOTE))).toEqual([]);
   });
@@ -97,5 +109,9 @@ describe("a limit per user with unauthenticated: 'none'", () => {
       });
 
     expect(await statuses(discovery, 4)).toEqual([200, 200, 200, 200]);
+  });
+
+  it('leaves landing page requests uncounted', async () => {
+    expect(await statuses(() => landingPageAs(server.info.baseUrl, '198.51.100.4'), 4)).toEqual([200, 200, 200, 200]);
   });
 });

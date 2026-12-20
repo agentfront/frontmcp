@@ -314,8 +314,20 @@ describe('http.landingPage on every host (#1579)', () => {
 
 describe('http.landingPage under throttle.global', () => {
   const browserGet = { path: '/', headers: { accept: BROWSER_ACCEPT } };
-  const throttled = (partitionBy: string) =>
-    configWith({ throttle: { enabled: true, global: { maxRequests: 2, windowMs: 60_000, partitionBy } } } as never);
+  const throttled = (partitionBy: string, unauthenticated?: string) =>
+    configWith({
+      throttle: { enabled: true, global: { maxRequests: 2, windowMs: 60_000, partitionBy, unauthenticated } },
+    } as never);
+  const pageStatuses = async (config: FrontMcpConfigInput) => {
+    const target = nodeTarget(await FrontMcpInstance.createRequestListener(config));
+    try {
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 3; attempt++) statuses.push((await target.send(browserGet)).status);
+      return statuses;
+    } finally {
+      await target.close();
+    }
+  };
 
   it.each(['caller', 'ip'])('counts the page against a limit keyed by %s, and answers 429 past it', async (key) => {
     const target = nodeTarget(await FrontMcpInstance.createRequestListener(throttled(key)));
@@ -327,6 +339,18 @@ describe('http.landingPage under throttle.global', () => {
     } finally {
       await target.close();
     }
+  });
+
+  it.each(['userId', 'session', 'tenant', 'grantEntry'])(
+    'counts the page under the client IP for a limit keyed by %s, as a request without a verified caller',
+    async (key) => {
+      await expect(pageStatuses(throttled(key))).resolves.toEqual([200, 200, 429]);
+      await expect(pageStatuses(throttled(key, 'ip'))).resolves.toEqual([200, 200, 429]);
+    },
+  );
+
+  it("leaves the page uncounted for a limit keyed by userId with unauthenticated: 'none'", async () => {
+    await expect(pageStatuses(throttled('userId', 'none'))).resolves.toEqual([200, 200, 200]);
   });
 
   it('counts the page under the client IP for a limit keyed by a function', async () => {
