@@ -631,6 +631,12 @@ export interface IncrementalAuthConfig {
    * @default true
    */
   showAllAppsAtOnce?: boolean;
+
+  /**
+   * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
+   * @default false
+   */
+  requireSignIn?: boolean;
 }
 
 // ============================================

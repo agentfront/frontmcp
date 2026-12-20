@@ -70,7 +70,7 @@ import {
   type AuthTool,
   type AuthUiRegistry,
 } from '../auth-ui';
-import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
+import { incrementalAuthRequiresSignIn, initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
 import {
@@ -85,6 +85,7 @@ import { parseFormBody } from './form-body.utils';
 import {
   browserSigninCookie,
   clearedSigninBindingCookie,
+  INCREMENTAL_OTHER_USER,
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
   signedInOwnerOf,
@@ -374,6 +375,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     if (isIncremental) {
       this.logger.info(`Incremental auth callback for app: ${targetAppId}`);
     }
+    // With `incrementalAuth.requireSignIn` the user signs in as on any sign-in, and must be the ticket's user
+    const skipsSignIn = isIncremental && !incrementalAuthRequiresSignIn(this.scope.auth?.options);
 
     // A sign-in the provider picker started (not an incremental one, which renders its own page).
     const answersPicker = !isIncremental && !!pendingAuth.federatedLogin;
@@ -412,7 +415,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // record, and the consent submission completes it instead of running the
     // credential gate again on fields round-tripped through the browser.
     const verifiedLogin =
-      !isIncremental && pendingAuth.verifiedLogin
+      !skipsSignIn && pendingAuth.verifiedLogin
         ? openPendingLogin(localAuth.secret, pendingAuth.id, pendingAuth.verifiedLogin)
         : undefined;
     if (verifiedLogin) {
@@ -424,7 +427,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     // An incremental grant keeps the email, name and custom claims its ticket proved, never ones submitted with the form.
-    if (isIncremental) {
+    if (skipsSignIn) {
       const ticketLogin = pendingAuth.verifiedLogin
         ? openPendingLogin(localAuth.secret, pendingAuth.id, pendingAuth.verifiedLogin)
         : undefined;
@@ -442,7 +445,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // below). For incremental auth email was never required. A custom
     // `authenticate` verifier bypasses this check entirely.
     const requireEmail = localOptions.requireEmail ?? true;
-    if (!verifiedLogin && !authenticateFn && !isIncremental && !email && requireEmail) {
+    if (!verifiedLogin && !authenticateFn && !skipsSignIn && !email && requireEmail) {
       this.logger.warn('Missing email in callback');
       this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Email is required'), 400));
       return;
@@ -492,7 +495,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // login derived), so we derive it here too when no email is supplied. This
     // keeps the expanded token's `sub` identical to the original session's.
     let userSub: string | undefined;
-    if (isIncremental) {
+    if (skipsSignIn) {
       // The ticket proved exactly who this is; the grant expands for THAT
       // subject and no other. Never fall back to the anonymous subject here —
       // deriving it from a request parameter is what made the operator's
@@ -513,7 +516,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // On success, derive the subject (explicit `sub` → subject strategy) and
     // stash custom claims for the minted token. On
     // failure, re-render the login page with the error instead of proceeding.
-    if (authenticateFn && !isIncremental && !verifiedLogin) {
+    if (authenticateFn && !skipsSignIn && !verifiedLogin) {
       const result = await this.runAuthenticate(authenticateFn, loginFields ?? {}, pendingAuth);
       if (!result.ok && answersSteps) {
         const clientName = await resolveClientDisplayName(this.scope, pendingAuth);
@@ -556,8 +559,17 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       }
     }
 
+    // An "authorize this app" link adds the app only for the user it was made for
+    const ticketUser = { sub: pendingAuth.incrementalSub ?? '', subjectIssuer: pendingAuth.incrementalSubjectIssuer };
+    if (isIncremental && !skipsSignIn && !(userSub && localAuth.isSameUser(ticketUser, { sub: userSub }))) {
+      this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
+      await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
+      this.respond(this.htmlPage(this.renderErrorPage('access_denied', INCREMENTAL_OTHER_USER), 400));
+      return;
+    }
+
     // No verifier checked the typed email: the token says so
-    if (!authenticateFn && !isIncremental && !verifiedLogin && email) {
+    if (!authenticateFn && !skipsSignIn && !verifiedLogin && email) {
       this.state.set('customClaims', { ...this.state.customClaims, email_verified: false });
     }
 
@@ -661,10 +673,10 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const signIn: PendingLoginState | undefined = userSub
       ? { sub: userSub, email, name, claims: this.state.customClaims, credentials: this.state.credentials }
       : undefined;
-    const subjectIssuer = isIncremental ? pendingAuth.incrementalSubjectIssuer : undefined;
-    const subjectOrigin = isIncremental ? pendingAuth.incrementalSubjectOrigin : 'server';
+    const subjectIssuer = skipsSignIn ? pendingAuth.incrementalSubjectIssuer : undefined;
+    const subjectOrigin = skipsSignIn ? pendingAuth.incrementalSubjectOrigin : 'server';
     // Refused before any remembered consent is read or written, as the code exchange would refuse its grant
-    if (isIncremental && !localAuth.acceptsGrantSubject({ subjectIssuer, subjectOrigin })) {
+    if (skipsSignIn && !localAuth.acceptsGrantSubject({ subjectIssuer, subjectOrigin })) {
       this.logger.warn('Incremental authorization refused: its record does not name who named its user');
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
       this.respond(

@@ -785,6 +785,12 @@ describe('incrementalAuthConfigSchema', () => {
     const result = incrementalAuthConfigSchema.safeParse({ enabled: 'yes' });
     expect(result.success).toBe(false);
   });
+
+  it('leaves requireSignIn unset by default and accepts true', () => {
+    expect(incrementalAuthConfigSchema.parse({}).requireSignIn).toBeUndefined();
+    expect(incrementalAuthConfigSchema.parse({ requireSignIn: true }).requireSignIn).toBe(true);
+    expect(incrementalAuthConfigSchema.safeParse({ requireSignIn: 'yes' }).success).toBe(false);
+  });
 });
 
 // ============================================

@@ -916,6 +916,12 @@ export const incrementalAuthConfigSchema = z.object({
    * @default true
    */
   showAllAppsAtOnce: z.boolean().default(true),
+
+  /**
+   * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
+   * @default false
+   */
+  requireSignIn: z.boolean().optional(),
 });
 
 export type IncrementalAuthConfig = z.infer<typeof incrementalAuthConfigSchema>;

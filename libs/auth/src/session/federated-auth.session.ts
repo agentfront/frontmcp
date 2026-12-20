@@ -162,6 +162,9 @@ export interface FederatedAuthSession {
    */
   authorizedAppIds?: string[];
 
+  /** On an "authorize this app" link that asks for a sign-in: the user the link was made for, who must sign in. */
+  incrementalSubject?: { sub: string; subjectIssuer?: string };
+
   /** How the client authenticates at the token endpoint, from its registration when the authorization started. */
   clientAuthMethod?: string;
 
@@ -207,6 +210,7 @@ export interface FederatedAuthSessionRecord {
   consentCsrf?: string;
   signinBinding?: string;
   authorizedAppIds?: string[];
+  incrementalSubject?: { sub: string; subjectIssuer?: string };
   clientAuthMethod?: string;
   clientName?: string;
   createdAt: number;
@@ -267,6 +271,8 @@ export interface FederatedAuthSessionCreateParams {
   signinBinding?: string;
   /** The `authorized_apps` grant (see `FederatedAuthSession.authorizedAppIds`). */
   authorizedAppIds?: string[];
+  /** The user who must sign in (see `FederatedAuthSession.incrementalSubject`). */
+  incrementalSubject?: { sub: string; subjectIssuer?: string };
   /** How the client authenticates (see `FederatedAuthSession.clientAuthMethod`). */
   clientAuthMethod?: string;
   /** The client's display name (see `FederatedAuthSession.clientName`). */
@@ -369,6 +375,7 @@ export class InMemoryFederatedAuthSessionStore implements FederatedAuthSessionSt
       skippedProviders: [],
       signinBinding: params.signinBinding,
       authorizedAppIds: params.authorizedAppIds,
+      ...(params.incrementalSubject && { incrementalSubject: params.incrementalSubject }),
       clientAuthMethod: params.clientAuthMethod,
       clientName: params.clientName,
       createdAt: now,
@@ -420,6 +427,7 @@ export function createFederatedAuthSession(
     skippedProviders: [],
     signinBinding: params.signinBinding,
     authorizedAppIds: params.authorizedAppIds,
+    ...(params.incrementalSubject && { incrementalSubject: params.incrementalSubject }),
     clientAuthMethod: params.clientAuthMethod,
     clientName: params.clientName,
     createdAt: now,

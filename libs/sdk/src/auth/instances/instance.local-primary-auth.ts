@@ -123,7 +123,7 @@ import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
-import { isIncrementalAuthEnabled } from '../authorized-apps.utils';
+import { incrementalAuthRequiresSignIn, isIncrementalAuthEnabled } from '../authorized-apps.utils';
 import { CimdService } from '../cimd';
 import { createCredentialsProviders } from '../credentials';
 import { credentialsContextExtension } from '../credentials/credentials.context-extension';
@@ -727,6 +727,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return subjectIssuer === undefined || subjectIssuer === this.ownSubjectIssuer() ? undefined : subjectIssuer;
   }
 
+  /** Whether two subjects name the same user: the same `sub`, named by the same issuer (the own one counts as none). */
+  isSameUser(a: { sub: string; subjectIssuer?: string }, b: { sub: string; subjectIssuer?: string }): boolean {
+    return a.sub === b.sub && this.otherSubjectIssuer(a.subjectIssuer) === this.otherSubjectIssuer(b.subjectIssuer);
+  }
+
   /** The other issuer that the `sub_id` of a token {@link verifyGatewayToken} accepted names; none for own users. */
   principalIssuerOf(verifiedClaims: Readonly<Record<string, unknown>>): string | undefined {
     return this.otherSubjectIssuer(subjectIdIssuerOf(verifiedClaims));
@@ -842,8 +847,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
     if (isLocalMode(options)) this.noteUnverifiedSignIn(options);
     if (isRemoteMode(options)) this.noteUnforwardedTenant(options);
+    if (isOrchestratedMode(options)) this.noteIncrementalWithoutSignIn(options);
 
     this.ready = this.initialize();
+  }
+
+  /** Without `incrementalAuth.requireSignIn`, an "authorize this app" link adds the app without a sign-in: say so. */
+  private noteIncrementalWithoutSignIn(options: LocalPrimaryAuthOptions): void {
+    if (!isIncrementalAuthEnabled(options) || incrementalAuthRequiresSignIn(options)) return;
+    this.logger.warn(
+      'incrementalAuth is enabled: whoever opens an "authorize this app" link first, within its 5 minutes, adds the ' +
+        "app to that user's grant without signing in. Set incrementalAuth.requireSignIn: true to ask for a sign-in " +
+        'as the same user (the default in 2.0).',
+    );
   }
 
   /**
