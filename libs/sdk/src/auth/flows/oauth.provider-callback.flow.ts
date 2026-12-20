@@ -679,15 +679,23 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // session does not already carry, so a login-form identity is never
       // overwritten by a later provider. No PII is logged.
       if (userInfo) {
-        if (!session.userInfo.sub && userInfo.sub) {
+        const profileFromSubject = this.subjectFromProvider();
+        const namesSubject = !session.userInfo.sub && !!userInfo.sub;
+        if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
           session.userInfo.subjectIssuer = userInfo.issuer ?? providerIssuer;
         }
-        if (!session.userInfo.email && userInfo.email) {
+        if (namesSubject && profileFromSubject) {
+          // With `federatedAuth.subjectFrom: 'provider'` the email and name come from the account that names the user
           session.userInfo.email = userInfo.email;
-        }
-        if (!session.userInfo.name && userInfo.name) {
           session.userInfo.name = userInfo.name;
+        } else if (!profileFromSubject || !session.userInfo.sub) {
+          if (!session.userInfo.email && userInfo.email) {
+            session.userInfo.email = userInfo.email;
+          }
+          if (!session.userInfo.name && userInfo.name) {
+            session.userInfo.name = userInfo.name;
+          }
         }
       }
     } else {
@@ -813,6 +821,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       if (claims[from] !== undefined) forwarded[to] = claims[from];
     }
     return Object.keys(forwarded).length > 0 ? forwarded : undefined;
+  }
+
+  /** The claims the token adds: the forwarded provider claims, and `email_verified: false` for a typed email. */
+  private tokenClaimsOf(session: FederatedAuthSession): Record<string, unknown> | undefined {
+    const forwarded = this.forwardedProviderClaims(session);
+    return session.userInfo.emailVerified === false ? { ...forwarded, email_verified: false } : forwarded;
   }
 
   private async completeFederatedAuth(
@@ -1006,7 +1020,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
-    const customClaims = this.forwardedProviderClaims(session);
+    const customClaims = this.tokenClaimsOf(session);
     const signedIn = {
       sub: userSub,
       subjectIssuer,
@@ -1111,6 +1125,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
     const subjectIssuer = this.subjectIssuerOf(session, userSub);
     return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.getLocalAuth().ownSubjectIssuer() });
+  }
+
+  /** Whether `federatedAuth.subjectFrom: 'provider'` names the user, as the sign-in page decided (no verifier). */
+  private subjectFromProvider(): boolean {
+    const options = this.getLocalAuth().options as { federatedAuth?: { subjectFrom?: string }; authenticate?: unknown };
+    return options.federatedAuth?.subjectFrom === 'provider' && typeof options.authenticate !== 'function';
   }
 
   /** The issuer that named `userSub`, when a provider of this sign-in named it. */

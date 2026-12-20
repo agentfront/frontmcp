@@ -118,6 +118,20 @@ export class GuardManager {
     return this.withBackend((b) => b.rateLimiter.check(storageKey, config.maxRequests, windowMs));
   }
 
+  /** The global rate limit for a request without a verified caller, counted under its client IP. */
+  async checkUnauthenticatedRateLimit(clientIp: string | undefined): Promise<RateLimitResult> {
+    const config = this.config.global;
+    if (!config) {
+      return { allowed: true, remaining: Infinity, resetMs: 0 };
+    }
+
+    const partitionKey = `unauthenticated:${resolvePartitionKey('ip', { sessionId: 'anonymous', clientIp })}`;
+    const storageKey = buildStorageKey('__global__', partitionKey, 'rl');
+    const windowMs = config.windowMs ?? DEFAULT_WINDOW_MS;
+
+    return this.withBackend((b) => b.rateLimiter.check(storageKey, config.maxRequests, windowMs));
+  }
+
   // ============================================
   // Concurrency Control
   // ============================================

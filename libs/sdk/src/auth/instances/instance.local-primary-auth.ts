@@ -840,6 +840,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.cimdService = new CimdService(this.logger, cimdConfig);
     }
     if (isLocalMode(options)) this.noteLoginWithoutEmail(options);
+    if (isLocalMode(options)) this.noteUnverifiedSignIn(options);
+    if (isRemoteMode(options)) this.noteUnforwardedTenant(options);
 
     this.ready = this.initialize();
   }
@@ -856,6 +858,41 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       'auth.login.fields replace the email input of the built-in sign-in page, and no authenticate verifier is ' +
         "set, so every sign-in is refused with 'Email is required'. Add authenticate to verify the fields, a " +
         'field named email, or requireEmail: false.',
+    );
+  }
+
+  /** Without an `authenticate` verifier, the sign-in page takes the user's word for who they are: say so at startup. */
+  private noteUnverifiedSignIn(options: LocalAuthOptions): void {
+    if (typeof options.authenticate === 'function') return;
+    const hasProviders = (options.providers?.length ?? 0) > 0;
+    if (hasProviders && options.federatedAuth?.subjectFrom === 'provider') return;
+    const message =
+      'auth.mode is local with no authenticate verifier: the email typed on the sign-in page names the user, and ' +
+      'nothing checks it, so anyone who can open the page signs in as any email. ' +
+      (hasProviders
+        ? 'Linking a provider does not change who the user is: the provider account does not name the user. Set ' +
+          "federatedAuth.subjectFrom: 'provider' to name users by their provider account, or "
+        : '') +
+      (hasProviders ? 'add' : 'Add') +
+      ' authenticate to verify each sign-in.';
+    if (isProduction()) this.logger.error(message);
+    else this.logger.warn(message);
+  }
+
+  /** In remote mode the token carries only the provider claims `forwardClaims` names: say so when `tenant` is not one. */
+  private noteUnforwardedTenant(options: RemoteAuthOptions): void {
+    if (typeof options.tenant !== 'string') return;
+    const forward = options.providerConfig?.forwardClaims;
+    const forwardedNames = Array.isArray(forward) ? forward : Object.values(forward ?? {});
+    const claim = options.tenant;
+    // A claim this server writes itself, such as `sub`, is in every token
+    if (isReservedJwtClaim(claim.split('.')[0])) return;
+    if (forwardedNames.some((name) => claim === name || claim.startsWith(`${name}.`))) return;
+    this.logger.warn(
+      `auth.tenant is '${claim}', but in remote mode the token carries only the provider claims ` +
+        `providerConfig.forwardClaims names, and it does not name '${claim}': every caller resolves to no tenant, so ` +
+        `nothing keyed by tenant tells tenants apart. Add the claim to providerConfig.forwardClaims, and set ` +
+        `auth.tenantRequired to refuse a token without a tenant.`,
     );
   }
 

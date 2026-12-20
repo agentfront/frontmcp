@@ -8,6 +8,7 @@
  *   stay out, and a claim FrontMCP sets itself (`roles`) is never taken from the provider. Without it, none do, and
  *   no warning names it (a debug line does).
  * - `this.orchestration.getToken()` without an id reads remote mode's one provider.
+ * - `auth.tenant` naming a claim `forwardClaims` does not forward: one startup warning names both options.
  */
 import { decodeJwt } from 'jose';
 
@@ -205,5 +206,34 @@ test.describe('remote mode with no endpoint set and discoveryEnabled: false', ()
     expect(redirect.status).toBe(302);
     expect(`${target.origin}${target.pathname}`).toBe(`${upstreamServer.info.baseUrl}/authorize`);
     expect(server.getLogs().filter((line) => line.includes('discoveryEnabled'))).toHaveLength(0);
+  });
+});
+
+const TENANT_NOTE = 'in remote mode the token carries only the provider claims';
+
+test.describe('remote mode with auth.tenant and no forwardClaims', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
+    project: 'demo-e2e-remote-proxy',
+    env: { JWT_SECRET, AUTH_TENANT: 'tenant' },
+  });
+
+  test('warns once that the tenant claim is not forwarded', async ({ server }) => {
+    const lines = server.getLogs().filter((line) => line.includes(TENANT_NOTE));
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('providerConfig.forwardClaims');
+  });
+});
+
+test.describe('remote mode with auth.tenant forwarded', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote-proxy/src/main.ts',
+    project: 'demo-e2e-remote-proxy',
+    env: { JWT_SECRET, AUTH_TENANT: 'tenant', UPSTREAM_FORWARD_CLAIMS: 'tenant' },
+  });
+
+  test('does not warn', async ({ server }) => {
+    expect(server.getLogs().filter((line) => line.includes(TENANT_NOTE))).toHaveLength(0);
   });
 });

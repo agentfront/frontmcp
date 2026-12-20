@@ -87,3 +87,15 @@ export function isDashboardEnabled(options: DashboardPluginOptions): boolean {
   // Auto-detect: enabled in development, disabled in production
   return process.env['NODE_ENV'] !== 'production';
 }
+
+/** The startup warning for a dashboard that is on without its own auth outside development and test, if it is. */
+export function openDashboardWarning(options: DashboardPluginOptions, nodeEnv: string | undefined): string | undefined {
+  const enabled = options.enabled ?? nodeEnv !== 'production';
+  if (!enabled || options.auth?.enabled) return undefined;
+  if (nodeEnv === 'development' || nodeEnv === 'test') return undefined;
+  return (
+    `[frontmcp:dashboard] The dashboard at ${options.basePath} is on without auth while NODE_ENV is ` +
+    `${nodeEnv ? `"${nodeEnv}"` : 'not set'}: every caller the server lets in reads the tools, resources and prompts ` +
+    'of every app. Set auth: { enabled: true, token } in DashboardPlugin.init(), or enabled: false.'
+  );
+}

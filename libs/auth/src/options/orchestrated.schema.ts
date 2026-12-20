@@ -86,6 +86,8 @@ const sharedAuthFields = {
   principal: principalResolverSchema.optional(),
   // How the caller's tenant is read from a verified token (#1630)
   tenant: tenantResolverSchema.optional(),
+  // Refuse a verified token whose tenant resolves to nothing
+  tenantRequired: z.boolean().optional(),
   incrementalAuth: incrementalAuthConfigSchema.optional(),
   connect: connectLinkConfigSchema.optional(),
   /**

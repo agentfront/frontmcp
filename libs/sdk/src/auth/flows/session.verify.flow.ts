@@ -953,6 +953,16 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       return;
     }
     const claims = this.state.required.jwtPayload ?? {};
+    const tenantOptions = this.scope.auth?.options as { tenant?: TenantResolver; tenantRequired?: boolean } | undefined;
+    const tenant = tenantOptions?.tenant !== undefined ? resolveTenant(claims, tenantOptions.tenant) : undefined;
+    if (tenantOptions?.tenantRequired === true && tenant === undefined) {
+      this.logger.warn('deriveUser: verified token names no tenant and tenantRequired is set, returning 401');
+      this.respond({
+        kind: 'unauthorized',
+        prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, 'Token names no tenant'),
+      });
+      return;
+    }
     const principal = await this.principalOf(claims);
     // The token's own workload is checked, whatever a principal resolver answers for it
     const { workload } = detectPrincipal(claims, { issuedHere: this.state.issuedHere === true });
@@ -966,10 +976,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     }
     this.state.set('user', user);
     this.state.set('principal', principal);
-    const tenantResolver = (this.scope.auth?.options as { tenant?: TenantResolver } | undefined)?.tenant;
-    if (tenantResolver !== undefined) {
-      this.state.set('tenant', resolveTenant(this.state.required.jwtPayload ?? {}, tenantResolver));
-    }
+    if (tenantOptions?.tenant !== undefined) this.state.set('tenant', tenant);
   }
 
   /** Whether the entry a WAG token this server issued names is static, or stored and active. */

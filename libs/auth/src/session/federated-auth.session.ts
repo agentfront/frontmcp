@@ -114,6 +114,8 @@ export interface FederatedAuthSession {
     subjectIssuer?: string;
     /** Who named `sub`: an upstream issuer, or this server; absent for an incremental grant from an older token. */
     subjectOrigin?: 'issuer' | 'server';
+    /** False for an email typed on the sign-in page that no verifier checked. */
+    emailVerified?: boolean;
   };
 
   /** PKCE challenge for final FrontMCP token exchange */
@@ -190,6 +192,7 @@ export interface FederatedAuthSessionRecord {
     sub?: string;
     subjectIssuer?: string;
     subjectOrigin?: 'issuer' | 'server';
+    emailVerified?: boolean;
   };
   frontmcpPkce: {
     challenge: string;
@@ -257,7 +260,7 @@ export interface FederatedAuthSessionCreateParams {
   scopes: string[];
   state?: string;
   resource?: string;
-  userInfo: { email?: string; name?: string; sub?: string };
+  userInfo: FederatedAuthSession['userInfo'];
   frontmcpPkce: { challenge: string; method: 'S256' };
   providerIds: string[];
   /** SHA-256 of the sign-in binding cookie, from the pending authorization. */

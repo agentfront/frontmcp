@@ -40,6 +40,12 @@ const SCHEMA_TARGETS = [
           'Input type for rate limiting configuration.\nAll fields are optional for IDE autocomplete; required fields\nare validated at runtime by rateLimitConfigSchema.',
       },
       {
+        name: 'globalRateLimitConfigSchema',
+        interfaceName: 'GlobalRateLimitConfigInput',
+        description:
+          'Input type for the global rate limit configuration.\nAll fields are optional for IDE autocomplete; required fields\nare validated at runtime by globalRateLimitConfigSchema.',
+      },
+      {
         name: 'timeoutConfigSchema',
         interfaceName: 'TimeoutConfigInput',
         description:
@@ -58,7 +64,7 @@ const SCHEMA_TARGETS = [
           'Input type for guard system configuration.\nAll fields are optional for IDE autocomplete; required fields\nare validated at runtime by guardConfigSchema.',
         // Override nested schema types to use generated Input types
         typeOverrides: {
-          global: 'RateLimitConfigInput',
+          global: 'GlobalRateLimitConfigInput',
           globalConcurrency: 'ConcurrencyConfigInput',
           defaultRateLimit: 'RateLimitConfigInput',
           defaultConcurrency: 'ConcurrencyConfigInput',

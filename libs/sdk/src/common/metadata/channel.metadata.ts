@@ -27,8 +27,8 @@ export type ChannelWebhookAuth = { type: 'hmac'; secret: string } | { type: 'bea
 export interface ChannelWebhookRequest {
   /** The parsed request body */
   body: unknown;
-  /** The bytes the body was parsed from, as received; empty when the server did not read the body */
-  rawBody: Uint8Array;
+  /** The bytes the body was parsed from; unset when the host did not keep them (on Express: not JSON or a form) */
+  rawBody?: Uint8Array;
   /** Request headers (lowercase keys) */
   headers: Record<string, string | string[] | undefined>;
   /** HTTP method */
@@ -55,7 +55,7 @@ export interface ChannelWebhookSource {
   path: string;
   /** The secret requests are signed or sent with, at least 32 characters. */
   auth?: ChannelWebhookAuth;
-  /** Your own check of a request, for a provider with its own scheme: `true` lets it reach the channel. */
+  /** Your own check of a request: `true` lets it reach the channel; a signature check refuses an unset `rawBody`. */
   verify?: (request: ChannelWebhookRequest) => boolean | Promise<boolean>;
 }
 

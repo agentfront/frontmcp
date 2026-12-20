@@ -54,6 +54,7 @@ import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
+import { describeUncountedCallers } from '../common/utils/unauthenticated-throttle.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
@@ -757,6 +758,8 @@ export class Scope extends ScopeEntry {
             logger: this.logger,
           }).then((mgr) => {
             this._rateLimitManager = mgr;
+            const uncounted = describeUncountedCallers(mgr.config.global);
+            if (uncounted) this.logger.warn(uncounted);
           })
         : undefined;
 

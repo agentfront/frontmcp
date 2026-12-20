@@ -55,6 +55,8 @@ const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',')
     clientSecret: upstreamClientSecret,
     scopes: ['openid', 'profile', 'email'],
     tokenStorage: sqlitePath ? { sqlite: { path: sqlitePath } } : 'memory',
+    // The claim `auth.tenant` reads the caller's tenant from; none by default
+    ...(process.env['AUTH_TENANT'] && { tenant: process.env['AUTH_TENANT'] }),
     providerConfig: {
       // Pin a stable upstream provider id so tools can read its token by id.
       id: 'upstream',

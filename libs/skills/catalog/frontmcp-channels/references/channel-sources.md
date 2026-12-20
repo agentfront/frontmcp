@@ -47,7 +47,7 @@ Check the sender with `source.auth`, `source.verify`, or both; a request that fa
 
 - `auth: { type: 'hmac', secret }`: the sender signs as for a workflow webhook. `X-FrontMCP-Timestamp` is the time in Unix seconds, and `X-FrontMCP-Signature` is `v1=` and the hex HMAC-SHA256, keyed with `secret`, of the timestamp, a `.`, and the body's bytes. A timestamp more than five minutes off, or a signature accepted before (by this process), is refused.
 - `auth: { type: 'bearer', secret }`: the sender sends `Authorization: Bearer <secret>`, compared in constant time.
-- `verify(request)`: your own check for a provider with its own scheme (GitHub's `X-Hub-Signature-256`, Stripe, Slack). It gets the parsed `body`, the `rawBody` bytes the body was parsed from, `headers`, `method` and `query`; `true` lets the request through.
+- `verify(request)`: your own check for a provider with its own scheme (GitHub's `X-Hub-Signature-256`, Stripe, Slack). It gets the parsed `body`, the `rawBody` bytes the body was parsed from, `headers`, `method` and `query`; `true` lets the request through. `rawBody` is unset when the host did not keep the bytes (on Express: a body that is not JSON or a form), so a signature check refuses then; a check of headers alone still works. With `auth: { type: 'hmac' }` such a request is answered 415.
 
 Secrets are at least 32 characters. A webhook channel with neither `auth` nor `verify` accepts any sender, as before, and logs a warning at startup. `onEvent()` gets `rawBody` too. `createFetchHandler()` serves the route too. `createDirect()` and stdio serve no webhook route; `create()`, `createDirect()` and `connect()` log a warning for a webhook source.
 
