@@ -12,16 +12,37 @@ import {
   type Authorization,
   type FlowPlan,
   type FlowRunOptions,
+  type PlatformDetectionConfig,
+  type ServerRequest,
+  type StatelessRequestMode,
 } from '../../common';
 import { TransportServiceNotAvailableError } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
+import { detectPlatformFromUserAgent } from '../../notification/notification.service';
+import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 
 export const plan = {
-  pre: ['applyNodeHeaders', 'parseInput', 'router'],
+  pre: ['applyNodeHeaders', 'parseInput', 'selectRequestMode', 'router'],
   execute: ['handleRequest'],
   post: [],
   finalize: ['cleanup'],
 } as const satisfies FlowPlan<string>;
+
+/** The platform and skills-only mode a stateless request asked for: its minted session's, else its User-Agent's and query's. */
+export function statelessRequestModeOf(
+  request: ServerRequest,
+  platformDetection?: PlatformDetectionConfig,
+): StatelessRequestMode {
+  const minted = (request[ServerRequestTokens.auth] as Authorization | undefined)?.session?.payload;
+  const userAgent = request.headers?.['user-agent'];
+  const detected = detectPlatformFromUserAgent(
+    typeof userAgent === 'string' ? userAgent : undefined,
+    platformDetection,
+  );
+  const platformType = minted?.platformType ?? (detected !== 'unknown' ? detected : undefined);
+  const skillsOnlyMode = minted?.skillsOnlyMode || detectSkillsOnlyMode(request.query);
+  return { ...(platformType && { platformType }), ...(skillsOnlyMode && { skillsOnlyMode: true as const }) };
+}
 
 export const stateSchema = z.object({
   token: z.string().optional(),
@@ -77,6 +98,13 @@ export default class HandleStatelessHttpFlow extends FlowBase<typeof name> {
         isAuthenticated,
       }),
     );
+  }
+
+  @Stage('selectRequestMode')
+  async selectRequestMode() {
+    const { request } = this.rawInput;
+    const mode = statelessRequestModeOf(request, this.scope.metadata.transport?.platformDetection);
+    (request as unknown as Record<PropertyKey, unknown>)[ServerRequestTokens.requestMode] = mode;
   }
 
   @Stage('router')
