@@ -25,10 +25,11 @@ import {
   type PendingElicit,
 } from '../../elicitation';
 import { ElicitationNotSupportedError, UnauthorizedError } from '../../errors';
-import { sessionCallerOf } from '../../notification/notification.service';
+import { detectPlatformFromUserAgent, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { type AuthenticatedServerRequest, type SdkAuthInfo } from '../../server/server.types';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
+import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { computeTaskCapabilities } from '../../task/task-scope.helper';
 import { createMcpHandlers, registerMcpHandler } from '../mcp-handlers';
 import { createMcpServer } from '../mcp-server.factory';
@@ -346,7 +347,15 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     // The stateless transport serves a verified token without a session of its own
     const statelessSession = { id: STATELESS_SESSION_ID, payload: { protocol: 'stateless-http' as const } };
     // A session minted for an anonymous stateless request is not served; only what this request itself named is kept
-    const { platformType, skillsOnlyMode } = authorization.session?.payload ?? {};
+    const minted = authorization.session?.payload;
+    const userAgent = req.headers?.['user-agent'];
+    const detected = detectPlatformFromUserAgent(
+      typeof userAgent === 'string' ? userAgent : undefined,
+      this.scope.metadata?.transport?.platformDetection,
+    );
+    const platformType = minted?.platformType ?? (detected !== 'unknown' ? detected : undefined);
+    const skillsOnlyMode =
+      minted?.skillsOnlyMode || detectSkillsOnlyMode(req.query as Record<string, string> | undefined);
     const requestNamed = { ...(platformType && { platformType }), ...(skillsOnlyMode && { skillsOnlyMode }) };
     const session = this.servesOneRequest
       ? { ...statelessSession, payload: { ...statelessSession.payload, ...requestNamed } }

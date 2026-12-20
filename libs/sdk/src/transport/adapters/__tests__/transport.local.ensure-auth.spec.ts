@@ -165,6 +165,20 @@ describe('LocalTransportAdapter.ensureAuthInfo — one projection of the verifie
     expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http', platformType: 'openai' });
   });
 
+  it('takes the platform and skills-only mode from a signed-in stateless request that has no session', () => {
+    const adapter = makeAdapter();
+    adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
+    const req = { ...makeReq(), headers: { 'user-agent': 'openai-mcp/1.0.0' }, query: { mode: 'skills_only' } };
+
+    const authInfo = adapter.ensureAuthInfo(req, {});
+
+    expect(authInfo.sessionIdPayload).toEqual({
+      protocol: 'stateless-http',
+      platformType: 'openai',
+      skillsOnlyMode: true,
+    });
+  });
+
   it('keeps the skills-only mode the query asked for on a stateless request', () => {
     const adapter = makeAdapter();
     adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
