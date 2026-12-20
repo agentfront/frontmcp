@@ -228,8 +228,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +652 and +652: forwarded headers taken only when they are a scheme and a host, and the request Host checks
   // Then +3,962 and +3,947: one transport per stateless request, sign-in checks and warnings, requireSignIn
   // Then +344 and +344: the event publish endpoint's tenant check, required metrics auth and one upstream session per caller
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_509_422 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_516_619 },
+  // Then +231 and +233: a two-way channel message sent to each session by its id, the landing page counted per client IP
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_509_653 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_516_852 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
