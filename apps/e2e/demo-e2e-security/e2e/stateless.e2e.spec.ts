@@ -21,6 +21,11 @@ interface RpcMessage {
 
 /** Post one JSON-RPC request and read its answer, whether it came as JSON or as an SSE event. */
 async function rpc(server: TestServer, message: Record<string, unknown>, token?: string): Promise<RpcMessage> {
+  return messageOf(await post(server, message, token));
+}
+
+/** Post one JSON-RPC request and read the whole body of its answer. */
+async function post(server: TestServer, message: Record<string, unknown>, token?: string): Promise<string> {
   const response = await fetch(`${server.info.baseUrl}/`, {
     method: 'POST',
     headers: {
@@ -31,7 +36,11 @@ async function rpc(server: TestServer, message: Record<string, unknown>, token?:
     },
     body: JSON.stringify({ jsonrpc: '2.0', ...message }),
   });
-  const body = await response.text();
+  return response.text();
+}
+
+/** The JSON-RPC message of an answer, whether it came as JSON or as the last SSE event. */
+function messageOf(body: string): RpcMessage {
   const data = body
     .split('\n')
     .filter((line) => line.startsWith('data:'))
@@ -82,10 +91,12 @@ describe('Stateless HTTP transport, public server', () => {
     expect(answers.map(labelOf)).toEqual(labels);
   });
 
-  it('starts no task for an anonymous caller', async () => {
+  it('starts no task for an anonymous caller, whose request is all it has', async () => {
     const answer = await rpc(server, slowEcho(1, 'anonymous', 0, { task: {} }));
+    const plain = await rpc(server, slowEcho(2, 'anonymous', 0));
 
     expect(answer.error).toBeDefined();
+    expect(labelOf(plain)).toBe('anonymous');
   });
 });
 
@@ -135,9 +146,11 @@ describe('Stateless HTTP transport, signed-in callers', () => {
 
     const listed = await rpc(server, { id: 2, method: 'tasks/list', params: {} }, token);
     const got = await rpc(server, { id: 3, method: 'tasks/get', params: { taskId } }, token);
+    const result = await rpc(server, { id: 4, method: 'tasks/result', params: { taskId } }, token);
 
     expect(listedIds(listed)).toContain(taskId);
     expect(got.error).toBeUndefined();
+    expect(labelOf(result)).toBe('mine');
   });
 
   it("keeps another caller out of a caller's tasks", async () => {
@@ -166,5 +179,65 @@ describe('Stateless HTTP transport, signed-in callers', () => {
 
     expect(labelOf(a)).toBe('a');
     expect(labelOf(b)).toBe('b');
+  });
+
+  it('completes two overlapping requests of one token with different ids', async () => {
+    const token = await tokenOf('stateless-overlap');
+
+    const slow = rpc(server, slowEcho(1, 'one', 1_000), token);
+    await sleep(300);
+    const fast = rpc(server, slowEcho(2, 'two', 0), token);
+
+    expect((await Promise.all([slow, fast])).map(labelOf)).toEqual(['one', 'two']);
+  });
+
+  it("never writes one caller's log or progress into another caller's open response", async () => {
+    const [tokenA, tokenB] = await Promise.all([tokenOf('stateless-a'), tokenOf('stateless-b')]);
+    await rpc(server, { id: 1, method: 'logging/setLevel', params: { level: 'debug' } }, tokenA);
+
+    const waiting = post(server, slowEcho(1, 'a', 1_500, { _meta: { progressToken: 'a-progress' } }), tokenA);
+    await sleep(300);
+    const reported = await rpc(
+      server,
+      { id: 1, method: 'tools/call', params: { name: 'report', arguments: { label: 'b' } } },
+      tokenB,
+    );
+    const answerA = await waiting;
+
+    expect(labelOf(reported)).toBe('b');
+    expect(labelOf(messageOf(answerA))).toBe('a');
+    expect(answerA).not.toContain('of b');
+  });
+
+  describe('with a limit of one running task per caller', () => {
+    let limited: TestServer;
+
+    beforeAll(async () => {
+      limited = await TestServer.start({
+        ...SERVER,
+        env: {
+          IDP_PROVIDER_URL: mockOAuth.info.baseUrl,
+          IDP_EXPECTED_AUDIENCE: mockOAuth.info.issuer,
+          TASKS_MAX_PER_CALLER: '1',
+        },
+        startupTimeout: 30_000,
+      });
+    }, 60_000);
+
+    afterAll(async () => {
+      await limited?.stop();
+    });
+
+    it("counts the limit per caller, so one caller's tasks never block another's", async () => {
+      const [tokenA, tokenB] = await Promise.all([tokenOf('limited-a'), tokenOf('limited-b')]);
+      const created = await rpc(limited, slowEcho(1, 'held', 2_000, { task: {} }), tokenA);
+
+      const refused = await rpc(limited, slowEcho(2, 'second-of-a', 0, { task: {} }), tokenA);
+      const allowed = await rpc(limited, slowEcho(3, 'first-of-b', 0, { task: {} }), tokenB);
+
+      expect((created.result?.['task'] as { taskId?: string } | undefined)?.taskId).toBeDefined();
+      expect(refused.error).toBeDefined();
+      expect(allowed.error).toBeUndefined();
+    });
   });
 });
