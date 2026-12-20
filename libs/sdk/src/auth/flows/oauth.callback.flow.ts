@@ -18,8 +18,10 @@ import {
   createFederatedAuthSession,
   credentialUserOwner,
   escapeHtml,
+  incrementalAuthRequiresSignIn,
   isOwnResource,
   isQualifiedUser,
+  isSameSubject,
   openPendingLogin,
   qualifiedUser,
   renderLocalLoginPage,
@@ -70,7 +72,7 @@ import {
   type AuthTool,
   type AuthUiRegistry,
 } from '../auth-ui';
-import { incrementalAuthRequiresSignIn, initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
+import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
 import {
@@ -561,7 +563,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     // An "authorize this app" link adds the app only for the user it was made for
     const ticketUser = { sub: pendingAuth.incrementalSub ?? '', subjectIssuer: pendingAuth.incrementalSubjectIssuer };
-    if (isIncremental && !skipsSignIn && !(userSub && localAuth.isSameUser(ticketUser, { sub: userSub }))) {
+    const signedInUser = { sub: userSub ?? '' };
+    if (isIncremental && !skipsSignIn && !isSameSubject(ticketUser, signedInUser, localAuth.ownSubjectIssuer())) {
       this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
       this.respond(this.htmlPage(this.renderErrorPage('access_denied', INCREMENTAL_OTHER_USER), 400));
