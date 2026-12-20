@@ -1,4 +1,4 @@
-import { normalizeIssuer } from '@frontmcp/auth';
+import { normalizeIssuer } from '@frontmcp/auth/schemas';
 
 import { normalizeApp } from '../app/app.utils';
 import { isPublicMode, isTransparentMode, type AppType, type AuthOptionsInput } from '../common';

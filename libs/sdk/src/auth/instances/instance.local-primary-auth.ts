@@ -64,7 +64,6 @@ import {
   defaultHttpPort,
   FrontMcpAuth,
   getPinnedPublicUrl,
-  isOwnResource,
   ProviderScope,
   resourceUriMatches,
   type FrontMcpLogger,
@@ -96,10 +95,11 @@ import SessionVerifyFlow from '../flows/session.verify.flow';
 import WellKnownJwksFlow from '../flows/well-known.jwks.flow';
 import WellKnownAsFlow from '../flows/well-known.oauth-authorization-server.flow';
 import WellKnownPrmFlow from '../flows/well-known.prm.flow';
+import { isOwnResource } from '../own-resource';
 import { ISSUING_SERVER_NOT_CHECKED_WARNING, strictRequestHost } from '../request-host-checks';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
-import { RESERVED_JWT_CLAIMS } from '../sign-in-claims';
+import { isReservedJwtClaim } from '../sign-in-claims';
 import { checkedAllowedHosts } from '../transparent-audience';
 import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 
@@ -1411,7 +1411,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           warn,
         });
         for (const [key, value] of Object.entries(verifierClaims)) {
-          if (RESERVED_JWT_CLAIMS.has(key)) {
+          if (isReservedJwtClaim(key)) {
             warn(`Dropping reserved claim "${key}" from authenticate() custom claims`);
             continue;
           }

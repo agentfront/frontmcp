@@ -60,7 +60,6 @@ import {
   HttpRedirectSchema,
   httpRespond,
   isOrchestratedMode,
-  isOwnResource,
   isRemoteMode,
   StageHookOf,
   type FlowPlan,
@@ -72,6 +71,7 @@ import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.ut
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
 import { LocalPrimaryAuth, validateAuthorizationIssuer } from '../instances/instance.local-primary-auth';
+import { isOwnResource } from '../own-resource';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {

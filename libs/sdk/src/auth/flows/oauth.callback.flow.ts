@@ -54,7 +54,6 @@ import {
   httpInputSchema,
   HttpRedirectSchema,
   httpRespond,
-  isOwnResource,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
@@ -80,6 +79,7 @@ import {
   renderFederatedStep,
 } from '../federated-steps';
 import { type ConsentMetadata, type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
+import { isOwnResource } from '../own-resource';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {

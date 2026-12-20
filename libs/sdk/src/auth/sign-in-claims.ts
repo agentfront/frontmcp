@@ -1,8 +1,8 @@
 import { SUBJECT_ID_CLAIM } from '@frontmcp/auth';
 import { ISSUING_SERVER_CLAIM } from '@frontmcp/auth/schemas';
 
-/** Claims an access token of this server writes itself; the custom claims of a sign-in never set them. */
-export const RESERVED_JWT_CLAIMS: ReadonlySet<string> = new Set<string>([
+/** Claims an access token of this server writes itself, besides `SUBJECT_ID_CLAIM` and `ISSUING_SERVER_CLAIM`. */
+const OWN_JWT_CLAIMS = [
   'sub',
   'iss',
   'aud',
@@ -18,13 +18,19 @@ export const RESERVED_JWT_CLAIMS: ReadonlySet<string> = new Set<string>([
   'consent',
   'federated',
   'authorized_apps',
-  SUBJECT_ID_CLAIM,
-  ISSUING_SERVER_CLAIM,
-]);
+];
+
+let reservedJwtClaims: ReadonlySet<string> | undefined;
+
+/** Whether this server writes the claim itself, so a sign-in's custom claims never set it; built on first use. */
+export function isReservedJwtClaim(key: string): boolean {
+  reservedJwtClaims ??= new Set<string>([...OWN_JWT_CLAIMS, SUBJECT_ID_CLAIM, ISSUING_SERVER_CLAIM]);
+  return reservedJwtClaims.has(key);
+}
 
 /** The custom claims a verified token got from its sign-in: every claim this server does not write itself. */
 export function signInClaimsOf(tokenClaims: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(tokenClaims).filter(([key, value]) => value !== undefined && !RESERVED_JWT_CLAIMS.has(key)),
+    Object.entries(tokenClaims).filter(([key, value]) => value !== undefined && !isReservedJwtClaim(key)),
   );
 }
