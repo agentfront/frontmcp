@@ -242,6 +242,12 @@ export const cimdCacheConfigSchema = z.object({
   minTtlMs: z.number().min(0).default(60_000),
 
   /**
+   * Most documents the in-memory cache holds; the oldest goes first.
+   * @default 1000
+   */
+  maxEntries: z.number().int().min(1).optional(),
+
+  /**
    * Redis configuration (required when type is 'redis').
    */
   redis: cimdRedisCacheConfigSchema.optional(),

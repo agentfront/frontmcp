@@ -687,6 +687,11 @@ export function generatePkceChallenge(codeVerifier: string): PkceChallenge {
   return { challenge, method: 'S256' };
 }
 
+/** How often the in-memory store drops expired records. */
+const IN_MEMORY_CLEANUP_INTERVAL_MS = 60_000;
+/** Sign-ins the in-memory store keeps waiting at once; the oldest goes first. */
+const MAX_IN_MEMORY_PENDING_AUTHORIZATIONS = 10_000;
+
 /**
  * In-Memory Authorization Store
  *
@@ -699,6 +704,18 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
   private refreshTokens = new Map<string, RefreshTokenRecord>();
   /** Revoked refresh token families, until every token they held has expired. */
   private revokedFamilies = new Map<string, number>();
+  private cleanupTimer?: ReturnType<typeof setInterval>;
+
+  constructor() {
+    this.cleanupTimer = setInterval(() => void this.cleanup(), IN_MEMORY_CLEANUP_INTERVAL_MS);
+    this.cleanupTimer.unref?.();
+  }
+
+  /** Stop the cleanup timer. */
+  dispose(): void {
+    clearInterval(this.cleanupTimer);
+    this.cleanupTimer = undefined;
+  }
 
   generateCode(): string {
     return generateAuthorizationCode();
@@ -740,6 +757,10 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
 
   async storePendingAuthorization(record: PendingAuthorizationRecord): Promise<void> {
     this.pending.set(record.id, record);
+    for (const oldest of this.pending.keys()) {
+      if (this.pending.size <= MAX_IN_MEMORY_PENDING_AUTHORIZATIONS) break;
+      this.pending.delete(oldest);
+    }
   }
 
   async getPendingAuthorization(id: string): Promise<PendingAuthorizationRecord | null> {
