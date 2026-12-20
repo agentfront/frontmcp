@@ -722,10 +722,10 @@ that is not JSON with its own `400`, before the endpoint runs.
 
 ### Repeated requests
 
-A request that names an `eventId` is idempotent for 10 minutes, per event name: a repeat within them is answered `202`
-with the answer of the first request, and nothing is published again. The repeat is checked like any request first
-(its caller, its body, its `data`). A sender that retries after a timeout therefore sends the same `eventId`, and
-signs the retry again.
+A request that names an `eventId` is idempotent for 10 minutes, per event name and, for a bearer caller with a tenant,
+per tenant: a repeat within them is answered `202` with the answer of the first request, and nothing is published again.
+The repeat is checked like any request first (its caller, its body, its `data`). A sender that retries after a timeout
+therefore sends the same `eventId`, and signs the retry again.
 
 - The answers are kept in the events store (`events.store`), so with `redis` or `sqlite` every process of the server
   sees them. In memory they belong to one process.

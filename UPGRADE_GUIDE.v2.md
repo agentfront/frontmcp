@@ -2353,7 +2353,8 @@ events: { publishEndpoint: { enabled: true, authorities: 'publisher', crossTenan
 ```
 
 **Verify:** the server starts (without either option: `EVENT_PUBLISH_ENDPOINT`, naming both), a caller's publish with an
-`audience.tenantId` of another tenant answers 403, and one without reaches only its own tenant's subscribers.
+`audience.tenantId` of another tenant answers 403, and one without reaches only its own tenant's subscribers. The same
+`eventId` published by callers of two tenants is published twice; repeated within one tenant, it is answered once.
 
 #### BC2-214: metrics.auth is required when metrics are on
 

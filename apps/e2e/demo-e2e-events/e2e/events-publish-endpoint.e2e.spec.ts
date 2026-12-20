@@ -307,6 +307,31 @@ describe('Events publish endpoint E2E', () => {
       expect(delivery.subscriptionId).toBe(acmeSubscription);
       expect(await quietDeliveries()).toHaveLength(1);
     });
+
+    it("publishes another tenant's eventId for its own tenant, and answers a repeat within the tenant", async () => {
+      const acmeSubscription = await subscribeAs(server, 'gina', 'tenant-ids', { tenantId: 'acme' });
+      const globexSubscription = await subscribeAs(server, 'hugo', 'tenant-ids', { tenantId: 'globex' });
+      const acmeAdmin = await bearer('acme-backend', ['admin'], { tenantId: 'acme' });
+      const globexAdmin = await bearer('globex-backend', ['admin'], { tenantId: 'globex' });
+      const body = JSON.stringify({
+        name: 'order.created',
+        data: { orderId: 'o-8', status: 'paid', total: 8 },
+        eventId: 'order-8',
+      });
+
+      const fromAcme = await post(server, body, acmeAdmin);
+      const fromGlobex = await post(server, body, globexAdmin);
+      const repeated = await post(server, body, acmeAdmin);
+
+      expect([fromAcme.status, fromGlobex.status, repeated.status]).toEqual([202, 202, 202]);
+      expect([fromAcme.body['matched'], fromGlobex.body['matched']]).toEqual([1, 1]);
+      expect(repeated.body).toEqual(fromAcme.body);
+      const deliveries = await receiver.waitForDeliveries(2);
+      expect(deliveries.map((delivery) => delivery.subscriptionId).sort()).toEqual(
+        [acmeSubscription, globexSubscription].sort(),
+      );
+      expect(await quietDeliveries()).toHaveLength(2);
+    });
   });
 
   describe('with neither events.publishEndpoint.secret nor authorities', () => {

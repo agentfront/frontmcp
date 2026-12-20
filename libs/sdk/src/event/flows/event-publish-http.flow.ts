@@ -70,6 +70,7 @@ const stateSchema = z.object({
   caller: z.custom<Partial<AuthInfo>>().optional(),
   publication: publishRequestSchema,
   event: z.instanceof(EventEntry),
+  callerTenantId: z.string().optional(),
   claimedEventId: z.string().optional(),
   claimToken: z.string().optional(),
   result: z.object({ eventId: z.string(), matched: z.number() }),
@@ -272,6 +273,7 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     const { caller, publication } = this.state;
     if (caller === undefined || !publication) return;
     const tenantId = eventSubscriberOf(caller, this.scope.authoritiesContextBuilder)?.subscriber.tenantId;
+    if (tenantId !== undefined) this.state.set('callerTenantId', tenantId);
     const named = publication.audience?.tenantId;
     const namedTenants = named === undefined ? [] : [named].flat();
     if (named === undefined ? tenantId === undefined : namedTenants.every((name) => name === tenantId)) return;
@@ -321,7 +323,7 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   async claimEventId() {
     const { name: eventName, eventId } = this.state.required.publication;
     if (eventId === undefined) return;
-    const claim = await this.endpoint.idempotency.claim(eventName, eventId);
+    const claim = await this.endpoint.idempotency.claim(eventName, eventId, this.state.callerTenantId);
     if (claim.state === 'published') return this.respond(httpRespond.json(claim.result, { status: 202 }));
     if (claim.state === 'in-flight') {
       this.refuse(409, `Event "${eventName}" with eventId "${eventId}" is being published; retry for its answer`);
@@ -339,7 +341,7 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     } catch (error) {
       const { claimedEventId, claimToken } = this.state;
       if (claimedEventId !== undefined && claimToken !== undefined) {
-        await this.endpoint.idempotency.release(eventName, claimedEventId, claimToken);
+        await this.endpoint.idempotency.release(eventName, claimedEventId, claimToken, this.state.callerTenantId);
       }
       throw error;
     }
@@ -348,11 +350,11 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   /** Keep the answer of a claimed `eventId`, for a repeat; the event is published, so a store failure only logs. */
   @Stage('rememberResult')
   async rememberResult() {
-    const { claimedEventId, claimToken } = this.state;
+    const { claimedEventId, claimToken, callerTenantId } = this.state;
     if (claimedEventId === undefined || claimToken === undefined) return;
     const { publication, result } = this.state.required;
     try {
-      await this.endpoint.idempotency.complete(publication.name, claimedEventId, claimToken, result);
+      await this.endpoint.idempotency.complete(publication.name, claimedEventId, claimToken, result, callerTenantId);
     } catch (error) {
       this.logger.warn(
         `rememberResult: event "${publication.name}" with eventId "${claimedEventId}" was published, ` +

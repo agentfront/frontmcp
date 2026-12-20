@@ -708,6 +708,22 @@ describe('events:publish-http with bearer credentials', () => {
       expect(published.mock.calls[0][0].audience).toEqual({ tenantId: 'globex' });
       expect(published.mock.calls[1][0].audience).toBeUndefined();
     });
+
+    it("keeps one tenant's eventId apart from another's, and answers a repeat within the tenant", async () => {
+      const acme = await issuer.sign({ tenant: 'acme' }, 'ada');
+      const globex = await issuer.sign({ tenant: 'globex' }, 'gina');
+      const request = { ...order, eventId: 'order-1001' };
+
+      const first = await send(server, bearerRequest(request, acme));
+      const other = await send(server, bearerRequest(request, globex));
+      const repeat = await send(server, bearerRequest(request, await issuer.sign({ tenant: 'acme' }, 'hugo')));
+
+      expect([first.status, other.status, repeat.status]).toEqual([202, 202, 202]);
+      expect(published.mock.calls.map(([publication]) => publication.audience)).toEqual([
+        { tenantId: 'acme' },
+        { tenantId: 'globex' },
+      ]);
+    });
   });
 
   describe('with authorities', () => {
