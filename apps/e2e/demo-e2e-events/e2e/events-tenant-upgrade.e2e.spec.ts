@@ -119,7 +119,8 @@ describe('Events subscriptions stored before auth.tenant E2E', () => {
     expect(stored.error).toBeUndefined();
     expect(storedPlain.error).toBeUndefined();
     await before.tools.call('place-order', { orderId: 'o-before', status: 'paid', total: 1 });
-    await waitFor(() => sentTo(stored.result?.['id']).length === 1);
+    await waitFor(() => sentTo(stored.result?.['id']).length >= 1 && sentTo(storedPlain.result?.['id']).length >= 1);
+    expect(sentTo(stored.result?.['id'])).toHaveLength(1);
     expect(sentTo(storedPlain.result?.['id'])).toHaveLength(1);
     await Promise.all(clients.splice(0).map((client) => client.disconnect()));
     await server.stop();
