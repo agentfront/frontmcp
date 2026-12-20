@@ -1435,6 +1435,14 @@ export class NotificationService {
     this.logger.verbose(`Sent custom notification ${method} to ${sent}/${this.servers.size} session(s)`);
   }
 
+  /** Sends a custom notification to one session, found by its id; false when no such session is registered. */
+  sendCustomNotificationToSession(sessionId: string, method: string, params: Record<string, unknown>): boolean {
+    const registered = this.servers.get(sessionId);
+    if (!registered) return false;
+    this.sendNotificationToServer(registered.server, sessionId, method as McpNotificationMethod, params);
+    return true;
+  }
+
   /** The sessions that are sent channel notifications: the stdio session, and each whose client declared them. */
   getChannelCapableSessions(): RegisteredServer[] {
     return [...this.servers.values()].filter(isChannelCapableSession);

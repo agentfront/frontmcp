@@ -10,13 +10,19 @@ function logger(): FrontMcpLogger & { error: jest.Mock } {
   return log as unknown as FrontMcpLogger & { error: jest.Mock };
 }
 
-function notifications(): NotificationService & { sendCustomNotification: jest.Mock } {
+type NotificationSink = NotificationService & {
+  sendCustomNotification: jest.Mock;
+  sendCustomNotificationToSession: jest.Mock;
+};
+
+function notifications(): NotificationSink {
   return {
     getSubscribersForChannel: jest.fn(() => ['session-1']),
     getRegisteredServer: jest.fn(() => ({ clientCapabilities: { experimental: { 'claude/channel': {} } } })),
     isChannelSubscribed: jest.fn(() => true),
     sendCustomNotification: jest.fn(),
-  } as unknown as NotificationService & { sendCustomNotification: jest.Mock };
+    sendCustomNotificationToSession: jest.fn(() => true),
+  } as unknown as NotificationSink;
 }
 
 describe('ChannelNotificationService.send', () => {
@@ -82,11 +88,10 @@ describe('ChannelNotificationService meta keys', () => {
 
     service.sendToSession('session-1', 'hello', unsafeMeta);
 
-    expect(sink.sendCustomNotification).toHaveBeenCalledWith(
-      'notifications/claude/channel',
-      { content: 'hello', meta: safeMeta },
-      expect.any(Function),
-    );
+    expect(sink.sendCustomNotificationToSession).toHaveBeenCalledWith('session-1', 'notifications/claude/channel', {
+      content: 'hello',
+      meta: safeMeta,
+    });
   });
 
   it('does the same for a listener with no session', () => {
@@ -116,6 +121,28 @@ describe('ChannelNotificationService broadcast', () => {
     const admits = sink.sendCustomNotification.mock.calls[0][2] as (session: { sessionId: string }) => boolean;
     const admitted = ['session-1', 'session-2', 'session-3', 'other'].filter((sessionId) => admits({ sessionId }));
     expect(admitted).toEqual(['session-1', 'session-2']);
+  });
+
+  it('sends each recipient of a two-way channel its own reply token, without a scan of every session', () => {
+    const sink = notifications();
+    const sessionIds = ['session-1', 'session-2', 'session-3'];
+    const registered = new Map(
+      sessionIds.map((id) => [id, { clientCapabilities: { experimental: { 'claude/channel': {} } } }]),
+    );
+    (sink.getSubscribersForChannel as jest.Mock).mockReturnValue(sessionIds);
+    (sink.getRegisteredServer as jest.Mock).mockImplementation((sessionId: string) => registered.get(sessionId));
+    const service = new ChannelNotificationService(sink, logger(), undefined, undefined, { takesReplies: () => true });
+
+    service.sendToSubscribedSessions('approve?', { source: 'desk' });
+
+    expect(sink.sendCustomNotification).not.toHaveBeenCalled();
+    const sent = sink.sendCustomNotificationToSession.mock.calls as Array<
+      [string, string, { meta: Record<string, string> }]
+    >;
+    expect(sent.map(([sessionId]) => sessionId)).toEqual(sessionIds);
+    const tokens = sent.map(([, , params]) => params.meta['reply_token']);
+    expect(new Set(tokens).size).toBe(3);
+    sent.forEach(([sessionId], index) => expect(service.answeredBy(sessionId, tokens[index])).toBeDefined());
   });
 });
 

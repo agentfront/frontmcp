@@ -255,11 +255,10 @@ export class ChannelNotificationService {
     const sentMeta = this.takesReplies(meta.source)
       ? { ...meta, [REPLY_TOKEN_META_KEY]: this.mintReplyToken(registered, { content, meta, audience }) }
       : meta;
-    this.notificationService.sendCustomNotification(
-      CHANNEL_NOTIFICATION_METHOD,
-      { content, meta: sentMeta },
-      (session) => session.sessionId === sessionId,
-    );
+    this.notificationService.sendCustomNotificationToSession(sessionId, CHANNEL_NOTIFICATION_METHOD, {
+      content,
+      meta: sentMeta,
+    });
   }
 
   private mintReplyToken(registered: RegisteredServer, message: SentChannelNotification): string {
