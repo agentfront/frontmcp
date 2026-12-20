@@ -240,6 +240,21 @@ describe('workflow webhooks', () => {
       expect(await response.json()).toEqual({ error: 'Payload too large' });
     });
 
+    it('answers a body whose raw bytes the server did not keep with 415, before the signature, and starts no run', async () => {
+      const request = signedRequest('/workflows/webhook/deploy', '{"ref":"main"}');
+      request.headers.set('content-length', '14');
+      const before = await runCount();
+      // The server reads the body without keeping its bytes, as a host that parsed it already does
+      const read = jest.spyOn(Request.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('read already'));
+
+      const response = await handler(request);
+      read.mockRestore();
+
+      expect(response.status).toBe(415);
+      expect(await runCount()).toBe(before);
+      expect(warnings).toContain('Webhook of workflow "deploy" refused a body whose raw bytes the server did not keep');
+    });
+
     it('answers a body that is not application/json with 415', async () => {
       const response = await handler(
         signedRequest('/workflows/webhook/deploy', 'ref=main', { contentType: 'application/x-www-form-urlencoded' }),

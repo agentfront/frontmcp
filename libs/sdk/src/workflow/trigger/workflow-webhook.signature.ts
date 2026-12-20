@@ -92,6 +92,16 @@ export function verifyWorkflowWebhook(
   return replays.claim(signature, timestamp, nowSeconds);
 }
 
+/** Whether a request has a body (Transfer-Encoding or a non-zero Content-Length) whose raw bytes the host did not keep. */
+export function keptNoBodyBytes(request: {
+  headers: Readonly<Record<string, string | string[] | undefined>>;
+  bodyBytes?: Uint8Array;
+}): boolean {
+  const { headers } = request;
+  if (request.bodyBytes !== undefined) return false;
+  return headers['transfer-encoding'] !== undefined || Number(headers['content-length'] ?? 0) > 0;
+}
+
 function firstHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
