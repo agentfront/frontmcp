@@ -215,6 +215,33 @@ describe('McpClientService — remoteAuth and retries', () => {
     expect(requests.filter((request) => request.method === 'initialize')).toHaveLength(4);
   });
 
+  it('keeps a session with a call in flight past remoteAuth.maxSessions, and trims idle ones to the cap', async () => {
+    const { requests, fetchMock } = fakeMcpServer();
+    const serveMcp = fetchMock.getMockImplementation();
+    let finishAda: () => void = () => undefined;
+    const adaFinished = new Promise<void>((resolve) => (finishAda = resolve));
+    fetchMock.mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      const isAdaCall =
+        String(init?.body).includes('"tools/call"') && headers.get('authorization') === 'Bearer token-ada';
+      if (isAdaCall) await adaFinished;
+      return serveMcp ? serveMcp(input, init) : new Response(null, { status: 500 });
+    });
+    await service.connect(connectRequest({ auth: { mode: 'forward', maxSessions: 1 } }));
+    const ended = () => requests.filter((request) => request.method === 'DELETE').map((r) => r.authorization);
+
+    const adaCall = service.callTool('upstream', 'echo', {}, ADA);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await service.callTool('upstream', 'echo', {}, { authInfo: { token: 'token-bob' } });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(ended()).toEqual(['Bearer token-bob']);
+    finishAda();
+    await expect(adaCall).resolves.toEqual(expect.objectContaining({ content: [{ type: 'text', text: 'ok' }] }));
+    await service.callTool('upstream', 'echo', {}, ADA);
+    expect(requests.filter((request) => request.method === 'initialize' && request.authorization)).toHaveLength(2);
+  });
+
   it('awaits on disconnect the close of a session the cap let go', async () => {
     const { fetchMock } = fakeMcpServer();
     const serveMcp = fetchMock.getMockImplementation();

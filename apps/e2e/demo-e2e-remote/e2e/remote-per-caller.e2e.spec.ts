@@ -76,6 +76,21 @@ test.describe('remote apps keep one upstream session per caller', () => {
     expect(reopened).not.toBe(evicted);
   });
 
+  test('a session with a call in flight stays open while other callers arrive past maxSessions', async ({ server }) => {
+    const busy = await server.createClient();
+    const second = await server.createClient();
+    const third = await server.createClient();
+
+    const slowCall = busy.tools.call('mapped.slow-operation', { delayMs: 1500 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await upstreamSession(second);
+    await upstreamSession(third);
+
+    const result = await slowCall;
+    expect(result).toBeSuccessful();
+    expect(result.json<{ completed: boolean }>().completed).toBe(true);
+  });
+
   test('a call whose mapper gives the caller no credentials fails', async ({ mcp }) => {
     const result = await mcp.tools.call('unmapped.connection-info', {});
 

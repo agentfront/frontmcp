@@ -140,6 +140,14 @@ const DEFAULT_CALLER_SESSIONS = 100;
 interface CallerSession {
   connection: Promise<McpClientConnection>;
   headers: Record<string, string>;
+  /** Operations running on the session: a busy session is never evicted. */
+  inFlight: number;
+}
+
+/** A caller's connection, held until `release` so its session is not evicted mid-operation. */
+interface CallerConnectionLease {
+  connection: McpClientConnection;
+  release: () => void;
 }
 
 /**
@@ -540,8 +548,8 @@ export class McpClientService {
           throw new RemoteToolNotFoundError(appId, toolName);
         }
 
-        const callerConnection = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
-        connection = callerConnection;
+        const lease = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+        const callerConnection = (connection = lease.connection);
         const result = await this.withinTimeout(appId, toolName, () =>
           withRemoteRequestHeaders(
             callerConnection.requestScopes,
@@ -549,7 +557,7 @@ export class McpClientService {
             () => callerConnection.client.callTool({ name: toolName, arguments: args }),
             authContext?.authInfo,
           ),
-        );
+        ).finally(lease.release);
 
         // Update heartbeat
         callerConnection.lastHeartbeat = new Date();
@@ -622,8 +630,8 @@ export class McpClientService {
 
     try {
       const callerHeaders = await this.callerHeaders(appId, authContext);
-      const callerConnection = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
-      connection = callerConnection;
+      const lease = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+      const callerConnection = (connection = lease.connection);
       const result = await this.withinTimeout(appId, uri, () =>
         withRemoteRequestHeaders(
           callerConnection.requestScopes,
@@ -631,7 +639,7 @@ export class McpClientService {
           () => callerConnection.client.readResource({ uri }),
           authContext?.authInfo,
         ),
-      );
+      ).finally(lease.release);
 
       // Update heartbeat
       callerConnection.lastHeartbeat = new Date();
@@ -676,8 +684,8 @@ export class McpClientService {
       }
 
       const callerHeaders = await this.callerHeaders(appId, authContext);
-      const callerConnection = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
-      connection = callerConnection;
+      const lease = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+      const callerConnection = (connection = lease.connection);
       const result = await this.withinTimeout(appId, promptName, () =>
         withRemoteRequestHeaders(
           callerConnection.requestScopes,
@@ -685,7 +693,7 @@ export class McpClientService {
           () => callerConnection.client.getPrompt({ name: promptName, arguments: args }),
           authContext?.authInfo,
         ),
-      );
+      ).finally(lease.release);
 
       // Update heartbeat
       callerConnection.lastHeartbeat = new Date();
@@ -881,12 +889,12 @@ export class McpClientService {
     appId: string,
     callerHeaders: Record<string, string>,
     authInfo: Partial<AuthInfo> | undefined,
-  ): Promise<McpClientConnection> {
+  ): Promise<CallerConnectionLease> {
     const shared = this.getConnection(appId);
     const request = this.configs.get(appId);
     const auth = request?.auth;
     if (!request || shared.transport === undefined || (auth?.mode !== 'forward' && auth?.mode !== 'mapped')) {
-      return shared;
+      return { connection: shared, release: () => undefined };
     }
     const key = sha256Hex(JSON.stringify([questionSubjectOf(authInfo) ?? '', callerHeaders]));
     for (;;) {
@@ -896,8 +904,9 @@ export class McpClientService {
       // Marked most recently used; a pending entry stays in the map while awaited, so concurrent calls share it
       sessions.delete(key);
       sessions.set(key, cached);
-      const connection = await cached.connection;
-      if (connection.status === 'connected') return connection;
+      const lease = await this.holdCallerSession(appId, cached);
+      if (lease.connection.status === 'connected') return lease;
+      lease.release();
       if (this.callerSessions.get(appId)?.get(key) === cached) {
         sessions.delete(key);
         this.closeDetachedCallerSession(appId, cached);
@@ -908,18 +917,44 @@ export class McpClientService {
     const session: CallerSession = {
       connection: this.openCallerSession(request, callerHeaders, authInfo),
       headers: callerHeaders,
+      inFlight: 0,
     };
     sessions.set(key, session);
     session.connection.catch(() => {
       if (sessions.get(key) === session) sessions.delete(key);
     });
-    const maxSessions = auth.maxSessions ?? DEFAULT_CALLER_SESSIONS;
-    for (const [oldestKey, oldest] of sessions) {
-      if (sessions.size <= maxSessions) break;
-      sessions.delete(oldestKey);
-      this.closeDetachedCallerSession(appId, oldest);
+    const lease = this.holdCallerSession(appId, session);
+    this.trimCallerSessions(appId);
+    return lease;
+  }
+
+  /** Counts one operation on `session` until its lease is released. */
+  private async holdCallerSession(appId: string, session: CallerSession): Promise<CallerConnectionLease> {
+    session.inFlight++;
+    const release = () => {
+      session.inFlight--;
+      if (session.inFlight === 0) this.trimCallerSessions(appId);
+    };
+    try {
+      return { connection: await session.connection, release };
+    } catch (error) {
+      release();
+      throw error;
     }
-    return session.connection;
+  }
+
+  /** Closes the least recently used idle sessions past `remoteAuth.maxSessions`; a busy session stays. */
+  private trimCallerSessions(appId: string): void {
+    const sessions = this.callerSessions.get(appId);
+    const auth = this.configs.get(appId)?.auth;
+    if (!sessions || (auth?.mode !== 'forward' && auth?.mode !== 'mapped')) return;
+    const maxSessions = auth.maxSessions ?? DEFAULT_CALLER_SESSIONS;
+    for (const [key, session] of sessions) {
+      if (sessions.size <= maxSessions) break;
+      if (session.inFlight > 0) continue;
+      sessions.delete(key);
+      this.closeDetachedCallerSession(appId, session);
+    }
   }
 
   /** A remote's caller sessions, while it is connected and not disconnecting. */
