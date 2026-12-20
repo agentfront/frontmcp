@@ -2410,8 +2410,8 @@ its caller's credentials), and a forward call without a token fails with `Remote
 **Package:** `@frontmcp/utils, @frontmcp/sdk, @frontmcp/plugin-dashboard, frontmcp` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-216-development-only-with-node_env-development-or-test-or-frontmcp_dev1)
 
 **Applies when:** any server or script starts without `NODE_ENV`, or with a value other than `production`,
-`development` or `test` (`staging`, `prod`). 1.15.9 logs `NODE_ENV_NOT_PRODUCTION` at startup on a server bound beyond
-loopback:
+`development` or `test` (`staging`, `prod`), or a browser page's bundler defines no `process.env.NODE_ENV`. 1.15.9 logs
+`NODE_ENV_NOT_PRODUCTION` at startup on a server bound beyond loopback:
 
 ```bash
 rg -n -uu -g '!node_modules' 'NODE_ENV' Dockerfile* '*.yaml' '*.yml' '*.json' '*.env*' '*.sh'
@@ -2422,7 +2422,8 @@ rg -n -uu -g '!node_modules' 'NODE_ENV' Dockerfile* '*.yaml' '*.yml' '*.json' '*
 `FRONTMCP_DEV=1`) and outside a test runner (which sets `NODE_ENV=test`), set `NODE_ENV=development` or
 `FRONTMCP_DEV=1`. A server whose clients all use MCP 2026-07-28 can leave `MCP_SESSION_SECRET` unset by setting
 `transport.defaultProtocolVersion: '2026-07-28'`; clients that name an older revision then get 500
-`SESSION_SECRET_REQUIRED`:
+`SESSION_SECRET_REQUIRED`. A browser page in development needs its bundler to define `process.env.NODE_ENV` as
+`development` (or a `process` shim with that `NODE_ENV` or `FRONTMCP_DEV=1`):
 
 ```bash
 NODE_ENV=production JWT_SECRET=... MCP_SESSION_SECRET=... node dist/main.js

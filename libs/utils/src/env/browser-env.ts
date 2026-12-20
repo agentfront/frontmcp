@@ -34,15 +34,25 @@ export function getCwd(): string {
  * The NODE_ENV the page runs with: a `process` shim's live value first, then the value a
  * bundler inlined for `process.env.NODE_ENV`, else none. `isProduction()`, `isDevelopment()`
  * and the runtime context's `env` all read it (#770). As on Node, with no NODE_ENV the
- * runtime context reports `development` while `isDevelopment()` stays false.
+ * runtime context reports `development` while `isDevelopment()` stays false and
+ * `isProduction()` is true.
  */
 export function getNodeEnv(): string | undefined {
   const shim = (globalThis as { process?: ProcessShim }).process;
   return shim?.env?.[NODE_ENV_KEY] || bundlerDefinedNodeEnv();
 }
 
+/** FRONTMCP_DEV=1 (or `true`) on a `process` shim, the only place a page can set it. */
+function devFlagOnShim(): boolean {
+  const value = (globalThis as { process?: ProcessShim }).process?.env?.['FRONTMCP_DEV'];
+  return value === '1' || value === 'true';
+}
+
+/** As on Node: development behaviour only when NODE_ENV is `development` or `test`, or FRONTMCP_DEV=1; anything else is production. */
 export function isProduction(): boolean {
-  return getNodeEnv() === 'production';
+  const env = getNodeEnv();
+  if (env === 'production') return true;
+  return env !== 'development' && env !== 'test' && !devFlagOnShim();
 }
 
 export function isDevelopment(): boolean {
