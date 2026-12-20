@@ -35,6 +35,7 @@ describe('session id cache bounds', () => {
   });
 
   it('holds at most 10,000 sessions however many are created within the TTL', () => {
+    jest.useFakeTimers();
     const cache = sessionCache();
     for (let n = 0; n < 20_000; n++) createSessionId('streamable-http', 'token');
 
