@@ -20,10 +20,10 @@ export interface RateLimitConfig {
 /** The server-wide rate limit: a rate limit that may also count requests without a verified caller per IP. */
 export interface GlobalRateLimitConfig extends RateLimitConfig {
   /**
-   * With `partitionBy` `'session'`, `'userId'`, `'tenant'` or `'grantEntry'`, count a request that has no verified caller under its
-   * client IP (`'ip'`). Unset, such a request is not counted.
+   * With `partitionBy` `'session'`, `'userId'`, `'tenant'` or `'grantEntry'`, a request that has no verified caller counts
+   * under its client IP (`'ip'`), or is not counted (`'none'`). @default 'ip'
    */
-  unauthenticated?: 'ip';
+  unauthenticated?: 'ip' | 'none';
 }
 
 /**

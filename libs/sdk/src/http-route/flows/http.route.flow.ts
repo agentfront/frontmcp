@@ -297,7 +297,7 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
     return this.state.required.route.auth === 'bearer' && partitionsByIdentity(partitionBy);
   }
 
-  /** Count a refused bearer request against a function `throttle.global`, or under its IP with `unauthenticated: 'ip'`. */
+  /** Count a refused bearer request against a function `throttle.global`, or under its IP unless `unauthenticated: 'none'`. */
   private async countRefusedBearerRequest(): Promise<void> {
     const globalConfig = this.scope.rateLimitManager?.config?.global;
     const partitionBy = globalConfig?.partitionBy;

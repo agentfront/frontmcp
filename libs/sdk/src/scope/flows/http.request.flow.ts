@@ -326,7 +326,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     let result: Awaited<ReturnType<GuardManager['checkGlobalRateLimit']>>;
     try {
       const partition = buildPartitionContext(context);
-      // `unauthenticated: 'ip'`: a request without a verified caller (one answered 401 too) counts under its IP
+      // A request without a verified caller (one answered 401 too) counts under its IP, unless `unauthenticated: 'none'`
       const unverified =
         countsUnauthenticatedByIp(manager.config.global) &&
         (this.state.verifyResult?.kind !== 'authorized' || partition?.userId === undefined);

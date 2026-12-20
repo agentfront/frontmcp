@@ -129,7 +129,7 @@ export function partitionsByIdentity(partitionBy: PartitionKey | undefined): boo
 /**
  * `throttle.global` for the HTTP flows that serve no MCP request (OAuth, discovery, skills, `@HttpRoute`s), from the
  * `acquireQuota` stage each starts with. They run before any caller is verified, so a `'session'`, `'userId'`
- * or `'tenant'` limit does not count them, unless `unauthenticated: 'ip'` counts them under the client IP; any other
+ * or `'tenant'` limit counts them under the client IP unless `unauthenticated: 'none'`; any other
  * limit does, a function partition resolved with the request's IP and no verified identity, and answers 429 once
  * reached. With `callerVerified`, called once the flow verified its caller (a bearer `@HttpRoute`), every limit
  * counts the request under that caller; with `unauthenticated: 'ip'`, a caller without a user under its client IP.

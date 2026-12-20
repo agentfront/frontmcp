@@ -1,18 +1,18 @@
 /**
- * `throttle.global.unauthenticated: 'ip'` over a real socket: with a limit per user, requests without a verified
- * caller (MCP requests answered 401, discovery) count under the client IP, and a startup warning names the option.
+ * `throttle.global.unauthenticated` over a real socket: with a limit per user, requests without a verified caller (MCP
+ * requests answered 401, discovery) count under the client IP by default and with `'ip'`, and not with `'none'`.
  */
 import { expect, TestServer } from '@frontmcp/testing';
 
-const NOTE = 'requests without a verified caller are not limited per caller';
+const NOTE = 'requests without a verified caller';
 
-function startServer(countByIp: boolean): Promise<TestServer> {
+function startServer(unauthenticated?: 'ip' | 'none'): Promise<TestServer> {
   return TestServer.start({
     command: 'npx tsx apps/e2e/demo-e2e-guard/src/main-unauthenticated.ts',
     project: 'demo-e2e-guard',
     startupTimeout: 60000,
     debug: process.env['DEBUG'] === '1',
-    env: { FRONTMCP_TRUST_PROXY: 'true', ...(countByIp && { UNAUTHENTICATED_IP: '1' }) },
+    env: { FRONTMCP_TRUST_PROXY: 'true', ...(unauthenticated && { UNAUTHENTICATED: unauthenticated }) },
   });
 }
 
@@ -40,11 +40,14 @@ async function statuses(send: () => Promise<Response>, times: number): Promise<n
   return result;
 }
 
-describe("throttle.global.unauthenticated: 'ip'", () => {
+describe.each<[string, 'ip' | undefined]>([
+  ['by default', undefined],
+  ["with unauthenticated: 'ip'", 'ip'],
+])('a limit per user %s', (_label, unauthenticated) => {
   let server: TestServer;
 
   beforeAll(async () => {
-    server = await startServer(true);
+    server = await startServer(unauthenticated);
   }, 90000);
 
   afterAll(async () => {
@@ -72,25 +75,22 @@ describe("throttle.global.unauthenticated: 'ip'", () => {
   });
 });
 
-describe('a limit per user without the option', () => {
+describe("a limit per user with unauthenticated: 'none'", () => {
   let server: TestServer;
 
   beforeAll(async () => {
-    server = await startServer(false);
+    server = await startServer('none');
   }, 90000);
 
   afterAll(async () => {
     await server?.stop();
   });
 
-  it('names the option at startup', () => {
-    const lines = server.getLogs().filter((line) => line.includes(NOTE));
-
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("throttle.global.unauthenticated: 'ip'");
+  it('logs no startup warning', () => {
+    expect(server.getLogs().filter((line) => line.includes(NOTE))).toEqual([]);
   });
 
-  it('leaves discovery requests uncounted, as before', async () => {
+  it('leaves discovery requests uncounted', async () => {
     const discovery = () =>
       fetch(`${server.info.baseUrl}/.well-known/oauth-protected-resource`, {
         headers: { 'x-forwarded-for': '198.51.100.3' },
