@@ -19,6 +19,7 @@ import { MCP_20260728_META, SUBSCRIPTIONS_ACKNOWLEDGED_METHOD, type Subscription
 
 import { CHANNEL_NOTIFICATION_METHOD } from '../../channel/channel.utils';
 import type { ListChangedKind } from '../../common/interfaces/flow.interface';
+import type { SessionCaller } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { announcesListChangeNow } from '../../surface/list-change-batch';
 import { DEFAULT_STREAM_HEARTBEAT_MS } from '../stream-keep-alive';
@@ -40,6 +41,8 @@ export interface SubscriptionStreamOptions {
    * flow returns when the request's client capabilities include `experimental['claude/channel']`.
    */
   channels?: readonly string[];
+  /** Who opened the stream: a channel message whose audience does not name this caller is not sent on it. */
+  caller?: SessionCaller;
   /** Fires when the client disconnects so the registry listeners are released. */
   signal?: AbortSignal;
   /**
@@ -112,7 +115,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   acknowledged: SubscriptionFilter;
   stream: AsyncIterable<Uint8Array>;
 } {
-  const { scope, subscriptionId, requested, channels, signal, mayReceiveUpdate, endsAt } = options;
+  const { scope, subscriptionId, requested, channels, caller, signal, mayReceiveUpdate, endsAt } = options;
   const keepAliveMs = options.keepAliveMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
   const acknowledged = resolveAcknowledgedFilter(scope, requested);
 
@@ -182,8 +185,10 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
 
   if (channels && channels.length > 0 && scope.channelNotifications) {
     unsubscribes.push(
-      scope.channelNotifications.listen(channels, (content, meta) =>
-        push(CHANNEL_NOTIFICATION_METHOD, { content, meta }),
+      scope.channelNotifications.listen(
+        channels,
+        (content, meta) => push(CHANNEL_NOTIFICATION_METHOD, { content, meta }),
+        caller,
       ),
     );
   }

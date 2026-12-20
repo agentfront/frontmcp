@@ -38,7 +38,7 @@ export class GetTicketIntakeLogTool extends ToolContext {
 @Channel({
   name: 'ticket-intake',
   description: 'New support tickets from the help desk',
-  source: { type: 'webhook', path: '/hooks/tickets' },
+  source: { type: 'webhook', path: '/hooks/tickets', public: true },
 })
 export class TicketIntakeChannel extends ChannelContext {
   async onEvent(payload: unknown): Promise<ChannelNotification> {

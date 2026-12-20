@@ -37,10 +37,22 @@ describe('Channels Error Paths E2E', () => {
   });
 
   it('should handle channel-reply with empty text', async () => {
-    const result = await server.callTool('channel-reply', {
+    const client = await server.connect({ capabilities: { experimental: { 'claude/channel': {} } } });
+    const tokens: string[] = [];
+    client.onNotification((notification) => {
+      const meta = (notification.params as { meta?: Record<string, string> }).meta;
+      if (notification.method === 'notifications/claude/channel' && meta?.['reply_token'])
+        tokens.push(meta['reply_token']);
+    });
+    await client.callTool('send-channel-notification', { channelName: 'chat-bridge', content: 'Dan: ping' });
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+
+    const result = (await client.callTool('channel-reply', {
       channel_name: 'chat-bridge',
       text: '',
-    });
+      reply_token: tokens[0],
+    })) as { isError?: boolean };
+    await client.close();
 
     // Empty text should still work (the channel decides how to handle it)
     expect(result.isError).not.toBe(true);

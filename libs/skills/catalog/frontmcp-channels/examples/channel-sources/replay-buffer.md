@@ -26,7 +26,7 @@ Buffer channel events and send them to a session on demand, for events that occu
 @Channel({
   name: 'ci-alerts',
   description: 'CI/CD alerts with replay for offline sessions',
-  source: { type: 'webhook', path: '/hooks/ci' },
+  source: { type: 'webhook', path: '/hooks/ci', auth: { type: 'bearer', secret: process.env['CI_HOOK_SECRET']! } },
   replay: {
     enabled: true,
     maxEvents: 100, // Ring buffer, oldest events evicted

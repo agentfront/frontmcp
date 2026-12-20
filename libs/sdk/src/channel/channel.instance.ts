@@ -14,7 +14,7 @@ import {
   type EntryOwnerRef,
   type ScopeEntry,
 } from '../common';
-import type { ChannelNotification } from '../common/metadata/channel.metadata';
+import type { ChannelAudience, ChannelNotification } from '../common/metadata/channel.metadata';
 import { FRONTMCP_CONTEXT, FrontMcpContextStorage, type FrontMcpContext } from '../context';
 import { detachedRunContext } from '../job/job-context-providers';
 import { FlowContextProviders } from '../provider/flow-context-providers';
@@ -199,14 +199,21 @@ export class ChannelInstance extends ChannelEntry {
    * @param content - The notification content
    * @param meta - Additional metadata; a value that is not a string is sent as one
    * @param targetSessionId - If set, deliver ONLY to this session
+   * @param audience - Who it is for, in place of the channel's `audience`
    */
-  async pushNotification(content: string, meta?: Record<string, unknown>, targetSessionId?: string): Promise<void> {
+  async pushNotification(
+    content: string,
+    meta?: Record<string, unknown>,
+    targetSessionId?: string,
+    audience?: ChannelAudience,
+  ): Promise<void> {
     try {
       await this.scope.runFlow('channels:send-notification', {
         channelName: this.name,
         content,
         meta,
         ...(targetSessionId ? { targetSessionId } : {}),
+        ...(audience ? { audience } : {}),
       });
     } catch (err) {
       this._providers.get(FrontMcpLogger).error(`Channel "${this.name}" failed to send a notification`, { error: err });
@@ -234,7 +241,7 @@ export class ChannelInstance extends ChannelEntry {
    *
    * @param sessionId - The session to replay events to
    * @returns How many the session was sent: none when it is not connected, cannot take the channel, or its
-   *   credentials have expired
+   *   credentials have expired; a notification whose audience leaves out the session's caller is not sent
    */
   replayBufferedEvents(sessionId: string): number {
     if (!this.replayEnabled || this._replayBuffer.length === 0 || !this._channelNotificationService) {
@@ -242,9 +249,9 @@ export class ChannelInstance extends ChannelEntry {
     }
 
     let count = 0;
-    for (const notification of this._replayBuffer) {
-      const replayMeta = { ...notification.meta, replayed: 'true' };
-      if (this._channelNotificationService.sendToSession(sessionId, notification.content, replayMeta)) count++;
+    for (const { content, meta, audience } of this._replayBuffer) {
+      const replayMeta = { ...meta, replayed: 'true' };
+      if (this._channelNotificationService.sendToSession(sessionId, content, replayMeta, audience)) count++;
     }
 
     return count;
@@ -271,7 +278,7 @@ export class ChannelInstance extends ChannelEntry {
       const ctx = this._serviceContext ?? this.create({});
       const notification = await this.runInEventContext(() => ctx.onEvent(payload));
       if (notification) {
-        await this.pushNotification(notification.content, notification.meta, targetSessionId);
+        await this.pushNotification(notification.content, notification.meta, targetSessionId, notification.audience);
       }
       return notification;
     } catch (err) {

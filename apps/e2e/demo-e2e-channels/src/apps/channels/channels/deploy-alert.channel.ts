@@ -3,7 +3,7 @@ import { Channel, ChannelContext, type ChannelNotification } from '@frontmcp/sdk
 @Channel({
   name: 'deploy-alerts',
   description: 'CI/CD deployment status notifications',
-  source: { type: 'webhook', path: '/hooks/deploy' },
+  source: { type: 'webhook', path: '/hooks/deploy', public: true },
   meta: { team: 'platform' },
 })
 export class DeployAlertChannel extends ChannelContext {

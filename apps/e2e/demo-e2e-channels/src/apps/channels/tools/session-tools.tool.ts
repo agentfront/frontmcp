@@ -16,6 +16,7 @@ interface NotificationServiceLike {
   subscribeChannel(sessionId: string, channelName: string): boolean;
   unsubscribeChannel(sessionId: string, channelName: string): boolean;
   subscribeAllChannels(sessionId: string, channelNames: string[]): void;
+  setCaller(sessionId: string, caller: { user: { sub: string }; extra?: { tenant: string } }): boolean;
 }
 interface ChannelRegistryLike {
   findByName(
@@ -65,13 +66,18 @@ function createFakeServer(sessionId: string): FakeServer {
   inputSchema: {
     sessionId: z.string().describe('Session ID to register'),
     channels: z.array(z.string()).optional().describe('Channel names to subscribe to (default: all)'),
+    caller: z
+      .object({ sub: z.string(), tenant: z.string().optional() })
+      .optional()
+      .describe('The signed-in caller the session was last seen with (default: anonymous)'),
   },
 })
 export class RegisterTestSessionTool extends ToolContext<{
   sessionId: z.ZodString;
   channels: z.ZodOptional<z.ZodArray<z.ZodString>>;
+  caller: z.ZodOptional<z.ZodObject<{ sub: z.ZodString; tenant: z.ZodOptional<z.ZodString> }>>;
 }> {
-  async execute(input: { sessionId: string; channels?: string[] }) {
+  async execute(input: { sessionId: string; channels?: string[]; caller?: { sub: string; tenant?: string } }) {
     const notifications = this.scope.notifications as NotificationServiceLike;
     const scope = this.scope as unknown as { channels?: ChannelRegistryLike };
     const channelRegistry = scope.channels;
@@ -91,6 +97,10 @@ export class RegisterTestSessionTool extends ToolContext<{
     notifications.setClientCapabilities(input.sessionId, {
       experimental: { 'claude/channel': {} },
     });
+    if (input.caller) {
+      const { sub, tenant } = input.caller;
+      notifications.setCaller(input.sessionId, { user: { sub }, ...(tenant && { extra: { tenant } }) });
+    }
 
     // Subscribe to specified channels (or all if not specified)
     if (channelRegistry) {

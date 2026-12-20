@@ -620,7 +620,7 @@ describe('skill-instructions.helper', () => {
         getChannelInstances: () => [{ twoWay: true }, { twoWay: false }],
       };
       expect(buildChannelInstructions(channels)).toBe(
-        'Events arrive as <channel> tags. Reply with the channel-reply tool.',
+        'Events arrive as <channel> tags. Reply with the channel-reply tool and the reply_token of the tag.',
       );
     });
 
@@ -642,7 +642,7 @@ describe('skill-instructions.helper', () => {
         ],
       };
       expect(buildChannelInstructions(channels)).toBe(
-        'Events arrive as <channel> tags. Reply with the channel-reply tool. ' +
+        'Events arrive as <channel> tags. Reply with the channel-reply tool and the reply_token of the tag. ' +
           'Channel deploys: Deploy results from CI. Channel alerts: Production alerts.',
       );
     });
@@ -671,7 +671,7 @@ describe('skill-instructions.helper', () => {
           getChannelInstances: () => [{ twoWay: true }],
         };
         expect(buildChannelInstructions(channels, events)).toBe(
-          `Events arrive as <channel> tags. Reply with the channel-reply tool. ${eventHint}`,
+          `Events arrive as <channel> tags. Reply with the channel-reply tool and the reply_token of the tag. ${eventHint}`,
         );
       });
 

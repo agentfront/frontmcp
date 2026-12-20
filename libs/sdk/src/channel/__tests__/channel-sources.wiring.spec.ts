@@ -35,7 +35,7 @@ function record(channel: string, payload: unknown): ChannelNotification {
   return { content: `${channel} got it` };
 }
 
-@Channel({ name: 'deploys', source: { type: 'webhook', path: '/hooks/deploy' } })
+@Channel({ name: 'deploys', source: { type: 'webhook', path: '/hooks/deploy', public: true } })
 class DeployChannel extends ChannelContext {
   async onEvent(payload: unknown): Promise<ChannelNotification> {
     return record('deploys', payload);
@@ -168,7 +168,7 @@ describe('webhook source', () => {
   });
 
   it('refuses to start with a webhook path on a reserved FrontMCP path', async () => {
-    @Channel({ name: 'bad-hook', source: { type: 'webhook', path: '/oauth/hooks' } })
+    @Channel({ name: 'bad-hook', source: { type: 'webhook', path: '/oauth/hooks', public: true } })
     class BadHookChannel extends ChannelContext {
       async onEvent(payload: unknown): Promise<ChannelNotification> {
         return record('bad-hook', payload);
@@ -181,7 +181,7 @@ describe('webhook source', () => {
   });
 
   it('refuses to start with two channels on one webhook path', async () => {
-    @Channel({ name: 'deploys-too', source: { type: 'webhook', path: '/hooks/deploy' } })
+    @Channel({ name: 'deploys-too', source: { type: 'webhook', path: '/hooks/deploy', public: true } })
     class SecondDeployChannel extends ChannelContext {
       async onEvent(payload: unknown): Promise<ChannelNotification> {
         return record('deploys-too', payload);

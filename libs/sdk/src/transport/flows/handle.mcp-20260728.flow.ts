@@ -441,6 +441,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       subscriptionId: subscriptionId.data,
       requested,
       channels: await this.listenedChannels((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta),
+      caller: sessionCallerOf(listenerAuthInfo),
       signal: controller.signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
       mayReceiveUpdate: (uri, watchedUri) =>

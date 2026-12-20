@@ -49,7 +49,7 @@ Check the sender with `source.auth`, `source.verify`, or both; a request that fa
 - `auth: { type: 'bearer', secret }`: the sender sends `Authorization: Bearer <secret>`, compared in constant time.
 - `verify(request)`: your own check for a provider with its own scheme (GitHub's `X-Hub-Signature-256`, Stripe, Slack). It gets the parsed `body`, the `rawBody` bytes the body was parsed from, `headers`, `method` and `query`; `true` lets the request through. `rawBody` is unset when the host did not keep the bytes (on Express: a body that is not JSON or a form), so a signature check refuses then; a check of headers alone still works. With `auth: { type: 'hmac' }` such a request is answered 415.
 
-Secrets are at least 32 characters. A webhook channel with neither `auth` nor `verify` accepts any sender, as before, and logs a warning at startup. `onEvent()` gets `rawBody` too. `createFetchHandler()` serves the route too. `createDirect()` and stdio serve no webhook route; `create()`, `createDirect()` and `connect()` log a warning for a webhook source.
+Secrets are at least 32 characters. A webhook channel with neither `auth` nor `verify` refuses to start (on every server, a `createDirect()` one too), naming the channel and its path, unless its source sets `public: true` to accept any sender: `source: { type: 'webhook', path: '/hooks/ci', public: true }`. Up to 1.15 such a channel accepted any sender, with a warning at startup. `onEvent()` gets `rawBody` too. `createFetchHandler()` serves the route too. `createDirect()` and stdio serve no webhook route; `create()`, `createDirect()` and `connect()` log a warning for a webhook source.
 
 ## App Event Source
 
@@ -310,7 +310,7 @@ Keep the latest notifications of a channel in a buffer, to send to a session lat
 ```typescript
 @Channel({
   name: 'ci-alerts',
-  source: { type: 'webhook', path: '/hooks/ci' },
+  source: { type: 'webhook', path: '/hooks/ci', auth: { type: 'bearer', secret: process.env['CI_HOOK_SECRET']! } },
   replay: { enabled: true, maxEvents: 100 },
 })
 class CIAlertChannel extends ChannelContext {

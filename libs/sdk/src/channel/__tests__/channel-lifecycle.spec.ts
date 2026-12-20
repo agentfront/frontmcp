@@ -192,7 +192,10 @@ describe('channels', () => {
     await settle();
 
     expect(received).toEqual([
-      { content: 'hello', meta: { server: 'desk', room: 'ops', kind: 'chat', source: 'chat' } },
+      {
+        content: 'hello',
+        meta: { server: 'desk', room: 'ops', kind: 'chat', source: 'chat', reply_token: expect.any(String) },
+      },
     ]);
   });
 
@@ -274,14 +277,18 @@ describe('channels', () => {
   });
 
   it('answers channel-reply with an error when onReply() throws', async () => {
-    const failed = (await client.callTool('channel-reply', { channel_name: 'chat', text: 'boom' })) as {
+    await channelOf(server, 'chat').handleEvent({ text: 'hello' });
+    await settle();
+    const reply_token = received[0].meta['reply_token'];
+
+    const failed = (await client.callTool('channel-reply', { channel_name: 'chat', text: 'boom', reply_token })) as {
       isError?: boolean;
       content: Array<{ text?: string }>;
     };
     expect(failed.isError).toBe(true);
     expect(failed.content[0].text).toContain('chat service refused the reply');
 
-    const ok = (await client.callTool('channel-reply', { channel_name: 'chat', text: 'on it' })) as {
+    const ok = (await client.callTool('channel-reply', { channel_name: 'chat', text: 'on it', reply_token })) as {
       isError?: boolean;
     };
     expect(ok.isError).toBeFalsy();

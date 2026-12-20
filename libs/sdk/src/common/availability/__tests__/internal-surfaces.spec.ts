@@ -136,7 +136,7 @@ class SyncJobOnlyWorkflow {}
 /** Every outcome of the webhook channel's tool calls. */
 const triggered: Array<{ tool: string; outcome: string }> = [];
 
-@Channel({ name: 'deploys', source: { type: 'webhook', path: '/hooks/deploy' } })
+@Channel({ name: 'deploys', source: { type: 'webhook', path: '/hooks/deploy', public: true } })
 class DeployChannel extends ChannelContext {
   async onEvent(payload: unknown): Promise<ChannelNotification> {
     const { tool } = (payload as { body: { tool: string } }).body;
@@ -261,7 +261,11 @@ describe('surfaces other than MCP', () => {
     async function deliver(tool: string): Promise<void> {
       const channel = scope.channels?.getChannelInstances().find((instance) => instance.name === 'deploys');
       if (!channel) throw new Error('the deploys channel is not registered');
-      const middleware = createWebhookMiddleware(channel, { type: 'webhook', path: '/hooks/deploy' }, scope.logger);
+      const middleware = createWebhookMiddleware(
+        channel,
+        { type: 'webhook', path: '/hooks/deploy', public: true },
+        scope.logger,
+      );
       const res = { status: () => ({ json: () => undefined }) };
       await middleware({ body: { tool }, headers: {}, method: 'POST' }, res);
     }
