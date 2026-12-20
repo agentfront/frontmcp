@@ -37,8 +37,8 @@ updates:
       # A Prettier minor reformats files across the repository: take it by hand, with the reformat.
       - dependency-name: "prettier"
         update-types: ["version-update:semver-minor"]
-      # express-v4 is Express 4 under another name, for the Express 4 host conformance run.
-      - dependency-name: "express-v4"
+      # @frontmcp/express-v4-alias is Express 4 under a name only this org can publish, for the Express 4 host conformance run.
+      - dependency-name: "@frontmcp/express-v4-alias"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
