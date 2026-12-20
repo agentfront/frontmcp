@@ -12,7 +12,8 @@ function startServer(env: Record<string, string>): Promise<TestServer> {
     project: 'demo-e2e-standalone',
     startupTimeout: 60000,
     debug: process.env['DEBUG'] === '1',
-    env,
+    // Empty means unset: a METRICS_TOKEN or FRONTMCP_BIND_ADDRESS in the runner's env does not reach the server
+    env: { METRICS_TOKEN: '', FRONTMCP_BIND_ADDRESS: '', ...env },
   });
 }
 
