@@ -30,6 +30,6 @@ export default defineConfig({
     timeout: 30_000,
     reuseExistingServer: !process.env['CI'],
     cwd: root,
-    env: { PORT: '4405' },
+    env: { PORT: '4405', NODE_ENV: 'test' },
   },
 });
