@@ -153,6 +153,17 @@ describe('LocalTransportAdapter.ensureAuthInfo — one projection of the verifie
 
     expect(adapter.scope.notifications.setCaller).not.toHaveBeenCalled();
   });
+
+  it('keeps the platform the User-Agent named on a stateless request, and nothing else of its session', () => {
+    const adapter = makeAdapter();
+    adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
+    const minted = { id: 'minted-id', payload: { protocol: 'streamable-http', uuid: 'u-1', platformType: 'openai' } };
+
+    const authInfo = adapter.ensureAuthInfo(makeReq(minted), {});
+
+    expect(authInfo.sessionId).toBe(STATELESS_SESSION_ID);
+    expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http', platformType: 'openai' });
+  });
 });
 
 describe('LocalTransportAdapter.ensureAuthInfo — verified scopes and claims reach tool code', () => {
