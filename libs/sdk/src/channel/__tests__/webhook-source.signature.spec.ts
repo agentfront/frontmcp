@@ -19,8 +19,11 @@ import {
   type ChannelWebhookRequest,
   type ChannelWebhookSource,
   type FrontMcpConfigInput,
+  type FrontMcpLogger,
 } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import type { ChannelInstance } from '../channel.instance';
+import { createWebhookMiddleware } from '../sources/webhook.source';
 
 const HMAC_SECRET = 'channel-webhook-signing-secret-0123456789';
 const BEARER_SECRET = 'channel-webhook-bearer-secret-0123456789ab';
@@ -160,7 +163,7 @@ describe('webhook channel with auth: hmac', () => {
     expect(await response.json()).toEqual({ ok: true, channel: 'signed' });
     expect(received).toHaveLength(1);
     expect(received[0].request.body).toEqual({ status: 'ok', version: '1.2.3' });
-    expect(Buffer.from(received[0].request.rawBody).toString('utf8')).toBe(body);
+    expect(Buffer.from(received[0].request.rawBody ?? []).toString('utf8')).toBe(body);
   });
 
   it('refuses the same signed request sent again', async () => {
@@ -203,7 +206,7 @@ describe('webhook channel with verify', () => {
     const response = await post('/hooks/verified', body, { 'x-provider-signature': 'sig' });
 
     expect(response.status).toBe(200);
-    expect(Buffer.from(verified[0].rawBody).toString('utf8')).toBe(body);
+    expect(Buffer.from(verified[0].rawBody ?? []).toString('utf8')).toBe(body);
     expect(verified[0].headers['x-provider-signature']).toBe('sig');
     expect(received.map((entry) => entry.channel)).toEqual(['verified']);
   });
@@ -243,49 +246,78 @@ describe('webhook channel without auth or verify', () => {
   });
 });
 
-describe('webhook channel and a body whose raw bytes the server does not keep', () => {
-  beforeEach(() => listen());
-
+describe('webhook channel and a body whose raw bytes the host did not keep', () => {
   const text = 'status=failed';
-  const asText = { 'content-type': 'text/plain' };
+  const textHeaders = { 'content-type': 'text/plain', 'content-length': String(text.length) };
+  const logger = { verbose: jest.fn(), warn: jest.fn(), error: jest.fn() } as unknown as FrontMcpLogger;
 
-  it('answers 415 to a signed text/plain request instead of checking an empty body', async () => {
+  async function deliver(source: Omit<ChannelWebhookSource, 'type' | 'path'>, headers: Record<string, string>) {
+    const handled: ChannelWebhookRequest[] = [];
+    const channel = { name: 'hooks', handleEvent: async (request: ChannelWebhookRequest) => handled.push(request) };
+    const middleware = createWebhookMiddleware(
+      channel as unknown as ChannelInstance,
+      { type: 'webhook', path: '/hooks', ...source },
+      logger,
+    );
+    let status = 0;
+    await middleware(
+      { body: undefined, headers, method: 'POST' },
+      { status: (code) => ((status = code), { json: () => undefined }) },
+    );
+    return { status, handled };
+  }
+
+  it('answers 415 to a signed request instead of checking an empty body', async () => {
     const timestamp = now();
-    const response = await post('/hooks/signed', text, {
-      ...asText,
+    const signed = {
       'x-frontmcp-timestamp': timestamp,
       'x-frontmcp-signature': signature(HMAC_SECRET, timestamp, text),
-    });
+    };
 
-    expect(response.status).toBe(415);
-    expect(received).toEqual([]);
+    const { status, handled } = await deliver(
+      { auth: { type: 'hmac', secret: HMAC_SECRET } },
+      { ...textHeaders, ...signed },
+    );
+
+    expect(status).toBe(415);
+    expect(handled).toEqual([]);
   });
 
-  it('answers 415 before verify runs', async () => {
-    const response = await post('/hooks/verified', text, asText);
+  it('gives verify no rawBody, so a header check still delivers and a signature check refuses', async () => {
+    const seen: Array<Uint8Array | undefined> = [];
+    const byHeader = await deliver(
+      { verify: (request) => (seen.push(request.rawBody), request.headers['x-api-key'] === 'k') },
+      { ...textHeaders, 'x-api-key': 'k' },
+    );
+    const bySignature = await deliver({ verify: (request) => request.rawBody !== undefined }, textHeaders);
 
-    expect(response.status).toBe(415);
-    expect(verified).toEqual([]);
-    expect(received).toEqual([]);
+    expect(seen).toEqual([undefined]);
+    expect([byHeader.status, bySignature.status]).toEqual([200, 401]);
+    expect(byHeader.handled).toHaveLength(1);
+    expect(bySignature.handled).toEqual([]);
   });
 
   it('still delivers it with a bearer secret alone, or without auth or verify', async () => {
-    const bearer = await post('/hooks/bearer', text, { ...asText, authorization: `Bearer ${BEARER_SECRET}` });
-    const open = await post('/hooks/open', text, asText);
+    const bearer = await deliver(
+      { auth: { type: 'bearer', secret: BEARER_SECRET } },
+      {
+        ...textHeaders,
+        authorization: `Bearer ${BEARER_SECRET}`,
+      },
+    );
+    const open = await deliver({}, textHeaders);
 
     expect([bearer.status, open.status]).toEqual([200, 200]);
-    expect(received.map((entry) => entry.channel)).toEqual(['bearer', 'open']);
   });
 
   it('still checks a signed request without a body', async () => {
     const timestamp = now();
-    const response = await fetch(`${base}/hooks/signed`, {
-      method: 'POST',
-      headers: { 'x-frontmcp-timestamp': timestamp, 'x-frontmcp-signature': signature(HMAC_SECRET, timestamp, '') },
-    });
+    const signed = { 'x-frontmcp-timestamp': timestamp, 'x-frontmcp-signature': signature(HMAC_SECRET, timestamp, '') };
 
-    expect(response.status).toBe(200);
-    expect(received.map((entry) => entry.channel)).toEqual(['signed']);
+    const { status, handled } = await deliver({ auth: { type: 'hmac', secret: HMAC_SECRET } }, signed);
+
+    expect(status).toBe(200);
+    expect(handled).toHaveLength(1);
   });
 });
 

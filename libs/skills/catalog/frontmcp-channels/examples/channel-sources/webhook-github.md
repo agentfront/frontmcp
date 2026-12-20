@@ -32,6 +32,7 @@ interface GitHubWebhookPayload {
 function isFromGitHub(request: ChannelWebhookRequest): boolean {
   const sent = Buffer.from(String(request.headers['x-hub-signature-256'] ?? ''));
   const secret = process.env.GITHUB_WEBHOOK_SECRET ?? '';
+  if (!request.rawBody) return false;
   const expected = Buffer.from(`sha256=${createHmac('sha256', secret).update(request.rawBody).digest('hex')}`);
   return secret !== '' && sent.length === expected.length && timingSafeEqual(sent, expected);
 }
