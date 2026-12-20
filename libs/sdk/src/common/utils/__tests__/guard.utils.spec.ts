@@ -285,7 +285,7 @@ describe('enforceGlobalRateLimit', () => {
       authInfo: { clientId: 'anon:request-1' },
       set: jest.fn(),
     });
-    const managerWith = (unauthenticated?: 'ip') => ({
+    const managerWith = (unauthenticated?: 'ip' | 'none') => ({
       config: { global: { maxRequests: 5, windowMs: 1000, partitionBy: 'userId', unauthenticated } },
       checkGlobalRateLimit: jest.fn().mockResolvedValue({ allowed: true }),
       checkUnauthenticatedRateLimit: jest.fn().mockResolvedValue({ allowed: true }),
@@ -302,8 +302,8 @@ describe('enforceGlobalRateLimit', () => {
       expect(manager.checkGlobalRateLimit).not.toHaveBeenCalled();
     });
 
-    it('counts in the partition of the request without unauthenticated set', async () => {
-      const manager = managerWith();
+    it("counts in the partition of the request with unauthenticated: 'none'", async () => {
+      const manager = managerWith('none');
 
       await enforceGlobalRateLimit({ rateLimitManager: manager as unknown as GuardManager }, anonymousRequest(), {
         callerVerified: true,
