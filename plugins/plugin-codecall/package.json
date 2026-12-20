@@ -52,8 +52,8 @@
     }
   },
   "dependencies": {
-    "@enclave-vm/ast": "^2.21.7",
-    "@enclave-vm/core": "^2.21.7",
+    "@enclave-vm/ast": "^2.21.8",
+    "@enclave-vm/core": "^2.21.8",
     "@frontmcp/plugin-result-handles": "1.15.8",
     "@frontmcp/protocol": "1.15.8",
     "@frontmcp/utils": "1.15.8",
