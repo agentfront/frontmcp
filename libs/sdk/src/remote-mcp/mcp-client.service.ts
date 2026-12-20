@@ -605,27 +605,30 @@ export class McpClientService {
 
     this.getConnection(appId);
     const startTime = Date.now();
+    let connection: McpClientConnection | undefined;
 
     try {
       const callerHeaders = await this.callerHeaders(appId, authContext);
-      const connection = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+      const callerConnection = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+      connection = callerConnection;
       const result = await this.withinTimeout(appId, uri, () =>
         withRemoteRequestHeaders(
-          connection.requestScopes,
+          callerConnection.requestScopes,
           callerHeaders,
-          () => connection.client.readResource({ uri }),
+          () => callerConnection.client.readResource({ uri }),
           authContext?.authInfo,
         ),
       );
 
       // Update heartbeat
-      connection.lastHeartbeat = new Date();
+      callerConnection.lastHeartbeat = new Date();
 
       const durationMs = Date.now() - startTime;
       this.logger.debug(`Resource ${uri} from ${appId} read in ${durationMs}ms`);
 
       return result;
     } catch (error) {
+      if (isConnectionError(error as Error)) this.dropCallerSession(appId, connection);
       if (error instanceof RemoteTimeoutError) throw error;
       // Check if it's a not found error
       const errorMessage = (error as Error).message?.toLowerCase() || '';
@@ -649,6 +652,7 @@ export class McpClientService {
 
     this.getConnection(appId);
     const startTime = Date.now();
+    let connection: McpClientConnection | undefined;
 
     try {
       // Verify prompt exists
@@ -659,24 +663,26 @@ export class McpClientService {
       }
 
       const callerHeaders = await this.callerHeaders(appId, authContext);
-      const connection = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+      const callerConnection = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+      connection = callerConnection;
       const result = await this.withinTimeout(appId, promptName, () =>
         withRemoteRequestHeaders(
-          connection.requestScopes,
+          callerConnection.requestScopes,
           callerHeaders,
-          () => connection.client.getPrompt({ name: promptName, arguments: args }),
+          () => callerConnection.client.getPrompt({ name: promptName, arguments: args }),
           authContext?.authInfo,
         ),
       );
 
       // Update heartbeat
-      connection.lastHeartbeat = new Date();
+      callerConnection.lastHeartbeat = new Date();
 
       const durationMs = Date.now() - startTime;
       this.logger.debug(`Prompt ${promptName} from ${appId} retrieved in ${durationMs}ms`);
 
       return result;
     } catch (error) {
+      if (isConnectionError(error as Error)) this.dropCallerSession(appId, connection);
       if (error instanceof RemotePromptNotFoundError || error instanceof RemoteTimeoutError) {
         throw error;
       }

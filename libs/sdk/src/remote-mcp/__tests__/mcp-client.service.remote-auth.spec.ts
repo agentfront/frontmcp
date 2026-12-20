@@ -21,7 +21,9 @@ function jwt(payload: Record<string, unknown>): string {
   return `${encode({ alg: 'none' })}.${encode(payload)}.`;
 }
 
-function fakeMcpServer(options: { failCallsBeforeSuccess?: number; failWithStatus?: number; hang?: boolean } = {}) {
+function fakeMcpServer(
+  options: { failCallsBeforeSuccess?: number; failWithStatus?: number; hang?: boolean; failMethod?: string } = {},
+) {
   const requests: RecordedRequest[] = [];
   let failuresLeft = options.failCallsBeforeSuccess ?? 0;
   let sessionsOpened = 0;
@@ -37,7 +39,7 @@ function fakeMcpServer(options: { failCallsBeforeSuccess?: number; failWithStatu
     const message = JSON.parse(String(init.body)) as { id?: number; method: string };
     requests.push({ method: message.method, ...recorded });
     if (message.id === undefined) return new Response(null, { status: 202 });
-    if (message.method === 'tools/call' && failuresLeft-- > 0) {
+    if (message.method === (options.failMethod ?? 'tools/call') && failuresLeft-- > 0) {
       if (options.hang) return new Promise<Response>(() => undefined);
       if (options.failWithStatus) return new Response('boom', { status: options.failWithStatus });
       throw new Error('fetch failed: ECONNRESET');
@@ -45,11 +47,14 @@ function fakeMcpServer(options: { failCallsBeforeSuccess?: number; failWithStatu
     const results: Record<string, unknown> = {
       initialize: {
         protocolVersion: '2025-06-18',
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: { name: 'u', version: '1' },
       },
       'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] },
       'tools/call': { content: [{ type: 'text', text: 'ok' }] },
+      'prompts/list': { prompts: [{ name: 'greet' }] },
+      'prompts/get': { messages: [] },
+      'resources/read': { contents: [] },
     };
     const result = results[message.method] ?? { resources: [], resourceTemplates: [], prompts: [] };
     const sessionId = message.method === 'initialize' ? `session-${++sessionsOpened}` : recorded.sessionId;
@@ -60,6 +65,8 @@ function fakeMcpServer(options: { failCallsBeforeSuccess?: number; failWithStatu
   });
   return { requests, fetchMock };
 }
+
+const ADA = { authInfo: { token: 'token-ada' } };
 
 function connectRequest(overrides: Partial<McpConnectRequest>): McpConnectRequest {
   return { appId: 'upstream', name: 'upstream', transportType: 'http', url: 'http://remote.test/mcp', ...overrides };
@@ -206,6 +213,21 @@ describe('McpClientService — remoteAuth and retries', () => {
     ]);
     await service.callTool('upstream', 'echo', {}, caller('ada'));
     expect(requests.filter((request) => request.method === 'initialize')).toHaveLength(4);
+  });
+
+  it.each([
+    ['readResource', 'resources/read', (s: McpClientService) => s.readResource('upstream', 'res://x', ADA)],
+    ['getPrompt', 'prompts/get', (s: McpClientService) => s.getPrompt('upstream', 'greet', {}, ADA)],
+  ])('%s opens a new session for the caller after a connection error', async (_name, method, run) => {
+    const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 1, failMethod: method });
+    await service.connect(connectRequest({ auth: { mode: 'forward' } }));
+
+    await expect(run(service)).rejects.toThrow();
+    await run(service);
+
+    const sessions = requests.filter((request) => request.method === method).map((request) => request.sessionId);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).not.toEqual(sessions[1]);
   });
 
   it('fails a forward call without a caller token instead of sending it on a shared session', async () => {
