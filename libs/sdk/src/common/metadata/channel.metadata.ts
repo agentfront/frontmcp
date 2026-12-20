@@ -419,6 +419,12 @@ export interface ChannelsConfigOptions {
   enabled: boolean;
   /** Default metadata appended to all channel notifications */
   defaultMeta?: Record<string, string>;
+  /**
+   * Refuse `channel-reply` to a request without a session (MCP 2026-07-28, stateless HTTP, an in-process call
+   * without one). A request with a session replies only through a channel it is subscribed to either way.
+   * @default false
+   */
+  replyRequiresSubscription?: boolean;
 }
 
 export type ChannelsConfigInput = ChannelsConfigOptions;
@@ -426,4 +432,5 @@ export type ChannelsConfigInput = ChannelsConfigOptions;
 export const channelsConfigSchema = z.object({
   enabled: z.boolean(),
   defaultMeta: channelMetaSchema.optional(),
+  replyRequiresSubscription: z.boolean().optional(),
 });

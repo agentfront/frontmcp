@@ -89,6 +89,8 @@ sequenceDiagram
     CH->>Ext: Forward reply (Slack, email, etc.)
 ```
 
+A request that runs in a session replies with `channel-reply` only through a channel that session is subscribed to. A request without a session (MCP 2026-07-28, stateless HTTP, an in-process call) replies through any two-way channel unless `channels.replyRequiresSubscription: true` is set; without it, a server with a two-way channel logs a startup warning. A refusal answers the same error as a missing channel and lists no channel names.
+
 ## Capability Handshake
 
 A session gets channel notifications when it is **channel capable**. The rule depends on the transport

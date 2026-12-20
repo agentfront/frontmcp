@@ -223,6 +223,12 @@ export async function registerChannelCapabilities(
     await replyToolInstance.ready;
     toolRegistry.registerToolInstance(replyToolInstance);
     logger.info('Registered channel-reply tool for two-way channel communication');
+    if (channelsConfig?.replyRequiresSubscription !== true) {
+      logger.warn(
+        'A request without a session (MCP 2026-07-28, stateless HTTP) can reply through any two-way channel with ' +
+          'the channel-reply tool. Set channels.replyRequiresSubscription: true to refuse it.',
+      );
+    }
   }
 
   // 8. Register channel-contributed tools (e.g., send-whatsapp-message)

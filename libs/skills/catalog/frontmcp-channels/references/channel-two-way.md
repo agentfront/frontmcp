@@ -12,7 +12,7 @@ Two-way channels let external users communicate with Claude Code through messagi
 1. **Incoming**: External message arrives (WhatsApp, Telegram, Slack webhook)
 2. **Transform**: `onEvent()` converts to `ChannelNotification`
 3. **Push**: Notification sent to Claude Code session
-4. **Reply**: Claude calls `channel-reply` tool with response text
+4. **Reply**: Claude calls `channel-reply` tool with response text. A request that runs in a session replies only through a channel that session is subscribed to (a client that declared `claude/channel` at initialize, or the stdio session); any other session gets `Channel "<name>" not found among the channels this session is subscribed to.` and nothing is sent. A request without a session (MCP 2026-07-28 `subscriptions/listen` clients, an in-process call) replies as before; set `channels: { enabled: true, replyRequiresSubscription: true }` to refuse it
 5. **Forward**: `onReply()` sends the reply back to the external platform. If it throws, `channel-reply` answers an error result with the message, so Claude knows the reply did not go out (up to 1.8.7 the tool reported success)
 
 ## API Surface
