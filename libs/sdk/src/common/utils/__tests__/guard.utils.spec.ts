@@ -236,4 +236,40 @@ describe('enforceGlobalRateLimit', () => {
       expect(checkGlobalRateLimit).not.toHaveBeenCalled();
     },
   );
+
+  describe('a verified caller without a user (allowAnonymous)', () => {
+    const anonymousRequest = () => ({
+      sessionId: 'anon:request-1',
+      metadata: { clientIp: '203.0.113.7' },
+      authInfo: { clientId: 'anon:request-1' },
+      set: jest.fn(),
+    });
+    const managerWith = (unauthenticated?: 'ip') => ({
+      config: { global: { maxRequests: 5, windowMs: 1000, partitionBy: 'userId', unauthenticated } },
+      checkGlobalRateLimit: jest.fn().mockResolvedValue({ allowed: true }),
+      checkUnauthenticatedRateLimit: jest.fn().mockResolvedValue({ allowed: true }),
+    });
+
+    it("counts under its client IP with unauthenticated: 'ip', as the MCP endpoint does", async () => {
+      const manager = managerWith('ip');
+
+      await enforceGlobalRateLimit({ rateLimitManager: manager as unknown as GuardManager }, anonymousRequest(), {
+        callerVerified: true,
+      });
+
+      expect(manager.checkUnauthenticatedRateLimit).toHaveBeenCalledWith('203.0.113.7');
+      expect(manager.checkGlobalRateLimit).not.toHaveBeenCalled();
+    });
+
+    it('counts in the partition of the request without unauthenticated set', async () => {
+      const manager = managerWith();
+
+      await enforceGlobalRateLimit({ rateLimitManager: manager as unknown as GuardManager }, anonymousRequest(), {
+        callerVerified: true,
+      });
+
+      expect(manager.checkGlobalRateLimit).toHaveBeenCalledWith(expect.objectContaining({ userId: undefined }));
+      expect(manager.checkUnauthenticatedRateLimit).not.toHaveBeenCalled();
+    });
+  });
 });
