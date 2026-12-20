@@ -11,7 +11,7 @@ const port = parseInt(process.env['PORT'] ?? '3151', 10);
 async function main(): Promise<void> {
   // The decorated server makes a handler instead of listening, and this server listens in its place
   process.env['FRONTMCP_SERVERLESS'] = '1';
-  await import('./main');
+  await import('./main.js');
   const handler = (await getServerlessHandlerAsync()) as http.RequestListener;
   http
     .createServer((req, res) => {

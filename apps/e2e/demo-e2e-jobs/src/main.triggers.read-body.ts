@@ -13,7 +13,7 @@ const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65
 async function main(): Promise<void> {
   // The decorated server makes a handler instead of listening, and this server listens in its place
   process.env['FRONTMCP_SERVERLESS'] = '1';
-  await import('./main.triggers');
+  await import('./main.triggers.js');
   const handler = (await getServerlessHandlerAsync()) as http.RequestListener;
   http
     .createServer((req, res) => {
