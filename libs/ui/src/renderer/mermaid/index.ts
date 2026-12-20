@@ -25,6 +25,8 @@ export function isMermaid(content: string): boolean {
 interface MermaidModule {
   initialize: (config: Record<string, unknown>) => void;
   render: (id: string, definition: string) => Promise<{ svg: string }>;
+  /** Mermaid 13 and later only: 11 and 12 render through `render` alone. */
+  renderSync?: unknown;
 }
 
 const lazyMermaid = createLazyImport<MermaidModule>('mermaid', async () => {
@@ -55,8 +57,30 @@ const MermaidRoot = styled(Box, {
 // Theme Mapping
 // ============================================
 
-function getMermaidTheme(tv: RendererThemeValues): string {
-  return tv.mode === 'dark' ? 'dark' : 'default';
+/**
+ * Mermaid 13 removed the `look` option and renamed the themes: the look of Mermaid 11 is its `classic` and
+ * `classic-dark` themes (12's `default` and `dark`), while `default` and `dark` draw a new indigo look.
+ */
+function isMermaid13OrLater(mermaid: MermaidModule): boolean {
+  return typeof mermaid.renderSync === 'function';
+}
+
+function getMermaidTheme(tv: RendererThemeValues, mermaid: MermaidModule): string {
+  const dark = tv.mode === 'dark';
+  if (isMermaid13OrLater(mermaid)) {
+    return dark ? 'classic-dark' : 'classic';
+  }
+  return dark ? 'dark' : 'default';
+}
+
+/** The look of Mermaid 11 (classic, laid out with dagre) on every supported major. */
+function getMermaidLookConfig(mermaid: MermaidModule): Record<string, string> {
+  // Mermaid 13 has no `look` (it warns when given one): its classic themes carry the look
+  if (isMermaid13OrLater(mermaid)) {
+    return { layout: 'dagre' };
+  }
+  // Mermaid 12 lays diagrams out with ELK in a new look by default: keep the look of 11
+  return { look: 'classic', layout: 'dagre' };
 }
 
 function getMermaidThemeVariables(tv: RendererThemeValues): Record<string, string> {
@@ -97,12 +121,10 @@ function MermaidView({ definition, className }: MermaidViewProps): React.ReactEl
 
         mermaid.initialize({
           startOnLoad: false,
-          theme: getMermaidTheme(themeValues),
+          theme: getMermaidTheme(themeValues, mermaid),
           themeVariables: getMermaidThemeVariables(themeValues),
           securityLevel: 'strict',
-          // Mermaid 12 lays diagrams out with ELK in a new look by default: keep the look of 11
-          look: 'classic',
-          layout: 'dagre',
+          ...getMermaidLookConfig(mermaid),
         });
 
         const result = await mermaid.render(`mermaid-${uniqueId}`, definition);

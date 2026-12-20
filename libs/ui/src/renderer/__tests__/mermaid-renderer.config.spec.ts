@@ -24,7 +24,7 @@ describe('MermaidRenderer and Mermaid 12', () => {
 
     await waitFor(() => expect(renderDiagram).toHaveBeenCalled());
     expect(initialize).toHaveBeenCalledWith(
-      expect.objectContaining({ look: 'classic', layout: 'dagre', securityLevel: 'strict' }),
+      expect.objectContaining({ theme: 'default', look: 'classic', layout: 'dagre', securityLevel: 'strict' }),
     );
   });
 
