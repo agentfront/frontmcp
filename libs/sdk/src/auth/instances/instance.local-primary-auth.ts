@@ -1380,6 +1380,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** Stop the in-memory stores' cleanup timers (they are replaced by persistent stores, or the scope is disposed). */
   private disposeInMemoryStores(): void {
+    if (this.authorizationStoreImpl instanceof InMemoryAuthorizationStore) {
+      this.authorizationStoreImpl.dispose();
+    }
     if (this.federatedSessionStoreImpl && this.federatedSessionStoreImpl instanceof InMemoryFederatedAuthSessionStore) {
       this.federatedSessionStoreImpl.dispose();
     }

@@ -6,8 +6,13 @@
 
 export class TinyTtlCache<K, V> {
   private map = new Map<K, { v: V; exp: number }>();
+  private lastSweepAt = Date.now();
 
-  constructor(private readonly ttlMs: number) {}
+  /** With `maxEntries`, expired entries are dropped on writes (once per TTL) and the oldest go past the cap. */
+  constructor(
+    private readonly ttlMs: number,
+    private readonly maxEntries?: number,
+  ) {}
 
   get(k: K): V | undefined {
     const hit = this.map.get(k);
@@ -20,7 +25,18 @@ export class TinyTtlCache<K, V> {
   }
 
   set(k: K, v: V) {
-    this.map.set(k, { v, exp: Date.now() + this.ttlMs });
+    const now = Date.now();
+    this.map.delete(k);
+    this.map.set(k, { v, exp: now + this.ttlMs });
+    if (this.maxEntries === undefined) return;
+    if (now - this.lastSweepAt >= this.ttlMs) {
+      this.lastSweepAt = now;
+      this.cleanup();
+    }
+    for (const oldest of this.map.keys()) {
+      if (this.map.size <= this.maxEntries) break;
+      this.map.delete(oldest);
+    }
   }
 
   delete(k: K): boolean {
