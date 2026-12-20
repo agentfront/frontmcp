@@ -164,6 +164,16 @@ describe('LocalTransportAdapter.ensureAuthInfo — one projection of the verifie
     expect(authInfo.sessionId).toBe(STATELESS_SESSION_ID);
     expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http', platformType: 'openai' });
   });
+
+  it('keeps the skills-only mode the query asked for on a stateless request', () => {
+    const adapter = makeAdapter();
+    adapter.key = { type: 'stateless-http', sessionId: STATELESS_SESSION_ID };
+    const minted = { id: 'minted-id', payload: { protocol: 'streamable-http', uuid: 'u-1', skillsOnlyMode: true } };
+
+    const authInfo = adapter.ensureAuthInfo(makeReq(minted), {});
+
+    expect(authInfo.sessionIdPayload).toEqual({ protocol: 'stateless-http', skillsOnlyMode: true });
+  });
 });
 
 describe('LocalTransportAdapter.ensureAuthInfo — verified scopes and claims reach tool code', () => {
