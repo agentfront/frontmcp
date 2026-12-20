@@ -16,8 +16,8 @@ import { getMachineId, randomUUID } from '@frontmcp/utils';
 import { type PlatformDetectionConfig } from '../../../common/types/options/session';
 import { detectPlatformFromUserAgent } from '../../../notification/notification.service';
 
-// 5s TTL cache for decrypted headers
-const cache = new TinyTtlCache<string, SessionIdPayload>(5000);
+// 5s TTL cache for decrypted headers, at most 10,000 ids
+const cache = new TinyTtlCache<string, SessionIdPayload>(5000, 10_000);
 
 /**
  * Validates the structure of a session payload without signature verification.
