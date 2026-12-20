@@ -803,6 +803,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const forward = options.providerConfig?.forwardClaims;
     const forwardedNames = Array.isArray(forward) ? forward : Object.values(forward ?? {});
     const claim = options.tenant;
+    // A claim this server writes itself, such as `sub`, is in every token
+    if (isReservedJwtClaim(claim.split('.')[0])) return;
     if (forwardedNames.some((name) => claim === name || claim.startsWith(`${name}.`))) return;
     this.logger.warn(
       `auth.tenant is '${claim}', but in remote mode the token carries only the provider claims ` +

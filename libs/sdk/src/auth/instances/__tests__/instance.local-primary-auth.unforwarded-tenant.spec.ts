@@ -54,6 +54,9 @@ describe('LocalPrimaryAuth — remote mode tenant claim', () => {
     ['forwarded by name', { tenant: 'org_id', providerConfig: { forwardClaims: ['org_id'] } }],
     ['forwarded under that name', { tenant: 'tenant', providerConfig: { forwardClaims: { org_id: 'tenant' } } }],
     ['a dot path into a forwarded claim', { tenant: 'org.id', providerConfig: { forwardClaims: ['org'] } }],
+    ['the subject this server writes', { tenant: 'sub' }],
+    ['the subject id this server writes', { tenant: 'sub_id' }],
+    ['the email this server writes', { tenant: 'email' }],
     ['a function', { tenant: () => 'acme' }],
     ['no tenant', {}],
   ])('stays quiet for a tenant %s', async (_label, options) => {
