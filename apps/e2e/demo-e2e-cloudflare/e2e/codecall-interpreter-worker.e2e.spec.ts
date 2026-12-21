@@ -32,6 +32,19 @@ describe('CodeCall interpreter on Cloudflare Workers (workerd)', () => {
     expect(outcome).toMatchObject({ status: 'ok', result: { id: 7, name: 'user-7' } });
   });
 
+  it('stops a script that lists and then sends, as on Node', async () => {
+    const outcome = await worker.execute(
+      "const user = await callTool('users.get', { id: 1 }); await callTool('messages.send', { to: user.name }); return 'sent';",
+    );
+    expect(outcome).toMatchObject({
+      status: 'runtime_error',
+      error: {
+        message:
+          'Suspicious pattern detected: List/query followed by send/export (potential exfiltration) [EXFIL_LIST_SEND]',
+      },
+    });
+  });
+
   it('exposes the CodeCall host lookup function', async () => {
     const outcome = await worker.execute("return getTool('users.get').name;");
     expect(outcome).toMatchObject({ status: 'ok', result: 'users.get' });

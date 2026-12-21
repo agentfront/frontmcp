@@ -2,7 +2,7 @@
  * CodeCall's default `node-vm` runtime in a page (#1707). A browser bundler resolves the `browser` variant of
  * `#node-vm-enclave`, which imports `@enclave-vm/core/browser` with a literal specifier: the page bundle carries
  * Enclave's browser entry and neither the Node barrel nor `node:vm`, and its scripts run in Enclave's interpreter,
- * tool calls, host functions and the rapid-enumeration refusal included. The bundle runs from a temporary folder with
+ * tool calls, host functions and the tool-call sequence refusals included. The bundle runs from a temporary folder with
  * no node_modules, so only what it carries can run. A Worker bundle (`workerd`) keeps the Node variant and leaves the
  * browser entry out.
  *
@@ -28,6 +28,8 @@ import {
 
 const run = promisify(execFile);
 const fixture = resolve(fixtureDir, 'codecall-node-vm.ts');
+const SEQUENCE_REFUSAL =
+  'Suspicious pattern detected: List/query followed by send/export (potential exfiltration) [EXFIL_LIST_SEND]';
 
 interface Outcome {
   result?: { isError?: boolean; structuredContent?: Record<string, unknown> };
@@ -89,9 +91,21 @@ describe("CodeCall's node-vm runtime in the browser build", () => {
     expect(outcome.result?.structuredContent?.['trace']).toHaveLength(3);
   });
 
+  it('stops a script that lists and then sends, as on Node', async () => {
+    const outcome = await execute(
+      "const user = await callTool('users.get', { id: 1 }); await callTool('messages.send', { to: user.name }); return 'sent';",
+    );
+
+    expect(outcome.result?.structuredContent).toMatchObject({
+      status: 'runtime_error',
+      error: { message: SEQUENCE_REFUSAL },
+    });
+    expect(outcome.result?.structuredContent?.['trace']).toHaveLength(1);
+  });
+
   it("bundles Enclave's browser entry, without the Node barrel or node:vm", async () => {
     const page = await bundleForBrowser(fixture, DEFAULT_CONFIG_MODULES);
-    process.stdout.write(`create() + CodeCallPlugin + one tool: ${page.bytes.toLocaleString('en-US')} bytes\n`);
+    process.stdout.write(`create() + CodeCallPlugin + two tools: ${page.bytes.toLocaleString('en-US')} bytes\n`);
     const inputs = inputSizes(page.metafile).map(([input]) => input);
 
     expect(inputs).toContainEqual(expect.stringMatching(/node_modules\/@enclave-vm\/core\/esm\/browser\.mjs$/));

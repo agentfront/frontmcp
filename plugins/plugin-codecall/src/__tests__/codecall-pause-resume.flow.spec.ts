@@ -338,6 +338,27 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
   });
 
+  it('refuses corrected arguments the bulk-operation check matches, and keeps the run paused as it was', async () => {
+    const client = await open(serverConfig(options()), `bulk-${runtime}`);
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
+
+    const refused = await call(client, 'codecall.resume', { runId, arguments: { id: '*', cents: 5 } });
+
+    expect(refused).toMatchObject({
+      status: 'denied',
+      runId,
+      reason: 'Suspicious pattern detected: Bulk/batch operation detected [BULK_OPERATION]; the run was not resumed',
+    });
+    expect(called('orders.refund')).toBe(0);
+    const record = (await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId })).record;
+    expect(record).toMatchObject({ status: 'paused', pause: { call: { position: 3 } } });
+    expect(record.pause?.arguments).toBeUndefined();
+    expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 5 } })).toMatchObject({
+      status: 'ok',
+      result: { refund: { refunded: 5 } },
+    });
+  });
+
   it('pauses again when the resumed call is refused again, keeping the first start and the corrected arguments', async () => {
     const client = await open(serverConfig(options()), `again-${runtime}`);
     const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
