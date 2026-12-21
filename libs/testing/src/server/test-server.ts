@@ -11,6 +11,9 @@ import { pidIsAlive, reservePort } from './port-registry';
 
 // Longer than a FrontMCP server's own 10s shutdown deadline (#712)
 const SERVER_EXIT_TIMEOUT_MS = 12_000;
+// How long the server alone gets to exit on SIGTERM, then the processes it was started through to follow it
+const SERVER_TERM_TIMEOUT_MS = 5_000;
+const WRAPPER_EXIT_MS = 1_000;
 
 // Environment variable to enable debug output for all test servers
 const DEBUG_SERVER = process.env['DEBUG_SERVER'] === '1' || process.env['DEBUG'] === '1';
@@ -280,46 +283,47 @@ export class TestServer {
         return;
       }
 
-      // Kill entire process group to ensure all child processes exit
-      const pid = this.process.pid;
-      try {
-        if (pid !== undefined) {
-          process.kill(-pid, 'SIGTERM');
-        } else {
-          this.process.kill('SIGTERM');
-        }
-      } catch {
-        this.process.kill('SIGTERM');
+      const child = this.process;
+      const exitPromise = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+      const childExited = () => child.exitCode !== null || child.signalCode !== null;
+
+      // The server alone first: a wrapper such as the tsx CLI SIGKILLs a child that takes a relayed signal after 60 ms
+      if (serverPid !== undefined && pidIsAlive(serverPid)) {
+        signalIfRunning(serverPid, 'SIGTERM');
+        await Promise.race([exitPromise, waitForPidExit(serverPid, SERVER_TERM_TIMEOUT_MS)]);
+        if (!childExited()) await Promise.race([exitPromise, sleep(WRAPPER_EXIT_MS)]);
       }
 
-      // Wait for process to exit
-      const exitPromise = new Promise<void>((resolve) => {
-        if (this.process) {
-          this.process.once('exit', () => resolve());
-        } else {
-          resolve();
+      if (!childExited()) {
+        // Then the whole process group, for whatever is left
+        const pid = child.pid;
+        try {
+          if (pid !== undefined) {
+            process.kill(-pid, 'SIGTERM');
+          } else {
+            child.kill('SIGTERM');
+          }
+        } catch {
+          child.kill('SIGTERM');
         }
-      });
 
-      // Force kill after timeout (but still wait for actual exit)
-      const killTimeout = setTimeout(() => {
-        if (this.process) {
+        // Force kill after timeout (but still wait for actual exit)
+        const killTimeout = setTimeout(() => {
           this.log('Force killing server after timeout...');
-          const killPid = this.process.pid;
           try {
-            if (killPid !== undefined) {
-              process.kill(-killPid, 'SIGKILL');
+            if (pid !== undefined) {
+              process.kill(-pid, 'SIGKILL');
             } else {
-              this.process.kill('SIGKILL');
+              child.kill('SIGKILL');
             }
           } catch {
-            this.process.kill('SIGKILL');
+            child.kill('SIGKILL');
           }
-        }
-      }, 5000);
+        }, 5000);
 
-      await exitPromise;
-      clearTimeout(killTimeout);
+        await exitPromise;
+        clearTimeout(killTimeout);
+      }
       this.process = null;
       await this.waitForServerGone(serverPid);
       this.log('Server stopped');
@@ -614,6 +618,12 @@ export class TestServer {
  */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Wait until a process has exited, or the timeout has passed. */
+async function waitForPidExit(pid: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (pidIsAlive(pid) && Date.now() < deadline) await sleep(50);
 }
 
 /**

@@ -34,10 +34,14 @@ describe('credential values in tool results', () => {
 
   const warnings = () => server.getLogs().filter((line) => line.includes(WARNING));
 
-  /** Call a tool and answer its result with the warnings the call logged. */
-  async function call(tool: string) {
+  /** Call a tool and answer its result with the warnings the call logged, which can reach the logs after its answer. */
+  async function call(tool: string, warningsExpected = 1) {
     const before = warnings().length;
     const result = await client.tools.call(tool, {});
+    const deadline = Date.now() + (warningsExpected > 0 ? 5_000 : 300);
+    while (warnings().length - before < Math.max(warningsExpected, 1) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     return { result, logged: warnings().slice(before) };
   }
 
@@ -77,7 +81,7 @@ describe('credential values in tool results', () => {
   });
 
   it('serializes what get() returned redacted, so there is nothing left to replace', async () => {
-    const { result, logged } = await call('serialize-credential');
+    const { result, logged } = await call('serialize-credential', 0);
 
     expect(result).toBeSuccessful();
     expect(result).toHaveTextContent('[REDACTED]');
