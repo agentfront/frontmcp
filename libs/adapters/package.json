@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/adapters",
-  "version": "2.0.0",
+  "version": "2.0.0-rc.1",
   "description": "FrontMCP adapters: turn an OpenAPI spec into MCP tools (OpenapiAdapter)",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/adapters/openapi",
@@ -70,14 +70,14 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@frontmcp/auth": "2.0.0",
-    "@frontmcp/di": "2.0.0",
-    "@frontmcp/sdk": "2.0.0",
-    "@frontmcp/utils": "2.0.0",
+    "@frontmcp/auth": "2.0.0-rc.1",
+    "@frontmcp/di": "2.0.0-rc.1",
+    "@frontmcp/sdk": "2.0.0-rc.1",
+    "@frontmcp/utils": "2.0.0-rc.1",
     "mcp-from-openapi": "2.11.0",
     "openapi-spec": "^1.0.0"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "2.0.0"
+    "@frontmcp/lazy-zod": "2.0.0-rc.1"
   }
 }

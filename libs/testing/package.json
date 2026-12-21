@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/testing",
-  "version": "2.0.0",
+  "version": "2.0.0-rc.1",
   "description": "End-to-end testing for FrontMCP servers: Jest fixtures with a connected MCP client, MCP matchers, JWT and OAuth mocks, and HTTP mocking",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/testing",
@@ -98,9 +98,9 @@
     "./esm": null
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "2.0.0",
-    "@frontmcp/sdk": "2.0.0",
-    "@frontmcp/ui": "2.0.0",
+    "@frontmcp/lazy-zod": "2.0.0-rc.1",
+    "@frontmcp/sdk": "2.0.0-rc.1",
+    "@frontmcp/ui": "2.0.0-rc.1",
     "@jest/globals": "^30.0.0",
     "@playwright/test": "^1.40.0",
     "jest": "^30.0.0"
@@ -123,9 +123,9 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@frontmcp/auth": "2.0.0",
-    "@frontmcp/protocol": "2.0.0",
-    "@frontmcp/utils": "2.0.0",
+    "@frontmcp/auth": "2.0.0-rc.1",
+    "@frontmcp/protocol": "2.0.0-rc.1",
+    "@frontmcp/utils": "2.0.0-rc.1",
     "@modelcontextprotocol/client": "^2.5.0",
     "@swc/core": "~1.16.31",
     "@swc/jest": "^0.2.39",

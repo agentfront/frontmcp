@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/edge",
-  "version": "2.0.0",
+  "version": "2.0.0-rc.1",
   "description": "Run a FrontMCP MCP server on Cloudflare Workers / V8 isolates from a plain config — no decorators, no build step",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -49,12 +49,12 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@frontmcp/utils": "2.0.0",
+    "@frontmcp/utils": "2.0.0-rc.1",
     "@modelcontextprotocol/client": "^2.5.0"
   },
   "peerDependencies": {
-    "@frontmcp/plugin-skilled-openapi": "2.0.0",
-    "@frontmcp/sdk": "2.0.0"
+    "@frontmcp/plugin-skilled-openapi": "2.0.0-rc.1",
+    "@frontmcp/sdk": "2.0.0-rc.1"
   },
   "peerDependenciesMeta": {
     "@frontmcp/plugin-skilled-openapi": {
