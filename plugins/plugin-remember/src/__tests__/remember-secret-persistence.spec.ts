@@ -439,6 +439,7 @@ describe('remember.secret-persistence', () => {
       expect(writeFile).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('no file system'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('encryption.customKey'));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('REMEMBER_SECRET'));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('after a reload or restart'));
       warn.mockRestore();

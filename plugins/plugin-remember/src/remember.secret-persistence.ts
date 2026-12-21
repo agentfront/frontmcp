@@ -314,8 +314,8 @@ export async function getOrCreatePersistedSecret(options?: SecretPersistenceOpti
         console.warn(
           '[RememberSecretPersistence] No REMEMBER_SECRET (or MCP_MEMORY_SECRET / MCP_SESSION_SECRET) is set and ' +
             'this runtime has no file system, so a random in-memory secret is used. Encrypted memory will be ' +
-            'unreadable after a reload or restart and by other instances sharing the store. Set REMEMBER_SECRET to ' +
-            'keep it.',
+            'unreadable after a reload or restart and by other instances sharing the store. Set REMEMBER_SECRET, or ' +
+            "the plugin's encryption.customKey where the runtime has no environment variables, to keep it.",
         );
       } else {
         console.warn(
