@@ -11,7 +11,15 @@ import {
   type AgentToolDefinition,
   type FrontMcpLogger,
 } from '../common';
-import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, isPublicError, McpError } from '../errors';
+import {
+  AgentLlmError,
+  AgentLoopExceededError,
+  AgentTimeoutError,
+  isClientFacingError,
+  isPublicError,
+  McpError,
+  toMcpError,
+} from '../errors';
 import { detachableAbortController } from '../utils/abort.utils';
 
 // ============================================================================
@@ -721,10 +729,12 @@ export class AgentExecutionLoop {
 
 /**
  * What the model reads of a failed tool call: a public error's public message, which carries what a direct call is
- * told (an `InvalidInputError` adds the issues its arguments had), or the message of any other error.
+ * told (an `InvalidInputError` adds the issues its arguments had), or the message of any other error. An authorities
+ * refusal or a guard error reads as the MCP error a direct `tools/call` caller gets (a refusal names the entry only).
  */
 function toolErrorMessage(error: Error): string {
-  return isPublicError(error) ? error.getPublicMessage() : error.message;
+  const answering = isClientFacingError(error) ? toMcpError(error) : error;
+  return isPublicError(answering) ? answering.getPublicMessage() : answering.message;
 }
 
 /** The fields of a streamed tool call that the chunk sets: a later chunk adds to an earlier one. */

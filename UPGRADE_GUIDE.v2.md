@@ -1434,8 +1434,9 @@ answer, or expects a `completion/complete` the caller's `authorities` refuse to 
 `rg -n 'deniedBy|denial|entryType|entryName|AUTHORITY_DENIED'`.
 
 **Change:** the answer now names the entry only (`Access denied to Tool "<name>"`), with `requiredScopes` when
-`authorities.scopeMapping` names them; the reason is in the server log. A refused completion answers
-`{ completion: { values: [] } }`. Read `requiredScopes`, or nothing.
+`authorities.scopeMapping` names them; the reason is in the server log. An `@Agent`'s model reads a refused tool of
+the agent the same way. A refused completion answers `{ completion: { values: [] } }`. Read `requiredScopes`, or
+nothing.
 
 **Verify:** the authorities tests pass, and a refused call's `_meta` has `code` and no `deniedBy`.
 
