@@ -59,7 +59,8 @@ describe('Provider lifecycle E2E', () => {
       await server.stop();
     }
 
-    expect(await readJournal(journal)).toEqual(ALL_PHASES);
+    // stop() can return once the port closes, before the shutdown hooks have written the journal
+    expect(await waitForPhase(journal, 'shutdown:journal')).toEqual(ALL_PHASES);
   });
 
   it('over stdio: readies the providers once connected, and shuts them down in reverse order on SIGTERM', async () => {
