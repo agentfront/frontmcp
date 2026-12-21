@@ -294,36 +294,30 @@ export class TestServer {
         if (!childExited()) await Promise.race([exitPromise, sleep(WRAPPER_EXIT_MS)]);
       }
 
-      if (!childExited()) {
-        // Then the whole process group, for whatever is left
-        const pid = child.pid;
+      // Then the whole process group, for whatever is left, even once the shell has exited
+      const pid = child.pid;
+      const signalGroup = (signal: NodeJS.Signals): void => {
         try {
           if (pid !== undefined) {
-            process.kill(-pid, 'SIGTERM');
+            process.kill(-pid, signal);
           } else {
-            child.kill('SIGTERM');
+            child.kill(signal);
           }
         } catch {
-          child.kill('SIGTERM');
+          child.kill(signal);
         }
+      };
+      signalGroup('SIGTERM');
 
-        // Force kill after timeout (but still wait for actual exit)
-        const killTimeout = setTimeout(() => {
-          this.log('Force killing server after timeout...');
-          try {
-            if (pid !== undefined) {
-              process.kill(-pid, 'SIGKILL');
-            } else {
-              child.kill('SIGKILL');
-            }
-          } catch {
-            child.kill('SIGKILL');
-          }
-        }, 5000);
+      // Force kill after timeout (but still wait for actual exit)
+      const killTimeout = setTimeout(() => {
+        this.log('Force killing server after timeout...');
+        signalGroup('SIGKILL');
+      }, 5000);
 
-        await exitPromise;
-        clearTimeout(killTimeout);
-      }
+      // An exited shell's 'exit' event has already fired
+      await (childExited() ? waitForGroupExit(pid, SERVER_TERM_TIMEOUT_MS + WRAPPER_EXIT_MS) : exitPromise);
+      clearTimeout(killTimeout);
       this.process = null;
       await this.waitForServerGone(serverPid);
       this.log('Server stopped');
@@ -618,6 +612,20 @@ export class TestServer {
  */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Wait until no process is left in a process group, or the timeout has passed (POSIX). */
+async function waitForGroupExit(groupId: number | undefined, timeoutMs: number): Promise<void> {
+  if (groupId === undefined || process.platform === 'win32') return;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(-groupId, 0);
+    } catch {
+      return;
+    }
+    await sleep(50);
+  }
 }
 
 /** Wait until a process has exited, or the timeout has passed. */
