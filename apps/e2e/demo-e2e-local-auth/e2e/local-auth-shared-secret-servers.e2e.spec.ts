@@ -4,7 +4,8 @@
  * Local mode on a listener that accepts any Host from the network needs a configured address: without one it refuses
  * to start (BC2-170). With FRONTMCP_PUBLIC_URL each server serves its own tokens, replicas (one URL, one name) serve
  * each other's, and a server refuses another server's token, as does a server with allowed hosts, also when the other
- * server issued that token for its address (BC2-211).
+ * server issued that token for its address (BC2-211). Servers that set the same `local.issuer` serve only the tokens
+ * issued for their own address.
  */
 import { spawn } from 'node:child_process';
 import * as http from 'node:http';
@@ -218,5 +219,27 @@ describe('local auth servers sharing JWT_SECRET on a routable bind', () => {
     expect(await initializeStatus(siblingOfC, tokenS, C_HOST)).toBe(200);
     expect(await initializeStatus(serverC, tokenS, C_HOST)).toBe(401);
     expect(await initializeStatus(serverC, tokenS, `localhost:${serverC.info.port}`)).toBe(401);
+  });
+});
+
+describe('local auth servers that set the same local.issuer', () => {
+  let first: TestServer;
+  let second: TestServer;
+
+  beforeAll(async () => {
+    const port = await freePort();
+    const env = { LOCAL_ISSUER: `http://localhost:${port}` };
+    [first, second] = await startAll([startServer('Server P', env, port), startServer('Server P', env)]);
+  }, 120000);
+
+  afterAll(async () => {
+    await Promise.all([first, second].map((server) => server?.stop()));
+  });
+
+  it('each serves only the tokens issued for its own address', async () => {
+    const token = await signIn(first, 'e2e-shared-issuer');
+
+    expect(await initializeStatus(first, token, `localhost:${first.info.port}`)).toBe(200);
+    expect(await initializeStatus(second, token, `localhost:${second.info.port}`)).toBe(401);
   });
 });

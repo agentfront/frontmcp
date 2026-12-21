@@ -280,4 +280,14 @@ describe('tokens issued through the fetch handler are bound to the address they 
     expect(decodeJwtPayload(token)['aud']).toBe(DESK);
     expect(await callWhoAmI(server, DESK, token)).toBe(200);
   });
+
+  it('with local.issuer naming the address, serves the token only at that address', async () => {
+    const server = await serverWith(localAuth({ local: { issuer: DESK } }));
+
+    const token = await signIn(server, DESK);
+
+    expect(decodeJwtPayload(token)['aud']).toBe(DESK);
+    expect(await callWhoAmI(server, DESK, token)).toBe(200);
+    expect(await callWhoAmI(server, BILLING, token)).toBe(401);
+  });
 });
