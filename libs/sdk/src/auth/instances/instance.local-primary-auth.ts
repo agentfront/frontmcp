@@ -7,6 +7,7 @@ import {
   createSecureStore,
   createTokenStorageAdapter,
   DcrClientRegistry,
+  decodeJwtPayloadSafe,
   deriveAuthorizationId,
   detectPrincipal,
   discoversRemoteEndpoints,
@@ -56,6 +57,7 @@ import {
   verifyClientAssertion,
   verifyDpopProof,
   verifyPkce,
+  WAG_GRANT_PROFILE,
   WagRegistry,
   wagRegistryMacKey,
   type AssertionGrantsOptions,
@@ -1070,6 +1072,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       requestHostListed: isHostListed(requestIssuer, allowedHosts),
       production: isProduction(),
     });
+  }
+
+  /** Whether this server redeems assertion grants and the token's `gty` names one; verification checks the claim. */
+  isAssertionGrantToken(token: string): boolean {
+    if (!this.assertionGrantsOptions) return false;
+    const gty = decodeJwtPayloadSafe(token)?.['gty'];
+    return gty === JWT_BEARER_GRANT_TYPE || gty === WAG_GRANT_PROFILE;
   }
 
   /** The resource an assertion grant's token is for: the request's resource, on the pinned issuer's origin if pinned. */
@@ -2636,6 +2645,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const accessToken = await new SignJWT({
       sub: subject,
       client_id: request.clientId,
+      gty: JWT_BEARER_GRANT_TYPE,
       scope: scopes.join(' '),
       ...(claims.email !== undefined && { email: claims.email }),
       ...(claims.name !== undefined && { name: claims.name }),
