@@ -719,12 +719,11 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       // transparent mode (so the check doesn't depend on the Host header).
       const configuredAudience = isOrchestratedMode(authOptions) ? authOptions.expectedAudience : undefined;
       const requestResource = computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase);
-      // With auth.assertionGrants, a grant's token names this resource on the pinned issuer's origin, as the token endpoint issued it
+      // An assertion grant's token names this resource on the pinned issuer's origin, as the token endpoint issued it
       const grantAuth = auth as Partial<LocalPrimaryAuth>;
-      const grantResource =
-        grantAuth.assertionGrantsOptions === undefined
-          ? undefined
-          : grantAuth.assertionGrantResource?.(this.rawInput.request);
+      const grantResource = grantAuth.isAssertionGrantToken?.(token)
+        ? grantAuth.assertionGrantResource?.(this.rawInput.request)
+        : undefined;
       const resource =
         grantResource === undefined || grantResource === requestResource
           ? requestResource
