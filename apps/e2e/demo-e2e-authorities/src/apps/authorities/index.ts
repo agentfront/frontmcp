@@ -2,6 +2,7 @@ import { App } from '@frontmcp/sdk';
 
 import AdminRelayAgent from './agents/admin-relay.agent';
 import SeatCountAgent from './agents/seat-count.agent';
+import TriageAgent from './agents/triage.agent';
 import { ForwardTenantPlugin } from './plugins/forward-tenant.plugin';
 import SeatRewritePlugin from './plugins/seat-rewrite.plugin';
 import TicketHintPlugin from './plugins/ticket-hint.plugin';
@@ -37,7 +38,7 @@ import TenantScopedTool from './tools/tenant-scoped.tool';
     AuditedExportTool,
     AuditedExportGuardRunsTool,
   ],
-  agents: [AdminRelayAgent, SeatCountAgent],
+  agents: [AdminRelayAgent, SeatCountAgent, TriageAgent],
   resources: [AdminConfigResource, PublicInfoResource],
   prompts: [EscalationBriefPrompt, AdminBriefingPrompt],
   routes: [TenantReportRoute],

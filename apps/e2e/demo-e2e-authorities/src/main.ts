@@ -37,6 +37,7 @@ const authConfig =
     },
     profiles: {
       admin: { roles: { any: ['admin', 'superadmin'] } },
+      agent: { roles: { any: ['agent', 'admin'] } },
       authenticated: {
         attributes: { conditions: [{ path: 'user.sub', op: 'exists', value: true }] },
       },
