@@ -766,10 +766,14 @@ await server.callTool('codecall.execute', { script: "return await callTool('user
   the page bundle carries Enclave's browser entry and neither the Node barrel nor `node:vm`.
 - Scripts run in an `Enclave` with `InterpreterAdapter` as its `sandboxAdapter`. Validation, the transform, `getTool`,
   `mcpLog` and `mcpNotify`, tool namespaces, the sidecar, the console, review and replay work as on Node.
-- A `sandboxAdapter` replaces the double VM's parent realm, so CodeCall applies the rapid-enumeration check itself:
-  `vm.rapidEnumerationThreshold` and `vm.rapidEnumerationOverrides`, over the last 5 seconds, with the same
-  `[RAPID_ENUMERATION]` refusal. The double VM's other checks (its operation rate limit and its other sequence
-  detectors) need `node:vm` and don't apply in a page.
+- A `sandboxAdapter` replaces the double VM's parent realm, so CodeCall applies Enclave's tool-call sequence checks
+  itself, before each call and in Enclave's order: `[EXFIL_LIST_SEND]`, `[RAPID_ENUMERATION]` (with
+  `vm.rapidEnumerationThreshold` and `vm.rapidEnumerationOverrides`, over the last 5 seconds), `[CREDENTIAL_EXFIL]`,
+  `[BULK_OPERATION]` and `[DELETE_AFTER_ACCESS]`, each refused as `SUSPICIOUS_SEQUENCE` with Enclave's message, and
+  replayed calls judged by their recorded times. `[RAPID_ENUMERATION]` is applied as `vm.runtime: 'interpreter'`
+  applies it, with its shorter message (`Rapid enumeration of resources`). The double VM's operation rate limit needs
+  `node:vm` and doesn't apply in a page. `vm.runtime: 'interpreter'` applies the same sequence checks through
+  Enclave's runner.
 - The interpreter budgets (`vm.maxInterpreterSteps` and the others above) still need `vm.runtime: 'interpreter'`; with
   `'node-vm'` in a page, the interpreter uses Enclave's own defaults.
 - Stores on Redis or SQLite are refused at startup in a page, as for every plugin; keep `runs`, `keep`, `budgets` and

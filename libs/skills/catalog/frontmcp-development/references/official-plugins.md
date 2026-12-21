@@ -173,8 +173,9 @@ default) is Enclave's sandbox on Node's `vm` module on Node, and an explicit `'n
 `frontmcp build --target cloudflare` bundle is refused when the plugin starts (`nodejs_compat` only stubs `node:vm`).
 In a browser build (a bundler with the `browser` condition) `'node-vm'` loads `@enclave-vm/core/browser` and runs
 scripts in Enclave's interpreter (`InterpreterAdapter` as the `sandboxAdapter`), so a page's `create()` server runs
-CodeCall with no option to change. CodeCall applies the rapid-enumeration check there itself; the double VM's operation
-rate limit and other sequence detectors need `node:vm` and don't apply in a page.
+CodeCall with no option to change. CodeCall applies Enclave's tool-call sequence checks there itself (`EXFIL_LIST_SEND`,
+`RAPID_ENUMERATION` with its threshold and overrides, `CREDENTIAL_EXFIL`, `BULK_OPERATION`, `DELETE_AFTER_ACCESS`), with
+Enclave's refusal messages; the double VM's operation rate limit needs `node:vm` and doesn't apply in a page.
 `'interpreter'`, Enclave's validated AgentScript interpreter, runs on Node and in Cloudflare Workers with
 `nodejs_compat`, with `@enclave-vm/core` 2.20.0 or later (a dependency of the plugin); if an older Enclave resolves,
 execution fails closed. Select it explicitly in a Worker build. Its budgets,

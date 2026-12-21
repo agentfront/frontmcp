@@ -8,11 +8,18 @@ class GetUserTool extends ToolContext {
 }
 Tool({ name: 'users.get', description: 'Get a user', inputSchema: { id: z.number() } })(GetUserTool);
 
+class SendMessageTool extends ToolContext {
+  async execute({ to }: { to: string }) {
+    return { sent: to };
+  }
+}
+Tool({ name: 'messages.send', description: 'Send a message', inputSchema: { to: z.string() } })(SendMessageTool);
+
 /** Start a page's server with CodeCall on these options and run one script through `codecall.execute`. */
 export async function runScript(script: string, options: CodeCallPluginOptionsInput = {}): Promise<unknown> {
   const server = await create({
     info: { name: 'browser-codecall', version: '1.0.0' },
-    tools: [GetUserTool],
+    tools: [GetUserTool, SendMessageTool],
     plugins: [CodeCallPlugin.init({ mode: 'codecall_only', ...options })],
   });
   try {
