@@ -1,6 +1,6 @@
 {
   "name": "frontmcp",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0-rc.2",
   "description": "The FrontMCP CLI: create, run, test and build MCP servers, and install FrontMCP skills for coding agents",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/cli",
@@ -37,9 +37,9 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
-    "@frontmcp/lazy-zod": "2.0.0-rc.1",
-    "@frontmcp/skills": "2.0.0-rc.1",
-    "@frontmcp/utils": "2.0.0-rc.1",
+    "@frontmcp/lazy-zod": "2.0.0-rc.2",
+    "@frontmcp/skills": "2.0.0-rc.2",
+    "@frontmcp/utils": "2.0.0-rc.2",
     "@rspack/core": "^2.3.7",
     "commander": "^15.1.0",
     "esbuild": "^0.28.2",

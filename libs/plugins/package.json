@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/plugins",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0-rc.2",
   "description": "Meta-package that installs and re-exports the FrontMCP cache, CodeCall, dashboard and Remember plugins",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/plugins",
@@ -51,15 +51,15 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@frontmcp/plugin-cache": "2.0.0-rc.1",
-    "@frontmcp/plugin-codecall": "2.0.0-rc.1",
-    "@frontmcp/plugin-dashboard": "2.0.0-rc.1",
-    "@frontmcp/plugin-remember": "2.0.0-rc.1"
+    "@frontmcp/plugin-cache": "2.0.0-rc.2",
+    "@frontmcp/plugin-codecall": "2.0.0-rc.2",
+    "@frontmcp/plugin-dashboard": "2.0.0-rc.2",
+    "@frontmcp/plugin-remember": "2.0.0-rc.2"
   },
   "peerDependencies": {
-    "@frontmcp/sdk": "2.0.0-rc.1"
+    "@frontmcp/sdk": "2.0.0-rc.2"
   },
   "devDependencies": {
-    "@frontmcp/sdk": "2.0.0-rc.1"
+    "@frontmcp/sdk": "2.0.0-rc.2"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/plugin-cache",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0-rc.2",
   "description": "Cache plugin for FrontMCP: answers repeated tool calls from memory, Redis or Upstash instead of running the tool again",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -50,8 +50,8 @@
     }
   },
   "dependencies": {
-    "@frontmcp/sdk": "2.0.0-rc.1",
-    "@frontmcp/utils": "2.0.0-rc.1",
+    "@frontmcp/sdk": "2.0.0-rc.2",
+    "@frontmcp/utils": "2.0.0-rc.2",
     "ioredis": "^6.2.0"
   },
   "devDependencies": {
