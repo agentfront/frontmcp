@@ -257,9 +257,10 @@ With encryption on (the default), each value is encrypted with AES-256-GCM, with
 server secret and the scope's identity. The server secret is `encryption.customKey` when you set it, otherwise:
 
 1. `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` or `MCP_SESSION_SECRET` from the environment.
-2. Outside production (`NODE_ENV` isn't `production`): a secret the plugin generates and saves to
-   `.frontmcp/remember-secret.json`. Keep `.frontmcp/` out of version control.
-3. In production: a random secret for this process, with a warning. Values can't be read after a restart, or by
+2. Outside production (`NODE_ENV` isn't `production`), where there is a file system: a secret the plugin generates and
+   saves to `.frontmcp/remember-secret.json`. Keep `.frontmcp/` out of version control.
+3. In production, or where there is no file system (a browser, a Web Worker, an edge runtime such as Cloudflare
+   Workers): a random secret for this process, with a warning. Values can't be read after a reload or restart, or by
    another instance.
 
 Set `REMEMBER_SECRET`, or `encryption.customKey`, to the same value on every instance that shares a store.
