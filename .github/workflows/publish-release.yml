@@ -328,6 +328,17 @@ jobs:
           PROJECTS=$(echo "$PROJECTS_JSON" | jq -r 'join(",")')
           npx nx run-many --targets=build --projects="$PROJECTS" --parallel=5
 
+      # demo-e2e-browser-bundle's test target runs its page in Chromium with Playwright, as in push.yml
+      - name: Install Chromium for Playwright (pre-release gate)
+        if: ${{ (inputs.run_e2e == true || inputs.run_e2e == 'true') && steps.version.outputs.is_prerelease == 'true' }}
+        run: |
+          sudo apt-get update
+          npx playwright install --with-deps chromium || {
+            echo "::warning::Installing Chromium failed; refreshing the package lists and trying once more"
+            sudo apt-get update
+            npx playwright install --with-deps chromium
+          }
+
       - name: Run E2E tests (pre-release gate)
         if: ${{ (inputs.run_e2e == true || inputs.run_e2e == 'true') && steps.version.outputs.is_prerelease == 'true' }}
         run: |
