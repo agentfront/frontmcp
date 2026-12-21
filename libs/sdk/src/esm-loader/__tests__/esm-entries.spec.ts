@@ -261,7 +261,7 @@ describe('per-entry .esm() loading', () => {
       logging: { level: LogLevel.Off },
     });
 
-    await expect(startup).rejects.toThrow('Tool "janitor:purge" declare');
+    await expect(startup).rejects.toThrow('Tool "janitor.purge" declare');
   });
 
   it("loads an entry in a channel's tools", async () => {

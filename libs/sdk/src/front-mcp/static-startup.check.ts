@@ -209,7 +209,7 @@ function collectStaticEntries(config: FrontMcpConfigInput | FrontMcpConfigType):
           : { agentKeys };
       for (const toolItem of record.metadata.tools ?? []) {
         const toolRecord = tryNormalize(() => normalizeTool(toolItem));
-        if (toolRecord) add(`Tool "${agentName}:${toolRecord.metadata.name}"`, toolRecord.metadata, toolReachInAgent);
+        if (toolRecord) add(`Tool "${agentName}.${toolRecord.metadata.name}"`, toolRecord.metadata, toolReachInAgent);
       }
     }
     // `skills:filter` runs every hook for every skill.
