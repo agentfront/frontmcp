@@ -15,12 +15,15 @@ import {
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   authorizePath,
+  callToolWithToken,
   CookieJar,
   decodeJwtPayload,
   disposeServers,
+  exchangeCode,
   httpGet,
   inputValue,
   postForm,
+  redirectParams,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 
@@ -154,6 +157,7 @@ describe('ID-JAG grant (SEP-990)', () => {
     expect(decodeJwtPayload(accessToken)).toMatchObject({
       sub: 'acme:U019488227',
       client_id: AGENT_ID,
+      gty: JWT_BEARER_GRANT_TYPE,
       email: 'dana@acme.example',
       iss: ISSUER,
       aud: ISSUER,
@@ -545,6 +549,40 @@ describe('the issuer an assertion names', () => {
     expect(onOtherHost.status).toBe(200);
     expect(decodeJwtPayload(onPinnedHost.body['access_token'] as string)['aud']).toBe(ISSUER);
     expect(decodeJwtPayload(onOtherHost.body['access_token'] as string)['aud']).toBe(ISSUER);
+  });
+
+  it("with local.issuer pinned, serves a grant's token on any Host and a signed-in token on its own", async () => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    const server = await serverWith({ authenticate: async () => ({ ok: true, sub: 'dana' }) });
+    const redirectUri = 'http://127.0.0.1:5555/cb';
+    const grantToken = (await redeem(server, await idJag(), {}, {}, 'other.example')).body['access_token'] as string;
+    const browser = new CookieJar();
+    const page = await httpGet(
+      server.handler,
+      authorizePath({ client_id: 'desktop-app', redirect_uri: redirectUri, state: 'st' }),
+      HOST,
+      {},
+      browser,
+    );
+    const callback = await postForm(
+      server.handler,
+      '/oauth/callback',
+      { pending_auth_id: inputValue(await page.text(), 'pending_auth_id') ?? '' },
+      HOST,
+      { origin: ISSUER },
+      browser,
+    );
+    const code = redirectParams(callback).get('code') ?? '';
+    const signedIn = (await exchangeCode(server.handler, { code, clientId: 'desktop-app', redirectUri }, HOST)).body[
+      'access_token'
+    ] as string;
+
+    expect(decodeJwtPayload(grantToken)).toMatchObject({ aud: ISSUER, gty: JWT_BEARER_GRANT_TYPE });
+    expect(decodeJwtPayload(signedIn)).toMatchObject({ aud: ISSUER });
+    expect(decodeJwtPayload(signedIn)).not.toHaveProperty('gty');
+    expect((await callToolWithToken(server.handler, 'whoami', grantToken, 'other.example')).status).toBe(200);
+    expect((await callToolWithToken(server.handler, 'whoami', signedIn, HOST)).status).toBe(200);
+    expect((await callToolWithToken(server.handler, 'whoami', signedIn, 'other.example')).status).toBe(401);
   });
 
   it('accepts its own token on an MCP request that reached it over http behind a TLS proxy it does not trust', async () => {

@@ -287,6 +287,58 @@ async function signInStatus(origin: string, username: string): Promise<number> {
   return (await fetch(callback, { redirect: 'manual', headers: { cookie } })).status;
 }
 
+/** Sign a person in on the login page as `username`, as a browser does, and return the access token for the code. */
+async function signInToken(origin: string, username: string): Promise<string> {
+  const verifier = generateCodeVerifier();
+  const authorize = new URL(`${origin}/oauth/authorize`);
+  authorize.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: 'desk-app',
+    redirect_uri: 'http://127.0.0.1:5555/cb',
+    code_challenge: sha256Base64url(verifier),
+    code_challenge_method: 'S256',
+  }).toString();
+  const page = await fetch(authorize, { redirect: 'manual' });
+  const pendingAuthId = (await page.text()).match(/name="pending_auth_id"\s+value="([^"]+)"/)?.[1] ?? '';
+  const cookie = page.headers
+    .getSetCookie()
+    .map((setCookie) => setCookie.split(';')[0])
+    .join('; ');
+  const callback = new URL(`${origin}/oauth/callback`);
+  callback.search = new URLSearchParams({ pending_auth_id: pendingAuthId, username }).toString();
+  const redirect = await fetch(callback, { redirect: 'manual', headers: { cookie } });
+  const code = new URL(redirect.headers.get('location') ?? origin).searchParams.get('code') ?? '';
+  const tokens = await fetch(`${origin}/oauth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      client_id: 'desk-app',
+      redirect_uri: 'http://127.0.0.1:5555/cb',
+      code_verifier: verifier,
+    }).toString(),
+  });
+  expect(tokens.status).toBe(200);
+  return ((await tokens.json()) as { access_token: string }).access_token;
+}
+
+/** The status of an MCP initialize sent to `origin` with `token`, naming `host` in the Host header. */
+async function initializeStatus(origin: string, host: string, token: string): Promise<number> {
+  const body = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1.0.0' } },
+  });
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    authorization: `Bearer ${token}`,
+  };
+  return (await postWithHost(`${origin}/`, host, headers, body)).status;
+}
+
 /** GET `url` with the Host header set to `host`, which fetch does not let a caller set, and its JSON body. */
 function getWithHost(url: string, host: string): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
@@ -367,6 +419,25 @@ describe('ID-JAG on a server whose issuer local.issuer pins', () => {
       Buffer.from(String(redeemed.body['access_token']).split('.')[1], 'base64url').toString(),
     ) as Record<string, unknown>;
     expect(payload).toMatchObject({ iss: localIssuer, aud: localIssuer });
+  });
+
+  it("serves a grant's token on another Host, and a signed-in token on its own Host only", async () => {
+    const localIssuer = pinnedByIssuer.info.baseUrl;
+    const assertion = await signIdJag({ aud: localIssuer, scope: 'chat.read' });
+    const basicAuth = `Basic ${Buffer.from(`${AGENT_ID}:${AGENT_SECRET}`).toString('base64')}`;
+    const redeemed = await postWithHost(
+      `${localIssuer}/oauth/token`,
+      'other.example',
+      { 'content-type': 'application/x-www-form-urlencoded', authorization: basicAuth },
+      new URLSearchParams({ grant_type: JWT_BEARER_GRANT_TYPE, assertion }).toString(),
+    );
+    const grantToken = String(redeemed.body['access_token']);
+    const signedIn = await signInToken(localIssuer, 'dana');
+    const ownHost = new URL(localIssuer).host;
+
+    expect(await initializeStatus(localIssuer, 'other.example', grantToken)).toBe(200);
+    expect(await initializeStatus(localIssuer, ownHost, signedIn)).toBe(200);
+    expect(await initializeStatus(localIssuer, 'other.example', signedIn)).toBe(401);
   });
 
   it('keeps the pinned audience when the request names its Host with an explicit default port', async () => {
