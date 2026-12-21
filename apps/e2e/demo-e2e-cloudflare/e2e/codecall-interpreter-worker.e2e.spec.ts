@@ -45,6 +45,17 @@ describe('CodeCall interpreter on Cloudflare Workers (workerd)', () => {
     });
   });
 
+  it('calls a function given to Array.from, and names a mistake as Node does', async () => {
+    expect(await worker.execute('return Array.from({ length: 3 }, (_, index) => index * 2);')).toMatchObject({
+      status: 'ok',
+      result: [0, 2, 4],
+    });
+    expect(await worker.execute('const user = {}; return user.manager.name;')).toMatchObject({
+      status: 'runtime_error',
+      error: { name: 'TypeError', message: "Cannot read properties of undefined (reading 'name')" },
+    });
+  });
+
   it('exposes the CodeCall host lookup function', async () => {
     const outcome = await worker.execute("return getTool('users.get').name;");
     expect(outcome).toMatchObject({ status: 'ok', result: 'users.get' });
