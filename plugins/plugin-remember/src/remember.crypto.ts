@@ -49,8 +49,8 @@ type ScopeKeySource =
  */
 async function getBaseSecret(): Promise<string> {
   // Check environment variables first
-  const envSecret =
-    process.env['REMEMBER_SECRET'] || process.env['MCP_MEMORY_SECRET'] || process.env['MCP_SESSION_SECRET'];
+  const env: Record<string, string | undefined> = typeof process === 'undefined' ? {} : process.env;
+  const envSecret = env['REMEMBER_SECRET'] || env['MCP_MEMORY_SECRET'] || env['MCP_SESSION_SECRET'];
 
   if (envSecret) {
     return envSecret;

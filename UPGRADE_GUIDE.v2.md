@@ -451,8 +451,9 @@ before the tool has an output, such as a cache that answers with a stored output
 `A hook answered tool "..." with ctx.respond()` once.
 
 **Change:** such an answer is now the tool's output: checked against `outputSchema` and sent as `content` and
-`structuredContent`. Answer with the tool's output value, or with a complete result that has a `content` array, which
-is sent as it is. Delete `future.finalizeHookAnswers`.
+`structuredContent`. Answer with the tool's output value, or with a complete result that has a `content` array; on a tool
+with an object `outputSchema` that result also needs matching `structuredContent`, unless `validateStructuredContent`
+is `'warn'`. Delete `future.finalizeHookAnswers`.
 
 ```ts
 // 2.0: the client gets structuredContent { id: 'T-1', status: 'open' }
@@ -1434,8 +1435,9 @@ answer, or expects a `completion/complete` the caller's `authorities` refuse to 
 `rg -n 'deniedBy|denial|entryType|entryName|AUTHORITY_DENIED'`.
 
 **Change:** the answer now names the entry only (`Access denied to Tool "<name>"`), with `requiredScopes` when
-`authorities.scopeMapping` names them; the reason is in the server log. A refused completion answers
-`{ completion: { values: [] } }`. Read `requiredScopes`, or nothing.
+`authorities.scopeMapping` names them; the reason is in the server log. An `@Agent`'s model reads a refused tool of
+the agent the same way. A refused completion answers `{ completion: { values: [] } }`. Read `requiredScopes`, or
+nothing.
 
 **Verify:** the authorities tests pass, and a refused call's `_meta` has `code` and no `deniedBy`.
 

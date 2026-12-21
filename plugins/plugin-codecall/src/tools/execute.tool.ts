@@ -91,6 +91,7 @@ import {
 import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
+import { argumentsRefusalOf } from '../services/runtime/sequence-checks.adapter';
 import { buildToolNamespaces, extractResultFromCallToolResult, toPlainJson } from '../utils';
 import { toClientErrorMessage } from '../utils/client-error-message';
 import {
@@ -590,6 +591,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
         runId,
       };
     }
+    // The script's call passed the sequence checks with its own arguments; the corrected ones are judged here
+    const argumentsRefusal = correctedArguments && argumentsRefusalOf(run.pause.call.tool, correctedArguments);
+    if (argumentsRefusal) return { status: 'denied', reason: `${argumentsRefusal}; the run was not resumed`, runId };
     const correctionRefused = correctedArguments && (await this.reviewCorrection(run, correctedArguments));
     if (correctionRefused) return { ...correctionRefused, runId };
     const runMs = this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs;

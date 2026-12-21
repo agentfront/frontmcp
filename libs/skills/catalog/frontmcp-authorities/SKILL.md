@@ -394,7 +394,9 @@ To leave an entry open, remove its `authorities`. There is no opt-out.
 
 `@Agent({ authorities })` gates the agent's `invoke_<id>` tool like any tool (hidden from
 `tools/list`, refused on `tools/call`), and tools declared inside an agent are checked against
-the caller the agent runs for, also with `execution.useToolFlow: false`.
+the caller the agent runs for, also with `execution.useToolFlow: false`. The agent's model reads a
+refused tool as a direct `tools/call` caller does, `{"error":"Access denied to Tool \"<name>\""}`
+as the tool result (since 2.0), and the server log says why.
 
 ## Scenario Routing Table
 

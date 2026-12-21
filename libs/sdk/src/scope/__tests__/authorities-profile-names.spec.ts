@@ -103,7 +103,7 @@ const LABELS: Record<EntryKind, string> = {
   template: 'Resource template "ticket"',
   prompt: 'Prompt "escalate"',
   agent: 'Agent "triage"',
-  agentTool: 'Tool "billing:lookup_order"',
+  agentTool: 'Tool "billing.lookup_order"',
   skill: 'Skill "refund-playbook"',
 };
 

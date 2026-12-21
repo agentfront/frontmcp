@@ -173,8 +173,9 @@ default) is Enclave's sandbox on Node's `vm` module on Node, and an explicit `'n
 `frontmcp build --target cloudflare` bundle is refused when the plugin starts (`nodejs_compat` only stubs `node:vm`).
 In a browser build (a bundler with the `browser` condition) `'node-vm'` loads `@enclave-vm/core/browser` and runs
 scripts in Enclave's interpreter (`InterpreterAdapter` as the `sandboxAdapter`), so a page's `create()` server runs
-CodeCall with no option to change. CodeCall applies the rapid-enumeration check there itself; the double VM's operation
-rate limit and other sequence detectors need `node:vm` and don't apply in a page.
+CodeCall with no option to change. CodeCall applies Enclave's tool-call sequence checks there itself (`EXFIL_LIST_SEND`,
+`RAPID_ENUMERATION` with its threshold and overrides, `CREDENTIAL_EXFIL`, `BULK_OPERATION`, `DELETE_AFTER_ACCESS`), with
+Enclave's refusal messages; the double VM's operation rate limit needs `node:vm` and doesn't apply in a page.
 `'interpreter'`, Enclave's validated AgentScript interpreter, runs on Node and in Cloudflare Workers with
 `nodejs_compat`, with `@enclave-vm/core` 2.20.0 or later (a dependency of the plugin); if an older Enclave resolves,
 execution fails closed. Select it explicitly in a Worker build. Its budgets,
@@ -274,7 +275,7 @@ keeps its status and adds `paused: { call: { position, tool }, expiresAt }`. Fix
 corrected arguments), then call `codecall.resume { runId, arguments? }` instead of sending the script again: it runs the
 same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
-only. The answer is a `codecall.execute` result, which may pause again. `codecall.status` reads a run, and
+only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays paused). The answer is a `codecall.execute` result, which may pause again. `codecall.status` reads a run, and
 `codecall.cancel` ends a paused one and removes the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
 (its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
@@ -594,10 +595,12 @@ written, in production too. If the data really is shared, use `scope: 'global'`.
 session id is not a secret -- the client knows it and it travels in the `mcp-session-id`
 header -- so it cannot be the key material on its own. Instances with different secrets cannot
 read each other's entries. With none of `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` or
-`MCP_SESSION_SECRET` set in production, the plugin falls back to a random in-memory secret and
-logs a warning once; its encrypted memory is then lost on restart. `encryption.customKey`, when
-set, replaces that secret for the plugin (each scope, session and user still gets its own key); an
-empty or blank value stops startup with `RememberConfigurationError`.
+`MCP_SESSION_SECRET` set in production, or where there is no file system (a browser, a Web Worker,
+an edge runtime such as Cloudflare Workers), the plugin falls back to a random in-memory secret and
+logs a warning once; its encrypted memory is then lost on reload or restart. Outside production,
+with a file system, it generates a secret and saves it to `.frontmcp/remember-secret.json`.
+`encryption.customKey`, when set, replaces that secret for the plugin (each scope, session and user
+still gets its own key); an empty or blank value stops startup with `RememberConfigurationError`.
 
 **Upgrading to 1.14 moves `user` memory of a token with an issuer.** Up to 1.13 user memory, and the
 `session` and `tool` memory of a request without a verified session, were keyed by the subject alone,

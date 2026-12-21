@@ -196,6 +196,25 @@ describe('authorities on a tool of an @Agent', () => {
 
     expect(lookups).toEqual(['ada']);
   });
+
+  it.each(['invoke_triage', 'invoke_triage_direct'])(
+    "gives %s's model a refused tool call as a direct tools/call caller reads it",
+    async (tool) => {
+      const token = await issuer.sign({ roles: ['member'] }, 'max');
+      const { message } = await rpc20260728(
+        server.handler,
+        'tools/call',
+        { name: tool, arguments: {} },
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+
+      const agentId = tool.slice('invoke_'.length);
+      expect(message.result?.['structuredContent']).toEqual({
+        error: `Access denied to Tool "agent:${agentId}.lookup_order"`,
+      });
+      expect(JSON.stringify(message.result)).not.toMatch(/admin|roles|member/);
+    },
+  );
 });
 
 describe('@Agent({ authorities }) without the server authorities option', () => {

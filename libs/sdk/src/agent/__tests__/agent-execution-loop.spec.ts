@@ -4,6 +4,8 @@
 
 import 'reflect-metadata';
 
+import { AuthorityDeniedError } from '@frontmcp/auth';
+
 import {
   type AgentCompletion,
   type AgentCompletionChunk,
@@ -1048,6 +1050,43 @@ describe('AgentExecutionLoop', () => {
         const toolMessage = messages?.find((message) => message.role === 'tool');
         expect(JSON.parse(toolMessage?.content as string)).toEqual({ error: refused.getPublicMessage() });
         expect(toolMessage?.content).toContain('Expected number, received string');
+      },
+    );
+
+    it.each(['run', 'runStreaming'] as const)(
+      'tells the model a tool its authorities refuse, as a direct call is told (%s)',
+      async (mode) => {
+        const toolCalls = [{ id: 'c1', name: 'customer_contract', arguments: {} }];
+        const refused = new AuthorityDeniedError({
+          entryType: 'Tool',
+          entryName: 'agent.triage.customer_contract',
+          deniedBy: "profile 'admin': roles.any requires one of [admin], user has [agent]",
+        });
+        const executor = jest.fn().mockRejectedValue(refused);
+        const loop = new AgentExecutionLoop({
+          adapter:
+            mode === 'run'
+              ? createMockAdapter([
+                  { content: null, finishReason: 'tool_calls', toolCalls },
+                  { content: 'Sorry', finishReason: 'stop' },
+                ])
+              : streamingAdapter([
+                  [{ type: 'done', completion: { content: null, finishReason: 'tool_calls', toolCalls } }],
+                  [{ type: 'done', completion: { content: 'Sorry', finishReason: 'stop' } }],
+                ]),
+          systemInstructions: 'x',
+          tools: [],
+        });
+
+        const messages =
+          mode === 'run'
+            ? (await loop.run('Hi', executor)).messages
+            : (await drain(loop.runStreaming('Hi', executor))).result.messages;
+
+        const toolMessage = messages?.find((message) => message.role === 'tool');
+        expect(JSON.parse(toolMessage?.content as string)).toEqual({
+          error: 'Access denied to Tool "agent.triage.customer_contract"',
+        });
       },
     );
 
