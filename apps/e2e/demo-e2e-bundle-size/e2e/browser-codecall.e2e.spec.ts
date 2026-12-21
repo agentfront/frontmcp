@@ -79,6 +79,27 @@ describe("CodeCall's node-vm runtime in the browser build", () => {
     expect(outcome.result?.structuredContent).toMatchObject({ status: 'ok', result: 'user-1' });
   });
 
+  it('calls a function given to Array.from, as on Node', async () => {
+    const outcome = await execute('return Array.from({ length: 3 }, (_, index) => index * 2);');
+
+    expect(outcome.result?.structuredContent).toMatchObject({ status: 'ok', result: [0, 2, 4] });
+  });
+
+  it("names a script's mistake as Node does", async () => {
+    const outcome = await execute("const user = await callTool('users.get', { id: 1 }); return user.manager.name;");
+
+    expect(outcome.result?.structuredContent).toMatchObject({
+      status: 'runtime_error',
+      error: { name: 'TypeError', message: "Cannot read properties of undefined (reading 'name')" },
+    });
+  });
+
+  it('gives a tool that answers after the timeout its grace period, as on Node', async () => {
+    const outcome = await execute("return await callTool('reports.build', {});", { vm: { timeoutMs: 600 } });
+
+    expect(outcome.result?.structuredContent).toMatchObject({ status: 'ok', result: { rows: 3 } });
+  });
+
   it('stops a script past the rapid-enumeration threshold', async () => {
     const outcome = await execute("for (const id of [0, 1, 2, 3, 4]) { await callTool('users.get', { id }); }", {
       vm: { rapidEnumerationThreshold: 3 },

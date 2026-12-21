@@ -339,6 +339,7 @@ const server = await create({
 
 - A bundler with the `browser` condition (Vite, webpack, esbuild for a page or a browser Web Worker) picks the `browser` variant of the plugin's `#node-vm-enclave` import. It imports `@enclave-vm/core/browser` (Enclave 2.21.3 or later) with a literal specifier, so the bundle carries Enclave's browser entry and neither the Node barrel nor `node:vm`.
 - Scripts run in Enclave's interpreter (`InterpreterAdapter` as the `sandboxAdapter`): validation, tool calls, `getTool`, namespaces, the sidecar, the console and review work as on Node. CodeCall applies Enclave's tool-call sequence checks itself (`EXFIL_LIST_SEND`, `RAPID_ENUMERATION` with `vm.rapidEnumerationThreshold`, `CREDENTIAL_EXFIL`, `BULK_OPERATION`, `DELETE_AFTER_ACCESS`), with Enclave's refusal messages; the double VM's operation rate limit needs `node:vm` and doesn't apply in a page.
+- A script gives the same answer as on Node (`@enclave-vm/core` 2.21.9 or later, a dependency of the plugin): its result, error names and messages, the order of the calls in a `parallel()`, and the grace period of a call still running at `vm.timeoutMs`. Only `parallel()` runs calls side by side: a call without `await` is waited for where it is made.
 - Keep the plugin's `runs`, `keep`, `budgets` and `review` stores on memory: Redis and SQLite are refused at startup in a page.
 
 Up to 1.15 every script in a page failed with `RUNTIME_UNAVAILABLE` (`could not load @enclave-vm/core`).

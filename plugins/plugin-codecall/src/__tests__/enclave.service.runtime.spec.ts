@@ -402,7 +402,7 @@ describe('EnclaveService host functions and tool calls', () => {
       void callToolHandler(spec.toolHandler, 'reports.build', {}).catch(() => undefined);
       return {
         success: false,
-        error: { name: 'TimeoutError', message: 'Execution timed out after 10ms', code: 'EXECUTION_TIMEOUT' },
+        error: { name: 'TimeoutError', message: 'Script execution timed out after 10ms', code: 'EXECUTION_TIMEOUT' },
         stats: okResult(null, 1).stats,
       };
     });

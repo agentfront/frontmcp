@@ -555,12 +555,12 @@ describe('run_workflow — the requests of a workflow that has ended', () => {
     let inFlight: Promise<unknown> = Promise.resolve();
     mockExecuteImpl = async (_code, ctx) => {
       inFlight = ctx.toolHandler('createInvoice', {}).catch((error: Error) => error.message);
-      return { success: false, error: { message: 'Execution timed out after 8000ms' }, stats };
+      return { success: false, error: { message: 'Script execution timed out after 8000ms' }, stats };
     };
 
     const res = await runOutput(workflowWithInvoices(), 'return await callTool("createInvoice", {})');
 
-    expect(res).toMatchObject({ success: false, error: 'Execution timed out after 8000ms' });
+    expect(res).toMatchObject({ success: false, error: 'Script execution timed out after 8000ms' });
     await expect(inFlight).resolves.toBe(WORKFLOW_ENDED);
   });
 
