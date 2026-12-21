@@ -14,11 +14,22 @@ class GetUserTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'messages.send',
+  description: 'Send a message',
+  inputSchema: { to: z.string() },
+})
+class SendMessageTool extends ToolContext {
+  async execute(input: { to: string }) {
+    return { sent: input.to };
+  }
+}
+
 // Run validated AgentScript in the Worker with Enclave's worker-safe interpreter.
 @App({
   id: 'cf-codecall-app',
   name: 'cf-codecall-app',
-  tools: [GetUserTool],
+  tools: [GetUserTool, SendMessageTool],
   plugins: [CodeCallPlugin.init({ mode: 'codecall_only', vm: { preset: 'secure', runtime: 'interpreter' } })],
 })
 class CfCodecallApp {}

@@ -2,7 +2,7 @@
 //
 // The `node-vm` runtime in a browser build (#1707): it loads `@enclave-vm/core/browser` through the
 // `browser` variant of `#node-vm-enclave` and runs scripts in Enclave's interpreter, with CodeCall's
-// rapid-enumeration check in place of the double VM's parent realm.
+// tool-call sequence checks in place of the double VM's parent realm.
 
 import type { ExecutionContext, ExecutionResult, SandboxAdapter } from '@enclave-vm/core';
 
@@ -14,8 +14,8 @@ import {
   DEFAULT_RAPID_ENUMERATION_THRESHOLD,
   RAPID_ENUMERATION_MESSAGE,
   RAPID_ENUMERATION_WINDOW_MS,
-  withRapidEnumerationCheck,
-} from '../services/runtime/rapid-enumeration.adapter';
+  withSequenceChecks,
+} from '../services/runtime/sequence-checks.adapter';
 
 jest.setTimeout(30000);
 
@@ -149,7 +149,7 @@ describe('node-vm runtime in a browser build', () => {
   });
 });
 
-describe('withRapidEnumerationCheck', () => {
+describe('withSequenceChecks', () => {
   function capture(): { adapter: SandboxAdapter; contexts: ExecutionContext[]; dispose: jest.Mock } {
     const contexts: ExecutionContext[] = [];
     const dispose = jest.fn();
@@ -168,10 +168,10 @@ describe('withRapidEnumerationCheck', () => {
     return { config: {}, stats: {}, ...extra } as unknown as ExecutionContext;
   }
 
-  async function checkOf(policy: Parameters<typeof withRapidEnumerationCheck>[1], extra?: Partial<ExecutionContext>) {
+  async function checkOf(policy: Parameters<typeof withSequenceChecks>[1], extra?: Partial<ExecutionContext>) {
     const { adapter, contexts } = capture();
     const base = contextOf(extra);
-    await withRapidEnumerationCheck(adapter, policy).execute('', base);
+    await withSequenceChecks(adapter, policy).execute('', base);
     const context = contexts[0] as ExecutionContext;
     return { context, check: (name: string) => context.beforeToolCall?.(name, {}) };
   }
@@ -180,7 +180,7 @@ describe('withRapidEnumerationCheck', () => {
 
   it("keeps the adapter's flags and the context it was given, and disposes the adapter", async () => {
     const { adapter, contexts, dispose } = capture();
-    const wrapped = withRapidEnumerationCheck(adapter, {});
+    const wrapped = withSequenceChecks(adapter, {});
     const base = contextOf({ maxToolResultBytes: 9 });
     await wrapped.execute('', base);
     wrapped.dispose();

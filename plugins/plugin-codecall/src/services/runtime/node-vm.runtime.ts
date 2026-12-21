@@ -9,7 +9,7 @@
 //
 // IN A BROWSER BUILD it loads `@enclave-vm/core/browser` and runs scripts in Enclave's interpreter
 // (`InterpreterAdapter` as the `sandboxAdapter`): the same validation, transform, host functions,
-// tool namespaces, sidecar, console and review, with the rapid-enumeration check applied by
+// tool namespaces, sidecar, console and review, with the tool-call sequence checks applied by
 // CodeCall in place of the double VM's parent realm.
 //
 // CONTAINMENT: this runtime runs scripts inside the host process. A script that exhausts the
@@ -27,7 +27,6 @@ import { getRuntimeContext } from '@frontmcp/utils';
 import { nodeVmEnclave } from '#node-vm-enclave';
 
 import type { NodeVmEnclaveEntry, NodeVmModule } from './node-vm-enclave.types';
-import { withRapidEnumerationCheck } from './rapid-enumeration.adapter';
 import { CodeCallRuntimeError } from './runtime.errors';
 import {
   CODECALL_ENCLAVE_SECURITY_LEVEL,
@@ -36,6 +35,7 @@ import {
   type CodeCallScriptRunSpec,
   type CodeCallScriptRuntime,
 } from './runtime.types';
+import { withSequenceChecks } from './sequence-checks.adapter';
 
 /** Whether this code runs in Cloudflare Workers, by the runtime's own documented identity. */
 export function isCloudflareWorkersRuntime(): boolean {
@@ -115,7 +115,7 @@ export function runFeaturesOf(module: Pick<NodeVmModule, 'ENCLAVE_RUN_FEATURES'>
   return Array.isArray(features) ? features : [];
 }
 
-/** The sandbox an Enclave from a browser entry runs scripts in: its interpreter, with CodeCall's rapid-enumeration check. */
+/** The sandbox an Enclave from a browser entry runs scripts in: its interpreter, with CodeCall's sequence checks. */
 function interpreterSandboxOf(module: NodeVmModule, specifier: string, spec: CodeCallScriptRunSpec): SandboxAdapter {
   if (typeof module.InterpreterAdapter !== 'function') {
     throw new CodeCallRuntimeError(
@@ -124,7 +124,7 @@ function interpreterSandboxOf(module: NodeVmModule, specifier: string, spec: Cod
       `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it exports no InterpreterAdapter here.`,
     );
   }
-  return withRapidEnumerationCheck(new module.InterpreterAdapter(), spec.rapidEnumeration);
+  return withSequenceChecks(new module.InterpreterAdapter(), spec.rapidEnumeration);
 }
 
 /**
