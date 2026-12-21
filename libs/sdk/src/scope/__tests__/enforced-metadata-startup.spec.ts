@@ -173,14 +173,14 @@ describe('startup check for metadata that only a plugin enforces', () => {
   it("refuses to start when an agent's own tool asks for approval that only the server enforces", async () => {
     const startup = start(server({ agents: [TriageAgent] }, { plugins: [AnyAppApprovalPlugin] }));
 
-    await expect(startup).rejects.toThrow(/Tool "triage:close_ticket".*'approval'/);
+    await expect(startup).rejects.toThrow(/Tool "triage\.close_ticket".*'approval'/);
   });
 
   it("refuses to start when a tool an agent's plugin contributes asks for approval nothing on the agent enforces", async () => {
     const startup = start(server({ agents: [QueueAgent] }, { plugins: [AnyAppApprovalPlugin] }));
 
     await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
-    await expect(startup).rejects.toThrow(/Tool "queue_agent:purge_queue".*'approval'/);
+    await expect(startup).rejects.toThrow(/Tool "queue_agent\.purge_queue".*'approval'/);
   });
 
   it("refuses to start when an agent's plugin declares the field but its hook does not reach the tool", async () => {
@@ -192,7 +192,7 @@ describe('startup check for metadata that only a plugin enforces', () => {
     const startup = start(server({ agents: [OwnQueueAgent] }));
 
     await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
-    await expect(startup).rejects.toThrow(/Tool "own_queue_agent:purge_queue".*'approval'/);
+    await expect(startup).rejects.toThrow(/Tool "own_queue_agent\.purge_queue".*'approval'/);
   });
 
   it("refuses to start when an agent's resource or prompt asks for a flag nothing on the agent enforces", async () => {
@@ -202,8 +202,8 @@ describe('startup check for metadata that only a plugin enforces', () => {
     const startup = start(server({ agents: [BetaAgent] }));
 
     await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
-    await expect(startup).rejects.toThrow(/Resource "beta_agent:beta-feed".*'featureFlag'/);
-    await expect(startup).rejects.toThrow(/Prompt "beta_agent:beta-brief".*'featureFlag'/);
+    await expect(startup).rejects.toThrow(/Resource "beta_agent\.beta-feed".*'featureFlag'/);
+    await expect(startup).rejects.toThrow(/Prompt "beta_agent\.beta-brief".*'featureFlag'/);
   });
 
   it("refuses to start when a nested agent's tool asks for approval only the outer agent enforces", async () => {
@@ -213,7 +213,7 @@ describe('startup check for metadata that only a plugin enforces', () => {
     const startup = start(server({ agents: [OuterTriageAgent] }));
 
     await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
-    await expect(startup).rejects.toThrow(/Tool "outer_triage:triage:close_ticket".*'approval'/);
+    await expect(startup).rejects.toThrow(/Tool "outer_triage\.triage\.close_ticket".*'approval'/);
   });
 
   it('names every entry, the first five in the message', async () => {

@@ -123,7 +123,7 @@ function findUnenforcedInScope(scope: EnforcedMetadataScope, agentPath: string, 
     if (agentScope) {
       const { hooks, tools, resources, prompts, agents } = agentScope;
       const privateScope = { hooks, tools, resources, prompts, agents, skills: NO_SKILLS };
-      problems.push(...findUnenforcedInScope(privateScope, `${agentLabel}:`, usesToolFlow));
+      problems.push(...findUnenforcedInScope(privateScope, `${agentLabel}.`, usesToolFlow));
       continue;
     }
 
@@ -135,7 +135,7 @@ function findUnenforcedInScope(scope: EnforcedMetadataScope, agentPath: string, 
     for (const metadata of agentToolMetadata(agent)) {
       problems.push(
         ...problemsOf(
-          `Tool "${agentLabel}:${metadata.name}"`,
+          `Tool "${agentLabel}.${metadata.name}"`,
           metadata,
           (key) => usesToolFlow && (agentPlugins.has(key) || inheritedPlugins(key)),
         ),

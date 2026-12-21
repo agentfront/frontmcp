@@ -177,11 +177,11 @@ function entriesWithAuthorities(registries: AuthoritiesRegistries, agentPath = '
     add('Agent', agent.name, agent.metadata);
     const agentScope = (agent as { getAgentScope?: () => AgentScope | null }).getAgentScope?.();
     if (!agentScope) {
-      for (const metadata of agentToolMetadata(agent)) add('Tool', `${agent.name}:${metadata.name}`, metadata);
+      for (const metadata of agentToolMetadata(agent)) add('Tool', `${agent.name}.${metadata.name}`, metadata);
       continue;
     }
     const { tools, resources, prompts, agents } = agentScope;
-    entries.push(...entriesWithAuthorities({ tools, resources, prompts, agents }, `${agentPath}${agent.name}:`));
+    entries.push(...entriesWithAuthorities({ tools, resources, prompts, agents }, `${agentPath}${agent.name}.`));
   }
   // Hidden skills included: a hidden skill with authorities is still enforced on direct load/read.
   for (const skill of registries.skills?.getSkills(true) ?? []) add('Skill', skill.name, skill.metadata);

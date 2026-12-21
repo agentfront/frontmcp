@@ -451,8 +451,9 @@ before the tool has an output, such as a cache that answers with a stored output
 `A hook answered tool "..." with ctx.respond()` once.
 
 **Change:** such an answer is now the tool's output: checked against `outputSchema` and sent as `content` and
-`structuredContent`. Answer with the tool's output value, or with a complete result that has a `content` array, which
-is sent as it is. Delete `future.finalizeHookAnswers`.
+`structuredContent`. Answer with the tool's output value, or with a complete result that has a `content` array; on a tool
+with an object `outputSchema` that result also needs matching `structuredContent`, unless `validateStructuredContent`
+is `'warn'`. Delete `future.finalizeHookAnswers`.
 
 ```ts
 // 2.0: the client gets structuredContent { id: 'T-1', status: 'open' }

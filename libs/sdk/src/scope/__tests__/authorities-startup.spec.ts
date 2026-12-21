@@ -70,7 +70,7 @@ describe('startup check for entries with authorities on a server without the aut
     ['a resource template', { resources: [TicketTemplate] }, /Resource template "ticket"/],
     ['a hidden resource', { resources: [HiddenAuditResource] }, /Resource "audit"/],
     ['a hidden prompt', { prompts: [HiddenEscalatePrompt] }, /Prompt "escalate"/],
-    ['a tool of an agent', { agents: [TriageAgent] }, /Tool "triage:lookup_order"/],
+    ['a tool of an agent', { agents: [TriageAgent] }, /Tool "triage\.lookup_order"/],
   ])('refuses to start with %s', async (_label, app, entry) => {
     const startup = createTestFetchServer(serverWith(app));
 

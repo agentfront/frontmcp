@@ -60,10 +60,9 @@ interface IdPathCollision {
 /**
  * The first skill whose id is another skill's `<skill-path>`.
  *
- * `skill://<id>/SKILL.md` also addresses a skill by its id (`findSkillByPath`), the form
- * `skills/list` and the Skilled OpenAPI meta-tools report. When the id is another skill's path, the
- * URI resolves to the path's owner while `loadSkill(<id>)` finds the id's owner, so the URI serves,
- * or is judged as, the other skill. An id that is its own path addresses only that skill.
+ * `skills/load` and `loadSkill(<id>)` find a skill by its id, and `skill://<skill-path>/SKILL.md` by its
+ * path (`findSkillByPath`), so an id that is another skill's path names one skill in the first and the
+ * other in the second. An id that is its own path addresses only that skill.
  */
 function findIdPathCollision(skills: readonly SkillEntry[]): IdPathCollision | undefined {
   const byPath = new Map<string, SkillEntry>();
