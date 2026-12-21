@@ -2308,37 +2308,37 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@enclave-vm/ast@npm:2.21.8, @enclave-vm/ast@npm:^2.21.8":
-  version: 2.21.8
-  resolution: "@enclave-vm/ast@npm:2.21.8"
+"@enclave-vm/ast@npm:2.21.9, @enclave-vm/ast@npm:^2.21.9":
+  version: 2.21.9
+  resolution: "@enclave-vm/ast@npm:2.21.9"
   dependencies:
     "@types/estree": "npm:1.0.8"
     acorn: "npm:8.15.0"
     acorn-walk: "npm:8.3.4"
     astring: "npm:1.9.0"
-  checksum: 10c0/3add3bdd20332120fd454d5b89fea10bef3936697dde9797575341c77003a74d2a05fd3dcadb7ea7dcc75ff91409fcb714b6a1eec6af4054b105cc14b3b9c955
+  checksum: 10c0/ac72e990d588563bfa7416f65fd422fd3389ab2825fcd2cea169b24ebf52005fe2bb7fe81f5527be4bacdc75c34d96f5b83a2174a1eaa5db04ac8c5d45254b62
   languageName: node
   linkType: hard
 
-"@enclave-vm/browser@npm:^2.21.8":
-  version: 2.21.8
-  resolution: "@enclave-vm/browser@npm:2.21.8"
+"@enclave-vm/browser@npm:^2.21.9":
+  version: 2.21.9
+  resolution: "@enclave-vm/browser@npm:2.21.9"
   dependencies:
-    "@enclave-vm/ast": "npm:2.21.8"
+    "@enclave-vm/ast": "npm:2.21.9"
     acorn: "npm:8.15.0"
     astring: "npm:1.9.0"
     zod: "npm:^4.6.6"
-  checksum: 10c0/f9d13cd0529127e3981438d7b77063b85ae8e99f007e19887bded6f96ff8a523f97142602b00a5f60db659edc1289f93419f0c52cc29f536f58adfdf0603a459
+  checksum: 10c0/8b24cf1615c58bb860f781ab56aaba50028f34310d5d2ef2ef0a549e1cbf2907562006f7954647650206d91b2e63f086ca85224452f33f026939ad820cfa5cbb
   languageName: node
   linkType: hard
 
-"@enclave-vm/core@npm:^2.21.8":
-  version: 2.21.8
-  resolution: "@enclave-vm/core@npm:2.21.8"
+"@enclave-vm/core@npm:^2.21.9":
+  version: 2.21.9
+  resolution: "@enclave-vm/core@npm:2.21.9"
   dependencies:
     "@babel/standalone": "npm:^7.29.0"
-    "@enclave-vm/ast": "npm:2.21.8"
-    "@enclave-vm/types": "npm:2.21.8"
+    "@enclave-vm/ast": "npm:2.21.9"
+    "@enclave-vm/types": "npm:2.21.9"
     "@types/estree": "npm:1.0.8"
     acorn: "npm:8.15.0"
     acorn-walk: "npm:8.3.4"
@@ -2349,16 +2349,16 @@ __metadata:
   peerDependenciesMeta:
     vectoriadb:
       optional: true
-  checksum: 10c0/b8e950d7213bc00b134c035a79bc38c46635144c7c6924fa1a07e1d3ba477499c3c8fcbf65d988b30b9e5617ebe84f2889a3349c69f40d6873a037ff8eda60fa
+  checksum: 10c0/dc5f5f54944a5ee27db758cbbe3669c55980d67995dd46537aa0794802ebea887ef56f7cd8367fb2bbfc000b8021c640da81d0452542180c36a01d98ae40ae5c
   languageName: node
   linkType: hard
 
-"@enclave-vm/types@npm:2.21.8":
-  version: 2.21.8
-  resolution: "@enclave-vm/types@npm:2.21.8"
+"@enclave-vm/types@npm:2.21.9":
+  version: 2.21.9
+  resolution: "@enclave-vm/types@npm:2.21.9"
   dependencies:
     zod: "npm:^4.6.6"
-  checksum: 10c0/7725c4f9e16cf9b50d2827467e9cbc9e90f9e26ec83fa539fac5957f776904b520781a96d0a7418eb67d236cfbfae148fb96117af4e4bd12fe7b4bbc19d67a56
+  checksum: 10c0/c16d6871688fe6204cecff15e1b49271b8038dd2e1001edc841a30f8c2fc694ad25c1b67d139f9da66f5be7e744ed05a9eabed996201d8531f834408bed84faf
   languageName: node
   linkType: hard
 
@@ -2971,8 +2971,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-codecall@workspace:plugins/plugin-codecall"
   dependencies:
-    "@enclave-vm/ast": "npm:^2.21.8"
-    "@enclave-vm/core": "npm:^2.21.8"
+    "@enclave-vm/ast": "npm:^2.21.9"
+    "@enclave-vm/core": "npm:^2.21.9"
     "@frontmcp/plugin-result-handles": "npm:2.0.0-rc.2"
     "@frontmcp/protocol": "npm:2.0.0-rc.2"
     "@frontmcp/sdk": "npm:2.0.0-rc.2"
@@ -3225,8 +3225,8 @@ __metadata:
     "@anthropic-ai/sdk": "npm:^1.22.0"
     "@emotion/react": "npm:^11.14.0"
     "@emotion/styled": "npm:^11.14.1"
-    "@enclave-vm/browser": "npm:^2.21.8"
-    "@enclave-vm/core": "npm:^2.21.8"
+    "@enclave-vm/browser": "npm:^2.21.9"
+    "@enclave-vm/core": "npm:^2.21.9"
     "@eslint/js": "npm:^10.0.1"
     "@frontmcp/express-v4-alias": "npm:express@^4.22.3"
     "@ianvs/prettier-plugin-sort-imports": "npm:^4.7.1"
@@ -3492,7 +3492,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/utils@workspace:libs/utils"
   dependencies:
-    "@enclave-vm/ast": "npm:^2.21.8"
+    "@enclave-vm/ast": "npm:^2.21.9"
     "@noble/ciphers": "npm:^2.5.0"
     "@noble/hashes": "npm:^2.5.0"
     "@types/node": "npm:^24.19.5"
