@@ -11,7 +11,10 @@ const idleModel: AgentLlmAdapter = {
   },
 };
 
-@Tool({ name: 'issue_refund', inputSchema: { id: z.string() }, approval: true })
+// `approval` is typed only where @frontmcp/plugin-approval is imported
+const APPROVAL: Record<string, unknown> = { approval: true };
+
+@Tool({ name: 'issue_refund', inputSchema: { id: z.string() }, ...APPROVAL })
 class IssueRefundTool extends ToolContext {
   async execute({ id }: { id: string }) {
     return { refunded: id };
