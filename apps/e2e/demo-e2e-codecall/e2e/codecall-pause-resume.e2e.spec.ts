@@ -147,6 +147,25 @@ test.describe('CodeCall pause and resume E2E', () => {
     expect(late.text()).toContain('was not found');
   });
 
+  test('refuses corrected arguments the bulk-operation check matches, and keeps the run paused', async ({ mcp }) => {
+    const paused = (
+      await mcp.tools.call('codecall.execute', { script: scriptOffboarding(6, 'bulk-e2e') })
+    ).json<RunAnswer>();
+    expect(paused).toMatchObject({
+      status: 'needs_approval',
+      paused: { call: { position: 3, tool: 'users-offboard' } },
+    });
+
+    const refused = await mcp.tools.call('codecall.resume', { runId: paused.runId, arguments: { id: '*' } });
+
+    expect(refused.json<RunAnswer & { reason?: string }>()).toMatchObject({
+      status: 'denied',
+      runId: paused.runId,
+      reason: expect.stringContaining('[BULK_OPERATION]'),
+    });
+    expect((await mcp.tools.call('codecall.status', { runId: paused.runId })).json<RunAnswer>().status).toBe('paused');
+  });
+
   test('answers that a run another session paused is not found', async ({ mcp, server }) => {
     const paused = (
       await mcp.tools.call('codecall.execute', { script: scriptOffboarding(5, 'owner-e2e') })

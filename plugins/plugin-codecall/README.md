@@ -279,7 +279,9 @@ runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run:
   record, to run it again; the script's SHA-256 must be the record's `scriptHash`. No other record keeps them.
 - **Its call-phase hooks.** A replayed call is not reviewed again and does not go through the budgets again: a call
   that reached its tool is allowed, and a refusal the script caught (`needs_changes`, `denied`) is given again. A
-  `needs_approval` is never answered from a record. The paused call is asked live, with its corrected arguments.
+  `needs_approval` is never answered from a record. The paused call is asked live, with its corrected arguments. Before
+  the run is claimed, corrected arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays
+  paused.
 
 ### Inside `parallel()`
 

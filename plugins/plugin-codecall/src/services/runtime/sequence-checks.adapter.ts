@@ -111,6 +111,13 @@ export const SEQUENCE_PATTERNS: readonly SequencePattern[] = [
   },
 ];
 
+/** Enclave's refusal of a call by its name and arguments alone (BULK_OPERATION), as a resumed call's corrected arguments are judged. */
+export function argumentsRefusalOf(toolName: string, args: unknown): string | undefined {
+  const pattern = SEQUENCE_PATTERNS.find(({ id }) => id === 'BULK_OPERATION');
+  if (!pattern?.detect(toolName, args, [], {})) return undefined;
+  return `Suspicious pattern detected: ${pattern.description} [${pattern.id}]`;
+}
+
 /** One run's checks, as the context's `beforeToolCall`. */
 function sequenceCheck(
   policy: CodeCallRapidEnumerationPolicy,
