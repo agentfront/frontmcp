@@ -13,6 +13,8 @@ import {
   base64urlEncode,
   dirname,
   isAbsolute,
+  isEdgeRuntime,
+  isNode,
   isProduction,
   mkdir,
   pathResolve,
@@ -109,10 +111,17 @@ function validateSecretData(data: unknown): { valid: boolean; error?: string } {
 // Environment Detection
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Whether the runtime has a file system: Node, not a browser, Web Worker or edge runtime. */
+function hasFileSystem(): boolean {
+  return isNode() && !isEdgeRuntime();
+}
+
 /**
  * Check if secret persistence is enabled based on environment and options.
  */
 export function isSecretPersistenceEnabled(options?: SecretPersistenceOptions): boolean {
+  if (!hasFileSystem()) return false;
+
   // In production, only enable if explicitly forced
   if (isProduction()) {
     return options?.forceEnable === true;
@@ -301,6 +310,13 @@ export async function getOrCreatePersistedSecret(options?: SecretPersistenceOpti
 
       if (isSecretPersistenceEnabled(options)) {
         await saveRememberSecret(secretData, options);
+      } else if (!hasFileSystem()) {
+        console.warn(
+          '[RememberSecretPersistence] No REMEMBER_SECRET (or MCP_MEMORY_SECRET / MCP_SESSION_SECRET) is set and ' +
+            'this runtime has no file system, so a random in-memory secret is used. Encrypted memory will be ' +
+            'unreadable after a reload or restart and by other instances sharing the store. Set REMEMBER_SECRET, or ' +
+            "the plugin's encryption.customKey where the runtime has no environment variables, to keep it.",
+        );
       } else {
         console.warn(
           '[RememberSecretPersistence] No REMEMBER_SECRET (or MCP_MEMORY_SECRET / MCP_SESSION_SECRET) is set in ' +

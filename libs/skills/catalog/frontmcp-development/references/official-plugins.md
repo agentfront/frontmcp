@@ -594,10 +594,12 @@ written, in production too. If the data really is shared, use `scope: 'global'`.
 session id is not a secret -- the client knows it and it travels in the `mcp-session-id`
 header -- so it cannot be the key material on its own. Instances with different secrets cannot
 read each other's entries. With none of `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` or
-`MCP_SESSION_SECRET` set in production, the plugin falls back to a random in-memory secret and
-logs a warning once; its encrypted memory is then lost on restart. `encryption.customKey`, when
-set, replaces that secret for the plugin (each scope, session and user still gets its own key); an
-empty or blank value stops startup with `RememberConfigurationError`.
+`MCP_SESSION_SECRET` set in production, or where there is no file system (a browser, a Web Worker,
+an edge runtime such as Cloudflare Workers), the plugin falls back to a random in-memory secret and
+logs a warning once; its encrypted memory is then lost on reload or restart. Outside production,
+with a file system, it generates a secret and saves it to `.frontmcp/remember-secret.json`.
+`encryption.customKey`, when set, replaces that secret for the plugin (each scope, session and user
+still gets its own key); an empty or blank value stops startup with `RememberConfigurationError`.
 
 **Upgrading to 1.14 moves `user` memory of a token with an issuer.** Up to 1.13 user memory, and the
 `session` and `tool` memory of a request without a verified session, were keyed by the subject alone,

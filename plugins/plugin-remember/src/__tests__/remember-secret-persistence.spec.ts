@@ -5,7 +5,17 @@ import 'reflect-metadata';
 import * as path from 'path';
 
 // Import the mocked functions
-import { base64urlEncode, mkdir, randomBytes, readFile, rename, unlink, writeFile } from '@frontmcp/utils';
+import {
+  base64urlEncode,
+  isEdgeRuntime,
+  isNode,
+  mkdir,
+  randomBytes,
+  readFile,
+  rename,
+  unlink,
+  writeFile,
+} from '@frontmcp/utils';
 
 import {
   clearCachedSecret,
@@ -23,6 +33,8 @@ jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
   return {
     ...actual,
+    isNode: jest.fn(() => actual.isNode()),
+    isEdgeRuntime: jest.fn(() => actual.isEdgeRuntime()),
     readFile: jest.fn(),
     writeFile: jest.fn(),
     mkdir: jest.fn(),
@@ -393,6 +405,44 @@ describe('remember.secret-persistence', () => {
       expect(result1).toBe(result2);
       // Should only call readFile once due to promise guard
       expect(readFile).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe.each([
+    ['a browser or Web Worker', isNode, false],
+    ['an edge runtime', isEdgeRuntime, true],
+  ])('without a file system (%s)', (_runtime, detect, valueWithoutFileSystem) => {
+    beforeEach(() => {
+      process.env['NODE_ENV'] = 'development';
+      (detect as jest.Mock).mockReturnValue(valueWithoutFileSystem);
+    });
+
+    afterEach(() => {
+      (detect as jest.Mock).mockReturnValue(!valueWithoutFileSystem);
+    });
+
+    it('keeps persistence off in development and when forced', () => {
+      expect(isSecretPersistenceEnabled()).toBe(false);
+      expect(isSecretPersistenceEnabled({ forceEnable: true })).toBe(false);
+    });
+
+    it('uses a random in-memory secret without touching the file, and warns once', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+
+      const first = await getOrCreatePersistedSecret();
+      const second = await getOrCreatePersistedSecret();
+
+      expect(first).toBe('YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE');
+      expect(second).toBe(first);
+      expect(readFile).not.toHaveBeenCalled();
+      expect(mkdir).not.toHaveBeenCalled();
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('no file system'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('encryption.customKey'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('REMEMBER_SECRET'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('after a reload or restart'));
+      warn.mockRestore();
     });
   });
 
