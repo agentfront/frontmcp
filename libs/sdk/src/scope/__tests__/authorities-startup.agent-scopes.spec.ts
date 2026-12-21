@@ -91,10 +91,10 @@ async function start(config: FrontMcpConfigInput): Promise<void> {
 
 describe("startup check of authorities in an agent's private scope", () => {
   it.each([
-    ['a resource', PayrollAgent, /Resource "payroll_agent:payroll"/],
-    ['a resource template', SalaryAgent, /Resource template "salary_agent:salary"/],
-    ['a prompt', LettersAgent, /Prompt "letters_agent:raise_letter"/],
-    ["a nested agent's tool", FinanceAgent, /Tool "finance_agent:ledger_agent:wipe_ledger"/],
+    ['a resource', PayrollAgent, /Resource "payroll_agent\.payroll"/],
+    ['a resource template', SalaryAgent, /Resource template "salary_agent\.salary"/],
+    ['a prompt', LettersAgent, /Prompt "letters_agent\.raise_letter"/],
+    ["a nested agent's tool", FinanceAgent, /Tool "finance_agent\.ledger_agent\.wipe_ledger"/],
   ])('refuses to start when %s declares authorities and no engine checks them', async (_label, agent, entry) => {
     const startup = start(server([agent]));
 
