@@ -338,9 +338,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
 
       const paused = await call(client, 'codecall.execute', { script });
 
-      // A failed parallel() ends the script with its first failure on node-vm, and with its list of failures on the interpreter.
       expect(paused).toMatchObject({
-        status: runtime === 'node-vm' ? 'tool_error' : 'runtime_error',
+        status: 'tool_error',
         paused: { call: { position: 3, tool: 'orders.refund' } },
       });
       expect(['o1', 'o2', 'o3', 'o4', 'o5'].map((id) => ran('orders.refund', id))).toEqual([1, 1, 0, 1, 1]);
@@ -355,6 +354,27 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
         result: [{ refunded: 100 }, { refunded: 200 }, { refunded: 300 }, { refunded: 400 }, { refunded: 500 }],
       });
       expect(['o1', 'o2', 'o3', 'o4', 'o5'].map((id) => ran('orders.refund', id))).toEqual([1, 1, 1, 1, 1]);
+    });
+
+    it('gives the paused call the position its callback has, also when an earlier callback does more first', async () => {
+      const client = await open(reviewed(), `position-${runtime}`);
+      const script =
+        "const order = await callTool('orders.note', { id: 'o1' });\n" +
+        "return await parallel(['note', 'void'], async (step) => {\n" +
+        "  if (step === 'note') {\n" +
+        '    const label = `${order.noted}-${step}`;\n' +
+        "    return await callTool('orders.note', { id: label });\n" +
+        '  }\n' +
+        "  return await callTool('orders.void', { id: order.noted });\n" +
+        '});';
+
+      const paused = await call(client, 'codecall.execute', { script });
+
+      expect(paused).toMatchObject({
+        status: 'needs_approval',
+        paused: { call: { position: 3, tool: 'orders.void' } },
+      });
+      expect([ran('orders.note'), ran('orders.void')]).toEqual([2, 0]);
     });
 
     it('pauses at the refused call the script did not catch, not at one beside it that it caught', async () => {

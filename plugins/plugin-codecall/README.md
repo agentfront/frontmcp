@@ -308,13 +308,10 @@ first:
   are always asked again on resume; a refusal before it that the script caught is answered again from the record.
 - **A refusal the script got.** A call the call flow refused before its tool ran (its input, or a budget as it
   started), or a call-phase `needs_changes` or `denied`, goes to the script, which may catch it. The run pauses there
-  only when the script ended with it, uncaught, alone or in the failed `parallel()`'s error that lists its whole
-  message (one the sandbox cut off where the list reaches 16 KB doesn't count), and no call reached the host after
-  the script got it. The answer keeps its status: on `node-vm` a failed `parallel()` ends the
-  script with its first failure (`tool_error` for a call refused before its tool), and on `interpreter` with an error
-  that lists every failure (`runtime_error`). A script that went on to another call after it got the refusal does
-  not pause there: it caught it, or (on `interpreter`, whose `parallel()` waits for every callback) a callback made
-  a second call that depends on the order the results came in.
+  only when the script ended with it, uncaught, alone or as the first failure of a `parallel()`, and no call reached
+  the host after the script got it. The answer keeps its status: a failed `parallel()` ends the script with its first
+  failure (`tool_error` for a call refused before its tool). A script that went on to another call after it got the
+  refusal does not pause there.
 - **Limits.** The wait ends before the review hook would time out (`review.timeoutMs`, 30 seconds by default, less a
   tenth of it, at most a second), and with the script (`vm.timeoutMs`). A call still running then keeps the run from
   pausing: it answers as before (`approval-after-effects` for an approval after a tool with effects ran, or a
@@ -768,6 +765,13 @@ await server.callTool('codecall.execute', { script: "return await callTool('user
   the page bundle carries Enclave's browser entry and neither the Node barrel nor `node:vm`.
 - Scripts run in an `Enclave` with `InterpreterAdapter` as its `sandboxAdapter`. Validation, the transform, `getTool`,
   `mcpLog` and `mcpNotify`, tool namespaces, the sidecar, the console, review and replay work as on Node.
+- A script gives the same answer as on Node: its result, the names and messages of errors, the order in which the calls
+  of a `parallel()` reach the server, and the grace period of a call still running at `vm.timeoutMs`. It needs
+  `@enclave-vm/core` 2.21.9 or later, which the plugin depends on. What differs: only `parallel()` runs calls side by
+  side, so a call that isn't awaited is waited for where it is made and throws there; a script can read the `code` of
+  an error it caught; a host function that throws (`mcpLog` with an unknown level) gives `Global function failed`; and
+  the byte counts in a memory-limit message are the interpreter's own.
+  `vm.runtime: 'interpreter'` gives the same answers too, but ends a script at `vm.timeoutMs` with no grace period.
 - A `sandboxAdapter` replaces the double VM's parent realm, so CodeCall applies Enclave's tool-call sequence checks
   itself, before each call and in Enclave's order: `[EXFIL_LIST_SEND]`, `[RAPID_ENUMERATION]` (with
   `vm.rapidEnumerationThreshold` and `vm.rapidEnumerationOverrides`, over the last 5 seconds), `[CREDENTIAL_EXFIL]`,
