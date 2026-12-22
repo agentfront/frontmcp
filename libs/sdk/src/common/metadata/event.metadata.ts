@@ -241,7 +241,8 @@ export interface EventsPublishEndpointOptions {
   path?: string;
   /**
    * The shared secret callers sign each request with, as the callers of a workflow webhook do; at least 32
-   * characters. Without it, a caller presents the bearer credentials of the MCP endpoint.
+   * characters. Each signed request publishes at most once among the instances that share the server's store (`redis`,
+   * `sqlite`, `events.store`). Without a secret, a caller presents the bearer credentials of the MCP endpoint.
    */
   secret?: string;
   /**

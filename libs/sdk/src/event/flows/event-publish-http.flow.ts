@@ -23,7 +23,7 @@ import {
 } from '../../common';
 import { PublicMcpError } from '../../errors';
 import { matchRoutePath } from '../../flows/flow.http-path';
-import { keptNoBodyBytes, verifyWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
+import { keptNoBodyBytes } from '../../workflow/trigger/workflow-webhook.signature';
 import { eventSubscriberOf } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { type EventPublishEndpoint } from '../publish-endpoint/event-publish-endpoint';
@@ -109,6 +109,9 @@ declare global {
 const name = 'events:publish-http' as const;
 const { Stage } = FlowHooksOf<'events:publish-http'>(name);
 const decoder = new TextDecoder();
+
+/** What the claims of signed requests call the endpoint, of which a scope has one. */
+const PUBLISH_ENDPOINT = { kind: 'events', name: 'publishEndpoint' } as const;
 
 /** The media type of a `Content-Type` header, without its parameters. */
 function mediaTypeOf(contentType: string | undefined): string {
@@ -227,18 +230,23 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     this.state.set('body', body);
   }
 
-  /** Know the caller: by the request's signature when the endpoint has a `secret`, else by bearer credentials. */
+  /**
+   * Know the caller: by the request's signature when the endpoint has a `secret`, else by bearer credentials. A signed
+   * request is claimed once its signature is right, before anything is read from it.
+   */
   @Stage('authenticate')
   async authenticate() {
-    const { secret, replays } = this.endpoint;
+    const { secret, claims } = this.endpoint;
     if (secret === undefined) {
       this.state.set('caller', await this.verifyBearer());
       return;
     }
     const signedRequest = { headers: this.httpRequest.headers, body: this.state.required.body };
-    const refusal = verifyWorkflowWebhook(signedRequest, secret, replays);
+    // Without claims nothing tells a new request from one sent before
+    const refusal = claims ? await claims.take(PUBLISH_ENDPOINT, signedRequest, secret) : 'unavailable';
     if (refusal) {
       this.logger.warn(`authenticate: a publish request was refused: ${refusal}`);
+      if (refusal === 'unavailable') this.refuse(503, 'The request was not taken; sign it again and retry later');
       this.refuse(401, 'Unauthorized');
     }
   }

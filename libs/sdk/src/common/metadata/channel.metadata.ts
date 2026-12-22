@@ -17,7 +17,8 @@ const MIN_CHANNEL_WEBHOOK_SECRET_LENGTH = 32;
  *
  * - `hmac`: the request carries `X-FrontMCP-Timestamp` (Unix seconds) and `X-FrontMCP-Signature: v1=<hex>`, the
  *   HMAC-SHA256 keyed with `secret` of the timestamp, a `.`, and the body's bytes as sent; the scheme of workflow
- *   webhooks. A timestamp more than five minutes off, or a signature accepted before, is refused.
+ *   webhooks. A timestamp more than five minutes off, or a signature accepted before, by any instance that shares the
+ *   server's store (`redis`, `sqlite`, `events.store`), is refused.
  * - `bearer`: the request carries `Authorization: Bearer <secret>`.
  */
 export type ChannelWebhookAuth = { type: 'hmac'; secret: string } | { type: 'bearer'; secret: string };

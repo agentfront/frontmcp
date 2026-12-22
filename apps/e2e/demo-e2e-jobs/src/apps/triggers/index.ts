@@ -16,3 +16,13 @@ import { AdminReleaseWorkflow, DeployOnPushWorkflow } from './workflows/webhook.
   tools: [GetDeliveriesTool, SignUpTool],
 })
 export class TriggersApp {}
+
+/** The webhook workflows alone, for a server that runs as several instances. */
+@App({
+  name: 'Webhooks',
+  description: 'Workflows started by signed webhooks',
+  jobs: [RecordDeliveryJob],
+  workflows: [DeployOnPushWorkflow, AdminReleaseWorkflow],
+  tools: [GetDeliveriesTool],
+})
+export class WebhooksApp {}

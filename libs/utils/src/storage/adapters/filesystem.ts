@@ -176,6 +176,11 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   }
 
   protected async doSet(key: string, value: string, options?: SetOptions): Promise<void> {
+    return this.updateInTurn(key, () => this.setNow(key, value, options));
+  }
+
+  /** Write `key` when its current entry meets the conditions of `options`; run only through {@link updateInTurn}. */
+  private async setNow(key: string, value: string, options?: SetOptions): Promise<void> {
     const filePath = this.keyToPath(key);
 
     // Handle conditional flags

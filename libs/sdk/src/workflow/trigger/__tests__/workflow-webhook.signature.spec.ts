@@ -1,6 +1,6 @@
 import {
+  checkWorkflowWebhookSignature,
   signWorkflowWebhook,
-  verifyWorkflowWebhook,
   WORKFLOW_WEBHOOK_TOLERANCE_SECONDS,
   WorkflowWebhookReplayGuard,
 } from '../workflow-webhook.signature';
@@ -30,46 +30,35 @@ describe('signWorkflowWebhook', () => {
   });
 });
 
-describe('verifyWorkflowWebhook', () => {
-  it('accepts a request signed with the secret, within the tolerance', () => {
-    expect(verifyWorkflowWebhook(signed('{"ref":"main"}'), SECRET, new WorkflowWebhookReplayGuard(), NOW)).toBe(
-      undefined,
-    );
+describe('checkWorkflowWebhookSignature', () => {
+  it('answers what identifies a signed request, the same however its hex is written, and as often as it is asked', () => {
+    const request = signed('{}', { timestamp: NOW + 5 });
+    const hex = request.headers['x-frontmcp-signature'].slice(3);
+    const upperCase = { ...request.headers, 'x-frontmcp-signature': `v1=${hex.toUpperCase()}` };
+
+    expect(checkWorkflowWebhookSignature(request, SECRET, NOW)).toEqual({ signature: hex, timestamp: NOW + 5 });
+    expect(checkWorkflowWebhookSignature({ ...request, headers: upperCase }, SECRET, NOW)).toEqual({
+      signature: hex,
+      timestamp: NOW + 5,
+    });
   });
 
-  it('accepts the hex in upper case, and an array header', () => {
+  it('takes an array header', () => {
     const request = signed('{}');
-    const headers = {
-      'x-frontmcp-timestamp': [request.headers['x-frontmcp-timestamp']],
-      'x-frontmcp-signature': `v1=${request.headers['x-frontmcp-signature'].slice(3).toUpperCase()}`,
-    };
+    const headers = { ...request.headers, 'x-frontmcp-timestamp': [request.headers['x-frontmcp-timestamp']] };
 
-    expect(verifyWorkflowWebhook({ ...request, headers }, SECRET, new WorkflowWebhookReplayGuard(), NOW)).toBe(
-      undefined,
-    );
+    expect(checkWorkflowWebhookSignature({ ...request, headers }, SECRET, NOW)).toMatchObject({ timestamp: NOW });
   });
 
   it('refuses a request without either header as unsigned', () => {
     const { headers, body } = signed('{}');
-    const guard = new WorkflowWebhookReplayGuard();
 
-    expect(verifyWorkflowWebhook({ headers: {}, body }, SECRET, guard, NOW)).toBe('unsigned');
-    expect(
-      verifyWorkflowWebhook(
-        { headers: { 'x-frontmcp-signature': headers['x-frontmcp-signature'] }, body },
-        SECRET,
-        guard,
-        NOW,
-      ),
-    ).toBe('unsigned');
-    expect(
-      verifyWorkflowWebhook(
-        { headers: { 'x-frontmcp-timestamp': headers['x-frontmcp-timestamp'] }, body },
-        SECRET,
-        guard,
-        NOW,
-      ),
-    ).toBe('unsigned');
+    const signatureOnly = { 'x-frontmcp-signature': headers['x-frontmcp-signature'] };
+    const timestampOnly = { 'x-frontmcp-timestamp': headers['x-frontmcp-timestamp'] };
+
+    expect(checkWorkflowWebhookSignature({ headers: {}, body }, SECRET, NOW)).toBe('unsigned');
+    expect(checkWorkflowWebhookSignature({ headers: signatureOnly, body }, SECRET, NOW)).toBe('unsigned');
+    expect(checkWorkflowWebhookSignature({ headers: timestampOnly, body }, SECRET, NOW)).toBe('unsigned');
   });
 
   it.each([
@@ -82,50 +71,31 @@ describe('verifyWorkflowWebhook', () => {
     const request = signed('{}');
     const headers = { ...request.headers, ...override(request.headers['x-frontmcp-signature']) };
 
-    expect(verifyWorkflowWebhook({ ...request, headers }, SECRET, new WorkflowWebhookReplayGuard(), NOW)).toBe(
-      'malformed',
-    );
+    expect(checkWorkflowWebhookSignature({ ...request, headers }, SECRET, NOW)).toBe('malformed');
   });
 
   it('refuses a timestamp outside the tolerance, either way, as expired', () => {
-    const guard = new WorkflowWebhookReplayGuard();
     const late = signed('{}', { timestamp: NOW - WORKFLOW_WEBHOOK_TOLERANCE_SECONDS - 1 });
     const early = signed('{}', { timestamp: NOW + WORKFLOW_WEBHOOK_TOLERANCE_SECONDS + 1 });
     const edge = signed('{}', { timestamp: NOW - WORKFLOW_WEBHOOK_TOLERANCE_SECONDS });
 
-    expect(verifyWorkflowWebhook(late, SECRET, guard, NOW)).toBe('expired');
-    expect(verifyWorkflowWebhook(early, SECRET, guard, NOW)).toBe('expired');
-    expect(verifyWorkflowWebhook(edge, SECRET, guard, NOW)).toBe(undefined);
+    expect(checkWorkflowWebhookSignature(late, SECRET, NOW)).toBe('expired');
+    expect(checkWorkflowWebhookSignature(early, SECRET, NOW)).toBe('expired');
+    expect(checkWorkflowWebhookSignature(edge, SECRET, NOW)).toMatchObject({
+      timestamp: NOW - WORKFLOW_WEBHOOK_TOLERANCE_SECONDS,
+    });
   });
 
   it('refuses another secret, a changed body and a changed timestamp as a bad signature', () => {
-    const guard = new WorkflowWebhookReplayGuard();
     const request = signed('{"ref":"main"}');
+    const otherBody = { ...request, body: encoder.encode('{"ref":"prod"}') };
+    const otherTime = { ...request, headers: { ...request.headers, 'x-frontmcp-timestamp': String(NOW + 1) } };
 
-    expect(verifyWorkflowWebhook(signed('{}', { secret: `${SECRET}-other` }), SECRET, guard, NOW)).toBe(
+    expect(checkWorkflowWebhookSignature(signed('{}', { secret: `${SECRET}-other` }), SECRET, NOW)).toBe(
       'bad signature',
     );
-    expect(verifyWorkflowWebhook({ ...request, body: encoder.encode('{"ref":"prod"}') }, SECRET, guard, NOW)).toBe(
-      'bad signature',
-    );
-    expect(
-      verifyWorkflowWebhook(
-        { ...request, headers: { ...request.headers, 'x-frontmcp-timestamp': String(NOW + 1) } },
-        SECRET,
-        guard,
-        NOW,
-      ),
-    ).toBe('bad signature');
-  });
-
-  it('refuses a request accepted before as replayed, until its timestamp leaves the tolerance', () => {
-    const guard = new WorkflowWebhookReplayGuard();
-    const request = signed('{"ref":"main"}');
-
-    expect(verifyWorkflowWebhook(request, SECRET, guard, NOW)).toBe(undefined);
-    expect(verifyWorkflowWebhook(request, SECRET, guard, NOW + 10)).toBe('replayed');
-    expect(verifyWorkflowWebhook(signed('{"ref":"other"}'), SECRET, guard, NOW + 10)).toBe(undefined);
-    expect(verifyWorkflowWebhook(request, SECRET, guard, NOW + WORKFLOW_WEBHOOK_TOLERANCE_SECONDS + 1)).toBe('expired');
+    expect(checkWorkflowWebhookSignature(otherBody, SECRET, NOW)).toBe('bad signature');
+    expect(checkWorkflowWebhookSignature(otherTime, SECRET, NOW)).toBe('bad signature');
   });
 });
 
