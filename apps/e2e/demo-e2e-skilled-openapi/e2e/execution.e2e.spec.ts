@@ -235,7 +235,7 @@ test.describe('limits (E3)', () => {
   test('a workflow that runs out of time aborts the request it is waiting on', async ({ mcp }) => {
     const result = await runWorkflow(mcp, "return await callTool('exportRevenueReport', { month: '2026-10' });");
 
-    expect(result).toMatchObject({ success: false, error: 'Execution timed out after 8000ms' });
+    expect(result).toMatchObject({ success: false, error: 'Script execution timed out after 8000ms' });
     expect(environment.billingApi.heldExports).toHaveLength(1);
     const [held] = environment.billingApi.heldExports;
     const closedAt = await held.closedAt;

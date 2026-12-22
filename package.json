@@ -44,8 +44,8 @@
   },
   "private": true,
   "dependencies": {
-    "@enclave-vm/browser": "^2.21.8",
-    "@enclave-vm/core": "^2.21.8",
+    "@enclave-vm/browser": "^2.21.9",
+    "@enclave-vm/core": "^2.21.9",
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/core": "2.5.0",
     "@modelcontextprotocol/node": "2.1.2",
