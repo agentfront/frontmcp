@@ -5,6 +5,10 @@ import { readFile, writeFile } from '@frontmcp/utils';
 interface TicketChange {
   ticketId: string;
   queue: string;
+  /** The user the ticket was assigned to: `ticket.assigned` reports the change to their subscriptions. */
+  assignee?: string;
+  /** The one subscription `ticket.assigned` reports the change to, as a test occurrence. */
+  subscriptionId?: string;
 }
 
 /** A test that restarts the server keeps the upstream in this file, so a cursor means the same after the restart. */
@@ -21,7 +25,7 @@ async function loadStoredChanges(file: string): Promise<TicketChange[]> {
 }
 
 /** The ticket changes so far, in order: every caller waits for the one load of the stored changes. */
-function allTicketChanges(): Promise<TicketChange[]> {
+export function allTicketChanges(): Promise<TicketChange[]> {
   if (!ticketsFile) return Promise.resolve(ticketChanges);
   loading ??= loadStoredChanges(ticketsFile).catch((error: unknown) => {
     loading = undefined;

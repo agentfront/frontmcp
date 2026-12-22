@@ -6,11 +6,14 @@ import {
   Event,
   event,
   EventContext,
+  type EventCheckLimits,
+  type EventCheckResult,
   type EventInputOf,
   type EventOccurrenceOf,
   type EventPayloadOf,
   type EventPublisher,
   type EventSubscriber,
+  type EventSubscriptionRef,
 } from '../../';
 
 // ════════════════════════════════════════════════════════════════
@@ -62,6 +65,56 @@ const orderShipped = event({
     assertType<Equal<typeof orderEvent.data, OrderPayload>>();
     assertType<Equal<typeof args, OrderArgs>>();
     return this.metadata.name === 'order.shipped';
+  },
+});
+
+// ── Valid: check() declares as many of its parameters as it uses ──
+
+@Event({ name: 'order.checked-with-two', inputSchema, payloadSchema })
+class TwoParameterCheckEvent extends EventContext<OrderArgs, OrderPayload> {
+  override check(_args: OrderArgs, cursor: string | null): EventCheckResult<OrderPayload> {
+    return { events: [], cursor };
+  }
+}
+
+@Event({ name: 'order.checked-with-three', inputSchema, payloadSchema })
+class ThreeParameterCheckEvent extends EventContext<OrderArgs, OrderPayload> {
+  override async check(_args: OrderArgs, cursor: string | null, limits?: EventCheckLimits) {
+    return { events: [], cursor, hasMore: limits?.maxEvents === 0 };
+  }
+}
+
+@Event({ name: 'order.checked-with-four', inputSchema, payloadSchema })
+class FourParameterCheckEvent extends EventContext<OrderArgs, OrderPayload> {
+  override check(
+    _args: OrderArgs,
+    cursor: string | null,
+    _limits?: EventCheckLimits,
+    subscription?: EventSubscriptionRef,
+  ): EventCheckResult<OrderPayload> {
+    return { events: [], cursor: subscription?.id ?? cursor };
+  }
+}
+
+const orderCheckedWithOne = event({
+  name: 'order.checked-with-one',
+  inputSchema,
+  payloadSchema,
+  check(args) {
+    assertType<Equal<typeof args, OrderArgs>>();
+    return { events: [], cursor: null };
+  },
+});
+
+const orderCheckedWithFour = event({
+  name: 'order.checked-with-all',
+  inputSchema,
+  payloadSchema,
+  check(_args, cursor, limits, subscription) {
+    assertType<Equal<typeof cursor, string | null>>();
+    assertType<Equal<typeof limits, EventCheckLimits | undefined>>();
+    assertType<Equal<typeof subscription, EventSubscriptionRef | undefined>>();
+    return { events: [], cursor };
   },
 });
 
@@ -158,6 +211,15 @@ describe('@Event and event() type safety', () => {
     expect([UntypedOrderEvent, TypedOrderEvent, NoArgsOrderEvent].every((cls) => typeof cls === 'function')).toBe(true);
     expect(typeof orderShipped).toBe('function');
     expect(typeof orderArchived).toBe('function');
+    expect(
+      [TwoParameterCheckEvent, ThreeParameterCheckEvent, FourParameterCheckEvent].map(
+        (cls) => cls.prototype.check.length,
+      ),
+    ).toEqual([2, 3, 4]);
+    expect([orderCheckedWithOne, orderCheckedWithFour].map((declare) => typeof declare().check)).toEqual([
+      'function',
+      'function',
+    ]);
   });
 
   it('never runs the invalid declarations', () => {

@@ -31,6 +31,7 @@ import {
   type EventReader,
 } from '../event-gates';
 import { newEventId } from '../event-publisher';
+import { subscriptionForCheck } from '../event-subscription-info';
 import type EventRegistry from '../event.registry';
 import { type BufferedEvent, type EventBuffer } from '../poll/event-buffer';
 import { pollLeaseMs, type EventPollLeases } from '../poll/event-poll-leases';
@@ -225,7 +226,7 @@ export default class EventPollFlow extends FlowBase<typeof name> {
 
   /** Ask the event's `check()` for what happened since the cursor, and shape its answer as occurrences. */
   private async readFromCheck(): Promise<PollEventsResult> {
-    const { context, event } = this.state.required;
+    const { context, event, subscription } = this.state.required;
     const { cursor = null, maxAgeMs } = this.input.request.params;
     const now = Date.now();
     const floor = this.replayFloor(now);
@@ -236,6 +237,7 @@ export default class EventPollFlow extends FlowBase<typeof name> {
       this.state.required.arguments,
       cursor,
       limits,
+      subscriptionForCheck(subscription),
     );
 
     if (checked.events.length > this.limit) {
