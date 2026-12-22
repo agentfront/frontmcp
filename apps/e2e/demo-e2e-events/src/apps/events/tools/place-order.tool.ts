@@ -8,6 +8,7 @@ const inputSchema = {
   status: z.string().default('paid'),
   total: z.number().default(10),
   audienceRole: z.string().optional().describe('Only subscriptions whose owner has this role get the event'),
+  priority: z.enum(['high', 'normal']).optional().describe('The priority of this one occurrence'),
 };
 type Input = z.infer<z.ZodObject<typeof inputSchema>>;
 
@@ -17,8 +18,8 @@ type Input = z.infer<z.ZodObject<typeof inputSchema>>;
   inputSchema,
 })
 export default class PlaceOrderTool extends ToolContext {
-  async execute({ orderId, status, total, audienceRole }: Input) {
+  async execute({ orderId, status, total, audienceRole, priority }: Input) {
     const audience = audienceRole ? { roles: { any: [audienceRole] } } : undefined;
-    return this.events.publish(orderCreated, { orderId, status, total }, { audience });
+    return this.events.publish(orderCreated, { orderId, status, total }, { audience, priority });
   }
 }

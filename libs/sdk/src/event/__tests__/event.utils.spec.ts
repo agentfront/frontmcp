@@ -4,7 +4,7 @@ import { z } from '@frontmcp/lazy-zod';
 
 import { Event, event, EventContext, EventKind, type EventRecord } from '../../common';
 import { InvalidEntityError } from '../../errors';
-import { normalizeEvent } from '../event.utils';
+import { eventPriorityOf, normalizeEvent } from '../event.utils';
 
 const payloadSchema = { orderId: z.string() };
 
@@ -49,4 +49,19 @@ describe('normalizeEvent', () => {
     expect(() => normalizeEvent('order.created' as never)).toThrow("Invalid event 'order.created'.");
     expect(() => normalizeEvent((() => undefined) as never)).toThrow(InvalidEntityError);
   });
+});
+
+describe('eventPriorityOf', () => {
+  it("is the event's own 'high' or 'normal'", () => {
+    expect(eventPriorityOf({ priority: 'high' })).toBe('high');
+    expect(eventPriorityOf({ priority: 'normal' })).toBe('normal');
+    expect(eventPriorityOf({})).toBeUndefined();
+  });
+
+  it.each([['urgent'], ['HIGH'], [''], [1], [true], [null], [{ level: 'high' }], [['high']]])(
+    'leaves out %p, which is no priority',
+    (priority) => {
+      expect(eventPriorityOf({ priority: priority as never })).toBeUndefined();
+    },
+  );
 });

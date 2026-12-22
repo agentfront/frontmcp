@@ -2,7 +2,8 @@ import type { EventDeliveryErrorCategory } from '@frontmcp/protocol';
 import { getMachineId, getRuntimeContext, randomUUID, type NamespacedStorage } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
-import { type EventsConfig } from '../../common/metadata/event.metadata';
+import { type EventPriority, type EventsConfig } from '../../common/metadata/event.metadata';
+import { deliverySlotsPerSubscriber } from '../../common/utils/event-delivery-slots.utils';
 import { deserializeAndDecrypt, encryptAndSerialize } from '../../elicitation/store/elicitation-encryption';
 import { type EventMetrics } from './event-metrics';
 
@@ -37,12 +38,14 @@ export interface EventDeliveryRecord {
   target?: EventDeliveryTarget;
   /** The owner of the subscription, whose deliveries share `concurrencyPerSubscriber`; unset, the subscription's own. */
   principalKey?: string;
+  /** Which of its owner's waiting deliveries it starts before; unset, as in a record of an older version, `normal`. */
+  priority?: EventPriority;
 }
 
 /** What `enqueue` takes: the outbox adds the id, the attempt count, the times and the lease. */
 export type NewEventDelivery = Pick<
   EventDeliveryRecord,
-  'kind' | 'subscriptionId' | 'eventName' | 'body' | 'webhookId' | 'target' | 'principalKey'
+  'kind' | 'subscriptionId' | 'eventName' | 'body' | 'webhookId' | 'target' | 'principalKey' | 'priority'
 >;
 
 export type EventDeliveryOutcome =
@@ -74,10 +77,31 @@ export const OUTBOX_SWEEP_INTERVAL_MS = 30_000;
 const LEASE_MARGIN_MS = 30_000;
 /** How long a delivery to a suspended subscription waits before it looks again. */
 const SUSPENDED_RECHECK_MS = 30_000;
+/** How many high-priority attempts of one owner are started in a row while a normal one of theirs waits. */
+const MAX_HIGH_PRIORITY_IN_A_ROW = 4;
+/** How many due deliveries a sweep collects to put in order before it starts them, so a long list delays none for long. */
+const MAX_DUE_COLLECTED = 200;
+/** How long a sweep collects them at most, so a slow store delays none for long either. */
+const MAX_COLLECTING_MS = 1_000;
 
 interface StoredDelivery {
   raw: string;
   record: EventDeliveryRecord;
+}
+
+/** The attempts of one owner that hold a slot, and what starts each one that waits, in the order they came. */
+interface OwnerAttempts {
+  active: Record<EventPriority, number>;
+  waiting: Record<EventPriority, Array<() => void>>;
+  /** How many high-priority ones were started in a row while a normal one waited. */
+  highInARow: number;
+}
+
+/** What decides when a delivery is attempted: whose slot it takes, and before which others of that owner. */
+interface SlotRequest {
+  id: string;
+  owner: string;
+  priority: EventPriority;
 }
 
 /** An attempt that threw instead of answering with an outcome. */
@@ -93,6 +117,20 @@ function reasonOf(outcome: UnfinishedOutcome): string {
   return outcome.result === 'waiting' ? 'the subscription is suspended' : 'the attempt could not be made';
 }
 
+/** The requests in the order given, but in the places of each owner its high-priority ones come first. */
+function highPriorityFirst(due: SlotRequest[]): SlotRequest[] {
+  const byOwner = new Map<string, Record<EventPriority, SlotRequest[]>>();
+  for (const request of due) {
+    const own = byOwner.get(request.owner) ?? { high: [], normal: [] };
+    own[request.priority].push(request);
+    byOwner.set(request.owner, own);
+  }
+  return due.flatMap(({ owner }) => {
+    const own = byOwner.get(owner);
+    return own?.high.shift() ?? own?.normal.shift() ?? [];
+  });
+}
+
 /**
  * The handoff from publishing to delivery, at least once: each pending delivery is a stored record that the process
  * holding its lease attempts until it completes or is abandoned, and that another process takes over when the lease
@@ -105,10 +143,11 @@ export class EventOutbox {
   private readonly usesTimers: boolean;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly inFlight = new Map<string, Promise<void>>();
-  /** The attempts waiting for a slot, in the order they came, with the owner each one's slot counts for. */
-  private readonly waitingForSlot: Array<{ owner: string; start: () => void }> = [];
+  /** The owner of each attempt waiting for a slot, in the order they came: whose turn it is when one is free. */
+  private readonly turns: string[] = [];
   private activeAttempts = 0;
-  private readonly activeByOwner = new Map<string, number>();
+  /** The owners with an attempt that holds a slot or waits for one. */
+  private readonly attemptsByOwner = new Map<string, OwnerAttempts>();
   private sweepTimer?: ReturnType<typeof setInterval>;
   private lastSweepAt = 0;
   private stopped = false;
@@ -168,18 +207,39 @@ export class EventOutbox {
     if (!this.options.durable && this.usesTimers) return;
     const keys = await this.options.storage.keys(`${RECORD_PREFIX}*`);
     const dueAttempts: Promise<void>[] = [];
-    for (const key of keys) {
-      const id = key.slice(RECORD_PREFIX.length);
-      if (this.timers.has(id) || this.inFlight.has(id)) continue;
-      const claimed = await this.claim(id, now);
-      if (!claimed) continue;
-      if (this.usesTimers) {
-        this.schedule(id, Math.max(0, claimed.nextAttemptAt - now));
-      } else if (claimed.nextAttemptAt <= now) {
-        dueAttempts.push(this.run(id));
+    const due: SlotRequest[] = [];
+    let startBy = 0;
+    try {
+      for (const key of keys) {
+        if (due.length >= MAX_DUE_COLLECTED || (due.length > 0 && Date.now() >= startBy)) {
+          dueAttempts.push(...this.startDue(due.splice(0)));
+        }
+        const id = key.slice(RECORD_PREFIX.length);
+        if (this.timers.has(id) || this.inFlight.has(id)) continue;
+        const claimed = await this.claim(id, now);
+        if (!claimed) continue;
+        if (claimed.nextAttemptAt <= now) {
+          if (due.length === 0) startBy = Date.now() + MAX_COLLECTING_MS;
+          due.push(this.slotRequestOf(claimed));
+        } else if (this.usesTimers) {
+          this.schedule(id, claimed.nextAttemptAt - now);
+        }
       }
+    } finally {
+      // Also when the store failed on the way: what was taken so far is this process's to attempt
+      dueAttempts.push(...this.startDue(due));
     }
     await Promise.all(dueAttempts);
+  }
+
+  /** Start due deliveries, each owner's high-priority ones first; gives the attempts to wait for where no timer runs. */
+  private startDue(due: SlotRequest[]): Promise<void>[] {
+    if (this.usesTimers && this.stopped) return [];
+    // Another sweep may have started one of them since this one took it
+    const attempts = highPriorityFirst(due)
+      .filter(({ id }) => !this.timers.has(id) && !this.inFlight.has(id))
+      .map((request) => this.run(request.id, request));
+    return this.usesTimers ? [] : attempts;
   }
 
   /** How many deliveries are stored, waiting for an attempt. */
@@ -223,10 +283,10 @@ export class EventOutbox {
   }
 
   /** Make one attempt of a delivery, within the concurrency limit; a failure of the outbox itself is logged. */
-  private run(id: string): Promise<void> {
+  private run(id: string, request?: SlotRequest): Promise<void> {
     const running = this.inFlight.get(id);
     if (running) return running;
-    const attempt = this.attemptWithinLimit(id)
+    const attempt = this.attemptWithinLimit(id, request)
       .catch((error: unknown) => this.logger.warn(`Delivery ${id} could not be attempted`, error))
       .finally(() => this.inFlight.delete(id));
     this.inFlight.set(id, attempt);
@@ -235,54 +295,91 @@ export class EventOutbox {
 
   /**
    * Take a slot or wait to be handed one, make the attempt, then hand the slot on. One owner's deliveries hold at most
-   * `concurrencyPerSubscriber` slots, so a waiter of another owner is started before more of theirs.
+   * `concurrencyPerSubscriber` slots, so a waiter of another owner is started before more of theirs. A request already
+   * known is made at once, so several made in a row keep their order.
    */
-  private async attemptWithinLimit(id: string): Promise<void> {
-    const stored = await this.read(id);
-    if (!stored) return;
-    const owner = stored.record.principalKey ?? `subscription:${stored.record.subscriptionId}`;
-    if (this.hasSlotFor(owner)) this.takeSlot(owner);
-    else await new Promise<void>((start) => this.waitingForSlot.push({ owner, start }));
+  private async attemptWithinLimit(id: string, known?: SlotRequest): Promise<void> {
+    const stored = known ? undefined : await this.read(id);
+    const request = known ?? (stored && this.slotRequestOf(stored.record));
+    if (!request) return;
+    const { owner, priority } = request;
+    const attempts = this.attemptsOf(owner);
+    if (this.hasSlotFor(attempts, priority)) {
+      this.takeSlot(attempts, priority);
+    } else {
+      this.turns.push(owner);
+      await new Promise<void>((start) => attempts.waiting[priority].push(start));
+    }
     try {
       await this.attemptOnce(id);
     } finally {
-      this.freeSlot(owner);
+      this.freeSlot(owner, priority);
     }
   }
 
-  private hasSlotFor(owner: string): boolean {
-    const { concurrency } = this.options.settings;
-    return this.activeAttempts < concurrency && (this.activeByOwner.get(owner) ?? 0) < this.slotsPerOwner();
+  /**
+   * The slot a delivery asks for. Without timers, the attempt that ends a subscription waits for the `terminated`
+   * envelope while it holds a slot, maybe the last one of normal deliveries: the envelope may take a reserved one.
+   */
+  private slotRequestOf(record: EventDeliveryRecord): SlotRequest {
+    const { id, kind, principalKey, subscriptionId } = record;
+    const mayTakeReserved =
+      kind === 'terminated' && !this.usesTimers && (this.options.settings.reservedForHighPriority ?? 0) > 0;
+    const priority = record.priority === 'high' || mayTakeReserved ? 'high' : 'normal';
+    return { id, owner: principalKey ?? `subscription:${subscriptionId}`, priority };
   }
 
-  /** `concurrencyPerSubscriber`, or a quarter of `concurrency`, and never more than `concurrency`. */
-  private slotsPerOwner(): number {
-    const { concurrency, concurrencyPerSubscriber } = this.options.settings;
-    return Math.min(concurrency, concurrencyPerSubscriber ?? Math.max(1, Math.ceil(concurrency / 4)));
+  /** The attempts of an owner, none when it has no entry yet. */
+  private attemptsOf(owner: string): OwnerAttempts {
+    const known = this.attemptsByOwner.get(owner);
+    if (known) return known;
+    const none: OwnerAttempts = { active: { high: 0, normal: 0 }, waiting: { high: [], normal: [] }, highInARow: 0 };
+    this.attemptsByOwner.set(owner, none);
+    return none;
   }
 
-  private takeSlot(owner: string): void {
+  /** Whether an attempt fits: in `concurrency`, in its owner's share, and, a normal one, beside the slots reserved. */
+  private hasSlotFor({ active }: OwnerAttempts, priority: EventPriority): boolean {
+    const { settings } = this.options;
+    const slotsOfOwner = deliverySlotsPerSubscriber(settings);
+    if (this.activeAttempts >= settings.concurrency || active.high + active.normal >= slotsOfOwner) return false;
+    return priority === 'high' || active.normal < slotsOfOwner - (settings.reservedForHighPriority ?? 0);
+  }
+
+  private takeSlot(attempts: OwnerAttempts, priority: EventPriority): void {
     this.activeAttempts += 1;
-    this.activeByOwner.set(owner, (this.activeByOwner.get(owner) ?? 0) + 1);
+    attempts.active[priority] += 1;
   }
 
-  /** Free an owner's slot, then start the waiters that fit, first come first served among the owners with room. */
-  private freeSlot(owner: string): void {
+  /**
+   * Free an owner's slot, then give the free slots to the owners with room, first come first served. A priority decides
+   * only which of its owner's attempts a turn starts, so it takes no turn from another owner.
+   */
+  private freeSlot(owner: string, priority: EventPriority): void {
     this.activeAttempts -= 1;
-    const held = (this.activeByOwner.get(owner) ?? 1) - 1;
-    if (held > 0) this.activeByOwner.set(owner, held);
-    else this.activeByOwner.delete(owner);
-    for (let index = 0; index < this.waitingForSlot.length; ) {
-      if (this.activeAttempts >= this.options.settings.concurrency) return;
-      const waiter = this.waitingForSlot[index];
-      if (!this.hasSlotFor(waiter.owner)) {
-        index += 1;
-        continue;
-      }
-      this.waitingForSlot.splice(index, 1);
-      this.takeSlot(waiter.owner);
-      waiter.start();
+    const { active, waiting } = this.attemptsOf(owner);
+    active[priority] -= 1;
+    if (active.high + active.normal + waiting.high.length + waiting.normal.length === 0) {
+      this.attemptsByOwner.delete(owner);
     }
+    for (let index = 0; index < this.turns.length; ) {
+      if (this.activeAttempts >= this.options.settings.concurrency) return;
+      if (this.startNextOf(this.attemptsOf(this.turns[index]))) this.turns.splice(index, 1);
+      else index += 1;
+    }
+  }
+
+  /** Start one waiting attempt of an owner, high priority first but not for ever; false when none fits. */
+  private startNextOf(attempts: OwnerAttempts): boolean {
+    const { waiting } = attempts;
+    const canStart = (priority: EventPriority) => waiting[priority].length > 0 && this.hasSlotFor(attempts, priority);
+    const normalIsDue = attempts.highInARow >= MAX_HIGH_PRIORITY_IN_A_ROW && canStart('normal');
+    const next = !normalIsDue && canStart('high') ? 'high' : 'normal';
+    if (!canStart(next)) return false;
+    attempts.highInARow = next === 'high' && waiting.normal.length > 0 ? attempts.highInARow + 1 : 0;
+    this.takeSlot(attempts, next);
+    waiting[next].shift()?.();
+    return true;
   }
 
   /** Renew the lease, attempt the delivery and act on its outcome. */

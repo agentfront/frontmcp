@@ -259,7 +259,7 @@ function Notes() {
 - `createRemoteEventForwarder({ url, getToken, fetch? })` POSTs `{ name, data, ...options }` to another FrontMCP
   server's publish endpoint (`events.publishEndpoint`, bearer mode) with `Authorization: Bearer <getToken()>`, and
   resolves with its `{ eventId, matched }`. Any other status than 2xx throws `RemoteEventForwardError` with `status`
-  and `body`.
+  and `body`. The options are those of `publish()` without `priority`, which the endpoint refuses.
 - An `@Event` class in page code extends `EventContext` from `@frontmcp/react`, which also exports the types its
   methods use (`EventSubscriber`, `EventOccurrenceOf`, `EventSubscriptionRef`, `EventUnsubscribeReason`,
   `EventCheckItem`, `EventCheckResult`, `EventCheckLimits`). Up to 1.12.0 they came from `@frontmcp/sdk` only.

@@ -23,7 +23,7 @@ import { type EventMetrics } from './delivery/event-metrics';
 import { type EventOutbox } from './delivery/event-outbox';
 import { webhookSubscriptionInfoOf, type EventSubscriptionInfo } from './event-subscription-info';
 import { EventInstance } from './event.instance';
-import { normalizeEvent } from './event.utils';
+import { eventPriorityOf, normalizeEvent } from './event.utils';
 import { type EventBuffer } from './poll/event-buffer';
 import { type EventPollLeases } from './poll/event-poll-leases';
 import { type EventPublishEndpoint } from './publish-endpoint/event-publish-endpoint';
@@ -146,6 +146,12 @@ export default class EventRegistry
       }
       if (this.eventsByName.has(eventName)) {
         throw new EventNameConflictError(eventName);
+      }
+      if (record.metadata.priority !== undefined && !eventPriorityOf(record.metadata)) {
+        this.logger.warn(
+          `Event "${eventName}" has a priority other than "high" or "normal". It is ignored: the event's webhook ` +
+            'deliveries count as normal.',
+        );
       }
       const instance = new EventInstance(record, this.entryProviders.get(token) ?? this.providers, this.owner);
       await instance.ready;

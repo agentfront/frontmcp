@@ -129,6 +129,7 @@ A schema converted from Zod names its JSON Schema dialect in `$schema`. The inpu
 | `hideFromDiscovery?` | `boolean`                       | `false`                        | Leaves the event out of `events/list`. A client that knows the name can still subscribe |
 | `availableWhen?`     | `EntryAvailability`             | Always                         | Where the event exists: `runtime`, `platform`, `deployment`, `env`, `surface`           |
 | `ttl?`               | `{ defaultMs?, maxMs? }`        | The server's                   | Subscription lifetime bounds for this event. `defaultMs` must not exceed `maxMs`        |
+| `priority?`          | `'high' \| 'normal'`            | `'normal'`                     | The order of the webhook deliveries that wait for a slot (see [Priority](#priority))    |
 | `channel?`           | `true \| { content?, meta? }`   | Off                            | Also sends each occurrence to connected Claude Code sessions. Not a delivery mode       |
 
 An invalid option throws `InvalidDecoratorMetadataError` (`INVALID_DECORATOR_METADATA`) when the class is decorated or
@@ -537,6 +538,7 @@ class PlaceOrderTool extends ToolContext {
 | `timestamp?`      | `string \| Date`                              | Now                             | When it happened. Delivered as ISO 8601 in UTC              |
 | `subscriptionId?` | `string`                                      | Every subscription of the event | Deliver to this one subscription only                       |
 | `audience?`       | `{ sub?, tenantId?, roles?: { any?, all? } }` | Every owner                     | Narrows by the OWNER of each subscription, before `match()` |
+| `priority?`       | `'high' \| 'normal'`                          | The event's own `priority`      | For this occurrence alone (see [Priority](#priority))       |
 
 `audience.sub` and `audience.tenantId` take one value or several. `roles.any` needs one of the roles, `roles.all`
 every one. They are compared with the owner as stored on the subscription, which each `events/subscribe` replaces.
@@ -547,6 +549,7 @@ Mistakes of the server author are thrown, not delivered:
 | -------------------------- | --------------------------------------------------------------------------------------------------- |
 | `EventNotRegisteredError`  | ``Event "<name>" is not registered, so it cannot be published. List it in the `events` of an app.`` |
 | `InvalidEventPublishError` | `Event "<name>" cannot be published: its data does not match payloadSchema: ...`                    |
+| `InvalidEventPublishError` | `Event "<name>" cannot be published: its priority must be "high" or "normal", not "urgent"`         |
 | `EventsNotEnabledError`    | `Events are not enabled on this server, so nothing can be published. ...`                           |
 
 ### Which subscriptions receive it
@@ -620,7 +623,8 @@ same `EventPublisher.publish()` as `this.events.publish()`, so the `events:publi
 | `subscriptionId?` | `string`                                      | As the `subscriptionId` option of `publish()`                      |
 
 A key the endpoint does not know is refused with `400`, in the body, in `audience` and in `audience.roles`: a
-misspelled `audience` never turns into a publish to everyone.
+misspelled `audience` never turns into a publish to everyone. `priority` is such a key: a request cannot set it, and
+its deliveries have the `priority` the event declares.
 
 The path is `events.publishEndpoint.path` (`/events/publish`), at the root of the server, not under the MCP entry
 path. On a `splitByApp` server each app serves its own endpoint under its route base (`/billing/events/publish`), for
@@ -1004,6 +1008,52 @@ Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects onl
 At most `concurrency` (16) deliveries are in flight in one process, and at most `concurrencyPerSubscriber` (a quarter
 of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the deliveries of a subscriber whose
 callbacks are slow wait for each other, not the deliveries of the others.
+
+### Priority
+
+Deliveries to one owner that find no free slot wait, and start in the order they came. An event a person has to answer
+then waits behind a burst of routine ones. `priority: 'high'` on the event puts its deliveries first, and the `priority`
+of one `publish()` wins over the event's:
+
+```typescript
+export const approvalNeeded = event({
+  name: 'approval.needed',
+  payloadSchema: { requestId: z.string() },
+  priority: 'high',
+});
+
+// or, for one occurrence
+await this.events.publish('job.progress', { jobId, state: 'failed' }, { priority: 'high' });
+```
+
+- When a slot is free, a waiting high-priority delivery starts before the waiting normal ones of the same owner. Within
+  a priority, deliveries start in the order they came.
+- After four high-priority deliveries in a row, a waiting normal one is started, so normal events are never held back
+  for good.
+- It orders the deliveries of one owner only: another owner's get their slots as if there were no priorities.
+  `concurrency` and `concurrencyPerSubscriber` hold for high priority too.
+- It is stored with the delivery, so it holds for retries, after a restart, and in another process that takes the
+  delivery over. A process that finds pending deliveries looks at up to 200 due ones at a time, for about a second,
+  and starts each owner's high-priority ones first; within a priority, these start in no particular order. A delivery
+  stored by a version without priorities counts as normal.
+- For an event with `check()`, what the server finds has the event's `priority`.
+- Any other value on the event stays in its metadata and is ignored: its deliveries count as normal, and the server logs
+  a warning at startup. In `publish()` it is an `InvalidEventPublishError`.
+- The receiver is not told: the body and the headers are the same. `events/poll` and `events/stream` have no slots to
+  wait for, and give events in the order they were published.
+
+A priority does not interrupt a delivery in flight. Where slow normal deliveries can hold every slot of an owner, keep
+some of them for high priority:
+
+```typescript
+events: { webhook: { delivery: { concurrencyPerSubscriber: 4, reservedForHighPriority: 1 } } },
+```
+
+Normal deliveries to one owner then hold at most 3 of its 4 slots, also while no high-priority one is there. The
+reserved slot is one of the owner's, not one more, and is not kept free in the process: while `concurrency` deliveries
+are in flight, a high-priority one waits as well. In a serverless, edge or browser runtime, the `terminated` envelope of
+a subscription may take it too. At least one slot must be left for normal deliveries, or the server does not start:
+`events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ...`.
 
 ### Suspension
 
@@ -1554,6 +1604,7 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 | `maxBackoffMs?`             | `number` | `60000`                                | The longest wait between two attempts                              |
 | `concurrency?`              | `number` | `16`                                   | How many deliveries are in flight at once in one process           |
 | `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to the subscriptions of one owner at once      |
+| `reservedForHighPriority?`  | `number` | `0`                                    | How many of those only high-priority deliveries take; not all      |
 
 `events.publishEndpoint` (see [Publishing over HTTP](#publishing-over-http)):
 
@@ -1720,6 +1771,7 @@ functions) to get the same `this`.
 | `the channel option of 2 event(s) is ignored` at startup       | `channels: { enabled: false }`                                                         | Remove it, or remove the `channel` option of those events                               |
 | A `meta` key arrives with `_` in it                            | Claude Code drops a key with anything but letters, digits and underscores              | Name the key that way: `deploy_version`                                                 |
 | `Delivery ... is abandoned` in the log                         | The callback failed every attempt in the retry window                                  | Fix the callback; read the category at the end of the line                              |
+| An urgent event arrives after a burst of others                | Deliveries to one owner start in the order they came                                   | Set `priority: 'high'` on it, and `reservedForHighPriority` if callbacks are slow       |
 | `Subscription ... is suspended` in the log                     | 20 failed deliveries in a row                                                          | Fix the callback, then subscribe again to reactivate                                    |
 | The signature does not verify at the receiver                  | It signs a re-serialized body, or uses another secret                                  | Verify over the raw body bytes with the secret sent in `events/subscribe`               |
 | A webhook subscription to an event with `check()` gets nothing | The runtime is serverless, edge or a browser, or `check()` throws                      | Run a long-lived process; read the log for `check() of event ... failed`                |

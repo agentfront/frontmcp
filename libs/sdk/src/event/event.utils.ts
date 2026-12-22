@@ -4,7 +4,7 @@ import { type Type } from '@frontmcp/di';
 
 import { isEventClass, isEventFunction } from '../common/decorators/event.decorator';
 import { type EventContext, type EventFunction, type EventType } from '../common/interfaces/event.interface';
-import { type EventMetadata } from '../common/metadata/event.metadata';
+import { EVENT_PRIORITIES, type EventMetadata, type EventPriority } from '../common/metadata/event.metadata';
 import { EventKind, type EventRecord } from '../common/records';
 import { FrontMcpEventTokens } from '../common/tokens/event.tokens';
 import { InvalidEntityError } from '../errors';
@@ -36,4 +36,9 @@ export function normalizeEvent(item: EventType | EventRecord): EventRecord {
 
   const name = typeof item === 'function' && item.name ? item.name : String(item);
   throw new InvalidEntityError('event', name, 'a class decorated with @Event() or what event() returns');
+}
+
+/** The priority an event declares; undefined when it declares none, or a value that is no priority. */
+export function eventPriorityOf({ priority }: Pick<EventMetadata, 'priority'>): EventPriority | undefined {
+  return EVENT_PRIORITIES.find((known) => known === priority);
 }

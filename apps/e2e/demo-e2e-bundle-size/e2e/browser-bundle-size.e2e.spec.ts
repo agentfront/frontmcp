@@ -121,8 +121,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,827 and +1,828: startup warnings and opt-ins for sign-in, NODE_ENV, rate limits, tenants and remotes
   // Then +140 and +144: a stateless request keeps its platform, chosen in a flow stage, and the sign-in policy moves into @frontmcp/auth
   // Then +37 and +37: the incrementalAuth.requireSignIn option key
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_420 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_412_609 },
+  // Then +512 and +511: the priority of an event's webhook deliveries and the slots reserved for high priority (#2128)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_932 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_413_120 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

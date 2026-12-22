@@ -86,6 +86,19 @@ const noteShared = event({
   onUnsubscribe,
 });
 
+const approvalNeeded = event({
+  name: 'approval.needed',
+  payloadSchema: { requestId: z.string() },
+  priority: 'high',
+});
+
+/** Its `priority` is a key of the server's own, not one the SDK knows. */
+const alarmRaised = event({
+  name: 'alarm.raised',
+  payloadSchema: { alarmId: z.string() },
+  priority: 'urgent' as never,
+});
+
 const published = jest.fn();
 
 @Plugin({ name: 'publish-audit' })
@@ -99,7 +112,7 @@ class PublishAuditPlugin {
 @App({
   id: 'shop',
   name: 'Shop',
-  events: [orderCreated, OrderShipped, auditLogged, bulkExported, vaultOpened, noteShared],
+  events: [orderCreated, OrderShipped, auditLogged, bulkExported, vaultOpened, noteShared, approvalNeeded, alarmRaised],
 })
 class ShopApp {}
 
@@ -232,6 +245,8 @@ describe('events:publish', () => {
       'bulk.exported',
       'vault.opened',
       'note.shared',
+      'approval.needed',
+      'alarm.raised',
     ];
     for (const eventName of eventNames) {
       for (const record of await store.listByEvent(eventName)) await store.delete(record.id);
@@ -379,6 +394,56 @@ describe('events:publish', () => {
       await expect(publisher().publish(OrderShipped, { orderId: 'o-8' }, { timestamp: 'yesterday' })).rejects.toThrow(
         'Event "order.shipped" cannot be published: "yesterday" is not a timestamp',
       );
+    });
+  });
+
+  describe('the priority of a delivery', () => {
+    it("is the event's own, unless the publish names one", async () => {
+      await subscribed({ eventName: 'approval.needed' });
+      await subscribed({ eventName: 'order.shipped' });
+      const outbox = scope.events?.outbox;
+      if (!outbox) throw new Error('the scope has no outbox');
+      const enqueue = jest.spyOn(outbox, 'enqueue');
+
+      await publisher().publish(approvalNeeded, { requestId: 'r-1' });
+      await publisher().publish(approvalNeeded, { requestId: 'r-2' }, { priority: 'normal' });
+      await publisher().publish(OrderShipped, { orderId: 'o-1' });
+      await publisher().publish(OrderShipped, { orderId: 'o-2' }, { priority: 'high' });
+
+      const priorities = enqueue.mock.calls.map(([delivery]) => delivery.priority);
+      enqueue.mockRestore();
+
+      expect(priorities).toEqual(['high', 'normal', undefined, 'high']);
+      const bodies = (await deliveries(4)).map((delivery) => Object.keys(delivery.json).sort());
+      expect(bodies).toEqual(new Array(4).fill(['data', 'eventId', 'name', 'timestamp']));
+    });
+
+    it('is left out when the event has a value that is no priority, and the publish can still name one', async () => {
+      await subscribed({ eventName: 'alarm.raised' });
+      const outbox = scope.events?.outbox;
+      if (!outbox) throw new Error('the scope has no outbox');
+      const enqueue = jest.spyOn(outbox, 'enqueue');
+
+      await publisher().publish(alarmRaised, { alarmId: 'a-1' });
+      await publisher().publish(alarmRaised, { alarmId: 'a-2' }, { priority: 'high' });
+
+      const priorities = enqueue.mock.calls.map(([delivery]) => delivery.priority);
+      enqueue.mockRestore();
+
+      expect(priorities).toEqual([undefined, 'high']);
+      expect(await deliveries(2)).toHaveLength(2);
+    });
+
+    it('is refused when it is neither "high" nor "normal", and nothing is queued', async () => {
+      await subscribed({ eventName: 'order.shipped' });
+
+      const misspelled = publisher().publish(OrderShipped, { orderId: 'o-3' }, { priority: 'urgent' as never });
+
+      await expect(misspelled).rejects.toThrow(InvalidEventPublishError);
+      await expect(misspelled).rejects.toThrow(
+        'Event "order.shipped" cannot be published: its priority must be "high" or "normal", not "urgent"',
+      );
+      expect(await settled()).toEqual([]);
     });
   });
 

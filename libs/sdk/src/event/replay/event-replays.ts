@@ -14,6 +14,7 @@ import { EVENT_DIALECTS } from '../event-dialect';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
 import { subscriptionForCheck } from '../event-subscription-info';
+import { eventPriorityOf } from '../event.utils';
 import {
   type EventReplayState,
   type EventSubscriptionRecord,
@@ -249,7 +250,7 @@ export class EventReplays {
         const step = await this.advance(event, record, replay, undefined);
         replay = step.truncated ? { ...step.replay, truncated: true } : step.replay;
         if (step.failure) throw step.failure;
-        if (step.truncated) replay = await this.reportGap(record, replay);
+        if (step.truncated) replay = await this.reportGap(event, record, replay);
         this.nextCheckAt.set(record.id, Date.now() + (step.nextPollMs ?? this.options.intervalMs));
         if (!step.hasMore) break;
       }
@@ -277,7 +278,11 @@ export class EventReplays {
   }
 
   /** Tell a gap found between refreshes: an envelope for a dialect that has one, else at the next refresh. */
-  private async reportGap(record: EventSubscriptionRecord, replay: EventReplayState): Promise<EventReplayState> {
+  private async reportGap(
+    event: EventEntry,
+    record: EventSubscriptionRecord,
+    replay: EventReplayState,
+  ): Promise<EventReplayState> {
     if (!EVENT_DIALECTS[record.dialect].sendsControlEnvelopes) return { ...replay, truncated: true };
     await this.options.outbox.enqueue({
       kind: 'gap',
@@ -286,6 +291,7 @@ export class EventReplays {
       eventName: record.eventName,
       body: JSON.stringify({ type: 'gap', cursor: replay.watermark }),
       webhookId: generateWebhookMessageId('gap'),
+      priority: eventPriorityOf(event.metadata),
     });
     const { truncated: _told, ...told } = replay;
     return told;
@@ -394,6 +400,7 @@ export class EventReplays {
       eventName: event.name,
       body,
       webhookId: usesEventId ? eventId : generateWebhookMessageId(),
+      priority: eventPriorityOf(event.metadata),
     });
   }
 

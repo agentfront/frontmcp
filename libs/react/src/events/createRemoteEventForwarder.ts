@@ -24,8 +24,12 @@ export interface RemoteEventForwarderOptions {
 }
 
 export interface RemoteEventForwarder {
-  /** POST one event; resolves with the remote `{ eventId, matched }`. */
-  forward(name: string, data: Record<string, unknown>, options?: EventPublishOptions): Promise<EventPublishResult>;
+  /** POST one event; resolves with the remote `{ eventId, matched }`. The endpoint takes no `priority`. */
+  forward(
+    name: string,
+    data: Record<string, unknown>,
+    options?: Omit<EventPublishOptions, 'priority'>,
+  ): Promise<EventPublishResult>;
 }
 
 /** The remote endpoint did not accept the event: 401/403 credentials, 404 unknown event, 422 invalid data, 413 size. */

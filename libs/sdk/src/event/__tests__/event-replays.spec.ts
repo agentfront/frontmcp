@@ -52,6 +52,7 @@ async function harness(
   >();
   const event = {
     name: 'ticket.updated',
+    metadata: { name: 'ticket.updated' },
     create: () => ({ check }),
     parsePayload: (data: { ticketId?: unknown }) => {
       if (typeof data.ticketId !== 'string') throw new Error('ticketId must be a string');
@@ -385,6 +386,38 @@ describe('EventReplays', () => {
         webhookId: expect.stringMatching(/^msg_gap_/),
       });
       expect(records.get('sub_0001')?.replay).toEqual({ cursor: '9', watermark: '9', pending: [] });
+      await replays.stop();
+    });
+
+    it("queues what it finds, and a gap, with the event's priority", async () => {
+      const { replays, event, check, records, enqueue } = await harness();
+      event.metadata.priority = 'high';
+      records.set('sub_0001', subscription({ replay: { cursor: '1', watermark: '1', pending: [] } }));
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '9', truncated: true });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(enqueue.mock.calls.map(([delivery]) => [delivery.kind, delivery.priority])).toEqual([
+        ['event', 'high'],
+        ['gap', 'high'],
+      ]);
+      await replays.stop();
+    });
+
+    it('queues what it finds, and a gap, without a priority when the event has a value that is none', async () => {
+      const { replays, event, check, records, enqueue } = await harness();
+      event.metadata.priority = 'urgent' as never;
+      records.set('sub_0001', subscription({ replay: { cursor: '1', watermark: '1', pending: [] } }));
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '9', truncated: true });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(enqueue.mock.calls.map(([delivery]) => [delivery.kind, delivery.priority])).toEqual([
+        ['event', undefined],
+        ['gap', undefined],
+      ]);
       await replays.stop();
     });
 
