@@ -333,6 +333,241 @@ describe('EventOutbox', () => {
     });
   });
 
+  describe('priority', () => {
+    /** An outbox, over `storage` when it is given one, whose callbacks answer only when told to. */
+    async function heldOutbox(slots: Partial<EventOutboxOptions['settings']>, storage?: NamespacedStorage) {
+      const harness = await outboxOver(storage ?? (await sharedStorage()), { settings: { ...settings, ...slots } });
+      const inFlight = new Map<string, (outcome: EventDeliveryOutcome) => void>();
+      harness.attempt.mockImplementation(
+        ({ webhookId }) => new Promise((resolve) => inFlight.set(webhookId, (outcome) => resolve(outcome))),
+      );
+      /** Queue deliveries to one owner in this order; those whose name starts with an `h` are high priority. */
+      const queue = async (owner: string, ...names: string[]) => {
+        for (const name of names) {
+          const ids = { webhookId: name, subscriptionId: `sub_${name}`, principalKey: `principal:${owner}` };
+          await harness.outbox.enqueue(delivery({ ...ids, ...(name.startsWith('h') && { priority: 'high' }) }));
+          await advance(0);
+        }
+      };
+      /** Answer the callback of one delivery in flight, and let what waits for its slot start. */
+      const answer = async (name: string, outcome = delivered) => {
+        inFlight.get(name)?.(outcome);
+        inFlight.delete(name);
+        await advance(0);
+      };
+      /** Answer the deliveries in flight, the oldest first, until none is left. */
+      const answerAll = async () => {
+        for (const name of inFlight.keys()) await answer(name);
+      };
+      /** The deliveries attempted so far, in the order their attempts started. */
+      const started = () => harness.attempt.mock.calls.map(([record]) => record.webhookId);
+      return { ...harness, queue, answer, answerAll, started };
+    }
+
+    it('starts the waiting high-priority deliveries of a subscriber first, each priority in the order it came', async () => {
+      const { queue, answerAll, started } = await heldOutbox({ concurrencyPerSubscriber: 1 });
+
+      await queue('ada', 'n1', 'n2', 'n3', 'h1', 'h2');
+      await answerAll();
+
+      expect(started()).toEqual(['n1', 'h1', 'h2', 'n2', 'n3']);
+    });
+
+    it('starts a waiting normal delivery after four high-priority ones in a row', async () => {
+      const { queue, answerAll, started } = await heldOutbox({ concurrencyPerSubscriber: 1 });
+
+      await queue('ada', 'n1', 'n2', 'n3', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6');
+      await answerAll();
+
+      expect(started()).toEqual(['n1', 'h1', 'h2', 'h3', 'h4', 'n2', 'h5', 'h6', 'n3']);
+    });
+
+    it('counts only the high-priority ones started while a normal one waited', async () => {
+      const { queue, answer, started } = await heldOutbox({ concurrencyPerSubscriber: 1 });
+
+      await queue('ada', 'n1', 'h1', 'h2', 'h3', 'h4', 'h5');
+      for (const name of ['n1', 'h1', 'h2', 'h3']) await answer(name);
+      await queue('ada', 'n2');
+      await answer('h4');
+
+      expect(started()).toEqual(['n1', 'h1', 'h2', 'h3', 'h4', 'h5']);
+    });
+
+    it('goes past the turn of a subscriber without a free slot, to the next one that has room', async () => {
+      const { queue, answer, started } = await heldOutbox({ concurrency: 2, concurrencyPerSubscriber: 1 });
+
+      await queue('ada', 'n1');
+      await queue('bob', 'n_bob');
+      await queue('ada', 'n2');
+      await queue('cyd', 'n_cyd');
+      await answer('n_bob');
+
+      expect(started()).toEqual(['n1', 'n_bob', 'n_cyd']);
+    });
+
+    it("starts a high-priority delivery before its own subscriber's deliveries only", async () => {
+      const { queue, answerAll, started } = await heldOutbox({ concurrency: 1 });
+
+      await queue('ada', 'n1', 'n2');
+      await queue('bob', 'n_bob');
+      await queue('ada', 'h1', 'h2');
+      await answerAll();
+
+      // One waiting delivery to ada came before bob's, and still only one starts before it
+      expect(started()).toEqual(['n1', 'h1', 'n_bob', 'h2', 'n2']);
+    });
+
+    it('is kept for a retry', async () => {
+      const { queue, answer, answerAll, started } = await heldOutbox({ concurrencyPerSubscriber: 1 });
+
+      await queue('ada', 'h1');
+      await answer('h1', failed);
+      await queue('ada', 'n1', 'n2');
+      await advance(settings.backoffMs);
+      await answerAll();
+
+      expect(started()).toEqual(['h1', 'n1', 'h1', 'n2']);
+    });
+
+    it('is kept for the process that takes the deliveries over, whose first free slot is for a high-priority one', async () => {
+      const storage = await sharedStorage();
+      const dead = await heldOutbox({ concurrencyPerSubscriber: 1 }, storage);
+      await dead.queue('ada', 'n1', 'n2', 'n3', 'h1');
+      const survivor = await heldOutbox({ concurrencyPerSubscriber: 1 }, storage);
+
+      jest.setSystemTime(NOW + settings.timeoutMs + 30_001);
+      await survivor.outbox.sweep(Date.now());
+      await advance(0);
+      await survivor.answerAll();
+
+      expect(survivor.started()).toEqual(['h1', 'n1', 'n2', 'n3']);
+    });
+
+    it('goes first in that process also when the store answers its reads last', async () => {
+      const storage = await sharedStorage();
+      const dead = await heldOutbox({ concurrencyPerSubscriber: 1 }, storage);
+      await dead.queue('ada', 'n1', 'n2', 'h1');
+      const read = storage.get.bind(storage);
+      jest.spyOn(storage, 'get').mockImplementation(async (key) => {
+        const raw = await read(key);
+        if (raw?.includes('"webhookId":"h1"')) await new Promise((resolve) => setTimeout(resolve, 50));
+        return raw;
+      });
+      const survivor = await heldOutbox({ concurrencyPerSubscriber: 1 }, storage);
+
+      jest.setSystemTime(NOW + settings.timeoutMs + 30_001);
+      void survivor.outbox.sweep(Date.now());
+      await advance(200);
+      await survivor.answerAll();
+
+      expect(survivor.started()).toEqual(['h1', 'n1', 'n2']);
+    });
+
+    it("takes no turn from another subscriber's deliveries that are taken over with it", async () => {
+      const storage = await sharedStorage();
+      const dead = await heldOutbox({ concurrency: 1 }, storage);
+      await dead.queue('ada', 'n1');
+      await dead.queue('bob', 'n_bob');
+      await dead.queue('ada', 'h1', 'h2', 'h3');
+      const survivor = await heldOutbox({ concurrency: 1 }, storage);
+
+      jest.setSystemTime(NOW + settings.timeoutMs + 30_001);
+      await survivor.outbox.sweep(Date.now());
+      await advance(0);
+      await survivor.answerAll();
+
+      expect(survivor.started()).toEqual(['h1', 'n_bob', 'h2', 'h3', 'n1']);
+    });
+
+    it('counts a stored delivery without a priority, or with one it does not know, as normal', async () => {
+      const storage = await sharedStorage();
+      const dead = await heldOutbox({ concurrencyPerSubscriber: 1 }, storage);
+      await dead.queue('ada', 'n1', 'n_older', 'n_newer', 'h1');
+      const records = new Map<string, EventDeliveryRecord>();
+      for (const key of await storage.keys('outbox:*')) {
+        const record = JSON.parse((await storage.get(key)) as string) as EventDeliveryRecord;
+        records.set(record.webhookId, record);
+      }
+      expect(records.get('n_older')).not.toHaveProperty('priority');
+      const newer = { ...records.get('n_newer'), priority: 'urgent' };
+      await storage.set(`outbox:${newer.id}`, JSON.stringify(newer));
+      const survivor = await heldOutbox({ concurrencyPerSubscriber: 1 }, storage);
+
+      jest.setSystemTime(NOW + settings.timeoutMs + 30_001);
+      await survivor.outbox.sweep(Date.now());
+      await advance(0);
+      await survivor.answerAll();
+
+      expect(survivor.started()).toEqual(['h1', 'n1', 'n_older', 'n_newer']);
+    });
+
+    describe('with reservedForHighPriority', () => {
+      it('starts a high-priority delivery while normal ones hold the slots left to them, within the share', async () => {
+        const slots = { concurrencyPerSubscriber: 3, reservedForHighPriority: 1 };
+        const { queue, answer, started } = await heldOutbox(slots);
+
+        await queue('ada', 'n1', 'n2', 'n3');
+        expect(started()).toEqual(['n1', 'n2']);
+        await queue('ada', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6');
+        expect(started()).toEqual(['n1', 'n2', 'h1']);
+
+        for (const name of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) await answer(name);
+        expect(started()).toEqual(['n1', 'n2', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+        await answer('n1');
+        expect(started().slice(8)).toEqual(['n3']);
+      });
+
+      it('keeps no slot from another subscriber, nor beyond `concurrency`', async () => {
+        const slots = { concurrency: 2, concurrencyPerSubscriber: 2, reservedForHighPriority: 1 };
+        const { queue, answer, started } = await heldOutbox(slots);
+
+        await queue('ada', 'n1', 'n2');
+        await queue('bob', 'n_bob');
+        expect(started()).toEqual(['n1', 'n_bob']);
+
+        await queue('ada', 'h1');
+        expect(started()).toEqual(['n1', 'n_bob']);
+        await answer('n_bob');
+        expect(started()).toEqual(['n1', 'n_bob', 'h1']);
+      });
+
+      it('keeps the slot from the envelope of an ended subscription, which is a normal delivery', async () => {
+        const slots = { concurrencyPerSubscriber: 2, reservedForHighPriority: 1 };
+        const { outbox, queue, started } = await heldOutbox(slots);
+
+        await queue('ada', 'n1');
+        await outbox.enqueue(delivery({ kind: 'terminated', webhookId: 'msg_end', principalKey: 'principal:ada' }));
+        await advance(0);
+        expect(started()).toEqual(['n1']);
+
+        await queue('ada', 'h1');
+        expect(started()).toEqual(['n1', 'h1']);
+      });
+
+      it('finishes an attempt that ends its subscription where no process is long-lived', async () => {
+        jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
+        const narrow = { ...settings, concurrencyPerSubscriber: 2, reservedForHighPriority: 1 };
+        const { outbox, attempt } = await newOutbox({ settings: narrow });
+        const ofAda = { principalKey: 'principal:ada' };
+        // As `events:deliver` does: the attempt queues the envelope and waits for it, while it holds its slot
+        attempt.mockImplementation(async ({ kind }) => {
+          if (kind === 'terminated') return delivered;
+          await outbox.enqueue(delivery({ ...ofAda, kind: 'terminated', webhookId: 'msg_end' }));
+          return { result: 'dropped', reason: 'gone' };
+        });
+
+        const settledIds: string[] = [];
+        for (const webhookId of ['msg_1', 'msg_2']) {
+          void outbox.enqueue(delivery({ ...ofAda, webhookId })).then(() => settledIds.push(webhookId));
+          await advance(0);
+        }
+
+        expect(settledIds).toEqual(['msg_1', 'msg_2']);
+        await expect(outbox.depth()).resolves.toBe(0);
+      });
+    });
+  });
+
   describe('two processes over one store', () => {
     it('lets a second process finish a delivery whose holder died, once its lease expired', async () => {
       const storage = await sharedStorage();
@@ -387,6 +622,70 @@ describe('EventOutbox', () => {
       await advance(0);
 
       expect(one.attempt.mock.calls.length + other.attempt.mock.calls.length).toBe(1);
+    });
+
+    it('starts the deliveries it takes from a long list before it has read all of it', async () => {
+      const storage = await sharedStorage();
+      const dead = await outboxOver(storage);
+      dead.attempt.mockImplementation(() => new Promise(() => undefined));
+      for (let index = 0; index <= 200; index++) await dead.outbox.enqueue(delivery({ webhookId: `msg_${index}` }));
+      await advance(0);
+      const keys = await storage.keys('outbox:*');
+      const read = storage.get.bind(storage);
+      jest
+        .spyOn(storage, 'get')
+        .mockImplementation((key) => (key === keys[200] ? new Promise(() => undefined) : read(key)));
+      const survivor = await outboxOver(storage);
+
+      jest.setSystemTime(NOW + settings.timeoutMs + 30_001);
+      void survivor.outbox.sweep(Date.now());
+      await advance(0);
+
+      expect(survivor.attempt).toHaveBeenCalled();
+    });
+
+    it('starts what it took within a second or so when the store is slow', async () => {
+      const storage = await sharedStorage();
+      const dead = await outboxOver(storage);
+      dead.attempt.mockImplementation(() => new Promise(() => undefined));
+      for (let index = 0; index < 20; index++) await dead.outbox.enqueue(delivery({ webhookId: `msg_${index}` }));
+      await advance(0);
+      const read = storage.get.bind(storage);
+      let reads = 0;
+      jest.spyOn(storage, 'get').mockImplementation((key) => {
+        jest.setSystemTime(Date.now() + 300);
+        // Never answers the tenth read, so only what was started before it can be attempted
+        return (reads += 1) > 9 ? new Promise(() => undefined) : read(key);
+      });
+      const survivor = await outboxOver(storage);
+
+      jest.setSystemTime(NOW + settings.timeoutMs + 30_001);
+      void survivor.outbox.sweep(Date.now());
+      await advance(0);
+
+      expect(survivor.attempt).toHaveBeenCalled();
+      expect(survivor.attempt.mock.calls[0][0].webhookId).toBe('msg_0');
+    });
+
+    it('starts what it took when the store fails before the end of the list', async () => {
+      const storage = await sharedStorage();
+      const dead = await outboxOver(storage);
+      dead.attempt.mockImplementation(() => new Promise(() => undefined));
+      for (const webhookId of ['msg_1', 'msg_2', 'msg_3']) await dead.outbox.enqueue(delivery({ webhookId }));
+      await advance(0);
+      const keys = await storage.keys('outbox:*');
+      const read = storage.get.bind(storage);
+      jest.spyOn(storage, 'get').mockImplementation(async (key) => {
+        if (key === keys[2]) throw new Error('the store is away');
+        return read(key);
+      });
+      const survivor = await outboxOver(storage);
+
+      jest.setSystemTime(NOW + settings.timeoutMs + 30_001);
+      await expect(survivor.outbox.sweep(Date.now())).rejects.toThrow('the store is away');
+      await advance(0);
+
+      expect(survivor.attempt.mock.calls.map(([record]) => record.webhookId)).toEqual(['msg_1', 'msg_2']);
     });
 
     it('sweeps on start and every 30 seconds after', async () => {
