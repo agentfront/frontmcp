@@ -147,6 +147,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 ## Jobs & Workflows (if enabled)
 
 - [ ] Jobs keep their runs in a shared store for production: `jobs.store.redis` across machines, `jobs.store.sqlite` on one machine, or the top-level `redis` / `sqlite` they fall back to
+- [ ] A server with webhook workflows (`trigger: 'webhook'`), webhook channels with `auth: { type: 'hmac' }` or a signed events publish endpoint that runs as several instances has a store they share, so a signed request takes effect once: `redis` (Vercel KV too) across machines, `sqlite` on one, or, with `local` or `remote` auth, an `auth.tokenStorage` on Redis or `deployments[].authStore` on Workers
 - [ ] Long jobs set `timeout` (or `jobs.defaultTimeoutMs`) and a `cleanup` for what they start; `jobs.admission` bounds heavy jobs (`concurrency`, `memoryMb`), with `scope: 'machine'` when detached runs or several servers share the machine
 - [ ] CPU-heavy jobs use `runner: 'worker'`; work that must finish across a restart uses `runner: 'detached'` on a shared store, from a server started from its entry (not on serverless or edge)
 - [ ] Detached runners are allowed to outlive the server (a container's restart stops them with it); `reapOrphans(JOB_WORKER_MARKER)` stops the ones left behind by a server that is gone for good

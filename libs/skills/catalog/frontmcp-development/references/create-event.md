@@ -638,8 +638,12 @@ the events of that app. The endpoint answers `POST` only.
   webhook is (see `create-workflow`). `X-FrontMCP-Timestamp` is the time of signing in Unix seconds.
   `X-FrontMCP-Signature` is `v1=` and the hex HMAC-SHA256, keyed with the secret, of the timestamp, a `.`, and the
   body's bytes exactly as sent. The server refuses a timestamp more than 5 minutes from its clock, either way, and a
-  signature it already accepted: to send a request again, sign it again. It remembers accepted signatures in its own
-  process.
+  signature it already accepted: to send a request again, sign it again. The instances of a server share the
+  signatures they accepted, so a signed request publishes at most once whichever of them gets it. They keep them in the
+  store webhook workflows use (see `create-workflow` for the order): the server's `redis` or `sqlite`, else
+  `events.store`, whose Redis comes before the server's `sqlite`. Without a store, each process remembers its own, and
+  a serverless or edge server logs a warning at startup. A request counts as used once its signature is right, whatever
+  it is then answered.
 - **Without `secret`**: the caller presents the bearer credentials of the MCP endpoint in the `Authorization` header,
   which the same `session:verify` flow verifies. An anonymous caller is refused, also on a server whose auth lets
   anonymous callers in. With `events.publishEndpoint.authorities`, the caller must satisfy that rule too. It is
@@ -686,6 +690,7 @@ however it ended. The first check that fails answers:
 | `415`  | `{ error: 'The body must be application/json' }`                                           | The `Content-Type` is not `application/json`                                                 |
 | `413`  | `{ error: 'Payload too large' }`                                                           | The body is over 262144 bytes (256 KiB), what one delivery may carry                         |
 | `401`  | `{ error: 'Unauthorized' }`                                                                | With `secret`: unsigned, malformed, outside the 5 minutes, a wrong signature, or sent before |
+| `503`  | `{ error: 'The request was not taken; sign it again and retry later' }`                    | With `secret`: the store of accepted signatures failed or did not answer within 5 seconds    |
 | `401`  | `{ error: 'Unauthorized' }`, and `WWW-Authenticate` when the server has a challenge        | Without `secret`: no token, or one the server cannot verify                                  |
 | `401`  | `{ error: 'Unauthorized', message: 'Publishing needs a signed-in caller' }`                | Without `secret`: an anonymous caller                                                        |
 | `403`  | `{ error: 'Forbidden' }`, and `WWW-Authenticate`                                           | Without `secret`: the token lacks the scopes `auth.requiredScopes` asks for                  |
@@ -697,8 +702,8 @@ however it ended. The first check that fails answers:
 | `202`  | `{ eventId, matched }`                                                                     | Published, or already published with this `eventId` (see below)                              |
 
 `issues` name where a problem is (`path`, such as `total` or `audience`) and what it is (`message`). They never
-repeat a value of the request. With a `secret`, every refusal is the same `401`, and the server's log says which
-check refused it: `authenticate: a publish request was refused: expired`. The Node server's JSON parser answers a body
+repeat a value of the request. With a `secret`, every refused signature is the same `401`, and the server's log says
+which check refused it: `authenticate: a publish request was refused: expired`. The Node server's JSON parser answers a body
 that is not JSON with its own `400`, before the endpoint runs.
 
 ### Repeated requests
@@ -1720,6 +1725,7 @@ functions) to get the same `this`.
 - [ ] The callback receives one POST whose `webhook-signature` verifies with the subscription's secret
 - [ ] A callback that answers `503` twice gets a third attempt with the same `webhook-id`
 - [ ] With `events.publishEndpoint.enabled`, a signed `POST /events/publish` answers `202`, and an unsigned one `401`
+- [ ] The same signed request posted twice answers `401` the second time, on another instance of the server too
 - [ ] The same `eventId` posted twice is delivered once
 - [ ] `events/poll` with a `null` cursor answers no events and a cursor; a poll from that cursor answers what was
       published since
@@ -1761,6 +1767,7 @@ functions) to get the same `this`.
 | A receiver gets the same event twice                           | Delivery is at least once: a retry after a lost `2xx`                                  | Deduplicate on `webhook-id`                                                             |
 | `Event publish endpoint: ... public auth mode`                 | `publishEndpoint.enabled` without a `secret` on a public server                        | Set `events.publishEndpoint.secret`, or an `auth.mode` that signs in                    |
 | `POST /events/publish` answers `401`                           | A wrong signature, a clock that is off, or a request sent before                       | Sign `<timestamp>.<body>` over the bytes sent; sign a retry again                       |
+| `POST /events/publish` answers `503`                           | The store of accepted signatures (see `create-workflow`) didn't answer                 | Check the store; the server's log has its error. Sign the request again and retry       |
 | `POST /events/publish` answers `404`                           | The endpoint is off, the path differs, or the event is unknown                         | Set `events.publishEndpoint.enabled`; read the `error` of the answer                    |
 | `POST /events/publish` answers `409`                           | Another request is publishing the same `eventId` right now                             | Retry: the answer is then the first request's                                           |
 | `depends on EventPublisher, which is not ...`                  | A provider that takes the publisher, built by `createContainer()`                      | Build it in a server, or leave the publisher out of that provider                       |

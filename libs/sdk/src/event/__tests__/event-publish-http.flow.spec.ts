@@ -200,6 +200,17 @@ describe('events:publish-http with a secret', () => {
     expect(published).not.toHaveBeenCalled();
   });
 
+  it('answers 503 and publishes nothing when it has nothing to claim the request with', async () => {
+    const endpoint = endpointOf(server);
+    jest.replaceProperty(endpoint, 'claims', undefined);
+
+    const answer = await send(server, signedRequest(order));
+
+    expect(answer.status).toBe(503);
+    expect(answer.body).toEqual({ error: 'The request was not taken; sign it again and retry later' });
+    expect(published).not.toHaveBeenCalled();
+  });
+
   describe('refuses', () => {
     it.each([
       ['an unsigned request', { 'x-frontmcp-signature': '' }],

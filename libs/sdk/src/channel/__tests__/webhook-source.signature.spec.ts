@@ -22,6 +22,7 @@ import {
   type FrontMcpLogger,
 } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { SignedRequestClaims } from '../../signed-request/signed-request.claims';
 import type { ChannelInstance } from '../channel.instance';
 import { createWebhookMiddleware } from '../sources/webhook.source';
 
@@ -251,20 +252,28 @@ describe('webhook channel and a body whose raw bytes the host did not keep', () 
   const textHeaders = { 'content-type': 'text/plain', 'content-length': String(text.length) };
   const logger = { verbose: jest.fn(), warn: jest.fn(), error: jest.fn() } as unknown as FrontMcpLogger;
 
-  async function deliver(source: Omit<ChannelWebhookSource, 'type' | 'path'>, headers: Record<string, string>) {
+  async function deliver(
+    source: Omit<ChannelWebhookSource, 'type' | 'path'>,
+    headers: Record<string, string>,
+    { claims }: { claims?: SignedRequestClaims } = {
+      claims: new SignedRequestClaims({ serverName: 'hooks', scopeId: 'root' }, logger),
+    },
+  ) {
     const handled: ChannelWebhookRequest[] = [];
     const channel = { name: 'hooks', handleEvent: async (request: ChannelWebhookRequest) => handled.push(request) };
     const middleware = createWebhookMiddleware(
       channel as unknown as ChannelInstance,
       { type: 'webhook', path: '/hooks', ...source },
       logger,
+      claims,
     );
     let status = 0;
+    let body: unknown;
     await middleware(
       { body: undefined, headers, method: 'POST' },
-      { status: (code) => ((status = code), { json: () => undefined }) },
+      { status: (code) => ((status = code), { json: (answer) => void (body = answer) }) },
     );
-    return { status, handled };
+    return { status, body, handled };
   }
 
   it('answers 415 to a signed request instead of checking an empty body', async () => {
@@ -318,6 +327,31 @@ describe('webhook channel and a body whose raw bytes the host did not keep', () 
 
     expect(status).toBe(200);
     expect(handled).toHaveLength(1);
+  });
+
+  it.each([
+    ['replayed', 401, 'Unauthorized'],
+    ['too many', 429, 'Too many requests; retry later'],
+    ['unavailable', 503, 'The request was not taken; sign it again and retry later'],
+  ] as const)('delivers nothing when its claim is refused as %s, and answers %i', async (refusal, status, error) => {
+    const claims = new SignedRequestClaims({ serverName: 'hooks', scopeId: 'root' }, logger);
+    jest.spyOn(claims, 'claim').mockResolvedValue(refusal);
+    const timestamp = now();
+    const signed = { 'x-frontmcp-timestamp': timestamp, 'x-frontmcp-signature': signature(HMAC_SECRET, timestamp, '') };
+
+    const answer = await deliver({ auth: { type: 'hmac', secret: HMAC_SECRET } }, signed, { claims });
+
+    expect(answer).toEqual({ status, body: { ok: false, error }, handled: [] });
+  });
+
+  it('answers 503 to a signed request and delivers nothing when it has nothing to claim it with', async () => {
+    const timestamp = now();
+    const signed = { 'x-frontmcp-timestamp': timestamp, 'x-frontmcp-signature': signature(HMAC_SECRET, timestamp, '') };
+
+    const answer = await deliver({ auth: { type: 'hmac', secret: HMAC_SECRET } }, signed, {});
+
+    const error = 'The request was not taken; sign it again and retry later';
+    expect(answer).toEqual({ status: 503, body: { ok: false, error }, handled: [] });
   });
 });
 
