@@ -13,11 +13,13 @@ import { type EventOutbox } from '../delivery/event-outbox';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
+import { subscriptionForCheck } from '../event-subscription-info';
 import {
   type EventReplayState,
   type EventSubscriptionRecord,
   type EventSubscriptionStore,
 } from '../subscription/event-subscription.store';
+import { subscriptionRefOf } from '../subscription/event-subscriptions';
 
 export interface EventReplaysOptions {
   store: Pick<EventSubscriptionStore, 'listByEvent' | 'update'>;
@@ -373,7 +375,8 @@ export class EventReplays {
     const check = context.check as NonNullable<EventContext['check']>;
     const limits = { maxEvents: this.options.maxEvents, ...(maxAgeMs !== undefined && { maxAgeMs }) };
     try {
-      return await check.call(context, record.arguments, cursor, limits);
+      const subscription = subscriptionForCheck(subscriptionRefOf(record));
+      return await check.call(context, record.arguments, cursor, limits, subscription);
     } catch (error) {
       this.logger.warn(`check() of event "${event.name}" failed for subscription ${record.id}`, error);
       return undefined;
