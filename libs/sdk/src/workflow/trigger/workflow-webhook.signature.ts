@@ -16,11 +16,8 @@ const SIGNATURE_PATTERN = /^v1=([0-9a-f]{64})$/i;
 const TIMESTAMP_PATTERN = /^\d{1,12}$/;
 const encoder = new TextEncoder();
 
-/**
- * Why a webhook request was refused: each one answers the same 401, and only the server's log names it, but for
- * `too many`, which answers 429.
- */
-export type WorkflowWebhookRefusal = 'unsigned' | 'malformed' | 'expired' | 'bad signature' | 'replayed' | 'too many';
+/** What is wrong with a webhook request's signature: each one answers the same 401, and only the server's log names it. */
+export type WorkflowWebhookRefusal = 'unsigned' | 'malformed' | 'expired' | 'bad signature';
 
 /**
  * The signature of a webhook request: `v1=` and the lowercase hex HMAC-SHA256, keyed with the workflow's
@@ -69,17 +66,24 @@ export interface WorkflowWebhookRequest {
   body: Uint8Array;
 }
 
+/** What identifies a signed webhook request, once its signature was checked. */
+export interface SignedWorkflowWebhook {
+  /** The hex HMAC-SHA256, in lower case. */
+  signature: string;
+  /** When the sender signed it, in Unix seconds. */
+  timestamp: number;
+}
+
 /**
  * Check a webhook request's signature: both headers present and well formed, the timestamp within
- * {@link WORKFLOW_WEBHOOK_TOLERANCE_SECONDS} of `nowSeconds`, the signature equal to the expected one (compared in
- * constant time), and not accepted before. Answers why it is refused, or nothing when it is signed.
+ * {@link WORKFLOW_WEBHOOK_TOLERANCE_SECONDS} of `nowSeconds`, and the signature equal to the expected one (compared in
+ * constant time). Answers what identifies the request, or why it is refused.
  */
-export function verifyWorkflowWebhook(
+export function checkWorkflowWebhookSignature(
   request: WorkflowWebhookRequest,
   secret: string,
-  replays: WorkflowWebhookReplayGuard,
-  nowSeconds = Math.floor(Date.now() / 1000),
-): WorkflowWebhookRefusal | undefined {
+  nowSeconds: number,
+): SignedWorkflowWebhook | WorkflowWebhookRefusal {
   const signatureHeader = firstHeader(request.headers[WORKFLOW_WEBHOOK_SIGNATURE_HEADER]);
   const timestampHeader = firstHeader(request.headers[WORKFLOW_WEBHOOK_TIMESTAMP_HEADER]);
   if (signatureHeader === undefined || timestampHeader === undefined) return 'unsigned';
@@ -89,7 +93,7 @@ export function verifyWorkflowWebhook(
   if (Math.abs(nowSeconds - timestamp) > WORKFLOW_WEBHOOK_TOLERANCE_SECONDS) return 'expired';
   const expected = encoder.encode(signWorkflowWebhook(secret, timestampHeader, request.body).slice('v1='.length));
   if (!timingSafeEqual(encoder.encode(signature), expected)) return 'bad signature';
-  return replays.claim(signature, timestamp, nowSeconds);
+  return { signature, timestamp };
 }
 
 /** Whether a request has a body (Transfer-Encoding or a non-zero Content-Length) whose raw bytes the host did not keep. */
