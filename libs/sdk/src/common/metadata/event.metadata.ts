@@ -6,6 +6,7 @@ import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils
 import { type RawZodShape } from '../types';
 import { redisOptionsSchema, type RedisOptionsInput } from '../types/options/redis';
 import { sqliteOptionsSchema, type SqliteOptionsInput } from '../types/options/sqlite';
+import { deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
 
 declare global {
   /** Declarative metadata extends for the Event decorator. */
@@ -16,6 +17,11 @@ declare global {
 export type EventSchemaType = z.ZodRawShape | z.ZodObject;
 
 export const EVENT_NAME_MAX_LENGTH = 128;
+
+/** What a webhook delivery's priority may be. */
+export const EVENT_PRIORITIES = ['high', 'normal'] as const;
+
+export type EventPriority = (typeof EVENT_PRIORITIES)[number];
 
 /** The object a schema given as a raw shape or as a `z.object()` describes. */
 export type EventSchemaOutput<Schema> = Schema extends z.ZodObject
@@ -67,6 +73,12 @@ export interface EventMetadata<
 
   /** Subscription lifetime bounds for this event, within the server's. */
   ttl?: EventTtlOptions;
+
+  /**
+   * `'high'` starts this event's webhook deliveries before the normal ones of the same subscriber that wait for a slot.
+   * @default 'normal'
+   */
+  priority?: EventPriority;
 
   /**
    * Also send each published occurrence to the connected Claude Code sessions, as a channel notification. `true`
@@ -133,6 +145,8 @@ export const frontMcpEventMetadataSchema = z
     hideFromDiscovery: z.boolean().optional().default(false),
     availableWhen: entryAvailabilitySchema.optional(),
     ttl: eventTtlSchema.optional(),
+    // Any value passes: a server may have had a `priority` key of its own here, which `eventPriorityOf` leaves out
+    priority: z.custom<EventPriority>().optional(),
     channel: eventChannelSchema.optional(),
   } satisfies RawZodShape<EventMetadata, ExtendFrontMcpEventMetadata>)
   .passthrough();
@@ -192,6 +206,11 @@ export interface EventsWebhookDeliveryOptions {
    * hold back the deliveries of the others. @default a quarter of `concurrency`, at least 1
    */
   concurrencyPerSubscriber?: number;
+  /**
+   * How many of a subscriber's slots only its high-priority deliveries take, so slow normal ones never hold them all.
+   * Fewer than the slots it has. @default 0
+   */
+  reservedForHighPriority?: number;
 }
 
 export interface EventsWebhookOptions {
@@ -312,10 +331,16 @@ const eventsWebhookDeliverySchema = z
     maxBackoffMs: positiveIntegerSchema.optional().default(60_000),
     concurrency: positiveIntegerSchema.optional().default(16),
     concurrencyPerSubscriber: positiveIntegerSchema.optional(),
+    reservedForHighPriority: z.number().int().nonnegative().optional(),
   } satisfies RawZodShape<EventsWebhookDeliveryOptions>)
   .strict()
   .refine((delivery) => delivery.backoffMs <= delivery.maxBackoffMs, {
     message: 'events.webhook.delivery needs backoffMs <= maxBackoffMs',
+  })
+  .refine((delivery) => (delivery.reservedForHighPriority ?? 0) < deliverySlotsPerSubscriber(delivery), {
+    message:
+      'events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ' +
+      '(concurrencyPerSubscriber, by default a quarter of concurrency), so normal deliveries keep one',
   });
 
 const eventsWebhookSchema = z

@@ -876,6 +876,7 @@ extends `EventContext`; every method on it is optional.
 | `hideFromDiscovery?` | Leaves the event out of `events/list`                                                          |
 | `availableWhen?`     | Where the event exists (`runtime`, `platform`, `deployment`, `env`, `surface`)                 |
 | `ttl?`               | `{ defaultMs?, maxMs? }`: subscription lifetime bounds for this event                          |
+| `priority?`          | `'high'`: webhook deliveries start before the subscriber's waiting normal ones                 |
 | `channel?`           | `true` or `{ content?, meta? }`: also sends each occurrence to connected Claude Code sessions  |
 
 ```typescript

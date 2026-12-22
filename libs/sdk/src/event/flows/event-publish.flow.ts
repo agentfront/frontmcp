@@ -14,12 +14,14 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { EVENT_PRIORITIES } from '../../common/metadata/event.metadata';
 import { EventNotRegisteredError } from '../../errors';
 import { type RegisteredServer } from '../../notification/notification.service';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { hasReauthorization, reauthorizeSubscriber } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
+import { eventPriorityOf } from '../event.utils';
 import { type BufferedEvent } from '../poll/event-buffer';
 import {
   accessRevokedError,
@@ -51,6 +53,7 @@ const inputSchema = z.object({
       roles: z.object({ any: z.array(z.string()).optional(), all: z.array(z.string()).optional() }).optional(),
     })
     .optional(),
+  priority: z.enum(EVENT_PRIORITIES).optional(),
 });
 
 const outputSchema = z.object({
@@ -327,8 +330,9 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
   @Stage('enqueue')
   async enqueue() {
     const { outbox } = this.events;
-    const { deliveries } = this.state.required;
+    const { event, deliveries } = this.state.required;
     if (!outbox) return;
+    const priority = this.input.priority ?? eventPriorityOf(event.metadata);
     const queued = deliveries.map(({ subscription, occurrence, body }) => {
       const usesEventId = EVENT_DIALECTS[subscription.dialect].webhookId === 'eventId';
       return outbox.enqueue({
@@ -338,6 +342,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
         eventName: occurrence.name,
         body: body as string,
         webhookId: usesEventId ? occurrence.eventId : eventWebhookIdOf(subscription.id, occurrence.eventId),
+        priority,
       });
     });
     await Promise.all(queued);

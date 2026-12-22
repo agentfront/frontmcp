@@ -3,7 +3,18 @@ import 'reflect-metadata';
 import { z } from '@frontmcp/lazy-zod';
 
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, Event, event, EventContext, Provider, type FrontMcpConfigInput } from '../../common';
+import {
+  App,
+  Event,
+  event,
+  EventContext,
+  LogLevel,
+  LogTransport,
+  LogTransportInterface,
+  Provider,
+  type FrontMcpConfigInput,
+  type LogRecord,
+} from '../../common';
 import { AuthConfigurationError, EventNameConflictError } from '../../errors';
 import { type Scope } from '../../scope/scope.instance';
 import { registerEventCapabilities } from '../event-scope.helper';
@@ -62,6 +73,17 @@ class OrdersApp {}
 
 @App({ id: 'billing', name: 'Billing', providers: [Ledger], events: [invoicePaid, OrderCreated] })
 class BillingApp {}
+
+const warnings: string[] = [];
+
+/** Keeps the warnings the server logs. */
+@LogTransport({ name: 'EventRegistryWarnings', description: 'Captures warnings' })
+class WarningsTransport extends LogTransportInterface {
+  /** Keeps the message of a warning. */
+  log(record: LogRecord): void {
+    if (record.levelName === 'warn') warnings.push(record.message);
+  }
+}
 
 async function startScope(config: Partial<FrontMcpConfigInput>): Promise<Scope> {
   const { instance } = await createTestFetchServer({
@@ -226,6 +248,49 @@ describe('EventRegistry', () => {
       expect(registryOf(scope).findByName('tab.closed')).toBeUndefined();
       expect(registryOf(scope).getEvents()).toHaveLength(1);
       await scope.dispose();
+    });
+  });
+
+  describe('the priority of an event', () => {
+    const aboutPriority = () => warnings.filter((message) => message.includes('priority'));
+
+    it.each([['urgent'], [1], [null], [{ level: 'high' }]])(
+      'starts with an event whose priority is %p, keeps the value and warns that it is ignored',
+      async (priority) => {
+        warnings.length = 0;
+        const alarmRaised = event({ name: 'alarm.raised', payloadSchema, priority: priority as never });
+        @App({ id: 'alarms', name: 'Alarms', events: [alarmRaised, invoicePaid] })
+        class AlarmsApp {}
+
+        const scope = await startScope({
+          apps: [AlarmsApp],
+          logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningsTransport] },
+        });
+        const kept = registryOf(scope).findByName('alarm.raised')?.metadata.priority;
+        await scope.dispose();
+
+        expect(kept).toEqual(priority);
+        expect(aboutPriority()).toEqual([
+          'Event "alarm.raised" has a priority other than "high" or "normal". It is ignored: the event\'s webhook ' +
+            'deliveries count as normal.',
+        ]);
+      },
+    );
+
+    it('says nothing about "high", "normal" or none', async () => {
+      warnings.length = 0;
+      const urgent = event({ name: 'order.urgent', payloadSchema, priority: 'high' });
+      const routine = event({ name: 'order.routine', payloadSchema, priority: 'normal' });
+      @App({ id: 'desk', name: 'Desk', events: [urgent, routine, invoicePaid] })
+      class DeskApp {}
+
+      const scope = await startScope({
+        apps: [DeskApp],
+        logging: { level: LogLevel.Warn, enableConsole: false, transports: [WarningsTransport] },
+      });
+      await scope.dispose();
+
+      expect(aboutPriority()).toEqual([]);
     });
   });
 
