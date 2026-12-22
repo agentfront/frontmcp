@@ -127,15 +127,27 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * A deep copy of a claim. Only the part `structuredClone` cannot copy, such as a function, is kept as it is; `copies`
- * holds the arrays and objects copied so far, for a claim that contains itself.
+ * holds the arrays, objects, maps and sets copied so far, for a claim that contains itself.
  */
 function claimCopyOf(claim: unknown, copies = new Map<unknown, unknown>()): unknown {
   if (copies.has(claim)) return copies.get(claim);
   try {
     return structuredClone(claim);
   } catch {
+    if (claim instanceof Map) {
+      const copy = new Map<unknown, unknown>();
+      copies.set(claim, copy);
+      claim.forEach((part, key) => copy.set(claimCopyOf(key, copies), claimCopyOf(part, copies)));
+      return copy;
+    }
+    if (claim instanceof Set) {
+      const copy = new Set<unknown>();
+      copies.set(claim, copy);
+      claim.forEach((part) => copy.add(claimCopyOf(part, copies)));
+      return copy;
+    }
     if (!Array.isArray(claim) && !isPlainObject(claim)) return claim;
-    const copy = Array.isArray(claim) ? [] : {};
+    const copy = Array.isArray(claim) ? new Array<unknown>(claim.length) : {};
     copies.set(claim, copy);
     for (const [key, part] of Object.entries(claim)) {
       const value = claimCopyOf(part, copies);
