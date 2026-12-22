@@ -1,7 +1,7 @@
 import { type FuncType, type Type } from '@frontmcp/di';
 import type { EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
 
-import { type EventMetadata } from '../metadata/event.metadata';
+import { type EventMetadata, type EventPriority } from '../metadata/event.metadata';
 import { ExecutionContextBase, type ExecutionContextBaseArgs } from './execution-context.interface';
 
 /** An event listed in `@App({ events })`: an `@Event` class or an `event()` function. */
@@ -30,7 +30,7 @@ export interface EventSubscriber {
 /** An occurrence whose `data` has the type of the event's `payloadSchema`. */
 export type EventOccurrenceOf<Payload> = Omit<EventOccurrence, 'data'> & { data: Payload };
 
-/** The subscription a lifecycle hook is called for. */
+/** The subscription a lifecycle method or `check()` is called for. */
 export interface EventSubscriptionRef {
   id: string;
   name: string;
@@ -95,6 +95,8 @@ export interface EventPublishOptions {
   /** Deliver to this one subscription only. */
   subscriptionId?: string;
   audience?: EventAudience;
+  /** The priority of this occurrence's webhook deliveries. @default the event's own `priority` */
+  priority?: EventPriority;
 }
 
 export interface EventPublishResult {
@@ -150,8 +152,17 @@ export abstract class EventContext<In = Record<string, unknown>, Payload = Recor
     subscriber: EventSubscriber,
   ): MaybePromise<EventOccurrenceOf<Payload>>;
 
-  /** The events since `cursor`, for an upstream that can replay. A `null` cursor asks for the current position. */
-  check?(args: In, cursor: string | null, limits?: EventCheckLimits): MaybePromise<EventCheckResult<Payload>>;
+  /**
+   * The events since `cursor`, for an upstream that can replay. A `null` cursor asks for the current position. The
+   * server names the `subscription` it reads for in every delivery mode; only code that calls `check()` itself may
+   * leave it out.
+   */
+  check?(
+    args: In,
+    cursor: string | null,
+    limits?: EventCheckLimits,
+    subscription?: EventSubscriptionRef,
+  ): MaybePromise<EventCheckResult<Payload>>;
 
   onSubscribe?(args: In, subscription: EventSubscriptionRef): MaybePromise<void>;
 

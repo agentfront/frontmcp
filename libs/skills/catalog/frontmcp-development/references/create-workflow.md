@@ -410,7 +410,14 @@ Each request carries two headers, signed with the workflow's secret:
 - `X-FrontMCP-Timestamp`: the time of signing, in Unix seconds;
 - `X-FrontMCP-Signature`: `v1=` and the hex HMAC-SHA256, keyed with the secret, of the timestamp, a `.`, and the body's bytes exactly as sent (`<timestamp>.<body>`; for a GET, `<timestamp>.`).
 
-The server refuses a timestamp more than 5 minutes from its clock, either way, and a signature it already accepted, so each signed request starts one run: to retry, sign again. It compares signatures in constant time. It remembers the signatures it accepted in its own process, so behind several instances a request replayed to another one within the 5 minutes isn't caught; keep the secret, and the requests, on TLS.
+The server refuses a timestamp more than 5 minutes from its clock, either way, and a signature it already accepted, so each signed request starts at most one run: to retry, sign again. It compares signatures in constant time. Keep the secret, and the requests, on TLS.
+
+The instances of a server share the signatures they accepted, so a request starts one run whichever of them gets it, and however many get it at once. They keep them in the first of these stores the server has: the Redis of `jobs.store`, the top-level `redis` (Upstash too), the Redis of `events.store`, a Redis `auth.tokenStorage`, the SQLite of `jobs.store`, the top-level `sqlite`, the SQLite of `events.store`, then any other `auth.tokenStorage` (Durable Objects or D1 on Workers). Only the processes of one machine share a SQLite file, so several machines need one of the others. Only a server with `auth.mode` `local` or `remote` has an `auth.tokenStorage`; with any other auth, give it a `redis` or `sqlite`, and on Workers an Upstash `redis`. Each accepted signature is a key under the jobs' prefix (`mcp:jobs:webhook:<hash>` by default), or in `events.store` under its `keyPrefix` (`mcp:events:webhook:<hash>` by default), written before the run starts and gone after about 11 minutes at most; the hash covers the server's `info.name`, so give each server on a shared store a name of its own, and every instance of one server the same. Webhook channels with `auth: { type: 'hmac' }` and the signed events publish endpoint keep their signatures in the same store, and a request to one of them never counts as sent to another.
+
+- **Without a store**, each process remembers its own signatures, up to 10,000 per workflow. That is enough for a single process. A serverless function or an edge deployment runs several instances, so give it a store; without one the server logs a warning at startup.
+- **When the store doesn't answer** within 5 seconds, or fails, the route answers `503` and starts no run. Sign again and retry.
+- **When a store can't write a key only once** (Cloudflare KV as `auth.tokenStorage`), the server logs a warning at the first request, and each process remembers its own signatures.
+- **A request that started no run** (`400`, `403`, or an error) counts as used too: the same request gets `401`, so fix it and sign again.
 
 ```bash
 body='{"branch":"main","commitSha":"4f2a9c1"}'
@@ -452,6 +459,8 @@ The route runs through the `http:route` flow, like an `@HttpRoute`: the `throttl
 | `401`  | `{ error: 'Unauthorized' }`        | Unsigned, malformed, outside the 5 minutes, a wrong signature, or sent before: always the same answer; the server's log says which |
 | `400`  | `{ error }` or `{ error, issues }` | A signed body that isn't a JSON object, or that doesn't match the workflow's `inputSchema`                                         |
 | `403`  | `{ error: 'Forbidden' }`           | The workflow's `create` or `execute` rules don't allow `webhook:<workflow>`                                                        |
+| `429`  | `{ error }`                        | A server without a shared store already remembers 10,000 signatures of the last minutes for this workflow                          |
+| `503`  | `{ error }`                        | The store of accepted signatures didn't answer, or the server has no jobs: no run started; sign again and retry                    |
 
 #### Who the Run Runs As
 
@@ -945,6 +954,7 @@ class CiServer {}
 - [ ] Conditional steps are correctly skipped or executed based on prior step results
 - [ ] `continueOnError: true` steps allow downstream steps to proceed on failure
 - [ ] A signed request to the webhook's path answers `202` with the run's `runId`, and an unsigned one `401`
+- [ ] The same signed request sent a second time answers `401`, on another instance of the server too
 - [ ] Emitting an event-triggered workflow's event starts a run of it
 - [ ] A schedule-triggered workflow logs `The schedule of workflow "<name>" runs in this process on cron ...` in one
       server process, and starts a run at its next scheduled time
@@ -958,6 +968,7 @@ class CiServer {}
 | Dynamic `input` callback receives undefined outputs        | A step it depends on was skipped, or failed with `continueOnError`                                                                         | Add a `condition` guard that checks `steps.get(id).state === 'completed'` before accessing outputs                                                                       |
 | Webhook answers `401`                                      | The signature doesn't cover the exact body sent, the timestamp is more than 5 minutes off, or the request was sent before                  | Sign `<timestamp>.<body>` over the bytes you send, with a fresh timestamp for each request; the server's log names the reason                                            |
 | Webhook answers `403`                                      | The workflow's `create` or `execute` rules don't allow its webhook                                                                         | Add `webhook:<workflow name>` to the roles of those rules                                                                                                                |
+| Webhook answers `503`                                      | The store the instances share (`redis`, `sqlite`, `events.store`, `auth.tokenStorage`) didn't answer                                       | Check the store; the server's log has its error. Sign the request again and retry                                                                                        |
 | Server refuses to start: `needs webhook.secret`            | A `trigger: 'webhook'` workflow without a secret (an unset env var)                                                                        | Set the secret, at least 32 characters (`openssl rand -hex 32`), one for each webhook workflow                                                                           |
 | An event starts no run                                     | The bus has no listener for that name, or the run can't start                                                                              | Check the workflow's `event` (default: its name); the server's log names a denial or bad input                                                                           |
 | Server refuses to start: `schedule.cron ... can't be read` | A `trigger: 'schedule'` workflow whose cron is malformed, has a year field, or never matches a date                                        | Fix the expression: 5 fields, or 6 with seconds first                                                                                                                    |

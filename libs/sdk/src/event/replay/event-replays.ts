@@ -13,11 +13,13 @@ import { type EventOutbox } from '../delivery/event-outbox';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
+import { subscriptionForCheck } from '../event-subscription-info';
 import {
   type EventReplayState,
   type EventSubscriptionRecord,
   type EventSubscriptionStore,
 } from '../subscription/event-subscription.store';
+import { subscriptionRefOf } from '../subscription/event-subscriptions';
 
 export interface EventReplaysOptions {
   store: Pick<EventSubscriptionStore, 'listByEvent' | 'update'>;
@@ -267,7 +269,7 @@ export class EventReplays {
         const step = await this.advance(event, record, replay, undefined);
         replay = step.truncated ? { ...step.replay, truncated: true } : step.replay;
         if (step.failure) throw step.failure;
-        if (step.truncated) replay = await this.reportGap(record, replay);
+        if (step.truncated) replay = await this.reportGap(event, record, replay);
         this.nextCheckAt.set(record.id, Date.now() + (step.nextPollMs ?? this.options.intervalMs));
         if (!step.hasMore) break;
       }
@@ -295,7 +297,11 @@ export class EventReplays {
   }
 
   /** Tell a gap found between refreshes: an envelope for a dialect that has one, else at the next refresh. */
-  private async reportGap(record: EventSubscriptionRecord, replay: EventReplayState): Promise<EventReplayState> {
+  private async reportGap(
+    event: EventEntry,
+    record: EventSubscriptionRecord,
+    replay: EventReplayState,
+  ): Promise<EventReplayState> {
     if (!EVENT_DIALECTS[record.dialect].sendsControlEnvelopes) return { ...replay, truncated: true };
     await this.options.outbox.enqueue({
       kind: 'gap',
@@ -305,6 +311,7 @@ export class EventReplays {
       eventName: record.eventName,
       body: JSON.stringify({ type: 'gap', cursor: replay.watermark }),
       webhookId: generateWebhookMessageId('gap'),
+      priority: event.metadata.priority,
     });
     const { truncated: _told, ...told } = replay;
     return told;
@@ -373,7 +380,8 @@ export class EventReplays {
     const check = context.check as NonNullable<EventContext['check']>;
     const limits = { maxEvents: this.options.maxEvents, ...(maxAgeMs !== undefined && { maxAgeMs }) };
     try {
-      return await check.call(context, record.arguments, cursor, limits);
+      const subscription = subscriptionForCheck(subscriptionRefOf(record));
+      return await check.call(context, record.arguments, cursor, limits, subscription);
     } catch (error) {
       this.logger.warn(`check() of event "${event.name}" failed for subscription ${record.id}`, error);
       return undefined;
@@ -414,6 +422,7 @@ export class EventReplays {
       eventName: event.name,
       body,
       webhookId: usesEventId ? eventId : generateWebhookMessageId(),
+      priority: event.metadata.priority,
     });
   }
 

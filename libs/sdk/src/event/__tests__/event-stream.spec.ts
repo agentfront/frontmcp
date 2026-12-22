@@ -1,4 +1,4 @@
-import { type EventContext, type EventEntry } from '../../common';
+import { type EventContext, type EventEntry, type EventSubscriptionRef } from '../../common';
 import { EventBuffer } from '../poll/event-buffer';
 import {
   EventStream,
@@ -18,6 +18,16 @@ const failed = { outcome: 'failed', error: new Error('the upstream timed out') }
 
 function occurrence(id: string, status = 'paid') {
   return { eventId: id, name: 'order.created', timestamp: new Date(NOW).toISOString(), data: { status } };
+}
+
+/** The subscription a harness stream stands for. */
+function streamSubscription(): EventSubscriptionRef {
+  return {
+    id: 'sub_stream',
+    name: 'order.created',
+    mode: 'push',
+    subscriber: { sub: 'ada', roles: ['admin'], permissions: [], scopes: [], claims: {} },
+  };
 }
 
 interface Harness {
@@ -49,12 +59,7 @@ function openable(context: Partial<EventContext> = {}, overrides: Partial<EventS
       principalKey: 'principal:ada',
       subscriber: { sub: 'ada', roles: ['admin'], permissions: [], scopes: [], claims: {} },
     },
-    subscription: {
-      id: 'sub_stream',
-      name: 'order.created',
-      mode: 'push',
-      subscriber: { sub: 'ada', roles: ['admin'], permissions: [], scopes: [], claims: {} },
-    },
+    subscription: streamSubscription(),
     arguments: { status: 'paid' },
     cursor: null,
     maxAgeMs: undefined,
@@ -539,7 +544,7 @@ describe('EventStream', () => {
       ]);
 
       await settle(30_000);
-      expect(check).toHaveBeenCalledWith({ status: 'paid' }, '4', { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith({ status: 'paid' }, '4', { maxEvents: 100 }, streamSubscription());
       expect(methodsOf(received)).toEqual(['active', 'event']);
     });
 
@@ -654,8 +659,8 @@ describe('EventStream', () => {
       await settle(30_000);
       await settle(1000);
 
-      expect(check).toHaveBeenNthCalledWith(1, { status: 'paid' }, null, { maxEvents: 100 });
-      expect(check).toHaveBeenNthCalledWith(2, { status: 'paid' }, '5', { maxEvents: 100 });
+      expect(check).toHaveBeenNthCalledWith(1, { status: 'paid' }, null, { maxEvents: 100 }, streamSubscription());
+      expect(check).toHaveBeenNthCalledWith(2, { status: 'paid' }, '5', { maxEvents: 100 }, streamSubscription());
       expect(check).toHaveBeenCalledTimes(3);
       expect(received[0].params).toMatchObject({ cursor: '5', truncated: false });
       expect(received.find((notification) => notification.method.endsWith('/event'))?.params).toMatchObject({
@@ -664,6 +669,24 @@ describe('EventStream', () => {
         data: { status: 'paid' },
         cursor: '6',
       });
+    });
+
+    it('gives each call of check() its own copy of the subscription, so a change stays in that call', async () => {
+      const given: EventSubscriptionRef[] = [];
+      const check = jest.fn((_args, _cursor, _limits, subscription: EventSubscriptionRef) => {
+        given.push(structuredClone(subscription));
+        subscription.id = 'sub_other';
+        subscription.subscriber.sub = 'changed-by-check';
+        subscription.subscriber.roles.length = 0;
+        return { events: [], cursor: '5' };
+      });
+      const { stream } = openable({ check });
+
+      await stream.open();
+      await settle(30_000);
+
+      expect(given).toEqual([streamSubscription(), streamSubscription()]);
+      expect(stream.subscription).toEqual(streamSubscription());
     });
 
     it('does not call check() while the access of its reader could not be checked', async () => {
@@ -695,7 +718,13 @@ describe('EventStream', () => {
       await settle(30_000);
       await settle(0);
 
-      expect(check).toHaveBeenNthCalledWith(1, { status: 'paid' }, '1', { maxEvents: 100, maxAgeMs: 60_000 });
+      expect(check).toHaveBeenNthCalledWith(
+        1,
+        { status: 'paid' },
+        '1',
+        { maxEvents: 100, maxAgeMs: 60_000 },
+        streamSubscription(),
+      );
       expect(received.filter((n) => n.method.endsWith('/event')).map((n) => n.params['eventId'])).toEqual([
         'evt_a',
         'evt_b',

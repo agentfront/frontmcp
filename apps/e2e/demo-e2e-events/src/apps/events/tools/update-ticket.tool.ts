@@ -3,7 +3,12 @@ import { Tool, ToolContext } from '@frontmcp/sdk';
 
 import { recordTicketChange } from '../events/ticket-updated.event';
 
-const inputSchema = { ticketId: z.string(), queue: z.string().default('support') };
+const inputSchema = {
+  ticketId: z.string(),
+  queue: z.string().default('support'),
+  assignee: z.string().optional().describe('The user ticket.assigned reports the change to'),
+  subscriptionId: z.string().optional().describe('The one subscription ticket.assigned reports the change to'),
+};
 type Input = z.infer<z.ZodObject<typeof inputSchema>>;
 
 @Tool({
@@ -12,7 +17,7 @@ type Input = z.infer<z.ZodObject<typeof inputSchema>>;
   inputSchema,
 })
 export default class UpdateTicketTool extends ToolContext {
-  async execute({ ticketId, queue }: Input) {
-    return { position: await recordTicketChange({ ticketId, queue }) };
+  async execute(change: Input) {
+    return { position: await recordTicketChange(change) };
   }
 }

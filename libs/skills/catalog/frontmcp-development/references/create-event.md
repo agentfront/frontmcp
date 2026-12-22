@@ -129,6 +129,7 @@ A schema converted from Zod names its JSON Schema dialect in `$schema`. The inpu
 | `hideFromDiscovery?` | `boolean`                       | `false`                        | Leaves the event out of `events/list`. A client that knows the name can still subscribe |
 | `availableWhen?`     | `EntryAvailability`             | Always                         | Where the event exists: `runtime`, `os`, `deployment`, `env`, `surface`                 |
 | `ttl?`               | `{ defaultMs?, maxMs? }`        | The server's                   | Subscription lifetime bounds for this event. `defaultMs` must not exceed `maxMs`        |
+| `priority?`          | `'high' \| 'normal'`            | `'normal'`                     | The order of the webhook deliveries that wait for a slot (see [Priority](#priority))    |
 | `channel?`           | `true \| { content?, meta? }`   | Off                            | Also sends each occurrence to connected Claude Code sessions. Not a delivery mode       |
 
 An invalid option throws `InvalidDecoratorMetadataError` (`INVALID_DECORATOR_METADATA`) when the class is decorated or
@@ -398,7 +399,8 @@ when no such subscription exists, so a client can repeat it. An anonymous caller
 - `onUnsubscribe(args, subscription, reason)` runs once when it ends, with `'unsubscribed'`, `'expired'` or
   `'terminated'` (the server ended it, see [Over a subscription's life](#over-a-subscriptions-life)). When it throws,
   the error is logged.
-- `subscription` is `{ id, name, mode, subscriber }`.
+- `subscription` is `{ id, name, mode, subscriber }`. `check()` gets the same one (see
+  [Whose events `check()` reads](#whose-events-check-reads)).
 
 ### Where subscriptions are kept
 
@@ -549,6 +551,7 @@ class PlaceOrderTool extends ToolContext {
 | `timestamp?`      | `string \| Date`                              | Now                             | When it happened. Delivered as ISO 8601 in UTC              |
 | `subscriptionId?` | `string`                                      | Every subscription of the event | Deliver to this one subscription only                       |
 | `audience?`       | `{ sub?, tenantId?, roles?: { any?, all? } }` | Every owner                     | Narrows by the OWNER of each subscription, before `match()` |
+| `priority?`       | `'high' \| 'normal'`                          | The event's own `priority`      | For this occurrence alone (see [Priority](#priority))       |
 
 `audience.sub` and `audience.tenantId` take one value or several. `roles.any` needs one of the roles, `roles.all`
 every one. They are compared with the owner as stored on the subscription, which each `events/subscribe` replaces.
@@ -559,6 +562,7 @@ Mistakes of the server author are thrown, not delivered:
 | -------------------------- | --------------------------------------------------------------------------------------------------- |
 | `EventNotRegisteredError`  | ``Event "<name>" is not registered, so it cannot be published. List it in the `events` of an app.`` |
 | `InvalidEventPublishError` | `Event "<name>" cannot be published: its data does not match payloadSchema: ...`                    |
+| `InvalidEventPublishError` | `Event "<name>" cannot be published: its priority must be "high" or "normal", not "urgent"`         |
 | `EventsNotEnabledError`    | `Events are not enabled on this server, so nothing can be published. ...`                           |
 
 ### Which subscriptions receive it
@@ -632,7 +636,8 @@ same `EventPublisher.publish()` as `this.events.publish()`, so the `events:publi
 | `subscriptionId?` | `string`                                      | As the `subscriptionId` option of `publish()`                      |
 
 A key the endpoint does not know is refused with `400`, in the body, in `audience` and in `audience.roles`: a
-misspelled `audience` never turns into a publish to everyone.
+misspelled `audience` never turns into a publish to everyone. `priority` is such a key: a request cannot set it, and
+its deliveries have the `priority` the event declares.
 
 The path is `events.publishEndpoint.path` (`/events/publish`), at the root of the server, not under the MCP entry
 path. On a `splitByApp` server each app serves its own endpoint under its route base (`/billing/events/publish`), for
@@ -646,8 +651,12 @@ the events of that app. The endpoint answers `POST` only.
   webhook is (see `create-workflow`). `X-FrontMCP-Timestamp` is the time of signing in Unix seconds.
   `X-FrontMCP-Signature` is `v1=` and the hex HMAC-SHA256, keyed with the secret, of the timestamp, a `.`, and the
   body's bytes exactly as sent. The server refuses a timestamp more than 5 minutes from its clock, either way, and a
-  signature it already accepted: to send a request again, sign it again. It remembers accepted signatures in its own
-  process.
+  signature it already accepted: to send a request again, sign it again. The instances of a server share the
+  signatures they accepted, so a signed request publishes at most once whichever of them gets it. They keep them in the
+  store webhook workflows use (see `create-workflow` for the order): the server's `redis` or `sqlite`, else
+  `events.store`, whose Redis comes before the server's `sqlite`. Without a store, each process remembers its own, and
+  a serverless or edge server logs a warning at startup. A request counts as used once its signature is right, whatever
+  it is then answered.
 - **Without `secret`**: the caller presents the bearer credentials of the MCP endpoint in the `Authorization` header,
   which the same `session:verify` flow verifies. An anonymous caller is refused, also on a server whose auth lets
   anonymous callers in. With `events.publishEndpoint.authorities`, the caller must satisfy that rule too. It is
@@ -704,6 +713,7 @@ however it ended. The first check that fails answers:
 | `415`  | `{ error: 'The body must be application/json' }`                                             | The `Content-Type` is not `application/json`                                                 |
 | `413`  | `{ error: 'Payload too large' }`                                                             | The body is over 262144 bytes (256 KiB), what one delivery may carry                         |
 | `401`  | `{ error: 'Unauthorized' }`                                                                  | With `secret`: unsigned, malformed, outside the 5 minutes, a wrong signature, or sent before |
+| `503`  | `{ error: 'The request was not taken; sign it again and retry later' }`                      | With `secret`: the store of accepted signatures failed or did not answer within 5 seconds    |
 | `401`  | `{ error: 'Unauthorized' }`, and `WWW-Authenticate` when the server has a challenge          | Without `secret`: no token, or one the server cannot verify                                  |
 | `401`  | `{ error: 'Unauthorized', message: 'Publishing needs a signed-in caller' }`                  | Without `secret`: an anonymous caller                                                        |
 | `403`  | `{ error: 'Forbidden' }`, and `WWW-Authenticate`                                             | Without `secret`: the token lacks the scopes `auth.requiredScopes` asks for                  |
@@ -716,8 +726,8 @@ however it ended. The first check that fails answers:
 | `202`  | `{ eventId, matched }`                                                                       | Published, or already published with this `eventId` (see below)                              |
 
 `issues` name where a problem is (`path`, such as `total` or `audience`) and what it is (`message`). They never
-repeat a value of the request. With a `secret`, every refusal is the same `401`, and the server's log says which
-check refused it: `authenticate: a publish request was refused: expired`. The Node server's JSON parser answers a body
+repeat a value of the request. With a `secret`, every refused signature is the same `401`, and the server's log says
+which check refused it: `authenticate: a publish request was refused: expired`. The Node server's JSON parser answers a body
 that is not JSON with its own `400`, before the endpoint runs.
 
 ### Repeated requests
@@ -1031,6 +1041,50 @@ At most `concurrency` (16) deliveries are in flight in one process, and at most 
 of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the deliveries of a subscriber whose
 callbacks are slow wait for each other, not the deliveries of the others.
 
+### Priority
+
+Deliveries to one owner that find no free slot wait, and start in the order they came. An event a person has to answer
+then waits behind a burst of routine ones. `priority: 'high'` on the event puts its deliveries first, and the `priority`
+of one `publish()` wins over the event's:
+
+```typescript
+export const approvalNeeded = event({
+  name: 'approval.needed',
+  payloadSchema: { requestId: z.string() },
+  priority: 'high',
+});
+
+// or, for one occurrence
+await this.events.publish('job.progress', { jobId, state: 'failed' }, { priority: 'high' });
+```
+
+- When a slot is free, a waiting high-priority delivery starts before the waiting normal ones of the same owner. Within
+  a priority, deliveries start in the order they came.
+- After four high-priority deliveries in a row, a waiting normal one is started, so normal events are never held back
+  for good.
+- It orders the deliveries of one owner only: another owner's get their slots as if there were no priorities.
+  `concurrency` and `concurrencyPerSubscriber` hold for high priority too.
+- It is stored with the delivery, so it holds for retries, after a restart, and in another process that takes the
+  delivery over. A process that finds pending deliveries looks at up to 200 due ones at a time, for about a second,
+  and starts each owner's high-priority ones first; within a priority, these start in no particular order. A delivery
+  stored by a version without priorities counts as normal.
+- For an event with `check()`, what the server finds has the event's `priority`.
+- The receiver is not told: the body and the headers are the same. `events/poll` and `events/stream` have no slots to
+  wait for, and give events in the order they were published.
+
+A priority does not interrupt a delivery in flight. Where slow normal deliveries can hold every slot of an owner, keep
+some of them for high priority:
+
+```typescript
+events: { webhook: { delivery: { concurrencyPerSubscriber: 4, reservedForHighPriority: 1 } } },
+```
+
+Normal deliveries to one owner then hold at most 3 of its 4 slots, also while no high-priority one is there. The
+reserved slot is one of the owner's, not one more, and is not kept free in the process: while `concurrency` deliveries
+are in flight, a high-priority one waits as well. In a serverless, edge or browser runtime, the `terminated` envelope of
+a subscription may take it too. At least one slot must be left for normal deliveries, or the server does not start:
+`events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ...`.
+
 ### Suspension
 
 After 20 failed attempts in a row, a subscription is suspended: `deliveryStatus.active` is `false`, and its pending
@@ -1059,8 +1113,8 @@ subscriptions cannot be read for that check, the envelope is sent.
 ### Events with `check()` over webhook
 
 A webhook subscription to an event with `check()` needs nobody to call `publish()`: the server reads the upstream
-for it. For each such event, one process runs a loop that calls `check(args, cursor, limits)` for every webhook
-subscription of the event, every `events.poll.nextPollMs` (30 seconds) or the `nextPollMs` the event's `check()`
+for it. For each such event, one process runs a loop that calls `check(args, cursor, limits, subscription)` for every
+webhook subscription of the event, every `events.poll.nextPollMs` (30 seconds) or the `nextPollMs` the event's `check()`
 returned, at once while it answers `hasMore`, and queues each item as a delivery.
 
 - **The cursor of the request.** `events/subscribe` with `cursor: null`, or none, starts from now: `check(args,
@@ -1086,7 +1140,8 @@ null)` gives the position. With a cursor, the first `check()` replays from it be
   `subscriptions.reauthorizeEveryMs`, as a publish does (see [Over a subscription's life](#over-a-subscriptions-life)).
   A refusal ends the subscription, and the loop reads nothing more for it. A check that could not be made skips the
   subscription for that turn, its cursor where it was, and the next turn checks it again.
-- `match()`, `transform()` and `audience` do not apply, as for a poll: `check()` gets the arguments.
+- `match()`, `transform()` and `audience` do not apply, as for a poll: `check()` gets the arguments and the
+  [subscription](#whose-events-check-reads).
 
 One process runs the loop of an event at a time. It holds a lease in the events store for 30 seconds and renews it;
 when it stops it releases the lease, and when it dies another process takes the loop over once the lease ran out. A
@@ -1239,7 +1294,44 @@ export const ticketUpdated = event({
 limits.maxEvents (<max>)`), rather than drop events past the cursor. It also leaves out items whose `timestamp` is
   older than `maxAgeMs`.
 - The answer may set `truncated`, `hasMore` and `nextPollMs`; they go to the client as they are.
-- `match()`, `transform()` and `audience` do not apply: `check()` gets the arguments and filters itself.
+- `match()`, `transform()` and `audience` do not apply: `check()` gets the arguments and the subscription, and filters
+  itself.
+
+### Whose events `check()` reads
+
+What `check()` returns goes to one subscription. When the upstream holds the events of several users, filter by the
+fourth parameter, `subscription`: `{ id, name, mode, subscriber }`, as `onSubscribe()` gets it.
+
+```typescript
+export const mailReceived = event({
+  name: 'mail.received',
+  inputSchema: { folder: z.string() },
+  payloadSchema: { mailId: z.string() },
+  async check(args, cursor, limits, subscription) {
+    if (!subscription) throw new Error('mail.received is read for a subscription');
+    const mailbox = mailboxes.of(subscription.subscriber.sub);
+    if (cursor === null) return { events: [], cursor: await mailbox.currentPosition() };
+    const page = await mailbox.receivedSince(cursor, { folder: args.folder, limit: limits?.maxEvents });
+    return {
+      events: page.mails.map(({ mailId }) => ({ data: { mailId } })),
+      cursor: page.position,
+      hasMore: page.hasMore,
+    };
+  },
+});
+```
+
+- The server passes it in every mode: webhook, poll and push. It is optional in the type because code that calls
+  `check()` itself, such as a unit test, may leave it out. A `check()` with fewer parameters needs no change.
+- `subscriber` is the owner the server verified; for a webhook subscription, as of its last `events/subscribe`. On a
+  server with several tenants, filter by the tenant too: `subscriber.tenantId` when `authorities` is configured, else
+  the claim in `subscriber.claims`.
+- The `cursor` and the arguments come from the client: decide who may read what by `subscription`, never by them.
+- `id` stays the same over a refresh and a restart. For poll and push it stands for the caller, the mode, the event and
+  the arguments, so two streams of one caller with equal arguments share it, and a poll has another one; two webhook
+  subscriptions with different callbacks have their own. Use it to send a test occurrence to one webhook subscription.
+- Anonymous callers of a public server share one subscription for the same arguments, and its `subscriber.sub` is `''`.
+- It is a copy: a change to it stays in that call. It holds no callback URL, signing secret or token.
 
 ### The poll subscription
 
@@ -1547,6 +1639,7 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 | `maxBackoffMs?`             | `number` | `60000`                                | The longest wait between two attempts                              |
 | `concurrency?`              | `number` | `16`                                   | How many deliveries are in flight at once in one process           |
 | `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to the subscriptions of one owner at once      |
+| `reservedForHighPriority?`  | `number` | `0`                                    | How many of those only high-priority deliveries take; not all      |
 
 `events.publishEndpoint` (see [Publishing over HTTP](#publishing-over-http)):
 
@@ -1609,19 +1702,19 @@ options object. A class that extends plain `EventContext` is not checked, and it
 ## Methods of an Event
 
 `EventContext` declares optional methods, which `event()` takes beside its options. Every mode calls `authorize`,
-`onSubscribe` and `onUnsubscribe`; publishing, polling and streaming call `match` and `transform`; polling and
-streaming call `check`. The `channel` option calls `authorize` only. `subscriber` is the owner of the
-subscription: `{ sub, iss?, tenantId?, roles, permissions, scopes, claims }`. `tenantId` is set when
-`authorities.claimsMapping.tenantId` names the claim that holds it.
+`onSubscribe` and `onUnsubscribe`, and `check` of an event that has it; publishing, polling and streaming call `match`
+and `transform`. The `channel` option calls `authorize` only. `subscriber` is the owner of the
+subscription: `{ sub, iss?, tenantId?, roles, permissions, scopes, claims }`. On a server
+with `authorities`, `tenantId` is the claim `claimsMapping.tenantId` names, else the caller's `auth.tenant`.
 
-| Method                                      | Purpose                                                                       |
-| ------------------------------------------- | ----------------------------------------------------------------------------- |
-| `authorize(args, subscriber)`               | Throw to refuse a subscription; run again over its life                       |
-| `match(event, args, subscriber)`            | Whether a subscription receives a published event. Without it, every one does |
-| `transform(event, args, subscriber)`        | The event as one subscription receives it                                     |
-| `check(args, cursor, limits?)`              | The events since `cursor`, for an upstream that can replay                    |
-| `onSubscribe(args, subscription)`           | Set up what the subscription needs upstream                                   |
-| `onUnsubscribe(args, subscription, reason)` | Tear it down: `'unsubscribed'`, `'expired'`, `'closed'` or `'terminated'`     |
+| Method                                        | Purpose                                                                       |
+| --------------------------------------------- | ----------------------------------------------------------------------------- |
+| `authorize(args, subscriber)`                 | Throw to refuse a subscription; run again over its life                       |
+| `match(event, args, subscriber)`              | Whether a subscription receives a published event. Without it, every one does |
+| `transform(event, args, subscriber)`          | The event as one subscription receives it                                     |
+| `check(args, cursor, limits?, subscription?)` | The events since `cursor`, for an upstream that can replay                    |
+| `onSubscribe(args, subscription)`             | Set up what the subscription needs upstream                                   |
+| `onUnsubscribe(args, subscription, reason)`   | Tear it down: `'unsubscribed'`, `'expired'`, `'closed'` or `'terminated'`     |
 
 In a class they are methods with `this.get()` and `this.fetch()`. In `event()`, write them as methods (not arrow
 functions) to get the same `this`.
@@ -1662,6 +1755,7 @@ functions) to get the same `this`.
 - [ ] The callback receives one POST whose `webhook-signature` verifies with the subscription's secret
 - [ ] A callback that answers `503` twice gets a third attempt with the same `webhook-id`
 - [ ] With `events.publishEndpoint.enabled`, a signed `POST /events/publish` answers `202`, and an unsigned one `401`
+- [ ] The same signed request posted twice answers `401` the second time, on another instance of the server too
 - [ ] The same `eventId` posted twice is delivered once
 - [ ] `events/poll` with a `null` cursor answers no events and a cursor; a poll from that cursor answers what was
       published since
@@ -1703,6 +1797,7 @@ functions) to get the same `this`.
 | A receiver gets the same event twice                           | Delivery is at least once: a retry after a lost `2xx`                                  | Deduplicate on `webhook-id`                                                             |
 | `Event publish endpoint: ... public auth mode`                 | `publishEndpoint.enabled` without a `secret` on a public server                        | Set `events.publishEndpoint.secret`, or an `auth.mode` that signs in                    |
 | `POST /events/publish` answers `401`                           | A wrong signature, a clock that is off, or a request sent before                       | Sign `<timestamp>.<body>` over the bytes sent; sign a retry again                       |
+| `POST /events/publish` answers `503`                           | The store of accepted signatures (see `create-workflow`) didn't answer                 | Check the store; the server's log has its error. Sign the request again and retry       |
 | `POST /events/publish` answers `404`                           | The endpoint is off, the path differs, or the event is unknown                         | Set `events.publishEndpoint.enabled`; read the `error` of the answer                    |
 | `POST /events/publish` answers `409`                           | Another request is publishing the same `eventId` right now                             | Retry: the answer is then the first request's                                           |
 | `depends on EventPublisher, which is not ...`                  | A provider that takes the publisher, built by `createContainer()`                      | Build it in a server, or leave the publisher out of that provider                       |
@@ -1713,6 +1808,7 @@ functions) to get the same `this`.
 | `the channel option of 2 event(s) is ignored` at startup       | `channels: { enabled: false }`                                                         | Remove it, or remove the `channel` option of those events                               |
 | A `meta` key arrives with `_` in it                            | Claude Code drops a key with anything but letters, digits and underscores              | Name the key that way: `deploy_version`                                                 |
 | `Delivery ... is abandoned` in the log                         | The callback failed every attempt in the retry window                                  | Fix the callback; read the category at the end of the line                              |
+| An urgent event arrives after a burst of others                | Deliveries to one owner start in the order they came                                   | Set `priority: 'high'` on it, and `reservedForHighPriority` if callbacks are slow       |
 | `Subscription ... is suspended` in the log                     | 20 failed deliveries in a row                                                          | Fix the callback, then subscribe again to reactivate                                    |
 | The signature does not verify at the receiver                  | It signs a re-serialized body, or uses another secret                                  | Verify over the raw body bytes with the secret sent in `events/subscribe`               |
 | A webhook subscription to an event with `check()` gets nothing | The runtime is serverless, edge or a browser, or `check()` throws                      | Run a long-lived process; read the log for `check() of event ... failed`                |

@@ -119,6 +119,52 @@ export function webhookSubscriptionInfoOf(record: EventSubscriptionRecord): Even
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/**
+ * A deep copy of a claim. Only the part `structuredClone` cannot copy, such as a function, is kept as it is; `copies`
+ * holds the arrays, objects, maps and sets copied so far, for a claim that contains itself.
+ */
+function claimCopyOf(claim: unknown, copies = new Map<unknown, unknown>()): unknown {
+  if (copies.has(claim)) return copies.get(claim);
+  try {
+    return structuredClone(claim);
+  } catch {
+    if (claim instanceof Map) {
+      const copy = new Map<unknown, unknown>();
+      copies.set(claim, copy);
+      claim.forEach((part, key) => copy.set(claimCopyOf(key, copies), claimCopyOf(part, copies)));
+      return copy;
+    }
+    if (claim instanceof Set) {
+      const copy = new Set<unknown>();
+      copies.set(claim, copy);
+      claim.forEach((part) => copy.add(claimCopyOf(part, copies)));
+      return copy;
+    }
+    if (!Array.isArray(claim) && !isPlainObject(claim)) return claim;
+    const copy = Array.isArray(claim) ? new Array<unknown>(claim.length) : {};
+    copies.set(claim, copy);
+    for (const [key, part] of Object.entries(claim)) {
+      const value = claimCopyOf(part, copies);
+      Object.defineProperty(copy, key, { value, writable: true, enumerable: true, configurable: true });
+    }
+    return copy;
+  }
+}
+
+/** The subscription as one call of `check()` gets it: a copy, so what the event changes in it stays in that call. */
+export function subscriptionForCheck(subscription: EventSubscriptionRef): EventSubscriptionRef {
+  const { id, name, mode, subscriber } = subscription;
+  const { claims, ...owner } = subscriber;
+  const copiedClaims = Object.entries(claims ?? {}).map(([claimName, claim]) => [claimName, claimCopyOf(claim)]);
+  return { id, name, mode, subscriber: { ...structuredClone(owner), claims: Object.fromEntries(copiedClaims) } };
+}
+
 /** A poll lease or a stream, from the subscription its event's lifecycle methods get. */
 export function heldSubscriptionInfoOf(
   subscription: EventSubscriptionRef,

@@ -22,6 +22,8 @@ function publishEndpoint() {
 const heartbeatMs = parseInt(process.env['EVENTS_HEARTBEAT_MS'] ?? '25000', 10);
 const nextPollMs = parseInt(process.env['EVENTS_NEXT_POLL_MS'] ?? '30000', 10);
 const setupLeaseMs = parseInt(process.env['EVENTS_SETUP_LEASE_MS'] ?? '60000', 10);
+const slotsPerSubscriber = process.env['EVENTS_SLOTS_PER_SUBSCRIBER'];
+const reservedForHighPriority = process.env['EVENTS_RESERVED_FOR_HIGH_PRIORITY'];
 
 @FrontMcp({
   info: { name: 'Demo E2E Events', version: '0.1.0' },
@@ -51,7 +53,16 @@ const setupLeaseMs = parseInt(process.env['EVENTS_SETUP_LEASE_MS'] ?? '60000', 1
     store: sqlitePath ? { sqlite: { path: sqlitePath } } : undefined,
     // The receiver of the tests listens on 127.0.0.1 over http, which only this test option accepts
     // Every receiver of the tests is on 127.0.0.1, one host for the limit of verification attempts
-    webhook: { unsafeAllowLocalCallbacks: true, delivery: { backoffMs }, verification: { maxAttemptsPerHost: 1000 } },
+    webhook: {
+      unsafeAllowLocalCallbacks: true,
+      // Tests of the order of deliveries give a subscriber few slots, and reserve one for high priority
+      delivery: {
+        backoffMs,
+        ...(slotsPerSubscriber && { concurrencyPerSubscriber: parseInt(slotsPerSubscriber, 10) }),
+        ...(reservedForHighPriority && { reservedForHighPriority: parseInt(reservedForHighPriority, 10) }),
+      },
+      verification: { maxAttemptsPerHost: 1000 },
+    },
     publishEndpoint: publishEndpoint(),
     // A test of the heartbeat of a stream shortens it
     push: { heartbeatMs },

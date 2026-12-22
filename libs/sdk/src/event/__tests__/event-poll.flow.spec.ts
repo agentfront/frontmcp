@@ -9,6 +9,7 @@ import {
   event,
   Plugin,
   type EventCheckLimits,
+  type EventSubscriber,
   type EventType,
   type FlowCtxOf,
   type FrontMcpConfigInput,
@@ -90,6 +91,24 @@ const ticketUpdated = event({
   },
 });
 
+const seenByOnSubscribe = jest.fn();
+const seenByCheck = jest.fn();
+/** Answers who it was asked for, then changes the subscription it was given. */
+const mailReceived = event({
+  name: 'mail.received',
+  payloadSchema: { mailbox: z.string() },
+  onSubscribe: (_args, subscription) => seenByOnSubscribe(structuredClone(subscription)),
+  check(_args, _cursor, _limits, subscription) {
+    if (!subscription) throw new Error('check() was given no subscription');
+    seenByCheck(structuredClone(subscription));
+    const mailbox = subscription.subscriber.sub;
+    subscription.id = 'sub_other';
+    subscription.subscriber.sub = 'changed-by-check';
+    subscription.subscriber.claims['iss'] = 'https://elsewhere.example.com';
+    return { events: [{ data: { mailbox } }], cursor: '1' };
+  },
+});
+
 const brokenCheck = event({
   name: 'broken.check',
   payloadSchema: { ticketId: z.string() },
@@ -109,6 +128,7 @@ const allEvents: EventType[] = [
   webhookOnly,
   agentNote,
   ticketUpdated,
+  mailReceived,
   brokenCheck,
   greedyCheck,
 ];
@@ -388,6 +408,59 @@ describe('events:poll', () => {
       expect(first).toMatchObject({ cursor: '2', hasMore: true });
       expect(first.events).toHaveLength(2);
       expect(beyond).toMatchObject({ events: [], truncated: true });
+    });
+
+    it('names the subscription onSubscribe was called for to check(), on every poll, one per caller', async () => {
+      const mail = { name: 'mail.received', cursor: '0' };
+
+      const adas = [await poll(scope, { ...mail, ctx: asAda }), await poll(scope, { ...mail, ctx: asAda })];
+      const bobs = await poll(scope, { ...mail, ctx: asBob });
+
+      expect([...adas, bobs].map((result) => result.events[0].data['mailbox'])).toEqual(['ada', 'ada', 'bob']);
+      const [[adasSubscription], [bobsSubscription]] = seenByOnSubscribe.mock.calls;
+      expect(seenByCheck.mock.calls).toEqual([[adasSubscription], [adasSubscription], [bobsSubscription]]);
+      expect(adasSubscription).toEqual({
+        id: expect.stringMatching(/^sub_[0-9a-f]{32}$/),
+        name: 'mail.received',
+        mode: 'poll',
+        subscriber: {
+          sub: 'ada',
+          iss: 'https://auth.example.com',
+          roles: ['admin'],
+          permissions: [],
+          scopes: [],
+          claims: ada.user,
+        },
+      });
+      expect(bobsSubscription.id).not.toBe(adasSubscription.id);
+      // What check() changed in its copy is not in the lease, whose subscription onUnsubscribe gets
+      const leased = leasesOf(scope).list('mail.received');
+      expect(leased.map(({ id, subscriber }) => [id, subscriber.sub])).toEqual([
+        [adasSubscription.id, 'ada'],
+        [bobsSubscription.id, 'bob'],
+      ]);
+    });
+
+    it('names the one subscription anonymous callers share, with an empty subject, to check()', async () => {
+      const first = await poll(scope, { name: 'mail.received', cursor: '0' });
+      const second = await poll(scope, { name: 'mail.received', cursor: '0' });
+
+      const [[firstSubscription], [secondSubscription]] = seenByCheck.mock.calls;
+      expect([first, second].map((result) => result.events[0].data['mailbox'])).toEqual(['', '']);
+      expect(firstSubscription.subscriber).toEqual({ sub: '', roles: [], permissions: [], scopes: [], claims: {} });
+      expect(secondSubscription).toEqual(firstSubscription);
+    });
+
+    it('gives each anonymous request a subscriber of its own: a change to one reaches no other', async () => {
+      authorize.mockImplementationOnce((_args, subscriber: EventSubscriber) => {
+        subscriber.roles.push('added-by-authorize');
+      });
+
+      await poll(scope, { name: 'order.created' });
+      await poll(scope, { name: 'mail.received', cursor: '0' });
+
+      expect(authorize.mock.calls[0][1].roles).toEqual(['added-by-authorize']);
+      expect(seenByCheck.mock.calls[0][0].subscriber.roles).toEqual([]);
     });
 
     it('leaves out what is older than maxAgeMs, and says so', async () => {

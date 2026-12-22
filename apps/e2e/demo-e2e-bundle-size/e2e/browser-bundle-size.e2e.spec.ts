@@ -230,8 +230,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +344 and +344: the event publish endpoint's tenant check, required metrics auth and one upstream session per caller
   // Then +231 and +233: a two-way channel message sent to each session by its id, the landing page counted per client IP
   // Then +838 and +836: production by default, the sign-in, tenant and incremental-grant defaults and the ticket's client
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_510_491 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_517_688 },
+  // Then +510 and +510: the priority of an event's webhook deliveries and the slots reserved for high priority (#2128)
+  // Then +98 and +94: the warning about an unused top-level sqlite counts the signed requests kept in it
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_511_099 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_518_292 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -380,6 +382,7 @@ const FEATURE_MODULES: Record<string, RegExp> = {
   'worker offload': sdkModule('offload/(offload-pool|offload-worker\\.source|read-in-worker|worker-resource\\.reader)'),
   'remote and esm entries': sdkModule('remote-mcp/|esm-loader/(?!package-specifier)'),
   'shared local server': sdkModule('shared/'),
+  'signed requests': sdkModule('signed-request/'),
   skills:
     /^libs\/sdk\/dist\/browser\/skill\/(providers\/|session\/|hooks\/|sep-2640\/(?!sep-2640\.constants)|flows\/(?!filter-skills\.flow)|skill-md-parser)|(^|\/)node_modules\/(js-yaml|vectoriadb)\//,
   tasks: sdkModule(

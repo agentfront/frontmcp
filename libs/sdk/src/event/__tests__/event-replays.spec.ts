@@ -1,6 +1,6 @@
 import { createMemoryStorage, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
-import { type EventCheckResult, type EventEntry } from '../../common';
+import { type EventCheckResult, type EventEntry, type EventSubscriptionRef } from '../../common';
 import { type NewEventDelivery } from '../delivery/event-outbox';
 import { EventReplays, MAX_PENDING_BATCHES, REPLAY_LEASE_MS, REPLAY_STOP_GRACE_MS } from '../replay/event-replays';
 import {
@@ -36,15 +36,24 @@ function subscription(overrides: Partial<EventSubscriptionRecord> = {}): EventSu
   };
 }
 
+/** The subscription `check()` is given for a stored one: its four fields, with neither the callback nor a secret. */
+function checkedFor(record: EventSubscriptionRecord): EventSubscriptionRef {
+  return { id: record.id, name: 'ticket.updated', mode: 'webhook', subscriber: record.subscriber };
+}
+
 async function harness(
   storage?: NamespacedStorage,
   storedWithoutTenant?: (record: EventSubscriptionRecord) => boolean,
 ) {
   const leaseStorage = storage ?? createMemoryStorage({ prefix: 'spec:events:' });
   if (!storage) await leaseStorage.connect();
-  const check = jest.fn<Promise<Checked> | Checked, [Record<string, unknown>, string | null, unknown]>();
+  const check = jest.fn<
+    Promise<Checked> | Checked,
+    [Record<string, unknown>, string | null, unknown, EventSubscriptionRef]
+  >();
   const event = {
     name: 'ticket.updated',
+    metadata: { name: 'ticket.updated' },
     create: () => ({ check }),
     parsePayload: (data: { ticketId?: unknown }) => {
       if (typeof data.ticketId !== 'string') throw new Error('ticketId must be a string');
@@ -133,7 +142,7 @@ describe('EventReplays', () => {
 
       const step = await replays.begin(event, subscription(), null, 60_000);
 
-      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, null, { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, null, { maxEvents: 100 }, checkedFor(subscription()));
       expect(step).toMatchObject({
         replay: { cursor: '5', watermark: '5', pending: [] },
         truncated: false,
@@ -172,7 +181,7 @@ describe('EventReplays', () => {
 
       const step = await replays.begin(event, record, '2', undefined);
 
-      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '2', { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '2', { maxEvents: 100 }, checkedFor(subscription()));
       expect(step.replay).toEqual({
         cursor: '4',
         watermark: '2',
@@ -218,11 +227,17 @@ describe('EventReplays', () => {
         events: [{ data: { ticketId: 't-old' }, timestamp: old }, { data: { ticketId: 't-new' } }],
         cursor: '11',
       });
-      const aged = await replays.begin(event, subscription({ id: 'sub_0002' }), '9', 60_000);
+      const second = subscription({ id: 'sub_0002' });
+      const aged = await replays.begin(event, second, '9', 60_000);
 
       expect(cut.truncated).toBe(true);
       expect(cut.replay.firstReadTruncated).toBe(true);
-      expect(check).toHaveBeenLastCalledWith({ queue: 'billing' }, '9', { maxEvents: 100, maxAgeMs: 60_000 });
+      expect(check).toHaveBeenLastCalledWith(
+        { queue: 'billing' },
+        '9',
+        { maxEvents: 100, maxAgeMs: 60_000 },
+        checkedFor(second),
+      );
       expect(aged.truncated).toBe(true);
       expect(enqueue).toHaveBeenCalledTimes(1);
       expect(bodyOf(enqueue, 0)).toMatchObject({ data: { ticketId: 't-new' } });
@@ -280,7 +295,7 @@ describe('EventReplays', () => {
       await jest.advanceTimersByTimeAsync(0);
 
       expect(check).toHaveBeenCalledTimes(1);
-      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 }, checkedFor(subscription()));
       expect(enqueue).toHaveBeenCalledTimes(1);
       expect(records.get('sub_0001')?.replay).toEqual({
         cursor: '2',
@@ -313,6 +328,77 @@ describe('EventReplays', () => {
       await replays.stop();
     });
 
+    it('names each subscription to check(), also of two with the same arguments, and queues to each its own events', async () => {
+      const { replays, event, check, records, enqueue } = await harness();
+      const position = { cursor: '1', watermark: '1', pending: [] };
+      const adas = subscription({ replay: position });
+      const bobs = subscription({
+        id: 'sub_0002',
+        principalKey: 'principal:bob',
+        subscriber: { sub: 'bob', tenantId: 'acme', roles: ['member'], permissions: [], scopes: [], claims: {} },
+        replay: position,
+      });
+      records.set(adas.id, adas);
+      records.set(bobs.id, bobs);
+      check.mockImplementation((_args, _cursor, _limits, { subscriber }) => ({
+        events: [{ data: { ticketId: `t-of-${subscriber.sub}` } }],
+        cursor: `2-${subscriber.sub}`,
+      }));
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(check.mock.calls).toEqual([
+        [{ queue: 'billing' }, '1', { maxEvents: 100 }, checkedFor(adas)],
+        [{ queue: 'billing' }, '1', { maxEvents: 100 }, checkedFor(bobs)],
+      ]);
+      const queued = enqueue.mock.calls.map(([delivery], call) => [
+        delivery.subscriptionId,
+        bodyOf(enqueue, call)['data'],
+      ]);
+      expect(queued).toEqual([
+        ['sub_0001', { ticketId: 't-of-ada' }],
+        ['sub_0002', { ticketId: 't-of-bob' }],
+      ]);
+      expect(records.get('sub_0001')?.replay?.cursor).toBe('2-ada');
+      expect(records.get('sub_0002')?.replay?.cursor).toBe('2-bob');
+      await replays.stop();
+    });
+
+    it('gives check() a copy of the subscription: what it changes reaches neither the next read nor the record', async () => {
+      const { replays, event, check, records, checkOwner } = await harness();
+      const subscriber = {
+        sub: 'ada',
+        roles: ['admin'],
+        permissions: [],
+        scopes: [],
+        claims: { org: { plan: 'pro' } },
+      };
+      const position = { cursor: '1', watermark: '1', pending: [] };
+      records.set('sub_0001', subscription({ subscriber, replay: position }));
+      const expected = checkedFor(subscription({ subscriber: structuredClone(subscriber) }));
+      const given: EventSubscriptionRef[] = [];
+      check.mockImplementation((_args, _cursor, _limits, checked) => {
+        given.push(structuredClone(checked));
+        Object.assign(checked, { id: 'sub_other', name: 'other', mode: 'poll' });
+        checked.subscriber.sub = 'changed-by-check';
+        checked.subscriber.roles.push('owner');
+        Object.assign(checked.subscriber.claims['org'] as object, { plan: 'free' });
+        return { events: [], cursor: '2', hasMore: given.length === 1 };
+      });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(given).toEqual([expected, expected]);
+      expect(checkOwner.mock.calls.map(([record]) => record.subscriber)).toEqual([
+        expected.subscriber,
+        expected.subscriber,
+      ]);
+      expect(records.get('sub_0001')?.subscriber).toEqual(expected.subscriber);
+      await replays.stop();
+    });
+
     it('sends a gap envelope with the watermark when the upstream skipped events, to a dialect that has one', async () => {
       const { replays, event, check, records, enqueue } = await harness();
       records.set('sub_0001', subscription({ replay: { cursor: '1', watermark: '1', pending: [] } }));
@@ -328,6 +414,22 @@ describe('EventReplays', () => {
         webhookId: expect.stringMatching(/^msg_gap_/),
       });
       expect(records.get('sub_0001')?.replay).toEqual({ cursor: '9', watermark: '9', pending: [] });
+      await replays.stop();
+    });
+
+    it("queues what it finds, and a gap, with the event's priority", async () => {
+      const { replays, event, check, records, enqueue } = await harness();
+      event.metadata.priority = 'high';
+      records.set('sub_0001', subscription({ replay: { cursor: '1', watermark: '1', pending: [] } }));
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '9', truncated: true });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(enqueue.mock.calls.map(([delivery]) => [delivery.kind, delivery.priority])).toEqual([
+        ['event', 'high'],
+        ['gap', 'high'],
+      ]);
       await replays.stop();
     });
 
@@ -626,7 +728,7 @@ describe('EventReplays', () => {
       expect(terminate).toHaveBeenCalledTimes(1);
       expect(terminate).toHaveBeenCalledWith(stored, expect.any(String));
       expect(check).toHaveBeenCalledTimes(1);
-      expect(check).toHaveBeenCalledWith(current.arguments, '1', { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith(current.arguments, '1', { maxEvents: 100 }, checkedFor(current));
       expect(enqueue).toHaveBeenCalledTimes(1);
       expect(enqueue.mock.calls[0][0]).toMatchObject({ subscriptionId: 'sub_current' });
       await replays.stop();
@@ -651,7 +753,7 @@ describe('EventReplays', () => {
       expect(terminate).toHaveBeenCalledWith(stored, expect.any(String));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(stored.id), expect.any(Error));
       expect(check).toHaveBeenCalledTimes(1);
-      expect(check).toHaveBeenCalledWith(current.arguments, '1', { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith(current.arguments, '1', { maxEvents: 100 }, checkedFor(current));
       expect(enqueue).toHaveBeenCalledTimes(1);
       expect(enqueue.mock.calls[0][0]).toMatchObject({ subscriptionId: 'sub_current' });
       await replays.stop();
@@ -694,7 +796,7 @@ describe('EventReplays', () => {
 
       await jest.advanceTimersByTimeAsync(INTERVAL_MS);
       expect(reauthorize).toHaveBeenCalledTimes(3);
-      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 }, checkedFor(subscription()));
       expect(records.get('sub_0001')?.replay?.cursor).toBe('2');
       await replays.stop();
     });
@@ -820,7 +922,7 @@ describe('EventReplays', () => {
 
       await replays.start([event]);
       await jest.advanceTimersByTimeAsync(0);
-      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 });
+      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100 }, checkedFor(subscription()));
       expect(records.get(agent.id)?.replay?.cursor).toBe('2');
       await replays.stop();
     });
@@ -841,7 +943,12 @@ describe('EventReplays', () => {
       await replays.start([event]);
       await jest.advanceTimersByTimeAsync(0);
 
-      expect(check).toHaveBeenCalledWith({ queue: 'billing' }, '1', { maxEvents: 100, maxAgeMs: 70_000 });
+      expect(check).toHaveBeenCalledWith(
+        { queue: 'billing' },
+        '1',
+        { maxEvents: 100, maxAgeMs: 70_000 },
+        checkedFor(subscription()),
+      );
       expect(enqueue).toHaveBeenCalledTimes(2);
       expect(bodyOf(enqueue, 0)).toMatchObject({ data: { ticketId: 't-new' } });
       expect(enqueue.mock.calls[1][0]).toMatchObject({ kind: 'gap' });
