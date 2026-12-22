@@ -8,6 +8,7 @@ import {
   type EventType,
   type ScopeEntry,
 } from '../common';
+import { EVENT_PRIORITIES, type EventPriority } from '../common/metadata/event.metadata';
 import { EventNotRegisteredError, InvalidEventPublishError } from '../errors';
 import type EventRegistry from './event.registry';
 import { normalizeEvent } from './event.utils';
@@ -31,6 +32,13 @@ function timestampOf(eventName: string, timestamp: string | Date | undefined): s
     throw new InvalidEventPublishError(eventName, `"${String(timestamp)}" is not a timestamp`);
   }
   return time.toISOString();
+}
+
+/** The priority a publish asks for; undefined when it leaves it to the event. */
+function priorityOf(eventName: string, priority: EventPriority | undefined): EventPriority | undefined {
+  if (priority === undefined || EVENT_PRIORITIES.includes(priority)) return priority;
+  const accepted = EVENT_PRIORITIES.map((name) => `"${name}"`).join(' or ');
+  throw new InvalidEventPublishError(eventName, `its priority must be ${accepted}, not "${String(priority)}"`);
 }
 
 /** Publishes the events of one scope through its `events:publish` flow. */
@@ -69,6 +77,7 @@ export class ScopeEventPublisher implements EventPublisher {
       occurrence,
       subscriptionId: options.subscriptionId,
       audience: options.audience,
+      priority: priorityOf(eventName, options.priority),
     });
   }
 }
