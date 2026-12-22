@@ -127,6 +127,7 @@
   "ESM_SH_BASE_URL": "string",
   "EVENTS_EXTENSION_ID": "string",
   "EVENT_NAME_MAX_LENGTH": "number",
+  "EVENT_PRIORITIES": "array",
   "EVENT_PUBLISHER": "symbol",
   "EVENT_SUBSCRIBE_CONFLICT": "string",
   "EXT_APPS_ERROR_CODES": "object",

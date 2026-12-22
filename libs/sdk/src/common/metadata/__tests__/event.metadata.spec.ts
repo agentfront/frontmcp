@@ -102,6 +102,17 @@ describe('event metadata', () => {
     });
   });
 
+  describe('priority', () => {
+    it("is 'high' or 'normal', and left out unless it is set", () => {
+      expect(parse({ priority: 'high' }).data?.priority).toBe('high');
+      expect(parse({ priority: 'normal' }).data?.priority).toBe('normal');
+      expect(parse({}).data).not.toHaveProperty('priority');
+      for (const priority of ['urgent', 'HIGH', '', 1, true, null]) {
+        expect(parse({ priority }).error?.issues.map((issue) => issue.path)).toEqual([['priority']]);
+      }
+    });
+  });
+
   describe('channel', () => {
     const channelProblem = 'channel must be true, or { content?, meta? } with functions of the payload';
 
@@ -451,6 +462,39 @@ describe('events configuration', () => {
       expect(backwards.success).toBe(false);
       expect(backwards.error?.issues[0].message).toBe('events.webhook.delivery needs backoffMs <= maxBackoffMs');
       expect(eventsConfigSchema.safeParse({ webhook: { delivery: { maxAttempts: 0 } } }).success).toBe(false);
+    });
+
+    it.each([
+      [{ concurrencyPerSubscriber: 2, reservedForHighPriority: 1 }],
+      [{ reservedForHighPriority: 3 }],
+      [{ concurrency: 1, reservedForHighPriority: 0 }],
+    ])('takes the slots reserved for high priority in %p', (slots) => {
+      const parsed = eventsConfigSchema.parse({ webhook: { delivery: slots } });
+
+      expect(parsed.webhook.delivery).toMatchObject(slots);
+    });
+
+    it.each([
+      ['concurrencyPerSubscriber', { concurrencyPerSubscriber: 2, reservedForHighPriority: 2 }],
+      ['the default share, a quarter of concurrency', { reservedForHighPriority: 4 }],
+      [
+        'concurrency, when it is the smaller',
+        { concurrency: 2, concurrencyPerSubscriber: 8, reservedForHighPriority: 2 },
+      ],
+    ])('refuses to reserve every slot of %s', (_limit, slots) => {
+      const refused = eventsConfigSchema.safeParse({ webhook: { delivery: slots } });
+
+      expect(refused.error?.issues.map((issue) => issue.message)).toEqual([
+        expect.stringMatching(/^events\.webhook\.delivery\.reservedForHighPriority must be less than the slots of one/),
+      ]);
+    });
+
+    it.each([[-1], [0.5], ['1']])('refuses %p slots reserved for high priority', (reservedForHighPriority) => {
+      const refused = eventsConfigSchema.safeParse({ webhook: { delivery: { reservedForHighPriority } } });
+
+      expect(refused.error?.issues.map((issue) => issue.path)).toEqual([
+        ['webhook', 'delivery', 'reservedForHighPriority'],
+      ]);
     });
 
     it('refuses an allowed callback that is not a URL, and durations that are not positive', () => {

@@ -1,7 +1,7 @@
 import { type FuncType, type Type } from '@frontmcp/di';
 import type { EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
 
-import { type EventMetadata } from '../metadata/event.metadata';
+import { type EventMetadata, type EventPriority } from '../metadata/event.metadata';
 import { ExecutionContextBase, type ExecutionContextBaseArgs } from './execution-context.interface';
 
 /** An event listed in `@App({ events })`: an `@Event` class or an `event()` function. */
@@ -95,6 +95,8 @@ export interface EventPublishOptions {
   /** Deliver to this one subscription only. */
   subscriptionId?: string;
   audience?: EventAudience;
+  /** The priority of this occurrence's webhook deliveries. @default the event's own `priority` */
+  priority?: EventPriority;
 }
 
 export interface EventPublishResult {
