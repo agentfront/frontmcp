@@ -131,6 +131,30 @@ describe('FileSystemStorageAdapter', () => {
       expect(result).toBe('newvalue');
     });
 
+    it('keeps one of the ifNotExists writes of a key made at the same time', async () => {
+      for (let round = 0; round < 50; round++) {
+        const read = await Promise.all(
+          ['a', 'b', 'c', 'd', 'e', 'f'].map(async (value) => {
+            await adapter.set(`claim-${round}`, value, { ifNotExists: true });
+            return adapter.get(`claim-${round}`);
+          }),
+        );
+
+        expect(new Set(read).size).toBe(1);
+      }
+    });
+
+    it('keeps a plain write made at the same time as an ifNotExists one', async () => {
+      for (let round = 0; round < 50; round++) {
+        await Promise.all([
+          adapter.set(`key-${round}`, 'if-free', { ifNotExists: true }),
+          adapter.set(`key-${round}`, 'always'),
+        ]);
+
+        expect(await adapter.get(`key-${round}`)).toBe('always');
+      }
+    });
+
     it('should respect ifExists flag', async () => {
       await adapter.set('key1', 'value1');
       await adapter.set('key1', 'value2', { ifExists: true });

@@ -321,6 +321,7 @@ FrontMCP's stores take a `@frontmcp/utils` store config, and three run on the Wo
 | ------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
 | Sessions                        | `deployments[].sessions`                                       | The session Durable Object            |
 | Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV        |
+| Accepted signed requests        | An Upstash `redis`, else the store of sign-ins                 | Upstash, Durable Object or D1, not KV |
 | Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV |
 | Background tasks                | `tasks.storage`                                                | D1 or Durable Object, never KV        |
 | `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                  |
@@ -364,6 +365,8 @@ export default {
 ```
 
 The D1 adapter creates its table (`frontmcp_kv`) on first use. One Durable Object instance serves every call of a store (about 1,000 requests a second at most): give heavy stores their own instance with `cloudflareDurableObject: { name }`, or use D1.
+
+Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-ins: `deployments[].authStore` and `auth.tokenStorage` do nothing with any other `auth.mode`. A public Worker with [webhook workflows](../../frontmcp-development/references/create-workflow.md), [webhook channels](../../frontmcp-channels/references/channel-sources.md) with `auth: { type: 'hmac' }` or a signed [events publish endpoint](../../frontmcp-development/references/create-event.md) needs an Upstash `redis`, or each isolate remembers the accepted requests on its own and one signed request can take effect several times.
 
 ## Troubleshooting
 

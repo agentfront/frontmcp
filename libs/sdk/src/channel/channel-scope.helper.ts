@@ -2,7 +2,7 @@
 
 import { type Token } from '@frontmcp/di';
 
-import { type EntryOwnerRef, type FrontMcpLogger, type ServerRequestHandler } from '../common';
+import { type EntryOwnerRef, type FrontMcpLogger, type ScopeEntry, type ServerRequestHandler } from '../common';
 import { type ChannelType } from '../common/interfaces/channel.interface';
 import {
   type ChannelAgentCompletionSource,
@@ -20,6 +20,7 @@ import {
   type CheckClientIpFn,
   type HttpRouteRegistrar,
 } from '../server/custom-routes.helper';
+import type { SignedRequestClaims } from '../signed-request/signed-request.claims';
 import { loadExternalToolRecords } from '../tool/tool-external.loader';
 import { ToolInstance } from '../tool/tool.instance';
 import type ToolRegistry from '../tool/tool.registry';
@@ -206,7 +207,8 @@ export async function registerChannelCapabilities(
           );
         }
         webhookPaths.set(source.path, instance.name);
-        const handler = createWebhookMiddleware(instance, source, logger) as unknown as ServerRequestHandler;
+        const claims = source.auth?.type === 'hmac' ? await claimsOf(scope) : undefined;
+        const handler = createWebhookMiddleware(instance, source, logger, claims) as unknown as ServerRequestHandler;
         const { checkClientIp } = http;
         // throttle.ipFilter, then throttle.global, before the sender check and the channel
         const checkClientIpAndQuota: CheckClientIpFn = async (request, response) =>
@@ -317,6 +319,12 @@ export async function registerChannelCapabilities(
     },
     teardown,
   };
+}
+
+/** The scope's claims of signed requests, which load with the first `hmac` source. */
+async function claimsOf(scope: ScopeEntry): Promise<SignedRequestClaims> {
+  const { signedRequestClaimsOf } = await import('../signed-request/signed-request.claims.js');
+  return signedRequestClaimsOf(scope);
 }
 
 /** Agent and job completions go to the session that started them, never to several. */

@@ -28,6 +28,7 @@ import { assertEntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { servedHealthPaths } from '../health/health.routes';
 import type { Scope } from '../scope/scope.instance';
 import { assertNotReserved, computeReservedPaths } from '../server/custom-routes.helper';
+import { webhookWorkflows } from '../workflow/trigger/workflow-triggers';
 import { workflowWebhookRoutes, type WorkflowWebhookRoute } from '../workflow/trigger/workflow-webhook.routes';
 import { openPeopleSessionStore, peopleStoreBackend } from './people-session-store';
 import type { SseRouteStream } from './sse-route.stream';
@@ -183,6 +184,14 @@ export function peopleKeepSessionsInSqlite(scope: Scope, sqlite: SqliteAdapterOp
   return peopleStoreBackend({ store }, { redis: scope.metadata.redis, sqlite }) === 'sqlite';
 }
 
+/** The routes of the scope's webhook workflows; what claims their requests loads with the first server that has one. */
+async function webhookRoutesOf(scope: Scope): Promise<WorkflowWebhookRoute[]> {
+  const workflows = webhookWorkflows(scope.workflows?.getWorkflows(true) ?? []);
+  if (workflows.length === 0) return [];
+  const { signedRequestClaimsOf } = await import('../signed-request/signed-request.claims.js');
+  return workflowWebhookRoutes(workflows, signedRequestClaimsOf(scope));
+}
+
 function withoutTrailingSlash(path: string): string {
   return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
 }
@@ -202,7 +211,7 @@ export async function attachHttpRoutes(
     const routes = (app.metadata as { routes?: readonly unknown[] }).routes ?? [];
     return routes.map((target) => ({ target, providers: app.providers, app }));
   });
-  const webhooks = workflowWebhookRoutes(scope.workflows?.getWorkflows(true) ?? []);
+  const webhooks = await webhookRoutesOf(scope);
   const peopleOption = scope.metadata.http?.auth?.people;
   const questions = scope.persistentQuestions;
   if (questions && peopleOption === undefined) {
