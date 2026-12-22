@@ -20,6 +20,8 @@ jest.mock('@frontmcp/utils', () => {
 const SECRET = generateStandardWebhookSecret();
 const ada = { sessionId: 'ada-session', user: { sub: 'ada', iss: 'https://auth.example.com' } };
 const asAda = { authInfo: ada, surface: 'mcp' };
+const bob = { sessionId: 'bob-session', user: { sub: 'bob', iss: 'https://auth.example.com', roles: ['member'] } };
+const asBob = { authInfo: bob, surface: 'mcp' };
 const tickets: string[] = [];
 
 const ticketUpdated = event({
@@ -47,8 +49,23 @@ const auditRecorded = event({
     return { events: audits.slice(position).map((auditId) => ({ data: { auditId } })), cursor: String(audits.length) };
   },
 });
+const mails: Array<{ owner: string; mailId: string }> = [];
+const mailSubscribed = jest.fn();
+const mailChecked = jest.fn();
+/** An event whose upstream holds the mail of every owner: check() reads that of the subscription it is asked for. */
+const mailReceived = event({
+  name: 'mail.received',
+  payloadSchema: { mailId: z.string() },
+  onSubscribe: (_args, subscription) => mailSubscribed(subscription),
+  check(_args, cursor, _limits, subscription) {
+    mailChecked(subscription);
+    const since = mails.slice(cursor === null ? mails.length : Number(cursor));
+    const mine = since.filter((mail) => mail.owner === subscription?.subscriber.sub);
+    return { events: mine.map(({ mailId }) => ({ data: { mailId } })), cursor: String(mails.length) };
+  },
+});
 
-@App({ id: 'desk', name: 'Desk', events: [ticketUpdated, orderShipped, auditRecorded] })
+@App({ id: 'desk', name: 'Desk', events: [ticketUpdated, orderShipped, auditRecorded, mailReceived] })
 class DeskApp {}
 
 interface Delivery {
@@ -80,11 +97,12 @@ describe('webhook subscriptions of an event with check()', () => {
     path: string,
     extra: Record<string, unknown> = {},
     name = 'ticket.updated',
+    ctx: unknown = asAda,
   ): Promise<SubscribeEventResult> {
     const params = { name, delivery: { url: `${callback}/${path}`, secret: SECRET }, ...extra };
     return scope.runFlowForOutput('events:subscribe', {
       request: { method: 'events/subscribe', params } as never,
-      ctx: asAda,
+      ctx,
     });
   }
 
@@ -180,6 +198,27 @@ describe('webhook subscriptions of an event with check()', () => {
     expect(replayed.map((delivery) => delivery.json.data.ticketId)).toEqual(['t-3', 't-4']);
     expect(replayed.every((delivery) => delivery.json.cursor === String(before))).toBe(true);
     expect(subscribed.truncated).toBe(false);
+  });
+
+  it('names the subscription onSubscribe was called for to check(), so owners who ask the same get their own', async () => {
+    const adas = await subscribe('mail', {}, 'mail.received', asAda);
+    const bobs = await subscribe('mail', {}, 'mail.received', asBob);
+    const [[adasSubscription], [bobsSubscription]] = mailSubscribed.mock.calls;
+
+    mails.push({ owner: 'ada', mailId: 'm-1' }, { owner: 'bob', mailId: 'm-2' }, { owner: 'ada', mailId: 'm-3' });
+    const toAda = await deliveredTo(adas.id, 2);
+    const toBob = await deliveredTo(bobs.id, 1);
+
+    expect(toAda.map((delivery) => delivery.json.data)).toEqual([{ mailId: 'm-1' }, { mailId: 'm-3' }]);
+    expect(toBob.map((delivery) => delivery.json.data)).toEqual([{ mailId: 'm-2' }]);
+    expect(adasSubscription).toMatchObject({ id: adas.id, mode: 'webhook', subscriber: { sub: 'ada' } });
+    expect(bobsSubscription).toMatchObject({ id: bobs.id, subscriber: { sub: 'bob', roles: ['member'] } });
+    const checkedFor = (id: string) => mailChecked.mock.calls.flat().filter((subscription) => subscription.id === id);
+    expect(new Set(checkedFor(adas.id).map((subscription) => JSON.stringify(subscription)))).toEqual(
+      new Set([JSON.stringify(adasSubscription)]),
+    );
+    expect(checkedFor(bobs.id)[0]).toEqual(bobsSubscription);
+    expect(mailChecked.mock.calls).toHaveLength(checkedFor(adas.id).length + checkedFor(bobs.id).length);
   });
 
   it('stops delivering once the subscription is removed', async () => {

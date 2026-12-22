@@ -16,6 +16,7 @@ import {
 import { type EventReader } from '../event-gates';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
+import { subscriptionForCheck } from '../event-subscription-info';
 import { isInAudience } from '../flows/event-publish.flow';
 import { type BufferedEvent, type EventBuffer } from '../poll/event-buffer';
 
@@ -245,7 +246,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     const check = context.check as NonNullable<EventContext['check']>;
     const limits = { maxEvents: checkMaxEvents, ...(this.cursor !== null && maxAgeMs !== undefined && { maxAgeMs }) };
     try {
-      const checked = await check.call(context, this.options.arguments, this.cursor, limits);
+      const subscription = subscriptionForCheck(this.subscription);
+      const checked = await check.call(context, this.options.arguments, this.cursor, limits, subscription);
       this.cursor = checked.cursor;
       return checked;
     } catch (error) {

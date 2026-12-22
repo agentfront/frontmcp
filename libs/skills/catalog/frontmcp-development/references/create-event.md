@@ -385,7 +385,8 @@ when no such subscription exists, so a client can repeat it. An anonymous caller
 - `onUnsubscribe(args, subscription, reason)` runs once when it ends, with `'unsubscribed'`, `'expired'` or
   `'terminated'` (the server ended it, see [Over a subscription's life](#over-a-subscriptions-life)). When it throws,
   the error is logged.
-- `subscription` is `{ id, name, mode, subscriber }`.
+- `subscription` is `{ id, name, mode, subscriber }`. `check()` gets the same one (see
+  [Whose events `check()` reads](#whose-events-check-reads)).
 
 ### Where subscriptions are kept
 
@@ -1028,8 +1029,8 @@ Subscriptions of the design-sketch dialect get no envelope.
 ### Events with `check()` over webhook
 
 A webhook subscription to an event with `check()` needs nobody to call `publish()`: the server reads the upstream
-for it. For each such event, one process runs a loop that calls `check(args, cursor, limits)` for every webhook
-subscription of the event, every `events.poll.nextPollMs` (30 seconds) or the `nextPollMs` the event's `check()`
+for it. For each such event, one process runs a loop that calls `check(args, cursor, limits, subscription)` for every
+webhook subscription of the event, every `events.poll.nextPollMs` (30 seconds) or the `nextPollMs` the event's `check()`
 returned, at once while it answers `hasMore`, and queues each item as a delivery.
 
 - **The cursor of the request.** `events/subscribe` with `cursor: null`, or none, starts from now: `check(args,
@@ -1055,7 +1056,8 @@ null)` gives the position. With a cursor, the first `check()` replays from it be
   `subscriptions.reauthorizeEveryMs`, as a publish does (see [Over a subscription's life](#over-a-subscriptions-life)).
   A refusal ends the subscription, and the loop reads nothing more for it. A check that could not be made skips the
   subscription for that turn, its cursor where it was, and the next turn checks it again.
-- `match()`, `transform()` and `audience` do not apply, as for a poll: `check()` gets the arguments.
+- `match()`, `transform()` and `audience` do not apply, as for a poll: `check()` gets the arguments and the
+  [subscription](#whose-events-check-reads).
 
 One process runs the loop of an event at a time. It holds a lease in the events store for 30 seconds and renews it;
 when it stops it releases the lease, and when it dies another process takes the loop over once the lease ran out. A
@@ -1208,7 +1210,44 @@ export const ticketUpdated = event({
 limits.maxEvents (<max>)`), rather than drop events past the cursor. It also leaves out items whose `timestamp` is
   older than `maxAgeMs`.
 - The answer may set `truncated`, `hasMore` and `nextPollMs`; they go to the client as they are.
-- `match()`, `transform()` and `audience` do not apply: `check()` gets the arguments and filters itself.
+- `match()`, `transform()` and `audience` do not apply: `check()` gets the arguments and the subscription, and filters
+  itself.
+
+### Whose events `check()` reads
+
+What `check()` returns goes to one subscription. When the upstream holds the events of several users, filter by the
+fourth parameter, `subscription`: `{ id, name, mode, subscriber }`, as `onSubscribe()` gets it.
+
+```typescript
+export const mailReceived = event({
+  name: 'mail.received',
+  inputSchema: { folder: z.string() },
+  payloadSchema: { mailId: z.string() },
+  async check(args, cursor, limits, subscription) {
+    if (!subscription) throw new Error('mail.received is read for a subscription');
+    const mailbox = mailboxes.of(subscription.subscriber.sub);
+    if (cursor === null) return { events: [], cursor: await mailbox.currentPosition() };
+    const page = await mailbox.receivedSince(cursor, { folder: args.folder, limit: limits?.maxEvents });
+    return {
+      events: page.mails.map(({ mailId }) => ({ data: { mailId } })),
+      cursor: page.position,
+      hasMore: page.hasMore,
+    };
+  },
+});
+```
+
+- The server passes it in every mode: webhook, poll and push. It is optional in the type because code that calls
+  `check()` itself, such as a unit test, may leave it out. A `check()` with fewer parameters needs no change.
+- `subscriber` is the owner the server verified; for a webhook subscription, as of its last `events/subscribe`. On a
+  server with several tenants, filter by the tenant too: `subscriber.tenantId` when `authorities` is configured, else
+  the claim in `subscriber.claims`.
+- The `cursor` and the arguments come from the client: decide who may read what by `subscription`, never by them.
+- `id` stays the same over a refresh and a restart. For poll and push it stands for the caller, the mode, the event and
+  the arguments, so two streams of one caller with equal arguments share it, and a poll has another one; two webhook
+  subscriptions with different callbacks have their own. Use it to send a test occurrence to one webhook subscription.
+- Anonymous callers of a public server share one subscription for the same arguments, and its `subscriber.sub` is `''`.
+- It is a copy: a change to it stays in that call. It holds no callback URL, signing secret or token.
 
 ### The poll subscription
 
@@ -1577,19 +1616,19 @@ options object. A class that extends plain `EventContext` is not checked, and it
 ## Methods of an Event
 
 `EventContext` declares optional methods, which `event()` takes beside its options. Every mode calls `authorize`,
-`onSubscribe` and `onUnsubscribe`; publishing, polling and streaming call `match` and `transform`; polling and
-streaming call `check`. The `channel` option calls `authorize` only. `subscriber` is the owner of the
-subscription: `{ sub, iss?, tenantId?, roles, permissions, scopes, claims }`. `tenantId` is set when
-`authorities.claimsMapping.tenantId` names the claim that holds it.
+`onSubscribe` and `onUnsubscribe`, and `check` of an event that has it; publishing, polling and streaming call `match`
+and `transform`. The `channel` option calls `authorize` only. `subscriber` is the owner of the
+subscription: `{ sub, iss?, tenantId?, roles, permissions, scopes, claims }`. On a server
+with `authorities`, `tenantId` is the claim `claimsMapping.tenantId` names, else the caller's `auth.tenant`.
 
-| Method                                      | Purpose                                                                       |
-| ------------------------------------------- | ----------------------------------------------------------------------------- |
-| `authorize(args, subscriber)`               | Throw to refuse a subscription; run again over its life                       |
-| `match(event, args, subscriber)`            | Whether a subscription receives a published event. Without it, every one does |
-| `transform(event, args, subscriber)`        | The event as one subscription receives it                                     |
-| `check(args, cursor, limits?)`              | The events since `cursor`, for an upstream that can replay                    |
-| `onSubscribe(args, subscription)`           | Set up what the subscription needs upstream                                   |
-| `onUnsubscribe(args, subscription, reason)` | Tear it down: `'unsubscribed'`, `'expired'`, `'closed'` or `'terminated'`     |
+| Method                                        | Purpose                                                                       |
+| --------------------------------------------- | ----------------------------------------------------------------------------- |
+| `authorize(args, subscriber)`                 | Throw to refuse a subscription; run again over its life                       |
+| `match(event, args, subscriber)`              | Whether a subscription receives a published event. Without it, every one does |
+| `transform(event, args, subscriber)`          | The event as one subscription receives it                                     |
+| `check(args, cursor, limits?, subscription?)` | The events since `cursor`, for an upstream that can replay                    |
+| `onSubscribe(args, subscription)`             | Set up what the subscription needs upstream                                   |
+| `onUnsubscribe(args, subscription, reason)`   | Tear it down: `'unsubscribed'`, `'expired'`, `'closed'` or `'terminated'`     |
 
 In a class they are methods with `this.get()` and `this.fetch()`. In `event()`, write them as methods (not arrow
 functions) to get the same `this`.

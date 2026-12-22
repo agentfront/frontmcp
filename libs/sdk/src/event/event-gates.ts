@@ -38,8 +38,6 @@ export interface EventReader {
   subscriber: EventSubscriber;
 }
 
-const ANONYMOUS_SUBSCRIBER: EventSubscriber = { sub: '', roles: [], permissions: [], scopes: [], claims: {} };
-
 /** The event a request names, when the caller's surface is offered it in `mode`. */
 export function offeredEventOf(
   events: EventRegistry,
@@ -72,7 +70,9 @@ export function eventReaderOf(
   }
   const sessionId = verifiedSessionOf(authInfo);
   const quotaKey = sessionId ? `session:${sessionId}` : undefined;
-  return { principalKey: undefined, ...(quotaKey && { quotaKey }), subscriber: ANONYMOUS_SUBSCRIBER };
+  // A new object for each request: the event's methods get it, and a change one makes stays with that request
+  const subscriber: EventSubscriber = { sub: '', roles: [], permissions: [], scopes: [], claims: {} };
+  return { principalKey: undefined, ...(quotaKey && { quotaKey }), subscriber };
 }
 
 /** The session the server verified for the request (`authInfo.extra.sessionId`); a stateless request has none. */
