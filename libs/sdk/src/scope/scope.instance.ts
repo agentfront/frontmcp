@@ -247,8 +247,16 @@ export class Scope extends ScopeEntry {
   private readonly pendingAppJobs: ServedAppJobs[] = [];
   /** Whether startup has decided whether the job system runs. */
   private jobsDecided = false;
-  /** The top-level SQLite startup resolved, for a job system an app's jobs start later. */
-  private topLevelSqlite?: SqliteOptionsInput & { path: string };
+  /**
+   * The top-level SQLite startup resolved, for a job system an app's jobs start later and the claims of signed requests.
+   * @internal
+   */
+  topLevelSqlite?: SqliteOptionsInput & { path: string };
+  /**
+   * Whether the sessions, tasks, questions, jobs or claims of signed requests are kept in the top-level SQLite.
+   * @internal
+   */
+  topLevelSqliteUsed = false;
   /** The start of a job system the first jobs an app loaded after startup brought. */
   private lateJobsStart?: Promise<void>;
 
@@ -767,8 +775,8 @@ export class Scope extends ScopeEntry {
     // who sets both top-level `redis` and `sqlite` still gets the warning:
     // redis wins everywhere, the stores exist, but sqlite is effectively
     // unused.
-    // The jobs, registered below, may consume the top-level sqlite too: the unused warning waits for them
-    let topLevelSqliteUsed =
+    // The jobs and the claims of signed requests, set up below, may consume it too: the unused warning waits for them
+    this.topLevelSqliteUsed =
       (this.transportService?.isSessionStoreConfigured() === true &&
         this.transportService.getBackendKind() === 'sqlite') ||
       this.taskBackendType === 'sqlite' ||
@@ -1028,7 +1036,7 @@ export class Scope extends ScopeEntry {
       }
 
       const jobsUseTopLevelSqlite = await this.startJobs(allJobs, jobProviders, allWorkflows, resolvedTopLevelSqlite);
-      topLevelSqliteUsed ||= jobsUseTopLevelSqlite;
+      this.topLevelSqliteUsed ||= jobsUseTopLevelSqlite;
       const jobRegistry = this._scopeJobs;
       const workflowRegistry = this._scopeWorkflows;
       if (jobRegistry && workflowRegistry && this.pendingAppJobs.length > 0) {
@@ -1041,15 +1049,6 @@ export class Scope extends ScopeEntry {
     this.pendingAppJobs.length = 0;
     this.jobsDecided = true;
     this.topLevelSqlite = resolvedTopLevelSqlite;
-
-    // A browser opens no SQLite file, so a top-level `sqlite` kept for a server sharing the config is no mistake there
-    if (this.metadata.sqlite && !topLevelSqliteUsed && getRuntimeContext().runtime !== 'browser') {
-      this.logger.warn(
-        '[FrontMcp] Top-level `sqlite` config was provided but no subsystem consumes it ' +
-          '(transport persistence, tasks, elicitation and jobs were all disabled or pre-configured with a different backend). ' +
-          'Sessions will use in-memory storage. Remove the `sqlite` block or enable one of the subsystems.',
-      );
-    }
 
     // Initialize notification service after all registries are ready
     this.notificationService = new NotificationService(this);
@@ -1201,6 +1200,15 @@ export class Scope extends ScopeEntry {
         logger: this.logger,
       });
       this._scopeEvents = eventsResult?.eventRegistry;
+    }
+
+    // A browser opens no SQLite file, so a top-level `sqlite` kept for a server sharing the config is no mistake there
+    if (this.metadata.sqlite && !this.topLevelSqliteUsed && getRuntimeContext().runtime !== 'browser') {
+      this.logger.warn(
+        '[FrontMcp] Top-level `sqlite` config was provided but no subsystem consumes it ' +
+          '(transport persistence, tasks, elicitation and jobs were all disabled or pre-configured with a different backend). ' +
+          'Sessions will use in-memory storage. Remove the `sqlite` block or enable one of the subsystems.',
+      );
     }
 
     await this.registerWidgetRoutes(httpServing);

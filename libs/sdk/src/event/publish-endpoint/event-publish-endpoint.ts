@@ -10,7 +10,7 @@ import {
   computeReservedPaths,
   ReservedRouteCollisionError,
 } from '../../server/custom-routes.helper';
-import { WorkflowWebhookReplayGuard } from '../../workflow/trigger/workflow-webhook.signature';
+import type { SignedRequestClaims } from '../../signed-request/signed-request.claims';
 import type EventRegistry from '../event.registry';
 import EventPublishHttpFlow from '../flows/event-publish-http.flow';
 import { openEventStorage } from '../subscription/event-subscription-store.factory';
@@ -24,8 +24,8 @@ export interface EventPublishEndpoint {
   secret?: string;
   /** The rule a bearer caller must satisfy, with the request body as its input. */
   authorities?: AuthoritiesMetadata;
-  /** The signatures accepted within their window: a signed request is taken once. */
-  replays: WorkflowWebhookReplayGuard;
+  /** The signed requests taken, so each one publishes once; an endpoint with a `secret` has them. */
+  claims?: SignedRequestClaims;
   idempotency: EventPublishIdempotency;
 }
 
@@ -61,6 +61,12 @@ function assertPathFree(scope: ScopeEntry, path: string): void {
   }
 }
 
+/** The scope's claims of signed requests, which load with an endpoint that has a `secret`. */
+async function claimsOf(scope: ScopeEntry): Promise<SignedRequestClaims> {
+  const { signedRequestClaimsOf } = await import('../../signed-request/signed-request.claims.js');
+  return signedRequestClaimsOf(scope);
+}
+
 /** Serve the HTTP publish endpoint of a scope; the server does not start when it could not tell who publishes. */
 export async function enablePublishEndpoint(args: EnablePublishEndpointArgs): Promise<void> {
   const { scope, eventRegistry, identifiesCallers, keyPrefix, logger } = args;
@@ -92,7 +98,7 @@ export async function enablePublishEndpoint(args: EnablePublishEndpointArgs): Pr
     path,
     secret,
     authorities,
-    replays: new WorkflowWebhookReplayGuard(),
+    claims: secret ? await claimsOf(scope) : undefined,
     idempotency: new EventPublishIdempotency(storage, scope.id),
   };
   await scope.registryFlows(EventPublishHttpFlow);

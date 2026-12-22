@@ -12,8 +12,9 @@ import {
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { InvalidInputError, JobNotAuthorizedError } from '../../errors';
 import { jobExecutionManagerOf } from '../../job/job-run-access';
-import { resolveWorkflowWebhook, webhookWorkflows, type ResolvedWorkflowWebhook } from './workflow-triggers';
-import { keptNoBodyBytes, verifyWorkflowWebhook, WorkflowWebhookReplayGuard } from './workflow-webhook.signature';
+import { type SignedRequestClaims } from '../../signed-request/signed-request.claims';
+import { resolveWorkflowWebhook, type ResolvedWorkflowWebhook } from './workflow-triggers';
+import { keptNoBodyBytes } from './workflow-webhook.signature';
 
 /** A webhook route, with the workflow it starts. */
 export interface WorkflowWebhookRoute {
@@ -24,16 +25,18 @@ export interface WorkflowWebhookRoute {
 }
 
 /**
- * The routes of a scope's webhook workflows, one for each workflow and method, served by the `http:route` flow (the
- * IP filter, the global rate limit, then the route). A workflow's methods share its replay guard, and each workflow
- * has a secret of its own, so a signed request starts one run of one workflow.
+ * The routes of a scope's webhook workflows (`webhookWorkflows()`), one for each workflow and method, served by the
+ * `http:route` flow (the IP filter, the global rate limit, then the route). They share the scope's `claims`, and each
+ * workflow has a secret of its own, so a signed request starts one run of one workflow.
  */
-export function workflowWebhookRoutes(workflows: readonly WorkflowEntry[]): WorkflowWebhookRoute[] {
-  return webhookWorkflows(workflows).flatMap((workflow) => {
+export function workflowWebhookRoutes(
+  workflows: readonly WorkflowEntry[],
+  claims: SignedRequestClaims,
+): WorkflowWebhookRoute[] {
+  return workflows.flatMap((workflow) => {
     const webhook = resolveWorkflowWebhook(workflow);
-    const replays = new WorkflowWebhookReplayGuard();
     return webhook.methods.map((method) => ({
-      target: webhookRoute(workflow.name, webhook, method, replays),
+      target: webhookRoute(workflow.name, webhook, method, claims),
       workflow: workflow.name,
       method,
       path: webhook.path,
@@ -45,12 +48,12 @@ function webhookRoute(
   workflowName: string,
   webhook: ResolvedWorkflowWebhook,
   method: 'GET' | 'POST',
-  replays: WorkflowWebhookReplayGuard,
+  claims: SignedRequestClaims,
 ): HttpRouteType {
   @HttpRoute({ method, path: webhook.path, auth: 'public' })
   class WorkflowWebhookRouteContext extends HttpRouteContext {
     handle(): Promise<HttpOutput> {
-      return startWebhookRun(this.request, this.scope, this.logger, { workflowName, webhook, replays });
+      return startWebhookRun(this.request, this.scope, this.logger, { workflowName, webhook, claims });
     }
   }
   return WorkflowWebhookRouteContext;
@@ -59,20 +62,22 @@ function webhookRoute(
 interface WebhookTarget {
   workflowName: string;
   webhook: ResolvedWorkflowWebhook;
-  replays: WorkflowWebhookReplayGuard;
+  claims: SignedRequestClaims;
 }
 
 const decoder = new TextDecoder();
 
 /**
  * Start a run of the workflow for a webhook request: a JSON body within `maxBodyBytes`, signed with the workflow's
- * secret, as its input, under the workflow's `create` and `execute` rules for the role `webhook:<workflow>`.
+ * secret, as its input, under the workflow's `create` and `execute` rules for the role `webhook:<workflow>`. The
+ * request is claimed once its signature is right, before anything else is read from it: whatever the claimed one is
+ * answered, the same request sent again gets 401.
  */
 async function startWebhookRun(
   request: ServerRequest,
   scope: ScopeEntry,
   logger: FrontMcpLogger,
-  { workflowName, webhook, replays }: WebhookTarget,
+  { workflowName, webhook, claims }: WebhookTarget,
 ): Promise<HttpOutput> {
   const hasBody = request.method !== 'GET';
   if (hasBody && mediaTypeOf(request.headers['content-type']) !== 'application/json') {
@@ -92,10 +97,13 @@ async function startWebhookRun(
   const current = currentWebhookOf(workflow);
   if (!manager || !workflow || !jobs || !current) return problem(503, 'Workflows are not available');
 
-  const refusal = verifyWorkflowWebhook({ headers: request.headers, body }, current.secret, replays);
+  const endpoint = { kind: 'workflow', name: workflowName } as const;
+  const refusal = await claims.take(endpoint, { headers: request.headers, body }, current.secret);
   if (refusal) {
     logger.warn(`Webhook of workflow "${workflowName}" refused a request: ${refusal}`);
-    return refusal === 'too many' ? problem(429, 'Too many requests; retry later') : httpRespond.unauthorized();
+    if (refusal === 'too many') return problem(429, 'Too many requests; retry later');
+    if (refusal === 'unavailable') return problem(503, 'The request was not taken; sign it again and retry later');
+    return httpRespond.unauthorized();
   }
 
   const input = jsonObjectOf(body);

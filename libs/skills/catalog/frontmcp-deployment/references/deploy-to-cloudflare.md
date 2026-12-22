@@ -317,6 +317,8 @@ OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/ca
 | Upstash Redis | Sessions, pub/sub, high write | Redis-compatible REST API         |
 | Cloudflare D1 | Relational data               | SQLite-based, serverless          |
 
+A Worker with [webhook workflows](../../frontmcp-development/references/create-workflow.md), [webhook channels](../../frontmcp-channels/references/channel-sources.md) with `auth: { type: 'hmac' }` or a signed [events publish endpoint](../../frontmcp-development/references/create-event.md) needs a store for the requests they accepted, or each isolate remembers them on its own and one signed request can take effect several times. It is `redis: { provider: 'vercel-kv' }`, else the store of sign-ins, `deployments[].authStore`, which only `auth.mode` `local` and `remote` use.
+
 ## Troubleshooting
 
 | Problem                       | Cause                                          | Solution                                                                                                                                       |

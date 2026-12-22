@@ -5,11 +5,7 @@ import { sha256, timingSafeEqual } from '@frontmcp/utils';
 import type { FrontMcpLogger } from '../../common';
 import type { ChannelWebhookRequest, ChannelWebhookSource } from '../../common/metadata/channel.metadata';
 import { runOnSurface } from '../../context/call-surface';
-import {
-  verifyWorkflowWebhook,
-  WorkflowWebhookReplayGuard,
-  type WorkflowWebhookRefusal,
-} from '../../workflow/trigger/workflow-webhook.signature';
+import type { SignedRequestClaims, SignedRequestRefusal } from '../../signed-request/signed-request.claims';
 import type { ChannelInstance } from '../channel.instance';
 
 /**
@@ -18,7 +14,7 @@ import type { ChannelInstance } from '../channel.instance';
 export type WebhookPayload = ChannelWebhookRequest;
 
 /** Why a webhook request did not reach its channel: the `auth` check's reason, or `verify` said no. */
-export type ChannelWebhookRefusal = WorkflowWebhookRefusal | 'bad secret' | 'not verified';
+export type ChannelWebhookRefusal = SignedRequestRefusal | 'bad secret' | 'not verified';
 
 const encoder = new TextEncoder();
 
@@ -28,7 +24,8 @@ const encoder = new TextEncoder();
  * The middleware:
  * 1. Accepts POST requests at the configured path
  * 2. Checks the sender with the source's `auth` and `verify`, and answers 401 when either refuses (415 when an
- *    `hmac` signature needs the raw bytes of a body the host did not keep; `verify` then gets no `rawBody`)
+ *    `hmac` signature needs the raw bytes of a body the host did not keep; `verify` then gets no `rawBody`), or 503
+ *    when the store that remembers signed requests does not answer
  * 3. Passes the request body and its raw bytes to the channel's onEvent handler
  * 4. Pushes the resulting notification to all capable Claude Code sessions
  * 5. Returns 200 on success, 500 on error
@@ -36,12 +33,14 @@ const encoder = new TextEncoder();
  * @param channel - The channel instance
  * @param sourceConfig - The webhook source configuration
  * @param logger - Logger instance
+ * @param claims - The scope's claims of signed requests, which an `hmac` source needs to take any
  * @returns A middleware function compatible with Express/Fastify
  */
 export function createWebhookMiddleware(
   channel: ChannelInstance,
   sourceConfig: ChannelWebhookSource,
   logger: FrontMcpLogger,
+  claims?: SignedRequestClaims,
 ): (
   req: {
     body?: unknown;
@@ -52,7 +51,6 @@ export function createWebhookMiddleware(
   },
   res: { status: (code: number) => { json: (body: unknown) => void }; json?: (body: unknown) => void },
 ) => Promise<void> {
-  const replays = new WorkflowWebhookReplayGuard();
   return async (req, res) => {
     // Normalize header keys to lowercase for consistent access
     const rawHeaders = req.headers ?? {};
@@ -78,10 +76,12 @@ export function createWebhookMiddleware(
       return;
     }
 
-    const refusal = await checkWebhookSender(sourceConfig, payload, replays, channel.name, logger);
+    const refusal = await checkWebhookSender(sourceConfig, payload, claims, channel.name, logger);
     if (refusal) {
       logger.warn(`Webhook of channel "${channel.name}" refused a request: ${refusal}`);
       if (refusal === 'too many') res.status(429).json({ ok: false, error: 'Too many requests; retry later' });
+      else if (refusal === 'unavailable')
+        res.status(503).json({ ok: false, error: 'The request was not taken; sign it again and retry later' });
       else res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
@@ -103,19 +103,22 @@ export function createWebhookMiddleware(
 
 /**
  * Check a webhook request against the source's `auth`, then its `verify`: why it is refused, or nothing when both
- * let it through (or the source has neither).
+ * let it through (or the source has neither). A signed request is claimed once its signature is right, before `verify`.
  */
 export async function checkWebhookSender(
   source: Pick<ChannelWebhookSource, 'auth' | 'verify'>,
   request: ChannelWebhookRequest,
-  replays: WorkflowWebhookReplayGuard,
+  claims: SignedRequestClaims | undefined,
   channelName: string,
   logger: FrontMcpLogger,
 ): Promise<ChannelWebhookRefusal | undefined> {
   const { auth, verify } = source;
   if (auth?.type === 'hmac') {
     if (!request.rawBody) return 'unsigned';
-    const refusal = verifyWorkflowWebhook({ headers: request.headers, body: request.rawBody }, auth.secret, replays);
+    // Without claims nothing tells a new request from one sent before
+    if (!claims) return 'unavailable';
+    const signed = { headers: request.headers, body: request.rawBody };
+    const refusal = await claims.take({ kind: 'channel', name: channelName }, signed, auth.secret);
     if (refusal) return refusal;
   } else if (auth?.type === 'bearer') {
     const refusal = checkBearer(request.headers['authorization'], auth.secret);

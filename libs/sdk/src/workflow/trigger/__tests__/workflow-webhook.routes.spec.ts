@@ -5,7 +5,12 @@
  */
 import 'reflect-metadata';
 
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { z } from '@frontmcp/lazy-zod';
+import { SqliteStorageAdapter } from '@frontmcp/storage-sqlite';
+import { createStorage, mkdtemp, rm } from '@frontmcp/utils';
 
 import { createTestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -370,6 +375,108 @@ describe('workflow webhooks', () => {
         await limited.instance.shutdown();
       }
     });
+  });
+});
+
+describe('two instances of one server on one SQLite file', () => {
+  let directory: string;
+  let sqlitePath: string;
+  let first: WebFetchHandler;
+  let second: WebFetchHandler;
+  let scope: Scope;
+  let instances: FrontMcpInstance[];
+
+  beforeEach(async () => {
+    recorded.length = 0;
+    directory = await mkdtemp(join(tmpdir(), 'webhook-instances-'));
+    sqlitePath = join(directory, 'state.sqlite');
+    const one = await createTestFetchServer({ ...CONFIG, sqlite: { path: sqlitePath } });
+    const two = await createTestFetchServer({ ...CONFIG, sqlite: { path: sqlitePath } });
+    [first, second] = [one.handler, two.handler];
+    instances = [one.instance, two.instance];
+    scope = one.instance.getScopes()[0] as Scope;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    for (const instance of instances) await instance.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  /** The keys of the requests claimed in the SQLite file. */
+  async function claimed(): Promise<string[]> {
+    const storage = await createStorage({ type: 'sqlite', sqlite: { path: sqlitePath } });
+    try {
+      return await storage.keys('*:webhook:*');
+    } finally {
+      await storage.disconnect();
+    }
+  }
+
+  const runIdOf = async (response: Response) => ((await response.json()) as { runId: string }).runId;
+
+  it('start one run for a request the second one gets after the first', async () => {
+    const request = signedRequest('/workflows/webhook/deploy', '{"ref":"main"}');
+    const again = request.clone();
+
+    const accepted = await first(request);
+    expect(accepted.status).toBe(202);
+    const refused = await second(again);
+
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual({ error: 'Unauthorized' });
+    await runEnd(scope, await runIdOf(accepted));
+    expect(recorded).toEqual([{ ref: 'main' }]);
+  });
+
+  it('start one run for a request both get at the same moment', async () => {
+    for (const ref of ['a', 'b', 'c', 'd', 'e']) {
+      const request = signedRequest('/workflows/webhook/deploy', JSON.stringify({ ref }));
+      const responses = await Promise.all([first(request.clone()), second(request.clone())]);
+
+      expect(responses.map(({ status }) => status).sort()).toEqual([202, 401]);
+      const accepted = responses.find(({ status }) => status === 202) as Response;
+      await runEnd(scope, await runIdOf(accepted));
+    }
+    expect(recorded.map(({ ref }) => ref)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('write nothing to the store for a request whose signature or timestamp is wrong', async () => {
+    const old = Math.floor(Date.now() / 1000) - 301;
+    const forged = signedRequest('/workflows/webhook/deploy', '{"ref":"main"}', { secret: OTHER_SECRET });
+    const expired = signedRequest('/workflows/webhook/deploy', '{"ref":"main"}', { timestamp: old });
+
+    expect((await first(forged)).status).toBe(401);
+    expect((await first(expired)).status).toBe(401);
+    expect(await claimed()).toEqual([]);
+
+    expect((await first(signedRequest('/workflows/webhook/deploy', '{"ref":"main"}'))).status).toBe(202);
+    expect(await claimed()).toEqual([expect.stringMatching(/^mcp:jobs:webhook:[0-9a-f]{64}$/)]);
+  });
+
+  it.each([
+    ['input that does not match', '/workflows/webhook/deploy', '{"ref":7}', 400],
+    ['rules that do not allow the webhook', '/workflows/webhook/guarded', '{}', 403],
+  ])('refuse a request again that started no run for %s, on either instance', async (_label, path, body, status) => {
+    const request = signedRequest(path, body);
+    const [same, other] = [request.clone(), request.clone()];
+
+    expect((await first(request)).status).toBe(status);
+    expect((await first(same)).status).toBe(401);
+    expect((await second(other)).status).toBe(401);
+  });
+
+  it('answer 503 and start no run while the store does not claim the request', async () => {
+    const request = signedRequest('/workflows/webhook/deploy', '{"ref":"main"}');
+    const later = request.clone();
+    jest.spyOn(SqliteStorageAdapter.prototype, 'set').mockRejectedValueOnce(new Error('disk I/O error'));
+
+    const response = await first(request);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'The request was not taken; sign it again and retry later' });
+    expect(await jobExecutionManagerOf(scope)?.listRuns()).toEqual([]);
+    expect((await first(later)).status).toBe(202);
   });
 });
 

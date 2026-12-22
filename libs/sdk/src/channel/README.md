@@ -277,7 +277,7 @@ class DeployChannel extends ChannelContext {
 }
 ```
 
-A `webhook` source checks who sends each request with `auth` (`{ type: 'hmac', secret }`, the signature scheme of workflow webhooks, or `{ type: 'bearer', secret }`) and with `verify(request)` for a provider's own scheme; `verify` and `onEvent()` get the raw body bytes as `rawBody`, unset when the host did not keep them (an `hmac` source answers 415 then). A request that fails is answered 401 before `onEvent()` runs. A webhook channel with neither logs a startup warning. The route counts against `throttle.global`.
+A `webhook` source checks who sends each request with `auth` (`{ type: 'hmac', secret }`, the signature scheme of workflow webhooks, or `{ type: 'bearer', secret }`) and with `verify(request)` for a provider's own scheme; `verify` and `onEvent()` get the raw body bytes as `rawBody`, unset when the host did not keep them (an `hmac` source answers 415 then). A request that fails is answered 401 before `onEvent()` runs. The instances that share the server's store deliver a signed (`hmac`) request once between them; when that store fails or doesn't answer within 5 seconds, the request is answered 503 and nothing is delivered. A webhook channel with neither logs a startup warning. The route counts against `throttle.global`.
 
 ### 2. Registration
 

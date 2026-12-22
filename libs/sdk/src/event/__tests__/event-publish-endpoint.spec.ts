@@ -21,7 +21,7 @@ import {
 import { eventsConfigSchema } from '../../common/metadata/event.metadata';
 import { AuthConfigurationError, EventPublishEndpointError } from '../../errors';
 import { type Scope } from '../../scope/scope.instance';
-import { WorkflowWebhookReplayGuard } from '../../workflow/trigger/workflow-webhook.signature';
+import { signedRequestClaimsOf } from '../../signed-request/signed-request.claims';
 import { EventPublishIdempotency } from '../publish-endpoint/event-publish-idempotency';
 
 const SECRET = 'publish-endpoint-secret-of-32-chars!';
@@ -128,7 +128,7 @@ describe('enablePublishEndpoint', () => {
 
     const endpoint = scope.events?.publishEndpoint;
     expect(endpoint).toMatchObject({ path: '/events/publish', secret: SECRET, authorities: undefined });
-    expect(endpoint?.replays).toBeInstanceOf(WorkflowWebhookReplayGuard);
+    expect(endpoint?.claims).toBe(signedRequestClaimsOf(scope));
     expect(endpoint?.idempotency).toBeInstanceOf(EventPublishIdempotency);
     expect(scope.events?.storage).toBeUndefined();
   });
@@ -171,6 +171,20 @@ describe('enablePublishEndpoint', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it("claims signed requests with the scope's other endpoints, also when it has an events.store", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'events-publish-'));
+    const scope = await started({
+      events: {
+        store: { sqlite: { path: path.join(directory, 'events.sqlite') } },
+        publishEndpoint: { enabled: true, secret: SECRET },
+      },
+    });
+
+    expect(scope.events?.publishEndpoint?.claims).toBe(signedRequestClaimsOf(scope));
+    for (const server of servers.splice(0)) await scopeOf(server).dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+
   it('serves a bearer endpoint when the auth mode signs callers in', async () => {
     const scope = await started({
       auth: { mode: 'local' } as never,
@@ -182,6 +196,7 @@ describe('enablePublishEndpoint', () => {
       path: '/hooks/events',
       secret: undefined,
       authorities: 'admin',
+      claims: undefined,
     });
   });
 

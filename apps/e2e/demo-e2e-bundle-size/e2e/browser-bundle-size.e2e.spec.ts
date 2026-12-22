@@ -122,8 +122,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +140 and +144: a stateless request keeps its platform, chosen in a flow stage, and the sign-in policy moves into @frontmcp/auth
   // Then +37 and +37: the incrementalAuth.requireSignIn option key
   // Then +512 and +511: the priority of an event's webhook deliveries and the slots reserved for high priority (#2128)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_405_932 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_413_120 },
+  // Then +123 and +123: the warning about an unused top-level sqlite counts the signed requests kept in it
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_406_055 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_413_243 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -210,6 +211,7 @@ const FEATURE_MODULES: Record<string, RegExp> = {
   'worker offload': sdkModule('offload/(offload-pool|offload-worker\\.source|read-in-worker|worker-resource\\.reader)'),
   'remote and esm entries': sdkModule('remote-mcp/|esm-loader/(?!package-specifier)'),
   'shared local server': sdkModule('shared/'),
+  'signed requests': sdkModule('signed-request/'),
   skills:
     /^libs\/sdk\/dist\/browser\/skill\/(providers\/|session\/|hooks\/|sep-2640\/(?!sep-2640\.constants)|flows\/(?!filter-skills\.flow)|skill-md-parser)|(^|\/)node_modules\/(js-yaml|vectoriadb)\//,
   tasks: sdkModule(

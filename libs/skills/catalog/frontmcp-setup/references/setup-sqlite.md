@@ -278,12 +278,18 @@ these subsystems, unless a top-level `redis` comes first:
 | Elicitation store             | top-level `sqlite` | `elicitation.redis`                | `elicitation.store: false`                           |
 | Persistent questions          | top-level `sqlite` | `elicitation.persistent.storage`   | `elicitation.persistent.storage: { type: 'memory' }` |
 | Job runs and definitions      | top-level `sqlite` | `jobs.store` (`sqlite` or `redis`) | `jobs.store: false`                                  |
+| Accepted signed requests      | top-level `sqlite` | `jobs.store` (`sqlite` or `redis`) | --                                                   |
 
 If you want different files per subsystem, set the subsystem's own backend — it
 takes precedence over the top-level one. To keep one subsystem in memory while
 the others use the file, set its switch from the last column; `store: false`
 takes no `redis` or `sqlite` of its own beside it, and any other value than
 `false` stops startup. To disable a subsystem, set its `enabled: false`.
+Accepted signed requests are those to webhook workflows, webhook channels with
+`auth: { type: 'hmac' }` and the events publish endpoint. They go to an
+`events.store` or `auth.tokenStorage` on Redis, when the server has one, before
+any SQLite file: several machines share it. The SQLite of `events.store` holds
+them when neither `jobs.store` nor the top level has one.
 
 The generated CLI (`frontmcp build --target cli`) reads the `tasks` options too,
 and runs tasks only on a store its invocations share: with `tasks.store: false`

@@ -36,6 +36,7 @@ const COLD_CHUNKS = {
     'auth/',
     'tool/ui/',
     'mcp-registry/',
+    'signed-request/',
     'workflow/trigger/workflow-webhook.',
     'workflow/trigger/workflow-triggers.ts',
     'job/job-run-access.ts',
