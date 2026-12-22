@@ -83,7 +83,7 @@ jobs:
 
       - name: Audit runtime dependencies
         # To accept a finding, add `--ignore <npm id>` (yarn takes npm ids only) with a reason and a review date.
-        # Accepted until 2027-03-31: tar 7.x (the first 22 ids) runs only in onnxruntime-node 1.21.0's postinstall script,
+        # Accepted until 2027-03-31: tar 7.x (the first 23 ids) runs only in onnxruntime-node 1.21.0's postinstall script,
         # which unpacks its own release files, and tar 8 breaks that script; minimatch 10.x (the last 2) comes only through
         # @nx/devkit in @frontmcp/nx, which runs at build time.
         run: >-
@@ -110,6 +110,7 @@ jobs:
           --ignore 1251643
           --ignore 1251785
           --ignore 1251786
+          --ignore 1253684
           --ignore 1244623
           --ignore 1251034
 
