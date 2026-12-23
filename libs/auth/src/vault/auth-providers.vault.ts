@@ -268,12 +268,13 @@ export class AuthProvidersVault {
   }
 
   /**
-   * Store a refreshed credential only while the vault still keeps the one it was refreshed from, as `keptStill` tells
-   * of the live credential kept now (null for none). On a store with compare-and-set (`setIfEquals` and
+   * Store a loaded or refreshed credential only while the vault still keeps what it takes the place of, as `keptStill`
+   * tells of the live credential kept now (null for none). On a store with compare-and-set (`setIfEquals` and
    * `expireIfEquals`, `set` with `ifNotExists` when nothing is kept, `deleteIfEquals` for a result already expired)
    * the check and the write are one atomic step; on one without, the record is checked and then written, so a refresh
-   * that ends between them can still be replaced. A credential put into an empty slot is taken out again when
-   * `unchanged` says a lifecycle change (a revoke) landed meanwhile; until then, a read can still see it.
+   * that ends between them can still be replaced. A credential put into an empty slot, or written without
+   * compare-and-set, is taken out again when `unchanged` says a lifecycle change (a revoke) landed meanwhile; until
+   * then, a read can still see it.
    *
    * @returns undefined when it was stored; else the live credential the vault keeps instead, or null
    */
@@ -304,18 +305,21 @@ export class AuthProvidersVault {
     const swapped = await this.swapIfKept(key, raw, ttlSeconds === undefined ? undefined : { sealed, ttlSeconds });
     if (swapped === undefined) {
       await this.write(slot, appCredential, lifetimeMs);
-      return undefined;
+      if (ttlSeconds === undefined || (await unchanged())) return undefined;
+      if (sameCredential((await this.read(slot))?.credential, credential)) await this.deleteSlot(slot);
+      this.logger?.debug(`Not storing the credential "${providerId}": it was changed meanwhile`);
+      return this.getCredential(sessionId, providerId, scope, userId);
     }
     if (swapped && raw === null && ttlSeconds !== undefined && !(await unchanged())) {
       await this.storage.deleteIfEquals?.(key, sealed).catch(() => undefined);
-      this.logger?.debug(`Not storing the refreshed credential "${providerId}": it was revoked meanwhile`);
+      this.logger?.debug(`Not storing the credential "${providerId}": it was revoked meanwhile`);
       return null;
     }
     if (swapped) {
-      await this.indexAfterWrite(slot, ttlSeconds);
+      if (ttlSeconds !== undefined) await this.indexAfterWrite(slot, ttlSeconds);
       return undefined;
     }
-    this.logger?.debug(`Not storing the refreshed credential "${providerId}": it was changed meanwhile`);
+    this.logger?.debug(`Not storing the credential "${providerId}": it was changed meanwhile`);
     return this.getCredential(sessionId, providerId, scope, userId);
   }
 
