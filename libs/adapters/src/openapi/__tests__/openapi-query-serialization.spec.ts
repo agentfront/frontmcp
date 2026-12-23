@@ -239,6 +239,17 @@ describe('buildRequest query serialization', () => {
       expect(searchOf([filter({})], input, declared)).toBe('?created[gte]=1&created[lte]=2');
     });
 
+    it('sends an undeclared deepObject property whose name is a number beside a declared one', () => {
+      const declared = { type: 'object' as const, properties: { size: {}, 7: {} } };
+      const search = (properties: Record<string, unknown>) =>
+        searchOf([filter({ style: 'deepObject' })], { filter: properties }, declared);
+
+      expect(search({ size: 1, 2024: 'x' })).toBe('?filter[2024]=x&filter[size]=1');
+      expect(() => search({ '07': 'x' })).toThrow(
+        "cannot have a property '07', which some APIs read as its property '7'",
+      );
+    });
+
     it('sends two declared properties whose names differ only in case', () => {
       const declared = { type: 'object' as const, properties: { sort: {}, Sort: {} } };
 
