@@ -29,7 +29,7 @@ import { type Scope } from '../scope';
 import { isSkillsOnlyRequest } from '../skill/skill-mode.utils';
 import { SURFACE_META_KEY } from '../surface';
 import { isListedByAuthorities, isRefusedForAnyArguments } from '../surface/entry-authorized';
-import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from './ui/app-only-tools';
+import { clientRendersAppPages, isAppOnlyTool } from './ui/app-only-tools';
 
 type AuthInfoLike = Record<string, unknown> & { sessionId?: string; sessionIdPayload?: { platformType?: string } };
 
@@ -110,14 +110,8 @@ function notOfferedReason(scope: Scope, tool: ToolEntry, ctx: unknown): string |
   if (!isOfferedOnSurface(tool.metadata.availableWhen, surface)) {
     return `availableWhen does not offer it on surface "${surface}"`;
   }
-  if (isAppOnlyTool(tool.metadata)) {
-    const sessionId = typeof authInfo.sessionId === 'string' ? authInfo.sessionId : undefined;
-    const platform = knownPlatformOf(
-      context?.platformType,
-      sessionId ? scope.notifications.getPlatformType(sessionId) : undefined,
-      authInfo.sessionIdPayload?.platformType,
-    );
-    if (!rendersAppPages(platform)) return 'it is for the MCP Apps page only, and this client renders no page';
+  if (isAppOnlyTool(tool.metadata) && !clientRendersAppPages(scope, context, authInfo)) {
+    return 'it is for the MCP Apps page only, and this client renders no page';
   }
   return undefined;
 }
