@@ -52,6 +52,8 @@ function call(args: unknown, extra: Partial<FileCall> = {}): FileCall {
     declared: BOTH,
     exchange: exchangeFor(),
     stdio: false,
+    caller: 'ada',
+    countCall: async () => undefined,
     unsafeToRepeat: true,
     ...extra,
   };
@@ -193,6 +195,35 @@ describe('FileTransfers', () => {
     await retry(false);
     await retry(true);
     await expect(retry(true)).rejects.toBeInstanceOf(InvalidRequestParamsError);
+  });
+
+  it('counts a call when its targets are issued, and not again on the first retry with the bytes', async () => {
+    const countCall = jest.fn(async () => undefined);
+    const inline = pdfInput({ data: Buffer.from(PDF).toString('base64') });
+    await transfers.resolve(call({ file: inline }, { countCall }));
+    expect(countCall).not.toHaveBeenCalled();
+
+    const signal = await transfers.resolve(call({ file: pdfInput() }, { countCall })).catch((error: unknown) => error);
+    const { uploads, requestState } = signal as UploadRequiredSignal;
+    expect(countCall).toHaveBeenCalledTimes(1);
+
+    await putInto(transfers, uploads[0].path, PDF);
+    const retry = () =>
+      transfers.resolve(
+        call({ file: pdfInput() }, { countCall, exchange: exchangeFor(requestState), unsafeToRepeat: false }),
+      );
+    await retry();
+    expect(countCall).toHaveBeenCalledTimes(1);
+    await retry();
+    expect(countCall).toHaveBeenCalledTimes(2);
+  });
+
+  it('issues no target to a call that is refused when it is counted', async () => {
+    const createUploadTarget = jest.spyOn(transfers.storage, 'createUploadTarget');
+    const countCall = () => Promise.reject(new Error('later'));
+
+    await expect(transfers.resolve(call({ file: pdfInput() }, { countCall }))).rejects.toThrow('later');
+    expect(createUploadTarget).not.toHaveBeenCalled();
   });
 
   it('answers -32602 to a requestState that failed verification', async () => {

@@ -67,6 +67,10 @@ export interface FileCall {
   /** The 2026-07-28 exchange of the request; undefined on older revisions and in-process calls. */
   exchange?: FilesExchange;
   stdio: boolean;
+  /** The caller, as a file storage is told. */
+  caller: string;
+  /** Counts the call against its rate limits, which can refuse it. */
+  countCall(): Promise<void>;
   /** Running the tool twice is unsafe: its upload `requestState` is accepted once. */
   unsafeToRepeat: boolean;
 }
@@ -74,6 +78,10 @@ export interface FileCall {
 interface UploadRecord {
   exp: number;
   files: Array<{ id: string; key: string; size: number; mimeType: string }>;
+}
+
+function secondsLeft(record: UploadRecord): number {
+  return Math.ceil((record.exp - Date.now()) / 1000);
 }
 
 /** Atomic "first one wins" marks in storage every instance shares. */
@@ -189,7 +197,7 @@ export class CallFiles implements ToolFiles {
   constructor(
     private readonly handles: FileHandle[],
     private readonly transfers: FileTransfers,
-    private readonly call: { declared: DeclaredFiles; stdio: boolean },
+    private readonly call: Pick<FileCall, 'declared' | 'stdio' | 'caller'>,
   ) {}
 
   get(file: FileInput | string): FileHandle {
@@ -227,6 +235,7 @@ export class CallFiles implements ToolFiles {
     const expiresAt = new Date(Date.now() + this.transfers.settings.downloadTtlMs);
     const target = await this.transfers.storage.createDownloadTarget({
       key: base64urlEncode(randomBytes(32)),
+      caller: this.call.caller,
       name: file.name,
       mimeType: file.mimeType,
       bytes,
@@ -295,6 +304,9 @@ export class FileTransfers {
    * `MissingClientCapabilityError` (`-32021`) for an out-of-band file from a caller that did not declare `upload`,
    * `UploadRequiredSignal` for the first call of an upload, and `InvalidRequestParamsError` (`-32602`) for a retry
    * whose `requestState` failed verification or was used.
+   *
+   * A call with out-of-band files is counted here: before its targets are issued, and not again on the first retry that
+   * brings the bytes.
    */
   async resolve(call: FileCall): Promise<CallFiles> {
     const files = this.checkedInputs(collectFileArguments(call.schema, call.args));
@@ -327,7 +339,7 @@ export class FileTransfers {
     return new CallFiles(
       files.map(({ input }) => byId.get(input.id) as FileHandle),
       this,
-      { declared: call.declared, stdio: call.stdio },
+      call,
     );
   }
 
@@ -450,6 +462,7 @@ export class FileTransfers {
     call: FileCall,
     exchange: FilesExchange,
   ): Promise<never> {
+    await call.countCall();
     const several = files.length > 1;
     const now = Date.now();
     const exp = now + this.settings.uploadTtlMs * (several ? 2 : 1);
@@ -460,6 +473,7 @@ export class FileTransfers {
       const key = base64urlEncode(randomBytes(32));
       const target = await this.storage.createUploadTarget({
         key,
+        caller: call.caller,
         size: input.size,
         mimeType: input.mimeType,
         expiresAt: new Date(exp),
@@ -509,14 +523,14 @@ export class FileTransfers {
       handles.push(new CheckedFile(input.id, input, bytes.byteLength, async () => bytes));
     }
     if (call.unsafeToRepeat) await this.consume(exchange, record);
+    if (!(await this.claims.claim(`counted:${record.files[0].key}`, secondsLeft(record)))) await call.countCall();
     exchange.expireStateAt(record.exp);
     return handles;
   }
 
   private async consume(exchange: FilesExchange, record: UploadRecord): Promise<void> {
     const state = exchange.receivedRequestState ?? '';
-    const ttlSeconds = Math.ceil((record.exp - Date.now()) / 1000);
-    if (!(await this.claims.claim(`consumed:${sha256Hex(state)}`, ttlSeconds))) {
+    if (!(await this.claims.claim(`consumed:${sha256Hex(state)}`, secondsLeft(record)))) {
       throw new InvalidRequestParamsError('requestState was already used: start a new call');
     }
   }
