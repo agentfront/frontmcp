@@ -301,8 +301,7 @@ export class McpClientService {
 
       return connection;
     } catch (error) {
-      // A connection already stored keeps its scopes until it is closed or replaced
-      if (this.connections.get(appId)?.requestScopes !== requestScopes) requestScopes.unregister();
+      requestScopes.unregister();
       this.updateConnectionStatus(appId, 'error', error as Error);
       throw new RemoteConnectionError(appId, url, error as Error);
     }

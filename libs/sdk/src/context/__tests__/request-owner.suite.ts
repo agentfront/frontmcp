@@ -15,6 +15,7 @@ import { getRunningTool, runAsTool } from '../running-tool';
 
 const APP_TOKEN = Symbol('app-token');
 const BINDINGS = { REGION: 'eu' };
+const READER = { clientId: 'reader', token: 'reader-token', user: { sub: 'reader', iss: 'https://idp.example' } };
 const tick = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 let countersBuilt = 0;
@@ -55,7 +56,7 @@ export function describeRequestOwner(runtime: string): void {
       const request = new FrontMcpContext({
         sessionId: 'reader-session',
         scopeId: 'desk',
-        authInfo: { clientId: 'reader', token: 'reader-token', user: { sub: 'reader', iss: 'https://idp.example' } },
+        authInfo: { ...READER, transport: { type: 'streamable-http', sendElicitRequest: jest.fn() } } as never,
         metadata: { customHeaders: { 'x-frontmcp-view': 'orders' }, clientIp: '192.0.2.7', userAgent: 'reader/1' },
         config: { requestTimeout: 1234 },
         platformEnv: BINDINGS,
@@ -176,7 +177,7 @@ export function describeRequestOwner(runtime: string): void {
         expect(later.originId).toBe(first.requestId);
         expect(later.sessionId).toBe('reader-session');
         expect(later.scopeId).toBe('desk');
-        expect(later.authInfo).toEqual(first.authInfo);
+        expect(later.authInfo).toEqual(READER);
         expect(later.traceContext).toEqual(first.traceContext);
         expect(later.metadata).toEqual(first.metadata);
         expect(later.config).toEqual(first.config);
@@ -191,6 +192,7 @@ export function describeRequestOwner(runtime: string): void {
         const later = entered(inside(readerRequest(), () => followUpRequest(scope)));
 
         expect(later.transport).toBeUndefined();
+        expect(later.authInfo).not.toHaveProperty('transport');
         expect(later.credentialMiddleware).toBeUndefined();
         expect(later.getRequestNotificationSink()).toBeUndefined();
         expect(later.getMrtrExchange()).toBeUndefined();

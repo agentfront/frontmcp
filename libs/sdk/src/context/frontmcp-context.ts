@@ -775,11 +775,13 @@ export class FrontMcpContext {
    * @internal
    */
   followUpTemplate(): FollowUpTemplate {
+    // A connection's requests carry its transport in the auth info too, where the flows look for it
+    const { transport: _transport, ...authInfo } = this._authInfo as Partial<AuthInfo> & { transport?: unknown };
     return {
       args: {
         originId: this.originId,
         sessionId: this.sessionId,
-        authInfo: this._authInfo,
+        authInfo,
         scopeId: this.scopeId,
         traceContext: this.traceContext,
         metadata: this.metadata,

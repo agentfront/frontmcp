@@ -362,4 +362,20 @@ describe('request stores without native async context', () => {
     const seen = await captured.start(() => [caller.getStore(), surface.getStore()]);
     expect(seen).toEqual([undefined, 'mcp']);
   });
+
+  it('leaves an open run of a store alone while the store refuses to answer', async () => {
+    const caller = api.createRequestStore<string>();
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    let slow: Promise<string> | undefined;
+
+    await api.runRequestExclusive(async () => {
+      const fast = caller.run('fast', () => tick(5)).catch((error: unknown) => error);
+      slow = caller.run('slow', () => tick(15)).then(() => 'done');
+      await fast;
+      // Still running when the slow run ends
+      await api.runOutsideRequest(() => tick(30));
+    });
+
+    await expect(slow).resolves.toBe('done');
+  });
 });
