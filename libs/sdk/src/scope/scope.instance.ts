@@ -104,6 +104,7 @@ import {
 import SkillRegistry from '../skill/skill.registry';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
+import { takeRunLimits } from '../task/helpers/run-limits';
 import { resolvesToUpstashTaskBackend } from '../task/store/task-backend.utils';
 import type { IdempotencyLedger } from '../tool/idempotency/idempotency-ledger';
 import { describeUnlistedOutputSchemas } from '../tool/tool-output-policy';
@@ -334,6 +335,8 @@ export class Scope extends ScopeEntry {
 
   /** CLI mode flag — skips non-essential initialization for faster startup */
   private readonly cliMode: boolean;
+  /** Whether calls are held to rate and concurrency limits: not in the CLI, but in the task worker of a server. */
+  private readonly holdsLimits: boolean;
 
   /** Served in process only (`createDirect()`, `connect()`): no HTTP transport, routes, health checks or OAuth flows */
   private readonly directOnly: boolean;
@@ -358,6 +361,7 @@ export class Scope extends ScopeEntry {
 
     // Check if CLI mode was requested (set by FrontMcpInstance.createForCli)
     this.cliMode = !!(rec.metadata as unknown as Record<string, unknown>)['__cliMode'];
+    this.holdsLimits = !this.cliMode || !!(rec.metadata as unknown as Record<string, unknown>)['__taskWorkerLimits'];
     this.directOnly = isDirectOnly(rec.metadata);
 
     // Pass distributed config to ProviderRegistry for serverless/multi-instance support
@@ -745,6 +749,7 @@ export class Scope extends ScopeEntry {
                 store: this._taskStore,
                 command: tasksConfig?.cliRunnerCommand,
                 logger: this.logger,
+                takeLimits: (record, { tool }) => takeRunLimits(this, record, tool),
               })
             : new tasks.InProcessTaskRunner({
                 scope: this as unknown as ConstructorParameters<typeof InProcessTaskRunner>[0]['scope'],
@@ -761,7 +766,7 @@ export class Scope extends ScopeEntry {
     // Guard manager (rate limiting, concurrency, IP filter) — conditional, skipped in CLI mode
     const throttleConfig = this.metadata.throttle;
     const rateLimitPromise =
-      throttleConfig?.enabled && !this.cliMode
+      throttleConfig?.enabled && this.holdsLimits
         ? createGuardManager({
             config: { ...throttleConfig, storage: guardStorageInBrowser(throttleConfig.storage, this.logger) },
             logger: this.logger,
@@ -2278,7 +2283,7 @@ export class Scope extends ScopeEntry {
    */
   private async initGuardForDeclaredLimits(lateTools: readonly ToolEntry[] = []): Promise<void> {
     const throttleConfig = this.metadata.throttle;
-    if (this._rateLimitManager || this.cliMode) return;
+    if (this._rateLimitManager || !this.holdsLimits) return;
     if (throttleConfig?.enabled === false) {
       await this.initPublicAccessGuard(throttleConfig.storage);
       return;

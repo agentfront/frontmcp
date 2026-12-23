@@ -20,10 +20,12 @@ import { MCP_ERROR_CODES } from '../../errors/mcp.error';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { FileLogTransportInstance } from '../../logger/instances/instance.file-logger';
 import type { Scope } from '../../scope/scope.instance';
+import { RUN_TASK_LIMITS_ENV_VAR } from '../helpers/cli-task-runner';
 import { TaskNotifier } from '../helpers/task-notifier';
+import { markAdmittedTaskRun } from '../helpers/task-run-context';
 import { runTaskInBackground } from '../helpers/task-runner';
 import { isTerminal } from '../task.types';
-import { TASK_WORKER_MODE_FLAG } from './execute-task-flag';
+import { TASK_WORKER_LIMITS_FLAG, TASK_WORKER_MODE_FLAG } from './execute-task-flag';
 
 /**
  * Boot the user's FrontMCP config in task-worker mode and run a single task
@@ -32,13 +34,20 @@ import { TASK_WORKER_MODE_FLAG } from './execute-task-flag';
 export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: string): Promise<number> {
   // Parse config: no HTTP, file logger only, worker-mode flag so scope.instance
   // enables the task store even though the process is short-lived.
+  const holdsLimits = process.env[RUN_TASK_LIMITS_ENV_VAR] === '1';
   const parsedConfig = frontMcpMetadataSchema.parse({
     ...options,
     http: undefined,
+    // The server counted the task's own call and its request. The calls the tool makes are held to the limits here, in
+    // memory: this process knows the owner of the task, not the user or the IP a shared count may be kept by.
+    ...(holdsLimits && {
+      throttle: { ...options.throttle, enabled: true, global: undefined, storage: { type: 'memory' } },
+    }),
   });
   (parsedConfig as Record<string, unknown>)[TASK_WORKER_MODE_FLAG] = true;
   // Also mark __cliMode so non-essential registries (UI compilation etc.) are skipped.
   (parsedConfig as Record<string, unknown>)['__cliMode'] = true;
+  (parsedConfig as Record<string, unknown>)[TASK_WORKER_LIMITS_FLAG] = holdsLimits;
 
   if (parsedConfig.logging) {
     parsedConfig.logging.enableConsole = false;
@@ -151,12 +160,15 @@ export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: st
 
   const notifier = new TaskNotifier(scope.notifications, logger);
 
+  // On the surface of the call that created the task, as the in-process runner runs it.
+  const ctx = { authInfo: { sessionId }, ...(record.surface !== undefined && { surface: record.surface }) };
+  markAdmittedTaskRun(ctx);
+
   try {
     await runTaskInBackground({
       record,
       cleanedRequestParams: record.request.params,
-      // On the surface of the call that created the task, as the in-process runner runs it.
-      ctx: { authInfo: { sessionId }, ...(record.surface !== undefined && { surface: record.surface }) },
+      ctx,
       scope: scope as unknown as Parameters<typeof runTaskInBackground>[0]['scope'],
       store: taskStore,
       registry,

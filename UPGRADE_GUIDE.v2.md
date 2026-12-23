@@ -246,7 +246,7 @@ Find the entries of an area:
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263                                                                                                                                                                                                                                           |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260                                                                                                                                                                                                                |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                                                                                                               |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247                                                                                                                                                                                                                                                                      |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255                                                                                                                                                                                              |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                                                                                               |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257                                                                                                                                                                                                                                  |
@@ -3018,6 +3018,28 @@ expect(result._meta?.code).toBe('TICKET_OPEN');
 ```
 
 **Verify:** a tool that throws after `this.elicit()` answers `sendElicitationResult` with its own message and code.
+
+#### BC2-247: Tasks of tasks.runner: 'cli' count in the rate and concurrency limits
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-247-tasks-of-tasksrunner-cli-count-in-the-rate-and-concurrency-limits)
+
+**Applies when:** a server runs its tasks in worker processes and sets limits:
+`rg -n "runner: 'cli'" -g '!node_modules'` and `rg -n "rateLimit|concurrency|throttle" -g '!node_modules'`.
+
+**Change:** raise the limits that long-running tasks need, or let them wait for a slot:
+
+```typescript
+@Tool({
+  name: 'export_report',
+  inputSchema: {},
+  execution: { taskSupport: 'optional' },
+  concurrency: { maxConcurrent: 1, queueTimeoutMs: 600_000 },
+  timeout: { executeMs: 900_000 },
+})
+```
+
+**Verify:** a task past `maxConcurrent` waits up to `queueTimeoutMs`, then ends with the error result `QUEUE_TIMEOUT`: `failed` under
+2025-11-25, `completed` with `result.isError` under 2026-07-28.
 
 #### BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 

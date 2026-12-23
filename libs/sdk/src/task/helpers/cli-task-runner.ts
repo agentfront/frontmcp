@@ -10,6 +10,9 @@
  * Cancellation uses `process.kill(pid, SIGTERM)`. The worker is expected to
  * observe the signal via the AbortSignal surfaced on `ToolContext.signal`.
  *
+ * A worker holds none of the server's limits for the task's own call: the server takes the run's place in them before
+ * it spawns the worker, and gives the concurrency slot back once the worker ended.
+ *
  * Workers are spawned owned under {@link TASK_WORKER_MARKER}, so one whose
  * server is gone can be stopped with `reapOrphans(TASK_WORKER_MARKER)`.
  *
@@ -21,12 +24,14 @@
 // Deno Deploy) without their bundlers eagerly pulling in `node:child_process`.
 // The runner can only execute on Node runtimes — spawning outside Node
 // throws via `assertNode` inside utils.
-import { getHostname, spawnOwned } from '@frontmcp/utils';
+import type { SemaphoreTicket } from '@frontmcp/guard';
+import { getHostname, spawnOwned, type OwnedProcess } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 import type { TaskStore } from '../store';
-import type { TaskRecord } from '../task.types';
+import { isTerminal, type TaskRecord } from '../task.types';
 import { isAlive, isLocalWorker } from './process-liveness';
+import { endOfRun, failedRunOutcome } from './run-outcome';
 import type { SpawnContext, TaskRunner } from './task-runner.types';
 
 export interface CliTaskRunnerCommand {
@@ -39,10 +44,17 @@ export interface CliTaskRunnerDeps {
   /** Explicit command override. When omitted, the runner uses `argv[0]`+`argv[1]`. */
   command?: CliTaskRunnerCommand;
   logger?: FrontMcpLogger;
+  /**
+   * Takes the place of a run in the server's limits, and rejects when one refuses it; the ticket gives the
+   * concurrency slot back. Undefined for a server without limits.
+   */
+  takeLimits?: (record: TaskRecord, context: SpawnContext) => Promise<SemaphoreTicket | undefined> | undefined;
 }
 
 const RUN_TASK_SUBCOMMAND = '__run-task';
 const RUN_TASK_ENV_VAR = 'FRONTMCP_RUN_TASK_ID';
+/** `1` for a worker of a server with limits, which holds the other tools the task's tool calls to them. */
+const RUN_TASK_LIMITS_ENV_VAR = 'FRONTMCP_RUN_TASK_LIMITS';
 /** The `spawnOwned` marker of task workers, for `reapOrphans(TASK_WORKER_MARKER)`. */
 const TASK_WORKER_MARKER = 'frontmcp-task';
 
@@ -51,7 +63,37 @@ export class CliTaskRunner implements TaskRunner {
 
   constructor(private readonly deps: CliTaskRunnerDeps) {}
 
-  async run(record: TaskRecord, _context: SpawnContext): Promise<void> {
+  async run(record: TaskRecord, context: SpawnContext): Promise<void> {
+    const place = this.deps.takeLimits?.(record, context);
+    // Not awaited: the call that created the task is answered at once, also while its run waits for a slot
+    if (place) void this.runInPlace(record, place);
+    else await this.recordWorker(record, this.spawnWorker(record));
+  }
+
+  /** Runs the task once it has its place in the server's limits, which it keeps until its worker ended. */
+  private async runInPlace(record: TaskRecord, place: Promise<SemaphoreTicket | undefined>): Promise<void> {
+    try {
+      const ticket = await place;
+      const giveBack = () =>
+        void ticket?.release().catch((error: unknown) => {
+          this.deps.logger?.warn('[CliTaskRunner] failed to release the slot', { taskId: record.taskId, error });
+        });
+      let child: OwnedProcess['child'] | undefined;
+      try {
+        const current = await this.deps.store.get(record.taskId, record.sessionId);
+        // Not when it was cancelled or expired while it waited
+        if (current && !isTerminal(current.status)) child = this.spawnWorker(record, true);
+      } finally {
+        if (child) child.once('exit', giveBack).once('error', giveBack);
+        else giveBack();
+      }
+      if (child) await this.recordWorker(record, child);
+    } catch (error) {
+      await this.markFailed(record, error);
+    }
+  }
+
+  private spawnWorker(record: TaskRecord, limited = false): OwnedProcess['child'] {
     const { exe, args } = this.resolveCommand();
     const fullArgs = [...args, RUN_TASK_SUBCOMMAND, record.taskId];
 
@@ -65,7 +107,11 @@ export class CliTaskRunner implements TaskRunner {
       marker: TASK_WORKER_MARKER,
       detached: true,
       stdio: 'ignore',
-      env: { ...process.env, [RUN_TASK_ENV_VAR]: record.taskId },
+      env: {
+        ...process.env,
+        [RUN_TASK_ENV_VAR]: record.taskId,
+        [RUN_TASK_LIMITS_ENV_VAR]: limited ? '1' : '0',
+      },
     });
 
     // Node emits 'error' on ENOENT / EACCES etc. Without a listener this becomes
@@ -77,16 +123,19 @@ export class CliTaskRunner implements TaskRunner {
         exe,
         error: err instanceof Error ? err.message : String(err),
       });
-      void this.markBootstrapFailure(record, err instanceof Error ? err.message : String(err));
+      void this.markFailed(record, err);
     });
 
     // Let the parent exit independently of the child.
     child.unref();
+    return child;
+  }
 
+  private async recordWorker(record: TaskRecord, child: OwnedProcess['child']): Promise<void> {
     if (typeof child.pid !== 'number') {
       const reason = 'spawn produced no PID';
       this.deps.logger?.error('[CliTaskRunner] worker spawn failed', { taskId: record.taskId, reason });
-      await this.markBootstrapFailure(record, reason);
+      await this.markFailed(record, new Error(reason));
       return;
     }
 
@@ -101,17 +150,14 @@ export class CliTaskRunner implements TaskRunner {
   }
 
   /**
-   * Transition a task to `failed` when we couldn't even get a worker off the
-   * ground. Publishes the terminal event so any `tasks/result` waiter is
-   * unblocked, and is best-effort (a failing store write is only logged).
+   * Transition a task to `failed` when no worker ran it: a limit refused the run, or we couldn't get a worker off
+   * the ground. Its outcome is the answer an inline call gets. Publishes the terminal event so any `tasks/result`
+   * waiter is unblocked, and is best-effort (a failing store write is only logged).
    */
-  private async markBootstrapFailure(record: TaskRecord, reason: string): Promise<void> {
+  private async markFailed(record: TaskRecord, error: unknown): Promise<void> {
     try {
-      const failed = await this.deps.store.update(record.taskId, record.sessionId, {
-        status: 'failed',
-        statusMessage: `Task runner failed to start worker: ${reason}`,
-        outcome: { kind: 'error', error: { code: -32603, message: reason } },
-      });
+      const outcome = failedRunOutcome(error, record.request.params, this.deps.logger);
+      const failed = await this.deps.store.update(record.taskId, record.sessionId, endOfRun(outcome));
       if (failed) {
         try {
           await this.deps.store.publishTerminal(failed);
@@ -183,4 +229,4 @@ export class CliTaskRunner implements TaskRunner {
   }
 }
 
-export { RUN_TASK_SUBCOMMAND, RUN_TASK_ENV_VAR, TASK_WORKER_MARKER };
+export { RUN_TASK_SUBCOMMAND, RUN_TASK_ENV_VAR, RUN_TASK_LIMITS_ENV_VAR, TASK_WORKER_MARKER };

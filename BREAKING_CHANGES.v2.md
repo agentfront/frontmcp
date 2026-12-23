@@ -3937,6 +3937,34 @@ A client without elicitation answers a tool's question with the `sendElicitation
 
 **Automatic fix:** no
 
+## BC2-247: Tasks of tasks.runner: 'cli' count in the rate and concurrency limits
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+With `tasks.runner: 'cli'` each task runs in a worker process. In 2.0 the server counts such a run like an inline call and like a task it runs itself: in the tool's `rateLimit` and `concurrency`, in `throttle.defaultRateLimit` and `defaultConcurrency`, and in `throttle.globalConcurrency`, which a production server sets to 20 calls at once per caller. A run that a limit refuses ends its task with the error result of an inline call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT` or `QUEUE_TIMEOUT`): `failed` under 2025-11-25, `completed` with `result.isError` under 2026-07-28. The slot is free again when the worker process ends. `throttle.defaultTimeout` ends a run in a worker, and a tool that the task's tool calls with `this.callTool()` is held to its own limits within the worker, each worker counting for itself. To change: give a tool whose tasks take long its own `timeout`, set `concurrency.queueTimeoutMs` where tasks should wait for a slot, and raise the limits your tasks need. A generated CLI is not affected: it holds neither calls nor tasks to limits. Verify: start one task more than the tool's `maxConcurrent`; it ends with `CONCURRENCY_LIMIT`, or waits with `queueTimeoutMs`.
+
+**Before:**
+
+```ts
+// 1.x: each task of `runner: 'cli'` starts at once
+@Tool({ name: 'export_report', inputSchema: {}, execution: { taskSupport: 'optional' }, concurrency: { maxConcurrent: 1 } })
+// tasks: { runner: 'cli', sqlite: { path: './tasks.sqlite' } }
+```
+
+**After:**
+
+```ts
+// 2.0: `maxConcurrent` holds these tasks too; let a task wait for its slot
+@Tool({
+  name: 'export_report',
+  inputSchema: {},
+  execution: { taskSupport: 'optional' },
+  concurrency: { maxConcurrent: 1, queueTimeoutMs: 600_000 },
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
