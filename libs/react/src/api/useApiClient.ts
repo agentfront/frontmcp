@@ -33,10 +33,14 @@ interface ArgumentProblem {
   message: string;
 }
 
+function holdsObject(value: unknown): boolean {
+  return Array.isArray(value) ? value.some(holdsObject) : isRecord(value);
+}
+
 /** An object has no text to put into a path; a list of single values is sent comma-separated. */
 function objectProblem(value: unknown): string | undefined {
-  if (isRecord(value)) return 'cannot be an object';
-  return Array.isArray(value) && value.some(isRecord) ? 'cannot be a list that holds an object' : undefined;
+  if (!holdsObject(value)) return undefined;
+  return Array.isArray(value) ? 'cannot be a list that holds an object' : 'cannot be an object';
 }
 
 function pathArgumentProblem(
