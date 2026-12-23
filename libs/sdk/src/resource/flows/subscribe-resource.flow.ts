@@ -5,6 +5,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EmptyResultSchema, SubscribeRequestSchema } from '@frontmcp/protocol';
 
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { argumentsOf, settledParse } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   buildPartitionContext,
@@ -162,17 +163,27 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     });
   }
 
-  /** The resource's `authorities`, checked as `resources/read` checks them, so a refused reader is never told of a change. */
+  /**
+   * The resource's `authorities`, checked as `resources/read` checks them, so a refused reader is never told of a change.
+   * Template parameters its `paramsSchema` refuses are refused here too, once the authorities allow the caller.
+   */
   @Stage('checkEntryAuthorities')
   async checkEntryAuthorities() {
-    const engine = this.scope.authoritiesEngine;
-    const ctxBuilder = this.scope.authoritiesContextBuilder;
     const { resource } = this.state;
     if (!resource) return;
+    const params = this.state.params ?? {};
+    const parsed = await settledParse(() => resource.parseParams(params));
+    await this.enforceAuthorities(resource, argumentsOf({ arguments: params }, parsed));
+    if ('error' in parsed) throw parsed.error;
+  }
 
+  /** Refuse a caller the resource's `authorities` deny, with a template's parsed parameters as the input they see. */
+  private async enforceAuthorities(resource: ResourceEntry, input: Record<string, unknown>): Promise<void> {
     const authorities = (resource.metadata as unknown as Record<string, unknown>)['authorities'] as
       AuthoritiesMetadata | undefined;
     if (!authorities) return;
+    const engine = this.scope.authoritiesEngine;
+    const ctxBuilder = this.scope.authoritiesContextBuilder;
     if (!engine || !ctxBuilder) {
       throw new AuthorityDeniedError({
         entryType: 'Resource',
@@ -182,8 +193,7 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     }
 
     const authInfo = (this.input.ctx as { authInfo?: Record<string, unknown> } | undefined)?.authInfo ?? {};
-    // A template's URI parameters are the input its authorities see, as a read checks them
-    const result = await engine.evaluate(authorities, ctxBuilder.build(authInfo, this.state.params ?? {}));
+    const result = await engine.evaluate(authorities, ctxBuilder.build(authInfo, input));
     if (result.granted) return;
 
     const scopeMapping = this.scope.authoritiesScopeMapping;
