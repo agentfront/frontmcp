@@ -31,6 +31,8 @@ export * from './utils/token-scopes.utils';
 export * from './utils/issuing-server.utils';
 export * from './utils/subject-id-claim';
 export * from './utils/user-store-issuer';
+export * from './utils/principal-identity';
+export * from './utils/issuer-tenants';
 export * from './utils/authorize-params';
 export * from './authorization/orchestrated.accessor';
 export * from './detection/auth-provider-detection';

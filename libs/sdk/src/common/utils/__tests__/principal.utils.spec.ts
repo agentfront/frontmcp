@@ -8,6 +8,8 @@
  * "first non-empty" — an explicitly empty array is a statement about the
  * caller, not a gap to fill from a weaker source.
  */
+import { AuthoritiesContextBuilder } from '@frontmcp/auth';
+
 import { resolvePrincipal } from '../principal.utils';
 
 describe('resolvePrincipal — sources', () => {
@@ -90,6 +92,13 @@ describe('resolvePrincipal — presence beats emptiness', () => {
 });
 
 describe('resolvePrincipal — authorities context builder', () => {
+  it('keeps the subject as the token names it, with or without a builder', () => {
+    const authInfo = { user: { sub: '1042' }, extra: { principalIssuer: 'https://partner.example.com' } };
+
+    expect(resolvePrincipal(authInfo).sub).toBe('1042');
+    expect(resolvePrincipal(authInfo, new AuthoritiesContextBuilder()).sub).toBe('1042');
+  });
+
   it('defers to the configured claims mapping when one exists', () => {
     const contextBuilder = {
       build: () => ({ user: { sub: 'u', roles: ['mapped'], permissions: ['p'], claims: { a: 1 } } }),

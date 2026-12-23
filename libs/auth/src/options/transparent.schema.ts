@@ -9,6 +9,7 @@ import {
   assertionGrantsOutsideTokenEndpointSchema,
   dpopConfigSchema,
   flatRemoteProviderFields,
+  issuerTenantsSchema,
   principalResolverSchema,
   publicAccessConfigSchema,
   removedIdJagSchema,
@@ -81,6 +82,8 @@ export const transparentAuthOptionsSchema = z.object({
   tenant: tenantResolverSchema.optional(),
   // With `tenant`, refuse a verified token whose tenant resolves to nothing (default true)
   tenantRequired: z.boolean().optional(),
+  // The tenants an issuer other than the server's own may place its users in
+  issuerTenants: issuerTenantsSchema.optional(),
 
   /**
    * Allow anonymous fallback when no token is provided

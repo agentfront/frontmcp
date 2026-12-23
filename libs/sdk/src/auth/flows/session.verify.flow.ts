@@ -40,12 +40,13 @@ import {
   isOwnServerToken,
   JwksService,
   tokenTenantOf,
+  UNLISTED_TENANT_MESSAGE,
   validateAudience,
   verifyDpopProof,
   type AuthPrincipal,
   type PrincipalResolver,
   type ProviderVerifyRef,
-  type TenantResolver,
+  type TokenTenantOptions,
   type VerifyResult,
 } from '@frontmcp/auth';
 import {
@@ -956,8 +957,14 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       return;
     }
     const claims = this.state.required.jwtPayload ?? {};
-    const tenantOptions = this.scope.auth?.options as { tenant?: TenantResolver; tenantRequired?: boolean } | undefined;
-    const { tenant, accepted } = tokenTenantOf(claims, tenantOptions);
+    const tenantOptions = this.scope.auth?.options as TokenTenantOptions | undefined;
+    const { tenant, accepted, unlistedTenant } = tokenTenantOf(claims, tenantOptions, this.state.principalIssuer);
+    if (unlistedTenant !== undefined) {
+      this.logger.warn(`deriveUser: ${UNLISTED_TENANT_MESSAGE}`, {
+        issuer: this.state.principalIssuer,
+        tenant: unlistedTenant,
+      });
+    }
     if (!accepted) {
       this.logger.warn(
         tenantOptions?.tenant === undefined

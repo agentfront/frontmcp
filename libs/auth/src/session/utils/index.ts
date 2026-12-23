@@ -27,6 +27,7 @@ export {
 export { reservePrincipalClaims } from './reserved-claims';
 export {
   anonymousScopesOf,
+  IN_PROCESS_ISSUER,
   inProcessAuthInfo,
   type InProcessAuthInfo,
   type InProcessCaller,

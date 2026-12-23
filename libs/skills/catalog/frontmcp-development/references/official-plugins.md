@@ -1406,6 +1406,11 @@ class CustomFlagServer {}
 - `unleash` -- Unleash integration. Requires `unleash-client` package.
 - `custom` -- Provide your own adapter instance (`adapterInstance`, required) implementing the `FeatureFlagAdapter` interface. Its optional `initialize()` runs before the server serves and `destroy()` when the server is disposed, as for the built-in adapters (up to 1.9.1 neither was called).
 
+Each adapter evaluates a flag for the `userId` of the caller: the subject of its token, and for a user of another issuer
+than the server's own (`providerConfig.additionalIssuers`, `verifyIssuer: false`, a provider in local mode)
+`issuer-principal:<encoded issuer>:<subject>`, which `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth` builds
+for a rule at the flag service (since 2.0, BC2-240). `userIdResolver` names the user another way.
+
 ### A flag flip updates connected clients
 
 An adapter that reports changes, through the optional `subscribe(listener): () => void` of `FeatureFlagAdapter`,

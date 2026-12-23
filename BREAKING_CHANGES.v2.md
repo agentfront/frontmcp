@@ -3760,6 +3760,63 @@ await fetch(url, { method, headers, body }); // rawBody: the object, list or tex
 
 **Automatic fix:** no
 
+## BC2-240: In a rule, `user.sub` of another issuer's user names the issuer too
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x `user.sub` in a rule of `authorities` is the subject alone, whichever issuer named the user. In 2.0 it is the subject for a user of the server's own issuer, and `issuer-principal:<encoded issuer>:<subject>` for a user another issuer named: one of `providerConfig.additionalIssuers`, any issuer with `verifyIssuer: false`, a provider that signs users in in local mode, or an additional issuer of a remote provider. A token without an `iss`, which `verifyIssuer: false` accepts, names a user of an issuer without a name: `issuer-principal::<subject>`, with `''` as the issuer. It is the name that `userId` rate limits and approvals use for the same user. The `userSub` a `relationshipResolver` gets, `ctx.user.sub` in a guard or a custom evaluator, and what `audience.sub` of an event or a channel message is compared with are the same value. So are `createdBy.sub`, the subject in the audit log and what `registry.admins` compares, for an admin of the WAG registry whom another issuer named. New beside it: `user.subject`, the subject alone, and `user.principalIssuer`, the other issuer (`undefined` for the server's own users). `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth` builds the value. The targeting of `@frontmcp/plugin-feature-flags` gets the same value as `userId` for such a user. A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out the one it names: with the subject alone, the server's own user, and no longer that subject of another issuer. Unchanged: rules on a server with one issuer, which a server in local mode that signs users in with `providers` is not, also with one entry there; `claims.*` and `{ fromClaims }`, which read the token as it is, so a rule on `claims.sub` needs one on `claims.iss` beside it when the server accepts several issuers; `this.auth.user.sub`. To change: where a rule, a relationship or a flag is meant for a user of another issuer, name that user with `qualifiedSubject()`, or compare `user.subject` together with `user.principalIssuer`. In a rule that leaves a user out, name the user of each issuer the same way, or compare `user.subject` to leave the subject out whoever named it.
+
+**Before:**
+
+```typescript
+// 1.x: subject 1042 of any issuer the server accepts
+auth: { mode: 'transparent', provider: IDP, providerConfig: { additionalIssuers: [PARTNER] } },
+authorities: { attributes: { match: { 'user.sub': '1042' } } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the server's own user 1042, or the partner's
+authorities: { attributes: { match: { 'user.sub': '1042' } } }
+authorities: { attributes: { match: { 'user.sub': qualifiedSubject('1042', { issuer: PARTNER }) } } }
+```
+
+**Automatic fix:** no
+
+## BC2-241: `auth.issuerTenants` lists the tenants another issuer may name
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x the tenant of a caller is the one its token names (`auth.tenant`, or `claimsMapping.tenantId` for `user.tenantId` in a rule), whichever issuer named the user. In 2.0 that holds for the server's own issuer. Another issuer (one of `providerConfig.additionalIssuers`, any with `verifyIssuer: false`, a provider that signs users in in local mode) places its users only in the tenants listed for it in the new `auth.issuerTenants`: a list per issuer, or a function `(issuer, tenant) => boolean`. Both take the tenant as the server reads it, which for an `auth.tenant` function is the value it returns. For a token without an `iss`, which `verifyIssuer: false` accepts, only a function can say so, with `''` as the issuer. A token of such an issuer that names another tenant is read as one that names none: with `auth.tenant` it is refused with a 401, unless `tenantRequired: false` serves the caller without a tenant, and `user.tenantId` is `undefined` in rules. So a rule that leaves a tenant out (`neq`, `notIn`, `not`) or asks for none (`exists: false`) admits that caller, as it admits one whose token names no tenant. The event publish endpoint answers them with a 403, unless `events.publishEndpoint.crossTenant` grants them. The server log names the issuer and the tenant that is not listed. A webhook event subscription stored with a tenant that its owner's issuer may not name ends the next time it would be served, with the `terminated` message a revoked access sends, and its owner subscribes again. In transparent mode, so does one that 1.x stored for an in-process caller whose auth info names an `iss` other than the server's: it is read as that issuer's until its owner subscribes again. Unchanged: the server's own issuer; `assertionGrants` entries, which list their tenants themselves; `claims.*` in rules, which read the token as it is. To change: list the tenants of each additional issuer, and of each provider that signs users in in local mode. Beside a rule that leaves a tenant out, ask for one (`user.tenantId` with `exists: true`), or for the server's own users (`user.principalIssuer` with `exists: false`). When an issuer may name every tenant, such as a gateway that signs new tokens for the users of your provider, say so with a function.
+
+**Before:**
+
+```typescript
+// 1.x: a token of the partner names any tenant
+auth: {
+  mode: 'transparent',
+  provider: IDP,
+  tenant: 'org_id',
+  providerConfig: { additionalIssuers: [PARTNER] },
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the partner's users belong to globex; its tokens for other tenants get a 401
+auth: {
+  mode: 'transparent',
+  provider: IDP,
+  tenant: 'org_id',
+  providerConfig: { additionalIssuers: [PARTNER] },
+  issuerTenants: { [PARTNER]: ['globex'] },
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-242: `login.subject` with `per-account` hashes the value as it was submitted
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low

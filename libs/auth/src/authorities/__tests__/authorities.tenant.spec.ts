@@ -126,4 +126,33 @@ describe('tokenTenantOf', () => {
     expect(tokenTenantOf({ org: '' }, { tenant: 'org', tenantRequired: true }).accepted).toBe(false);
     expect(tokenTenantOf({ org: 'acme' }, { tenantRequired: true }).accepted).toBe(false);
   });
+
+  describe('for a user another issuer named', () => {
+    const PARTNER = 'https://partner.example';
+    const options = { tenant: 'org', issuerTenants: { [PARTNER]: ['globex'] } };
+
+    it('gives a tenant auth.issuerTenants lists for the issuer', () => {
+      expect(tokenTenantOf({ org: 'globex' }, options, PARTNER)).toEqual({ tenant: 'globex', accepted: true });
+    });
+
+    it('says nothing of a tenant for a token that names none', () => {
+      expect(tokenTenantOf({}, options, PARTNER)).toEqual({ tenant: undefined, accepted: false });
+    });
+  });
+});
+
+describe('auth.issuerTenants', () => {
+  const transparent = { mode: 'transparent', provider: 'https://idp.example' };
+
+  it.each([
+    ['transparent', transparentAuthOptionsSchema, transparent],
+    ['local', localAuthSchema, { mode: 'local' }],
+  ])('takes a list per issuer or a function in %s mode', (_mode, schema, auth) => {
+    for (const issuerTenants of [{ 'https://partner.example': ['globex'] }, () => true]) {
+      expect(schema.safeParse({ ...auth, issuerTenants }).success).toBe(true);
+    }
+    for (const issuerTenants of ['globex', { 'https://partner.example': 'globex' }, { '': ['globex'] }]) {
+      expect(schema.safeParse({ ...auth, issuerTenants }).success).toBe(false);
+    }
+  });
 });

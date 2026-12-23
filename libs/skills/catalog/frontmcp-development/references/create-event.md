@@ -419,7 +419,8 @@ show who is subscribed (a settings page, a health check, an admin tool), use `li
 `await scope.events.listSubscriptions(eventName?)` lists the subscriptions of every registered event, or of one. It
 only reads: nothing is swept or changed. Each entry has `id`, `eventName`, `mode` (`'webhook'`, `'poll'` or `'push'`,
 as `subscription.mode` in `onSubscribe`), `principalKey` (`undefined` for the lease or stream anonymous callers share),
-`subscriber` (`sub`, and `iss` and `tenantId` when known) and `arguments`:
+`subscriber` (`sub`, with `iss`, `tenantId` and `principalIssuer`, the issuer that named the subject when it is not the
+server's own) and `arguments`:
 
 - `'webhook'`: from the store every process shares, with `dialect`, `createdAt`, `updatedAt` (the last
   `events/subscribe`), `expiresAt` (`null` for no expiry), `verifiedAt`, `lastAuthorizedAt`, `active` (`false` while
@@ -555,6 +556,9 @@ class PlaceOrderTool extends ToolContext {
 
 `audience.sub` and `audience.tenantId` take one value or several. `roles.any` needs one of the roles, `roles.all`
 every one. They are compared with the owner as stored on the subscription, which each `events/subscribe` replaces.
+`audience.sub` names a user as a rule on `user.sub` does (since 2.0, BC2-240): by the subject, or by
+`qualifiedSubject(sub, { issuer })` from `@frontmcp/sdk` for a user another issuer named, which is
+`subscriber.principalIssuer`.
 
 Mistakes of the server author are thrown, not delivered:
 
@@ -678,8 +682,10 @@ events: {
 A bearer caller with a tenant (`authorities.claimsMapping.tenantId`, or its token's tenant claim) publishes only to its
 own tenant: an `audience.tenantId` naming another tenant, alone or in a list, is answered `403`, and a request without
 `audience.tenantId` reaches only the subscribers of the caller's tenant (a `subscriptionId` too). A caller without a
-tenant cannot name one. `events.publishEndpoint.crossTenant`, a rule like `authorities` and checked the same way, lets
-the callers it grants name other tenants, or none for every tenant. Signed requests name no caller and publish as sent.
+tenant cannot name one, and one whose token names a tenant that `auth.issuerTenants` does not list for its issuer is
+answered `403`, whatever the audience. `events.publishEndpoint.crossTenant`, a rule like `authorities` and checked the
+same way, lets the callers it grants name other tenants, or none for every tenant. Signed requests name no caller and
+publish as sent.
 
 ```typescript
 events: { publishEndpoint: { enabled: true, authorities: 'publisher', crossTenant: 'operator' } },
@@ -720,6 +726,7 @@ however it ended. The first check that fails answers:
 | `400`  | `{ error: 'Invalid publish request', issues: [{ path, message }] }`                          | The body is not a JSON object of the fields above                                            |
 | `403`  | `{ error: 'Forbidden' }`                                                                     | `events.publishEndpoint.authorities` refuses the caller                                      |
 | `403`  | `{ error: 'Forbidden', message: "audience.tenantId may name only the caller's own tenant" }` | The caller names a tenant not its own, and `crossTenant` does not allow it                   |
+| `403`  | `{ error: 'Forbidden', message: "auth.issuerTenants does not list the caller's tenant" }`    | The token names a tenant its issuer may not name, and `crossTenant` does not allow it        |
 | `404`  | `{ error: 'Event "<name>" is not registered' }`                                              | The server has no event of that name                                                         |
 | `422`  | `{ error: 'data does not match the payloadSchema of event "<name>"', issues: [...] }`        | `data` does not match `payloadSchema`                                                        |
 | `409`  | `{ error: 'Event "<name>" with eventId "<id>" is being published; retry for its answer' }`   | Another request with the same `eventId` is publishing right now                              |
@@ -1325,7 +1332,8 @@ export const mailReceived = event({
   `check()` itself, such as a unit test, may leave it out. A `check()` with fewer parameters needs no change.
 - `subscriber` is the owner the server verified; for a webhook subscription, as of its last `events/subscribe`. On a
   server with several tenants, filter by the tenant too: `subscriber.tenantId` when `authorities` is configured, else
-  the claim in `subscriber.claims`.
+  the claim in `subscriber.claims`. On one that takes users of several issuers, tell them apart by
+  `subscriber.principalIssuer`, which is unset for the server's own users.
 - The `cursor` and the arguments come from the client: decide who may read what by `subscription`, never by them.
 - `id` stays the same over a refresh and a restart. For poll and push it stands for the caller, the mode, the event and
   the arguments, so two streams of one caller with equal arguments share it, and a poll has another one; two webhook

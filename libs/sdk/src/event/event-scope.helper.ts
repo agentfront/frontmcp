@@ -19,7 +19,12 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
 import { ScopeEventPublisher } from './event-publisher';
-import { reauthorizeSubscriber, reauthorizeWorkloadOwner } from './event-reauthorization';
+import {
+  mayKeepTenant,
+  namedSubscriber,
+  reauthorizeSubscriber,
+  reauthorizeWorkloadOwner,
+} from './event-reauthorization';
 import EventRegistry from './event.registry';
 import EventDeliverFlow from './flows/event-deliver.flow';
 import EventEndedFlow from './flows/event-ended.flow';
@@ -187,6 +192,7 @@ async function enableWebhookDelivery(
     rotationGraceMs: webhook.rotationGraceMs,
     logger,
     keysByTenant: keysByTenant(scope),
+    mayKeepTenant: (subscription) => mayKeepTenant(scope, subscription),
     // An end its owner did not ask for runs as a request of its own, not in the context of whichever request found it
     ended: (ending) =>
       scope.runFlow(
@@ -218,7 +224,7 @@ async function enableWebhookDelivery(
     maxBodyBytes: EVENT_DELIVERY_MAX_BYTES,
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
     reauthorize: (event, record) =>
-      reauthorizeSubscriber({ scope, event, subscriber: record.subscriber, arguments: record.arguments }),
+      reauthorizeSubscriber({ scope, event, subscriber: namedSubscriber(scope, record), arguments: record.arguments }),
     storedWithoutTenant: (record) => subscriptions.isStoredWithoutTenant(record),
     checkOwner: (record) => reauthorizeWorkloadOwner(scope, record.subscriber),
     terminate: (record, reason) =>

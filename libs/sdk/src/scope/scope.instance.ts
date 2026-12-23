@@ -2219,7 +2219,7 @@ export class Scope extends ScopeEntry {
 
     try {
       const { authoritiesFromConfig } = await import('../front-mcp/authorities-engine.js');
-      const authorities = authoritiesFromConfig(config);
+      const authorities = authoritiesFromConfig(config, () => this.auth.options, this.logger);
       this._authoritiesEngine = authorities.engine;
       this._authoritiesContextBuilder = authorities.contextBuilder;
       this._authoritiesScopeMapping = authorities.scopeMapping;

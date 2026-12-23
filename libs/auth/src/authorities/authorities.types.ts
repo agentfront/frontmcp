@@ -295,7 +295,7 @@ export interface RelationshipResolver {
    * @param type - Relationship type (e.g., 'member', 'owner')
    * @param resource - Resource type (e.g., 'site', 'org')
    * @param resourceId - Resolved resource identifier
-   * @param userSub - User subject identifier
+   * @param userSub - Who the caller is, as `ctx.user.sub`: the subject, with its issuer for a user of another issuer
    * @param ctx - Full evaluation context
    */
   check(
@@ -318,15 +318,25 @@ export interface RelationshipResolver {
 export interface AuthoritiesEvaluationContext {
   /** Resolved user information */
   user: {
-    /** User subject identifier; undefined for anonymous callers */
+    /**
+     * Who the caller is; undefined for an anonymous one. The subject alone names a user of the server's own issuer. A
+     * user of another one (`providerConfig.additionalIssuers`, say) is `issuer-principal:<encoded issuer>:<subject>`.
+     */
     sub?: string;
+    /** The subject as its issuer names it (or the claim `claimsMapping.userId` names), whichever issuer that is */
+    subject?: string;
+    /** The issuer that named the subject, when it is not the server's own */
+    principalIssuer?: string;
     /** User roles (extracted via claimsMapping) */
     roles: string[];
     /** User permissions (extracted via claimsMapping) */
     permissions: string[];
     /** Raw JWT claims */
     claims: Record<string, unknown>;
-    /** Tenant or organization id: from the claim `claimsMapping.tenantId` names, else the caller's `auth.tenant` */
+    /**
+     * Tenant or organization id: from the claim `claimsMapping.tenantId` names, else the caller's `auth.tenant`. A user
+     * of another issuer has only a tenant that issuer may name (`auth.issuerTenants`)
+     */
     tenantId?: string;
     /**
      * Who the token speaks for: `'person'`, `'machine'` (a client acting for itself) or `'anonymous'`, as the

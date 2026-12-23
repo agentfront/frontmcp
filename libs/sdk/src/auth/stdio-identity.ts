@@ -7,7 +7,7 @@ import {
   type AuthOptions,
   type PrincipalResolver,
   type StdioIdentityClaims,
-  type TenantResolver,
+  type TokenTenantOptions,
 } from '@frontmcp/auth';
 
 import type { Authorization } from '../common';
@@ -80,7 +80,7 @@ async function claimsAuthorization(options: AuthOptions, claims: StdioIdentityCl
   if (typeof claims?.sub !== 'string' || claims.sub === '' || isAnonymousSubject(claims.sub)) {
     throw new AuthConfigurationError('auth.stdio.identity returned claims without a sub naming a caller');
   }
-  const resolvers = options as { principal?: PrincipalResolver; tenant?: TenantResolver; tenantRequired?: boolean };
+  const resolvers = options as TokenTenantOptions & { principal?: PrincipalResolver };
   const { tenant, accepted } = tokenTenantOf(claims, resolvers);
   if (!accepted) {
     throw new AuthConfigurationError(
