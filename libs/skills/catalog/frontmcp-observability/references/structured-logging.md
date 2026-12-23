@@ -94,6 +94,8 @@ observability: {
 | `pino`     | Forward to pino instance     | Node.js          | Existing pino setup                  |
 | `callback` | User-provided function       | Any              | Custom integrations                  |
 
+The `otlp` sink posts to `<endpoint>/v1/logs` and does not follow a redirect: set `endpoint` to the collector's final URL (`https://` where it redirects from `http://`). A refused export is reported on the console and sent again with the next one.
+
 ## Field Redaction
 
 Sensitive fields are replaced with `[REDACTED]` before reaching any sink:

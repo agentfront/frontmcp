@@ -4032,3 +4032,33 @@ In 1.x the client span of a `this.fetch()` holds the URL of the request as it wa
 ```
 
 **Automatic fix:** no
+
+## BC2-312: The OTLP log sink does not follow redirects
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize`. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one.
+
+**Before:**
+
+```typescript
+// 1.x: http://collector.example.com answers 308 to https://, and the logs arrive there
+observability: {
+  logging: {
+    sinks: [{ type: 'otlp', endpoint: 'http://collector.example.com' }];
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: name the endpoint that takes the logs
+observability: {
+  logging: {
+    sinks: [{ type: 'otlp', endpoint: 'https://collector.example.com' }];
+  }
+}
+```
+
+**Automatic fix:** no

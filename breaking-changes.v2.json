@@ -1726,5 +1726,16 @@
     "old": "// 1.x: the attributes of the client span of this.fetch('https://api.example.com/items?cursor=c2&limit=50')\n'url.full': 'https://api.example.com/items?cursor=c2&limit=50'",
     "new": "// 2.0\n'url.full': 'https://api.example.com/items?cursor=REDACTED&limit=REDACTED'",
     "migration": "In 1.x the client span of a `this.fetch()` holds the URL of the request as it was given. In 2.0 its `url.full` names the scheme, host, path and query names, with `REDACTED` in place of each query value and of a user name and password, as the OpenTelemetry conventions describe, and it has no fragment. When the request fails, the fetch span and the spans of the call leave those values out of their status and `exception` event too. Unchanged: the request itself, a URL without a query, and every other attribute. To change: nothing in code. A dashboard or a sampling rule that reads a query value from `url.full` reads the path or a query name, or an attribute you set yourself with `this.telemetry.setAttributes()`."
+  },
+  {
+    "id": "BC2-312",
+    "title": "The OTLP log sink does not follow redirects",
+    "package": "@frontmcp/observability",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: http://collector.example.com answers 308 to https://, and the logs arrive there\nobservability: { logging: { sinks: [{ type: 'otlp', endpoint: 'http://collector.example.com' }] } }",
+    "new": "// 2.0: name the endpoint that takes the logs\nobservability: { logging: { sinks: [{ type: 'otlp', endpoint: 'https://collector.example.com' }] } }",
+    "migration": "In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize`. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one."
   }
 ]
