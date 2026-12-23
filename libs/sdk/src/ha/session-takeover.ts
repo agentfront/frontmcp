@@ -18,7 +18,7 @@ export interface TakeoverRedisClient {
 /**
  * Lua CAS script for atomic session takeover.
  *
- * KEYS[1] = session key (e.g., "mcp:transport:{sessionId}")
+ * KEYS[1] = session key (e.g., "billing-mcp:session:{sessionId}")
  * ARGV[1] = expected old nodeId (the dead pod)
  * ARGV[2] = new nodeId (the claiming pod)
  * ARGV[3] = current timestamp (epoch ms)

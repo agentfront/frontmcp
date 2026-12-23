@@ -69,7 +69,6 @@ export default defineConfig({
         heartbeatIntervalMs: 10000,
         heartbeatTtlMs: 30000,
         takeoverGracePeriodMs: 5000,
-        redisKeyPrefix: 'mcp:ha:',
       },
     },
   ],
@@ -92,21 +91,23 @@ Deploy with Docker or Kubernetes (see example below).
 
 ```bash
 # Check heartbeat keys exist for each pod
-redis-cli --scan --pattern "mcp:ha:heartbeat:*"
+redis-cli --scan --pattern "*:ha:heartbeat:*"
 
 # Inspect a heartbeat value
-redis-cli GET "mcp:ha:heartbeat:mcp-server-7b8f9-abc12"
+redis-cli GET "mcp:17c9cb4fad51e66b:ha:heartbeat:mcp-server-7b8f9-abc12"
 # Returns: {"nodeId":"mcp-server-7b8f9-abc12","startedAt":1712620800000,"lastBeat":1712620810000,"sessionCount":5}
 ```
 
 ## Configuration
 
-| Field                   | Environment variable                | Type   | Default   | Description                                      |
-| ----------------------- | ----------------------------------- | ------ | --------- | ------------------------------------------------ |
-| `heartbeatIntervalMs`   | `FRONTMCP_HA_HEARTBEAT_INTERVAL_MS` | number | 10000     | How often each pod writes its heartbeat to Redis |
-| `heartbeatTtlMs`        | `FRONTMCP_HA_HEARTBEAT_TTL_MS`      | number | 30000     | TTL for heartbeat key (should be 2-3x interval)  |
-| `takeoverGracePeriodMs` | `FRONTMCP_HA_TAKEOVER_GRACE_MS`     | number | 5000      | Wait time before claiming orphaned sessions      |
-| `redisKeyPrefix`        | `FRONTMCP_HA_KEY_PREFIX`            | string | `mcp:ha:` | Redis key prefix for all HA keys                 |
+| Field                   | Environment variable                | Type   | Default     | Description                                      |
+| ----------------------- | ----------------------------------- | ------ | ----------- | ------------------------------------------------ |
+| `heartbeatIntervalMs`   | `FRONTMCP_HA_HEARTBEAT_INTERVAL_MS` | number | 10000       | How often each pod writes its heartbeat to Redis |
+| `heartbeatTtlMs`        | `FRONTMCP_HA_HEARTBEAT_TTL_MS`      | number | 30000       | TTL for heartbeat key (should be 2-3x interval)  |
+| `takeoverGracePeriodMs` | `FRONTMCP_HA_TAKEOVER_GRACE_MS`     | number | 5000        | Wait time before claiming orphaned sessions      |
+| `redisKeyPrefix`        | `FRONTMCP_HA_KEY_PREFIX`            | string | `<keys>ha:` | Redis key prefix for all HA keys                 |
+
+`<keys>` is what the keys of the server's sessions start with (since 2.0): the `keyPrefix` of `transport.persistence.redis` or of the top-level `redis`, or, when it is the default `mcp:`, `mcp:<hash>:` with the first 16 hex digits of the SHA-256 of `server:<info.name>`. The heartbeats, the relay channels (`<keys>ha:`), the bus (`<keys>bus:`) and the stored sessions (`<keys>session:`) go together, so servers with different names do not see each other's instances and sessions on one Redis. Give every pod of a deployment the same `info.name`. Two deployments of one server on the same Redis need a `keyPrefix` each, and so do servers with different names that run jobs there (`<keyPrefix>jobs:`); those that run tasks need a `tasks.keyPrefix` each (BC2-285). `mcp:ha:` written out as the `redisKeyPrefix` counts as the default.
 
 `heartbeatTtlMs` is also how long a request for a stopped pod's session is answered with `503` + `Retry-After` before another pod takes it over.
 
@@ -114,11 +115,11 @@ redis-cli GET "mcp:ha:heartbeat:mcp-server-7b8f9-abc12"
 
 ### Heartbeat Service
 
-Each pod writes `mcp:ha:heartbeat:{nodeId}` to Redis every `heartbeatIntervalMs` with PX TTL of `heartbeatTtlMs`. The value contains `{ nodeId, startedAt, lastBeat, sessionCount }`. When a pod dies, the key expires.
+Each pod writes `<keys>ha:heartbeat:{nodeId}` to Redis every `heartbeatIntervalMs` with PX TTL of `heartbeatTtlMs`. The value contains `{ nodeId, startedAt, lastBeat, sessionCount }`. When a pod dies, the key expires.
 
 ### Request Relay
 
-The owner of each session is recorded on the transport bus (`mcp:bus:session:{sessionId}`) and in the persisted session record. The hookable `relayToSessionOwner` stage of `http:request` (after the IP filter, before quota and auth) finds it — only for session ids the deployment minted (they decrypt under `MCP_SESSION_SECRET`), so other ids cost no Redis lookup; when it is another **live** pod the request (method, URL, headers, parsed body, client address) is published to `mcp:ha:notify:{ownerNodeId}`. The owner runs it through its own full `http:request` flow — auth, quota, transport and hooks run there — and streams the response (status, headers, each chunk, end; SSE included, with keepalive frames while it is quiet) back. A client disconnect aborts it on the owner. An owner that does not listen, does not acknowledge within 5s, loses its heartbeat mid-request, or sends nothing for three heartbeat intervals yields `503` + `Retry-After` (`SessionOwnerUnreachableError`), never a 500 (a response already started is ended). A response frame the owner cannot publish aborts the response there and ends it on the relaying pod. A relayed request is never relayed again. The owner's copy of a relayed request behaves as a request whose body has arrived: it ends when read, and its socket has nothing to close. Up to 1.9.2, with `@hono/node-server` 1.19.17 the owner exited about 0.5 s after serving any relayed request (`TypeError: socket.destroySoon is not a function`).
+The owner of each session is recorded on the transport bus (`<keys>bus:session:{sessionId}`) and in the persisted session record. The hookable `relayToSessionOwner` stage of `http:request` (after the IP filter, before quota and auth) finds it — only for session ids the deployment minted (they decrypt under `MCP_SESSION_SECRET`), so other ids cost no Redis lookup; when it is another **live** pod the request (method, URL, headers, parsed body, client address) is published to `<keys>ha:notify:{ownerNodeId}`. The owner runs it through its own full `http:request` flow — auth, quota, transport and hooks run there — and streams the response (status, headers, each chunk, end; SSE included, with keepalive frames while it is quiet) back. A client disconnect aborts it on the owner. An owner that does not listen, does not acknowledge within 5s, loses its heartbeat mid-request, or sends nothing for three heartbeat intervals yields `503` + `Retry-After` (`SessionOwnerUnreachableError`), never a 500 (a response already started is ended). A response frame the owner cannot publish aborts the response there and ends it on the relaying pod. A relayed request is never relayed again. The owner's copy of a relayed request behaves as a request whose body has arrived: it ends when read, and its socket has nothing to close. Up to 1.9.2, with `@hono/node-server` 1.19.17 the owner exited about 0.5 s after serving any relayed request (`TypeError: socket.destroySoon is not a function`).
 
 ### Session Takeover
 
@@ -147,20 +148,20 @@ A legacy HTTP+SSE session (`GET /sse`) is closed by its `DELETE` like a Streamab
 
 A `DELETE` repeated for a session every other instance already confirmed closed through the same instance, whose record has not been stored again since, answers `204` without asking them again; `DELETE`s of one session sent while the others are being asked share that request and its answer. A `DELETE` after an unconfirmed (`503`) one asks again.
 
-Messages between instances are signed (since 1.14): each one on the session-end channel and on `mcp:ha:notify:{nodeId}` carries `sig`, an HMAC-SHA256 under a key derived from `MCP_SESSION_SECRET`, and an instance acts only on messages that verify, so a message that no instance of the deployment sent ends no session and confirms no end. Give every instance the same `MCP_SESSION_SECRET` (which session ids already need). In distributed mode, during a rolling deploy from a version before 1.14, a 1.14 pod drops the unsigned relay messages of an older pod, while an older pod, which ignores `sig`, still acts on a 1.14 pod's signed ones. So a request an older pod relays to a 1.14 pod does not run there, and one a 1.14 pod relays to an older pod, a `DELETE` included, runs there but its answer is dropped: the 1.14 pod answers `503` with `Retry-After` although the request ran. Until every pod runs 1.14, do not retry a request that changes state, a tool call included, on that `503` alone: confirm its outcome first (in the tool's own records, or with an idempotency key the tool honours), or deploy every pod at once so no two versions relay to each other. A retried `DELETE` is safe. See BC-075.
+Messages between instances are signed (since 1.14): each one on the session-end channel and on `<keys>ha:notify:{nodeId}` carries `sig`, an HMAC-SHA256 under a key derived from `MCP_SESSION_SECRET`, and an instance acts only on messages that verify, so a message that no instance of the deployment sent ends no session and confirms no end. Give every instance the same `MCP_SESSION_SECRET` (which session ids already need). In distributed mode, during a rolling deploy from a version before 1.14, a 1.14 pod drops the unsigned relay messages of an older pod, while an older pod, which ignores `sig`, still acts on a 1.14 pod's signed ones. So a request an older pod relays to a 1.14 pod does not run there, and one a 1.14 pod relays to an older pod, a `DELETE` included, runs there but its answer is dropped: the 1.14 pod answers `503` with `Retry-After` although the request ran. Until every pod runs 1.14, do not retry a request that changes state, a tool call included, on that `503` alone: confirm its outcome first (in the tool's own records, or with an idempotency key the tool honours), or deploy every pod at once so no two versions relay to each other. A retried `DELETE` is safe. See BC-075.
 
-Since 2.0 a message also says in `sent` which channel it was published on, when, and an id of its own: an instance acts on it once, on that channel, and within a minute of its sending by its own clock (BC2-286). So keep the clocks of the instances in step (NTP), and deploy 2.0 on every instance at once: a 2.0 instance drops the messages of a 1.x one, with the answers described above.
+Since 2.0 a message also says in `sent` which channel it was published on, when, and an id of its own: an instance acts on it once, on that channel, and within a minute of its sending by its own clock (BC2-286). So keep the clocks of the instances in step (NTP), and deploy 2.0 on every instance at once: a 2.0 instance drops the messages of a 1.x one, with the answers described above. With a `keyPrefix` of your own, 1.x and 2.0 pods also find the same stored sessions but not each other's heartbeats, unless you set `redisKeyPrefix` too, and take over each other's sessions while both run.
 
 ### Notification Relay
 
-Each pod subscribes to `mcp:ha:notify:{nodeId}` via Redis Pub/Sub. A notification for a session on another pod is published to the channel of the pod that owns it (looked up on the bus) and delivered there; it is never relayed twice. Every message on the channel is signed with a key derived from `MCP_SESSION_SECRET`, and one that does not verify is dropped (since 1.14), as is one sent more than a minute ago or read before (since 2.0).
+Each pod subscribes to `<keys>ha:notify:{nodeId}` via Redis Pub/Sub. A notification for a session on another pod is published to the channel of the pod that owns it (looked up on the bus) and delivered there; it is never relayed twice. Every message on the channel is signed with a key derived from `MCP_SESSION_SECRET`, and one that does not verify is dropped (since 1.14), as is one sent more than a minute ago or read before (since 2.0).
 
 ## Redis Connection, TTL and Recovery
 
 - On `SIGTERM`/`SIGINT` a pod started with `bootstrap()` (or the `distributed` build) shuts down gracefully: it stops accepting connections, stops its heartbeat (deleting the key, so other pods take its sessions over at once), closes its relay, HA Redis connections and channels, gives requests in flight 5s, then exits (code 1 if a step fails, after the others still run, or after 10s). `instance.shutdown()` runs the same steps. Disposing the server's scopes, last, closes the session store of `transport.persistence`; up to 1.10 only `createDirect()`'s server closed it, so a store that failed at startup kept retrying and an SQLite one kept its file open. Up to 1.9.1 the HTTP server had no signal handler and a stopped pod's sessions answered `503` until its heartbeat expired.
 - HA uses one dedicated client built from the top-level `redis` config (host/port/password/db/tls or `url`, with `cluster` an ioredis `Cluster`) for commands and publishing, plus a second connection for the relay channel subscription (retried 1s→30s until it succeeds). Both reconnect on their own, log errors at a rate-limited interval, and are closed on shutdown. With `redis: { client }` the commands run on your client, which HA never closes, and the subscription on a `duplicate()` of it, which HA opens and closes. Upstash cannot back HA.
 - On a Redis Cluster every relay message to one pod's channel is published through the same master, so a relayed response's frames arrive in order, and a pod counts as listening when any node of the cluster has a subscriber on its channel (a cluster's `PUBLISH` reports only its own node's subscribers). The heartbeat and orphan scans list keys with `SCAN` on every master; since 1.14 FrontMCP never sends `KEYS`.
-- The orphan scanner reads `<keyPrefix>session:` (default `mcp:session:`, as `keyPrefix` defaults to `mcp:`), the same prefix the session store writes, and only runs when `transport.persistence.redis` is set. A claimed session is re-advertised on the bus, so every pod relays its next requests to the claimer, which recreates the transport on the first one.
+- The orphan scanner reads `<keys>session:`, the same prefix the session store writes, and only runs when `transport.persistence.redis` is set. A claimed session is re-advertised on the bus, so every pod relays its next requests to the claimer, which recreates the transport on the first one.
 - Session TTL is `persistence.defaultTtlMs`, then `persistence.redis.defaultTtlMs`, then 1 hour. The pod serving a session refreshes it at most once per quarter TTL.
 - An `idempotent` tool's call that a pod was running when it stopped is never run again for its key: its record in `idempotency.store` outlives its lease (the tool's `timeout.executeMs` plus 30 seconds, else 5 minutes), and a repeat on another pod after the lease takes it over, going on from the output `execute()` returned, or answering `IDEMPOTENCY_OUTCOME_UNKNOWN` when it had not returned. Share one Redis (or Upstash) `idempotency.store` across pods; see `create-tool/references/idempotency.md`.
 - If Redis is unreachable at startup the server still starts; the session store retries with exponential backoff (1s doubling to 30s) and persistence resumes without a restart.
@@ -212,11 +213,11 @@ upstream mcp_backend {
 
 ### Runtime
 
-- [ ] `redis-cli --scan --pattern "mcp:ha:heartbeat:*"` shows entries for each pod
-- [ ] `redis-cli PUBSUB CHANNELS "mcp:ha:notify:*"` lists one channel per pod
+- [ ] `redis-cli --scan --pattern "*:ha:heartbeat:*"` shows entries for each pod
+- [ ] `redis-cli PUBSUB CHANNELS "*:ha:notify:*"` lists one channel per pod
 - [ ] A request sent to a pod that does not own the session is answered (relayed; `X-FrontMCP-Machine-Id` names the owner)
 - [ ] Killing a pod results in its heartbeat expiring within TTL
-- [ ] Surviving pods claim orphaned sessions after takeover grace period (`redis-cli HGETALL "mcp:bus:session:<id>"` names the new owner)
+- [ ] Surviving pods claim orphaned sessions after takeover grace period (`redis-cli HGETALL "<keys>bus:session:<id>"` names the new owner)
 - [ ] `/healthz` and `/readyz` return healthy on all pods
 
 ## Troubleshooting

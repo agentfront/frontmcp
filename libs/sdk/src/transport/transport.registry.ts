@@ -8,6 +8,7 @@ import type { ServerRequest, ServerResponse, TransportPersistenceConfigInput } f
 import type { RedisOptions } from '../common/types/options/redis';
 import { sessionIdPresentedBy } from '../common/utils/auth-info.utils';
 import { countBuiltin } from '../common/utils/builtin-counters';
+import { sessionKeysPrefix } from '../common/utils/server-keys.utils';
 import {
   InvalidTransportSessionError,
   SessionClaimConflictError,
@@ -314,9 +315,7 @@ export class TransportService {
       const providerType = 'provider' in redisConfig ? redisConfig.provider : 'redis';
       this.backendKind = providerType === 'upstash' ? 'upstash' : 'redis';
 
-      // Override keyPrefix for transport persistence (separate from auth sessions)
-      // Cast to RedisOptions since we're modifying the config
-      this.transportKeyPrefix = redisConfig.keyPrefix ?? 'mcp:transport:';
+      this.transportKeyPrefix = sessionKeysPrefix(redisConfig.keyPrefix, scope.metadata?.info?.name ?? '');
       this.resolvedTtlMs =
         persistenceConfig.defaultTtlMs ?? (redisConfig as { defaultTtlMs?: number }).defaultTtlMs ?? 3600000;
       this.pendingStoreConfig = {

@@ -148,7 +148,7 @@ export interface HaDeploymentConfig {
   heartbeatTtlMs?: number;
   /** Grace period before claiming orphaned sessions. @default 5000 */
   takeoverGracePeriodMs?: number;
-  /** Redis key prefix for HA keys. @default 'mcp:ha:' */
+  /** Redis key prefix for HA keys. @default `ha:` below the session `keyPrefix`: `mcp:<hash of the server's name>:ha:` */
   redisKeyPrefix?: string;
 }
 

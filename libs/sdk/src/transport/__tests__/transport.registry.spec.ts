@@ -2141,7 +2141,14 @@ describe('TransportService - Redis HA behaviour (#646)', () => {
       expect(service.getSessionKeyPrefix()).toBe('myapp:session:');
     });
 
-    it('defaults to the transport namespace', async () => {
+    it('names the server when its redis sets no keyPrefix', async () => {
+      const scope = { ...mockScope, metadata: { info: { name: 'billing', version: '1.0.0' } } };
+      service = new TransportService(scope as never, { redis: { host: 'localhost', keyPrefix: 'mcp:' } } as never);
+      await service.ready;
+      expect(service.getSessionKeyPrefix()).toBe('mcp:1194b2bc90eb7961:session:');
+    });
+
+    it('defaults to the transport namespace without a store', async () => {
       service = new TransportService(mockScope as never);
       await service.ready;
       expect(service.getSessionKeyPrefix()).toBe('mcp:transport:session:');

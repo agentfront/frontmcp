@@ -75,7 +75,7 @@ return 0
  * Configuration options for RedisTransportBus.
  */
 export interface RedisTransportBusOptions {
-  /** Redis key prefix. @default 'mcp:bus:' */
+  /** Redis key prefix. A server gives the prefix of its session keys, with `bus:`. @default 'mcp:bus:' */
   keyPrefix?: string;
   /** TTL for bus entries in seconds. @default 3600 */
   ttlSeconds?: number;

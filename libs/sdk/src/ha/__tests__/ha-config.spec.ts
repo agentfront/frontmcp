@@ -35,6 +35,11 @@ describe('resolveHaConfigFromEnv', () => {
     });
   });
 
+  it('takes the default key prefix written out as none', () => {
+    process.env[HA_ENV.redisKeyPrefix] = 'mcp:ha:';
+    expect(resolveHaConfigFromEnv()).toEqual({});
+  });
+
   it('ignores invalid values so the defaults apply', () => {
     process.env[HA_ENV.heartbeatIntervalMs] = 'fast';
     process.env[HA_ENV.heartbeatTtlMs] = '-5';

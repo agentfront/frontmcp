@@ -4737,11 +4737,37 @@ setAuthInfo(bob); // this.context.sessionId is 's-1:<hash>'
 
 **Automatic fix:** no
 
+## BC2-285: The session keys of a server on Redis name the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need one each too when they run jobs there, and a `tasks.keyPrefix` each when they run tasks. Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
+
+**Before:**
+
+```text
+# 1.x: redis without a keyPrefix, or with keyPrefix: 'mcp:'
+mcp:session:<id>
+mcp:bus:session:<id>
+mcp:ha:heartbeat:<instance>
+```
+
+**After:**
+
+```text
+# 2.0: <hash> is the first 16 hex digits of the SHA-256 of 'server:<info.name>'
+mcp:<hash>:session:<id>
+mcp:<hash>:bus:session:<id>
+mcp:<hash>:ha:heartbeat:<instance>
+```
+
+**Automatic fix:** no
+
 ## BC2-286: Instances act once on each message from another, within a minute
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-The messages between the instances of one deployment (requests and notifications relayed in distributed mode, and the end of a session on instances that share a Redis session store) are signed since 1.14. In 2.0 a message also names, under its signature, the channel it was published on, the time, and an ID of its own, and an instance acts on it once, on that channel, within a minute of that time by its own clock. A 2.0 instance drops the messages of a 1.x one, which name none of it; a 1.x instance still acts on those of a 2.0 one. So while both run, a request that a 1.x instance relays to a 2.0 one is answered `503`, a request that a 2.0 instance relays to a 1.x one runs there and is answered `503` all the same, and a `DELETE` can be answered `503` with `Retry-After`. Unchanged: a single instance, and instances that share no Redis. To change: replace every instance at once when you move to 2.0, and run NTP on every host.
+The messages between the instances of one deployment (requests and notifications relayed in distributed mode, and the end of a session on instances that share a Redis session store) are signed since 1.14. In 2.0 a message also names, under its signature, the channel it was published on, the time, and an ID of its own, and an instance acts on it once, on that channel, within a minute of that time by its own clock. A 2.0 instance drops the messages of a 1.x one, which name none of it; a 1.x instance still acts on those of a 2.0 one. What a client sees while both versions run depends on the Redis keys (BC2-285). With the default keys the two share no session: a request that reaches the other version is answered `404`, and the client opens a new session. With a `keyPrefix` of your own they share the stored sessions but, in distributed mode, not the heartbeats, so each version takes the instances of the other for stopped and takes over the sessions they still serve: here it matters most to replace every instance at once. With a `FRONTMCP_HA_KEY_PREFIX` of your own as well, they relay requests to each other: one that a 1.x instance relays to a 2.0 one is answered `503`, and one that a 2.0 instance relays to a 1.x one runs there and is answered `503` all the same. Outside distributed mode, with a `keyPrefix` of your own, a `DELETE` can be answered `503` with `Retry-After`. Unchanged: a single instance, and instances that share no Redis. To change: replace every instance at once when you move to 2.0, and run NTP on every host.
 
 **Before:**
 

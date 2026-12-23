@@ -54,6 +54,7 @@ import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
+import { sessionKeysPrefix } from '../common/utils/server-keys.utils';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
@@ -439,7 +440,7 @@ export class Scope extends ScopeEntry {
           pubsubPublisher: haRedis as never,
           pubsubSubscriber: haSubscriber as never,
           nodeId: getMachineId(),
-          config: ha.resolveHaConfigFromEnv(),
+          config: { redisKeyPrefix: `${this.haKeysPrefix()}ha:`, ...ha.resolveHaConfigFromEnv() },
           logger: this.logger,
         });
         await this.haManager.start();
@@ -457,6 +458,7 @@ export class Scope extends ScopeEntry {
       const bus = await import('../transport/bus/index.js');
       const haConfig = this.haManager.getConfig();
       transportBus = new bus.RedisTransportBus(this.haRedisClient as never, getMachineId(), {
+        keyPrefix: `${this.haKeysPrefix()}bus:`,
         haKeyPrefix: haConfig.redisKeyPrefix,
         retryAfterSeconds: Math.ceil(haConfig.heartbeatTtlMs / 1000),
         logger: this.logger,
@@ -2453,6 +2455,14 @@ export class Scope extends ScopeEntry {
       return result;
     }
     throw new FlowExitedWithoutOutputError();
+  }
+
+  /** What the keys of the HA manager and the transport bus start with: the same as the keys of the stored sessions. */
+  private haKeysPrefix(): string {
+    const { info, redis, transport } = this.metadata;
+    const persistence = transport?.persistence;
+    const store = (persistence && persistence.redis) || redis;
+    return sessionKeysPrefix(store?.keyPrefix, info.name);
   }
 
   /**

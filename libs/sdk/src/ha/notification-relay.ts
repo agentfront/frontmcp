@@ -1,7 +1,7 @@
 /**
  * Notification Relay — Redis Pub/Sub Cross-Pod Messaging
  *
- * Each pod subscribes to its own channel (`mcp:ha:notify:{nodeId}`).
+ * Each pod subscribes to its own channel (`<redisKeyPrefix>notify:{nodeId}`).
  * Other pods publish to it to deliver a notification to a session it owns,
  * ask it to destroy a session, or relay an HTTP request for one of its
  * sessions (see {@link HaRelayMessage}). Messages are signed with a key derived from the session secret, and

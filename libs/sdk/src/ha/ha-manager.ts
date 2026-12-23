@@ -38,7 +38,7 @@ export type OrphanHandler = (
  * Options for the orphan session scanner.
  */
 export interface OrphanScannerOptions {
-  /** Redis key prefix for session keys (e.g., 'mcp:transport:'). */
+  /** Redis key prefix for session keys (e.g., 'billing-mcp:session:'). */
   sessionKeyPrefix: string;
   /** Callback when a session is successfully claimed. */
   onOrphan: OrphanHandler;
