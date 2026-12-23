@@ -73,6 +73,15 @@ function isCloudflareWorkersRuntime(request: Request): boolean {
 }
 
 /**
+ * Whether `wrangler dev` runs this Worker. Nothing in a request tells it from a deployed one; the bundle does, into
+ * which wrangler writes the NODE_ENV of its shell, else `development` to run it locally and `production` to deploy it.
+ * `[vars]` hold for both, so this reads the literal a bundler replaces and not `getNodeEnv()`, which prefers `[vars]`.
+ */
+function isLocalWorker(): boolean {
+  return process.env['NODE_ENV'] === 'development';
+}
+
+/**
  * Peer addresses of requests that were re-buffered by the body limit. A rebuilt `Request` has no
  * connection context (Bun's `requestIP` looks the peer up from the original), so the address is
  * resolved before the swap and carried here.
@@ -84,9 +93,9 @@ function resolvePeerAddress(request: Request, ctx: FetchHandlerCtx | undefined):
   if (carriedPeerAddresses.has(request)) return carriedPeerAddresses.get(request);
   if (typeof ctx?.requestIP === 'function') return ctx.requestIP(request)?.address;
   if (typeof ctx?.remoteAddr?.hostname === 'string') return ctx.remoteAddr.hostname;
-  // Cloudflare's edge overwrites this header on every request into a Worker; elsewhere a caller wrote it.
-  if (isCloudflareWorkersRuntime(request)) return request.headers.get('cf-connecting-ip') ?? undefined;
-  return undefined;
+  if (!isCloudflareWorkersRuntime(request)) return undefined;
+  // Cloudflare's edge overwrites this header on every request into a deployed Worker; elsewhere a caller wrote it.
+  return isLocalWorker() ? '127.0.0.1' : (request.headers.get('cf-connecting-ip') ?? undefined);
 }
 
 /** The URL of a `Host` header's name and port, or undefined when it names none. */
@@ -262,9 +271,9 @@ function buildWebFetchHandler(
   //
   // A worker is reached under hostnames this process cannot enumerate, so a
   // configured `allowedHosts` / `allowedOrigins` is what applies there. A request
-  // whose peer the platform reports as loopback (Deno, Bun, `wrangler dev`) is a
-  // local server, which answers its loopback names only, as the Express host does
-  // for a loopback bind.
+  // whose peer the platform reports as loopback (Deno, Bun), and any request into
+  // a Worker that `wrangler dev` runs, is a local server's, which answers its
+  // loopback names only, as the Express host does for a loopback bind.
   const rebinding = httpConfig?.security?.dnsRebindingProtection;
   const rebindingOff = rebinding?.enabled === false;
   const configuredHostValidation =
