@@ -12,6 +12,7 @@ import { escapeControlCharacters, isDevelopment } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../common';
 import { toMcpError } from '../errors';
+import { sessionIdHash } from '../logger/session-id-hash';
 import {
   EXT_APPS_ERROR_CODES,
   type ExtAppsCallServerToolParams,
@@ -479,7 +480,7 @@ export class ExtAppsMessageHandler {
 
   /** Write a widget's log message to the server log, on one line whatever it holds. */
   private writeWidgetLog(level: ExtAppsLogLevel, text: string, data: unknown): void {
-    const widgetLogger = this.logger.child(`Widget:${this.context.sessionId}`);
+    const widgetLogger = this.logger.child(`Widget:${sessionIdHash(this.context.sessionId)}`);
     const message = escapeControlCharacters(text);
 
     switch (level) {
