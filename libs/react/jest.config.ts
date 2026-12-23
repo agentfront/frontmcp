@@ -7,6 +7,8 @@ module.exports = {
   displayName: '@frontmcp/react',
   preset: '../../jest.preset.js',
   testEnvironment: 'jsdom',
+  roots: require('../../jest.security-specs')(__dirname, 'react'),
+  setupFiles: ['<rootDir>/src/__tests__/fixtures/text-encoding.setup.ts'],
   transform: {
     '^.+\\.[tj]sx?$': ['@swc/jest', swcJestConfig],
   },

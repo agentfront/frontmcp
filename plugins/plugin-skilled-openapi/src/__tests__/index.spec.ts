@@ -76,6 +76,16 @@ describe('public package surface', () => {
     expect(r.success).toBe(true);
   });
 
+  it('options schema takes outbound.allowPathSlashes as a boolean, off unless it is set', () => {
+    const parse = (outbound?: Record<string, unknown>) =>
+      plugin.skilledOpenApiPluginOptionsSchema.safeParse({ source: { type: 'static', path: '/x' }, outbound });
+
+    expect(parse().data?.outbound.allowPathSlashes).toBeFalsy();
+    expect(parse({ defaultTimeoutMs: 1000 }).data?.outbound.allowPathSlashes).toBeFalsy();
+    expect(parse({ allowPathSlashes: true }).data?.outbound.allowPathSlashes).toBe(true);
+    expect(parse({ allowPathSlashes: 'true' }).success).toBe(false);
+  });
+
   it("options schema defaults outbound.errorBodies to 'include', takes 'status-only' and rejects anything else", () => {
     const parse = (outbound?: Record<string, unknown>) =>
       plugin.skilledOpenApiPluginOptionsSchema.safeParse({ source: { type: 'static', path: '/x' }, outbound });
