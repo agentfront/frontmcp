@@ -33,8 +33,8 @@ import {
   callerGenerationKey,
   callerIdentityOf,
   generationKeysOfCall,
+  keyByArguments,
   keyByValue,
-  stableValue,
   tokenIdentityOf,
   type CallerSource,
   type ValidatedInputs,
@@ -113,7 +113,7 @@ function assertMemoryLimits(options: CachePluginOptions): void {
 /** What a call's lookup records when it resolved no key: its write stores nothing. */
 const NOT_CACHED = Symbol('not cached');
 
-/** What `keyByValues` answers for a call its `keyBy` cannot key: the call is neither served from the cache nor stored. */
+/** Stands for the arguments or `keyBy` values no key can hold: the call is neither served from the cache nor stored. */
 const UNKEYABLE = Symbol('unkeyable');
 
 /** How often a write's renewal of the generations it invalidates is tried, and the wait before the next try. */
@@ -410,7 +410,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   private readonly unrenewedGenerations = new Map<string, number>();
   /** Counts the renewals the store did not take, so a renewal clears only the markers set before it started. */
   private renewalFailures = 0;
-  /** Tools whose `keyBy` failed, warned about once. */
+  /** Tools with calls no key could be built for, warned about once. */
   private readonly unkeyableTools = new Set<string>();
   /** The key each call read under, which its write uses. */
   private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
@@ -748,6 +748,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     if (keyBy === UNKEYABLE) return undefined;
 
     const { input } = toolContext;
+    const keyedInput = this.keyedArguments(tool.name, input);
+    if (keyedInput === UNKEYABLE) return undefined;
     // Off, a lookup reads nothing more than in 1.15.0
     const generationKeys = this.options.invalidation
       ? generationKeysOfEntry(tool, input, callerIdentity, cache)
@@ -766,7 +768,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       JSON.stringify({
         identity,
         tool: tool.fullName,
-        input: stableValue(input),
+        input: keyedInput,
         surface,
         ...(grants !== undefined && { grants }),
         ...(invalidated && { generations: invalidated }),
@@ -794,14 +796,25 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       // An async mapper turns a keyBy that throws into a rejection, so no other keyBy's rejection goes unobserved
       return keyByValue(await Promise.all(keyBys.map(async (keyBy) => keyBy(toolContext as ToolContext))));
     } catch (error) {
-      if (!this.unkeyableTools.has(toolName)) {
-        this.unkeyableTools.add(toolName);
-        this.get(FrontMcpLogger).warn(`CachePlugin does not cache "${toolName}": its keyBy failed`, {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      return UNKEYABLE;
+      return this.unkeyable(toolName, `CachePlugin does not cache "${toolName}": its keyBy failed`, error);
     }
+  }
+
+  /** The call's arguments as its key holds them; {@link UNKEYABLE}, with a warning once per tool, when none can. */
+  private keyedArguments(toolName: string, input: unknown): unknown {
+    try {
+      return keyByArguments(input);
+    } catch (error) {
+      return this.unkeyable(toolName, `CachePlugin does not cache a call of "${toolName}"`, error);
+    }
+  }
+
+  private unkeyable(toolName: string, message: string, error: unknown): typeof UNKEYABLE {
+    if (!this.unkeyableTools.has(toolName)) {
+      this.unkeyableTools.add(toolName);
+      this.get(FrontMcpLogger).warn(message, { error: error instanceof Error ? error.message : String(error) });
+    }
+    return UNKEYABLE;
   }
 
   /**

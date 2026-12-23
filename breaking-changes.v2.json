@@ -1695,6 +1695,17 @@
     "migration": "With `tasks.runner: 'cli'` each task runs in a worker process. In 2.0 the server counts such a run like an inline call and like a task it runs itself: in the tool's `rateLimit` and `concurrency`, in `throttle.defaultRateLimit` and `defaultConcurrency`, and in `throttle.globalConcurrency`, which a production server sets to 20 calls at once per caller. A run that a limit refuses ends its task with the error result of an inline call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT` or `QUEUE_TIMEOUT`): `failed` under 2025-11-25, `completed` with `result.isError` under 2026-07-28. The slot is free again when the worker process ends. `throttle.defaultTimeout` ends a run in a worker, and a tool that the task's tool calls with `this.callTool()` is held to its own limits within the worker, each worker counting for itself. To change: give a tool whose tasks take long its own `timeout`, set `concurrency.queueTimeoutMs` where tasks should wait for a slot, and raise the limits your tasks need. A generated CLI is not affected: it holds neither calls nor tasks to limits. Verify: start one task more than the tool's `maxConcurrent`; it ends with `CONCURRENCY_LIMIT`, or waits with `queueTimeoutMs`."
   },
   {
+    "id": "BC2-248",
+    "title": "The cache keys arguments by value, and leaves a call with a class instance uncached",
+    "package": "@frontmcp/plugin-cache",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: an instance of your own class in the arguments of a cached tool\nconst inputSchema = { price: z.string().transform((text) => new Money(text)) };",
+    "new": "// 2.0: a plain object is cached; the tool builds the instance\nconst inputSchema = { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) };",
+    "migration": "The key of a cached call holds the arguments as the tool's input schema returned them. In 2.0 it holds them by value: plain JSON, bigints, numbers that are not finite, `Date`, `URL`, `Map`, `Set` and typed arrays. A call with anything else in its arguments, such as an instance of your own class, runs uncached, and the plugin warns once per tool. `keyBy` results and `keyByCredential()` are read in the same way. Calls whose arguments hold such values, or an object key that starts with `$`, miss the entries of 1.x once; the keys of plain JSON arguments did not change. To change: have the schema return a plain object and build the instance in `execute()`. Verify: the log has no `CachePlugin does not cache a call of`."
+  },
+  {
     "id": "BC2-250",
     "title": "An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent",
     "package": "@frontmcp/sdk",

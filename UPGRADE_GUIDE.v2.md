@@ -252,7 +252,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257                                                                                                                                                                                                                                  |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                               |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-244, BC2-316                                                                                                                                                                                                                                                    |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                                                                                                 |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248                                                                                                                                        |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                    |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-253                                                                                                                                                                                                                                                                                                          |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                                |
@@ -3040,6 +3040,31 @@ expect(result._meta?.code).toBe('TICKET_OPEN');
 
 **Verify:** a task past `maxConcurrent` waits up to `queueTimeoutMs`, then ends with the error result `QUEUE_TIMEOUT`: `failed` under
 2025-11-25, `completed` with `result.isError` under 2026-07-28.
+
+#### BC2-248: The cache keys arguments by value, and leaves a call with a class instance uncached
+
+**Package:** `@frontmcp/plugin-cache` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-248-the-cache-keys-arguments-by-value-and-leaves-a-call-with-a-class-instance-uncached)
+
+**Applies when:** a cached tool's input schema returns instances of your own classes:
+`rg -n "\.transform\(" -g '!node_modules'` in the tools with `cache`.
+
+**Change:** return plain values from the schema and build the instance in the tool:
+
+```typescript
+@Tool({
+  name: 'quote',
+  inputSchema: { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) },
+  cache: true,
+})
+class QuoteTool extends ToolContext {
+  async execute({ price }: { price: { amount: string; currency: string } }) {
+    return quoteFor(new Money(price.amount, price.currency));
+  }
+}
+```
+
+**Verify:** a second call with the same arguments is served from the cache, and the log has no
+`CachePlugin does not cache a call of`.
 
 #### BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 

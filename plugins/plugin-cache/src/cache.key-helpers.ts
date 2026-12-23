@@ -1,7 +1,7 @@
 import type { ToolContext } from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
-import { stableValue } from './cache.keys';
+import { keyByArguments } from './cache.keys';
 import type { CacheKeyBy } from './cache.types';
 
 /**
@@ -23,6 +23,6 @@ export function keyByGrants(ctx: ToolContext): string {
 export function keyByCredential(provider: string): CacheKeyBy {
   return async (ctx) => {
     const resolved = await ctx.authProviders.get(provider);
-    return resolved ? sha256Hex(JSON.stringify(stableValue(resolved.credential))) : undefined;
+    return resolved ? sha256Hex(JSON.stringify(keyByArguments(resolved.credential))) : undefined;
   };
 }

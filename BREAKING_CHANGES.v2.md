@@ -3965,6 +3965,28 @@ With `tasks.runner: 'cli'` each task runs in a worker process. In 2.0 the server
 
 **Automatic fix:** no
 
+## BC2-248: The cache keys arguments by value, and leaves a call with a class instance uncached
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+The key of a cached call holds the arguments as the tool's input schema returned them. In 2.0 it holds them by value: plain JSON, bigints, numbers that are not finite, `Date`, `URL`, `Map`, `Set` and typed arrays. A call with anything else in its arguments, such as an instance of your own class, runs uncached, and the plugin warns once per tool. `keyBy` results and `keyByCredential()` are read in the same way. Calls whose arguments hold such values, or an object key that starts with `$`, miss the entries of 1.x once; the keys of plain JSON arguments did not change. To change: have the schema return a plain object and build the instance in `execute()`. Verify: the log has no `CachePlugin does not cache a call of`.
+
+**Before:**
+
+```ts
+// 1.x: an instance of your own class in the arguments of a cached tool
+const inputSchema = { price: z.string().transform((text) => new Money(text)) };
+```
+
+**After:**
+
+```ts
+// 2.0: a plain object is cached; the tool builds the instance
+const inputSchema = { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) };
+```
+
+**Automatic fix:** no
+
 ## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
