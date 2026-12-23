@@ -10,6 +10,7 @@ import type { AuthOptions } from '../schema';
 import {
   admitsAnonymousCallers,
   allowsPublicAccess,
+  asksForConnectCode,
   discoversRemoteEndpoints,
   isLocalMode,
   isOrchestratedLocal,
@@ -233,6 +234,18 @@ describe('isRemoteMode', () => {
   it('should return false for local mode options', () => {
     const options: AuthOptions = parseAuthOptions({ mode: 'local' });
     expect(isRemoteMode(options)).toBe(false);
+  });
+});
+
+describe('asksForConnectCode', () => {
+  it('asks for a code where no browser binds the links, unless turned off', () => {
+    const connect = { requireSignedInBrowser: false };
+
+    expect(asksForConnectCode({ mode: 'local', connect })).toBe(true);
+    expect(asksForConnectCode({ mode: 'local', connect: { ...connect, confirmationCode: false } })).toBe(false);
+    expect(asksForConnectCode({ mode: 'local' })).toBe(false);
+    expect(asksForConnectCode({ mode: 'local', connect: { confirmationCode: true } })).toBe(false);
+    expect(asksForConnectCode({ mode: 'transparent', provider: 'https://auth.example.com' })).toBe(false);
   });
 });
 

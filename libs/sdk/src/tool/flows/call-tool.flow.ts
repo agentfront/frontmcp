@@ -37,6 +37,7 @@ import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/autho
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { principalOfAuthInfo } from '../../auth/credential-principal.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
+import { connectCodePromptOf } from '../../auth/vault/auth-providers.connect';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
 import {
   argumentsOf,
@@ -1363,10 +1364,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     toolContext.mark('checkToolCredentials');
 
     const toolId = tool.fullName || tool.metadata.name;
-    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token), {
-      toolId,
-      askClient: !isTaskRunContext(this.input.ctx),
-    });
+    const showCode = isTaskRunContext(this.input.ctx)
+      ? undefined
+      : connectCodePromptOf(this.tryGetContext(), this.scope.notifications, toolId, this.logger);
+    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token), { showCode });
 
     if (!result.evaluated) {
       // No credential accessor wired — cannot gate. Preserve legacy behavior.

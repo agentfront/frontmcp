@@ -38,5 +38,6 @@ const idp = process.env['IDP_PROVIDER_URL'] ?? 'http://localhost';
     providers: [githubProvider, slackProvider, notionProvider, googleProvider, salesforceProvider],
     source: connectionSource,
   },
+  elicitation: { enabled: true },
 })
 export default class Server {}

@@ -588,10 +588,22 @@ export interface ConnectLinkConfig {
    * the page refuses, and the link stays usable for the right user. Guards against a link that reaches someone else
    * (through the model, a log or a forwarded message) being used to connect a credential to that user, and against a
    * user being tricked into entering their secret on another user's link. Set `false` only when users never sign in
-   * to this server in a browser, for example when tokens are issued by the client-credentials grant.
+   * to this server in a browser, for example when tokens are issued by the client-credentials grant. The connect pages
+   * then ask for a confirmation code instead (`confirmationCode` here, `authProvidersVault.confirmationCode` there).
    * @default true
    */
   requireSignedInBrowser?: boolean;
+
+  /**
+   * With `requireSignedInBrowser: false`, have the `this.credentials` connect page ask for a confirmation code, as the
+   * pages of `authProvidersVault` do: a client that shows pages or forms by elicitation (on a server with
+   * `elicitation: { enabled: true }`) shows the code to the user, and a wrong one uses one of the link's five attempts.
+   * Any other client gets no link from a tool's `authProviders`. `false` turns the code off, with a startup warning:
+   * whoever opens an unused link then connects a credential for its user. Where the signed-in browser binds the links,
+   * this page asks for no code.
+   * @default true
+   */
+  confirmationCode?: boolean;
 }
 
 /**

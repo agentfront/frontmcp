@@ -19,6 +19,7 @@ import {
   credentialUserOwner,
   InMemoryAuthorizationVault,
   isAnonymousSubject,
+  isPublicMode,
   isQualifiedUser,
   LazyCredentialLoader,
   secretFromEnv,
@@ -53,6 +54,7 @@ import {
   AuthProvidersConnect,
   clientAsksByFormElicitation,
   clientAsksByUrlElicitation,
+  noteUnboundConnectLinks,
   principalOf,
 } from './auth-providers.connect';
 import { CREDENTIAL_CACHE } from './credential-cache';
@@ -88,8 +90,8 @@ export interface AuthProvidersConnectSite {
   /** The origin a link names when the request that makes it has no URL (stdio, `createDirect()`) */
   fallbackOrigin: string;
   signingSecret: string;
-  /** `authProvidersVault.confirmationCode` */
-  confirmationCode: boolean;
+  /** `authProvidersVault.confirmationCode`; unset, links ask for a code where no browser binds them */
+  confirmationCode?: boolean;
   /** Whether the client of a request is asked to open a page by URL elicitation */
   asksByUrlElicitation: (ctx: FrontMcpContext) => boolean;
   /** Whether the client of a request can show the user a form elicitation */
@@ -393,16 +395,26 @@ function connectSiteOf(
   }
   const keyMaterial = secret ? new TextEncoder().encode(secret) : randomBytes(32);
   const port = scope.metadata.http?.port ?? defaultHttpPort();
+  const linksBoundToBrowser = () =>
+    (scope.auth as { requiresSignedInBrowser?: boolean } | undefined)?.requiresSignedInBrowser === true;
+  const signsUsersIn = scope.metadata.auth !== undefined && !isPublicMode(scope.metadata.auth);
+  if (signsUsersIn && !linksBoundToBrowser()) {
+    noteUnboundConnectLinks(
+      { option: 'authProvidersVault.confirmationCode', pages: 'The connect pages of authProvidersVault' },
+      options.confirmationCode,
+      scope.metadata,
+      logger,
+    );
+  }
   return {
     scopePath: scope.fullPath,
     fallbackOrigin: getPinnedPublicUrl() ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
-    confirmationCode: options.confirmationCode === true,
+    ...(options.confirmationCode !== undefined && { confirmationCode: options.confirmationCode }),
     asksByUrlElicitation: (ctx) => clientAsksByUrlElicitation(scope.notifications, ctx),
     asksByFormElicitation: (ctx) => clientAsksByFormElicitation(scope.notifications, ctx),
-    linksBoundToBrowser: () =>
-      (scope.auth as { requiresSignedInBrowser?: boolean } | undefined)?.requiresSignedInBrowser === true,
+    linksBoundToBrowser,
   };
 }
 

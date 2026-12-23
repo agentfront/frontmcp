@@ -93,6 +93,31 @@ describe('connectedCredentialOf', () => {
     expect(error.getPublicMessage()).toBe(`Connect billing to use run_workflow: ${CONNECT_URL}`);
   });
 
+  it('gives a page that asks for a confirmation code to the client alone, with its code', async () => {
+    const answer = {
+      connected: false,
+      key: 'billing',
+      resumeUrl: CONNECT_URL,
+      confirmation: { code: 'K7QM-2XRA', linkId: 'link-1' },
+      message: 'not connected',
+    };
+    const lookup = {
+      metadata: { name: 'run_workflow' },
+      tryGet: <T>(token: Token<T>) =>
+        (token === CREDENTIALS_ACCESSOR ? { requireConnect: async () => answer } : undefined) as T | undefined,
+    };
+
+    const error = await connectedCredentialOf('billing', lookup).catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(ToolCredentialsRequiredError);
+    if (!(error instanceof ToolCredentialsRequiredError)) return;
+    expect(error.urlElicitations()).toEqual([
+      expect.objectContaining({ url: CONNECT_URL, message: expect.stringContaining('K7QM-2XRA') }),
+    ]);
+    expect(error.publicData()).not.toHaveProperty('authUrl');
+    expect(error.getPublicMessage()).not.toContain('K7QM-2XRA');
+  });
+
   it('asks a caller who is not signed in to sign in, with no connect URL', async () => {
     const signInRequired = { connected: false, key: 'billing', resumeUrl: '', signInRequired: true, message: '' };
     const lookup = {

@@ -1,5 +1,6 @@
 import {
   anonymousScopesOf,
+  asksForConnectCode,
   assertionGrantAudience,
   AssertionGrantIssuerNotPinnedError,
   AuthoritiesContextBuilder,
@@ -142,6 +143,7 @@ import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
 import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
+import { noteUnboundConnectLinks } from '../vault/auth-providers.connect';
 import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';
 
 let wagModules: Promise<typeof import('../wag/wag-modules')> | undefined;
@@ -1367,14 +1369,27 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         vault: this.credentialVaultImpl,
         signingSecret,
         basePath,
+        asksForConnectCode: asksForConnectCode(this.options),
         userStoreIssuer: this.userStoreIssuer,
       }),
     );
+    this.noteUnboundCredentialLinks();
 
     // Install `this.credentials` on ExecutionContextBase (idempotent).
     installContextExtensions('credentials', [credentialsContextExtension]);
 
     this.logger.debug('SessionCredentialVault initialized; this.credentials enabled');
+  }
+
+  /** Says at startup what the links of the `this.credentials` page do where no signed-in browser binds them. */
+  private noteUnboundCredentialLinks(): void {
+    if (this.options.mode !== 'local' || this.requiresSignedInBrowser || !this.options.authenticate) return;
+    noteUnboundConnectLinks(
+      { option: 'auth.connect.confirmationCode', pages: 'The connect links of this.credentials' },
+      this.options.connect?.confirmationCode,
+      this.providers.getActiveScope().metadata,
+      this.logger,
+    );
   }
 
   /**

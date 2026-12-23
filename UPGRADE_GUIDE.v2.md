@@ -245,7 +245,7 @@ Find the entries of an area:
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                               |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219          |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224                                                                                                                      |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228                                                                                                             |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223                                                                                                                                                                   |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
@@ -2653,6 +2653,42 @@ takes an input that fits in a question of 8,192 characters.
 
 **Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
 
+#### BC2-228: A connect page that no signed-in browser binds asks for a confirmation code
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-228-a-connect-page-that-no-signed-in-browser-binds-asks-for-a-confirmation-code)
+
+**Applies when:** the server is in `transparent` or `static` mode, or sets `connect: { requireSignedInBrowser: false }`,
+and users connect credentials on the connect page of an `authProvidersVault` provider or of `this.credentials`:
+
+```bash
+rg -n "authProvidersVault|requireSignedInBrowser: false|requireConnect\(|mode:\s*['\"](transparent|static)" -g '!node_modules'
+```
+
+**Change:** the page asks for a code that the user's client shows by elicitation. Enable elicitation on the server:
+
+```ts
+elicitation: { enabled: true },
+```
+
+Where your clients show no elicitation, neither a page (`elicitation.url`) nor a form, they get no link. Nor do clients
+of protocol 2025-11-25 and older on a host that keeps no sessions (a web `fetch` handler, or
+`transport.protocol: 'stateless-api'`), which knows only what a 2026-07-28 client can show: serve them from a host with
+sessions, or keep the 1.x links there, and treat each one as a secret of its user:
+
+```ts
+authProvidersVault: { confirmationCode: false, providers: [/* ... */] },
+// the page of this.credentials
+auth: { mode: 'local', connect: { requireSignedInBrowser: false, confirmationCode: false } },
+```
+
+A tool that answers with the `resumeUrl` of `this.credentials.requireConnect()` lists the credential in its
+`authProviders` instead, which shows the code, or passes `confirmation.code` with the link to
+`ToolCredentialsRequiredError` as `confirmations`. Never return or log `confirmation` itself: a tool that passes on the
+whole answer leaves it out, as the property is not enumerable.
+
+**Verify:** a tool call without its credential asks the client to open the connect page, the message names a code such
+as `K7QM-2XRA`, and the page takes a value with that code. The startup log has no warning on confirmation codes.
+
 #### BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 
 **Package:** `@frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-231-parsecookies-and-getcookie-take-a-cookies-name-as-the-browser-sends-it)
@@ -3189,7 +3225,8 @@ Optional 2.0 features, none of which an upgrade needs. Turn them on in their own
   one entry per issuer and grant profile; `profile: 'id-jag'` takes enterprise identity assertions (ID-JAG, SEP-990).
   It needs a pinned issuer (`FRONTMCP_PUBLIC_URL` or `local.issuer`) or `allowedHosts`.
 - **Credentials:** several accounts per provider (`connections: true`, BC2-075), upstream revocation (`onRevoke`,
-  `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`, BC2-070), and DPoP
+  `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`,
+  `auth.connect.confirmationCode`, BC2-228), and DPoP
   (`auth.dpop`, BC2-080).
 - **Outbound requests:** `fetch.egress.strict` refuses requests whose connection can't be pinned to the checked
   addresses (behind a proxy, on a runtime without DNS) (BC2-028).
