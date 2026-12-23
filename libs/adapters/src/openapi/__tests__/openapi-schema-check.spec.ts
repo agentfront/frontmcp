@@ -193,13 +193,29 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, { id: 1, amount: 2, note: 3 })).toBe(false);
   });
 
-  it('leaves out a pattern isPatternUsable refuses, and matches the others', () => {
+  it('leaves out a pattern whose matching time can grow out of proportion to the value, and matches the others', () => {
     const schema = { properties: { a: { pattern: '^(a+)+$' }, b: { pattern: '^b' } } };
-    const { schema: check, unchecked } = compileSchemaCheck(schema, { isPatternUsable: (pattern) => pattern === '^b' });
+    const { schema: check, unchecked } = compileSchemaCheck(schema);
 
     expect(unchecked).toEqual(['/properties/a/pattern']);
     expect(checkValue(check, { a: 'x', b: 'b' }).ok).toBe(true);
     expect(checkValue(check, { b: 'x' }).ok).toBe(false);
+  });
+
+  it('matches a required name of any length with the patterns of property names', () => {
+    const name = 'x'.repeat(50_001);
+    const schema = { patternProperties: { '^x': {} }, additionalProperties: false, required: [name] };
+
+    expect(accepts(schema, { [name]: 1 })).toBe(true);
+    expect(accepts(schema, {})).toBe(false);
+  });
+
+  it('leaves out such a pattern of property names too, with the names it decides about', () => {
+    const schema = { patternProperties: { '^(a+)+$': {}, '^b': {} }, additionalProperties: false, required: ['ab'] };
+
+    expect(uncheckedSchemaKeywords(schema)).toEqual(['/patternProperties/^(a+)+$', '/additionalProperties']);
+    expect(accepts(schema, { ab: 1, c: 2 })).toBe(true);
+    expect(accepts(schema, { c: 2 })).toBe(false);
   });
 
   it('refuses a schema that is not JSON', () => {

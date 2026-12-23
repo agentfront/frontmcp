@@ -25,7 +25,6 @@ export {
   uncheckedSchemaKeywords,
   type CheckedValue,
   type SchemaCheck,
-  type SchemaCheckOptions,
   type SchemaProblem,
 } from './openapi.schema-check';
 export { OpenApiSpecPoller } from './openapi-spec-poller';

@@ -6,16 +6,16 @@ const SCHEME_AND_CREDENTIAL = /^([a-z][\w-]*)\s+(\S.*)$/is;
 
 /**
  * The value of a `name=value` part: in double quotes, where `\` escapes a character, in single ones, or up to a space or
- * one of the separators. The `=` a base64 text ends with begins none.
+ * one of the separators. The `=` a base64 text ends with begins none. A space after `=` belongs to some credentials and
+ * ends an empty value in others, and `&` separates the parts of some and is a character of a value in others: each
+ * reading counts.
  */
-const partValue = (space: string, separators: string): RegExp =>
-  new RegExp(`=${space}(?:"((?:[^"\\\\]|\\\\.)+)"|'([^']+)'|["']?([^\\s="'${separators}][^\\s${separators}]*))`, 'gs');
-
-/**
- * A space after `=` belongs to some credentials and ends an empty value in others, and `&` separates the parts of some
- * and is a character of a value in others: each reading counts.
- */
-const PART_VALUES = ['', '\\s+'].flatMap((space) => [partValue(space, ',;'), partValue(space, ',;&')]);
+const PART_VALUES = [
+  /=(?:"((?:[^"\\]|\\.)+)"|'([^']+)'|["']?([^\s="',;][^\s,;]*))/gs,
+  /=(?:"((?:[^"\\]|\\.)+)"|'([^']+)'|["']?([^\s="',;&][^\s,;&]*))/gs,
+  /=\s+(?:"((?:[^"\\]|\\.)+)"|'([^']+)'|["']?([^\s="',;][^\s,;]*))/gs,
+  /=\s+(?:"((?:[^"\\]|\\.)+)"|'([^']+)'|["']?([^\s="',;&][^\s,;&]*))/gs,
+];
 
 /**
  * The texts an answer can repeat a request's credentials as: each whole value, what follows its scheme, the user name

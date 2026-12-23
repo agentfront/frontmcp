@@ -221,6 +221,7 @@ describe('the body of a request', () => {
     it.each<[string, object | undefined]>([
       ['', undefined],
       [' with an encoding', { extra: { contentType: 'text/plain' } }],
+      [' with a style', { extra: { style: 'form', explode: true } }],
     ])('can add a list of files to a multipart body%s, one part for each', async (_case, encoding) => {
       const files = [new File(['one'], '1.txt', { type: 'text/csv' }), new Uint8Array([50]), new Blob(['three'])];
       const { sent } = await call(
@@ -234,6 +235,17 @@ describe('the body of a request', () => {
       expect(form.get('title')).toBe('a');
       expect(await Promise.all(sentFiles.map((file) => file.text()))).toEqual(['one', '2', 'three']);
       expect([sentFiles[0].name, sentFiles[0].type]).toEqual(['1.txt', 'text/csv']);
+    });
+
+    it.each([{}, { style: 'form' }])('sends the headers an encoding with %j gives a list of files', async (style) => {
+      const headers = { 'x-part': { schema: { const: 'raw' } } };
+      const { sent } = await call(
+        { mediaType: 'multipart/form-data', encoding: { extra: { ...style, headers } } },
+        { title: 'a' },
+        { bodyMapper: () => ({ extra: [new Blob(['one']), new Blob(['two'])] }) },
+      );
+
+      expect(sent.body.toString().match(/^x-part: raw\r$/gim) ?? []).toHaveLength(2);
     });
 
     it.each<[string, () => unknown]>([

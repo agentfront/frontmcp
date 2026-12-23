@@ -626,7 +626,8 @@ body when the call gives none of its fields.
 An Encoding Object sets the `contentType`, or the `style` and `explode`, of a field of a form. A field that is `null` is
 left out of a form, and a line break in a part of a multipart body is sent as CRLF. The adapter sends a file when
 `bodyMapper` or an `inputTransforms` entry returns a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer` for the field of
-a multipart body, or a list of them, which is one part for each; a value from the model is always sent as text.
+a multipart body, or a list of them, which is one part for each, also where its Encoding Object has a `style`; a value
+from the model is always sent as text.
 `maxRequestSize` counts the bytes that are sent, with the boundaries and files of a multipart body.
 
 `bodyMapper` gets the body before it is written: an object of its fields, or the list or text that is the whole body. It
