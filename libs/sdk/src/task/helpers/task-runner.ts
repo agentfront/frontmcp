@@ -22,6 +22,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { runRequestExclusive } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
+import { runningMrtrExchange } from '../../context/frontmcp-context-storage';
 import { failureOf, isInputRequired } from '../../errors/mcp-answer';
 import { carriedValuesIn } from '../../transport/mcp-20260728/request-state';
 import type { TaskStore } from '../store';
@@ -138,6 +139,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       }
       outcome = failedRunOutcome(err, cleanedRequestParams, logger);
     }
+    await runningMrtrExchange()?.end?.();
 
     const updated = await store.update(taskId, sessionId, {
       ...endOfRun(outcome),

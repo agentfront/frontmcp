@@ -427,7 +427,8 @@ export abstract class ToolContext<
    * ```
    */
   protected async sample(options: SampleOptions): Promise<SampleResult> {
-    return performSample(this.tryGetContext(), options);
+    const entryName = this._toolNameInternal ?? this.toolName;
+    return performSample(this.tryGetContext(), options, { entryName, logger: this.logger });
   }
 
   /**

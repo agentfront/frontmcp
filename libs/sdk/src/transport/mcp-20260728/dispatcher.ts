@@ -487,10 +487,12 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
       if (created) return { kind: 'result', result: decorate(buildCreateTaskResult(created)) };
     }
 
+    await exchange.end();
     return { kind: 'result', result: decorate(raw) };
   } catch (error) {
     // The calls still at work beside the one that asked: what they carry is in the answer
     if (isInterimSignal(error)) await error.settle?.();
+    await exchange.end();
     if (isUploadRequired(error)) {
       return method === 'tools/call'
         ? { kind: 'result', result: decorate(buildUploadRequiredResult(error)) }

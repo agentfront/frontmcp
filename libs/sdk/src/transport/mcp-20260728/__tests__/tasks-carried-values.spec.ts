@@ -17,6 +17,9 @@ const TASKS = { extensions: { 'io.modelcontextprotocol/tasks': {} }, elicitation
 const HEADERS = { authorization: 'Bearer sk-tasks-carried-0001' };
 const VALUE_NAME = 'spec.rounds';
 
+/** How many requests, or tasks, said that they are over. */
+let ended = 0;
+
 /** Asks twice, and carries how many times it ran. */
 @Tool({ name: 'count_rounds', inputSchema: {}, execution: { taskSupport: 'optional' } })
 class CountRoundsTool extends ToolContext {
@@ -24,6 +27,7 @@ class CountRoundsTool extends ToolContext {
     const exchange = this.tryGetContext()?.getMrtrExchange();
     const seen = exchange?.carried?.(VALUE_NAME) ?? '';
     exchange?.carry?.(VALUE_NAME, `${seen}x`);
+    exchange?.beforeEnd?.(async () => (ended += 1));
     await this.elicit('First question?', z.object({ ok: z.boolean() }));
     await this.elicit('Second question?', z.object({ ok: z.boolean() }));
     return { seen };
@@ -40,6 +44,7 @@ class AskBesideWorkTool extends ToolContext {
       await new Promise((resolve) => setTimeout(resolve, 20));
       exchange.carry?.(VALUE_NAME, 'worked');
     });
+    exchange?.beforeEnd?.(async () => (ended += 1));
     await this.elicit('First question?', z.object({ ok: z.boolean() }));
     return { seen };
   }
@@ -90,10 +95,11 @@ describe('the values a task carries over its requests for input', () => {
     const taskId = created.task?.taskId;
     if (!taskId) throw new Error(`no task was created: ${JSON.stringify(created)}`);
 
+    ended = 0;
     const answered = new Set<string>();
     let task = await settledTask(taskId, answered);
     for (let round = 0; round < rounds; round++) {
-      expect(task.status).toBe('input_required');
+      expect([task.status, ended]).toEqual(['input_required', 0]);
       expect(JSON.stringify(task)).not.toContain(VALUE_NAME);
       const keys = Object.keys(task.inputRequests ?? {});
       keys.forEach((key) => answered.add(key));
@@ -104,17 +110,21 @@ describe('the values a task carries over its requests for input', () => {
 
     expect(task.status).toBe('completed');
     expect(task.result?.structuredContent).toEqual({ seen });
+    expect(ended).toBe(1);
   });
 
   it('are in the answer to a request without a task, too', async () => {
     const call = { name: 'ask_beside_work', arguments: {} };
     const withoutTasks = { elicitation: TASKS.elicitation };
+    ended = 0;
     const asked = (await send('tools/call', call, withoutTasks)) as { requestState?: string };
+    expect(ended).toBe(0);
     const inputResponses = { 'elicitation-1': { action: 'accept', content: { ok: true } } };
 
     const retry = { ...call, requestState: asked.requestState, inputResponses };
     const answered = (await send('tools/call', retry, withoutTasks)) as TaskWire['result'];
 
     expect(answered?.structuredContent).toEqual({ seen: 'worked' });
+    expect(ended).toBe(1);
   });
 });
