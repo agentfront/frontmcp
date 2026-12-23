@@ -86,6 +86,13 @@ describe('DcrClientRegistry', () => {
       expect(registry.isRedirectUriAllowed('https://anything.example.com/cb')).toBe(true);
     });
 
+    it('allows nothing with an empty allowlist', () => {
+      const registry = new DcrClientRegistry({ allowedRedirectUris: [] });
+      expect(registry.hasRedirectAllowlist()).toBe(true);
+      expect(registry.isRedirectUriAllowed('https://app.example.com/callback')).toBe(false);
+      expect(registry.isRegistrableRedirectUri('http://127.0.0.1:5555/callback')).toBe(false);
+    });
+
     it('enforces an exact-match allowlist', () => {
       const registry = new DcrClientRegistry({
         allowedRedirectUris: ['https://app.example.com/callback'],
@@ -173,6 +180,12 @@ describe('DcrClientRegistry', () => {
       const registry = new DcrClientRegistry({});
       expect(registry.hasClientIdAllowlist()).toBe(false);
       expect(registry.isClientIdAllowed('any-client')).toBe(true);
+    });
+
+    it('allows nothing with an empty allowlist', () => {
+      const registry = new DcrClientRegistry({ allowedClientIds: [] });
+      expect(registry.hasClientIdAllowlist()).toBe(true);
+      expect(registry.isClientIdAllowed('any-client')).toBe(false);
     });
 
     it('enforces the configured allowlist', () => {

@@ -302,18 +302,18 @@ const cimdService = new CimdService(logger, {
 
 ### Configuration Options
 
-| Option                              | Default               | Description                                  |
-| ----------------------------------- | --------------------- | -------------------------------------------- |
-| `enabled`                           | `true`                | Enable CIMD support                          |
-| `cache.defaultTtlMs`                | `3600000` (1 hour)    | Default cache TTL when no headers present    |
-| `cache.maxTtlMs`                    | `86400000` (24 hours) | Maximum TTL even if server suggests longer   |
-| `cache.minTtlMs`                    | `60000` (1 minute)    | Minimum TTL even if server suggests shorter  |
-| `security.blockPrivateIPs`          | `true`                | Block private/internal IP addresses          |
-| `security.allowedDomains`           | `undefined`           | If set, only these domains can host CIMD     |
-| `security.blockedDomains`           | `undefined`           | These domains cannot host CIMD               |
-| `security.warnOnLocalhostRedirects` | `true`                | Log warning for localhost-only redirect URIs |
-| `network.timeoutMs`                 | `5000` (5s)           | Request timeout                              |
-| `network.maxResponseSizeBytes`      | `65536` (64KB)        | Maximum response body size                   |
+| Option                              | Default               | Description                                                          |
+| ----------------------------------- | --------------------- | -------------------------------------------------------------------- |
+| `enabled`                           | `true`                | Enable CIMD support                                                  |
+| `cache.defaultTtlMs`                | `3600000` (1 hour)    | Default cache TTL when no headers present                            |
+| `cache.maxTtlMs`                    | `86400000` (24 hours) | Maximum TTL even if server suggests longer                           |
+| `cache.minTtlMs`                    | `60000` (1 minute)    | Minimum TTL even if server suggests shorter                          |
+| `security.blockPrivateIPs`          | `true`                | Block private/internal IP addresses                                  |
+| `security.allowedDomains`           | `undefined`           | If set, only these domains can host CIMD; an empty list permits none |
+| `security.blockedDomains`           | `undefined`           | These domains cannot host CIMD                                       |
+| `security.warnOnLocalhostRedirects` | `true`                | Log warning for localhost-only redirect URIs                         |
+| `network.timeoutMs`                 | `5000` (5s)           | Request timeout                                                      |
+| `network.maxResponseSizeBytes`      | `65536` (64KB)        | Maximum response body size                                           |
 
 ## Client Metadata Document Format
 

@@ -539,13 +539,13 @@ export interface LocalDcrConfig {
   /**
    * Redirect-URI allowlist (exact match or simple `*` glob). When set, both DCR
    * registrations and `/oauth/authorize` reject a `redirect_uri` not on the
-   * list. When unset, no redirect_uri allowlist is enforced.
+   * list, and an empty list permits none. When unset, no redirect_uri allowlist is enforced.
    */
   allowedRedirectUris?: string[];
   /**
    * Client-id allowlist. When set, only these ids may register or be used at
-   * `/oauth/authorize` (CIMD URL client ids are exempt). When unset, any id is
-   * accepted subject to the other checks.
+   * `/oauth/authorize` (CIMD URL client ids are exempt); an empty list permits none.
+   * When unset, any id is accepted subject to the other checks.
    */
   allowedClientIds?: string[];
   /**
