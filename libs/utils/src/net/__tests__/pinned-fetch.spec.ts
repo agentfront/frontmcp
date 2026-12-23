@@ -96,6 +96,16 @@ describe('pinnedFetch', () => {
     ]);
   });
 
+  it('sends a body of bytes as it is, with its length', async () => {
+    const body = new TextEncoder().encode('é, 日');
+
+    await (await pinnedFetch(LOOPBACK)(`http://api.pinned.test:${port}/`, { method: 'PUT', body })).text();
+
+    expect(received[0].body).toBe('é, 日');
+    expect(received[0].headers['content-length']).toBe('7');
+    expect(received[0].headers['content-type']).toBeUndefined();
+  });
+
   it('does not look the hostname up again', async () => {
     const lookup = jest.spyOn(dns, 'lookup');
 
