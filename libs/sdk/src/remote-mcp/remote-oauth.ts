@@ -1,11 +1,12 @@
 import { providerAddressProblem } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
-import { base64Encode } from '@frontmcp/utils';
+import { base64Encode, readTextWithLimit } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
+import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp-stateless.client';
+import { remoteUrlForLog } from '../utils/remote-url';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
-import { remoteUrlForLog } from '../utils/remote-url';
 
 /** The client credentials a remote app authenticates with (`remoteAuth: { mode: 'oauth', clientId, clientSecret }`). */
 export interface RemoteOAuthClientCredentials {
@@ -108,7 +109,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     }
 
     const response = await fetch(endpoint.url, { method: 'POST', headers, body: body.toString(), redirect: 'error' });
-    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const answer = ((await readJson(response)) ?? {}) as Record<string, unknown>;
     if (!response.ok || typeof answer['access_token'] !== 'string') {
       const reason = typeof answer['error'] === 'string' ? `: ${answer['error']}` : '';
       throw new RemoteAuthError(this.appId, `the token endpoint answered HTTP ${response.status}${reason}`);
@@ -220,6 +221,15 @@ export function wellKnownUrls(url: URL, name: string): URL[] {
   return path ? [new URL(`/.well-known/${name}${path}`, url.origin), root] : [root];
 }
 
+/** The JSON value of an answer; undefined when it is not JSON, or larger than 16 MiB. */
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await readTextWithLimit(response, DEFAULT_MAX_RESPONSE_BYTES));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The JSON object of the first of `urls` that answers with one that `accept` takes. */
 export async function firstJson(
   urls: URL[],
@@ -232,7 +242,7 @@ export async function firstJson(
       await response.body?.cancel().catch(() => undefined);
       continue;
     }
-    const json: unknown = await response.json().catch(() => undefined);
+    const json = await readJson(response);
     if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
       return json as Record<string, unknown>;
     }

@@ -42,6 +42,8 @@ import {
   UnsupportedTransportTypeError,
 } from '../errors/transport.errors';
 import { isCredentialName } from '../scope/flows/request-log.redaction';
+import { remoteUrlForLog } from '../utils/remote-url';
+import { withAnswerLimit } from './answer-limit';
 import type {
   McpCapabilityChangeCallback,
   McpCapabilityChangeEvent,
@@ -67,7 +69,6 @@ import {
   type RemoteRequestScopes,
   type RemoteTokenSource,
 } from './remote-request-headers';
-import { remoteUrlForLog } from '../utils/remote-url';
 import { RemoteWagTokenSource } from './remote-wag';
 import {
   CircuitBreakerManager,
@@ -1304,7 +1305,7 @@ export class McpClientService {
     const { transportType, url } = request;
     const options = {
       requestInit: headers ? { headers } : undefined,
-      fetch: this.remoteFetchOf(request, headers, requestScopes),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
     };
 
     switch (transportType) {
@@ -1337,7 +1338,7 @@ export class McpClientService {
   ): Transport {
     return new SSEClientTransport(new URL(request.url), {
       requestInit: headers ? { headers } : undefined,
-      fetch: this.remoteFetchOf(request, headers, requestScopes),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
     });
   }
 

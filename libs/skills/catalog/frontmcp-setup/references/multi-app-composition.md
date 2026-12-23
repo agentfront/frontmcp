@@ -181,6 +181,8 @@ The breaker, `/readyz` and the reconnect after 3 failures count the tries that t
 
 When a call to a remote fails, the client reads that it failed (`Remote tool "<tool>" on "<app>" failed`), and the server log has the remote's answer or the network error as `cause` (since 2.0). The text of a JSON-RPC `-32602` (invalid params) error is passed on, since it says how to correct the call, and so is a tool result with `isError`. Where one of them repeats a credential the gateway sent, it holds `[REDACTED]`. A `mapped` mapper that throws a `PublicMcpError` has its message passed on; any other error is in the log only.
 
+The gateway reads at most 16 MiB of one answer of a remote, or of one event of an event stream, on every protocol revision (up to 1.x only on 2026-07-28); a longer one ends the connection and the call fails. The metadata and token answers that `remoteAuth` modes `oauth` and `wag` read have the same limit.
+
 Remote tools keep their `title` and `outputSchema` in `tools/list`, and remote resources, resource templates and prompts their `title`.
 
 Each remote tool, resource, resource template and prompt is listed once; when `cacheTTL` expires the gateway re-reads the remote's lists and replaces what it proxied before (dropped entries disappear, nothing is duplicated).
