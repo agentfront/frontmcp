@@ -876,6 +876,9 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const webRequest = req[ServerRequestTokens.webRequest] as Request | undefined;
     if (!webRequest) return; // Node/Express path — defer to the Node handle stages.
 
+    // One message per request, as on the Node hosts; the transport would run a whole batch as one request
+    if (Array.isArray(request.body)) this.respond(this.refusal(new InvalidMcpRequestError()));
+
     try {
       const webCtx = req[ServerRequestTokens.webCtx] as { waitUntil?(promise: Promise<unknown>): void } | undefined;
 

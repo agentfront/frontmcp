@@ -127,6 +127,30 @@ describe('web-fetch handler: client mistakes are answered without server errors'
     expect(loggedLines(consoleError)).toEqual([]);
   });
 
+  it.each([
+    ['', 'one message'],
+    ['2025-11-25', 'two messages'],
+  ])('answers an array of messages with Invalid Request (protocol version %p, %s)', async (version, label) => {
+    const runsBefore = toolRuns;
+    const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'count_runs', arguments: {} } };
+
+    const response = await server.handler(
+      new Request('http://localhost/', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(version && { 'mcp-protocol-version': version }),
+        },
+        body: JSON.stringify(label === 'one message' ? [call] : [call, { ...call, id: 2 }]),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: -32600 } });
+    expect(toolRuns).toBe(runsBefore);
+  });
+
   it('records no client details for the session a Worker never registers on a legacy initialize', async () => {
     const response = await server.handler(
       new Request('http://localhost/', {
