@@ -4,13 +4,13 @@
  * A path value cannot contain `/` or `\`: the call fails with INVALID_PATH_PARAMETER and the API gets no request.
  * With `allowPathSlashes: true` a `/` is sent as `%2F`; a `\` and an empty, `.` or `..` segment are still refused.
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { OpenapiAdapter } from '@frontmcp/adapters';
 import { create } from '@frontmcp/sdk';
 import { expect, McpTestClient, MockAPIServer, TestServer, type MockRequest } from '@frontmcp/testing';
+import { mkdtemp, rm, writeFile } from '@frontmcp/utils';
 
 const spec = {
   openapi: '3.0.0',
