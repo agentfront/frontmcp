@@ -124,12 +124,12 @@ describe.each([
     it('opens sessions on both instances whose keys land on different masters', async () => {
       const [a, b] = nodes;
       const sessions = await Promise.all(
-        Array.from({ length: 6 }, (_, i) => initializeSession((i % 2 === 0 ? a : b).info.baseUrl)),
+        Array.from({ length: 16 }, (_, i) => initializeSession((i % 2 === 0 ? a : b).info.baseUrl)),
       );
       const slots = await Promise.all(
         sessions.map(async (id) => Number(await redis.cluster('KEYSLOT', `mcp:session:${id}`))),
       );
-      // Six random session ids almost surely span more than one of the three masters' slot ranges
+      // Sixteen random session ids almost surely span more than one of the three masters' slot ranges
       expect(new Set(slots.map((slot) => Math.min(2, Math.floor(slot / 5461)))).size).toBeGreaterThan(1);
 
       for (const [i, sessionId] of sessions.entries()) {

@@ -30,4 +30,26 @@ describe('TestServer early exit', () => {
     expect(failure).toContain('exited unexpectedly with code 1');
     expect(failure).toContain('refused: the last line');
   }, 30_000);
+
+  it('starts again on another port when localhost may reach another process', async () => {
+    const script = path.join(dir, 'taken-once.js');
+    const ports = path.join(dir, 'ports');
+    fs.writeFileSync(
+      script,
+      `const fs = require('node:fs');
+const port = Number(process.env.PORT);
+const first = !fs.existsSync(${JSON.stringify(ports)});
+fs.appendFileSync(${JSON.stringify(ports)}, port + '\\n');
+if (first) console.warn('[frontmcp] another process listens on ::1:' + port + ', so a browser that opens http://localhost:' + port + ' may reach it instead: this server answers http://127.0.0.1:' + port + ' only.');
+require('node:http').createServer((req, res) => res.writeHead(first ? 403 : 200).end()).listen(port, '127.0.0.1');
+`,
+    );
+
+    const server = await TestServer.start({ command: `node ${script}`, startupTimeout: 20_000 });
+    await server.stop();
+
+    const [taken, used] = fs.readFileSync(ports, 'utf8').trim().split('\n').map(Number);
+    expect(used).toBe(server.info.port);
+    expect(used).not.toBe(taken);
+  }, 60_000);
 });
