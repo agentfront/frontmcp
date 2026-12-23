@@ -249,7 +249,7 @@ Find the entries of an area:
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                              |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-255                                                                                                                               |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                              |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                                                              |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-257                                                                                                                                                                                     |
 | Skills                                                         | BC2-008                                                                                                                                                                                                                                           |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                                                     |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                |
@@ -3001,6 +3001,21 @@ a health check on the machine uses, such as `127.0.0.1:3000`, and set `allowedOr
 
 **Verify:** a request through the proxy and a local health check are answered as before, and no answer is
 `403 {"error":"Forbidden","message":"Invalid Host header"}` or `"Invalid X-Forwarded-Host header"`.
+
+#### BC2-257: The server's own resources serve a URI before a remote server's
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-257-the-servers-own-resources-serve-a-uri-before-a-remote-servers)
+
+**Applies when:** the server has an `App.remote()` app or a `Resource.remote()` entry, and a resource or template of its own whose URI the
+remote server lists too:
+
+```bash
+rg -n "(App|app|Resource)\.remote\(" -g '!node_modules'
+```
+
+**Change:** nothing, when the server's own resource is the one to serve. Else remove the local resource, or give it another URI.
+
+**Verify:** `resources/list` names one resource for each URI, and `resources/read` answers with the content of the one you expect.
 
 ### Removals
 

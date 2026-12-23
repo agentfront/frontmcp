@@ -4,6 +4,7 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult } from '../../../common/interfaces';
+import { serveOnly } from '../../../resource/resource-precedence';
 import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
@@ -119,3 +120,5 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
     };
   }
 }
+
+serveOnly(Sep2640SkillFileResource, (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined);

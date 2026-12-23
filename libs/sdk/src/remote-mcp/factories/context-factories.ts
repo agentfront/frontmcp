@@ -11,6 +11,7 @@ import { type Type } from '@frontmcp/di';
 import type { CallToolResult, GetPromptResult, ReadResourceResult } from '@frontmcp/protocol';
 
 import { PromptContext, ResourceContext, ToolContext, type ToolInputType, type ToolOutputType } from '../../common';
+import { markRemoteContext } from '../../resource/resource-precedence';
 import type { McpClientService } from '../mcp-client.service';
 
 /**
@@ -49,12 +50,14 @@ export function createRemoteResourceContextClass<Params extends Record<string, a
   mcpClient: McpClientService,
   remoteAppId: string,
 ): Type<ResourceContext<Params, ReadResourceResult>> {
-  return class DynamicRemoteResourceContext extends ResourceContext<Params, ReadResourceResult> {
-    async execute(uri: string, _params: Params): Promise<ReadResourceResult> {
-      const authContext = { authInfo: this.getAuthInfo() };
-      return mcpClient.readResource(remoteAppId, uri, authContext);
-    }
-  } as Type<ResourceContext<Params, ReadResourceResult>>;
+  return markRemoteContext(
+    class DynamicRemoteResourceContext extends ResourceContext<Params, ReadResourceResult> {
+      async execute(uri: string, _params: Params): Promise<ReadResourceResult> {
+        const authContext = { authInfo: this.getAuthInfo() };
+        return mcpClient.readResource(remoteAppId, uri, authContext);
+      }
+    } as Type<ResourceContext<Params, ReadResourceResult>>,
+  );
 }
 
 /**

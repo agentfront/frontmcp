@@ -3911,3 +3911,25 @@ http.createServer(listener).listen(3000, '127.0.0.1');
 ```
 
 **Automatic fix:** no
+
+## BC2-257: The server's own resources serve a URI before a remote server's
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a resource URI that two apps name is served by the app that `apps` lists first, and a resource's exact URI before any template. In 2.0 the resources and templates of the server's own apps (local and npm apps, and the server's skills) serve a URI before those of an `App.remote()` app or a `Resource.remote()` entry, in any order; the remote resource is then not in `resources/list`. Unchanged: the URIs that only a remote server names, and the order between two local or two remote apps. To change: to serve the remote server's resource, remove or rename the local resource or template that matches its URI.
+
+**Before:**
+
+```typescript
+// 1.x: 'docs://policy' of both is the partner's, listed first
+apps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];
+```
+
+**After:**
+
+```typescript
+// 2.0: 'docs://policy' of both is that of DocsApp, in any order
+apps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];
+```
+
+**Automatic fix:** no

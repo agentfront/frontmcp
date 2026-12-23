@@ -28,6 +28,7 @@ import ResourceTemplatesListFlow from './flows/resource-templates-list.flow';
 import ResourcesListFlow from './flows/resources-list.flow';
 import SubscribeResourceFlow from './flows/subscribe-resource.flow';
 import UnsubscribeResourceFlow from './flows/unsubscribe-resource.flow';
+import { isRemoteResource, keepsUri } from './resource-precedence';
 import { ResourceEmitter, type ResourceChangeEvent } from './resource.events';
 import { ResourceInstance } from './resource.instance';
 import { DEFAULT_RESOURCE_EXPORT_OPTS, type IndexedResource, type ResourceExportOptions } from './resource.types';
@@ -408,7 +409,7 @@ export default class ResourceRegistry extends RegistryAbstract<
   }
 
   /**
-   * Find the resource template that serves a URI template: the first one registered for it
+   * Find the resource template that serves a URI template: the first one registered for it, a remote server's last
    */
   findByUriTemplate(uriTemplate: string): ResourceEntry | undefined {
     return this.byUriTemplate.get(uriTemplate)?.instance;
@@ -419,7 +420,7 @@ export default class ResourceRegistry extends RegistryAbstract<
    */
   matchTemplateByUri(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined {
     // Try each template resource; one another app registered first is never served
-    for (const row of this.listAllIndexed()) {
+    for (const row of this.listInServingOrder()) {
       if (!row.isTemplate || (row.uriTemplate && this.findByUriTemplate(row.uriTemplate) !== row.instance)) continue;
 
       const match = row.instance.matchUri(uri);
@@ -433,21 +434,31 @@ export default class ResourceRegistry extends RegistryAbstract<
   /**
    * Find a resource by URI - tries exact match first, then template matching.
    * A URI that spells a resource's own URI another way (percent-encoded, upper-case scheme) finds that resource.
+   * A remote server's resource serves the URI only when no other resource or template does.
    */
   findResourceForUri(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined {
-    // Try exact URI match first
-    const exact = this.findByUri(uri) ?? this.findByDecodedUri(uri);
-    if (exact) {
-      return { instance: exact, params: {} };
-    }
+    const named = [this.findByUri(uri), this.findByDecodedUri(uri)].filter((entry) => entry !== undefined);
+    const exact = named.find((entry) => !isRemoteResource(entry)) ?? named[0];
+    if (exact && !isRemoteResource(exact)) return { instance: exact, params: {} };
 
-    // Try template matching
-    return this.matchTemplateByUri(uri);
+    const matched = this.matchTemplateByUri(uri);
+    if (!exact) return matched;
+    const isKept = matched && keepsUri(matched.instance, this.providers.getActiveScope(), uri, matched.params);
+    return isKept ? matched : { instance: exact, params: {} };
   }
 
   /** Internal snapshot of effective indexed rows (locals + adopted). */
   listAllIndexed(): IndexedResource[] {
     return [...this.localRows, ...[...this.adopted.values()].flat()];
+  }
+
+  /** The effective rows as they serve a URI that several of them match: those of remote servers come last. */
+  private listInServingOrder(): IndexedResource[] {
+    const rows = this.listAllIndexed();
+    return [
+      ...rows.filter((row) => !isRemoteResource(row.instance)),
+      ...rows.filter((row) => isRemoteResource(row.instance)),
+    ];
   }
 
   /** List all instances (locals + adopted). */
@@ -492,8 +503,10 @@ export default class ResourceRegistry extends RegistryAbstract<
 
       const on = `${r.ownerKey}:${r.baseName}`;
       if (!this.byOwnerAndName.has(on)) this.byOwnerAndName.set(on, r);
+    }
 
-      // Index by URI or URI template; the first entry registered for one is the one served
+    // Index by URI or URI template; the first entry in the serving order is the one served
+    for (const r of this.listInServingOrder()) {
       const uriIndex = r.isTemplate ? this.byUriTemplate : this.byUri;
       const uriKey = r.isTemplate ? r.uriTemplate : r.uri;
       if (!uriKey) continue;
