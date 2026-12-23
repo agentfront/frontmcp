@@ -1,12 +1,14 @@
 // file: plugins/plugin-codecall/src/security/codecall-discovery-authorities.ts
 
 import {
+  authoritiesHiding,
   FrontMcpContextStorage,
   isEntryEnabled,
   switchesOf,
   type FrontMcpContext,
   type SwitchedEntry,
   type SwitchesScope,
+  type ToolEntry,
 } from '@frontmcp/sdk';
 
 import { callNamesOf } from './codecall-tool-policy';
@@ -93,6 +95,20 @@ export async function toolsWithheldFromCaller(scope: unknown, authInfo: unknown)
     toolsSwitchedOff(scope, requestContextOf(scope)),
   ]);
   return new Set([...byAuthorities, ...bySwitches]);
+}
+
+/**
+ * Why the tool's `authorities` hide it from this caller, also with these arguments, as `tools/call` judges it: CodeCall
+ * answers for it as for no such tool. Undefined where the caller may call it, or `authorities.scopeMapping` names the
+ * scopes that would let them, which the refused call says.
+ */
+export function hidingFromCaller(
+  caller: { scope: unknown; authInfo: unknown },
+  tool: ToolEntry,
+  args: Record<string, unknown> | undefined,
+): Promise<string | undefined> {
+  type Gate = Parameters<typeof authoritiesHiding>;
+  return authoritiesHiding(caller.scope as Gate[0], tool, (caller.authInfo ?? {}) as Gate[2], args ?? {});
 }
 
 /** The skills whose `authorities` let this caller discover them, read with `extra.user` as `user`, as skill listings do. */

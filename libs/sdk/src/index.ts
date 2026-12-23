@@ -809,8 +809,9 @@ export type { HookGatedEntry } from './hooks/hook-coverage';
 // The tool a name reaches, as tools/call finds it, and whether a tool is for its MCP Apps page only
 export { lookupTool } from './common/utils/tool-lookup.utils';
 export { isAppOnlyTool } from './tool/ui/app-only-tools';
-// For FrontMCP's own plugins: whether a tool's `authorities` refuse a caller, for one call or whatever its arguments are
-export { isToolRefusedTo } from './tool/tool-call-gate';
+// For FrontMCP's own plugins, as the tools/call gate judges it: why a tool's `authorities` hide it from a caller, and
+// whether they refuse the caller, for one call or whatever its arguments are
+export { authoritiesHiding, isToolRefusedTo } from './tool/tool-call-gate';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Built-in Plugins

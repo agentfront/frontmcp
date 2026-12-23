@@ -31,6 +31,7 @@ import {
   isJudgedTool,
   type CodeCallToolAccess,
 } from '../security';
+import { hidingFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
 import { reachedToolOf, toolNoLongerAllowed } from './allowed-tools';
@@ -141,12 +142,15 @@ export default class InvokeTool extends ToolContext {
     const access = { directCall: true, surface: getCallSurface() };
     const config = this.get(CodeCallConfig);
     const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, config, toolName, access);
-    if (!decision.allowed) {
+    const refuse = (reason: string) => {
       // The real reason is audited server-side even though the response deliberately does not
       // carry it -- the generic message above is what keeps this from being an existence oracle.
-      audit?.logSecurityAccessDenied(executionId, toolName, decision.reason);
+      audit?.logSecurityAccessDenied(executionId, toolName, reason);
       return notAvailable(toolName);
-    }
+    };
+    if (!decision.allowed) return refuse(decision.reason);
+    const hiding = await hidingFromCaller(this, decision.entry, input.input);
+    if (hiding !== undefined) return refuse(hiding);
 
     // This call is a run of the one-call script it stands for: a person's answers that come with the client's retry
     // are for this call only, once, and a later round of the request gets what the approved call answered

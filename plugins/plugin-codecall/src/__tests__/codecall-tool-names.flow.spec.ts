@@ -240,6 +240,39 @@ describe('CodeCall: two apps with a tool of one name, one of them left out', () 
   });
 });
 
+describe('CodeCall: the tools a caller is offered', () => {
+  it('are the methods of a namespace in their scripts', async () => {
+    const tools = [
+      toolOf('ops', 'reports.read', 'Reads a report'),
+      toolOf('ops', 'reports.publish', 'Publishes a report', { enabled: false }),
+      toolOf('ops', 'reports.annotate', 'Annotates a report', { availableWhen: { surface: ['agent'] } }),
+    ];
+    const client = await clientOf(serverOf([appOf('ops', tools)]));
+
+    expect(await runScript(client, 'return Object.keys(reports);')).toEqual(['read']);
+    expect(await runScript(client, 'return (await reports.read({})).ran;')).toBe('reports.read');
+  });
+
+  it('leave out one their authorities hide: CodeCall answers for it as for no such tool', async () => {
+    const authorities = 'auditor';
+    const client = await clientOf(
+      serverOf([appOf('ops', [toolOf('ops', 'ledger', 'Reads the ledger', { authorities })])], {
+        authorities: {
+          claimsMapping: { roles: 'roles' },
+          profiles: { auditor: { roles: { any: ['auditor'] } } },
+        },
+      }),
+    );
+    const script = "return (await callTool('ledger', {}, { throwOnError: false })).error.code;";
+
+    expect(await client.callTool('codecall.invoke', { tool: 'ledger', input: {} })).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringMatching(/^Tool "ledger" is not available\./) }],
+    });
+    expect(await runScript(client, script)).toBe('ACCESS_DENIED');
+  });
+});
+
 describe('CodeCall: a tool of a lazy app', () => {
   it('runs on its first call, which loads the app', async () => {
     const VaultApp = appOf('vault', [toolOf('vault', 'list_secrets', 'Lists the names of the secrets')]);

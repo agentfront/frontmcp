@@ -104,6 +104,14 @@ CodeCall's tools are the model's, so a tool for the MCP Apps page only (`_meta: 
 searched, described or called through CodeCall in any mode, also with `enabledInCodeCall: true`, and
 `codecall.searchSkills` leaves it out of a skill's `tools`. Name both to offer it to both: `visibility: ['model', 'app']`.
 
+A script gets the tools its caller is offered. A tool that the caller's `authorities`, its `enabled` or its
+`availableWhen` keeps from the caller is no method of a namespace, so `Object.keys(reports)` lists the others. A tool the
+caller's authorities hide is answered as a name that reaches no tool, by `callTool()` and by `codecall.invoke`, as
+`tools/call` answers it; where `authorities.scopeMapping` names the scopes that would let the caller call it, the refusal
+stays and names the tool. A tool whose rule reads its arguments is called by its name:
+`callTool('reports.publish', { id })`. With [`review`](#review) on, the `availability` rule denies it, since it judges a tool
+without the arguments of a call.
+
 A tool name reaches the tool `tools/call` reaches by it: the tool with that exact name first, then one whose name
 differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`
 and describe name the other by its full name, `<app>.<tool>`, which is also how a script calls it.

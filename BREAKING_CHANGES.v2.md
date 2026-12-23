@@ -5253,6 +5253,32 @@ await callTool('payouts.wire', {});
 
 **Automatic fix:** no
 
+## BC2-304: A CodeCall script's namespaces hold only the tools its caller is offered, and a hidden tool answers as an unknown one
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+A tool named `<namespace>.<method>` is a method of that namespace in a script. In 1.x that was every tool the CodeCall policy allows. In 2.0 a tool that the caller's `authorities`, its `enabled` or its `availableWhen` keeps from the caller is left out, as `codecall.search`, `codecall.describe` and `getTool()` leave it out, and a namespace with no other tool does not exist. `codecall.invoke` and a script's `callTool()` answer for a tool the caller's authorities hide as for a name that reaches no tool (`ACCESS_DENIED` in a script), as BC2-030 does for `tools/call`; its call flow and hooks don't run. Where `authorities.scopeMapping` names the scopes that would grant the tool, the answer stays the refusal. To change: a script calls a tool whose rule reads its arguments by its name, `callTool('reports.publish', { id })`, not as a method (with `review`, the `availability` rule denies such a tool), and a client that looks for `Access denied` handles both answers.
+
+**Before:**
+
+```typescript
+// 1.x: reports.publish has `enabled: false`
+return Object.keys(reports); // ['read', 'publish']
+// codecall.invoke of a tool the caller's authorities refuse
+// Access denied to Tool "ledger"
+```
+
+**After:**
+
+```typescript
+// 2.0
+return Object.keys(reports); // ['read']
+// codecall.invoke of a tool the caller's authorities refuse, and of an unknown one
+// Tool "ledger" is not available. Use codecall.search to discover available tools.
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low

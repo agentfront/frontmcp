@@ -90,6 +90,7 @@ import {
   checkCodeCallToolPolicy,
   isBlockedSelfReference,
   isJudgedTool,
+  isOfferedToCaller,
   judgeEachCallOnce,
   readCodeCallPolicyConfig,
   resolveCodeCallTool,
@@ -97,7 +98,7 @@ import {
   type CodeCallToolAccess,
   type JudgeTool,
 } from '../security';
-import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
+import { hidingFromCaller, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
 import { argumentsRefusalOf } from '../services/runtime/sequence-checks.adapter';
@@ -1093,6 +1094,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
           return { success: false, error };
         }
 
+        const hiding = await hidingFromCaller(this, decision.entry, toolInput as Record<string, unknown> | undefined);
+        if (hiding !== undefined) {
+          audit?.logSecurityAccessDenied(executionId, name, hiding);
+          const error = createToolCallError(TOOL_CALL_ERROR_CODES.ACCESS_DENIED, name);
+          if (throwOnError) throw error;
+          return { success: false, error };
+        }
+
         // ============================================================
         // Tool execution through the proper flow system
         // This ensures hooks, validation, quota, and all middleware run
@@ -1287,14 +1296,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
     // `await callTool('ns.method', args)`. The sandbox builds them (`toolNamespaces`): a method
     // call is exactly a `callTool()` inside the sandbox, so it passes the enclave's call cap,
     // rate limit and sequence checks, then this same `callTool` closure above, and returns the
-    // same `{ throwOnError: false }` results. Only tools the policy allows get a binding, so the
-    // bindings do not enumerate withheld tool names.
+    // same `{ throwOnError: false }` results. Only tools the policy allows and the caller is offered
+    // get a binding, so the bindings do not enumerate withheld tool names.
     try {
       const policyConfig = readCodeCallPolicyConfig(this.get(CodeCallConfig));
       const callableTools = this.scope.tools
         .getTools(true)
         .filter(
-          (tool) => checkCodeCallToolPolicy(toCodeCallPolicyTool(tool, undefined, this.scope), policyConfig).allowed,
+          (tool) =>
+            checkCodeCallToolPolicy(toCodeCallPolicyTool(tool, undefined, this.scope), policyConfig).allowed &&
+            isOfferedToCaller(tool.metadata?.availableWhen, callerSurface) &&
+            !withheld.has(tool.fullName),
         );
       const { namespaces, skipped } = buildToolNamespaces(callableTools);
       environment.toolNamespaces = namespaces;
