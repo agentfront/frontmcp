@@ -161,7 +161,7 @@ const inputSchema = {
 
 A conforming client then sends `Mcp-Param-Region: us-west1` alongside
 `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name`. Non-ASCII values travel as
-`=?base64?…?=`.
+`=?base64?…?=`. A number travels in decimal, as JSON writes it (`42`, `42.0`, `4.2e1`).
 
 ## Multi Round-Trip Requests (MRTR)
 
