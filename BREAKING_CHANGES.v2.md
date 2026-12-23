@@ -4620,6 +4620,191 @@ const answer = await this.elicit('Deploy now?', schema);
 
 **Automatic fix:** no
 
+## BC2-280: An event stream ends when the token of its reader expires
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an open `events/stream` lasts until its client or the server closes it. In 2.0 it also ends when the credentials it was opened with expire (the `expiresAt` of the auth info, or the user's `exp` claim), on every transport and for in-process clients, as a `subscriptions/listen` stream does. It ends as a finished request, without `notifications/events/terminated`, so the subscription is not over: the next stream, opened with a new token and the cursor of the last `event` or `heartbeat`, replays what the server's buffer still holds. A session in a Durable Object (`createEdgeMcp()` with sessions) likewise gets no notifications once the token of its latest request has expired, as a session on a Node server does. Unchanged: streams of callers whose credentials have no expiry, and webhook subscriptions. To change: FrontMCP's client (`client.events.subscribe()`) opens the next stream itself, with the token it sends then. A `connect()` client keeps the one `authToken` or `session.user` it was given: once that has expired, `events/stream` is refused with `Forbidden` and its push subscription ends with an `EventSubscriptionTerminatedError`, so connect again with a new one. Another client opens a new stream when one completes.
+
+**Before:**
+
+```json
+// 1.x
+→ events/stream, with a token that is valid for an hour
+← notifications/events/active, event, heartbeat, … until the client or the server closes the stream
+```
+
+**After:**
+
+```json
+// 2.0: after the hour the request completes; open the next stream with a new token and the latest cursor
+→ { "method": "events/stream", "params": { "name": "order.created", "cursor": "…" } }
+```
+
+**Automatic fix:** no
+
+## BC2-281: The server alone decides what runs as a task under 2026-07-28
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a `tools/call` under protocol 2026-07-28 with a `task` parameter, which only 2025-11-25 defines, is run as a task. In 2.0 the parameter asks for nothing there: the server makes a task for a client that declares the `io.modelcontextprotocol/tasks` extension, as before. New too: a 2025-11-25 request that the fetch handler (Workers, Deno, Bun) serves without a session starts its task for the signed-in caller (issuer, tenant and subject), as on the stateless transport of a Node server, so the caller reads it in a later request and `tasks.maxConcurrentPerSession` counts per caller. An anonymous caller without a session starts none. Unchanged: tasks of a session. To change: a client that sends `task` under 2026-07-28 declares the extension.
+
+**Before:**
+
+```json
+// 1.x, protocol 2026-07-28: a task parameter makes a task
+{ "method": "tools/call", "params": { "name": "export", "arguments": {}, "task": {} } }
+```
+
+**After:**
+
+```json
+// 2.0: declare the tasks extension; a tool with execution.taskSupport then runs as a task
+"io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/tasks": {} } }
+```
+
+**Automatic fix:** no
+
+## BC2-282: The fetch handler refuses an array of messages
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the fetch handler (`createFetchHandler()`, Workers, Deno, Bun) runs every message of a request whose body is a JSON array, which MCP allowed up to 2025-03-26. In 2.0 it answers `400` with the JSON-RPC error `-32600` (`INVALID_REQUEST`), as the Node hosts do: one request carries one message. Unchanged: requests with one message, which is all that MCP clients since 2025-06-18 send. To change: send each message in a request of its own.
+
+**Before:**
+
+```json
+// 1.x on a Worker: both calls run
+POST / [{ "jsonrpc": "2.0", "id": 1, … }, { "jsonrpc": "2.0", "id": 2, … }]
+```
+
+**After:**
+
+```json
+// 2.0: 400 with -32600, as on Node servers; send each message in a request of its own
+POST / { "jsonrpc": "2.0", "id": 1, … }
+POST / { "jsonrpc": "2.0", "id": 2, … }
+```
+
+**Automatic fix:** no
+
+## BC2-283: In production a failed run keeps an error ID in place of an internal message
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the `error` of a failed job or workflow run, and of a failed workflow step, has the message of whatever was thrown. In 2.0 a production server applies the rule of every other answer to it: the message of a public error (`PublicMcpError` and its subclasses, `this.fail()`, a refused permission, a timeout) stays, and that of any other error is replaced by an error ID, under which the server's log has it. The run record holds the same, so it is what `get_job_status`, `get_workflow_status`, `job://runs/{runId}` and a stored run return, and the `error` a channel with a `job-completion` source gets in `onEvent()`; the `name` of the error stays. `WorkflowTimeoutError` and `WorkflowJobTimeoutError` are public errors now. Unchanged: development, and what a workflow's own `condition` and `input` functions read of a failed step. To change: throw a `PublicMcpError`, or call `this.fail()`, for what the caller of a run should read.
+
+**Before:**
+
+```json
+// 1.x: get_job_status in production
+{ "state": "failed", "error": { "name": "Error", "message": "The ledger did not answer" } }
+```
+
+**After:**
+
+```json
+// 2.0: the message is in the server's log under the ID
+{
+  "state": "failed",
+  "error": { "name": "Error", "message": "Internal FrontMCP error. Please contact support with error ID: err_…" }
+}
+// throw new PublicMcpError('The ledger is closed for the month') keeps its message
+```
+
+**Automatic fix:** no
+
+## BC2-284: An in-process session belongs to one issuer, tenant and subject
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the connection of `createInMemoryServer()` keeps one session, whichever caller `setAuthInfo()` sets, and the calls of a `create()` or `createDirect()` server without a `sessionId` share a session per issuer and subject. In 2.0 a caller is told apart by issuer, tenant (`extra.tenant`) and subject, and by its token when it names no subject. `setAuthInfo()` with another caller goes on in a session of that caller: its tasks, session credentials and session state are its own, the resource subscriptions of the caller before end, and what the client declared, its log level and its channels stay. The first caller named has the connection's session, and finds it again when it is set again. The session ID that a `create()` or `createDirect()` server derives for a caller is another one than in 1.x. Unchanged: a new token for the same caller, and a `sessionId` you pass in `authContext`. To change: nothing for a connection with one caller. A client that serves several subscribes again after `setAuthInfo()`.
+
+**Before:**
+
+```typescript
+// 1.x: one session, whoever is set
+const { setAuthInfo } = await createInMemoryServer(scope, { sessionId: 's-1', authInfo: ada });
+setAuthInfo(bob); // this.context.sessionId stays 's-1'
+```
+
+**After:**
+
+```typescript
+// 2.0: 's-1' is ada's; bob has one of his own, and ada finds hers again when she is set
+setAuthInfo(bob); // this.context.sessionId is 's-1:<hash>'
+```
+
+**Automatic fix:** no
+
+## BC2-286: Instances act once on each message from another, within a minute
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+The messages between the instances of one deployment (requests and notifications relayed in distributed mode, and the end of a session on instances that share a Redis session store) are signed since 1.14. In 2.0 a message also names, under its signature, the channel it was published on, the time, and an ID of its own, and an instance acts on it once, on that channel, within a minute of that time by its own clock. A 2.0 instance drops the messages of a 1.x one, which name none of it; a 1.x instance still acts on those of a 2.0 one. So while both run, a request that a 1.x instance relays to a 2.0 one is answered `503`, a request that a 2.0 instance relays to a 1.x one runs there and is answered `503` all the same, and a `DELETE` can be answered `503` with `Retry-After`. Unchanged: a single instance, and instances that share no Redis. To change: replace every instance at once when you move to 2.0, and run NTP on every host.
+
+**Before:**
+
+```yaml
+# 1.x: the instances of a deployment are replaced one after the other
+spec:
+  strategy: { type: RollingUpdate }
+```
+
+**After:**
+
+```yaml
+# for the update to 2.0: all at once; afterwards RollingUpdate again
+spec:
+  strategy: { type: Recreate }
+```
+
+**Automatic fix:** no
+
+## BC2-287: A `DELETE` answers 503 until the session store is reached
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a server whose Redis or Upstash session store (`transport.persistence`) has not been reached since the start answers a client's `DELETE` with `204` once the session is ended in memory. In 2.0 it answers `503` with `Retry-After` and `SESSION_END_UNCONFIRMED`, as it does when another instance does not confirm the end, and the session is ended in memory. A `DELETE` sent again once the store is reached answers `204`. Unchanged: a server without a session store, one with a SQLite store, and a store that fails later, where the `DELETE` fails as in 1.x. To change: nothing for a client that repeats a request answered `503` after `Retry-After`.
+
+**Before:**
+
+```text
+// 1.x: Redis not reached since the start
+DELETE / → 204
+```
+
+**After:**
+
+```text
+// 2.0
+DELETE / → 503, Retry-After: …, error.data.code: "SESSION_END_UNCONFIRMED"
+```
+
+**Automatic fix:** no
+
+## BC2-288: Rate limits count a user per tenant wherever they count users
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/guard` | **Category:** change | **Severity:** low
+
+In 1.x a limit with `partitionBy: 'userId'` counts the same user in two tenants (`auth.tenant`) apart, while `'session'` for a request without a session, `'ip'` where the host knows no client address, and the number of detached runs one caller may have count that user once. In 2.0 each of them counts by tenant and user. The partition that a `partitionBy` function reads as `sessionId` for a request without a session is `~user:["<tenant>","<user>"]` for such a caller. Unchanged: servers without `auth.tenant`, requests of a session, and limits by address. To change: nothing, unless a function of yours reads `ctx.sessionId` of requests without a session; use `ctx.userId` and `ctx.tenant` there.
+
+**Before:**
+
+```typescript
+// 1.x: with auth.tenant, a request without a session is counted per user
+throttle: { global: { maxRequests: 100, windowMs: 60_000, partitionBy: 'session' } }
+```
+
+**After:**
+
+```typescript
+// 2.0: per tenant and user
+throttle: { global: { maxRequests: 100, windowMs: 60_000, partitionBy: 'session' } }
+```
+
+**Automatic fix:** no
+
 ## BC2-290: In production `/healthz` names the runtime when `health.includeDetails` is on
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
