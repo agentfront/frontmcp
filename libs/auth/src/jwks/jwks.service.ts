@@ -43,6 +43,17 @@ const MAX_JWKS_FETCH_HOPS = 3;
 /** The shortest time between two key refetches a token with an unknown `kid` starts, per provider. */
 const UNKNOWN_KID_REFETCH_COOLDOWN_MS = 60_000;
 
+/** The shortest RSA key of a provider that verifies a token. One below 2048 bits does so with a warning. */
+const MIN_RSA_KEY_BITS = 1024;
+
+/** The length of an RSA key in bits: the bits of its modulus `n`. */
+function rsaKeyBits(key: JWK): number {
+  const modulus = Buffer.from(key.n ?? '', 'base64url')
+    .toString('hex')
+    .replace(/^0+/, '');
+  return modulus ? modulus.length * 4 - (Math.clz32(parseInt(modulus[0], 16)) - 28) : 0;
+}
+
 /** The refusal of a provider-signed token without `exp`, worded as the gateway path (`jose`) words it. */
 const MISSING_EXP_ERROR = 'missing required "exp" claim';
 
@@ -281,7 +292,7 @@ export class JwksService {
 
   /**
    * Fallback verification for providers using RSA keys smaller than 2048 bits.
-   * Logs a security warning but allows verification to proceed.
+   * Logs a security warning but allows verification to proceed. A key below {@link MIN_RSA_KEY_BITS} verifies nothing.
    */
   private async verifyWithWeakKey(
     token: string,
@@ -302,6 +313,13 @@ export class JwksService {
       const matchingKey = this.findMatchingKey(jwks, header);
       if (!matchingKey) {
         return { ok: false, error: 'no_matching_key', failure: 'unknown_key' };
+      }
+      const bits = rsaKeyBits(matchingKey);
+      if (bits < MIN_RSA_KEY_BITS) {
+        this.logger.warn(
+          `[JwksService] The RSA key of provider ${provider.id} has ${bits} bits; a token needs a key of at least ${MIN_RSA_KEY_BITS}`,
+        );
+        return { ok: false, error: 'key_too_short', failure: 'unknown_key' };
       }
 
       // Verify signature using Node's crypto (via @frontmcp/utils).
