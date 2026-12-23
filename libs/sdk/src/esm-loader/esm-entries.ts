@@ -117,13 +117,19 @@ export function esmPromptRecord(raw: unknown, namespace?: string): PromptRecord 
   return definition && buildEsmPromptRecord(definition, namespace);
 }
 
+/** The token of each plain-object skill, so that it is one skill for every app that loads its package. */
+const plainSkillTokens = new WeakMap<object, symbol>();
+
 /**
  * The record of a manifest's skill export: a `@Skill` class, a `skill()` result, or a plain
  * `{ name, description, instructions }` object, checked as `skill()` checks it. Anything else is not a skill, and throws.
  */
 export function esmSkillRecord(raw: unknown): SkillRecord {
-  if (raw !== null && typeof raw === 'object' && !isSkillRecord(raw)) return frontMcpSkill(raw as SkillMetadata);
-  return normalizeSkill(raw);
+  if (raw === null || typeof raw !== 'object' || isSkillRecord(raw)) return normalizeSkill(raw);
+  const record = frontMcpSkill(raw as SkillMetadata);
+  const provide = plainSkillTokens.get(raw) ?? record.provide;
+  plainSkillTokens.set(raw, provide);
+  return { ...record, provide };
 }
 
 /** The records of a manifest's exports of one kind; exports that are not entries of that kind are skipped. */

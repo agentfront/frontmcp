@@ -3930,6 +3930,40 @@ export const tools = [
 
 **Automatic fix:** no
 
+## BC2-252: Two skills with one id stop the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a server starts with two skills that have one id (the `name`, when a skill sets no `id`), and `skills/load`, the search and the files of either path answer with one of them. In 2.0 an id names one skill of the whole server, its apps and packages included: the server does not start and names both skills with their paths and apps, `registerSkillContent()` refuses the second one with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded, so the loaded version keeps serving. Unchanged: two skills may share a `name` at different paths when their ids differ, one skill may be registered by several apps (one class or `skill()` result, one folder that each reads with `skillDir()`, one package that each loads), and registering an id again with `registerSkillContent()` replaces the earlier content. To change: give one of the two an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Its `skill://` URI stays the same. A skill of a package you do not write, two versions of one package included, is left out with the filter of one app: `App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } })`.
+
+**Before:**
+
+```typescript
+// 1.x: both are served, and skill://help/runbook/SKILL.md answers with the text of the first
+@Skill({ name: 'runbook', skillPath: ['ops', 'runbook'], description: 'Runbook of operations', instructions: '# Ops' })
+class OpsRunbookSkill extends SkillContext {}
+@Skill({ name: 'runbook', skillPath: ['help', 'runbook'], description: 'Runbook of the desk', instructions: '# Desk' })
+class HelpRunbookSkill extends SkillContext {}
+```
+
+**After:**
+
+```typescript
+// 2.0: an id for one of them
+@Skill({
+  id: 'ops-runbook',
+  name: 'runbook',
+  skillPath: ['ops', 'runbook'],
+  description: 'Runbook of operations',
+  instructions: '# Ops',
+})
+class OpsRunbookSkill extends SkillContext {}
+@Skill({ name: 'runbook', skillPath: ['help', 'runbook'], description: 'Runbook of the desk', instructions: '# Desk' })
+class HelpRunbookSkill extends SkillContext {}
+```
+
+**Automatic fix:** no
+
 ## BC2-255: `this.fetch` requests `http` and `https` URLs only
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

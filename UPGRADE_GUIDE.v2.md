@@ -249,8 +249,8 @@ Find the entries of an area:
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                                                                                                      |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255                                                                                                                                                                                     |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                                                                                      |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-250, BC2-251, BC2-257                                                                                                                                                                                                                                           |
-| Skills                                                         | BC2-008, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                               |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-250, BC2-251, BC2-252, BC2-257                                                                                                                                                                                                                                  |
+| Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                      |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                                                                                    |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                                                                                        |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                           |
@@ -2997,6 +2997,34 @@ In place of a specifier string (`tools: ['@acme/tools@^1.0.0']`), name the tools
 
 **Verify:** the server starts, `tools/list` shows each package tool with its `title` and `annotations`, and a call each tool took
 before still succeeds.
+
+#### BC2-252: Two skills with one id stop the server
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-252-two-skills-with-one-id-stop-the-server)
+
+**Applies when:** two skills of the server have the same `id`, or the same `name` without an `id`, across its apps, `SKILL.md`
+directories and packages:
+
+```bash
+rg -n -A3 "@Skill\(|skill\(" -g '*.ts' -g '!node_modules'
+rg -n "^(id|name):" -g 'SKILL.md' -g '!node_modules'
+```
+
+**Change:** give one of the two an `id` of its own:
+
+```ts
+@Skill({ id: 'ops-runbook', name: 'runbook', skillPath: ['ops', 'runbook'], description: 'Runbook of operations' })
+```
+
+A client that loads that skill with `skills/load` or `GET /skills/{id}` names it by the new id.
+
+A skill of a package you do not write, two versions of one package included, is left out with the filter of one app:
+
+```ts
+App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } });
+```
+
+**Verify:** the server starts, and a read of each skill's `SKILL.md` answers with its own text.
 
 #### BC2-255: `this.fetch` requests `http` and `https` URLs only
 

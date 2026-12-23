@@ -1,17 +1,30 @@
 /**
- * A skill's id may not be another skill's `<skill-path>`.
+ * A skill's id names one skill: it is neither another skill's id nor another skill's `<skill-path>`.
  *
  * `skills/search`, `skills/load` and the Skilled OpenAPI meta-tools name a skill by its id (#629), and `skill://`
- * names it by its path. When an id is another skill's path, one name means two skills on different surfaces, so
+ * names it by its path. When two skills have one id, or an id is another skill's path, one name means two skills, so
  * the registry refuses that state, for skills declared at startup and for `registerSkillContent`.
  */
 import 'reflect-metadata';
 
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
 import { createProviderRegistryWithScope } from '../../__test-utils__/fixtures/scope.fixtures';
-import { Skill, SkillContext, type ScopeEntry, type SkillContent } from '../../common';
+import {
+  skill,
+  Skill,
+  SkillContext,
+  type ScopeEntry,
+  type SkillContent,
+  type SkillMetadata,
+  type SkillType,
+} from '../../common';
 import { InvalidSkillError, PublicMcpError } from '../../errors';
 import { MemorySkillProvider } from '../providers/memory-skill.provider';
 import { findSkillByPath } from '../sep-2640/sep-2640.resource-helpers';
+import { skillDir } from '../skill-directory-loader';
 import SkillRegistry from '../skill.registry';
 
 const owner = () => ({ kind: 'app' as const, id: 'collision-app', ref: Symbol('collision') });
@@ -83,7 +96,7 @@ async function skillIds(registry: SkillRegistry): Promise<Record<string, string[
   };
 }
 
-describe('SkillRegistry — a skill id that is another skill path', () => {
+describe('SkillRegistry: an id that another skill has as its id or its path', () => {
   describe('registerSkillContent', () => {
     it("refuses a skill whose id is another skill's path", async () => {
       const registry = await emptyRegistry();
@@ -109,6 +122,25 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
 
       expect(findSkillByPath(scopeOf(registry), 'other')?.metadata.id).toBe('target');
       expect((await registry.loadSkill('target'))?.skill.name).toBe('other');
+    });
+
+    it('refuses a dynamic skill with the id of a skill declared at startup, or of a sibling registry', async () => {
+      @Skill({ name: 'declared', description: 'Declared at startup', instructions: '# declared' })
+      class DeclaredSkill extends SkillContext {}
+      const parent = new SkillRegistry(await createProviderRegistryWithScope(), [DeclaredSkill], owner());
+      const [child, sibling] = [await emptyRegistry(), await emptyRegistry()];
+      await parent.ready;
+      await parent.adoptFromChild(child, child.owner);
+      await parent.adoptFromChild(sibling, sibling.owner);
+      await sibling.registerSkillContent(content('weekly', 'weekly'));
+
+      await expect(child.registerSkillContent(content('declared', 'declared'))).rejects.toThrow(
+        /id "declared" names two skills/,
+      );
+      await expect(child.registerSkillContent(content('weekly', 'weekly'))).rejects.toThrow(
+        /id "weekly" names two skills/,
+      );
+      expect((await parent.loadSkill('declared'))?.skill.instructions).toBe('# declared');
     });
 
     it('refuses a dynamic skill whose id is the path of a skill declared at startup', async () => {
@@ -663,6 +695,86 @@ describe('SkillRegistry — a skill id that is another skill path', () => {
       await expect(registry.ready).rejects.toThrow(
         /id "target" of skill "other" is the skill:\/\/ path of skill "target"/,
       );
+    });
+
+    describe('with one name', () => {
+      const runbookAt = (folder: string, metadata: Pick<SkillMetadata, 'id' | 'authorities'> = {}) => {
+        @Skill({
+          name: 'runbook',
+          description: `The runbook of ${folder}`,
+          instructions: `# ${folder}`,
+          skillPath: [folder, 'runbook'],
+          ...metadata,
+        })
+        class RunbookSkill extends SkillContext {}
+        return RunbookSkill;
+      };
+      const registryOf = async (...skills: SkillType[]) =>
+        new SkillRegistry(await createProviderRegistryWithScope(), skills, owner());
+
+      it('fail to start when neither has an id, or both have the same one', async () => {
+        const named = await registryOf(runbookAt('ops'), runbookAt('help'));
+        await expect(named.ready).rejects.toThrow(InvalidSkillError);
+        await expect(named.ready).rejects.toThrow(
+          'id "runbook" names two skills, "runbook" (skill://ops/runbook of app "collision-app") and ' +
+            '"runbook" (skill://help/runbook of app "collision-app")',
+        );
+        const withIds = await registryOf(runbookAt('ops', { id: 'steps' }), runbookAt('help', { id: 'steps' }));
+        await expect(withIds.ready).rejects.toThrow('id "steps" names two skills');
+      });
+
+      it('start when one of them has an id of its own, and each is loaded by its id', async () => {
+        const registry = await registryOf(runbookAt('ops', { id: 'ops-runbook' }), runbookAt('help'));
+        await registry.ready;
+
+        expect((await registry.loadSkill('ops-runbook'))?.skill.instructions).toBe('# ops');
+        expect((await registry.loadSkill('runbook'))?.skill.instructions).toBe('# help');
+        expect((await registry.search('runbook')).map((found) => found.metadata.description).sort()).toEqual([
+          'The runbook of help',
+          'The runbook of ops',
+        ]);
+      });
+
+      const startInTwoApps = async (first: SkillType, second: SkillType) => {
+        const [registry, sibling] = [await registryOf(first), await registryOf(second)];
+        await Promise.all([registry.ready, sibling.ready]);
+        await registry.adoptFromChild(sibling, sibling.owner);
+        registry.assertNoCollision();
+      };
+
+      it('start when they are one skill, registered by two apps', async () => {
+        const shared = runbookAt('ops', { authorities: { guards: [() => true] } });
+        await expect(startInTwoApps(shared, shared)).resolves.toBeUndefined();
+      });
+
+      it('start when two apps load one folder', async () => {
+        const folder = join(await mkdtemp(join(tmpdir(), 'skills-')), 'runbook');
+        try {
+          await mkdir(folder);
+          await writeFile(join(folder, 'SKILL.md'), '---\nname: runbook\ndescription: The runbook\n---\n\n# ops\n');
+
+          await expect(startInTwoApps(await skillDir(folder), await skillDir(folder))).resolves.toBeUndefined();
+        } finally {
+          await rm(dirname(folder), { recursive: true, force: true });
+        }
+      });
+
+      it('fail to start when two apps register one skill() result with different metadata', async () => {
+        const runbook = skill({
+          name: 'runbook',
+          description: 'The runbook',
+          instructions: '# ops',
+          authorities: { guards: [() => true] },
+        });
+        const changed = (metadata: Partial<SkillMetadata>) =>
+          startInTwoApps(runbook, { ...runbook, metadata: { ...runbook.metadata, ...metadata } });
+
+        await expect(changed({ tools: ['page_on_call'] })).resolves.toBeUndefined();
+        await expect(changed({ instructions: '# help' })).rejects.toThrow('id "runbook" names two skills');
+        await expect(changed({ authorities: { guards: [() => false] } })).rejects.toThrow(
+          'id "runbook" names two skills',
+        );
+      });
     });
 
     it('start when every id is its own path or no other skill path', async () => {
