@@ -5,9 +5,8 @@
  * - On a runtime without native async context (`getAsyncContextMode()` is `'serialized'`), call `run` and
  *   {@link runOutsideRequest} with the request's turn held, or outside any request. Work that no request awaits (a
  *   timer, a listener, a close callback) is entered with `start` or {@link startOutsideRequest}, which take a turn.
- * - To start async work nobody awaits, start it in a function that returns nothing, and keep its promise in a variable:
- *   `let p!: Promise<T>; runOutsideRequest(() => { p = work(); });`. A store of the browser class stays set until the
- *   promise its function returns settles.
+ * - Async work that no request awaits is started with {@link startOutsideRequest}, and its function returns the promise:
+ *   the browser class keeps the stores unset until that promise settles.
  * - Only stores made with {@link createRequestStore} are touched: those of the application and of other libraries keep
  *   what they hold.
  *

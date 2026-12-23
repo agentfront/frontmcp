@@ -29,7 +29,8 @@ describe('isOtherCaller', () => {
     ['a tenant only one side knows', caller('ada', { tenant: 'acme' }), caller('ada'), false],
     ['a caller and nobody', caller('ada'), {}, false],
     ['a caller and no auth info', caller('ada'), undefined, false],
-    ['a caller and an anonymous one', caller('ada'), caller('anon:1'), false],
+    ['a caller and an anonymous one', caller('ada'), caller('anon:1'), true],
+    ['an anonymous caller and nobody', caller('anon:1'), {}, false],
     ['two anonymous callers', caller('anon:1'), caller('anon:2'), false],
   ])('%s', (_case, a, b, expected) => {
     expect(isOtherCaller(a, b)).toBe(expected);

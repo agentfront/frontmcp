@@ -79,12 +79,13 @@ export function followUpRequest(scope: ScopeEntry): RequestEntry {
 }
 
 /**
- * Whether two auth infos name two different signed-in callers: other subjects, or the same subject of two issuers or
- * two tenants. An issuer or a tenant only one of them knows is no difference, since entry points build auth info with
- * different detail; neither is a caller only one of them names.
+ * Whether two auth infos name two different callers: other subjects, the same subject of two issuers or two tenants, or
+ * a signed-in caller and an anonymous one. An issuer or a tenant only one of them knows is no difference, since entry
+ * points build auth info with different detail; neither is a caller only one of them names, nor the `anon:` ids of two
+ * anonymous callers.
  */
 export function isOtherCaller(a: Partial<AuthInfo> | undefined, b: Partial<AuthInfo> | undefined): boolean {
-  const [subjectA, subjectB] = [signedInSubjectOf(a), signedInSubjectOf(b)];
+  const [subjectA, subjectB] = [subjectOf(a), subjectOf(b)];
   if (subjectA === undefined || subjectB === undefined) return false;
   return (
     subjectA !== subjectB ||
@@ -93,10 +94,20 @@ export function isOtherCaller(a: Partial<AuthInfo> | undefined, b: Partial<AuthI
   );
 }
 
-function signedInSubjectOf(authInfo: Partial<AuthInfo> | undefined): string | undefined {
+/** The subject of every anonymous caller. */
+const ANONYMOUS = 'anon:';
+
+/** The signed-in subject an auth info names, {@link ANONYMOUS} for an anonymous caller, or undefined when it names nobody. */
+function subjectOf(authInfo: Partial<AuthInfo> | undefined): string | undefined {
+  const named = namesOf(authInfo);
+  return named.find((subject) => !isAnonymousSubject(subject)) ?? (named.length > 0 ? ANONYMOUS : undefined);
+}
+
+/** Every subject an auth info holds: the user's, then the client id. */
+function namesOf(authInfo: Partial<AuthInfo> | undefined): string[] {
   const extraUser = authInfo?.extra?.['user'] as { sub?: unknown } | undefined;
-  return [authInfo?.user?.sub, extraUser?.sub, authInfo?.clientId].find(
-    (subject): subject is string => !isAnonymousSubject(subject),
+  return [authInfo?.user?.sub, extraUser?.sub, authInfo?.clientId].filter(
+    (subject): subject is string => typeof subject === 'string' && subject !== '',
   );
 }
 
