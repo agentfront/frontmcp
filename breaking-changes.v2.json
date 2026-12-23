@@ -1715,5 +1715,16 @@
     "old": "observability: { logging: { redactFields: ['password'], sinks: [{ type: 'stdout' }] } }\n// 1.x\nthis.logger.info('order', order); // the own members of `order`, whatever its toJSON() returns\nredactFields({ account: new Account('ada') }, ['password']).account; // the same instance, as it is",
     "new": "// 2.0\nthis.logger.info('order', order); // what order.toJSON() returns\nredactFields({ account: new Account('ada') }, ['password']).account; // { owner: 'ada', password: '[REDACTED]' }",
     "migration": "In 1.x the structured log copies the own members of an object you log, also when the object has a `toJSON()`, and `redactFields` passes over a class instance inside a logged object or list. In 2.0 both read an object as `JSON.stringify()` writes it: what its `toJSON()` returns, and the members of a class instance. A class instance with a member named in `redactFields` is a plain object in the log entry, with that member as `[REDACTED]`. The same holds for `redactFields()` of `@frontmcp/utils` and `@frontmcp/observability`, and for the calls `CallRecorderPlugin` records. In a log entry and with `redactFields()`, an `Error` with such a member keeps its name and message as members, and a class instance with members below the depth limit of five levels is `[TRUNCATED]`, as a plain object is. Unchanged: plain objects and lists, a class instance with nothing to redact, and `Date`, `Map`, `Set`, `RegExp` and `Error` values without such a member. To change: nothing for most servers. A callback sink or a caller of `redactFields()` that needs the class of a nested value (`entry.attributes.account instanceof Account`) reads its members instead."
+  },
+  {
+    "id": "BC2-311",
+    "title": "The span of a request a tool sends names no query values",
+    "package": "@frontmcp/observability",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: the attributes of the client span of this.fetch('https://api.example.com/items?cursor=c2&limit=50')\n'url.full': 'https://api.example.com/items?cursor=c2&limit=50'",
+    "new": "// 2.0\n'url.full': 'https://api.example.com/items?cursor=REDACTED&limit=REDACTED'",
+    "migration": "In 1.x the client span of a `this.fetch()` holds the URL of the request as it was given. In 2.0 its `url.full` names the scheme, host, path and query names, with `REDACTED` in place of each query value and of a user name and password, as the OpenTelemetry conventions describe, and it has no fragment. When the request fails, the fetch span and the spans of the call leave those values out of their status and `exception` event too. Unchanged: the request itself, a URL without a query, and every other attribute. To change: nothing in code. A dashboard or a sampling rule that reads a query value from `url.full` reads the path or a query name, or an attribute you set yourself with `this.telemetry.setAttributes()`."
   }
 ]

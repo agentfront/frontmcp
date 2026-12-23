@@ -4010,3 +4010,25 @@ redactFields({ account: new Account('ada') }, ['password']).account; // { owner:
 ```
 
 **Automatic fix:** no
+
+## BC2-311: The span of a request a tool sends names no query values
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+In 1.x the client span of a `this.fetch()` holds the URL of the request as it was given. In 2.0 its `url.full` names the scheme, host, path and query names, with `REDACTED` in place of each query value and of a user name and password, as the OpenTelemetry conventions describe, and it has no fragment. When the request fails, the fetch span and the spans of the call leave those values out of their status and `exception` event too. Unchanged: the request itself, a URL without a query, and every other attribute. To change: nothing in code. A dashboard or a sampling rule that reads a query value from `url.full` reads the path or a query name, or an attribute you set yourself with `this.telemetry.setAttributes()`.
+
+**Before:**
+
+```typescript
+// 1.x: the attributes of the client span of this.fetch('https://api.example.com/items?cursor=c2&limit=50')
+'url.full': 'https://api.example.com/items?cursor=c2&limit=50'
+```
+
+**After:**
+
+```typescript
+// 2.0
+'url.full': 'https://api.example.com/items?cursor=REDACTED&limit=REDACTED'
+```
+
+**Automatic fix:** no
