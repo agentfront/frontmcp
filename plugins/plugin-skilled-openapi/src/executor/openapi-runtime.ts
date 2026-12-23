@@ -185,13 +185,7 @@ export interface OpenApiRuntimeDeps {
   fetchImpl?: typeof fetch;
 }
 
-/**
- * Execute one hidden operation against the customer's REST API. Returns a
- * structured envelope; never raw-stringifies the response into model context.
- * Throws `ToolCredentialsRequiredError` when the caller hasn't connected the
- * credential the operation's binding sends, so the caller is asked to connect it.
- */
-export async function executeOperation(args: {
+interface ExecuteOperationArgs {
   entry: HiddenOpEntry;
   bundleId: string;
   input: OperationInput;
@@ -199,10 +193,19 @@ export async function executeOperation(args: {
   authInfo?: CallerAuthInfo;
   /** Aborts the request in flight, and keeps one from starting, once the call it belongs to has ended. */
   signal?: AbortSignal;
+  /** Told the credentials of the request before anything uses them. The result of a failed call can repeat them. */
+  onCredentials?: (credentials: SecurityContext) => void;
   deps: OpenApiRuntimeDeps;
-}): Promise<ExecutionResult> {
-  const { entry, bundleId, input, authInfo = {}, signal, deps } = args;
-  const { outbound, resolver, allowedHosts, logger } = deps;
+}
+
+/**
+ * Execute one hidden operation against the customer's REST API. Returns a
+ * structured envelope; never raw-stringifies the response into model context.
+ * Throws `ToolCredentialsRequiredError` when the caller hasn't connected the
+ * credential the operation's binding sends, so the caller is asked to connect it.
+ */
+export async function executeOperation(args: ExecuteOperationArgs): Promise<ExecutionResult> {
+  const { entry, bundleId, authInfo = {}, deps } = args;
 
   let mcpTool: McpOpenAPITool;
   try {
@@ -216,7 +219,7 @@ export async function executeOperation(args: {
     auth = await buildSecurityContext({
       binding: entry.authBinding,
       bundleId,
-      resolver,
+      resolver: deps.resolver,
       serviceBaseUrl: entry.service.baseUrl,
       authInfo,
     });
@@ -224,6 +227,18 @@ export async function executeOperation(args: {
     if (e instanceof ToolCredentialsRequiredError) throw e;
     return failure(0, `auth resolution failed: ${(e as Error).message}`);
   }
+
+  args.onCredentials?.(auth.context);
+  return sendOperation(args, mcpTool, auth);
+}
+
+/** Build the operation's request with the resolved credential, check where it goes, and send it. */
+async function sendOperation(
+  { entry, input, signal, deps }: ExecuteOperationArgs,
+  mcpTool: McpOpenAPITool,
+  auth: ResolvedAuth,
+): Promise<ExecutionResult> {
+  const { outbound, allowedHosts, logger } = deps;
 
   let security: AwaitedSecurity;
   try {

@@ -32,7 +32,9 @@ import {
   type SkillContent,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
+import { escapeControlCharacters } from '@frontmcp/utils';
 
+import { uncheckedKeywordsOf } from '../executor/schema-cache';
 import { type HiddenOpEntry, type HiddenOpRegistry } from '../registry/hidden-op.registry';
 import { type SignatureKey } from '../skilled-openapi.types';
 import { type OperationToolFactory } from '../tools/operation-tool.factory';
@@ -656,6 +658,7 @@ export class BundleSyncService {
       this.bundleStore.swap(bundle);
 
       this.logger.info(`[bundle-sync] applied ${bundle.bundleId}@${bundle.version} (${formatDiffSummary(diff)})`);
+      this.warnOfUncheckedKeywords();
       return { applied: true, bundleId: bundle.bundleId, bundleVersion: bundle.version, diff };
     } catch (e) {
       this.logger.error(
@@ -740,6 +743,18 @@ export class BundleSyncService {
         bundleId: bundle.bundleId,
         bundleVersion: bundle.version,
       };
+    }
+  }
+
+  /** Name the keywords of each operation's schemas that its calls are not checked against. */
+  private warnOfUncheckedKeywords(): void {
+    for (const op of new Set([...this.hiddenOps.values()].map((entry) => entry.op))) {
+      const keywords = uncheckedKeywordsOf(op);
+      if (keywords.length === 0) continue;
+      const names = escapeControlCharacters(
+        `operation "${op.operationId}" is not checked against ${keywords.join(', ')}`,
+      );
+      this.logger.warn(`[bundle-sync] ${names}; the rest of its schemas is checked`);
     }
   }
 

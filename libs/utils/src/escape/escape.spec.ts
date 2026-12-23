@@ -4,6 +4,7 @@
 
 import {
   escapeControlCharacters,
+  escapeHiddenCharacters,
   escapeHtml,
   escapeHtmlAttr,
   escapeJsString,
@@ -268,5 +269,25 @@ describe('escapeControlCharacters', () => {
     expect(escapeControlCharacters(42)).toBe('42');
     expect(escapeControlCharacters(null)).toBe('');
     expect(escapeControlCharacters(undefined)).toBe('');
+  });
+});
+
+describe('escapeHiddenCharacters', () => {
+  it('keeps every character that shows as itself', () => {
+    expect(escapeHiddenCharacters('Pay "x" <y> \u00e9 \u4e2d \u05d0 \\n')).toBe('Pay "x" <y> \u00e9 \u4e2d \u05d0 \\n');
+  });
+
+  it.each([
+    ['line breaks and tabs', 'a\r\n\tb', 'a\\r\\n\\tb'],
+    ['other controls', '\u001b[31m\u0085', '\\u001b[31m\\u0085'],
+    ['bidirectional characters', '\u202epay\u2066', '\\u202epay\\u2066'],
+    ['zero-width characters', 'a\u200bb\ufeffc', 'a\\u200bb\\ufeffc'],
+    ['line and paragraph separators', 'a\u2028b\u2029c', 'a\\u2028b\\u2029c'],
+    ['spaces other than the ordinary one', 'a b\u00a0c\u2003d\u3000e', 'a b\\u00a0c\\u2003d\\u3000e'],
+    ['the blank Braille pattern', 'a\u2800b\u2801', 'a\\u2800b\u2801'],
+    ['fillers and variation selectors', 'a\u3164b\ufe0f', 'a\\u3164b\\ufe0f'],
+    ['tag characters above U+FFFF', 'a\u{e0041}b', 'a\\u{e0041}b'],
+  ])('escapes %s', (_what, text, escaped) => {
+    expect(escapeHiddenCharacters(text)).toBe(escaped);
   });
 });

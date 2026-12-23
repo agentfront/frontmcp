@@ -33,17 +33,27 @@ interface ArgumentProblem {
   message: string;
 }
 
+function holdsObject(value: unknown): boolean {
+  return Array.isArray(value) ? value.some(holdsObject) : isRecord(value);
+}
+
+/** An object has no text to put into a path; a list of single values is sent comma-separated. */
+function objectProblem(value: unknown): string | undefined {
+  if (!holdsObject(value)) return undefined;
+  return Array.isArray(value) ? 'cannot be a list that holds an object' : 'cannot be an object';
+}
+
 function pathArgumentProblem(
   op: ApiOperation,
   name: string,
-  text: string | undefined,
+  value: unknown,
   allowSlashes?: boolean,
 ): ArgumentProblem | undefined {
-  if (text === undefined) {
+  if (value === undefined || value === null) {
     const message = `Required path parameter '${name}' is missing for operation '${op.operationId}'`;
     return { code: 'INVALID_INPUT', message };
   }
-  const problem = pathParameterProblem(text, { allowSlashes });
+  const problem = objectProblem(value) ?? pathParameterProblem(String(value), { allowSlashes });
   if (problem === undefined) return undefined;
   return {
     code: 'INVALID_PATH_PARAMETER',
@@ -65,7 +75,7 @@ function interpolatePath(
   const path = op.path.replace(/\{(\w+)\}/g, (placeholder: string, name: string, offset: number) => {
     const value = args[name];
     const text = value === undefined || value === null ? undefined : String(value);
-    if (offset < queryStart) problem ??= pathArgumentProblem(op, name, text, allowSlashes);
+    if (offset < queryStart) problem ??= pathArgumentProblem(op, name, value, allowSlashes);
     return text === undefined ? placeholder : encodeURIComponent(text);
   });
   return problem ?? path;

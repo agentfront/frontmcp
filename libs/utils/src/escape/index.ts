@@ -5,4 +5,5 @@ export {
   escapeScriptClose,
   safeJsonForScript,
   escapeControlCharacters,
+  escapeHiddenCharacters,
 } from './escape';

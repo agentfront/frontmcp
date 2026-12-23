@@ -3,10 +3,11 @@ import { wireMethod } from 'openapi-spec';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
+import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
 
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
+import { checkValue, compileSchemaCheck } from './openapi.schema-check';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -44,9 +45,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
 
   // Convert JSON Schema to Zod schema for input validation
   const schemaResult = getZodSchemaFromJsonSchema(openapiTool.inputSchema, openapiTool.name, logger);
-  const argumentCheck = schemaResult.conversionFailed
-    ? undefined
-    : getZodSchemaFromJsonSchema(toArgumentJsonSchema(openapiTool), openapiTool.name, logger);
+  const argumentCheck = schemaResult.conversionFailed ? undefined : getArgumentCheck(openapiTool, logger);
 
   // Build output schema from OpenAPI response definitions
   // mcp-from-openapi generates outputSchema from response definitions
@@ -145,10 +144,10 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     const modelInput = omitKeys(input, serverFilledKeys);
 
     // The SDK passes a raw-schema tool's arguments through, so check them against the spec here
-    if (argumentCheck && !argumentCheck.conversionFailed) {
-      const validation = argumentCheck.schema.safeParse(modelInput);
-      if (!validation.success) {
-        const problems = validation.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`);
+    if (argumentCheck) {
+      const checked = checkValue(argumentCheck, modelInput);
+      if (!checked.ok) {
+        const problems = checked.problems.map(({ path, message }) => `${path.join('.') || 'input'}: ${message}`);
         throw new InvalidInputError(`Invalid arguments for tool '${openapiTool.name}': ${problems.join('; ')}`);
       }
     }
@@ -481,8 +480,7 @@ const SUBSCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties', 'dependentSch
  * strict check would refuse calls the API takes: `format` is an annotation in draft 2020-12, an
  * open `oneOf` matches more than one branch for most objects, a credential argument
  * (`securitySchemesInInput`) may be left to the server, which `assertRequestHasCredential` checks
- * on the built request, and a `pattern` whose matching time can grow out of proportion to the
- * value is left to the API.
+ * on the built request.
  */
 function toArgumentJsonSchema(openapiTool: McpOpenAPITool): JsonSchema {
   const argumentSchema = relaxSchema(openapiTool.inputSchema) as Record<string, unknown>;
@@ -502,17 +500,6 @@ function relaxSchema(schema: unknown): unknown {
 
   const relaxed: Record<string, unknown> = { ...(schema as Record<string, unknown>) };
   delete relaxed['format'];
-  // A JSON Schema `pattern` carries no flags, and the argument check compiles it without any
-  if (typeof relaxed['pattern'] === 'string' && !isPatternSafe(relaxed['pattern'], 'polynomial', '')) {
-    delete relaxed['pattern'];
-  }
-  const propertyPatterns = relaxed['patternProperties'];
-  if (typeof propertyPatterns === 'object' && propertyPatterns !== null) {
-    if (Object.keys(propertyPatterns).some((propertyPattern) => !isPatternSafe(propertyPattern, 'polynomial', ''))) {
-      delete relaxed['patternProperties'];
-      delete relaxed['additionalProperties'];
-    }
-  }
   for (const keyword of SUBSCHEMA_KEYWORDS) {
     if (keyword in relaxed) relaxed[keyword] = relaxSchema(relaxed[keyword]);
   }
@@ -544,6 +531,24 @@ function relaxSchema(schema: unknown): unknown {
 }
 
 /**
+ * The check of a call's arguments, and a warning that names the keywords it leaves out: those that can't be checked,
+ * and a pattern whose matching time can grow out of proportion to the value.
+ */
+function getArgumentCheck(openapiTool: McpOpenAPITool, logger: FrontMcpLogger): z.ZodTypeAny {
+  const { schema, unchecked } = compileSchemaCheck(toArgumentJsonSchema(openapiTool), {
+    // A JSON Schema pattern carries no flags, and the check compiles it without any
+    isPatternUsable: (pattern) => isPatternSafe(pattern, 'polynomial', ''),
+  });
+  if (unchecked.length > 0) {
+    const names = escapeControlCharacters(unchecked.join(', '));
+    logger.warn(
+      `[${openapiTool.name}] Arguments are not checked against ${names} of the input schema, only by the API`,
+    );
+  }
+  return schema;
+}
+
+/**
  * Result of schema conversion with success indicator
  */
 interface SchemaConversionResult {
@@ -571,18 +576,7 @@ function getZodSchemaFromJsonSchema(
   }
 
   try {
-    // Zod 4 native JSON Schema → Zod conversion (semi-experimental in Zod
-    // 4.3.x but stable for the JSON Schema subset OpenAPI specs produce).
-    const zodSchema = z.fromJSONSchema(
-      jsonSchema as Parameters<typeof z.fromJSONSchema>[0],
-      {
-        defaultTarget: 'draft-2020-12',
-      } as Parameters<typeof z.fromJSONSchema>[1],
-    );
-    if (typeof zodSchema?.parse !== 'function') {
-      throw new Error('Conversion did not produce a valid Zod schema.');
-    }
-    return { schema: zodSchema as unknown as z.ZodObject, conversionFailed: false };
+    return { schema: compileSchemaCheck(jsonSchema).schema as z.ZodObject, conversionFailed: false };
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     logger.warn(

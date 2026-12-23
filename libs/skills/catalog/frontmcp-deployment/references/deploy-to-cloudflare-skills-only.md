@@ -46,6 +46,16 @@ whose text is that same error and whose `structuredContent` is the `{ ok:
 false, status, data?, error? }` outcome; on success its `structuredContent` is
 the action's data.
 
+The credential a request was sent with, and the value of each `name=value` part
+of it, is `[REDACTED]` wherever its error repeats it. A script may make up to 25
+calls, run for up to 8 seconds and return up to 8 MiB of JSON. An input is
+checked against every limit of the operation's `inputSchema`; a warning names
+each keyword that can't be checked when the bundle is applied (`[bundle-sync]
+operation "<id>" is not checked against inputSchema /properties/<name>/not; the
+rest of its schemas is checked`). A default of the schema is filled in and
+checked like a value of the call, so write it in the type of its schema:
+`default: 20`, not `default: '20'`.
+
 A path parameter whose value contains `/` or `\` fails the call (`request build
 failed: Path parameter 'id' of operation 'getProject' cannot contain '/' or
 '\'`) and nothing is sent. For an API whose ids contain a slash

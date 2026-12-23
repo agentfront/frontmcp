@@ -206,3 +206,30 @@ export function escapeControlCharacters(value: unknown): string {
   }
   return copiedUpTo === 0 ? text : escaped + text.slice(copiedUpTo);
 }
+
+/**
+ * Controls, format characters (bidirectional, zero-width), separators other than the space, and others that are drawn
+ * as nothing, such as the blank Braille pattern.
+ */
+const HIDDEN_CHARACTERS = /(?! )[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const NAMED_HIDDEN_ESCAPES: Readonly<Record<string, string>> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' };
+
+/**
+ * Escape every character that doesn't show as itself, so that a person sees all of a text they decide on.
+ *
+ * A line feed, carriage return and tab become a backslash and `n`, `r` or `t`; other controls, bidirectional and
+ * zero-width characters, variation selectors, line separators and every space but the ordinary one become `\uXXXX`, or
+ * `\u{XXXXX}` above U+FFFF.
+ *
+ * @example
+ * ```typescript
+ * escapeHiddenCharacters('pay\u202eym'); // 'pay\\u202eym'
+ * ```
+ */
+export function escapeHiddenCharacters(text: string): string {
+  return text.replace(HIDDEN_CHARACTERS, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    const numbered = code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+    return NAMED_HIDDEN_ESCAPES[character] ?? numbered;
+  });
+}

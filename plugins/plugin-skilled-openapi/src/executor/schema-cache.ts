@@ -1,19 +1,12 @@
 // file: plugins/plugin-skilled-openapi/src/executor/schema-cache.ts
 //
-// Per-operation compiled-Zod cache for hidden-op input/output
-// validation. Uses Zod 4's native `z.fromJSONSchema` (semi-experimental but
-// stable for the JSON Schema subset OpenAPI bundles produce — type/properties/
-// required/additionalProperties/enum/format/items/min,max), avoiding the
-// `zod-from-json-schema` external dep entirely.
-//
-// Reuses the SDK's flow-style `parseInput` / `safeParseOutput` semantics:
-//   - parseInput throws on invalid input (caller surfaces as ok:false)
-//   - safeParseOutput returns { success, data, error } so the executor can
-//     return a structured envelope instead of crashing.
+// Per-operation cache of the compiled input and output schemas. `compileSchemaCheck` of the OpenAPI adapter turns the
+// JSON Schemas into Zod schemas and leaves out only the keywords it can't check, which `uncheckedKeywordsOf` names.
 //
 // Cache invalidation: entries are keyed by the operation object, so a swapped
 // bundle's operations compile afresh and the old entries are garbage collected.
 
+import { compileSchemaCheck, uncheckedSchemaKeywords } from '@frontmcp/adapters/openapi';
 import { z } from '@frontmcp/lazy-zod';
 
 export type CompiledSchema = z.ZodTypeAny;
@@ -21,9 +14,11 @@ export type CompiledSchema = z.ZodTypeAny;
 export interface CompiledOpSchemas {
   input: CompiledSchema;
   output: CompiledSchema;
-  /** True when the JSON Schema couldn't be converted (we fall back to a permissive schema). */
+  /** True when there is no JSON Schema, and any object passes, or when it can't be read, and no value does. */
   inputConversionFailed: boolean;
   outputConversionFailed: boolean;
+  /** Why the operation can't be called: a schema of it that can't be read. */
+  unreadable?: string;
 }
 
 /** The schemas an operation carries; the cache keys on this object, so each applied bundle gets its own. */
@@ -34,33 +29,36 @@ export interface OperationSchemas {
 
 const compiled = new WeakMap<OperationSchemas, CompiledOpSchemas>();
 
-function compileOne(jsonSchema: Record<string, unknown> | undefined): {
+interface CompiledOne {
   schema: CompiledSchema;
   failed: boolean;
-} {
-  if (!jsonSchema || typeof jsonSchema !== 'object') {
-    // Permissive — but the executor's mapper-derived path-param check will still
-    // reject obvious garbage (forbidden chars). Same fallback the adapter uses
-    // when JSON Schema is missing.
-    return { schema: z.looseObject({}), failed: true };
-  }
+  unreadable?: string;
+}
+
+function compileOne(jsonSchema: Record<string, unknown> | undefined): CompiledOne {
+  if (!isSchema(jsonSchema)) return { schema: z.looseObject({}), failed: true };
   try {
-    // `z.fromJSONSchema` is exported from `zod/v4/classic/from-json-schema`
-    // and re-exported on the top-level `z`. The lazy-zod proxy doesn't
-    // intercept it (not a HEAVY_FACTORY) so this falls through to real zod.
-    const zodSchema = z.fromJSONSchema(
-      jsonSchema as Parameters<typeof z.fromJSONSchema>[0],
-      {
-        defaultTarget: 'draft-2020-12',
-      } as Parameters<typeof z.fromJSONSchema>[1],
-    );
-    if (typeof (zodSchema as { parse?: unknown })?.parse !== 'function') {
-      return { schema: z.looseObject({}), failed: true };
-    }
-    return { schema: zodSchema as CompiledSchema, failed: false };
-  } catch {
-    return { schema: z.looseObject({}), failed: true };
+    return { schema: compileSchemaCheck(jsonSchema).schema, failed: false };
+  } catch (error) {
+    return { schema: z.never(), failed: true, unreadable: (error as Error).message };
   }
+}
+
+function isSchema(jsonSchema: unknown): boolean {
+  return typeof jsonSchema === 'object' && jsonSchema !== null;
+}
+
+/** The keywords of an operation's schemas that its calls are not checked against, as `<schema> <JSON Pointer>`. */
+export function uncheckedKeywordsOf(operation: OperationSchemas): string[] {
+  return (['inputSchema', 'outputSchema'] as const).flatMap((name) => {
+    if (!isSchema(operation[name])) return [];
+    try {
+      return uncheckedSchemaKeywords(operation[name]).map((pointer) => `${name} ${pointer}`);
+    } catch {
+      // A schema that can't be read refuses the calls of its operation, which then say why
+      return [];
+    }
+  });
 }
 
 /**
@@ -74,11 +72,13 @@ export function getCompiledOpSchemas(operation: OperationSchemas): CompiledOpSch
 
   const input = compileOne(operation.inputSchema);
   const output = compileOne(operation.outputSchema);
+  const unreadable = input.unreadable ?? output.unreadable;
   const value: CompiledOpSchemas = {
     input: input.schema,
     output: output.schema,
     inputConversionFailed: input.failed,
     outputConversionFailed: output.failed,
+    ...(unreadable === undefined ? {} : { unreadable }),
   };
   compiled.set(operation, value);
   return value;

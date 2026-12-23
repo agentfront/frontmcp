@@ -88,8 +88,29 @@ For each `callTool`, and for each `execute_action` call, the plugin checks the c
 skill's `requiredAuthorities`, validates the input against the operation's `inputSchema`, asks the user when
 [`confirm`](#asking-the-user-before-an-action) names the action, sends the request with the credential from the
 bundle's auth binding, checks a JSON answer against `outputSchema`, and writes the audit records.
-A failed call throws, which ends the script with `success: false`. A script may make up to 25 calls and run for up to
-8 seconds.
+A failed call throws, which ends the script with `success: false`. A script may make up to 25 calls, run for up to
+8 seconds, and return up to 8 MiB of JSON (8,388,608 characters); one that returns more fails with an error that says so.
+
+**What a schema checks.** Every limit in `inputSchema` and `outputSchema` holds, also in a part without a `type`,
+beside a `$ref`, `enum` or `const`, and in combined schemas. A few keywords can't be checked: `not` (other than
+`not: {}`), `if` with `then` and `else`, a `$ref` that names nothing in the schema, a pattern JavaScript can't read, a
+`type` that no value of the `enum` or `const` beside it has (of `type: string` with `enum: [1, 2]` only the `enum` is
+checked), `unevaluatedProperties` or `unevaluatedItems` beside a combined schema, and `additionalProperties: false` for
+the properties a combined schema adds. Each is left out by itself, and the rest of the schema is checked. When a bundle
+is applied, the server logs a warning that names them:
+
+```text
+[bundle-sync] operation "createRefund" is not checked against inputSchema /properties/invoice/pattern; the rest of its schemas is checked
+```
+
+**Defaults.** The input is filled in with the schema's defaults before anything reads it, defaults inside an object that
+is itself a default included. The operation's rule, the question `confirm` asks, the audit log and the request all use
+those same values. A default is checked like a value the caller gave, and counts as present for `dependentRequired` and
+`dependentSchemas`. `default: null` where the schema takes no `null` means that there is no default.
+
+**Queries.** A query sends each value under the name of its own parameter, by the rules of the
+[OpenAPI adapter](https://github.com/agentfront/frontmcp/blob/main/libs/adapters/src/openapi/README.md#4-request-building).
+A call that breaks one sends nothing and fails with `request build failed: …`.
 
 A script can use `callTool`, `Math` and `JSON`, and no other global. One that names another, such as `fetch`,
 `process` or `console`, is refused before it runs, with a message that names it as the script wrote it:
@@ -102,8 +123,11 @@ Up to 1.11.1 such a script ran, and failed on Node.js with the sandbox's interna
 (`'__safe_fetch' is not defined`).
 
 When your API answers with an error status, the error includes its error body, so the model can correct the call. A
-JSON body is compacted, a text body is kept as it is, and a body over 2 KB is cut and ends with `…`. Credentials found
-in it (a `Bearer` value, a JWT, the field the operation's credential is sent in) are replaced with `[REDACTED]`:
+JSON body is compacted, a text body is kept as it is, and a body over 2 KB is cut and ends with `…`. The credential the
+request was sent with is replaced with `[REDACTED]` wherever the body repeats it, percent-encoded or escaped too. So are
+the value of each part of a credential such as `sid=…; theme=dark`, `id=…&secret=…` or `Token token="…"`, a `Bearer`
+value, a JWT and the field the operation's credential is sent in. Any value of 4 characters or more counts, an ordinary
+word too: with that cookie, `dark mode` in an error reads `[REDACTED] mode`:
 
 ```text
 action "refundInvoice" failed with status 422: {"error":"refund_too_large","message":"Refund 500 exceeds the paid amount 120.","maxRefund":120}
@@ -214,7 +238,9 @@ yes/no form:
 
 - **One action**, through `execute_action` or an operation tool, asks after the call is authorized and its input
   checked, and before its request: `Run voidInvoice: Void an invoice (DELETE /invoices/{id}) with {"id":"inv_1"}?`.
-  A call that is refused or has invalid input doesn't ask.
+  A call that is refused or has invalid input doesn't ask. The question shows the whole input, defaults included, and
+  writes characters that don't show, such as line breaks, zero-width and bidirectional ones, and spaces other than the
+  ordinary one as escapes (`\u202e`).
 - **A workflow** asks once, before its script starts, about the matching actions the script names as strings, such as
   `callTool('voidInvoice', …)`, and the caller may run. A yes covers every call of those actions in that run, so a
   script that voids twelve invoices asks once. It asks before the script because the wait would count against the
@@ -227,6 +253,9 @@ yes/no form:
   elicitation disabled, is refused: `the user's confirmation is needed for voidInvoice, and this client can't ask for
 it: it doesn't support elicitation; nothing was sent`. With `whenUnsupported: 'allow'` the action runs unasked
   there instead. The plugin doesn't use the SDK's elicitation fallback, in which the model would answer for the user.
+- **A question over 8,192 characters** isn't asked, with `whenUnsupported: 'allow'` too: nothing is sent, and the call
+  fails with
+  `the user's confirmation is needed for refundInvoice, and the question can't be shown in full; nothing was sent`.
 - **`load_skill`** marks each action that asks with `asksForConfirmation: true`, so the model knows the user will be
   asked before it calls it.
 
@@ -234,13 +263,13 @@ The audit records of a call say what the confirmation came to, in a `confirmatio
 `http-call-success` or `http-call-failure` once its input passed the schema check. The `authority-check-*` records,
 and the failure of an input that fails the schema, come before the confirmation and have none:
 
-| `confirmation` | When                                                                                                                                      |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `not_required` | No `confirm` rule names the action, so nobody was asked                                                                                   |
-| `confirmed`    | The user said yes. The CLI's `--yes` says yes for the user, so the server records it the same                                             |
-| `skipped`      | The client can't ask, and `whenUnsupported: 'allow'` sent the request without asking                                                      |
-| `declined`     | The user said no, or cancelled. Nothing was sent                                                                                          |
-| `unanswered`   | No answer came, so nothing was sent: the client can't ask, the question timed out, or a script reached the action by an id it didn't name |
+| `confirmation` | When                                                                                                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not_required` | No `confirm` rule names the action, so nobody was asked                                                                                                          |
+| `confirmed`    | The user said yes. The CLI's `--yes` says yes for the user, so the server records it the same                                                                    |
+| `skipped`      | The client can't ask, and `whenUnsupported: 'allow'` sent the request without asking                                                                             |
+| `declined`     | The user said no, or cancelled. Nothing was sent                                                                                                                 |
+| `unanswered`   | No answer came, so nothing was sent: the client can't ask, the question is too long to show or timed out, or a script reached the action by an id it didn't name |
 
 A workflow's action calls carry the workflow's answer: `confirmed` (or `skipped`) for the actions it asked about, and
 `not_required` for the others. A workflow the user declines runs no action, so it writes no records. Up to 1.11.0 the
@@ -662,8 +691,8 @@ npm install @frontmcp/plugin-skilled-openapi @enclave-vm/browser @enclave-vm/ast
   in `@enclave-vm/browser`'s sandbox: two nested sandboxed iframes whose content security policy blocks `eval`, the
   `Function` constructor and network access. In a browser Web Worker, which has no DOM for the iframes, it uses
   `@enclave-vm/core`'s interpreter, as on Node.js.
-- **The same workflows.** The limits (25 calls, 8 seconds), `callTool` and its `{ throwOnError: false }` result, the
-  error texts, `isError`, the question `confirm` asks before the script starts, and the refusal of a script that uses
+- **The same workflows.** The limits (25 calls, 8 seconds, 8 MiB returned), `callTool` and its `{ throwOnError: false }`
+  result, the error texts, `isError`, the question `confirm` asks before the script starts, and the refusal of a script that uses
   a global other than `callTool`, `Math` and `JSON` are the same as on Node.js. The browser sandbox also checks the
   script against AgentScript's rules before it runs, so `callTool`'s action id must be a string literal
   (`callTool('getInvoice', …)`, not a variable). Up to 1.11.1 a page refused `fetch` with
@@ -710,9 +739,11 @@ the server to be ready, and a request applies a bundle that failed to apply agai
   the hidden skill.
 - **Credentials.** Credentials stay on the server: the plugin adds them to each request, and the script gets only the
   API's answer. With `authProviders`, a caller's request carries only that caller's credential, and one who hasn't
-  connected it is asked to. Redirects aren't followed, so a credential isn't sent elsewhere. An error body your API
-  echoes a credential in has it redacted; use `outbound.errorBodies: 'status-only'` when error bodies hold other
-  internal details.
+  connected it is asked to. Redirects aren't followed, so a credential isn't sent elsewhere. The error of a failed call,
+  in the audit log too, holds `[REDACTED]` where it repeats the credential, a `Basic` value's user name or password, or
+  the value of a `name=value` part of a credential such as `Token token="…"` or a cookie. A credential shorter than 4
+  characters isn't looked for, and a successful answer is passed on as it is. Use `outbound.errorBodies: 'status-only'`
+  when error bodies hold other internal details.
 - **Outbound requests.** URLs must be `https:` (unless `allowHttp`) and on the operation's service host. The host's
   addresses are checked before sending: private and loopback addresses are refused unless `allowPrivateNetworks`, and
   link-local and cloud metadata addresses always (the AWS, GCP and Azure metadata address 169.254.169.254 and
