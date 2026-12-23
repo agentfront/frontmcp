@@ -59,9 +59,11 @@ describe('provider addresses in production', () => {
   beforeEach(() => {
     process.env['NODE_ENV'] = 'production';
     process.env['JWT_SECRET'] = 'provider-address-spec-key-of-32-chars';
+    jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('this spec has no network'));
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     for (const [name, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
@@ -92,6 +94,7 @@ describe('provider addresses in production', () => {
     ['transparent mode', transparent('http://idp.corp.example'), `auth.provider http://idp.corp.example ${RULE}`],
   ])('refuses http at startup for %s', async (_name, options, message) => {
     await expect(startWith(options)).rejects.toThrow(new AuthConfigurationError(message));
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('starts with https addresses, and with http ones on a loopback host', async () => {
