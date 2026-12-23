@@ -98,6 +98,8 @@ function positiveOrNone(value: number | false | undefined, fallback: number): nu
 
 interface SessionLife {
   key: TransportKey;
+  /** Who holds the session, see `sessionHolderOf`. */
+  holder: string;
   /** The last request of the session, or the last look that found its streams closed after they were open. */
   lastActiveAt: number;
   /** Whether the last look over the session found a request or stream of it open. */
@@ -251,8 +253,8 @@ export class TransportService {
   private readonly maxSessions: number | undefined;
   private sessionSweepTimer: ReturnType<typeof setInterval> | undefined;
   private lastSessionSweepAt = 0;
-  /** New sessions that passed the capacity check and are being created, not yet in `sessionLives`. */
-  private reservedSessionPlaces = 0;
+  /** The holders of new sessions that passed the capacity check and are being created, not yet in `sessionLives`. */
+  private readonly reservedSessionPlaces = new Set<Pick<SessionLife, 'holder'>>();
 
   /** Sessions this node is recreating from the store, with how many recreations are in flight. */
   private readonly recreatingSessions = new Map<string, number>();
@@ -947,6 +949,7 @@ export class TransportService {
     sessionId: string,
     storedSession: StoredSession,
     res: ServerResponse,
+    holder = '',
   ): Promise<Transporter> {
     const key = this.keyOf(type, token, sessionId);
 
@@ -965,7 +968,7 @@ export class TransportService {
 
     // Recreate the transport with mutex protection
     this.recreatingSessions.set(sessionId, (this.recreatingSessions.get(sessionId) ?? 0) + 1);
-    const recreationPromise = this.doRecreateTransporter(key, sessionId, storedSession, res);
+    const recreationPromise = this.doRecreateTransporter(key, sessionId, storedSession, res, holder);
     this.creationMutex.set(mutexKey, recreationPromise);
 
     try {
@@ -1023,6 +1026,7 @@ export class TransportService {
     sessionId: string,
     storedSession: StoredSession,
     res: ServerResponse,
+    holder: string,
   ): Promise<Transporter> {
     // Double-check in case another request completed while we were waiting
     const existing = this.lookupLocal(key);
@@ -1074,7 +1078,7 @@ export class TransportService {
     const defaultTtlMs = this.getDefaultTtlMs();
 
     // Create new transport, within the same session limit as a new session
-    const releasePlace = key.type === 'streamable-http' ? await this.reserveSessionPlace() : undefined;
+    const releasePlace = key.type === 'streamable-http' ? await this.reserveSessionPlace(holder) : undefined;
     let transporter: LocalTransporter;
     try {
       transporter = await this.newLocalTransporter(key, res, () =>
@@ -1101,7 +1105,7 @@ export class TransportService {
         transporter.markAsInitialized();
       }
 
-      this.insertLocal(key, transporter);
+      this.insertLocal(key, transporter, holder);
     } finally {
       releasePlace?.();
     }
@@ -1145,6 +1149,7 @@ export class TransportService {
     token: string,
     sessionId: string,
     res: ServerResponse,
+    holder = '',
   ): Promise<Transporter> {
     const key = this.keyOf(type, token, sessionId);
 
@@ -1162,7 +1167,7 @@ export class TransportService {
     }
 
     // Create the transport with mutex protection
-    const creationPromise = this.doCreateTransporter(key, sessionId, res, type);
+    const creationPromise = this.doCreateTransporter(key, sessionId, res, type, holder);
     this.creationMutex.set(mutexKey, creationPromise);
 
     try {
@@ -1180,6 +1185,7 @@ export class TransportService {
     sessionId: string,
     res: ServerResponse,
     type: TransportType,
+    holder: string,
   ): Promise<Transporter> {
     // Double-check in case another request completed while we were waiting
     const existing = this.lookupLocal(key);
@@ -1188,14 +1194,14 @@ export class TransportService {
     const sessionStore = this.sessionStore;
     const defaultTtlMs = this.getDefaultTtlMs();
 
-    const releasePlace = type === 'streamable-http' ? await this.reserveSessionPlace() : undefined;
+    const releasePlace = type === 'streamable-http' ? await this.reserveSessionPlace(holder) : undefined;
     let transporter: LocalTransporter;
     try {
       transporter = await this.newLocalTransporter(key, res, () =>
         this.onSessionTransportDisposed(key, sessionId, sessionStore),
       );
       await transporter.ready();
-      this.insertLocal(key, transporter);
+      this.insertLocal(key, transporter, holder);
     } finally {
       releasePlace?.();
     }
@@ -1530,39 +1536,57 @@ export class TransportService {
     }
   }
 
+  /**
+   * The session a full server releases for a new one of `holder`: the one unused the longest of whoever holds the
+   * most, among `holder` and those who hold more. When all of those are in use, someone who still holds the most after
+   * the exchange gives up one in use.
+   */
+  private sessionToReleaseFor(holder: string): SessionLife | undefined {
+    const held = new Map<string, number>();
+    for (const place of [...this.sessionLives.values(), ...this.reservedSessionPlaces])
+      held.set(place.holder, (held.get(place.holder) ?? 0) + 1);
+    const heldBy = (life: SessionLife) => held.get(life.holder) ?? 0;
+    const own = held.get(holder) ?? 0;
+
+    let unused: SessionLife | undefined;
+    let inUse: SessionLife | undefined;
+    const goesBefore = (life: SessionLife, other: SessionLife | undefined) =>
+      !other ||
+      heldBy(life) > heldBy(other) ||
+      (heldBy(life) === heldBy(other) && life.lastActiveAt < other.lastActiveAt);
+    for (const life of this.sessionLives.values()) {
+      if (this.lookupLocal(life.key)?.hasOpenStreams === false) {
+        if ((life.holder === holder || heldBy(life) > own) && goesBefore(life, unused)) unused = life;
+      } else if (heldBy(life) > own + 1 && goesBefore(life, inUse)) inUse = life;
+    }
+    return unused ?? inUse;
+  }
+
   /** Make room for a new or restored session and hold its place until the returned function gives it back. */
-  private async reserveSessionPlace(): Promise<() => void> {
+  private async reserveSessionPlace(holder: string): Promise<() => void> {
     // No await before the place is held, so concurrent creations stay within maxSessions
     const now = Date.now();
-    const occupied = () => this.sessionLives.size + this.reservedSessionPlaces;
+    const occupied = () => this.sessionLives.size + this.reservedSessionPlaces.size;
     const releases: Promise<unknown>[] = [];
     const full = this.maxSessions !== undefined && occupied() >= this.maxSessions;
     if (full || now - this.lastSessionSweepAt >= SESSION_SWEEP_INTERVAL_MS)
       releases.push(this.releaseStaleSessions(now));
     if (this.maxSessions !== undefined && occupied() >= this.maxSessions) {
-      let oldest: SessionLife | undefined;
-      for (const life of this.sessionLives.values()) {
-        if (this.lookupLocal(life.key)?.hasOpenStreams !== false) continue;
-        if (!oldest || life.lastActiveAt < oldest.lastActiveAt) oldest = life;
-      }
-      if (!oldest) {
+      const released = this.sessionToReleaseFor(holder);
+      if (!released) {
         await Promise.all(releases);
         throw new SessionLimitReachedError(this.maxSessions);
       }
-      this.scope.logger.info('[TransportService] Releasing the session unused the longest to open a new one', {
-        sessionId: oldest.key.sessionId.slice(0, 20),
+      this.scope.logger.info('[TransportService] Releasing a session to open a new one', {
+        sessionId: released.key.sessionId.slice(0, 20),
         maxSessions: this.maxSessions,
       });
-      releases.push(this.releaseSession(oldest.key));
+      releases.push(this.releaseSession(released.key));
     }
 
-    this.reservedSessionPlaces += 1;
-    let held = true;
-    const releasePlace = () => {
-      if (!held) return;
-      held = false;
-      this.reservedSessionPlaces -= 1;
-    };
+    const place = { holder };
+    this.reservedSessionPlaces.add(place);
+    const releasePlace = () => void this.reservedSessionPlaces.delete(place);
     try {
       await Promise.all(releases);
     } catch (error) {
@@ -1572,10 +1596,11 @@ export class TransportService {
     return releasePlace;
   }
 
-  private trackSession(key: TransportKey): void {
+  private trackSession(key: TransportKey, holder: string): void {
     const { type, tokenHash, sessionId } = key;
     this.sessionLives.set(this.sessionLifeKey(key), {
       key: { type, tokenHash, sessionId, token: '' },
+      holder,
       lastActiveAt: Date.now(),
     });
     if (this.sessionIdleTimeoutMs !== undefined) this.ensureSessionSweep();
@@ -1627,7 +1652,7 @@ export class TransportService {
     return tokenBucket.get(key.sessionId);
   }
 
-  private insertLocal(key: TransportKey, t: Transporter): void {
+  private insertLocal(key: TransportKey, t: Transporter, holder: string): void {
     const typeBucket = this.ensureTypeBucket(key.type);
     const tokenBucket = this.ensureTokenBucket(typeBucket, key.tokenHash);
     if (!tokenBucket.has(key.sessionId)) {
@@ -1638,7 +1663,7 @@ export class TransportService {
       }
     }
     tokenBucket.set(key.sessionId, t);
-    if (key.type === 'streamable-http') this.trackSession(key);
+    if (key.type === 'streamable-http') this.trackSession(key, holder);
     const generation = this.distributed ? this.scope.haManager?.livenessGeneration() : undefined;
     if (generation !== undefined) this.ownershipGeneration.set(key.sessionId, generation);
 

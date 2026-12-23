@@ -1682,5 +1682,16 @@
     "old": "// 1.x: 'docs://policy' of both is the partner's, listed first\napps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];",
     "new": "// 2.0: 'docs://policy' of both is that of DocsApp, in any order\napps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];",
     "migration": "In 1.x a resource URI that two apps name is served by the app that `apps` lists first, and a resource's exact URI before any template. In 2.0 the resources and templates of the server's own apps (local and npm apps, and the server's skills) serve a URI before those of an `App.remote()` app or a `Resource.remote()` entry, in any order; the remote resource is then not in `resources/list`. Unchanged: the URIs that only a remote server names, and the order between two local or two remote apps. To change: to serve the remote server's resource, remove or rename the local resource or template that matches its URI."
+  },
+  {
+    "id": "BC2-258",
+    "title": "Which session a full server releases",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: 10,000 sessions, shared by all callers\ntransport: { sessions: { maxSessions: 10_000 } }",
+    "new": "// 2.0: the caller with the most sessions makes room; raise it for one user with very many open sessions\ntransport: { sessions: { maxSessions: 20_000 } }",
+    "migration": "In 1.x a new session past `transport.sessions.maxSessions` releases the session unused the longest, of whichever caller. In 2.0 it releases one of the caller who holds the most sessions, or of the caller who opens it when they hold as many. A signed-in user is one caller (per tenant, with `auth.tenant`), with every token and client of theirs; everyone else is one caller together. When all of those sessions have a request or stream open, a session of a caller who holds at least two more is released, and otherwise the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`), also while sessions of other callers are unused. Unchanged: a server below `maxSessions`, `idleTimeoutMs`, and a server without sign-in. To change: raise `maxSessions` where one user, such as a service account, keeps more sessions open than its share."
   }
 ]

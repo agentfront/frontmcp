@@ -3933,3 +3933,33 @@ apps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsA
 ```
 
 **Automatic fix:** no
+
+## BC2-258: Which session a full server releases
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a new session past `transport.sessions.maxSessions` releases the session unused the longest, of whichever caller. In 2.0 it releases one of the caller who holds the most sessions, or of the caller who opens it when they hold as many. A signed-in user is one caller (per tenant, with `auth.tenant`), with every token and client of theirs; everyone else is one caller together. When all of those sessions have a request or stream open, a session of a caller who holds at least two more is released, and otherwise the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`), also while sessions of other callers are unused. Unchanged: a server below `maxSessions`, `idleTimeoutMs`, and a server without sign-in. To change: raise `maxSessions` where one user, such as a service account, keeps more sessions open than its share.
+
+**Before:**
+
+```typescript
+// 1.x: 10,000 sessions, shared by all callers
+transport: {
+  sessions: {
+    maxSessions: 10_000;
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the caller with the most sessions makes room; raise it for one user with very many open sessions
+transport: {
+  sessions: {
+    maxSessions: 20_000;
+  }
+}
+```
+
+**Automatic fix:** no
