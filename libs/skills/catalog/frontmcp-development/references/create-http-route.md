@@ -85,6 +85,10 @@ What `handle()` returns becomes the response:
 | A thrown `PublicMcpError`                            | Its status, `{ "error": "<its message>" }`    |
 | Any other throw                                      | `500 Internal Server Error`, message not sent |
 
+A `fetch` route reads the path of `request.url`, which is the path the route was matched on. A request whose path is another
+one in a URL, because it has a `.` or `..` segment (also as `%2e`) or a `\`, is answered `400` on the Node hosts before
+the route runs. Browsers and `fetch()` send no such path, and `createFetchHandler()` gets the URL without one.
+
 `httpRespond.redirect(location)` answers `302` with that `Location`: an absolute URL, or a reference relative to the
 request such as `/board`. Characters a URL does not carry are sent percent-encoded as UTF-8, as Express encodes
 them: those outside ASCII, `"`, `<`, `>`, `` ` ``, `{`, `}`, and a `%` that starts no `%XX` escape. So `/board/東京` is
