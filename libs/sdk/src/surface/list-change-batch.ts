@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from '@frontmcp/utils';
+import { createRequestStore } from '@frontmcp/utils';
 
 import type { ListChangedKind } from '../common/interfaces/flow.interface';
 import { listsUnchanged } from './unchanged-lists';
@@ -25,7 +25,7 @@ interface BatchRun {
   open: boolean;
 }
 
-const runningBatches = new AsyncLocalStorage<BatchRun>();
+const runningBatches = createRequestStore<BatchRun>();
 
 /** The innermost open batch of `lists` the calling code runs in, if any. */
 function openBatchOf(lists: object): BatchRun | undefined {

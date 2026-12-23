@@ -1,5 +1,5 @@
 import { type AuthInfo } from '@frontmcp/protocol';
-import { AsyncLocalStorage } from '@frontmcp/utils';
+import { createRequestStore, type ObjectRequestStore } from '@frontmcp/utils';
 
 import { retryAfterMsOf } from '../transport/mcp-20260728/client/mcp-stateless.client';
 import { remoteHttpFailureOf, type RemoteHttpFailure } from './resilience/retry';
@@ -25,11 +25,12 @@ export interface RemoteTokenSource {
  * The headers of the calls running on one remote connection, which owns it: its transport's requests read only these,
  * so a call's headers reach only the remote it was made to. Without `AsyncContext` a storage answers with the newest
  * open call of the request, and calls on two connections then never share one.
+ * The connection unregisters it when it closes.
  */
-export type RemoteRequestScopes = AsyncLocalStorage<RemoteRequestScope>;
+export type RemoteRequestScopes = ObjectRequestStore<RemoteRequestScope>;
 
 export function createRemoteRequestScopes(): RemoteRequestScopes {
-  return new AsyncLocalStorage<RemoteRequestScope>();
+  return createRequestStore<RemoteRequestScope>({ perObject: true });
 }
 
 /**

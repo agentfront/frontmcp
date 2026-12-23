@@ -8,7 +8,7 @@
  * flow refuses a call that would make the chain deeper than an agent in it allows
  * (`swarm.maxCallDepth`), which stops agents that call each other from looping forever.
  */
-import { AsyncLocalStorage } from '@frontmcp/utils';
+import { createRequestStore } from '@frontmcp/utils';
 
 /** An agent whose run is in progress. */
 export interface RunningAgent {
@@ -21,7 +21,7 @@ export interface RunningAgent {
 /** The `swarm.maxCallDepth` of an agent that doesn't set one. */
 export const DEFAULT_MAX_AGENT_CALL_DEPTH = 3;
 
-const chains = new AsyncLocalStorage<readonly RunningAgent[]>();
+const chains = createRequestStore<readonly RunningAgent[]>();
 
 /**
  * Run `fn` as `agent`, a step deeper in the current chain of running agents.
