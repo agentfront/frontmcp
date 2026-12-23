@@ -27,6 +27,7 @@ import {
   sealPendingLogin,
   startNextProvider,
   subjectFromProvider,
+  subjectOfValue,
   type AuthenticateContext,
   type AuthenticateResult,
   type ConsentConfig,
@@ -38,14 +39,7 @@ import {
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import {
-  base64urlEncode,
-  generateCodeVerifier,
-  randomBytes,
-  randomUUID,
-  sha256Base64url,
-  sha256Hex,
-} from '@frontmcp/utils';
+import { base64urlEncode, generateCodeVerifier, randomBytes, randomUUID, sha256Base64url } from '@frontmcp/utils';
 
 import {
   computeResource,
@@ -196,12 +190,6 @@ declare global {
 
 const name = 'oauth:callback' as const;
 const Stage = StageHookOf(name);
-
-/** A subject made from a value alone: its hash, in the form of a UUID. */
-function subjectOfValue(value: string): string {
-  const hash = sha256Hex(value);
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
-}
 
 @Flow({
   name,
@@ -1542,7 +1530,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const subject = login?.subject;
     if (subject?.strategy === 'per-account' && subject.fromField) {
       const seed = fields[subject.fromField];
-      if (seed) return subjectOfValue(subject.ignoreCase === true ? seed.toLowerCase() : seed);
+      if (seed) return subjectOfValue(seed, { ignoreCase: subject.ignoreCase === true });
     }
     return undefined;
   }
@@ -1835,7 +1823,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * In production, this would be the user's ID from the database
    */
   private generateUserSub(email: string): string {
-    return subjectOfValue(email.toLowerCase());
+    return subjectOfValue(email, { ignoreCase: true });
   }
 
   /**

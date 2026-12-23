@@ -671,6 +671,7 @@ export {
   // Caller keys
   issuerSubjectKey,
   issuerTenantSubjectKey,
+  subjectIssuerOf,
   // Subject identifiers (RFC 9493)
   issuerSubjectIdentifier,
   serverSubjectIdentifier,
@@ -693,6 +694,7 @@ export {
   isReservedJwtClaim,
   signInClaimsOf,
   subjectFromProvider,
+  subjectOfValue,
   type SubjectFromOptions,
   unforwardedTenantClaim,
   unverifiedLocalSignIn,

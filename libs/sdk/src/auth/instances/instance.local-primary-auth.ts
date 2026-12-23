@@ -19,6 +19,7 @@ import {
   grantSubjectOf,
   grantTimeClaims,
   grantTimesOf,
+  idJagClaimsSayWhoseUser,
   IdJagError,
   IdJagVerifier,
   incrementalAuthRequiresSignIn,
@@ -54,10 +55,10 @@ import {
   SUBJECT_ID_CLAIM,
   subjectIdIssuerOf,
   tokenStorageKeyHashSecret,
-  tokenTenantOf,
   tokenVerifyFailureOf,
   unforwardedTenantClaim,
   UNLISTED_TENANT_MESSAGE,
+  unlistedIdJagTenantOf,
   unverifiedLocalSignIn,
   vaultSecretFromEnv,
   verifyClientAssertion,
@@ -77,7 +78,6 @@ import {
   type GrantSubject,
   type GrantSubjectPolicy,
   type GrantTimes,
-  type IdJagGrantEntry,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -747,17 +747,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.otherSubjectIssuer(subjectIdIssuerOf(verifiedClaims));
   }
 
-  /**
-   * Whether the claims of a token of this server say whose user its person is. The token of an ID-JAG names the provider
-   * in `sub_id`, except where `subjects: 'server'` makes its people the server's own; one an earlier version issued
-   * names no provider, so without a `sub_id` the claims say it only when each `id-jag` entry's people are the own ones.
-   */
+  /** Whether the claims of a token of this server say whose user its person is ({@link idJagClaimsSayWhoseUser}). */
   saysWhoseUser(claims: Readonly<Record<string, unknown>>): boolean {
-    if (claims['gty'] !== JWT_BEARER_GRANT_TYPE || subjectIdIssuerOf(claims) !== undefined) return true;
-    const entries = (this.assertionGrantsOptions?.issuers ?? []).filter((entry) => entry.profile === 'id-jag');
-    const isOwn = ({ subjects, issuer }: IdJagGrantEntry) =>
-      subjects === 'server' || this.otherSubjectIssuer(normalizeIssuer(issuer)) === undefined;
-    return entries.length > 0 && entries.every(isOwn);
+    return idJagClaimsSayWhoseUser(claims, this.assertionGrantsOptions?.issuers ?? [], this.ownSubjectIssuer());
   }
 
   /** Who named a stored grant's subject; a grant stored without it is read by mode (see the docs on upgrading). */
@@ -2708,7 +2700,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
       ...issuingServerClaim(this.serverName),
     };
-    const tenant = this.unlistedTenantOf(entry, { ...tokenClaims, iss: request.issuer, aud: request.audience });
+    const tenant = unlistedIdJagTenantOf(
+      entry,
+      { ...tokenClaims, iss: request.issuer, aud: request.audience },
+      { tenant: (this.options as TokenTenantOptions).tenant, ownIssuer: this.ownSubjectIssuer() },
+    );
     if (tenant !== undefined) {
       this.logger.warn(`Identity assertion refused at token endpoint: ${UNLISTED_TENANT_MESSAGE}`, {
         issuer: entry.issuer,
@@ -2733,18 +2729,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       expires_in: this.accessTokenTtlSeconds,
       ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
     };
-  }
-
-  /**
-   * The tenant `auth.tenant` reads from the claims of an ID-JAG's access token, whichever claim it reads, when the
-   * provider of `entry` may not name it: an entry with `tenants` names those, and one without them none, unless its
-   * provider is the server's own. As for the `tenant` claim, `auth.issuerTenants` adds none.
-   */
-  private unlistedTenantOf(entry: IdJagGrantEntry, tokenClaims: Record<string, unknown>): string | undefined {
-    const provider = normalizeIssuer(entry.issuer);
-    const limited = entry.tenants === undefined ? this.otherSubjectIssuer(provider) : provider;
-    const { tenant } = this.options as TokenTenantOptions;
-    return tokenTenantOf(tokenClaims, { tenant, assertionGrants: { issuers: [entry] } }, limited).unlistedTenant;
   }
 
   /** Authenticate the client of a jwt-bearer request as registered: undefined when it may redeem an ID-JAG. */
