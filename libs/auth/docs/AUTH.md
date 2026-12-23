@@ -863,7 +863,10 @@ transparent, public and static mode `assertionGrants` is a config error.
 | `client_credentials` (not a profile) | -                  | A service registered here (`dcr.clients`)                        | Required, with a secret or key                 |
 
 Both profiles need the issuer pinned (`local.issuer`, `FRONTMCP_PUBLIC_URL`) or `allowedHosts` set, else the server
-does not start (a loopback issuer outside production is exempt). An assertion matches at most one entry, and key and
+does not start (a loopback issuer outside production is exempt). An ID-JAG token names the entry's `issuer` in `sub_id`, so
+its person is a user of the provider, another caller than this server's user of the same subject; `subjects: 'server'` on
+the entry says that both have the same subjects. An entry names the tenants it lists in `tenants`, and without a list none, whichever
+claim of the token `auth.tenant` reads; the provider of remote mode names any unless its entry has a list. An assertion matches at most one entry, and key and
 metadata caches are keyed by entry, never by issuer string.
 
 ### Workload Authorization Grants

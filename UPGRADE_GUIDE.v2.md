@@ -2898,7 +2898,8 @@ auth: { ...auth, issuerTenants: { 'https://partner.example.com': ['globex'] } },
 auth: { ...auth, issuerTenants: (issuer) => issuer === 'https://gateway.example.com' },
 ```
 
-With a function as `auth.tenant`, list what it returns, not the claim. A webhook subscription whose tenant is not listed
+With a function as `auth.tenant`, list what it returns, not the claim. Where `auth.tenant` reads another claim than
+`tenant`, list the tenants of each `id-jag` entry in its `tenants` too. A webhook subscription whose tenant is not listed
 ends, and its owner subscribes again.
 
 A caller whose tenant is not listed has no `user.tenantId`, so a rule that leaves a tenant out admits them. Ask for a
@@ -3361,6 +3362,7 @@ Optional 2.0 features, none of which an upgrade needs. Turn them on in their own
   prompts found in their folders.
 - **Agent grants:** `auth.assertionGrants` (local and remote mode) redeems JWT authorization grants at `/oauth/token`,
   one entry per issuer and grant profile; `profile: 'id-jag'` takes enterprise identity assertions (ID-JAG, SEP-990).
+  Its token names a user of that provider; with `subjects: 'server'` on the entry it names your server's own user.
   It needs a pinned issuer (`FRONTMCP_PUBLIC_URL` or `local.issuer`) or `allowedHosts`.
 - **Credentials:** several accounts per provider (`connections: true`, BC2-075), upstream revocation (`onRevoke`,
   `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`,

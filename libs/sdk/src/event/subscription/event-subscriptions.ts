@@ -32,8 +32,8 @@ export interface EventSubscriptionsOptions {
   logger: FrontMcpLogger;
   /** Whether owner keys have the caller's tenant: `auth.tenant` is set. */
   keysByTenant?: boolean;
-  /** Whether the tenant stored with an owner is still theirs (`mayKeepTenant`). @default always */
-  mayKeepTenant?: (subscription: OwnedSubscription) => boolean;
+  /** Whether a subscription still says whose it is (`mayKeepOwner`). @default always */
+  mayKeepOwner?: (subscription: OwnedSubscription) => boolean;
   /** Runs the `events:ended` flow for a subscription that ended; the scope sets it. */
   ended?: (ending: EventSubscriptionEnding) => Promise<unknown>;
 }
@@ -111,7 +111,8 @@ export class EventSubscriptions {
   /**
    * Whether a subscription was stored without a tenant that says whose it is: before its owner key had the tenant
    * (`auth.tenant`), or with one the owner's issuer may not name (`auth.issuerTenants`), so a request of the owner has
-   * it no longer. It is ended, never served or taken over by a refresh.
+   * it no longer. The same holds for one that does not say whose user an ID-JAG named. It is ended, never served or
+   * taken over by a refresh.
    */
   isStoredWithoutTenant({
     tenantKeyed,
@@ -119,7 +120,7 @@ export class EventSubscriptions {
     owner,
   }: Pick<EventSubscriptionRecord, 'tenantKeyed'> & Partial<OwnedSubscription>): boolean {
     if (this.keysByTenant && tenantKeyed !== true) return true;
-    return subscriber !== undefined && this.options.mayKeepTenant?.({ subscriber, owner }) === false;
+    return subscriber !== undefined && this.options.mayKeepOwner?.({ subscriber, owner }) === false;
   }
 
   /** The identity of a subscription: the same owner, callback, event and arguments always give the same id. */

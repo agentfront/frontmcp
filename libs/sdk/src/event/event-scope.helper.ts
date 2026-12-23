@@ -20,7 +20,7 @@ import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
 import { ScopeEventPublisher } from './event-publisher';
 import {
-  mayKeepTenant,
+  mayKeepOwner,
   namedSubscriber,
   reauthorizeSubscriber,
   reauthorizeWorkloadOwner,
@@ -192,7 +192,7 @@ async function enableWebhookDelivery(
     rotationGraceMs: webhook.rotationGraceMs,
     logger,
     keysByTenant: keysByTenant(scope),
-    mayKeepTenant: (subscription) => mayKeepTenant(scope, subscription),
+    mayKeepOwner: (subscription) => mayKeepOwner(scope, subscription),
     // An end its owner did not ask for runs as a request of its own, not in the context of whichever request found it
     ended: (ending) =>
       scope.runFlow(

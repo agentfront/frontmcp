@@ -30,7 +30,8 @@ import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
   async execute() {
-    return { sub: this.auth.user.sub, principal: this.auth.principal.kind, scopes: this.auth.scopes };
+    const { sub, tenantId } = this.auth.user;
+    return { sub, principal: this.auth.principal.kind, scopes: this.auth.scopes, ...(tenantId && { tenantId }) };
   }
 }
 
@@ -162,6 +163,7 @@ describe('ID-JAG grant (SEP-990)', () => {
       iss: ISSUER,
       aud: ISSUER,
       frontmcp_server: 'id-jag',
+      sub_id: { format: 'iss_sub', iss: IDP, sub: 'acme:U019488227' },
     });
     const { message } = await rpc20260728(
       server.handler,
@@ -174,6 +176,26 @@ describe('ID-JAG grant (SEP-990)', () => {
       principal: 'person',
       scopes: ['chat.read', 'chat.history'],
     });
+  });
+
+  it('names the identity provider without the slash its issuer has at the end', async () => {
+    const server = await serverWith({ assertionGrants: grants({ issuer: `${IDP}/` }) });
+
+    const issued = await redeem(server, await idJag({ iss: `${IDP}/` }));
+
+    expect(decodeJwtPayload(issued.body['access_token'] as string)).toMatchObject({
+      sub_id: { format: 'iss_sub', iss: IDP, sub: 'U019488227' },
+    });
+  });
+
+  it("names no identity provider for an entry whose subjects are the server's own", async () => {
+    const server = await serverWith({ assertionGrants: grants({ issuer: IDP, subjects: 'server' }) });
+
+    const issued = await redeem(server, await idJag());
+
+    const claims = decodeJwtPayload(issued.body['access_token'] as string);
+    expect(claims).toMatchObject({ sub: 'U019488227' });
+    expect(claims).not.toHaveProperty('sub_id');
   });
 
   it('accepts the same ID-JAG again while it is valid (draft §4.4.3)', async () => {
@@ -261,12 +283,27 @@ describe('ID-JAG grant (SEP-990)', () => {
     const issued = await redeem(server, await idJag({ tenant: 'acme' }));
     expect(issued.status).toBe(200);
     expect(decodeJwtPayload(issued.body['access_token'] as string)['tenant']).toBe('acme');
+    // The tenants the entry lists count when the token is used, too
+    const { result } = await callToolWithToken(server.handler, 'whoami', issued.body['access_token'] as string, HOST);
+    expect(result).toMatchObject({ sub: 'acme:U019488227', tenantId: 'acme' });
 
     for (const claims of [{ tenant: 'globex' }, { iss: 'https://other.idp.example', tenant: 'acme' }]) {
       const refused = await redeem(server, await idJag(claims));
       expect(refused.status).toBe(400);
       expect(refused.body['error']).toBe('invalid_grant');
     }
+  });
+
+  it('gives the tenant auth.tenant reads from another claim, when the entry lists it', async () => {
+    const server = await serverWith({
+      tenant: ({ email }: { email?: string }) => email?.split('@')[1],
+      assertionGrants: grants({ issuer: IDP, subjects: 'server', tenants: ['acme.example'] }),
+    });
+
+    const issued = await redeem(server, await idJag());
+
+    const { result } = await callToolWithToken(server.handler, 'whoami', issued.body['access_token'] as string, HOST);
+    expect(result).toMatchObject({ sub: 'U019488227', tenantId: 'acme.example' });
   });
 
   it.each([

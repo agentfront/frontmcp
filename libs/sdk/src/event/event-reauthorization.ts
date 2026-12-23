@@ -45,7 +45,9 @@ export function isAuthorizeRefusal(error: unknown): boolean {
 export type OwnedSubscription = Pick<EventSubscriptionRecord, 'subscriber' | 'owner'>;
 
 /** The parts of a scope's auth that say whether a token names a user of another issuer. */
-type SubscriberAuth = { options?: AuthOptions; issuer?: string } & Partial<Pick<LocalPrimaryAuth, 'principalIssuerOf'>>;
+type SubscriberAuth = { options?: AuthOptions; issuer?: string } & Partial<
+  Pick<LocalPrimaryAuth, 'principalIssuerOf' | 'saysWhoseUser'>
+>;
 
 /**
  * The issuer that named a stored subscription's owner, when it is not the server's own. A subscription stored without
@@ -75,8 +77,23 @@ export function namedSubscriber(
   return principalIssuer === subscriber.principalIssuer ? subscriber : { ...subscriber, principalIssuer };
 }
 
+/**
+ * Whether a stored subscription still says whose it is: in its tenant (see {@link mayKeepTenant}), and, for a person an
+ * ID-JAG named that a version before `owner` stored, whether their token named the server's own user.
+ */
+export function mayKeepOwner(
+  scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
+  subscription: OwnedSubscription,
+): boolean {
+  const { owner, subscriber } = subscription;
+  const auth = (scope.auth ?? {}) as SubscriberAuth;
+  const isNamed =
+    owner !== undefined || isWorkloadOwned(subscriber) || auth.saysWhoseUser?.(subscriber.claims) !== false;
+  return isNamed && mayKeepTenant(scope, subscription);
+}
+
 /** Whether the tenant stored with an owner is still theirs: another issuer than the server's names a listed one. */
-export function mayKeepTenant(
+function mayKeepTenant(
   scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
   subscription: OwnedSubscription,
 ): boolean {

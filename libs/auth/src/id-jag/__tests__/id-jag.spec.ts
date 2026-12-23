@@ -132,18 +132,9 @@ describe('IdJagVerifier', () => {
       return refusalOf(new IdJagVerifier({ issuers }), await idJag(claims), { isThisResource: () => true });
     }
 
-    it('lets a sole issuer that lists no tenants name any tenant', async () => {
-      expect(await tenantRefusal([entry()], { tenant: 'acme' })).toBeUndefined();
-    });
-
-    it('counts id-jag entries only for the sole-issuer rule', async () => {
-      const workload = {
-        profile: 'wag',
-        id: 'agents',
-        issuer: 'https://wip.example',
-        jwksUri: 'https://wip.example/k',
-      };
-      expect(await tenantRefusal([entry(), workload], { tenant: 'acme' })).toBeUndefined();
+    it('needs no list for an issuer whose ID-JAG names no tenant', async () => {
+      expect(await tenantRefusal([entry()], {})).toBeUndefined();
+      expect(await tenantRefusal([entry({ tenants: [] })], {})).toBeUndefined();
     });
 
     it('lets an issuer name only the tenants it lists', async () => {

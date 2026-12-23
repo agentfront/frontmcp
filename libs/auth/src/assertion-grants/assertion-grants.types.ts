@@ -19,7 +19,16 @@ export interface IdJagGrantEntry extends AssertionGrantKeySource {
   issuer: string;
   /** Put before the ID-JAG's `sub` in the token's `sub`; needed on all but one of several `id-jag` entries. */
   subjectPrefix?: string;
-  /** The tenants its ID-JAGs may name in `tenant`, none shared with another `id-jag` entry; unset, only a sole one may. */
+  /**
+   * Whose users its ID-JAGs name. `'provider'`: the provider's, kept apart from a user of this server with the same
+   * subject. `'server'`: this server's own, when the same person has the same subject at both.
+   * @default 'provider'
+   */
+  subjects?: 'provider' | 'server';
+  /**
+   * The tenants its ID-JAGs may name, in `tenant` or in another claim `auth.tenant` reads, none shared with another
+   * `id-jag` entry; unset, they may name none. The provider of remote mode may name any in that other claim, unless set.
+   */
   tenants?: string[];
 }
 

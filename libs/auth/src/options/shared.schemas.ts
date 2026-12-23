@@ -998,6 +998,7 @@ const idJagGrantEntrySchema = z
       .refine(isSecureIdJagUrl, { message: 'auth.assertionGrants jwksUri must be https, or http on a loopback host' })
       .optional(),
     subjectPrefix: z.string().optional(),
+    subjects: z.enum(['provider', 'server']).optional(),
     tenants: z.array(z.string().min(1)).optional(),
   } satisfies RawZodShape<IdJagGrantEntry>)
   .refine((entry) => !!entry.jwks || !!entry.jwksUri, {
