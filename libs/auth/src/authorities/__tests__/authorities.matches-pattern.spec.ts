@@ -4,17 +4,17 @@ import { AuthoritiesEvaluatorRegistry, AuthoritiesProfileRegistry } from '../aut
 import type { AuthoritiesEvaluationContext, AuthoritiesPolicyMetadata } from '../authorities.types';
 import { findAuthoritiesRuleProblems } from '../authorities.validation';
 
-function callerWith(input: Record<string, unknown>, name = 'ab'): AuthoritiesEvaluationContext {
+function callerWith(claims: Record<string, unknown>, name = 'ab'): AuthoritiesEvaluationContext {
   return {
-    user: { sub: 'user-1', roles: [], permissions: [], claims: { name } },
-    input,
+    user: { sub: 'user-1', roles: [], permissions: [], claims: { name, ...claims } },
+    input: {},
     env: {},
     relationships: { check: async () => false },
   };
 }
 
-const nameMatchesInputPattern: AuthoritiesPolicyMetadata = {
-  attributes: { conditions: [{ path: 'claims.name', op: 'matches', value: { fromInput: 'pattern' } }] },
+const nameMatchesClaimedPattern: AuthoritiesPolicyMetadata = {
+  attributes: { conditions: [{ path: 'claims.name', op: 'matches', value: { fromClaims: 'pattern' } }] },
 };
 
 function evaluate(policy: AuthoritiesPolicyMetadata, ctx: AuthoritiesEvaluationContext) {
@@ -31,8 +31,8 @@ describe('the matches operator', () => {
     ['overlapping adjacent quantifiers', '^Bearer\\s+(.+)$'],
     ['a syntax error', '[unclosed'],
     ['more than 256 characters', `^${'a'.repeat(300)}$`],
-  ])('denies not around a pattern from the input with %s, without running it', async (_label, pattern) => {
-    const result = await evaluate({ not: nameMatchesInputPattern }, callerWith({ pattern }));
+  ])('denies not around a pattern from a claim with %s, without running it', async (_label, pattern) => {
+    const result = await evaluate({ not: nameMatchesClaimedPattern }, callerWith({ pattern }));
 
     expect(result.granted).toBe(false);
     expect(result.unresolved).toBe(true);
@@ -52,16 +52,16 @@ describe('the matches operator', () => {
     );
   });
 
-  it('still matches a pattern from the input that runs in bounded time', async () => {
-    const result = await evaluate(nameMatchesInputPattern, callerWith({ pattern: '^a+b$' }));
+  it('still matches a pattern from a claim that runs in bounded time', async () => {
+    const result = await evaluate(nameMatchesClaimedPattern, callerWith({ pattern: '^a+b$' }));
 
     expect(result.granted).toBe(true);
   });
 
   it('reads the pattern without flags, as it runs: classes that overlap only with i are kept', async () => {
     const policy = { pattern: '^[A-Z]+[a-z]+$' };
-    expect((await evaluate(nameMatchesInputPattern, callerWith(policy, 'Ada'))).granted).toBe(true);
-    expect((await evaluate(nameMatchesInputPattern, callerWith(policy, 'ada'))).granted).toBe(false);
+    expect((await evaluate(nameMatchesClaimedPattern, callerWith(policy, 'Ada'))).granted).toBe(true);
+    expect((await evaluate(nameMatchesClaimedPattern, callerWith(policy, 'ada'))).granted).toBe(false);
   });
 
   it('reports a literal pattern with nested repetition when the server starts', () => {
@@ -73,5 +73,19 @@ describe('the matches operator', () => {
       '.attributes.conditions[0].value cannot be used: the pattern is not a valid regular expression, ' +
         'or its matching time can grow very fast with the value',
     ]);
+  });
+
+  it('reports a pattern taken from the input when the server starts, wherever it stands in a rule', () => {
+    const fromInput: AuthoritiesPolicyMetadata = {
+      attributes: { conditions: [{ path: 'claims.name', op: 'matches', value: { fromInput: 'pattern' } }] },
+    };
+    const needs = 'cannot come from the input for "matches": write the pattern, or read it from a claim';
+
+    expect(findAuthoritiesRuleProblems(fromInput)).toEqual([`.attributes.conditions[0].value ${needs}`]);
+    expect(findAuthoritiesRuleProblems({ not: fromInput })).toEqual([`.not.attributes.conditions[0].value ${needs}`]);
+    expect(findAuthoritiesRuleProblems({ anyOf: [{ roles: { any: ['admin'] } }, fromInput] })).toEqual([
+      `.anyOf[1].attributes.conditions[0].value ${needs}`,
+    ]);
+    expect(findAuthoritiesRuleProblems(nameMatchesClaimedPattern)).toEqual([]);
   });
 });

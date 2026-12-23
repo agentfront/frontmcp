@@ -71,7 +71,10 @@ const missingReferences: Array<[string, DynamicValueRef, string]> = [
 ];
 
 const everyOperatorWithMissingReference = operatorCases.flatMap(([op, path]) =>
-  missingReferences.map(([label, reference, reason]) => [op, label, path, reference, reason] as const),
+  missingReferences
+    // A rule whose `matches` pattern comes from the input is refused before it runs
+    .filter(([, reference]) => op !== 'matches' || 'fromClaims' in reference)
+    .map(([label, reference, reason]) => [op, label, path, reference, reason] as const),
 );
 
 describe('a condition whose referenced value is missing', () => {
@@ -159,6 +162,29 @@ describe('a condition whose referenced value is missing', () => {
     expect(result.granted).toBe(false);
     expect(result.unresolved).toBe(true);
     expect(result.deniedBy).toBe(`attributes.conditions: 'claims.org' could not be checked: ${reason}`);
+  });
+
+  describe.each<[string, AuthoritiesEvaluationContext, DynamicValueRef, string]>([
+    ['the input', { ...caller, input: { org: '' } }, missingInput, "input 'org' is missing"],
+    [
+      'a claim',
+      { ...caller, user: { ...caller.user, claims: { ...caller.user.claims, blocked_org: '' } } },
+      missingClaim,
+      "claim 'blocked_org' is missing",
+    ],
+  ])('an empty text from %s', (_label, ctx, reference, reason) => {
+    it.each<AbacOperator>(['startsWith', 'endsWith', 'contains'])('counts as missing for %s', async (op) => {
+      const result = await evaluate({ not: condition('claims.org', op, reference) }, ctx);
+
+      expect(result.granted).toBe(false);
+      expect(result.unresolved).toBe(true);
+      expect(result.deniedBy).toBe(`attributes.conditions: 'claims.org' could not be checked: ${reason}`);
+    });
+
+    it('is a value for eq and neq', async () => {
+      expect((await evaluate(condition('claims.org', 'neq', reference), ctx)).granted).toBe(true);
+      expect((await evaluate({ not: condition('claims.org', 'eq', reference) }, ctx)).granted).toBe(true);
+    });
   });
 
   it('compares a null the rule itself names as a value', () => {
@@ -294,8 +320,9 @@ describe('an unresolved condition inside a composition', () => {
 
 describe('conditions without references, or whose references resolve', () => {
   it.each(operatorCases)('negates %s on %s with a resolved reference as before', async (op, path, value) => {
-    const ctx = { ...caller, input: { value } };
-    const check = condition(path, op, { fromInput: 'value' });
+    const user = { ...caller.user, claims: { ...caller.user.claims, value } };
+    const ctx = { ...caller, user, input: { value } };
+    const check = condition(path, op, op === 'matches' ? { fromClaims: 'value' } : { fromInput: 'value' });
 
     const plain = await evaluate(check, ctx);
     const negated = await evaluate({ not: check }, ctx);
