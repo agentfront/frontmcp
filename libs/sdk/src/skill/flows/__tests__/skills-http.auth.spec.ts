@@ -47,6 +47,13 @@ class IssueRefundTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'adjust_ledger', description: 'Adjust the ledger', inputSchema: {}, authorities: 'admin' })
+class AdjustLedgerTool extends ToolContext {
+  async execute() {
+    return { ok: true };
+  }
+}
+
 @Skill({
   name: 'refunds',
   description: 'Refund an order',
@@ -55,7 +62,15 @@ class IssueRefundTool extends ToolContext {
 })
 class RefundsSkill extends SkillContext {}
 
-@App({ id: 'refunds', name: 'Refunds', tools: [IssueRefundTool], skills: [RefundsSkill] })
+@Skill({ name: 'ledger', description: 'Keep the ledger', instructions: 'Adjust it.', tools: ['adjust_ledger'] })
+class LedgerSkill extends SkillContext {}
+
+@App({
+  id: 'refunds',
+  name: 'Refunds',
+  tools: [IssueRefundTool, AdjustLedgerTool],
+  skills: [RefundsSkill, LedgerSkill],
+})
 class RefundsApp {}
 
 const STATIC_KEY = 'sk-desk-static-key-0001';
@@ -266,5 +281,20 @@ describe('skills HTTP endpoints on a transparent-auth server (default auth "inhe
 
     expect({ ada: forAda.availableTools, max: forMax.availableTools }).toEqual({ ada: ['issue_refund'], max: [] });
     expect(forMax.missingTools).toEqual(['issue_refund']);
+  });
+
+  it("names a tool its caller's tools/list leaves out among the missing tools", async () => {
+    const admin = { authorization: `Bearer ${await issuer.sign({ roles: ['admin'] }, 'ada')}` };
+    const member = { authorization: `Bearer ${await issuer.sign({ roles: ['member'] }, 'max')}` };
+
+    const forAdmin = JSON.parse((await get(server, '/skills/ledger', admin)).body);
+    const forMember = JSON.parse((await get(server, '/skills/ledger', member)).body);
+
+    expect({ admin: forAdmin.missingTools, member: forMember.missingTools }).toEqual({
+      admin: [],
+      member: ['adjust_ledger'],
+    });
+    expect((await get(server, '/llm_full.txt', member)).body).toContain('Missing: adjust_ledger');
+    expect((await get(server, '/llm_full.txt', admin)).body).not.toContain('Missing: adjust_ledger');
   });
 });

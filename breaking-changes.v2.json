@@ -1750,6 +1750,17 @@
     "migration": "In 1.x `~/.frontmcp/logs` and `~/.frontmcp/pids` (or those under `FRONTMCP_HOME`) and the log of the dev bridge (`.frontmcp/dev.log`) get the default access of the user's umask. In 2.0 only the user the server runs as can read them: the folders have mode 0700 and the bridge log 0600, also those 1.x created, once a server, `frontmcp start` or the `daemon start` of a built CLI uses them. Unchanged: `~/.frontmcp` itself, the folder `FRONTMCP_LOG_DIR` (or `--log-dir`) names, a `logs` or `pids` folder that is a symbolic link or belongs to another user, and Windows. To change: nothing when the same user reads the logs. A log collector that runs as another user reads a folder of `FRONTMCP_LOG_DIR`, which keeps the access you give it, or `~/.frontmcp/logs` as a symbolic link to such a folder."
   },
   {
+    "id": "BC2-314",
+    "title": "The HTTP skill documents give the tools of the caller's `tools/list`",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: one answer for every caller\nconst skill = await (await fetch(`${url}/skills/reports`)).json();\n// { availableTools: ['list_reports', 'export_report'], missingTools: [], isComplete: true, … }",
+    "new": "// 2.0: for a caller whose tools/list has no `export_report`\nconst skill = await (await fetch(`${url}/skills/reports`)).json();\n// { availableTools: ['list_reports'], missingTools: ['export_report'], isComplete: false, … }",
+    "migration": "In 1.x `/llm_full.txt` and `GET /skills/{id}` give the schemas of each tool a skill names that is on, the same for every caller. In 2.0 they judge the tools as `skills/load` does: one that the caller's `tools/list` leaves out, by its `authorities` or by `publicAccess`, is among the missing tools, without its schema. With `skillsConfig.auth` `'api-key'`, `'bearer'` or `'public'`, which surface no claims, that is every tool with `authorities`. `GET /skills/{id}` also answers 404 for a stored skill with `authorities` on a server without an `authorities` config, as `skills/load` refuses it. Unchanged: tools without `authorities`, and `/llm.txt` and `GET /skills`, which give names only. To change: for a client that plans with such tools use `skillsConfig.auth: 'inherit'`, and call with a token that satisfies them. In a custom route pass `authInfo` in the last argument of `formatSkillsForLlmFull()`: without it the caller is anonymous. Set `authorities` on `@FrontMcp` when a stored skill declares them."
+  },
+  {
     "id": "BC2-316",
     "title": "`ui.contentSecurity` keeps three `position` values in a `style` attribute",
     "package": "@frontmcp/uipack",

@@ -179,6 +179,7 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
     const loaded = await loadSkillsForLlmFull(skillRegistry, toolRegistry, 'http', skills, {
       scope: this.scope,
       context: this.tryGetContext(),
+      authInfo: this.state.required.authInfo,
     });
     const cache = skills.length === allSkills.length ? await getSkillHttpCache(this.scope) : undefined;
     const digest = cache ? llmFullTxtDigest(loaded, toolRegistry) : '';

@@ -228,6 +228,27 @@ export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
   );
 }
 
+/** The scope a loaded skill's tools are judged in. */
+export type SkillToolsScope = SkillToolSwitchesScope & Parameters<typeof skillToolsListedFor>[0];
+
+/**
+ * A loaded skill's tools as this caller's `tools/list` has them. Every other one is reported as missing, without its
+ * schema: a tool of another surface, one its `authorities` or `publicAccess` leave out, and one that is off.
+ */
+export async function skillToolsOfferedTo<T extends LoadedSkillTools>(
+  scope: SkillToolsScope,
+  loaded: T,
+  caller: {
+    authInfo: Record<string, unknown>;
+    context: FrontMcpContext | undefined;
+    ctx?: unknown;
+    surface?: CallSurface;
+  },
+): Promise<T> {
+  const onSurface = skillToolsForCaller(loaded, scope.tools, caller.ctx, caller.surface);
+  return skillToolsEnabledFor(scope, await skillToolsListedFor(scope, onSurface, caller.authInfo), caller.context);
+}
+
 /** `loaded` with `names` moved from its available tools to its missing ones, and named in its warning. */
 function withToolsMissing<T extends LoadedSkillTools>(loaded: T, names: string[]): T {
   if (names.length === 0) return loaded;

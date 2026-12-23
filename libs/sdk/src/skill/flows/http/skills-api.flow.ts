@@ -28,15 +28,14 @@ import { normalizeSkillsConfigOptions } from '../../../common/types/options/skil
 import type ToolRegistry from '../../../tool/tool.registry';
 import { authorizeSkillHttpRequest } from '../../auth';
 import { SkillSemanticSearchToken } from '../../semantic/skill-semantic-search.interface';
-import { filterSkillsByAuthorities, getSkillAuthorities } from '../../skill-authorities.helper';
+import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { createSkillEntryResolver } from '../../skill-entry.resolver';
 import {
   filterDiscoverableSkillResults,
   filterServableSkills,
   isSkillServable,
   SKILLS_HTTP_SURFACE,
-  skillToolsEnabledFor,
-  skillToolsForCaller,
+  skillToolsOfferedTo,
 } from '../../skill-filter.helper';
 import { formatSkillForLLMWithSchemas, skillToApiResponse } from '../../skill-http.utils';
 import type { SkillRegistryInterface } from '../../skill.registry';
@@ -324,11 +323,10 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // The endpoints serve the MCP surface: a tool it doesn't offer is reported as missing, without its schema.
-    const { skill, availableTools, missingTools, isComplete, warning } = await skillToolsEnabledFor(
+    const { skill, availableTools, missingTools, isComplete, warning } = await skillToolsOfferedTo(
       this.scope,
-      skillToolsForCaller(loadResult, toolRegistry, undefined, SKILLS_HTTP_SURFACE),
-      this.tryGetContext(),
+      loadResult,
+      { surface: SKILLS_HTTP_SURFACE, authInfo: this.httpAuthInfo(), context: this.tryGetContext() },
     );
 
     // Resolve the backing entry the same way every skill surface does (requested id, then loaded content id); a
@@ -356,12 +354,10 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
     // Authority-gated skills are evaluated against the caller the server's auth verified
     // (`auth: 'inherit'`); the api-key / bearer / public gates surface no claims, so there they
     // are refused. A refused skill gets the nonexistent-skill answer, like one the listing hides.
-    if (this.scope.authoritiesEngine && getSkillAuthorities(skillEntry)) {
-      const [admitted] = await filterSkillsByAuthorities(this.scope, [skillEntry], this.httpAuthInfo());
-      if (!admitted) {
-        respondNotFound();
-        return;
-      }
+    const [admitted] = await filterSkillsByAuthorities(this.scope, [skillEntry], this.httpAuthInfo());
+    if (!admitted) {
+      respondNotFound();
+      return;
     }
 
     // Generate formatted content with tool schemas (use fallback if toolRegistry is null)

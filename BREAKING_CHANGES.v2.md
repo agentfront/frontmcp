@@ -4087,6 +4087,30 @@ FRONTMCP_LOG_DIR=/var/log/my-server my-server --stdio
 
 **Automatic fix:** no
 
+## BC2-314: The HTTP skill documents give the tools of the caller's `tools/list`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `/llm_full.txt` and `GET /skills/{id}` give the schemas of each tool a skill names that is on, the same for every caller. In 2.0 they judge the tools as `skills/load` does: one that the caller's `tools/list` leaves out, by its `authorities` or by `publicAccess`, is among the missing tools, without its schema. With `skillsConfig.auth` `'api-key'`, `'bearer'` or `'public'`, which surface no claims, that is every tool with `authorities`. `GET /skills/{id}` also answers 404 for a stored skill with `authorities` on a server without an `authorities` config, as `skills/load` refuses it. Unchanged: tools without `authorities`, and `/llm.txt` and `GET /skills`, which give names only. To change: for a client that plans with such tools use `skillsConfig.auth: 'inherit'`, and call with a token that satisfies them. In a custom route pass `authInfo` in the last argument of `formatSkillsForLlmFull()`: without it the caller is anonymous. Set `authorities` on `@FrontMcp` when a stored skill declares them.
+
+**Before:**
+
+```typescript
+// 1.x: one answer for every caller
+const skill = await (await fetch(`${url}/skills/reports`)).json();
+// { availableTools: ['list_reports', 'export_report'], missingTools: [], isComplete: true, … }
+```
+
+**After:**
+
+```typescript
+// 2.0: for a caller whose tools/list has no `export_report`
+const skill = await (await fetch(`${url}/skills/reports`)).json();
+// { availableTools: ['list_reports'], missingTools: ['export_report'], isComplete: false, … }
+```
+
+**Automatic fix:** no
+
 ## BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
 
 **Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
