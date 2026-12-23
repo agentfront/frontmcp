@@ -1333,10 +1333,19 @@ export class TransportService {
    * Delete a session's stored record, as when its client ends it with DELETE (#713). Without
    * this a record whose transport is not live here (after a restart or a takeover) would bring
    * the deleted session back. A store failure is logged and rethrown, so the DELETE fails
-   * instead of confirming a termination that did not persist.
+   * instead of confirming a termination that did not persist; so does a Redis or Upstash store not reached yet.
    */
   async deleteStoredSession(sessionId: string): Promise<void> {
-    if (!this.sessionStore) return;
+    if (!this.sessionStore) {
+      // A SQLite file that could not be opened stays so until a restart, and the server runs without it
+      if (!this.sessionStoreConfigured || this.backendKind === 'sqlite') return;
+      throw new SessionEndUnconfirmedError(
+        this.sessionStoreLabel(),
+        SESSION_END_RETRY_AFTER_SECONDS,
+        'this instance has not reached the session store yet, so the session may live on elsewhere',
+        'not-listening',
+      );
+    }
     try {
       await this.sessionStore.delete(sessionId);
     } catch (err) {

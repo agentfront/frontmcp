@@ -893,6 +893,24 @@ describe('TransportService', () => {
 
       await expect(service.deleteStoredSession('failing-session')).rejects.toThrow('Redis down');
     });
+
+    it('rejects while the configured store was not reached yet, and deletes once it is', async () => {
+      jest.useFakeTimers();
+      try {
+        mockRedisSessionStore.ping.mockResolvedValueOnce(false);
+        service = createServiceWithEnabledFlag(mockScope, { enabled: true, redis: { host: 'localhost' } });
+        await service.ready;
+
+        await expect(service.deleteStoredSession('kept-session')).rejects.toThrow(SessionEndUnconfirmedError);
+        expect(mockRedisSessionStore.delete).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(1000);
+        await service.deleteStoredSession('kept-session');
+        expect(mockRedisSessionStore.delete).toHaveBeenCalledWith('kept-session');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   // ============================================

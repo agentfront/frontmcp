@@ -1127,13 +1127,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
             else if (!(error instanceof InvalidTransportSessionError)) cleanupUncertain = true;
           }
         }
-        try {
-          await transportService.endSessionOnOtherInstances(sessionId);
-        } catch (error) {
-          if (!(error instanceof SessionEndUnconfirmedError)) throw error;
-          unconfirmed ??= error;
+        for (const end of ['endSessionOnOtherInstances', 'deleteStoredSession'] as const) {
+          try {
+            await transportService[end](sessionId);
+          } catch (error) {
+            if (!(error instanceof SessionEndUnconfirmedError)) throw error;
+            unconfirmed ??= error;
+          }
         }
-        await transportService.deleteStoredSession(sessionId);
       }
       // What providers keep for the session (Remember's session memory) is released before the DELETE answers
       await this.scope.notifications.sessionEndSettled(sessionId);
