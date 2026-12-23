@@ -60,8 +60,8 @@ export interface HealthzResponse {
     name: string;
     version: string;
   };
-  /** Runtime environment snapshot */
-  runtime: {
+  /** Runtime environment snapshot (omitted when includeDetails is false) */
+  runtime?: {
     platform: string;
     runtime: string;
     deployment: string;
