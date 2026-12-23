@@ -96,6 +96,7 @@ import EnclaveService from '../services/enclave.service';
 import { argumentsRefusalOf } from '../services/runtime/sequence-checks.adapter';
 import { buildToolNamespaces, extractResultFromCallToolResult, toPlainJson } from '../utils';
 import { toClientErrorMessage } from '../utils/client-error-message';
+import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
 import {
   executeToolDescription,
   executeToolInputSchema,
@@ -187,6 +188,12 @@ class RunStoppedForClient extends Error {
     super('the run stopped for its client');
   }
 }
+
+/** The result of a run whose request was cancelled: nobody gets it, and the run's record says `cancelled`. */
+const CANCELLED_RESULT: CodeCallExecuteResult = {
+  status: 'runtime_error',
+  error: { source: 'script', name: 'AbortError', message: 'The request was cancelled' },
+};
 
 /** What a tool that stopped the run waits for, as the run's `tool_error` says it, by the signal's code. */
 const NEEDS_BY_CODE: Readonly<Record<string, string>> = {
@@ -349,6 +356,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
         keptAtPause = true;
+        if (attempt.result === CANCELLED_RESULT) throw requestCancelledError();
         if (attempt.stoppedFor !== undefined) {
           const continuation = { runId: this.scriptRunId, pauseId: resumed.pause.id };
           const ttlSeconds = Math.ceil((Date.parse(resumed.pause.expiresAt) - Date.now()) / 1000);
@@ -371,6 +379,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
         ...(answer.status === 'ok' && { resultBytes: jsonBytes(answer.result) }),
         journal: journalMetadataOf(journal.close()),
       });
+      if (attempt.result === CANCELLED_RESULT) {
+        run = { ...runOf(attempt.result), status: 'cancelled' };
+        runId = runs ? await this.keepRun(runs, run, undefined, !resumed) : undefined;
+        throw requestCancelledError();
+      }
       const stoppedForClient = attempt.stoppedFor !== undefined;
       if (attempt.stoppedFor !== undefined) {
         const paused = runs && this.pausedForClientOf(runs, runOf(attempt.result), attempt, input, resumed?.source);
@@ -727,10 +740,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
       if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
       let answer: Awaited<ReturnType<typeof this.elicit<typeof approvalAnswerSchema>>>;
       try {
-        answer = await runInInputScope(approvalScopeOf(this.scriptRunId, attempt.journal), () =>
-          this.elicit(question, approvalAnswerSchema),
+        answer = await untilCancelled(this.signal, () =>
+          runInInputScope(approvalScopeOf(this.scriptRunId, attempt.journal), () =>
+            this.elicit(question, approvalAnswerSchema),
+          ),
         );
       } catch (error: unknown) {
+        if (this.signal?.aborted) return { ...attempt, result: CANCELLED_RESULT };
         if (!isInputRequired(error)) throw error;
         return { ...attempt, stoppedFor: error, askedClient: true };
       }
@@ -891,6 +907,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
     budgets?: BudgetMeter,
   ): Promise<CodeCallExecuteResult> {
     const { script, allowedTools } = input;
+    // Aborted when the client cancels the call of this tool: the calls it makes stop with it
+    const { signal } = this;
 
     // The script acts for the client that called this tool, so every tool it reaches is judged,
     // and run, for that call's surface. Read now: the script's callbacks run later.
@@ -1021,10 +1039,15 @@ export abstract class CodeCallScriptTool extends ToolContext {
               {
                 authInfo: this.authInfo,
                 surface: callerSurface,
+                ...(signal && { signal }),
                 ...budgetedCall?.dispatch,
                 // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
                 beforeExecute: async () => {
                   if (stoppedFor === undefined) await budgetedCall?.dispatch.beforeExecute();
+                  if (signal?.aborted) {
+                    await budgetedCall?.cancel();
+                    throw requestCancelledError();
+                  }
                   // Another call stopped the run while this one waited in its flow: it fails as the entry check fails
                   if (stoppedFor !== undefined) {
                     await budgetedCall?.cancel();
@@ -1217,8 +1240,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
         environment,
         journal,
         hooks && { hooks, context: reviewContextOf(this, callerSurface) },
+        signal,
       );
       const durationMs = elapsed(executionResult.stats?.duration);
+      if (executionResult.cancelled) {
+        audit?.logExecutionFailure(executionId, script, durationMs, 'cancelled');
+        return CANCELLED_RESULT;
+      }
       if (stoppedFor !== undefined) {
         audit?.logExecutionFailure(executionId, script, durationMs, 'stopped for the client');
         throw stoppedFor.signal;

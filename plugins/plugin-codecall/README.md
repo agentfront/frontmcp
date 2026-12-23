@@ -250,6 +250,11 @@ again at a later call. `codecall.status` reads a run's status (`paused` and unti
 runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run: a later resume or retry of it gets
 `RUN_CANCELLED`.
 
+A client that cancels the request of a `codecall.execute` or `codecall.resume` ends the run too, at once: the script
+calls no further tool, a tool still running gets the abort on `this.signal`, a call that waited for a budget or an
+approval doesn't start, and the run is kept `cancelled`. A resumed run cancelled before its first call stays paused, so
+it can be resumed later. Cancelling a `codecall.invoke` passes the abort to its tool in the same way.
+
 - **Only before the call ran.** Whether a call reached its tool comes from FrontMCP's call flow (its input
   validation stage, the review hooks, and the call flow entering the tool's `execute()`), never from a tool's error
   text or code: a tool that throws a validation, rate-limit or not-found error of its own has run, its run does not

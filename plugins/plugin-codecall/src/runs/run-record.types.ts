@@ -11,7 +11,7 @@ export type CodeCallRunStatus = CodeCallExecuteResult['status'];
 
 /**
  * A run record's status: how the run ended, or `paused` before a call that did not run, `resuming` once a resume
- * claimed it, or `cancelled` while paused.
+ * claimed it, or `cancelled` by `codecall.cancel` while paused, or by cancelling the request that ran it.
  */
 export type CodeCallRunRecordStatus = CodeCallRunStatus | 'paused' | 'resuming' | 'cancelled';
 

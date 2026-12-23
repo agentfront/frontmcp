@@ -1151,6 +1151,7 @@ describe('ExecuteTool', () => {
         expect.any(Object),
         expect.any(RunJournal),
         undefined,
+        undefined,
       );
       expect(keep).toHaveBeenCalledWith(
         tool,

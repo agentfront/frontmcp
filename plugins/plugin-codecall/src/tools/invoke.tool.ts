@@ -29,6 +29,7 @@ import {
   isJudgedTool,
 } from '../security';
 import { AuditLoggerService } from '../services/audit-logger.service';
+import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
 import {
   invokeToolDescription,
   invokeToolInputSchema,
@@ -160,6 +161,8 @@ export default class InvokeTool extends ToolContext {
       },
     };
 
+    // Aborted when the client cancels this call: the call of its tool stops with it
+    const { signal } = this;
     const budgetedCall = budgets?.meter.startCall({ toolName, args: toolInput, callIndex: 0 });
     // The caller's surface goes along, so the flow judges the target for that caller as well. Marked as
     // CodeCall's own call, which may reach a tool CodeCall hides from a client's direct tools/call.
@@ -168,6 +171,15 @@ export default class InvokeTool extends ToolContext {
         authInfo: this.authInfo,
         surface,
         ...budgetedCall?.dispatch,
+        ...(signal && {
+          signal,
+          beforeExecute: async () => {
+            await budgetedCall?.dispatch.beforeExecute();
+            if (!signal.aborted) return;
+            await budgetedCall?.cancel();
+            throw requestCancelledError();
+          },
+        }),
       },
       (found) => isJudgedTool(this.scope, config, decision.entry, found, access),
     );
@@ -287,7 +299,7 @@ export default class InvokeTool extends ToolContext {
         if (this.tryGet(ApprovalServiceViewToken)) return refusal;
         return { status: 'denied', reason: `${refusal.reason}; ${NOT_SHOWN_REASON}` };
       }
-      const answer = await this.elicit(question, approvalAnswerSchema);
+      const answer = await untilCancelled(this.signal, () => this.elicit(question, approvalAnswerSchema));
       if (answer.status !== 'accept' || answer.content?.approve !== true) {
         return { status: 'denied', reason: `${refusal.reason}; the person did not approve it` };
       }

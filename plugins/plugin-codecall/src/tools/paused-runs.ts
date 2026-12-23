@@ -17,10 +17,10 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
-/** A run `codecall.cancel` ended: it is never resumed or continued. */
+/** A run that `codecall.cancel`, or cancelling the request that ran it, ended: it is never resumed or continued. */
 export function runCancelledError(runId: string): PublicMcpError {
   return new PublicMcpError(
-    `Run "${runId}" was cancelled with codecall.cancel: it is not resumed, and nothing runs again`,
+    `Run "${runId}" was cancelled: it is not resumed, and nothing runs again`,
     'RUN_CANCELLED',
     410,
   );

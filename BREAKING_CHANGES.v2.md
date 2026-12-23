@@ -1900,7 +1900,7 @@ In 1.x `codecall:resume` or `codecall:cancel` of a run `codecall:cancel` had end
 ```typescript
 // 2.0: codecall.resume, codecall.cancel, or a retry that carries the run's continuation
 { "isError": true,
-  "content": [{ "type": "text", "text": "Run \"6f1c...\" was cancelled with codecall.cancel: it is not resumed, and nothing runs again" }],
+  "content": [{ "type": "text", "text": "Run \"6f1c...\" was cancelled: it is not resumed, and nothing runs again" }],
   "_meta": { "code": "RUN_CANCELLED" } }
 // 2.0, protocol 2025-11-25: the same codecall.execute after the cancel is a new run
 ```

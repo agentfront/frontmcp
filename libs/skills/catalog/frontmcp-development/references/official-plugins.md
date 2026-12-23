@@ -280,7 +280,10 @@ same script, answers each call that ran from the record (matched by position, to
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
 only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays paused). The answer is a `codecall.execute` result, which may pause again. `codecall.status` reads a run, and
 `codecall.cancel` ends a paused one and removes the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
-`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
+`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that cancels the request of a
+`codecall.execute` or `codecall.resume` ends the run at once: the script calls no further tool, a tool still running
+gets the abort on `this.signal`, and the run is kept `cancelled` (a resumed run without a call yet stays paused). So a
+long tool a script calls should pass `this.signal` on, as for a direct call. A resumed run that ends before any call
 (its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
 the pause are not written to the server's log again.
 

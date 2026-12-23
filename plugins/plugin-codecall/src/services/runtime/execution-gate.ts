@@ -1,6 +1,6 @@
 // file: plugins/plugin-codecall/src/services/runtime/execution-gate.ts
 
-import type { ToolHandler } from '@enclave-vm/core/worker';
+import type { ReviewOptions, ToolHandler } from '@enclave-vm/core/worker';
 
 import type { CodeCallHostFunction } from './runtime.types';
 
@@ -24,8 +24,8 @@ export interface ExecutionGateReport {
 }
 
 /**
- * The host side of one execution, closed when the run returns. Whatever ended the run (a result,
- * an error, a timeout or an abort), a continuation of the script that is still scheduled reaches
+ * The host side of one execution, closed when the run returns or its request is cancelled. Whatever ended
+ * the run (a result, an error, a timeout or a cancel), a continuation of the script that is still scheduled reaches
  * neither a tool nor a host function from then on: every runtime gets the same guarantee, on top of
  * the runtime's own abort checks.
  */
@@ -58,6 +58,15 @@ export class ExecutionGate {
     return (...args: unknown[]) => {
       if (!this.open) throw new ExecutionEndedError(name);
       return fn(...args);
+    };
+  }
+
+  /** The review hooks, which ask no reviewer about a script or call, and spend no approval, once the execution has ended. */
+  guardReviewHooks({ pre, ...hooks }: ReviewOptions): ReviewOptions {
+    if (!pre) return hooks;
+    return {
+      ...hooks,
+      pre: async (input) => (this.open ? pre(input) : { decision: 'denied', reason: 'The execution has ended' }),
     };
   }
 
