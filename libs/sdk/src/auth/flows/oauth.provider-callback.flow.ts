@@ -833,10 +833,17 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     return Object.keys(forwarded).length > 0 ? forwarded : undefined;
   }
 
-  /** The claims the token adds: the forwarded provider claims, and `email_verified: false` for a typed email. */
+  /**
+   * The claims the token adds: the forwarded provider claims, those `authenticate()` returned, and `email_verified:
+   * false` for an email nobody checked.
+   */
   private tokenClaimsOf(session: FederatedAuthSession): Record<string, unknown> | undefined {
-    const forwarded = this.forwardedProviderClaims(session);
-    return session.userInfo.emailVerified === false ? { ...forwarded, email_verified: false } : forwarded;
+    const claims = {
+      ...this.forwardedProviderClaims(session),
+      ...session.customClaims,
+      ...(session.userInfo.emailVerified === false && { email_verified: false }),
+    };
+    return Object.keys(claims).length > 0 ? claims : undefined;
   }
 
   private async completeFederatedAuth(
@@ -1064,6 +1071,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     // Only the first of an approval and a denial of this session acts on its provider credentials
     if (!(await localAuth.federatedSessionStore.delete(session.id))) {
       this.respondSessionEnded();
+      return;
+    }
+    if (!(await this.startVaultSession(session, signedInOwner))) {
+      await this.discardSignIn(session);
+      this.respond(
+        this.htmlPage(this.renderErrorPage('server_error', 'Could not start a new session. Please try again.'), 500),
+      );
       return;
     }
     if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
@@ -1316,6 +1330,21 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     }
     await this.discardSignIn(session);
     return true;
+  }
+
+  /**
+   * Start the user's session vault with the credentials `authenticate()` returned. An "authorize this app" link goes on
+   * with the session, so one that returned none leaves the vault as it is. False when the vault cannot be changed.
+   */
+  private async startVaultSession(session: FederatedAuthSession, owner: UserStoreOwner): Promise<boolean> {
+    if (session.incrementalSubject && !session.credentials?.length) return true;
+    try {
+      await this.getLocalAuth().credentialVault?.startSession(owner, session.credentials);
+      return true;
+    } catch (err) {
+      this.logger.error(`Failed to start the session vault: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
   }
 
   /** Drop the pending authorization and provider tokens of a claimed sign-in that issues no code. */

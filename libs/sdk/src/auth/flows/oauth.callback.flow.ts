@@ -1059,6 +1059,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
             ...(subjectOrigin !== undefined && { subjectOrigin }),
             ...(this.state.customClaims?.['email_verified'] === false && { emailVerified: false }),
           },
+      // What the verifier returned holds for the user it verified
+      ...(!providerNamesUser && { customClaims: this.state.customClaims, credentials: this.state.credentials }),
       frontmcpPkce: {
         challenge: codeChallenge,
         method: 'S256',
@@ -1243,17 +1245,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     // Checkpoint 3b — persist authenticate() credentials into the per-session
     // credential vault, keyed by the SAME userSub baked into the minted token.
-    // rotateVault() mints a fresh vaultId first so a reconnect starts EMPTY
+    // startSession() mints a fresh vaultId first so a reconnect starts EMPTY
     // (prior ciphertext becomes undecryptable). Best-effort: a vault failure
     // must not break the login (the code is already minted).
     if (credentials && credentials.length > 0) {
       const vault = localAuth.credentialVault;
       if (vault) {
         try {
-          const vaultId = await vault.rotateVault(vaultOwner);
-          for (const cred of credentials) {
-            await vault.store(vaultOwner, vaultId, cred.key, { secret: cred.secret, metadata: cred.metadata });
-          }
+          await vault.startSession(vaultOwner, credentials);
           this.logger.info(`Persisted ${credentials.length} credential(s) to the session vault`);
         } catch (err) {
           this.logger.error(
@@ -1280,12 +1279,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * False when the rotation failed, so the old vault could still serve the new session.
    */
   private async rotateExistingVault(localAuth: LocalPrimaryAuth, userSub: UserStoreOwner): Promise<boolean> {
-    const vault = localAuth.credentialVault;
-    if (!vault) return true;
     try {
-      if (await vault.getVaultId(userSub)) {
-        await vault.rotateVault(userSub);
-      }
+      await localAuth.credentialVault?.startSession(userSub);
       return true;
     } catch (err) {
       this.logger.error(`Failed to rotate the session vault: ${err instanceof Error ? err.message : String(err)}`);

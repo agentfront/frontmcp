@@ -1,9 +1,12 @@
 /**
  * Local sign-in without an `authenticate` verifier: the typed email is marked `email_verified: false` in the token,
  * and a configured provider names the user by the account linked, not by the typed email.
- * `federatedAuth.subjectFrom: 'email'` names the user by the typed email, as 1.x did.
+ * `federatedAuth.subjectFrom: 'email'` names the user by the typed email, as 1.x did. What an `authenticate` verifier
+ * returns holds for a sign-in that goes on to a provider too.
  */
 import 'reflect-metadata';
+
+import { credentialUserOwner } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -17,6 +20,7 @@ import {
   postForm,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
@@ -111,12 +115,12 @@ const withGithubAndGitlab = (federatedAuth: Record<string, unknown> = {}) =>
     federatedAuth,
   });
 
-/** Sign in with `form` on the sign-in page, then at GitHub with `upstreamCode`; the claims of the token minted. */
-async function signIn(
+/** Sign in with `form` on the sign-in page, then at each provider with its `upstreamCode`; the last response. */
+async function submitSignIn(
   server: TestFetchServer,
   form: Record<string, string | string[]>,
   ...upstreamCodes: string[]
-): Promise<Record<string, unknown>> {
+): Promise<Response> {
   const browser = new CookieJar();
   const page = await httpGet(
     server.handler,
@@ -140,7 +144,13 @@ async function signIn(
     const query = new URLSearchParams({ code: upstreamCode, state: providerUrl.searchParams.get('state') ?? '' });
     response = await httpGet(server.handler, `/oauth/provider/${providerId}/callback?${query}`, HOST, {}, browser);
   }
-  const location = response.headers.get('location') ?? '';
+  return response;
+}
+
+/** The claims of the token a sign-in with {@link submitSignIn} mints. */
+async function signIn(...signedIn: Parameters<typeof submitSignIn>): Promise<Record<string, unknown>> {
+  const [server] = signedIn;
+  const location = (await submitSignIn(...signedIn)).headers.get('location') ?? '';
   expect(location.startsWith(REDIRECT_URI)).toBe(true);
   const code = new URL(location).searchParams.get('code') ?? '';
   const { body } = await exchangeCode(server.handler, { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI }, HOST);
@@ -265,5 +275,60 @@ describe('local sign-in without a verifier', () => {
 
     expect(claims['email']).toBe('shared@example.com');
     expect(claims['name']).toBe('Omar GitLab');
+  });
+});
+
+describe('local sign-in with a verifier that links a provider', () => {
+  const NOUR = { federated: 'true', providers: 'github', email: 'nour@example.com' };
+
+  async function serverWithVerifier() {
+    const authenticate = jest.fn(async () => ({
+      ok: true,
+      sub: 'desk-nour',
+      claims: { team: 'design' },
+      credentials: [{ key: 'crm', secret: 'crm-key', metadata: { workspace: 'design' } }],
+    }));
+    const server = await serverWith({
+      authenticate,
+      providers: [
+        {
+          id: 'github',
+          authorizeUrl: `${GITHUB}/authorize`,
+          tokenUrl: `${GITHUB}/token`,
+          userInfoEndpoint: `${GITHUB}/userinfo`,
+          clientId: 'github-client',
+        },
+      ],
+    });
+    const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+    const vault = auth.credentialVault;
+    if (!vault) throw new Error('the server keeps no credential vault');
+    const owner = credentialUserOwner({ sub: 'desk-nour', principalIssuer: auth.userStoreIssuer });
+    return { server, vault, owner };
+  }
+
+  it('gives the token the claims the verifier returned', async () => {
+    const { server } = await serverWithVerifier();
+
+    expect(await signIn(server, NOUR, 'code-nour')).toMatchObject({ sub: 'desk-nour', team: 'design' });
+  });
+
+  it('keeps the credentials the verifier returned for this.credentials', async () => {
+    const { server, vault, owner } = await serverWithVerifier();
+
+    await signIn(server, NOUR, 'code-nour');
+
+    expect(await vault.list(owner)).toEqual(['crm']);
+    expect((await vault.get(owner, 'crm'))?.metadata).toEqual({ workspace: 'design' });
+  });
+
+  it('shows an error page and issues no code when the vault cannot be written', async () => {
+    const { server, vault } = await serverWithVerifier();
+    jest.spyOn(vault, 'startSession').mockRejectedValue(new Error('storage down'));
+
+    const response = await submitSignIn(server, NOUR, 'code-nour');
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).toContain('Could not start a new session');
   });
 });
