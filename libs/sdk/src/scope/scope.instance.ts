@@ -1912,6 +1912,7 @@ export class Scope extends ScopeEntry {
       this.logger,
       store,
     );
+    this.onDispose(() => this._skillSession?.close());
 
     // Register skill tool authorization guard hook
     const GuardHookClass = createSkillToolGuardHook(this._skillSession, {

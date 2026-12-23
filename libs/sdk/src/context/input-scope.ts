@@ -7,9 +7,9 @@
  * a retry may change, runs each in its own scope, so each call's requests get keys of their own
  * (`<scope>/elicitation-1`) that never take another call's answer.
  */
-import { AsyncLocalStorage } from '@frontmcp/utils';
+import { createRequestStore } from '@frontmcp/utils';
 
-const inputScopes = new AsyncLocalStorage<string>();
+const inputScopes = createRequestStore<string>();
 
 /**
  * Runs `fn` with its requests for client input keyed under `scope`, inside the scope it runs in (`outer/scope`). The

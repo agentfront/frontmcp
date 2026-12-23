@@ -24,7 +24,7 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { AsyncLocalStorage, randomUUID } from '@frontmcp/utils';
+import { createRequestStore, randomUUID } from '@frontmcp/utils';
 
 import { EncryptionContextNotSetError, VaultLoadError, VaultNotFoundError } from '../errors/auth-internal.errors';
 import type {
@@ -91,7 +91,7 @@ export interface EncryptionContext {
  * Module-level AsyncLocalStorage for request-scoped encryption context.
  * This ensures concurrent requests don't interfere with each other's encryption keys.
  */
-const encryptionContextStorage = new AsyncLocalStorage<EncryptionContext>();
+const encryptionContextStorage = createRequestStore<EncryptionContext>();
 
 // ============================================
 // Encrypted Redis Vault Implementation
