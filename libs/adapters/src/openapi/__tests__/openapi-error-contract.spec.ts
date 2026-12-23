@@ -39,22 +39,22 @@ function thrownBy(run: () => unknown): unknown {
 describe('OpenAPI argument shape problems', () => {
   it.each<[string, McpOpenAPITool, Record<string, unknown>, RegExp]>([
     [
-      'an array for a path parameter',
+      'a list in a list for a path parameter',
       toolWith([{ inputKey: 'id', key: 'id', type: 'path', required: true }], '/users/{id}'),
-      { id: [1, 2] },
-      /^path parameter 'id' cannot be an array/,
+      { id: [[1, 2]] },
+      /^path parameter 'id' cannot be an array \(operation 'testTool'\)$/,
     ],
     [
-      'an object for a header',
+      'an object in an object for a header',
       toolWith([{ inputKey: 'h', key: 'X-H', type: 'header', required: true }]),
-      { h: { a: 1 } },
-      /^header parameter 'X-H' cannot be an object/,
+      { h: { a: { b: 1 } } },
+      /^header parameter 'X-H' cannot be an object \(operation 'testTool'\)$/,
     ],
     [
-      'an array for a cookie',
+      'an object for a cookie',
       toolWith([{ inputKey: 's', key: 'session', type: 'cookie', required: true }]),
-      { s: ['a'] },
-      /^cookie parameter 'session' cannot be an array/,
+      { s: { a: 1 } },
+      /^cookie parameter 'session' cannot be an object \(operation 'testTool'\)$/,
     ],
     [
       'a missing required parameter',
@@ -77,7 +77,7 @@ describe('OpenAPI argument shape problems', () => {
 
   it('answers INVALID_INPUT with its message in production, not a masked TOOL_EXECUTION_ERROR', () => {
     const tool = toolWith([{ inputKey: 'id', key: 'id', type: 'path', required: true }], '/users/{id}');
-    const error = thrownBy(() => buildRequest(tool, { id: { nested: true } }, NO_SECURITY, 'https://api.example.com'));
+    const error = thrownBy(() => buildRequest(tool, { id: { nested: {} } }, NO_SECURITY, 'https://api.example.com'));
 
     const answer = toMcpAnswer(error, { method: 'tools/call', stage: 'execute', isDevelopment: false });
 
@@ -94,10 +94,10 @@ describe('OpenAPI argument shape problems', () => {
   it('names the parameter and what is wrong, never the value', () => {
     const tool = toolWith([{ inputKey: 'h', key: 'X-H', type: 'header', required: true }]);
     const error = thrownBy(() =>
-      buildRequest(tool, { h: { token: 'caller-value' } }, NO_SECURITY, 'https://api.example.com'),
+      buildRequest(tool, { h: [{ token: 'caller-value' }] }, NO_SECURITY, 'https://api.example.com'),
     );
 
-    expect((error as Error).message).toBe("header parameter 'X-H' cannot be an object");
+    expect((error as Error).message).toBe("header parameter 'X-H' cannot be an object (operation 'testTool')");
   });
 
   it('answers a value an inputTransforms injector put in a header without that value', async () => {
@@ -126,7 +126,7 @@ describe('OpenAPI argument shape problems', () => {
           baseUrl: 'https://api.example.com',
           spec,
           inputTransforms: {
-            perTool: { getTenant: [{ inputKey: 'tenant', inject: () => ({ token: injectedSecret }) }] },
+            perTool: { getTenant: [{ inputKey: 'tenant', inject: () => [{ token: injectedSecret }] }] },
           },
         }),
       ],
@@ -143,7 +143,7 @@ describe('OpenAPI argument shape problems', () => {
 
       expect(refusal).toMatchObject({
         isError: true,
-        content: [{ type: 'text', text: "header parameter 'tenant' cannot be an object" }],
+        content: [{ type: 'text', text: "header parameter 'tenant' cannot be an object (operation 'getTenant')" }],
         _meta: { code: 'INVALID_INPUT' },
       });
       expect(JSON.stringify(refusal)).not.toContain(injectedSecret);

@@ -697,10 +697,16 @@ interface BaseOptions {
    * a specific property in the body, this key will be hidden to mcp clients
    * and filled by the adapter before sending the request to the API.
    *
+   * It gets the body before it is serialized, and what it returns is sent in the media type of the operation: as JSON,
+   * as a form (`application/x-www-form-urlencoded`, `multipart/form-data`), or as text. It is not called for a request
+   * without a body.
+   *
    * @param ctx - FrontMCP request context with authInfo, sessionId, traceId, etc.
-   * @param body
+   * @param body - An object of the body's properties, or for a body that is a list or a text, that list or text
+   * @returns The body to send, with a file as a `Blob`, a `File` or its bytes, or `undefined` for none
    */
-  bodyMapper?: (ctx: FrontMcpContext, body: Record<string, unknown>) => Record<string, unknown>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a mapper names the type of the bodies it gets
+  bodyMapper?: (ctx: FrontMcpContext, body: any) => unknown;
 
   /**
    * Custom security resolver for resolving authentication from context.
@@ -1001,7 +1007,7 @@ interface BaseOptions {
   requestTimeoutMs?: number;
 
   /**
-   * Maximum request body size in bytes.
+   * Maximum request body size in bytes, of the body as it is sent: a form with its boundaries, a text in UTF-8.
    * Requests with bodies larger than this will be rejected before sending.
    * @default 10485760 (10MB)
    */

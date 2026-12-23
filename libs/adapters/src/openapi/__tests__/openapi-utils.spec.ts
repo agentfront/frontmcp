@@ -70,7 +70,9 @@ describe('OpenapiAdapter - Utilities', () => {
       const result = buildRequest(tool, input, security, 'https://api.example.com');
 
       expect(result.url).toBe('https://api.example.com/users');
-      expect(result.body).toEqual({ name: 'John Doe', email: 'john@example.com' });
+      expect(result.rawBody).toEqual({ name: 'John Doe', email: 'john@example.com' });
+      expect(result.body).toBe('{"name":"John Doe","email":"john@example.com"}');
+      expect(result.headers.get('content-type')).toBe('application/json');
     });
 
     it('keeps a body property named __proto__ as the body own field, not its prototype', () => {
@@ -84,11 +86,10 @@ describe('OpenapiAdapter - Utilities', () => {
       const security = { headers: {}, query: {}, cookies: {} };
 
       const result = buildRequest(tool, { proto: { polluted: true } }, security, 'https://api.example.com');
-      const body = result.body as Record<string, unknown>;
 
-      expect(Object.getPrototypeOf(body)).toBe(Object.prototype);
+      expect(Object.getPrototypeOf(result.rawBody)).toBe(Object.prototype);
       expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
-      expect(JSON.stringify(body)).toBe('{"__proto__":{"polluted":true}}');
+      expect(result.body).toBe('{"__proto__":{"polluted":true}}');
     });
 
     it('leaves out an optional body property named __proto__ that the input does not have', () => {
@@ -106,7 +107,7 @@ describe('OpenapiAdapter - Utilities', () => {
 
       const result = buildRequest(tool, { name: 'dark' }, security, 'https://api.example.com');
 
-      expect(JSON.stringify(result.body)).toBe('{"name":"dark"}');
+      expect(result.body).toBe('{"name":"dark"}');
     });
 
     it('should build request with query parameters', () => {

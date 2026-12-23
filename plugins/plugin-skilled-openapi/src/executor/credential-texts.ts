@@ -28,6 +28,18 @@ export function credentialTextsOf(context: SecurityContext): string[] {
   return [...new Set(values.flatMap((value) => [...textsOf(value), ...partValuesOf(value)]))];
 }
 
+/** The texts an answer can repeat the user name and password of a URL as: together, and alone. */
+export function userInfoTextsOf(url: string): string[] {
+  let userInfo: string[];
+  try {
+    const { username, password } = new URL(url);
+    userInfo = [username, password].map(percentDecoded);
+  } catch {
+    return [];
+  }
+  return [userInfo.join(':'), ...userInfo];
+}
+
 /** The value of each part, and what it stands for where it is percent-encoded, as in a cookie. */
 function partValuesOf(credential: string): string[] {
   const values = PART_VALUES.flatMap((pattern) => [...credential.matchAll(pattern)]).map(
