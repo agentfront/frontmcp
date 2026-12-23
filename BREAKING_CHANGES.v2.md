@@ -4433,6 +4433,228 @@ await store.set('session:Dana', '1'); // session%3A%44ana.json
 
 **Automatic fix:** no
 
+## BC2-290: In production `/healthz` names the runtime when `health.includeDetails` is on
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the answer of `/healthz` always has `runtime` (platform, runtime, deployment and environment). In 2.0 it has it when `health.includeDetails` is on, which is the default outside production, as the probes of `/readyz` already are. `status`, `server` and `uptime` are always there. The probes of `/readyz` also run once for all requests that come while they run: each gets the answer of that run. To change: set `health: { includeDetails: true }` where a monitor reads `runtime` in production; `/readyz` then lists its probes too.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+{ "status": "ok", "server": { "name": "desk", "version": "1.0.0" }, "runtime": { "platform": "linux", "runtime": "node" }, "uptime": 42.5 }
+```
+
+**After:**
+
+```typescript
+// 2.0, in production
+{ "status": "ok", "server": { "name": "desk", "version": "1.0.0" }, "uptime": 42.5 }
+```
+
+**Automatic fix:** no
+
+## BC2-291: A number in an `Mcp-Param-*` header is spelled in decimal
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+On protocol 2026-07-28 an `Mcp-Param-*` header repeats an argument of the call, and the two must agree. In 1.x a number in the header is read as JavaScript's `Number()` reads it, so `0x2a` and `0b101010` agree with `42`. In 2.0 it is spelled in decimal, as JSON writes it (`42`, `42.0`, `4.2e1`, `-7`), and another spelling gets the answer of a header that does not agree. Unchanged: text and boolean arguments, and clients built with the MCP SDK or FrontMCP, which write the number in decimal. To change: write the number in the header as it stands in the JSON body.
+
+**Before:**
+
+```typescript
+// 1.x: accepted
+Mcp-Param-Count: 0x2a
+{ "arguments": { "count": 42 } }
+```
+
+**After:**
+
+```typescript
+// 2.0
+Mcp-Param-Count: 42
+{ "arguments": { "count": 42 } }
+```
+
+**Automatic fix:** no
+
+## BC2-292: A caller holds up to 500 `subscriptions/listen` streams open
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+On protocol 2026-07-28 a client keeps a `subscriptions/listen` stream open to receive notifications. In 1.x a caller can open any number of them. In 2.0 one caller holds up to 500 open on a server instance: a signed-in user, or without one, a client IP. One more is answered with HTTP 429 and the code `QUOTA_EXCEEDED` until one of them ends. Clients that reach the server through one proxy without `FRONTMCP_TRUST_PROXY=1` have one IP, so they share the 500 when they are not signed in. To change: keep one stream per client with all its subscriptions, and set `FRONTMCP_TRUST_PROXY=1` behind a proxy.
+
+**Before:**
+
+```typescript
+// 1.x
+the 501st open stream of one caller: 200
+```
+
+**After:**
+
+```typescript
+// 2.0
+the 501st open stream of one caller: 429, QUOTA_EXCEEDED
+```
+
+**Automatic fix:** no
+
+## BC2-293: `partitionBy: 'userId'` counts a session without a user under its client IP
+
+**Package:** `@frontmcp/guard`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a limit with `partitionBy: 'userId'` counts a caller without a user under the session id, so each session has a counter of its own. In 2.0 a session without a user is counted under its client IP: the sessions of one IP share the counter, and a new session keeps it. Unchanged: signed-in users, callers without a session, who share one counter, and `partitionBy: 'session'`. Behind a proxy, `FRONTMCP_TRUST_PROXY=1` gives each client its own IP. To change: raise the limit where many anonymous users share an address, or count per session with `partitionBy: 'session'`.
+
+**Before:**
+
+```typescript
+// 1.x: each anonymous session may call 10 times a minute
+rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'userId' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the anonymous sessions of one IP may, together; per session as before:
+rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'session' }
+```
+
+**Automatic fix:** no
+
+## BC2-294: Failed sign-ins are limited per client IP
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `authenticate()` judges every sign-in, and `/oauth/token` every `client_secret`. In 2.0, after 50 failed attempts from one client IP within five minutes, the next sign-in gets a 429 page and the next request for a client whose secret was wrong a 429 (`too_many_requests`), both with `Retry-After`. Wrong secrets are counted per client and IP. An attempt counts from its start and is taken back when it succeeds, so one IP has at most 50 open at a time. Each instance counts its own, in memory. Unchanged: sign-ins at a provider, whose own limits apply. To change: set `FRONTMCP_TRUST_PROXY=1` behind a proxy; without it all users share the proxy's address, and so its count.
+
+**Before:**
+
+```typescript
+// 1.x
+the 51st wrong password from one IP in five minutes: the login page with the error
+```
+
+**After:**
+
+```typescript
+// 2.0
+the 51st wrong password from one IP in five minutes: 429, Retry-After
+```
+
+**Automatic fix:** no
+
+## BC2-295: The page of a `'direct-url'` widget has an origin of its own
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/uipack`, `@frontmcp/ui` | **Category:** change | **Severity:** medium
+
+In 1.x the page that `ui.servingMode: 'direct-url'` serves runs on the server's origin. In 2.0 its `Content-Security-Policy` has a `sandbox`, and the page has an origin of its own (`null`): its requests carry `Origin: null` and none of the server's cookies, and the widget's state lasts as long as the page. Reading `localStorage`, `sessionStorage` or `document.cookie` throws a `SecurityError`, also in `typeof localStorage`, and so does opening IndexedDB. A `fetch()`, a module script and a font from the server need an `Access-Control-Allow-Origin` header. Classic scripts, images, forms, dialogs, new windows and downloads work as before, and so does the bridge to the host (`callTool()`, `useToolOutput()`). Unchanged: every other serving mode. To change: reach the server through the bridge instead of `fetch()`; give an API that the widget calls a CORS policy that takes any origin; put code that reads storage in a `try`; use `servingMode: 'custom-url'`, with the page on a host of yours, where it needs storage or cookies.
+
+**Before:**
+
+```typescript
+// 1.x, in the widget: the server's origin
+const rows = await fetch('/api/rows').then((r) => r.json());
+```
+
+**After:**
+
+```typescript
+// 2.0: through the bridge
+const rows = await callTool('list_rows', {});
+```
+
+**Automatic fix:** no
+
+## BC2-296: Startup refuses an entry of `throttle.ipFilter` that is no address
+
+**Package:** `@frontmcp/guard`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x `throttle.ipFilter.allowList` and `denyList` take any text, and an entry that is neither an IP address nor a CIDR range matches no caller. In 2.0 startup refuses such an entry and names it: a netmask (`10.0.0.0/255.0.0.0`), a wildcard (`10.20.*`), a span (`10.0.0.1-10.0.0.9`), a host name or an empty text. Unchanged: addresses and CIDR ranges of both IP versions, with or without spaces around them. To change: write a range with a prefix length, and drop empty entries of a list that comes from an environment variable.
+
+**Before:**
+
+```typescript
+// 1.x
+@FrontMcp({ throttle: { ipFilter: { denyList: ['10.20.*', ...(process.env.DENY ?? '').split(',')] } } })
+```
+
+**After:**
+
+```typescript
+// 2.0
+@FrontMcp({ throttle: { ipFilter: { denyList: ['10.20.0.0/16', ...(process.env.DENY ?? '').split(',').filter(Boolean)] } } })
+```
+
+**Automatic fix:** no
+
+## BC2-297: In production packages are loaded over https
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the `loader.url` and `loader.registryUrl` of `App.esm()` and of the `.esm()` entries take http addresses everywhere. In 2.0 they are https in production (`NODE_ENV=production`), or http on a loopback address (`localhost`, `127.0.0.1`, `[::1]`). Startup fails with `PACKAGE_LOADER_NOT_HTTPS` and names the option and the address. A redirect to any other http address is not followed, and the package is not loaded. Unchanged: servers outside production, and packages loaded without `loader`. To change: use the https address of the registry. Where it is served inside a cluster without TLS, put a proxy with a certificate in front of it, or a sidecar that listens on the loopback address.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+App.esm('@acme/crm@^1.0.0', { loader: { url: 'http://packages.acme.svc:4873' } });
+```
+
+**After:**
+
+```typescript
+// 2.0
+App.esm('@acme/crm@^1.0.0', { loader: { url: 'https://packages.acme.example' } });
+```
+
+**Automatic fix:** no
+
+## BC2-298: The client reads that a call to a remote app failed, the log why
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the error of a failed call to an `App.remote()` app ends with the remote's text or the network error. In 2.0 the client reads `Remote tool "<tool>" on "<app>" failed` (for a resource `read failed`, for a prompt `get failed`), and the server's log has the rest as `cause`. The text of a JSON-RPC `-32602` (invalid params) error is still passed on, since it says how to correct the call. When a `mapped` mapper throws, a `PublicMcpError` has its message passed on, and another error is in the log only. Where a tool result with `isError`, or a text that is passed on, repeats a credential the gateway sent, it holds `[REDACTED]`. Unchanged: the codes and classes of these errors, `originalError` in code of the server, and tool results. To change: have the remote return an `isError` result for what the user should read, and read the log for the cause of a failure.
+
+**Before:**
+
+```typescript
+// 1.x
+Remote tool "search" on "crm" failed: connect ECONNREFUSED 10.0.4.7:8443
+```
+
+**After:**
+
+```typescript
+// 2.0
+Remote tool "search" on "crm" failed
+```
+
+**Automatic fix:** no
+
+## BC2-299: The gateway reads up to 16 MiB of one answer of a remote app
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an answer of an `App.remote()` app is read up to 16 MiB on protocol 2026-07-28, and to its end on the earlier revisions. In 2.0 the 16 MiB hold on every revision, for one answer or one event of an event stream, and for the metadata and token answers that the `remoteAuth` modes `'oauth'` and `'wag'` read. A longer one ends the connection, and the call fails. To change: return a large result in pages, or as a resource link the client reads itself.
+
+**Before:**
+
+```typescript
+// 1.x, protocol 2025-11-25
+a tool result of 20 MiB: passed on
+```
+
+**After:**
+
+```typescript
+// 2.0
+a tool result of 20 MiB: Remote tool "export" on "crm" failed
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low
