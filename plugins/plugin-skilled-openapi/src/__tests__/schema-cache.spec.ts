@@ -65,6 +65,18 @@ describe('schema-cache', () => {
     });
   });
 
+  it('leaves out a pattern whose matching time can grow out of proportion to the value', () => {
+    const operation = {
+      inputSchema: { type: 'object', properties: { name: { type: 'string', pattern: '^(a+)+$', maxLength: 3 } } },
+      outputSchema: {},
+    };
+    const { input } = getCompiledOpSchemas(operation);
+
+    expect(uncheckedKeywordsOf(operation)).toEqual(['inputSchema /properties/name/pattern']);
+    expect(input.safeParse({ name: 'b' }).success).toBe(true);
+    expect(input.safeParse({ name: 'aaaa' }).success).toBe(false);
+  });
+
   it('says why an operation cannot be called when a schema of it is not JSON', () => {
     const outputSchema: Record<string, unknown> = {};
     outputSchema['self'] = outputSchema;

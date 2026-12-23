@@ -133,14 +133,24 @@ function withinResultLimit(result: WorkflowRunResult): WorkflowRunResult {
  */
 function jsonLengthLeft(value: unknown, limit: number): number {
   if (typeof value === 'string') return value.length > limit ? -1 : limit - JSON.stringify(value).length;
-  if (typeof value !== 'object' || value === null) return limit - String(value).length;
+  if (typeof value === 'bigint') return limit - String(value).length;
+  // In a list, what JSON has no text for is null
+  if (typeof value !== 'object' || value === null) return limit - (JSON.stringify(value) ?? 'null').length;
+  const written = Array.isArray(value) ? undefined : Object.entries(value).filter(([, item]) => hasJson(item));
+  const items: unknown[] = Array.isArray(value) ? value : (written ?? []).map(([, item]) => item);
   let left = limit - 2;
-  for (const [name, item] of Object.entries(value)) {
+  for (const [index, item] of items.entries()) {
+    if (index > 0) left -= 1;
+    if (written) left = jsonLengthLeft(written[index][0], left) - 1;
+    left = jsonLengthLeft(item, left);
     if (left < 0) return left;
-    if (!Array.isArray(value)) left -= name.length + 3;
-    left = jsonLengthLeft(item, left - 1);
   }
   return left;
+}
+
+/** Whether JSON writes a property with the value. */
+function hasJson(value: unknown): boolean {
+  return value !== undefined && typeof value !== 'function' && typeof value !== 'symbol';
 }
 
 /** The script as the program's `__ag_main`, its names as written; throws for one that doesn't parse or uses a global no sandbox has. */

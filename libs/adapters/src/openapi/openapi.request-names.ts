@@ -195,10 +195,11 @@ export class ObjectNames {
   /** Checks that every API reads the undeclared properties of one object as names of their own. */
   private assertPlain(value: StyledValue, object: StyledValue, properties: string[]): void {
     const declared = new Set(this.propertiesOf(object));
-    const declaredNames = new SentNames();
+    const inBrackets = value.style === 'deepObject';
+    // A number in the brackets of a deepObject is the name of a property, not the position in a list
+    const declaredNames = new SentNames(inBrackets);
     for (const property of declared) declaredNames.add(nameOf(object, property), property);
     const undeclaredNames = new SentNames(true);
-    const inBrackets = value.style === 'deepObject';
     const isCookie = value.type === 'cookie' && !value.isForm;
 
     for (const property of properties) {
