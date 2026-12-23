@@ -23,7 +23,7 @@ export class CredentialChangeInvalidation {
     private readonly currentCaller: () => CallerSource | undefined,
     private readonly generationTtl: () => number | undefined,
     private readonly logger: FrontMcpLogger,
-    /** The issuers a user named without one may have signed in with: the server's own, and direct calls'. */
+    /** The issuers a user named without one may be kept under: the server's own, and direct calls'. */
     private readonly ownIssuers: () => readonly string[] = () => [],
   ) {}
 

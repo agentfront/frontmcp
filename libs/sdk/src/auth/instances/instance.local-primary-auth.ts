@@ -145,7 +145,7 @@ import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/w
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
-import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
+import { layoutScopeOf, userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 import { noteUnboundConnectLinks } from '../vault/auth-providers.connect';
 import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';
 
@@ -574,7 +574,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     } catch {
       config = { auth: this.options as AuthOptionsInput, apps: [] };
     }
-    return userStoreIssuerOf(config, this.scope.id, this.issuer);
+    return userStoreIssuerOf(config, layoutScopeOf(this.scope), this.issuer);
   }
 
   get credentialVault(): SessionCredentialVault | undefined {

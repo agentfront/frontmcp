@@ -15,6 +15,7 @@ import {
   sessionIdSchema,
   StageHookOf,
   userClaimSchema,
+  type Authorization,
   type FlowPlan,
   type FlowRunOptions,
   type PublicAuthOptions,
@@ -72,6 +73,7 @@ import { detectPlatformFromUserAgent } from '../../notification/notification.ser
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { dpopAlgorithmsOf, dpopClaimOnce, dpopOptionsOf, dpopRequestUrl } from '../dpop-binding';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { withSignInIssuer } from '../session-scope-identity';
 import { decryptPublicSession, parseSessionHeader } from '../session/utils/session-id.utils';
 import { transparentTokenAudiences } from '../transparent-audience';
 
@@ -893,12 +895,17 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Every challenge of a server with `auth.dpop` names the DPoP scheme beside Bearer (SEP-1932), with the algorithms
-   * it accepts and the parameters the Bearer challenge carries.
+   * A signed-in caller carries the issuer of the scope's sign-in, on a server with several. Every challenge of a server
+   * with `auth.dpop` names the DPoP scheme beside Bearer (SEP-1932), with the algorithms it accepts and the parameters
+   * the Bearer challenge carries.
    */
   override respond(output: Parameters<FlowBase<typeof name>['respond']>[0]) {
+    if (output.kind === 'authorized') {
+      const authorization = withSignInIssuer(this.scope, output.authorization as Authorization);
+      return super.respond({ ...output, authorization });
+    }
     const dpop = dpopOptionsOf(this.scope.auth?.options);
-    if (!dpop || output.kind === 'authorized' || output.prmMetadataHeader.startsWith('DPoP ')) {
+    if (!dpop || output.prmMetadataHeader.startsWith('DPoP ')) {
       return super.respond(output);
     }
     const requiredScopes = (this.scope.auth?.options as { requiredScopes?: string[] }).requiredScopes;

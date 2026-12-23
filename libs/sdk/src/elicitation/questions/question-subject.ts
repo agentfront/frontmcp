@@ -14,10 +14,8 @@ export function principalKeyOf(authInfo: Partial<AuthInfo> | undefined): string 
   const { sub, claims } = resolvePrincipal(authInfo as Partial<Record<string, unknown>> | undefined);
   if (isAnonymousSubject(sub)) return undefined;
   const tokenIssuer = typeof claims['iss'] === 'string' ? claims['iss'] : '';
-  const issuer = subjectIssuerOf(
-    tokenIssuer,
-    (authInfo?.extra as { principalIssuer?: unknown } | undefined)?.principalIssuer,
-  );
+  const { principalIssuer, signInIssuer } = authInfo?.extra ?? {};
+  const issuer = subjectIssuerOf(tokenIssuer, principalIssuer, signInIssuer);
   const key = issuer ? `principal:${issuer}#${sub}` : `principal:${sub}`;
   // A tenant (`auth.tenant`) qualifies the key; without one it stays as it was
   const tenant = tenantOf(authInfo);

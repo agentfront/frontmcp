@@ -21,6 +21,8 @@ export interface AuthorizationAuthInfo {
     sessionId: string | undefined;
     sessionPayload: NonNullable<Authorization['session']>['payload'];
     principalIssuer: Authorization['principalIssuer'];
+    /** The issuer of the scope's own sign-in, present only on a server with several (see `Authorization.signInIssuer`). */
+    signInIssuer?: string;
     /** Who the token speaks for (see `Authorization.principal`); read by `this.auth.principal` and the authorities. */
     principal: AuthPrincipal;
     /** The caller's tenant (`auth.tenant`), present only when the token names one. */
@@ -69,7 +71,7 @@ export function authInfoFromAuthorization(
   authorization: Authorization,
   presentedSessionId?: string,
 ): AuthorizationAuthInfo {
-  const { token, user, session, principalIssuer, principal, tenant } = authorization;
+  const { token, user, session, principalIssuer, signInIssuer, principal, tenant } = authorization;
   const verifiedSession =
     session !== undefined && presentedSessionId !== undefined && session.id === presentedSessionId
       ? session
@@ -86,6 +88,7 @@ export function authInfoFromAuthorization(
       sessionPayload: verifiedSession?.payload,
       principalIssuer,
       principal: principal ?? detectPrincipal(user ?? {}),
+      ...(signInIssuer !== undefined && { signInIssuer }),
       ...(tenant !== undefined && { tenant }),
     },
   };

@@ -3840,3 +3840,28 @@ login: { subject: { fromField: 'username', strategy: 'per-account', ignoreCase: 
 ```
 
 **Automatic fix:** no
+
+## BC2-243: A server whose apps sign users in in several ways names each caller with the issuer
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-approval`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-cache` | **Category:** change | **Severity:** medium
+
+In 1.x a caller of the scope's own issuer is kept under the subject alone, also on a server with `splitByApp` (or standalone apps) whose apps each have an `auth` of their own, except in the per-user stores of BC2-224. In 2.0, on a server whose scopes sign users in in more than one way, the issuer of the scope's sign-in is part of every key: the `session` credentials of `authProvidersVault`, `this.secureStore` and `this.credentials` without a session, what CodeCall keeps per caller (runs, stored results, budgets), the handles of the results plugin, the grants and requests of the approval plugin, `userId` and `caller` rate limits, the remembered consent and the approved clients of `rememberConsent`. Tasks, idempotency keys, questions, job runs, the memory of the Remember plugin and the entries of the cache plugin already have the issuer of the user's token; for a user whom an in-process client (`create()`, `connect()`, `createDirect()`) or `auth.stdio` names without an issuer, they have the one of the app's sign-in there. The approval plugin's `userId`, in records and in webhook requests, is `issuer-principal:<encoded issuer>:<subject>` there. The request names that issuer as `authInfo.extra.signInIssuer`. Entries 1.x wrote under the subject alone are not read on such a server, and there is no migration: they end with their TTL, users approve and consent once again, and counters start anew. Unchanged: a server with one sign-in, whatever the number of its apps, and one whose other scopes are public or static; apps that set the same `local.issuer` share their users, as one sign-in does. The same issuer and subject are one caller at every app of the server, so an app that accepts an issuer verifies its tokens with the keys of that issuer. To change: nothing in code. A webhook that reads the `userId` of an approval, and a grant made through the store, use `approvalUserId(sub, { principalIssuer, tenant })` with the issuer of the app's sign-in.
+
+**Before:**
+
+```typescript
+// 1.x: the approvals of 'user-1' of either app are under 'user-1'
+@App({ id: 'crm', auth: { mode: 'transparent', provider: CRM_IDP } }) class Crm {}
+@App({ id: 'erp', auth: { mode: 'transparent', provider: ERP_IDP } }) class Erp {}
+@FrontMcp({ splitByApp: true, apps: [Crm, Erp] })
+```
+
+**After:**
+
+```typescript
+// 2.0: under the issuer of each app's sign-in and 'user-1'
+approvalUserId('user-1', { principalIssuer: CRM_IDP }); // the user of crm
+approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
+```
+
+**Automatic fix:** no

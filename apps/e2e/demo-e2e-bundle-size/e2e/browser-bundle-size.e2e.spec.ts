@@ -237,8 +237,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,736 and +1,736: the confirmation code of a connect page shown for `this.credentials` too, and an answer
   // without a link that says why (BC2-228)
   // Then +369 and +369: a token names when its grant started, and an "authorize this app" ticket carries it (BC2-229)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_515_773 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_522_966 },
+  // Then +1,353 and +1,356: a caller named with the issuer of its sign-in (`signInIssuer`), in rules too, and the tenants
+  // another issuer may name (`issuerTenants`) (BC2-240, BC2-241, BC2-243)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_517_126 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_524_322 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

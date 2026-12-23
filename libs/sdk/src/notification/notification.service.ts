@@ -329,6 +329,8 @@ export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user
     tenant?: string;
     /** The issuer that named the caller, when it is not the server's own. */
     principalIssuer?: string;
+    /** The issuer of the scope's own sign-in, on a server with several (see `Authorization.signInIssuer`). */
+    signInIssuer?: string;
   };
 };
 
@@ -337,9 +339,11 @@ export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
   const { clientId, scopes, user, claims } = authInfo;
   const tenant = tenantOf(authInfo);
   const principalIssuer = principalIssuerOf(authInfo);
+  const signInIssuer = authInfo.extra?.['signInIssuer'];
   const extra = {
     ...(tenant !== undefined && { tenant }),
     ...(principalIssuer !== undefined && { principalIssuer }),
+    ...(typeof signInIssuer === 'string' && { signInIssuer }),
   };
   return {
     clientId,

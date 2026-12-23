@@ -19,7 +19,10 @@ export type EventReauthorization =
   { outcome: 'granted' } | { outcome: 'refused'; reason: string } | { outcome: 'failed'; error: unknown };
 
 export interface ReauthorizeSubscriberArgs {
-  scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder'> & { auth?: unknown };
+  scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder'> & {
+    auth?: unknown;
+    signInIssuer?: string;
+  };
   event: EventEntry;
   /** The owner as stored when the subscription was created or last refreshed; see {@link namedSubscriber}. */
   subscriber: EventSubscriber;
@@ -85,12 +88,16 @@ export function mayKeepTenant(
 }
 
 /** The auth of a stored subscriber, for a context its event's methods run on: its claims, subject and scopes, no token. */
-export function subscriberAuthInfo(subscriber: EventSubscriber): Partial<AuthInfo> {
+export function subscriberAuthInfo(
+  subscriber: EventSubscriber,
+  scope: Pick<ReauthorizeSubscriberArgs['scope'], 'signInIssuer'> = {},
+): Partial<AuthInfo> {
   const user = { ...subscriber.claims, sub: subscriber.sub, ...(subscriber.iss && { iss: subscriber.iss }) };
   const { principalIssuer } = subscriber;
   const extra = {
     user,
     ...(principalIssuer !== undefined && { principalIssuer }),
+    ...(scope.signInIssuer !== undefined && { signInIssuer: scope.signInIssuer }),
   };
   return { clientId: subscriber.sub, scopes: subscriber.scopes, extra } as Partial<AuthInfo>;
 }
@@ -114,7 +121,7 @@ async function checkAuthorities(args: ReauthorizeSubscriberArgs): Promise<EventR
 
 /** Run the event's `authorize()` for a stored subscriber, on a context created for it. */
 async function checkAuthorize(args: ReauthorizeSubscriberArgs): Promise<EventReauthorization> {
-  const context = args.event.create(args.authInfo ?? subscriberAuthInfo(args.subscriber));
+  const context = args.event.create(args.authInfo ?? subscriberAuthInfo(args.subscriber, args.scope));
   if (!context.authorize) return { outcome: 'granted' };
   try {
     await context.authorize(args.arguments, args.subscriber);

@@ -705,6 +705,7 @@ export {
   type IncrementalSignInResult,
   type SignedInSubject,
   isOwnResource,
+  signInIssuerOf,
   userStoreIssuerOf,
   type ServerSignInLayout,
   isPrincipalIdentity,

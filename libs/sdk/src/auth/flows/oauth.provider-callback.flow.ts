@@ -1143,10 +1143,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     );
   }
 
-  /** Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. */
+  /**
+   * Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. An own
+   * user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   */
   private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
-    const subjectIssuer = this.subjectIssuerOf(session, userSub);
-    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.getLocalAuth().ownSubjectIssuer() });
+    const otherIssuer = this.getLocalAuth().otherSubjectIssuer(this.subjectIssuerOf(session, userSub));
+    return rememberedConsentUser({ sub: userSub, subjectIssuer: otherIssuer ?? this.scope.signInIssuer });
   }
 
   /** The issuer that named `userSub`, when a provider of this sign-in named it. */

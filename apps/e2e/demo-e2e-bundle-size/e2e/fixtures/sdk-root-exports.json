@@ -1104,6 +1104,7 @@
   "populateProcessEnv": "function",
   "previewItems": "function",
   "principalScopeIdentity": "function",
+  "keptIssuerOf": "function",
   "isPrincipalIdentity": "function",
   "principalIssuerOf": "function",
   "qualifiedSubject": "function",

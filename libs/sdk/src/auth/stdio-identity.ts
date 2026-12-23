@@ -14,6 +14,7 @@ import type { Authorization } from '../common';
 import { verifyTokenAsLocalRequest } from '../direct/token-auth-info';
 import { AuthConfigurationError } from '../errors';
 import type { Scope } from '../scope/scope.instance';
+import { withSignInIssuer } from './session-scope-identity';
 
 /** The environment variable a stdio server reads its caller's token from, for `auth.stdio.identity: 'env'`. */
 export const STDIO_TOKEN_ENV = 'FRONTMCP_STDIO_TOKEN';
@@ -43,11 +44,11 @@ export async function resolveStdioAuthorization(
         { suggestion: `Use identity 'env' with a token in ${STDIO_TOKEN_ENV}, or a function that verifies one.` },
       );
     }
-    return claimsAuthorization(options, osUserClaims());
+    return claimsAuthorization(scope, options, osUserClaims());
   }
 
   const claims = await stdio.identity(env);
-  return claims === undefined ? undefined : claimsAuthorization(options, claims);
+  return claims === undefined ? undefined : claimsAuthorization(scope, options, claims);
 }
 
 async function verifiedTokenAuthorization(scope: Scope, token: string | undefined): Promise<Authorization> {
@@ -76,7 +77,11 @@ function osUserClaims(): StdioIdentityClaims {
   return { sub: `os-user:${username}`, name: username, iss: OS_USER_ISSUER };
 }
 
-async function claimsAuthorization(options: AuthOptions, claims: StdioIdentityClaims): Promise<Authorization> {
+async function claimsAuthorization(
+  scope: Scope,
+  options: AuthOptions,
+  claims: StdioIdentityClaims,
+): Promise<Authorization> {
   if (typeof claims?.sub !== 'string' || claims.sub === '' || isAnonymousSubject(claims.sub)) {
     throw new AuthConfigurationError('auth.stdio.identity returned claims without a sub naming a caller');
   }
@@ -95,10 +100,10 @@ async function claimsAuthorization(options: AuthOptions, claims: StdioIdentityCl
       },
     );
   }
-  return {
+  return withSignInIssuer(scope, {
     token: '',
     user: deriveTypedUser(claims),
     principal: await resolvePrincipal(claims, resolvers.principal),
     ...(tenant !== undefined && { tenant }),
-  };
+  });
 }

@@ -17,12 +17,12 @@ import {
   checkIncrementalSignIn,
   consentRecordUser,
   createFederatedAuthSession,
-  credentialUserOwner,
   escapeHtml,
   isOwnResource,
   isQualifiedUser,
   openPendingLogin,
   qualifiedUser,
+  rememberedConsentUser,
   renderLocalLoginPage,
   sealPendingLogin,
   startNextProvider,
@@ -1278,10 +1278,13 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. */
+  /**
+   * Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. An
+   * own user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   */
   private rememberedUserOf(localAuth: LocalPrimaryAuth, userSub: string, subjectIssuer?: string): UserStoreOwner {
-    const otherIssuer = localAuth.otherSubjectIssuer(subjectIssuer);
-    return otherIssuer === undefined ? userSub : credentialUserOwner({ sub: userSub, principalIssuer: otherIssuer });
+    const issuer = localAuth.otherSubjectIssuer(subjectIssuer) ?? this.scope.signInIssuer;
+    return rememberedConsentUser({ sub: userSub, subjectIssuer: issuer });
   }
 
   /**
