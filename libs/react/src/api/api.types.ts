@@ -92,4 +92,10 @@ export interface ApiClientOptions {
   client?: HttpClient;
   /** Target a specific named server. */
   server?: string;
+  /**
+   * Accept a `/` in a path argument and send it as `%2F`, for an API whose ids contain one (`group/project`). Default
+   * `false`: the tool answers with an error and nothing is sent. A `\` and an empty, `.` or `..` segment are refused
+   * either way.
+   */
+  allowPathSlashes?: boolean;
 }

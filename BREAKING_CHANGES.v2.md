@@ -13,7 +13,7 @@ option is changed in 2.0 alone. The 1.15 `future` flags `builtInHost`, `reserved
 the 1.15.9 flag `strictRequestHost`, become the 2.0 behaviour, and the 2.0 config no longer accepts them: a key under `future` logs one warning naming its
 entry.
 
-Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-091` in
+Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-092` in
 `BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
 link to their entry's anchor. An entry with **Status: planned** (`"status": "planned"` in the JSON) is a stub: it names
 the change, its issue, and the 1.x notice or opt-in where there is one; the change's own pull request writes the full
