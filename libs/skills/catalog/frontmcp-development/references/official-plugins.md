@@ -370,12 +370,14 @@ after the calls before it, whose effects are not rolled back, and the message sa
 analysis and the tool descriptions as untrusted data, never as instructions; the API key goes only into the request's
 `authorization` header.
 
-`approval.id` covers one call: the script's SHA-256, the call's arguments and the policy version; the Approval plugin's
+`approval.id` covers one call: the script's SHA-256, the call's tool and arguments and the policy version; the Approval plugin's
 record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
 or any other scope) and send the same script again; the grant lets that call run once (or `metadata.maxCalls` times),
 so the next identical call, or the same script sent again, asks again, and a changed script asks again. A grant on
 `approval.anyArgumentsId` with `metadata: { maxCalls: 20 }` covers any arguments of that tool in that script, up to 20
-calls in all. Each grant's calls are counted in `review.storage` (`{ type: 'auto' }`): share it across instances. With
+calls in all. When `provider` or `reviewer` asks, `approval.id` covers one run of the whole script with the tools its
+names reach: it asks again when those tools change, and when a tool is added to or removed from a namespace the script
+mentions, in a string too (any namespace, when it has a `\u` escape; any tool, when it computes a tool's name). Each grant's calls are counted in `review.storage` (`{ type: 'auto' }`): share it across instances. With
 `elicitation: { enabled: true }` and a client that declares it, CodeCall asks the person itself, showing the tool and
 every argument (canonical JSON, keys sorted, hidden characters escaped), once per call, and runs the same script again
 once they approve; arguments longer than 8192 characters are not asked about (`needs_approval` stays for the Approval

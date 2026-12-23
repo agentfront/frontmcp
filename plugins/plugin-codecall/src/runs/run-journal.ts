@@ -54,7 +54,8 @@ export function journalToolNameOf(tool: string): string {
 /** Journal entries without what replaying them needs (results, errors, refusals): what a run that did not pause keeps. */
 export function journalMetadataOf(entries: readonly CodeCallJournalEntry[]): CodeCallJournalEntry[] {
   return entries.map(
-    ({ result: _result, error: _error, decision: _decision, arrivedAtMs: _at, ...metadata }) => metadata,
+    ({ result: _result, error: _error, decision: _decision, arrivedAtMs: _at, fullName: _tool, ...metadata }) =>
+      metadata,
   );
 }
 
@@ -136,9 +137,11 @@ export class RunJournal {
    */
   begin(tool: string, args: unknown, callIndex?: number): RunJournalCall {
     const keptValueCall = keptValueCallOf(tool, args);
+    const recordedTool = callIndex === undefined ? undefined : this.options.replay?.recordedToolAt(callIndex);
     const entry = this.add({
       position: callIndex === undefined ? this.entries.length + 1 : callIndex + 1,
       tool: journalToolNameOf(tool),
+      ...(recordedTool !== undefined && { fullName: recordedTool }),
       ...keptValueCall,
       argumentsHash: argumentsHashOf(args),
       outcome: 'unfinished',
@@ -168,6 +171,12 @@ export class RunJournal {
         this.ended(entry);
       },
     };
+  }
+
+  /** Records the full name of the tool the live call at `callIndex` reaches. */
+  reaches(callIndex: number, fullName: string): void {
+    const entry = this.closed ? undefined : this.entries.find(({ position }) => position === callIndex + 1);
+    if (entry) entry.fullName = fullName;
   }
 
   /** Whether the journal keeps what replaying its run needs: the runtime records its reads, and its results fit. */

@@ -1,5 +1,6 @@
 import type { PreReviewInput, ReviewDecision } from '@enclave-vm/core/worker';
 
+import type { ToolEntry } from '@frontmcp/sdk';
 import { createRootStorage, MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { codeCallReviewOptionsSchema } from '../codecall.types';
@@ -13,6 +14,7 @@ import { reviewDecisionOf, reviewResultOf } from '../review/review-result';
 import CodeCallReviewService, { type EnclaveReviewerFactories } from '../review/review.service';
 import { RunReview } from '../review/run-review';
 import { RunJournal } from '../runs/run-journal';
+import { checkCodeCallToolAccess } from '../security';
 
 // Loading an Enclave entry for the first time in a test worker takes a few seconds.
 jest.setTimeout(30000);
@@ -327,6 +329,14 @@ describe('approval elicitation', () => {
       expect(approvalQuestionOf('Destructive', callOf({ id: 'u1' }), { script: '' })).toBeUndefined();
     });
 
+    it('names the tools a script calls by another name than their own', () => {
+      const pending = { reference, otherNames: { report: 'monthly_report' } };
+
+      expect(approvalQuestionOf('Needs a person', pending, { script: "return callTool('report', {});" })).toContain(
+        'return callTool(\'report\', {});\n\nTools under another name: "report" is monthly_report\n\nAllow this script',
+      );
+    });
+
     it('shows the whole script for an approval of the script, and asks nothing about one longer than it shows', () => {
       const script = "const a = 1;\n\treturn callTool('users.close', { id: 'u1' });";
 
@@ -357,7 +367,16 @@ describe('createRunReview', () => {
   };
 
   function callerWith(overrides: Partial<RunReviewCaller> = {}): RunReviewCaller {
-    return { scope, config: new CodeCallConfig({}), authInfo: {}, canElicit: false, granted: new Set(), ...overrides };
+    const config = new CodeCallConfig({});
+    return {
+      scope,
+      config,
+      authInfo: {},
+      judge: (name) => checkCodeCallToolAccess<ToolEntry>(scope, config, name),
+      canElicit: false,
+      granted: new Set(),
+      ...overrides,
+    };
   }
 
   it("reads a context-specific grant in the caller's approval context", async () => {

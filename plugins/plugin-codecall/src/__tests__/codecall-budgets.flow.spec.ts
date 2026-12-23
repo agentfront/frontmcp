@@ -339,6 +339,27 @@ describe('CodeCall budgets', () => {
     expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
   });
 
+  it("refuses a call over a budget that the script's allowedTools leave out, and asks nobody about it", async () => {
+    const onElicitation = jest.fn(accept);
+    const config = serverConfig({ budgets: threeCallsPerHour() }, { approvalPlugin: false, elicitation: true });
+    const ada = await open(config, 'ada', { onElicitation });
+    await execute(ada, THREE_GETS);
+
+    const outcome = structuredOf<ExecuteOutcome>(
+      (await ada.callTool('codecall.execute', {
+        script: "return await callTool('tickets.get', { id: 4 }, { throwOnError: false });",
+        allowedTools: ['tickets.archive'],
+      })) as CallToolResult,
+    );
+
+    expect(outcome).toMatchObject({
+      status: 'ok',
+      result: { success: false, error: { code: TOOL_CALL_ERROR_CODES.ACCESS_DENIED } },
+    });
+    expect(onElicitation).not.toHaveBeenCalled();
+    expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
+  });
+
   it('does not count a call refused before its tool ran', async () => {
     const ada = await open(serverConfig({ budgets: threeCallsPerHour() }), 'ada');
 

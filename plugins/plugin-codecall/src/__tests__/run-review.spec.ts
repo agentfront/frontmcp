@@ -3,7 +3,13 @@ import { analyzeScript, type PreReviewInput, type ReviewDecision, type ReviewRec
 import { codeCallReviewRulesSchema } from '../codecall.types';
 import { ReviewApprovals, type ApprovalServiceView } from '../review/review-approvals';
 import { ReviewRules } from '../review/review-rules';
-import { refusalsEndedWith, reviewOutcomeOf, RunReview, type CodeCallPreReviewer } from '../review/run-review';
+import {
+  refusalsEndedWith,
+  reviewOutcomeOf,
+  RunReview,
+  type CodeCallPreReviewer,
+  type RunReviewOptions,
+} from '../review/run-review';
 
 function record(overrides: Partial<ReviewRecord>): ReviewRecord {
   return { phase: 'script', decision: 'allow', durationMs: 1, ...overrides };
@@ -11,6 +17,7 @@ function record(overrides: Partial<ReviewRecord>): ReviewRecord {
 
 const CLOSE = {
   name: 'users.close',
+  fullName: 'crm.users.close',
   annotations: { destructiveHint: true },
   inputSchema: { type: 'object', properties: { id: { type: 'string' } } },
 };
@@ -34,11 +41,13 @@ function reviewWith(options: {
   canPause?: () => boolean;
   hasApprovalChannel?: boolean;
   replaysRecord?: boolean;
+  scriptTools?: RunReviewOptions['scriptTools'];
+  toolOfCall?: RunReviewOptions['toolOfCall'];
 }): RunReview {
   const rules = options.rules
     ? new ReviewRules({
         rules: codeCallReviewRulesSchema.parse({}),
-        toolOf: (name) => (name === 'users.close' ? CLOSE : { name, inputSchema: null }),
+        toolOf: (name) => (name === 'users.close' ? CLOSE : { name, fullName: `crm.${name}`, inputSchema: null }),
         hasApprovalChannel: true,
       })
     : undefined;
@@ -51,6 +60,8 @@ function reviewWith(options: {
     effectsSoFar: options.effectsSoFar,
     canPause: options.canPause,
     replaysRecord: options.replaysRecord,
+    scriptTools: options.scriptTools,
+    toolOfCall: options.toolOfCall,
   });
 }
 
@@ -235,6 +246,42 @@ describe('RunReview', () => {
     expect(await approved.pre(scriptInput('return 1;'))).toEqual({ decision: 'allow' });
   });
 
+  it('covers the tools of the script with the approval a reviewer asks for', async () => {
+    const reviewer = async (): Promise<ReviewDecision> => ({ decision: 'needs_approval', reason: 'A person decides' });
+    const names = { report: 'desk.monthly_report' };
+    const otherNames = { report: 'monthly_report' };
+    const review = reviewWith({
+      reviewers: [reviewer],
+      scriptTools: () => ({ names, otherNames, reached: () => undefined }),
+    });
+
+    await review.pre(scriptInput("return await callTool('report', {});"));
+
+    expect(review.pendingApproval).toEqual({
+      reference: approvalsWith().scriptReferenceFor(names),
+      otherNames,
+    });
+  });
+
+  it('allows the calls whose names still reach the tools the script was reviewed with', async () => {
+    const callOf = (callIndex: number): PreReviewInput => ({
+      phase: 'call',
+      toolName: 'report',
+      args: {},
+      callIndex,
+      analysis: analyzeScript('return 1;'),
+    });
+    const review = reviewWith({
+      scriptTools: () => ({ names: {}, otherNames: {}, reached: () => 'desk.monthly_report' }),
+      toolOfCall: (_name, callIndex) => ['desk.monthly_report'][callIndex],
+    });
+    await review.pre(scriptInput("return await callTool('report', {});"));
+
+    expect(await review.pre(callOf(0))).toEqual({ decision: 'allow' });
+    // A call that has no tool of its own yet
+    expect(await review.pre(callOf(1))).toEqual({ decision: 'allow' });
+  });
+
   it("denies a reviewer's needs_approval when nobody can approve, and keeps no pending approval", async () => {
     const reviewer = async (): Promise<ReviewDecision> => ({ decision: 'needs_approval', reason: 'A person decides' });
     const review = reviewWith({ reviewers: [reviewer], hasApprovalChannel: false });
@@ -251,7 +298,7 @@ describe('RunReview', () => {
 
   it("still honours a grant for a reviewer's needs_approval when nobody could ask again", async () => {
     const reviewer = async (): Promise<ReviewDecision> => ({ decision: 'needs_approval', reason: 'A person decides' });
-    const id = approvalsWith().referenceFor().id;
+    const id = approvalsWith().scriptReferenceFor().id;
     const review = reviewWith({
       reviewers: [reviewer],
       hasApprovalChannel: false,
@@ -262,7 +309,11 @@ describe('RunReview', () => {
   });
 
   it('denies a destructive call a person refused', async () => {
-    const reference = approvalsWith().referenceFor({ toolName: 'users.close', args: { id: 'u1' } });
+    const reference = approvalsWith().referenceFor({
+      toolName: 'users.close',
+      args: { id: 'u1' },
+      fullName: 'crm.users.close',
+    });
     const service: ApprovalServiceView = {
       queryApprovals: async ({ toolId }) =>
         toolId === reference.id ? [{ state: 'denied', scope: 'session', grantedAt: Date.now() }] : [],
@@ -290,7 +341,7 @@ describe('RunReview', () => {
 
     expect(review.pendingApproval).toEqual({
       reference: expect.objectContaining({ toolName: 'users.close' }),
-      call: { toolName: 'users.close', args: { id: 'u9' } },
+      call: { toolName: 'users.close', args: { id: 'u9' }, fullName: 'crm.users.close' },
     });
   });
 

@@ -16,7 +16,7 @@ import {
 } from '@frontmcp/sdk';
 import { canonicalJson, escapeControlCharacters, randomUUID, sha256Hex } from '@frontmcp/utils';
 
-import { budgetMeterOf, withBudgets, type BudgetMeter } from '../budgets/budget-meter';
+import { budgetMeterOf, withBudgets, type BudgetCall, type BudgetMeter } from '../budgets/budget-meter';
 import { CodeCallBudgetStoreToken } from '../budgets/budget-store';
 import type { CodeCallToolDescription, CodeCallVmEnvironment } from '../codecall.symbol';
 import {
@@ -35,9 +35,11 @@ import CodeCallConfig, { extractionThresholdOf, rapidEnumerationThresholdOf } fr
 import {
   approvalAnswerSchema,
   approvalQuestionOf,
+  approvalScopeOf,
   clientCanElicit,
   MAX_APPROVALS_ASKED,
   NOT_SHOWN_REASON,
+  TOOL_GONE_REASON,
   type ApprovalSubject,
 } from '../review/approval-elicitation';
 import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
@@ -85,10 +87,12 @@ import {
   checkCodeCallToolPolicy,
   isBlockedSelfReference,
   isJudgedTool,
+  judgeEachCallOnce,
   readCodeCallPolicyConfig,
   resolveCodeCallTool,
   toCodeCallPolicyTool,
   type CodeCallToolAccess,
+  type JudgeTool,
 } from '../security';
 import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
@@ -251,13 +255,12 @@ function resumeInsteadOf(attempt: ReviewedAttempt, runId: string, pause: CodeCal
 }
 
 /**
- * The input scope of the question about the person's approval a run stopped for: the run and the call it covers (or
- * the script), apart from the requests of the call's own tool, so a retry answers each question once, and two identical
- * calls are two questions.
+ * The input scope of what a run stopped for is asked in: the run and the call (or the script), apart from the requests
+ * of the call's own tool, so a retry answers each question once, and two identical calls are two questions.
  */
-function approvalScopeOf(runId: string, journal: RunJournal): string {
+function stoppedScopeOf(runId: string, journal: RunJournal): string {
   const stopped = journal.entriesSoFar().find((entry) => entry.decision?.decision === 'needs_approval');
-  return `codecall/${runId}/${stopped?.position ?? 'script'}/approval`;
+  return `codecall/${runId}/${stopped?.position ?? 'script'}`;
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -657,13 +660,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
     if (!service?.hasReviewers) return undefined;
     const code = invocationScriptOf(run.pause.call.tool, correctedArguments);
     const surface = getCallSurface();
+    const config = this.get(CodeCallConfig);
     const review = await createRunReview(
       service,
       {
         scope: this.scope,
-        config: this.get(CodeCallConfig),
+        config,
         authInfo: this.authInfo,
-        surface,
+        judge: (name) => checkCodeCallToolAccess<ToolEntry>(this.scope, config, name, { directCall: true, surface }),
         directCall: true,
         approvalService: this.tryGet(ApprovalServiceViewToken),
         canElicit: false,
@@ -690,18 +694,24 @@ export abstract class CodeCallScriptTool extends ToolContext {
     );
   }
 
-  /** A tool whose recorded result the run would replay that the caller may no longer call, as a live call would find. */
+  /**
+   * A tool whose recorded result the run would replay that the caller may no longer call, as a live call would find, or
+   * whose name reaches another tool now.
+   */
   private async toolNoLongerAllowed(run: CodeCallPausedRunRecord): Promise<string | undefined> {
     const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
     const allowedTools = run.pause.allowedTools && new Set(run.pause.allowedTools);
     const surface = getCallSurface();
     const replayedTools = run.journal
       .filter((entry) => entry.outcome === 'success' && !isBlockedSelfReference(entry.tool))
-      .map((entry) => entry.tool);
-    return [...new Set(replayedTools)].find((name) => {
-      const access = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), name, { surface });
-      return !access.allowed || withheld.has(access.entry.fullName) || (allowedTools && !allowedTools.has(name));
+      .map(({ tool, fullName }) => [`${tool} ${fullName}`, { tool, fullName }] as const);
+    const refused = [...new Map(replayedTools).values()].find(({ tool, fullName }) => {
+      const access = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), tool, { surface });
+      if (!access.allowed || withheld.has(access.entry.fullName)) return true;
+      if (fullName !== undefined && fullName !== access.entry.fullName) return true;
+      return allowedTools !== undefined && !allowedTools.has(tool);
     });
+    return refused?.tool;
   }
 
   /**
@@ -732,16 +742,16 @@ export abstract class CodeCallScriptTool extends ToolContext {
     for (let asked = 0; canElicit && asked < MAX_APPROVALS_ASKED; asked++) {
       const pending = pendingApprovalOf(attempt);
       if (attempt.result.status !== 'needs_approval' || !pending) break;
-      const question = approvalQuestionOf(
-        attempt.result.reason,
-        pending,
-        this.approvalSubjectOf(pending, input.script),
-      );
-      if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
+      const { reason } = attempt.result;
+      const subject = this.approvalSubjectOf(pending, input.script);
+      const question = approvalQuestionOf(reason, pending, subject);
+      if (!question) {
+        return this.unaskedApproval(attempt, reason, pending.call && !subject.tool ? TOOL_GONE_REASON : undefined);
+      }
       let answer: Awaited<ReturnType<typeof this.elicit<typeof approvalAnswerSchema>>>;
       try {
         answer = await untilCancelled(this.signal, () =>
-          runInInputScope(approvalScopeOf(this.scriptRunId, attempt.journal), () =>
+          runInInputScope(approvalScopeOf(pending, stoppedScopeOf(this.scriptRunId, attempt.journal)), () =>
             this.elicit(question, approvalAnswerSchema),
           ),
         );
@@ -777,7 +787,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /** What a question about `pending` shows: the call's tool as the server resolves it, and the script. */
   private approvalSubjectOf(pending: PendingApproval, script: string): ApprovalSubject {
     const access = pending.call && this.checkToolPolicy(pending.call.toolName, getCallSurface());
-    if (!access?.allowed) return { script };
+    if (!access?.allowed || access.entry.fullName !== pending.call?.fullName) return { script };
     return {
       script,
       tool: { name: callNamesOf(this.scope)(access.entry), inputSchema: access.entry.getInputJsonSchema?.() ?? null },
@@ -785,9 +795,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
   }
 
   /** A stopped run nobody can be asked about: it waits for the Approval plugin where that is installed, else `denied`. */
-  private unaskedApproval(attempt: ReviewedAttempt, reason: string): ReviewedAttempt {
+  private unaskedApproval(attempt: ReviewedAttempt, reason: string, unasked = NOT_SHOWN_REASON): ReviewedAttempt {
     if (this.tryGet(ApprovalServiceViewToken)) return attempt;
-    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${NOT_SHOWN_REASON}` } };
+    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${unasked}` } };
   }
 
   private async attemptRun(
@@ -798,11 +808,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
     approvedByPerson: Set<string>,
     canElicit: boolean,
   ): Promise<ReviewedAttempt> {
+    const surface = getCallSurface();
+    const judge = judgeEachCallOnce((name) => this.checkToolPolicy(name, surface));
     const caller: RunReviewCaller = {
       scope: this.scope,
       config: this.get(CodeCallConfig),
       authInfo: this.authInfo,
-      surface: getCallSurface(),
+      judge,
       allowedTools: input.allowedTools ? new Set(input.allowedTools) : undefined,
       approvalService: this.tryGet(ApprovalServiceViewToken),
       canElicit,
@@ -819,15 +831,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
       canApprove: caller.approvalService !== undefined || canElicit,
       effectsSoFar: effectsSoFarOf(caller),
       canPause: (callIndex?: number) => pausableSoFar(journal, callIndex),
-      reachesTool: (toolName: string) =>
-        this.checkToolPolicy(toolName, caller.surface).allowed && (caller.allowedTools?.has(toolName) ?? true),
+      toolOf: ({ toolName, callIndex }: BudgetCall) => {
+        const access = judge(toolName, callIndex);
+        return access.allowed && (caller.allowedTools?.has(toolName) ?? true) ? access.entry.fullName : undefined;
+      },
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
     const effectsSoFar = () => approval.effectsSoFar();
     const effectsBesides = (positions?: ReadonlySet<number>, entered?: ReadonlySet<number>) =>
       effectsBesidesOf(caller, positions, entered);
     try {
-      const result = await this.runScript(input, journal, review, budgets);
+      const result = await this.runScript(input, journal, judge, review, budgets);
       return { result, journal, review, budgets, effectsSoFar, effectsBesides };
     } catch (error: unknown) {
       if (!(error instanceof RunStoppedForClient)) throw error;
@@ -903,6 +917,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
   private async runScript(
     input: ExecuteToolInput,
     journal: RunJournal,
+    judge: JudgeTool<ToolEntry>,
     review?: RunReview,
     budgets?: BudgetMeter,
   ): Promise<CodeCallExecuteResult> {
@@ -985,7 +1000,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         // discovery: a script names a tool as a bare string, so a tool merely
         // hidden from search results is still reachable by name.
         // ============================================================
-        const decision = this.checkToolPolicy(name, callerSurface);
+        const decision = judge(name, call?.callIndex);
         if (!decision.allowed) {
           audit?.logSecurityAccessDenied(executionId, name, decision.reason);
           const error = createToolCallError(TOOL_CALL_ERROR_CODES.ACCESS_DENIED, name, decision.reason);
@@ -1016,6 +1031,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         // This ensures hooks, validation, quota, and all middleware run
         // ============================================================
         toolCallCount += 1;
+        if (call) journal.reaches(call.callIndex, decision.entry.fullName);
         audit?.logToolCallStart(executionId, name, callDepth);
         const toolCallStartedAt = Date.now();
         const budgetedCall = budgets?.startCall({ toolName: name, args: toolInput, callIndex: call?.callIndex });
@@ -1151,7 +1167,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // (GHSA-6w3j-82v5-6qrr) — describe is a discovery surface like search.
           // Denials are audited here too: a script sweeping getTool across many names is
           // reconnaissance, and it is the one place that pattern is visible.
-          const introspectionAccess = this.checkToolPolicy(name, callerSurface);
+          const introspectionAccess = judge(name);
           if (!introspectionAccess.allowed) {
             audit?.logSecurityAccessDenied(executionId, name, introspectionAccess.reason);
             return undefined;

@@ -2,7 +2,7 @@ import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { createToolCallError, SelfReferenceError, TOOL_CALL_ERROR_CODES } from '../errors';
 import { markReachedTool } from '../runs/call-stage';
-import { jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
+import { journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
 import { RunReplay } from '../runs/run-replay';
 
 describe('RunJournal', () => {
@@ -41,6 +41,20 @@ describe('RunJournal', () => {
         decision: { decision: 'needs_approval', reason: 'destructive' },
       },
     ]);
+  });
+
+  it('keeps the full name of the tool each call reached, for a run that can be replayed, and hands it on', () => {
+    const journal = new RunJournal({ keepResults: true });
+    const call = journal.begin('users.get', { id: 1 }, 0);
+    journal.reaches(0, 'crm.users.get');
+    call.succeed({ id: 1 });
+    const recorded = journal.close();
+    expect(recorded).toEqual([expect.objectContaining({ tool: 'users.get', fullName: 'crm.users.get' })]);
+
+    const next = new RunJournal({ replay: new RunReplay({ journal: [...recorded] }) });
+    next.begin('users.get', { id: 1 }, 0).succeed({ id: 1 });
+    expect(next.close()).toEqual([expect.objectContaining({ fullName: 'crm.users.get' })]);
+    expect(journalMetadataOf(recorded)[0]).not.toHaveProperty('fullName');
   });
 
   it('hashes the canonical JSON of the arguments, so key order does not change the hash', () => {

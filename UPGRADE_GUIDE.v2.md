@@ -2179,7 +2179,8 @@ let pending tool approval requests be decided or expire, and upgrade every repli
 window where budgets apply: a retry that 2.0 receives for a run paused under 1.x starts a new run, so its completed
 calls run again. After it, start a paused run again with `codecall.execute`, request an answer again for a new handle,
 and expect each signed-in caller's budgets to count from zero and a user another issuer named to consent and approve
-the client again.
+the client again. An approval of a CodeCall call or script given under 1.x is asked for once more, since its id now
+covers the tools too.
 
 Until access tokens issued before the upgrade expire, a user another issuer named counts CodeCall budgets under
 the bare subject with such a token and under issuer and subject with a new one. Code that grants tool approvals

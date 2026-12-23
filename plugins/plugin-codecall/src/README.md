@@ -881,14 +881,19 @@ on both runtimes. The code lives in `src/review/`:
   `DOUBLE_VM_EXECUTION_ERROR`, and only its error name (`ReviewError`) tells it apart.
 - `review.service.ts`: the options, the policy version approvals are bound to, and the reviewers, loaded from
   `@enclave-vm/core/worker` on either runtime (both entries recognize each other's `ReviewerError`).
-- `review-approvals.ts`: approval ids (`codecall:approval:<sha256 of { scriptHash, toolName, argumentsHash,
-policyVersion }>`), read from the Approval plugin's `this.approval` (`Symbol.for('plugin:approval:service')`)
+- `script-tools.ts`: the tools the names in a script reach when `reviewer` or `provider` reads it. An approval of the
+  whole script covers them, and `run-review.ts` lets each call run only with the tool its name reached then. Besides
+  the calls the analysis lists it has the tools of the namespaces the script mentions, and every tool where the script
+  computes a name.
+- `review-approvals.ts`: approval ids (`codecall:approval:<sha256 of { scriptHash, toolName, fullName, argumentsHash,
+policyVersion }>`, and `{ scriptHash, policyVersion, tools }` for a whole script), read from the Approval plugin's `this.approval` (`Symbol.for('plugin:approval:service')`)
   without depending on the plugin. A grant lets one call run (`metadata.maxCalls` calls; a grant on `anyArgumentsId`
   needs it), counted in `approval-ledger.ts` with an atomic increment per grant; a grant of a whole script is held by
   the first run that finds it. An approval through elicitation is spent by the call it lets run.
 - `approval-elicitation.ts`: asking the person when the server enables elicitation and the client declares it. The
   question shows the tool and the canonical JSON of the arguments (or the script) with hidden characters escaped, and
-  is not asked when that is longer than 8192 characters.
+  is not asked when that is longer than 8192 characters. Its input scope (`approvalScopeOf`) ends with the approval's
+  id, so an answer that comes with a retry counts for that approval only.
   `codecall.execute` resumes the run from the approved call after each approval (or runs the same script again when
   it could not pause there), up to 5 times.
 - `review-invocation.ts`: `codecall.invoke` reviewed as `return await callTool(name, <canonical JSON>)`.

@@ -124,8 +124,8 @@ export interface BudgetApprovals {
   effectsSoFar?: (starting?: JournaledCall) => readonly string[];
   /** Whether the run can pause at the call at `callIndex`, so `codecall.resume` runs it without the calls before it. */
   canPause?: (callIndex?: number) => boolean;
-  /** Whether the name is a tool this caller may call; a name that is not gets its own refusal, never a budget's. */
-  reachesTool?: (toolName: string) => boolean;
+  /** The full name of the tool a call reaches; a call that reaches none gets its own refusal, never a budget's. */
+  toolOf?: (call: BudgetCall) => string | undefined;
 }
 
 /** Gives a spent grant back. */
@@ -175,9 +175,8 @@ export class BudgetMeter {
 
   /** Early, to stop fast: allow, or a budget's answer when the call has no unspent grant over it. Spends nothing. */
   async check(call: BudgetCall): Promise<BudgetVerdict> {
-    if (isBlockedSelfReference(call.toolName) || this.approval.reachesTool?.(call.toolName) === false) {
-      return { decision: ALLOW };
-    }
+    const { toolOf } = this.approval;
+    if (isBlockedSelfReference(call.toolName) || (toolOf && toolOf(call) === undefined)) return { decision: ALLOW };
     if (this.countLost) return this.unavailable(call, false);
     try {
       return await this.verdictFor(call, await this.store.exceededOf(this.caller));
@@ -254,9 +253,10 @@ export class BudgetMeter {
     if (!this.approval.canApprove) {
       return { decision: exceededDecision(exceeded[0], call.toolName, NO_APPROVAL_CHANNEL, pausable) };
     }
+    const fullName = this.approval.toolOf?.(call);
     const grants: Array<{ over: ExceededBudget; reference: CodeCallApprovalReference; claim: GrantClaim }> = [];
     for (const over of exceeded) {
-      const reference = this.approval.approvals.budgetReferenceFor(call, over.budget.name);
+      const reference = this.approval.approvals.budgetReferenceFor({ ...call, fullName }, over.budget.name);
       const claim = await this.unspentGrantOf(reference);
       if (claim === 'denied') return { decision: exceededDecision(over, call.toolName, REFUSED_BY_PERSON, pausable) };
       if (!claim) return this.waitForApproval(over, reference, call, claimed !== undefined, pausable);
@@ -284,7 +284,10 @@ export class BudgetMeter {
   ): BudgetVerdict {
     const repeated = pausable ? [] : (this.approval.effectsSoFar?.(atDispatch ? call : undefined) ?? []);
     if (repeated.length > 0) return { decision: needsOwnScript(call.toolName, repeated) };
-    const pending = { reference, call: { toolName: call.toolName, args: call.args } };
+    const pending = {
+      reference,
+      call: { toolName: call.toolName, args: call.args, fullName: this.approval.toolOf?.(call) },
+    };
     this.pendingByCallIndex.set(call.callIndex, pending);
     return { decision: exceededDecision(over, call.toolName, undefined, pausable), pending };
   }

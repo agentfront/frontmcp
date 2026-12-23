@@ -43,6 +43,8 @@ export interface CodeCallJournalEntry {
   /** The call's place in the run, from 1: the order in which calls reached the host (Enclave's `callIndex` + 1). */
   position: number;
   tool: string;
+  /** The full name of the tool `tool` reached, kept only in the record of a run that can be replayed. */
+  fullName?: string;
   /** Set for `keep` and `recall`, which are not tool calls: no tool runs, and no budget counts them. */
   kind?: CodeCallKeptValueCallKind;
   /** The name a `keep` kept or a `recall` read. */

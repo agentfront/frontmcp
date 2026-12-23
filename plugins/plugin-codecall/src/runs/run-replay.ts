@@ -161,6 +161,11 @@ export class RunReplay {
     return this.recorded.has(callIndex);
   }
 
+  /** The full name of the tool the replayed run's call at `callIndex` reached, when its record has it. */
+  recordedToolAt(callIndex: number): string | undefined {
+    return this.recorded.get(callIndex)?.fullName;
+  }
+
   /**
    * The decision the call-phase hooks would give the call at `callIndex`, without asking them: the recorded refusal the
    * script caught (`needs_changes` or `denied`), `allow` for a call that reached its tool, or for one that does not match

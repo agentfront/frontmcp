@@ -6,15 +6,22 @@ import { ReviewRules, type ReviewedTool } from '../review/review-rules';
 const TOOLS: Record<string, ReviewedTool> = {
   'users.list': {
     name: 'users.list',
+    fullName: 'crm.users.list',
     annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: { limit: { type: 'number' } } },
   },
   'users.close': {
     name: 'users.close',
+    fullName: 'crm.users.close',
     annotations: { destructiveHint: true },
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
-  'mail.send': { name: 'mail.send', annotations: { openWorldHint: true }, inputSchema: null },
+  'mail.send': {
+    name: 'mail.send',
+    fullName: 'crm.mail.send',
+    annotations: { openWorldHint: true },
+    inputSchema: null,
+  },
 };
 
 function rulesWith(rules: Partial<CodeCallReviewRules> = {}, hasApprovalChannel = true): ReviewRules {
@@ -76,7 +83,7 @@ describe('ReviewRules on a script', () => {
   it('asks for approval of a destructive call written with literal arguments only', () => {
     expect(
       rulesWith().reviewScript(analyzeScript("return await callTool('users.close', { id: 'u1' });")).approvalCalls,
-    ).toEqual([{ toolName: 'users.close', args: { id: 'u1' } }]);
+    ).toEqual([{ toolName: 'users.close', args: { id: 'u1' }, fullName: 'crm.users.close' }]);
     expect(
       rulesWith().reviewScript(analyzeScript("const id = 'u1';\nreturn await callTool('users.close', { id });"))
         .approvalCalls,
@@ -175,20 +182,22 @@ describe('ReviewRules on a call', () => {
 
   it('asks for approval of a destructive call with its real arguments, and of nothing else', () => {
     expect(rulesWith().reviewCall('users.close', { id: 'u2' })).toEqual({
-      approvalCalls: [{ toolName: 'users.close', args: { id: 'u2' } }],
+      approvalCalls: [{ toolName: 'users.close', args: { id: 'u2' }, fullName: 'crm.users.close' }],
     });
     expect(rulesWith().reviewCall('users.list', { limit: 1 })).toEqual({ approvalCalls: [] });
   });
 
-  it('looks a tool up once per call', () => {
-    const toolOf = jest.fn((name: string) => TOOLS[name]);
+  it('looks a tool up once per call, as the tool of that call', () => {
+    const toolOf = jest.fn((name: string, _callIndex?: number) => TOOLS[name]);
     const rules = new ReviewRules({ rules: codeCallReviewRulesSchema.parse({}), toolOf, hasApprovalChannel: true });
 
-    rules.reviewCall('users.list', {});
-    expect(toolOf).toHaveBeenCalledTimes(1);
+    rules.reviewCall('users.list', {}, 0);
+    rules.reviewCall('users.list', {}, 1);
 
-    rules.reviewCall('users.list', {});
-    expect(toolOf).toHaveBeenCalledTimes(2);
+    expect(toolOf.mock.calls).toEqual([
+      ['users.list', 0],
+      ['users.list', 1],
+    ]);
   });
 });
 

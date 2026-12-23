@@ -15,6 +15,7 @@ import {
   checkDirectCallPolicy,
   codeCallAppIdOf,
   isJudgedTool,
+  judgeEachCallOnce,
   resolveCodeCallTool,
   toCodeCallPolicyTool,
 } from '../security/codecall-tool-policy';
@@ -27,6 +28,7 @@ interface EntryOptions {
   codecall?: CodeCallToolMetadata;
   visibility?: 'public' | 'hidden' | 'internal';
   annotations?: Record<string, boolean>;
+  surface?: string[];
 }
 
 function appEntry(name: string, options: EntryOptions = {}) {
@@ -42,6 +44,7 @@ function appEntry(name: string, options: EntryOptions = {}) {
       codecall: options.codecall,
       visibility: options.visibility,
       ...(options.annotations ? { annotations: options.annotations } : {}),
+      ...(options.surface ? { availableWhen: { surface: options.surface } } : {}),
     },
   };
 }
@@ -326,6 +329,31 @@ describe('The tool a name reaches', () => {
       'daily_report',
     ]);
   });
+
+  it("is named by its full name when it is a remote app's, found there, and a local tool answers to its own", () => {
+    const local = appEntry('summary', { appId: 'billing' });
+    const remote = appEntry('summary', { appId: 'support' });
+    const alone = appEntry('forecast', { appId: 'support' });
+    const app = { isRemote: true, tools: { getTools: () => [remote, alone] } };
+    const scope = { ...scopeWith([local]), providers: { getRegistries: () => [{ getApps: () => [app] }] } };
+
+    expect(resolveCodeCallTool(scope, 'support:summary')).toBe(remote);
+    expect([local, remote, alone].map(callNamesOf(scope))).toEqual(['summary', 'support:summary', 'forecast']);
+  });
+});
+
+describe('judgeEachCallOnce', () => {
+  it('answers a call by its place in the run as it did first, and a name without a call anew', () => {
+    const entries = [appEntry('first'), appEntry('second'), appEntry('third')];
+    const judge = judgeEachCallOnce(() => ({ allowed: true, entry: entries.shift() }));
+
+    const ofCall = judge('summary', 0);
+
+    expect(ofCall).toEqual({ allowed: true, entry: expect.objectContaining({ name: 'first' }) });
+    expect(judge('summary')).toEqual({ allowed: true, entry: expect.objectContaining({ name: 'second' }) });
+    expect(judge('summary', 0)).toBe(ofCall);
+    expect(judge('summary', 1)).toEqual({ allowed: true, entry: expect.objectContaining({ name: 'third' }) });
+  });
 });
 
 describe('A decision made for one entry of a tool', () => {
@@ -350,6 +378,13 @@ describe('A decision made for one entry of a tool', () => {
     expect(holdsFor(appEntry('summary'))).toBe(false);
     expect(holdsFor(optedOut)).toBe(false);
     expect(holdsFor(appEntry('summary', sameAnnotations), { directCall: true }, { directCalls })).toBe(false);
+  });
+
+  it("does not hold for a new entry the caller's surface is not offered", () => {
+    const forAgents = appEntry('summary', { annotations: judged.metadata.annotations, surface: ['agent'] });
+
+    expect(holdsFor(forAgents, { surface: 'mcp' })).toBe(false);
+    expect(holdsFor(forAgents, { surface: 'agent' })).toBe(true);
   });
 });
 

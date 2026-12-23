@@ -311,18 +311,20 @@ export function resolveCodeCallTool<T extends ResolvableEntry>(scope: unknown, n
 }
 
 /**
- * The name CodeCall calls each of the scope's tools by, and tells a caller to: its own name, or its full name
- * `owner.name` where its own name reaches another tool (two apps with a tool of one name).
+ * The name CodeCall calls a tool by, and tells a caller to: its own name, or its full name `owner.name` where its own
+ * name reaches another tool (two apps with a tool of one name).
  */
 export function callNamesOf(scope: unknown): (entry: Pick<ResolvableEntry, 'name' | 'fullName'>) => string {
-  const answering = new Map<string, number>();
+  // The full name of the one tool in the scope that answers to a name, or null where several do
+  const answering = new Map<string, string | null>();
   for (const { name, fullName } of (scope as ToolResolutionScope | undefined)?.tools?.getTools(true) ?? []) {
-    for (const answered of new Set([name, fullName])) answering.set(answered, (answering.get(answered) ?? 0) + 1);
+    for (const answered of new Set([name, fullName]))
+      answering.set(answered, answering.has(answered) ? null : fullName);
   }
-  return (entry) => {
-    const { name, fullName } = entry;
-    const isShared = (answering.get(name) ?? 0) > 1;
-    return isShared && resolveCodeCallTool(scope, name) !== entry ? fullName : name;
+  return ({ name, fullName }) => {
+    if (answering.get(name) === fullName) return name;
+    const reached = resolveCodeCallTool(scope, name);
+    return reached === undefined || reached.fullName === fullName ? name : fullName;
   };
 }
 
@@ -400,6 +402,23 @@ export function checkCodeCallToolAccess<T extends CodeCallPolicyEntry = CodeCall
   const entry = resolveCodeCallTool<T>(scope, name);
   if (!entry) return denyUnknownTool(name);
   return judgeCodeCallTool(scope, config, entry, name, options);
+}
+
+/** The policy's answer for a name a script uses; with a call's place in the run, the answer for that call. */
+export type JudgeTool<T> = (name: string, callIndex?: number) => CodeCallToolAccess<T>;
+
+/**
+ * Judges each call of a run once, with `judge`, by the call's place in the run: its budgets, its review and its run go
+ * by one entry, whatever is registered or removed in between. A name without a call is judged anew each time.
+ */
+export function judgeEachCallOnce<T>(judge: (name: string) => CodeCallToolAccess<T>): JudgeTool<T> {
+  const judged = new Map<number, CodeCallToolAccess<T>>();
+  return (name, callIndex) => {
+    if (callIndex === undefined) return judge(name);
+    const access = judged.get(callIndex) ?? judge(name);
+    judged.set(callIndex, access);
+    return access;
+  };
 }
 
 function judgeCodeCallTool<T extends CodeCallPolicyEntry>(

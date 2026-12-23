@@ -753,7 +753,8 @@ describe('a call stopped as it starts, with the run journal', () => {
     journal = new RunJournal();
   });
 
-  const effectsSoFar = () => effectsSoFarOf({ journal } as unknown as RunReviewCaller, () => false);
+  const judge = () => ({ allowed: false, reason: 'not a tool of a scope' });
+  const effectsSoFar = () => effectsSoFarOf({ journal, judge } as unknown as RunReviewCaller);
   const meterWithJournal = () =>
     new BudgetMeter(store, 'subject:ada', {
       approvals: approvalsWith({}, Date.now()),

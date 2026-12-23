@@ -1,6 +1,6 @@
 // file: libs/plugins/src/codecall/tools/invoke.tool.ts
 import type { CallToolResult } from '@frontmcp/protocol';
-import { getCallSurface, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import { getCallSurface, runInInputScope, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
 import { randomUUID, sha256Hex } from '@frontmcp/utils';
 
 import { budgetCallerOf, BudgetMeter, type BudgetVerdict } from '../budgets/budget-meter';
@@ -9,6 +9,7 @@ import CodeCallConfig from '../providers/code-call.config';
 import {
   approvalAnswerSchema,
   approvalQuestionOf,
+  approvalScopeOf,
   clientCanElicit,
   MAX_APPROVALS_ASKED,
   NOT_SHOWN_REASON,
@@ -27,6 +28,7 @@ import {
   checkCodeCallToolAccess,
   isBlockedSelfReference,
   isJudgedTool,
+  type CodeCallToolAccess,
 } from '../security';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
@@ -137,14 +139,16 @@ export default class InvokeTool extends ToolContext {
       script: invocationScriptOf(toolName, toolInput),
       tool: { name: callName, inputSchema: decision.entry.getInputJsonSchema?.() ?? null },
     };
-    const budgets = this.budgetsFor(toolName, toolInput, reviewService);
+    const budgets = this.budgetsFor(toolName, toolInput, decision.entry, reviewService);
     const budgetRefusal = budgets && (await this.budgetRefusal(budgets, toolName, toolInput, subject));
     if (budgetRefusal) {
       audit?.logSecurityAccessDenied(executionId, toolName, `budget: ${budgetRefusal.status}`);
       return buildReviewResult(budgetRefusal);
     }
 
-    const refusal = reviewService ? await this.review(reviewService, toolName, toolInput, surface, subject) : undefined;
+    const refusal = reviewService
+      ? await this.review(reviewService, toolName, toolInput, decision, surface, subject)
+      : undefined;
     if (refusal) {
       audit?.logSecurityAccessDenied(executionId, toolName, `review: ${refusal.status}`);
       return buildReviewResult(refusal);
@@ -218,6 +222,7 @@ export default class InvokeTool extends ToolContext {
     reviewService: CodeCallReviewService,
     toolName: string,
     toolInput: Record<string, unknown>,
+    judged: CodeCallToolAccess<ToolEntry>,
     surface: string | undefined,
     subject: ApprovalSubject,
   ): Promise<CodeCallReviewResult | undefined> {
@@ -232,7 +237,7 @@ export default class InvokeTool extends ToolContext {
           scope: this.scope,
           config: this.get(CodeCallConfig),
           authInfo: this.authInfo,
-          surface,
+          judge: () => judged,
           directCall: true,
           approvalService: this.tryGet(ApprovalServiceViewToken),
           canElicit,
@@ -251,6 +256,7 @@ export default class InvokeTool extends ToolContext {
   private budgetsFor(
     toolName: string,
     toolInput: Record<string, unknown>,
+    { fullName }: ToolEntry,
     reviewService: CodeCallReviewService | undefined,
   ): InvocationBudgets | undefined {
     const store = this.tryGet(CodeCallBudgetStoreToken);
@@ -266,6 +272,7 @@ export default class InvokeTool extends ToolContext {
       ),
       grantedByPerson,
       canApprove: approvalService !== undefined || clientCanElicit(this.scope, this.tryGetContext()),
+      toolOf: () => fullName,
     };
     return { meter: new BudgetMeter(store, budgetCallerOf(this), approval, this.logger), grantedByPerson };
   }
@@ -299,7 +306,9 @@ export default class InvokeTool extends ToolContext {
         if (this.tryGet(ApprovalServiceViewToken)) return refusal;
         return { status: 'denied', reason: `${refusal.reason}; ${NOT_SHOWN_REASON}` };
       }
-      const answer = await untilCancelled(this.signal, () => this.elicit(question, approvalAnswerSchema));
+      const answer = await untilCancelled(this.signal, () =>
+        runInInputScope(approvalScopeOf(pending), () => this.elicit(question, approvalAnswerSchema)),
+      );
       if (answer.status !== 'accept' || answer.content?.approve !== true) {
         return { status: 'denied', reason: `${refusal.reason}; the person did not approve it` };
       }

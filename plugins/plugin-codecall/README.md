@@ -363,9 +363,9 @@ at that call, the calls that completed before it and beside it with their result
   script again.
 - **Each call asks under its own keys.** A call's requests for input are keyed by the run and the call's position
   (`codecall/<runId>/<position>/elicitation-1`), and CodeCall's own question about a person's approval by the run and
-  the call it covers (`codecall/<runId>/<position>/approval/elicitation-1`): two calls of a `parallel()` that ask at
-  once get one question each, and each gets its own answer, whatever order they ask in on the retry. Every call that
-  asked runs again on the retry; none is answered from the record.
+  the approval it asks for (`codecall/<runId>/<position>/approval/<the hash in approval.id>/elicitation-1`): two calls
+  of a `parallel()` that ask at once get one question each, and each gets its own answer, whatever order they ask in on
+  the retry. Every call that asked runs again on the retry; none is answered from the record.
 - **Once.** The retry claims the pause as a resume does: of two retries, on this instance or another one sharing the
   storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired or already
   went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), one whose run `codecall.cancel` ended gets `RUN_CANCELLED`,
@@ -572,7 +572,7 @@ in a script of their own. No approval is asked for, by elicitation either.
 
 ### Approvals
 
-`approval.id` covers this script (its SHA-256), the call's arguments and the review policy version. The Approval
+`approval.id` covers this script (its SHA-256), the call's tool and arguments and the review policy version. The Approval
 plugin's record binds the caller (its session or user) and the expiry, and `review.approvalMaxAgeSeconds` caps the
 expiry. A changed script, other arguments or another policy ask again. An approval covers one call: a grant lets one
 call with those arguments run, or as many as the grant's `metadata.maxCalls`, in this run or a later one, and the
@@ -581,8 +581,13 @@ many calls as the grant's `metadata.maxCalls` allows. Each grant's calls are cou
 made, with an atomic increment kept while the grant counts, so runs on one instance or on several sharing the store
 never spend one grant twice; a resumed run's calls before it paused were counted when they ran. A resumed run leaves
 the approvals of its script to its live calls, which are each checked as they come. When `provider` or `reviewer`
-asks for approval, `approval.id` covers one run of the whole script: the first run that finds a grant holds it, for
-itself and its resumes, and another run of the same script asks again. Enclave keeps the reviewers' decisions by the
+asks for approval, `approval.id` covers one run of the whole script with the tools its names reach: the first run that
+finds a grant holds it, for itself and its resumes, and another run of the same script asks again. The script also asks
+again when the tools its names reach change, and when a tool is added to or removed from a namespace whose name is
+anywhere in the script, in a string or a comment too (any namespace, when the script has a `\u` escape in it). A script
+that computes a tool's name, or has more calls than the review lists, asks again when any tool it may call is added or
+removed. In a run they reviewed, each call goes to the tool its name reached at the
+review; when the tools changed since, the call is `denied`, and the script sent again is reviewed anew. Enclave keeps the reviewers' decisions by the
 script's SHA-256 for 5 minutes, so the same script sent again within that time gets the same answer without a new
 model call.
 
@@ -602,7 +607,9 @@ A person approves through one of two channels:
 - **Elicitation**, with `elicitation: { enabled: true }` on the server and a client that declares it. CodeCall asks
   the person, showing the tool and every argument the approval covers, as canonical JSON with its keys sorted, with
   the arguments the tool does not declare named, and with control, bidirectional and invisible characters shown as
-  escapes (for an approval of the whole script, the script). Once they approve, it resumes the run from that call in
+  escapes (for an approval of the whole script, the script, and the tools it calls by another name than their own). On
+  protocol 2026-07-28, where the answer comes with the request sent again, it counts for the approval it was asked
+  for, with its tool and arguments, and for no other. Once they approve, it resumes the run from that call in
   the same request (up to 5 approvals), or runs the same script again when it could not pause there, and a decline
   gives `denied`. Each approval lets that one call run: a second identical call asks again. Arguments or a script
   longer than 8192 characters are not asked about: the answer stays `needs_approval` for the Approval plugin when it
