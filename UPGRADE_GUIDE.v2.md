@@ -2628,10 +2628,11 @@ after its prefix (`authproviders:q:user:` in the vault).
 
 **Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-225-codecall-leaves-out-tools-for-the-app-page-only)
 
-**Applies when:** the project uses CodeCall and a tool declares `_meta: { ui: { visibility: ['app'] } }`:
+**Applies when:** the project uses CodeCall and a tool declares `_meta: { ui: { visibility: ['app'] } }`, in either quote
+style and also with the array over several lines (`-U`):
 
 ```bash
-rg -n "visibility: \['app'\]" -g '!node_modules'
+rg -nU "visibility['\"]?:\s*\[\s*['\"]app['\"]\s*,?\s*\]" -g '!node_modules'
 ```
 
 **Change:** a tool scripts or the model use names both. A tool for the page alone keeps `['app']`, and in the mode

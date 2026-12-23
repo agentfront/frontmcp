@@ -101,8 +101,8 @@ from the server, through CodeCall's own tools or `this.callTool()`, still reach 
 client or widget calls directly needs `visibleInListTools: true`.
 
 CodeCall's tools are the model's, so a tool for the MCP Apps page only (`_meta: { ui: { visibility: ['app'] } }`) isn't
-searched, described or called through CodeCall in any mode, also with `enabledInCodeCall: true`. Name both to offer it
-to both: `visibility: ['model', 'app']`.
+searched, described or called through CodeCall in any mode, also with `enabledInCodeCall: true`, and
+`codecall.searchSkills` leaves it out of a skill's `tools`. Name both to offer it to both: `visibility: ['model', 'app']`.
 
 A tool name reaches the tool `tools/call` reaches by it: the tool with that exact name first, then one whose name
 differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`
