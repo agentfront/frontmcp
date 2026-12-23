@@ -46,7 +46,7 @@ import { markCallStage } from './runs/call-stage';
 import { CodeCallRunStore } from './runs/run-record.store';
 import { CodeCallRunStoreToken } from './runs/run-record.types';
 import { storeSecretFromEnv } from './runs/stored-keys';
-import { codeCallAppIdOf, isDispatchedForAnotherTool, isInProcessDispatch } from './security';
+import { assertDispatchedFor, codeCallAppIdOf, isInProcessDispatch } from './security';
 import { ToolSearchService } from './services';
 import { AuditLoggerService, type AuditEvent } from './services/audit-logger.service';
 import EnclaveService from './services/enclave.service';
@@ -398,15 +398,15 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
   }
 
   /**
-   * Refuse a call of CodeCall's own when the call flow found another tool than the one CodeCall judged for it, as when
-   * the tool was replaced while a person was asked to approve the call. The same call sent again is judged anew.
+   * Refuse a call of CodeCall's own that another tool than the one CodeCall judged for it is about to serve: the tool was
+   * replaced while a person was asked to approve the call, or a hook switched it. Runs once the hooks of `findTool` are
+   * done, so no check of the flow answers for the other tool; the flow asks once more right before it builds the tool,
+   * for a hook that switches it later (see `asCodeCallDispatch`). The same call sent again is judged anew.
    */
-  @ToolHook.Did('findTool', { priority: 10, appliesTo: 'uncovered-apps' })
+  @ToolHook.Did('useToolHooks', { appliesTo: 'uncovered-apps' })
   async refuseToolNotJudged(flowCtx: FlowCtxOf<'tools:call-tool'>) {
     const { tool } = flowCtx.state;
-    if (!tool || !isDispatchedForAnotherTool(callContextOf(flowCtx), tool)) return;
-    this.getLogger().warn('refused a call CodeCall judged for another tool', { tool: tool.fullName });
-    throw new ToolNotFoundError(flowCtx.state.input?.name ?? tool.name);
+    if (tool) assertDispatchedFor(callContextOf(flowCtx), tool);
   }
 
   /** A call a script made entered input validation: until it passes, its tool has not run (see `trackCallStage`). */

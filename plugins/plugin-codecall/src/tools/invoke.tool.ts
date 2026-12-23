@@ -185,7 +185,11 @@ export default class InvokeTool extends ToolContext {
           },
         }),
       },
-      (found) => isJudgedTool(this.scope, config, decision.entry, found, access),
+      {
+        name: callName,
+        isJudged: (found) => isJudgedTool(this.scope, config, decision.entry, found, access),
+        logger: this.logger,
+      },
     );
 
     // runFlow returns CallToolResult directly - no transformation needed

@@ -1165,6 +1165,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // authInfo is optional - access separately to avoid "required" throwing
     const authInfo = this.state.authInfo;
     const progressToken = this.state.progressToken;
+    // The tool that runs: no hook switches it from here on
+    ctx.beforeCreate?.(tool);
 
     try {
       // The tool's own provider hierarchy wins over the scope-level instances in the flow deps.

@@ -252,7 +252,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                        |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315                                                                                                                                                                                                                                                                                                                                                       |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                   |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302                                                                                                                                                                                     |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302                                                                                                                                                                            |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                     |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283                                                                                                                                                                                                                                                                                                                                                                         |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                                                                                                                 |
@@ -2673,6 +2673,40 @@ Rename a property of an exploded object that has the name of another query param
 takes an input that fits in a question of 8,192 characters.
 
 **Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
+
+#### BC2-227: A hook does not switch the tool of a CodeCall call
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-227-a-hook-does-not-switch-the-tool-of-a-codecall-call)
+
+**Applies when:** the project uses CodeCall and one of its hooks on `tools:call-tool` switches a call to another tool:
+
+```bash
+rg -n "state\.set\(\s*['\"](tool|input)['\"]|state\.tool\s*=[^=]|\.name\s*=[^=]" -g '*.ts' -g '!node_modules'
+```
+
+Of the matches, only a hook that changes `state.input.name` or `state.tool` is concerned; one that changes the
+arguments is not.
+
+**Change:** one of the two. Keep the hook, which still switches a client's own calls, and let scripts and
+`codecall.invoke` name the second tool themselves:
+
+```ts
+return await callTool('report_v2', { id: 'q3' }); // in the script
+```
+
+Or remove the hook, and let the first tool call the second, for every caller:
+
+```ts
+async execute(input: { id: string }) {
+  return this.callTool('report_v2', input);
+}
+```
+
+With the hook in place CodeCall refuses the call to the first tool, so that tool does not run: a script's `callTool()`
+fails with the code `NOT_FOUND`, and `codecall.invoke` answers `Tool "…" not found`.
+
+**Verify:** a script gets the result you expect, and the server's log has no
+`refused a call CodeCall judged for another tool`.
 
 #### BC2-228: A connect page that no signed-in browser binds asks for a confirmation code
 

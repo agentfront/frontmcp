@@ -1,6 +1,6 @@
 // file: plugins/plugin-codecall/src/security/codecall-dispatch.ts
 
-import { getRunningTool, type ToolEntry } from '@frontmcp/sdk';
+import { getRunningTool, ToolNotFoundError, type FrontMcpLogger, type ToolEntry } from '@frontmcp/sdk';
 
 /**
  * Marks the call context of a `tools:call-tool` run that CodeCall itself dispatched
@@ -8,27 +8,43 @@ import { getRunningTool, type ToolEntry } from '@frontmcp/sdk';
  */
 const CODECALL_DISPATCH = Symbol('frontmcp.codecall.dispatch');
 
-/** Whether the tool the call flow found is the one CodeCall judged for the call (see `isJudgedTool`). */
-export type IsJudgedTool = (found: ToolEntry) => boolean;
+/** The tool CodeCall judged for a call it makes. */
+export interface JudgedCall {
+  /** The name the call is sent under. */
+  name: string;
+  /** Whether a tool of the call flow is the judged one (see `isJudgedTool`). */
+  isJudged(found: ToolEntry): boolean;
+  logger?: Pick<FrontMcpLogger, 'warn'>;
+}
+
+type AssertJudgedTool = (found: ToolEntry) => void;
 
 interface CodeCallDispatchMarks {
   internalCall?: unknown;
-  [CODECALL_DISPATCH]?: IsJudgedTool;
+  [CODECALL_DISPATCH]?: AssertJudgedTool;
 }
 
 /**
- * The call context CodeCall passes to `tools:call-tool`, marked as CodeCall's own dispatch of the tool `isJudged`
- * recognizes. The mark is not enumerable, so it never shows up when the context is logged or serialized.
+ * The call context CodeCall passes to `tools:call-tool`, marked as CodeCall's own dispatch of the judged tool. Another
+ * tool than that one does not run: the flow gives `beforeCreate` the tool it is about to build, after every hook that
+ * can switch it. What is added is not enumerable, so it never shows up when the context is logged or serialized.
  */
-export function asCodeCallDispatch<T extends object>(ctx: T, isJudged: IsJudgedTool): T {
-  return Object.defineProperty(ctx, CODECALL_DISPATCH, { value: isJudged, enumerable: false });
+export function asCodeCallDispatch<T extends object>(ctx: T, { name, isJudged, logger }: JudgedCall): T {
+  const assertJudged: AssertJudgedTool = (found) => {
+    if (isJudged(found)) return;
+    logger?.warn('refused a call CodeCall judged for another tool', { tool: found.fullName });
+    throw new ToolNotFoundError(name);
+  };
+  return Object.defineProperties(ctx, {
+    [CODECALL_DISPATCH]: { value: assertJudged, enumerable: false },
+    beforeCreate: { value: assertJudged, enumerable: false },
+  });
 }
 
-/** Whether CodeCall dispatched the call for another tool than `found`; false for a call that is not CodeCall's own. */
-export function isDispatchedForAnotherTool(ctx: unknown, found: ToolEntry): boolean {
-  if (typeof ctx !== 'object' || ctx === null) return false;
-  const isJudged = (ctx as CodeCallDispatchMarks)[CODECALL_DISPATCH];
-  return isJudged !== undefined && !isJudged(found);
+/** Throws when CodeCall dispatched the call for another tool than `found`; a call that is not CodeCall's own passes. */
+export function assertDispatchedFor(ctx: unknown, found: ToolEntry): void {
+  if (typeof ctx !== 'object' || ctx === null) return;
+  (ctx as CodeCallDispatchMarks)[CODECALL_DISPATCH]?.(found);
 }
 
 /**

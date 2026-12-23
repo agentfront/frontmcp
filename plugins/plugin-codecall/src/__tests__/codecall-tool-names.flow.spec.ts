@@ -15,6 +15,7 @@ import {
   ToolContext,
   ToolHook,
   type CallToolResult,
+  type FlowCtxOf,
 } from '@frontmcp/sdk';
 
 import CodeCallPlugin from '../codecall.plugin';
@@ -122,6 +123,29 @@ describe('CodeCall: the tool a name reaches', () => {
     await call(client, 'codecall.invoke', { tool: 'daily_report', input: {} });
 
     expect(requested).toEqual(['daily-report', 'daily-report']);
+  });
+
+  it("is not switched by a hook, which switches a client's own call", async () => {
+    @Plugin({ name: 'weekly-instead' })
+    class WeeklyInsteadPlugin {
+      @ToolHook.Will('findTool')
+      async useWeekly({ state }: FlowCtxOf<'tools:call-tool'>) {
+        if (state.input?.name === 'daily_report') state.set('input', { ...state.input, name: 'weekly_report' });
+      }
+    }
+    const listed = { codecall: { visibleInListTools: true } };
+    const daily = toolOf('ops', 'daily_report', 'Reads the daily report', listed);
+    const weekly = toolOf('ops', 'weekly_report', 'Reads the weekly report', listed);
+    const client = await clientOf(serverOf([appOf('ops', [daily, weekly], [WeeklyInsteadPlugin])]));
+    const script = `
+      const answer = await callTool('daily_report', {}, { throwOnError: false });
+      return [answer.success, (await callTool('weekly_report', {})).ran];`;
+
+    expect(await call(client, 'daily_report', {})).toEqual({ ranBy: 'ops', ran: 'weekly_report' });
+    expect(await runScript(client, script)).toEqual([false, 'weekly_report']);
+    await expect(client.callTool('codecall.invoke', { tool: 'daily_report', input: {} })).rejects.toThrow(
+      'Tool "daily_report" not found',
+    );
   });
 });
 

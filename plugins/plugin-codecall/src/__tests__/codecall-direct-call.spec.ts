@@ -4,7 +4,14 @@
  * The gate that refuses a client's direct `tools/call` of a tool CodeCall hides (#678), and how it
  * tells an in-process dispatch from a client's call.
  */
-import { getRunningTool, ScopeEntry, ToolNotFoundError, type FlowCtxOf } from '@frontmcp/sdk';
+import {
+  getRunningTool,
+  ScopeEntry,
+  ToolNotFoundError,
+  type FlowCtxOf,
+  type ToolCallExtra,
+  type ToolEntry,
+} from '@frontmcp/sdk';
 
 import CodeCallPlugin from '../codecall.plugin';
 import { asCodeCallDispatch, isInProcessDispatch } from '../security';
@@ -40,6 +47,9 @@ function flowCtxFor(
   } as unknown as CallToolFlowCtx;
 }
 
+/** The mark of a call CodeCall judged for a tool: the one `isJudged` recognizes, called by `name`. */
+const judged = (isJudged: () => boolean, name = 'users:list') => ({ name, isJudged });
+
 const hiddenTool = { name: 'users:list', fullName: 'crm:users:list', owner: { kind: 'app', id: 'crm' } };
 
 describe('isInProcessDispatch', () => {
@@ -52,7 +62,14 @@ describe('isInProcessDispatch', () => {
   });
 
   it("is true for CodeCall's own dispatch", () => {
-    expect(isInProcessDispatch(asCodeCallDispatch({ authInfo: {}, surface: 'mcp' }, () => true))).toBe(true);
+    expect(
+      isInProcessDispatch(
+        asCodeCallDispatch(
+          { authInfo: {}, surface: 'mcp' },
+          judged(() => true),
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("is true for the SDK's trusted in-process dispatch", () => {
@@ -65,7 +82,10 @@ describe('isInProcessDispatch', () => {
   });
 
   it('is not carried by a copied JSON context', () => {
-    const marked = asCodeCallDispatch({ surface: 'mcp' }, () => true);
+    const marked = asCodeCallDispatch(
+      { surface: 'mcp' },
+      judged(() => true),
+    );
     expect(isInProcessDispatch(JSON.parse(JSON.stringify(marked)))).toBe(false);
   });
 });
@@ -80,7 +100,7 @@ function pluginFor(mode: 'codecall_only' | 'codecall_opt_in' | 'metadata_driven'
 describe('CodeCallPlugin.refuseToolNotJudged', () => {
   it("answers a call of CodeCall's own as for an unknown tool when the flow found another tool than it was made for", async () => {
     const isJudged = jest.fn(() => false);
-    const ctx = flowCtxFor(hiddenTool, asCodeCallDispatch({ surface: 'mcp' }, isJudged), 'users.list');
+    const ctx = flowCtxFor(hiddenTool, asCodeCallDispatch({ surface: 'mcp' }, judged(isJudged, 'users.list')));
 
     const refusal = pluginFor().refuseToolNotJudged(ctx);
 
@@ -89,16 +109,22 @@ describe('CodeCallPlugin.refuseToolNotJudged', () => {
     expect(isJudged).toHaveBeenCalledWith(expect.objectContaining({ fullName: 'crm:users:list' }));
   });
 
-  it("names the tool's own name when the requested name is not in the state", async () => {
-    const ctx = flowCtxFor(
-      hiddenTool,
-      asCodeCallDispatch({}, () => false),
-    );
-    await expect(pluginFor().refuseToolNotJudged(ctx)).rejects.toThrow('Tool "users:list" not found');
+  it('answers the same, and logs it, when the flow is about to build another tool', () => {
+    const logger = { warn: jest.fn() };
+    const ctx: Pick<ToolCallExtra, 'beforeCreate'> = asCodeCallDispatch({}, { ...judged(() => false), logger });
+
+    expect(() => ctx.beforeCreate?.(hiddenTool as unknown as ToolEntry)).toThrow('Tool "users:list" not found');
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), { tool: 'crm:users:list' });
   });
 
   it.each([
-    ['a call for the tool it was made for', asCodeCallDispatch({}, () => true)],
+    [
+      'a call for the tool it was made for',
+      asCodeCallDispatch(
+        {},
+        judged(() => true),
+      ),
+    ],
     ["a client's call", { surface: 'mcp' }],
     ["the SDK's in-process dispatch", { internalCall: true }],
     ['a call without a context', undefined],
@@ -107,7 +133,15 @@ describe('CodeCallPlugin.refuseToolNotJudged', () => {
   });
 
   it('leaves a call that found no tool to the flow', async () => {
-    const ctx = { rawInput: { ctx: asCodeCallDispatch({}, () => false) }, state: {} } as unknown as CallToolFlowCtx;
+    const ctx = {
+      rawInput: {
+        ctx: asCodeCallDispatch(
+          {},
+          judged(() => false),
+        ),
+      },
+      state: {},
+    } as unknown as CallToolFlowCtx;
     await expect(pluginFor().refuseToolNotJudged(ctx)).resolves.toBeUndefined();
   });
 });
@@ -158,7 +192,10 @@ describe('CodeCallPlugin.refuseDirectCallOfHiddenTool', () => {
   it('lets an in-process dispatch through', async () => {
     const ctx = flowCtxFor(
       hiddenTool,
-      asCodeCallDispatch({ surface: 'mcp' }, () => true),
+      asCodeCallDispatch(
+        { surface: 'mcp' },
+        judged(() => true),
+      ),
     );
     await expect(pluginFor().refuseDirectCallOfHiddenTool(ctx)).resolves.toBeUndefined();
   });

@@ -3618,6 +3618,31 @@ await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a,b
 
 **Automatic fix:** no
 
+## BC2-227: A hook does not switch the tool of a CodeCall call
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+CodeCall decides about the tool a script or `codecall.invoke` names: its policy, budgets and review read that tool. In 1.x a hook of the server on `tools:call-tool` that switches the call to another tool (rewrites `state.input.name` in `Will('findTool')`, or sets `state.tool` after `findTool`) also switched the calls CodeCall makes. In 2.0 such a call is refused before the other tool is built, whatever the hook's stage and priority: `codecall.invoke` answers `Tool "…" not found`, and a script's `callTool()` fails with the code `NOT_FOUND`. Unchanged: a client's own `tools/call` and `this.callTool()`, which the hook still switches, hooks that change the arguments, and a hook that ends the call itself with `respond()`. To change, either keep the hook and name the second tool where the call is made (the script or `codecall.invoke` calls it by its own name), or remove the hook and let the first tool call the second with `this.callTool()`. With the hook in place CodeCall refuses the call to the first tool, so that tool does not run. Verify: a script gets the result you expect, and the server's log has no `refused a call CodeCall judged for another tool`.
+
+**Before:**
+
+```typescript
+// 1.x: a script's callTool('report_v1', …) runs report_v2 too
+@ToolHook.Will('findTool')
+useSecondVersion({ state }: FlowCtxOf<'tools:call-tool'>) {
+  if (state.input?.name === 'report_v1') state.set('input', { ...state.input, name: 'report_v2' });
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the hook switches a client's own calls; a script or codecall.invoke names report_v2 itself
+return await callTool('report_v2', { id: 'q3' });
+```
+
+**Automatic fix:** no
+
 ## BC2-228: A connect page that no signed-in browser binds asks for a confirmation code
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium

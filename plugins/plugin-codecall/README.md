@@ -108,6 +108,10 @@ A tool name reaches the tool `tools/call` reaches by it: the tool with that exac
 differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`
 and describe name the other by its full name, `<app>.<tool>`, which is also how a script calls it.
 
+Each call goes to the tool the policy, the budgets and the review decided about. When another tool would serve it, since
+the tools changed meanwhile or a hook of yours switches the call to another one, whatever its stage, the call is refused
+with `Tool "…" not found` (a script reads the code `NOT_FOUND`); sent again, it is decided about anew.
+
 The plugin adds a `codecall` field to `@Tool`:
 
 ```ts
