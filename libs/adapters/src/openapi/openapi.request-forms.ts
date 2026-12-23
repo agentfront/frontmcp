@@ -17,6 +17,8 @@ export interface Form {
   credentials?: readonly string[];
 }
 
+type FormEncoding = Pick<Form, 'encoding'>;
+
 interface FieldEncoding {
   style?: string;
   explode?: boolean;
@@ -46,7 +48,7 @@ export function formFieldsOf(
     given.map(([name, item]): [string, unknown] => {
       const field = fields.get(name) as StyledValue;
       const encoding = encodingOf(form, name);
-      if (encoding && isStyled(encoding) && !isBinary(item)) {
+      if (encoding && isStyled(encoding) && !isBinary(item) && !holdsFile(item)) {
         // Its texts come first: they limit how deep the names nest
         const texts = textsOf(tool, field, item);
         if (isRecord(item) && sendsPropertiesApart(field)) names.assertOwn(field, item);
@@ -59,11 +61,16 @@ export function formFieldsOf(
 
 /**
  * The Encoding Object of each field of a multipart body that is a list with a file. The library sends the items of a list
- * as parts of their own only where the field has one.
+ * as parts of their own only where the field has one, and refuses one with a style, which is for texts.
  */
-export function encodingOfFileLists(fields: Record<string, unknown> = {}): Record<string, object> {
-  const lists = Object.entries(fields).filter(([, item]) => holdsFile(item));
-  return Object.fromEntries(lists.map(([name]) => [name, {}]));
+export function encodingOfFileLists(form: FormEncoding, fields: Record<string, unknown> = {}): Record<string, object> {
+  const lists = Object.keys(fields).filter((name) => holdsFile(fields[name]));
+  return Object.fromEntries(
+    lists.map((name) => {
+      const encoding = encodingOf(form, name);
+      return [name, encoding && !isStyled(encoding) ? encoding : {}];
+    }),
+  );
 }
 
 /** The value of a field that is sent in a media type: each item of a list by itself, unless the list is one part. */
@@ -98,7 +105,7 @@ function fieldOf(form: Form, name: string): StyledValue {
   return { ...field, style, explode, allowReserved: allowReserved && !form.isMultipart };
 }
 
-function encodingOf({ encoding }: Form, name: string): FieldEncoding | undefined {
+function encodingOf({ encoding }: FormEncoding, name: string): FieldEncoding | undefined {
   const own = isRecord(encoding) && Object.hasOwn(encoding, name) ? encoding[name] : undefined;
   return isRecord(own) ? own : undefined;
 }

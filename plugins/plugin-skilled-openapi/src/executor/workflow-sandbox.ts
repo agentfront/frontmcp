@@ -134,11 +134,14 @@ function withinResultLimit(result: WorkflowRunResult): WorkflowRunResult {
 function jsonLengthLeft(value: unknown, limit: number): number {
   if (typeof value === 'string') return value.length > limit ? -1 : limit - JSON.stringify(value).length;
   if (typeof value !== 'object' || value === null) return limit - String(value).length;
+  const names = Array.isArray(value) ? undefined : Object.keys(value);
+  const items: unknown[] = Array.isArray(value) ? value : Object.values(value);
   let left = limit - 2;
-  for (const [name, item] of Object.entries(value)) {
+  for (const [index, item] of items.entries()) {
+    if (index > 0) left -= 1;
+    if (names) left = jsonLengthLeft(names[index], left) - 1;
+    left = jsonLengthLeft(item, left);
     if (left < 0) return left;
-    if (!Array.isArray(value)) left -= name.length + 3;
-    left = jsonLengthLeft(item, left - 1);
   }
   return left;
 }

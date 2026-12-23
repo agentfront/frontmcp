@@ -1,11 +1,7 @@
 import { z } from '@frontmcp/lazy-zod';
+import { createSafeRegExp, safeTest } from '@frontmcp/utils';
 
 type Json = Record<string, unknown>;
-
-export interface SchemaCheckOptions {
-  /** Whether a pattern may be matched against a value. One it refuses is left out of the check. Default: every pattern. */
-  isPatternUsable?: (pattern: string) => boolean;
-}
 
 /** A JSON Schema as a check of values. */
 export interface SchemaCheck {
@@ -16,12 +12,13 @@ export interface SchemaCheck {
 
 /**
  * Compiles a JSON Schema (2020-12, with the draft-04 and draft-07 forms OpenAPI documents carry) into a Zod schema.
- * A keyword that can't be checked is left out by itself and named in `unchecked`.
+ * A keyword that can't be checked, such as a pattern whose matching time can grow out of proportion to the value, is
+ * left out by itself and named in `unchecked`.
  *
  * @throws when the schema is not JSON, such as an object that contains itself
  */
-export function compileSchemaCheck(jsonSchema: unknown, options: SchemaCheckOptions = {}): SchemaCheck {
-  const { checkable, unchecked } = readJsonSchema(jsonSchema, options);
+export function compileSchemaCheck(jsonSchema: unknown): SchemaCheck {
+  const { checkable, unchecked } = readJsonSchema(jsonSchema);
   const schema = z.fromJSONSchema(
     checkable as Parameters<typeof z.fromJSONSchema>[0],
     { defaultTarget: 'draft-2020-12' } as Parameters<typeof z.fromJSONSchema>[1],
@@ -67,8 +64,8 @@ function isOtherType([first]: Issues): boolean {
 }
 
 /** The `unchecked` keywords of {@link compileSchemaCheck}, without compiling the schema. */
-export function uncheckedSchemaKeywords(jsonSchema: unknown, options: SchemaCheckOptions = {}): string[] {
-  return readJsonSchema(jsonSchema, options).unchecked;
+export function uncheckedSchemaKeywords(jsonSchema: unknown): string[] {
+  return readJsonSchema(jsonSchema).unchecked;
 }
 
 /**
@@ -76,13 +73,13 @@ export function uncheckedSchemaKeywords(jsonSchema: unknown, options: SchemaChec
  * reads `$ref`, `enum` and `const` without the limits beside them, lets a property one schema refuses pass where
  * another schema of the same object takes it, and throws for a keyword it doesn't support.
  */
-function readJsonSchema(jsonSchema: unknown, options: SchemaCheckOptions): { checkable: Json; unchecked: string[] } {
+function readJsonSchema(jsonSchema: unknown): { checkable: Json; unchecked: string[] } {
   const root: unknown = JSON.parse(JSON.stringify(jsonSchema));
-  const reader = new SchemaReader(root, options);
+  const reader = new SchemaReader(root);
   const checkable = reader.read();
   if (reader.weakened.size === 0) return { checkable, unchecked: [] };
   // Whether a branch of a `oneOf` lost a keyword is known only once every schema it refers to has been read
-  const secondReader = new SchemaReader(root, options, reader.weakened);
+  const secondReader = new SchemaReader(root, reader.weakened);
   return { checkable: secondReader.read(), unchecked: secondReader.unchecked };
 }
 
@@ -165,7 +162,6 @@ class SchemaReader {
 
   constructor(
     private readonly root: unknown,
-    private readonly options: SchemaCheckOptions,
     private readonly knownWeakened: ReadonlySet<object> = new Set(),
   ) {}
 
@@ -258,7 +254,7 @@ class SchemaReader {
       case 'uniqueItems':
         return valueIf(typeof value === 'boolean');
       case 'pattern':
-        return valueIf(this.isUsablePattern(value));
+        return valueIf(isUsablePattern(value));
       case 'properties':
         return isRecord(value) ? this.readSchemaMap(value, at) : valueIf(false);
       case 'patternProperties':
@@ -304,16 +300,6 @@ class SchemaReader {
     return `#/$defs/${name}`;
   }
 
-  private isUsablePattern(pattern: unknown): boolean {
-    if (typeof pattern !== 'string') return false;
-    try {
-      new RegExp(pattern);
-    } catch {
-      return false;
-    }
-    return this.options.isPatternUsable?.(pattern) ?? true;
-  }
-
   /** `unevaluated…` means `additionalProperties` or `items` where no other schema applies to the same value. */
   private readUnevaluated(schema: Json, checked: Json, at: string): void {
     const appliesAnother = IN_PLACE_KEYWORDS.some((keyword) => schema[keyword] !== undefined);
@@ -338,7 +324,7 @@ class SchemaReader {
     const patterns = checked['patternProperties'];
     if (!isRecord(patterns)) return;
     const usable = Object.entries(patterns).filter(([pattern]) => {
-      if (this.isUsablePattern(pattern)) return true;
+      if (isUsablePattern(pattern)) return true;
       this.leaveOut(schema, `${at}/patternProperties/${pointerSegment(pattern)}`);
       return false;
     });
@@ -380,9 +366,9 @@ class SchemaReader {
     const additional = checked['additionalProperties'];
     if (additional === undefined || additional === true) return;
     const declared = (checked['properties'] ?? {}) as Json;
-    const patterns = Object.keys((checked['patternProperties'] ?? {}) as Json).map((pattern) => new RegExp(pattern));
+    const patterns = patternsOf(checked);
     const refused = [...this.namesOf(schema, beside)].filter(
-      (name) => !Object.hasOwn(declared, name) && !patterns.some((pattern) => pattern.test(name)),
+      (name) => !Object.hasOwn(declared, name) && !matchesOneOf(patterns, name),
     );
     if (additional === false && refused.length > 0) {
       this.leaveOut(schema, `${at}/${writtenKeyword(schema, 'additionalProperties', 'unevaluatedProperties')}`);
@@ -478,10 +464,26 @@ function declareRequiredProperties(checked: Json): void {
   const required = (checked['required'] ?? []) as string[];
   const undeclared = required.filter((name) => !Object.hasOwn(declared, name));
   if (undeclared.length === 0) return;
-  const patterns = Object.keys((checked['patternProperties'] ?? {}) as Json).map((pattern) => new RegExp(pattern));
+  const patterns = patternsOf(checked);
   checked['properties'] = withProperties(declared, undeclared, (name) =>
-    patterns.some((pattern) => pattern.test(name)) ? true : (checked['additionalProperties'] ?? true),
+    matchesOneOf(patterns, name) ? true : (checked['additionalProperties'] ?? true),
   );
+}
+
+/** Whether JavaScript reads the pattern, and matches it in a time in proportion to the value. */
+function isUsablePattern(pattern: unknown): pattern is string {
+  return typeof pattern === 'string' && createSafeRegExp(pattern) !== null;
+}
+
+/** The usable patterns of `patternProperties`. */
+function patternsOf(checked: Json): RegExp[] {
+  return Object.keys((checked['patternProperties'] ?? {}) as Json)
+    .map((pattern) => createSafeRegExp(pattern))
+    .filter((pattern) => pattern !== null);
+}
+
+function matchesOneOf(patterns: RegExp[], name: string): boolean {
+  return patterns.some((pattern) => safeTest(pattern, name) === true);
 }
 
 function withProperties(declared: Json, names: string[], schemaOf: (name: string) => unknown): Json {

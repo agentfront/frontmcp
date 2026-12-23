@@ -138,6 +138,33 @@ describe('the workflow sandbox', () => {
     },
   );
 
+  describe('the longest result, 8 MiB of JSON', () => {
+    const LIMIT = 8 * 1024 * 1024;
+    const textUpTo = (length: number, rest: string) => 'x'.repeat(length - rest.length);
+
+    it.each<[string, (length: number) => unknown]>([
+      ['a text', (length) => textUpTo(length, '""')],
+      ['a list of one item', (length) => [textUpTo(length, '[""]')]],
+      ['a list of three items', (length) => [1, 2, textUpTo(length, '[1,2,""]')]],
+      ['an object', (length) => ({ a: 1, b: textUpTo(length, '{"a":1,"b":""}') })],
+      ['an object whose names JSON escapes', (length) => ({ '\n"': 1, b: textUpTo(length, '{"\\n\\"":1,"b":""}') })],
+    ])('is returned as %s, and one character more is not', async (_case, valueOf) => {
+      const sandbox = await sandboxFor('node');
+      const program = await sandbox.compile('return 1;');
+      const run = (length: number) => {
+        mockReturned = valueOf(length);
+        expect(JSON.stringify(mockReturned)).toHaveLength(length);
+        return sandbox.run(program, async () => undefined);
+      };
+
+      expect((await run(LIMIT)).success).toBe(true);
+      expect(await run(LIMIT + 1)).toMatchObject({
+        success: false,
+        error: { message: expect.stringContaining('returned more than 8388608 characters of JSON') },
+      });
+    });
+  });
+
   it('names @enclave-vm/browser when a browser page does not have it', async () => {
     mockBrowserEnclaveMissing = true;
     runIn('browser page');

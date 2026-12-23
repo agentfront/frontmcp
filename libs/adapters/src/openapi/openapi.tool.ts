@@ -2,7 +2,7 @@ import { type McpOpenAPITool } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
+import { escapeControlCharacters, isRedirectResponse } from '@frontmcp/utils';
 
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
@@ -516,14 +516,10 @@ function relaxSchema(schema: unknown): unknown {
 }
 
 /**
- * The check of a call's arguments, and a warning that names the keywords it leaves out: those that can't be checked,
- * and a pattern whose matching time can grow out of proportion to the value.
+ * The check of a call's arguments, and a warning that names the keywords it leaves out.
  */
 function getArgumentCheck(openapiTool: McpOpenAPITool, logger: FrontMcpLogger): z.ZodTypeAny {
-  const { schema, unchecked } = compileSchemaCheck(toArgumentJsonSchema(openapiTool), {
-    // A JSON Schema pattern carries no flags, and the check compiles it without any
-    isPatternUsable: (pattern) => isPatternSafe(pattern, 'polynomial', ''),
-  });
+  const { schema, unchecked } = compileSchemaCheck(toArgumentJsonSchema(openapiTool));
   if (unchecked.length > 0) {
     const names = escapeControlCharacters(unchecked.join(', '));
     logger.warn(

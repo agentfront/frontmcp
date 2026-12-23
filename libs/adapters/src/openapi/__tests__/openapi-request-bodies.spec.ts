@@ -221,6 +221,7 @@ describe('the body of a request', () => {
     it.each<[string, object | undefined]>([
       ['', undefined],
       [' with an encoding', { extra: { contentType: 'text/plain' } }],
+      [' with a style', { extra: { style: 'form', explode: true } }],
     ])('can add a list of files to a multipart body%s, one part for each', async (_case, encoding) => {
       const files = [new File(['one'], '1.txt', { type: 'text/csv' }), new Uint8Array([50]), new Blob(['three'])];
       const { sent } = await call(
