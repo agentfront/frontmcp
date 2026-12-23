@@ -74,7 +74,7 @@ async function buildSecurityContext(args: {
   authInfo: CallerAuthInfo;
 }): Promise<ResolvedAuth> {
   const { binding, bundleId, resolver, serviceBaseUrl, authInfo } = args;
-  const resolveOptions = { bundleId, authInfo };
+  const resolveOptions = { bundleId, authInfo, serviceBaseUrl };
   switch (binding.kind) {
     case 'none':
       return { context: {} };

@@ -2025,6 +2025,17 @@
     "migration": "In 1.x the `error` of an action whose request got no answer (`execute_action`, `run_workflow` and the operation tools) held the reason in every environment. In 2.0 production answers `auth resolution failed`, `ssrf check rejected request`, `egress proxy unavailable` or `request to the service failed`, each with an error ID, and the server logs the reason under that ID as a warning; the audit record has the reason too. Development answers with the reason, as before, and a connection's error there begins with `request to the service failed: `. A `SkilledOpenApiCredentialResolver` that throws a `PublicMcpError` has its message passed on in both. Unchanged: an API's error answer, a refused input, a timeout, an abort, and the reasons `vaultRef \"...\" did not resolve` and `passthrough caller token refused: ...`. To change: code or a script that looks for a text such as `ECONNREFUSED` in `error` reads the part before `(error ID:`, and a resolver with a message for the caller throws `PublicMcpError`."
   },
   {
+    "id": "BC2-301",
+    "title": "A Skilled OpenAPI action sends a connected credential only to the origins its provider lists",
+    "package": "@frontmcp/plugin-skilled-openapi",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: `origins` applies to this.fetch() only\nauthProvidersVault: { providers: [{ name: 'billing', origins: ['https://billing.example.com'], ... }] }\nSkilledOpenApiPlugin.init({ authProviders: { 'billing-token': 'billing' }, ... })\n// the bundle's service is https://api.example.com",
+    "new": "// 2.0: list the origin of each service the actions go to\nauthProvidersVault: {\n  providers: [{ name: 'billing', origins: ['https://billing.example.com', 'https://api.example.com'], ... }],\n}",
+    "migration": "The `authProviders` option of `SkilledOpenApiPlugin` maps the `vaultRef` of an auth binding to an auth provider, whose credential the action is sent with. In 1.x `origins` of that provider applied to `this.fetch()` only. In 2.0 it applies to these actions too: one whose service (`baseUrl` in the bundle) is on none of the listed origins fails with `auth resolution failed`, before the credential is read, and nothing is sent; the server's log names the provider and the origin. A provider that lists no `origins` works as before. To change: add the origin of each service whose actions send the credential to `origins`. Verify: an action of each such service answers as before, and the server's log has no `is not sent to`."
+  },
+  {
     "id": "BC2-310",
     "title": "The structured log writes an object as JSON does",
     "package": "@frontmcp/observability, @frontmcp/utils",

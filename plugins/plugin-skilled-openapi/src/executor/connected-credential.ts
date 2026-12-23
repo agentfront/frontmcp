@@ -2,7 +2,15 @@
 //
 // The caller's own credential for an auth provider, read from the vaults `@Tool({ authProviders })` reads.
 
-import { AUTH_PROVIDERS_ACCESSOR, CREDENTIALS_ACCESSOR, type Credential } from '@frontmcp/auth';
+import {
+  AUTH_PROVIDERS_ACCESSOR,
+  CredentialOriginNotAllowedError,
+  CREDENTIALS_ACCESSOR,
+  isCredentialOriginAllowed,
+  type AuthProvidersAccessor,
+  type Credential,
+  type CredentialOriginsSource,
+} from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
 import { PublicMcpError, ToolCredentialsRequiredError } from '@frontmcp/sdk';
 
@@ -20,9 +28,21 @@ interface CallerVaultLookup {
  * model is told to ask the user to (an `isError` result); the code of a page that asks for one goes to the client, which
  * shows it to the user before the model gets the link. The error's `message` never holds the URL, because the message
  * reaches workflow errors and the audit log; only the answer the caller receives carries it.
+ *
+ * @throws CredentialOriginNotAllowedError when the provider lists `origins` and `serviceBaseUrl` is on none of them
  */
-export async function connectedCredentialOf(provider: string, toolCall: CallerVaultLookup): Promise<string> {
-  const resolved = await toolCall.tryGet(AUTH_PROVIDERS_ACCESSOR)?.get(provider);
+export async function connectedCredentialOf(
+  provider: string,
+  toolCall: CallerVaultLookup,
+  serviceBaseUrl: string,
+): Promise<string> {
+  const authProviders: (AuthProvidersAccessor & Partial<CredentialOriginsSource>) | undefined =
+    toolCall.tryGet(AUTH_PROVIDERS_ACCESSOR);
+  const origins = authProviders?.originsOf?.(provider);
+  if (origins && !isCredentialOriginAllowed(serviceBaseUrl, origins)) {
+    throw new CredentialOriginNotAllowedError(provider, new URL(serviceBaseUrl).origin);
+  }
+  const resolved = await authProviders?.get(provider);
   if (resolved) return secretOf(resolved.credential, provider);
 
   const connection = await toolCall.tryGet(CREDENTIALS_ACCESSOR)?.requireConnect({ key: provider });

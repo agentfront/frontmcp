@@ -381,6 +381,10 @@ names only the `vaultRef`, and the server decides where its credential comes fro
   fix it. From `this.callTool()`, the operation tool throws it, so your tool's call fails with it unless you catch it.
   `execute_action` raises it as it comes from the operation tool, whose name is its `tool` (`execute_action` with
   `exposeOperationsAsInternalTools: false`).
+- A provider that lists `origins` in `authProvidersVault` sends its credential only to a service on one of them. The
+  bundle says where a service is, so list them unless you write the bundle yourself. The call to another service fails
+  with `auth resolution failed`, before the credential is read, and nothing is sent. A provider without `origins` sends
+  its credential to every service whose binding is mapped to it.
 - The credential is read on each request and kept only for that request. An auth provider with `global` scope is
   shared by every caller: map a provider with `user` or `session` scope.
 - An auth providers credential of type `oauth`, `oauth_pkce` or `bearer` sends its token, and `api_key` its key; other

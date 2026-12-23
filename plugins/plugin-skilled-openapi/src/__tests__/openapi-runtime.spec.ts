@@ -181,7 +181,11 @@ describe('executeOperation', () => {
       deps: buildDeps({ resolver: { resolve }, fetchImpl: makeFetch({ capture: (c) => calls.push(c) }) as never }),
     });
 
-    expect(resolve).toHaveBeenCalledWith('stripe', { bundleId: 'acme', authInfo });
+    expect(resolve).toHaveBeenCalledWith('stripe', {
+      bundleId: 'acme',
+      authInfo,
+      serviceBaseUrl: buildEntry().service.baseUrl,
+    });
     expect(calls[0].headers?.get('Authorization')).toBe('Bearer sk_for_caller');
   });
 

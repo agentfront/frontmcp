@@ -4680,6 +4680,32 @@ const balance = await callTool('getBalance', {}, { throwOnError: false });
 
 **Automatic fix:** no
 
+## BC2-301: A Skilled OpenAPI action sends a connected credential only to the origins its provider lists
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+The `authProviders` option of `SkilledOpenApiPlugin` maps the `vaultRef` of an auth binding to an auth provider, whose credential the action is sent with. In 1.x `origins` of that provider applied to `this.fetch()` only. In 2.0 it applies to these actions too: one whose service (`baseUrl` in the bundle) is on none of the listed origins fails with `auth resolution failed`, before the credential is read, and nothing is sent; the server's log names the provider and the origin. A provider that lists no `origins` works as before. To change: add the origin of each service whose actions send the credential to `origins`. Verify: an action of each such service answers as before, and the server's log has no `is not sent to`.
+
+**Before:**
+
+```typescript
+// 1.x: `origins` applies to this.fetch() only
+authProvidersVault: { providers: [{ name: 'billing', origins: ['https://billing.example.com'], ... }] }
+SkilledOpenApiPlugin.init({ authProviders: { 'billing-token': 'billing' }, ... })
+// the bundle's service is https://api.example.com
+```
+
+**After:**
+
+```typescript
+// 2.0: list the origin of each service the actions go to
+authProvidersVault: {
+  providers: [{ name: 'billing', origins: ['https://billing.example.com', 'https://api.example.com'], ... }],
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low
