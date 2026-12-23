@@ -10,6 +10,7 @@ jest.mock('../version-resolver');
 // Mock esm-manifest
 jest.mock('../esm-manifest', () => ({
   normalizeEsmExport: jest.fn((mod: unknown) => mod),
+  optionsNotLoaded: jest.fn(() => []),
 }));
 
 // Mock node:url

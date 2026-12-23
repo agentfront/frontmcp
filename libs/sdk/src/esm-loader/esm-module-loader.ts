@@ -15,7 +15,7 @@ import { type FrontMcpLogger } from '../common';
 import { EsmCacheError, EsmManifestInvalidError, EsmPackageLoadError } from '../errors/esm.errors';
 import { resolveRegistryToken, type EsmRegistryAuth } from './esm-auth.types';
 import { type EsmCacheEntry, type EsmCacheManager } from './esm-cache';
-import { normalizeEsmExport, type FrontMcpPackageManifest } from './esm-manifest';
+import { normalizeEsmExport, optionsNotLoaded, type FrontMcpPackageManifest } from './esm-manifest';
 import {
   applyImportMap,
   buildEsmShUrl,
@@ -142,11 +142,20 @@ export class EsmModuleLoader {
 
   /** The manifest of `rawModule`, or an {@link EsmManifestInvalidError} naming the package. */
   private manifestOf(rawModule: unknown, specifier: ParsedPackageSpecifier): FrontMcpPackageManifest {
+    let manifest: FrontMcpPackageManifest;
     try {
-      return normalizeEsmExport(rawModule);
+      manifest = normalizeEsmExport(rawModule);
     } catch (error) {
       throw new EsmManifestInvalidError(specifier.fullName, (error as Error).message);
     }
+    const left = optionsNotLoaded(rawModule);
+    if (left.length > 0) {
+      this.logger?.warn(
+        `The package ${specifier.fullName} declares ${left.join(', ')}, which a loaded package does not apply: its ` +
+          `entries run without them. Declare what they need on this server.`,
+      );
+    }
+    return manifest;
   }
 
   /**
