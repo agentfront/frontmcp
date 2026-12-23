@@ -48,7 +48,10 @@ export interface RunReviewOptions {
   canPause?: () => boolean;
   /** Whether the run replays a record: its script's approvals are then left to each live call, as it is made. */
   replaysRecord?: boolean;
-  /** `codecall.invoke`: its one call runs right after the review of its script, which spends the call's approval. */
+  /**
+   * `codecall.invoke`: its one call runs right after the review of its script, which spends the call's approval once
+   * nobody needs to be asked about anything else.
+   */
   spendsAtScriptReview?: boolean;
 }
 
@@ -188,12 +191,10 @@ export class RunReview {
       return notTheReviewedTool(input.toolName);
     }
     const asksApprovals = input.phase === 'call' || !this.options.replaysRecord;
+    const approvalCalls = asksApprovals ? (verdict?.approvalCalls ?? []) : [];
     const callIndex = input.phase === 'call' ? input.callIndex : undefined;
-    const spends = input.phase === 'call' || this.options.spendsAtScriptReview === true;
-    for (const call of asksApprovals ? (verdict?.approvalCalls ?? []) : []) {
-      const needsApproval = await this.approvalOfCall(call, spends, callIndex);
-      if (needsApproval) return needsApproval;
-    }
+    const needsApproval = await this.approvalOfCalls(approvalCalls, input.phase === 'call', callIndex);
+    if (needsApproval) return needsApproval;
     if (input.phase === 'call') return ALLOW;
     for (const reviewer of await this.options.reviewers()) {
       const decision = await reviewer(input);
@@ -201,11 +202,25 @@ export class RunReview {
       if (decision.decision !== 'needs_approval') return decision;
       const { names, otherNames } = this.reviewedTools ?? {};
       const reference = this.options.approvals.scriptReferenceFor(names);
-      const needsApproval = await this.approvalOf({ reference, otherNames }, false, decision);
+      const scriptNeedsApproval = await this.approvalOf({ reference, otherNames }, false, decision);
+      if (scriptNeedsApproval) return scriptNeedsApproval;
+    }
+    if (!this.options.spendsAtScriptReview) return ALLOW;
+    return (await this.approvalOfCalls(approvalCalls, true)) ?? ALLOW;
+  };
+
+  /** The answer for the first of `calls` that still needs a person, or undefined; with `consume`, approvals are spent. */
+  private async approvalOfCalls(
+    calls: readonly ApprovalCall[],
+    consume: boolean,
+    callIndex?: number,
+  ): Promise<ReviewDecision | undefined> {
+    for (const call of calls) {
+      const needsApproval = await this.approvalOfCall(call, consume, callIndex);
       if (needsApproval) return needsApproval;
     }
-    return ALLOW;
-  };
+    return undefined;
+  }
 
   /** Whether the call runs another tool than the one its name reached when the server's reviewers read the script. */
   private runsAnotherTool(toolName: string, callIndex: number): boolean {
@@ -245,7 +260,7 @@ export class RunReview {
     request: Extract<ReviewDecision, { decision: 'needs_approval' }>,
     callIndex?: number,
   ): Promise<ReviewDecision | undefined> {
-    const state = await this.options.approvals.stateOf(pending.reference, consume);
+    const state = await this.options.approvals.stateOf(pending.reference, consume, callIndex);
     if (state === 'approved') return undefined;
     if (state === 'denied') {
       return { ...request, decision: 'denied', reason: `${request.reason}; a person refused the approval` };

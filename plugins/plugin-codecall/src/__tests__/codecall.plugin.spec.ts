@@ -113,6 +113,64 @@ describe('CodeCallPlugin', () => {
       );
     });
 
+    describe('when the server starts', () => {
+      const SECRETS = ['MCP_CODECALL_SECRET', 'MCP_SESSION_SECRET', 'MCP_SERVER_SECRET'];
+      const before = SECRETS.map((name) => process.env[name]);
+      const limits = [{ name: 'calls', counts: 'toolCalls' as const, limit: 10, windowSeconds: 60 }];
+      /** What the stores of approvals and budgets log as a warning. */
+      const warningsOf = async (options: CodeCallPluginOptionsInput) => {
+        const warnings: string[] = [];
+        const logger = { warn: (message: string) => void warnings.push(message) };
+        for (const provider of CodeCallPlugin.dynamicProviders(options)) {
+          if (!['codecall:approvals', 'codecall:budgets'].includes(String(provider.name))) continue;
+          await (provider as FactoryProvider).useFactory(logger as never);
+        }
+        return warnings;
+      };
+
+      beforeEach(() => SECRETS.forEach((name) => delete process.env[name]));
+      afterAll(() =>
+        SECRETS.forEach((name, index) => {
+          if (before[index] === undefined) delete process.env[name];
+          else process.env[name] = before[index];
+        }),
+      );
+
+      it('warns about approvals and budgets in Cloudflare KV, not in memory', async () => {
+        process.env['MCP_CODECALL_SECRET'] = 'spec-secret';
+        const optionsIn = (type: 'cloudflare-kv' | 'memory') => ({
+          review: { storage: { type } },
+          budgets: { limits, storage: { type } },
+        });
+
+        expect(await warningsOf(optionsIn('memory'))).toEqual([]);
+        expect(await warningsOf(optionsIn('cloudflare-kv'))).toEqual([
+          expect.stringContaining('review.storage is Cloudflare KV'),
+          expect.stringContaining('budgets.storage is Cloudflare KV'),
+        ]);
+      });
+
+      it.each([
+        ['review.storage', { review: { storage: { type: 'cloudflare-kv' as const } } }],
+        ['budgets.storage', { budgets: { limits, storage: { type: 'cloudflare-kv' as const } } }],
+        [
+          'review.storage',
+          {
+            review: { storage: { type: 'cloudflare-kv' as const } },
+            budgets: { limits, storage: { type: 'cloudflare-kv' as const } },
+          },
+        ],
+      ])('warns once about the answers %s keeps when no secret is set', async (option, options) => {
+        const withoutSecret = (await warningsOf(options)).filter((text) => text.includes('no MCP_CODECALL_SECRET'));
+
+        expect(withoutSecret).toEqual([
+          expect.stringContaining(`the answers ${option} keeps of calls a person approved are stored under a secret`),
+        ]);
+        process.env['MCP_SERVER_SECRET'] = 'spec-secret';
+        expect((await warningsOf(options)).filter((text) => text.includes('no MCP_CODECALL_SECRET'))).toEqual([]);
+      });
+    });
+
     it('registers no run store with runs.enabled false', () => {
       const providers = CodeCallPlugin.dynamicProviders({ runs: { enabled: false } });
       expect(providers.map((p) => p.name)).not.toContain('codecall:runs');

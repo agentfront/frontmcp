@@ -101,13 +101,45 @@ async function openStore(
 ): Promise<{ records: NamespacedStorage; maxEntries: number }> {
   const { maxEntries = DEFAULT_RUNS_MEMORY_MAX_ENTRIES, ...memory } = storage.memory ?? {};
   const records = (await createStorage({ ...storage, memory })).namespace(namespace);
-  if (!(records.root instanceof MemoryStorageAdapter) && !storeSecretFromEnv()) {
+  warnWithoutSecret(records, what, logger);
+  return { records, maxEntries };
+}
+
+/** Says so when a store instances may share encrypts what it holds under a secret of this process. */
+function warnWithoutSecret(records: NamespacedStorage, what: string, logger: FrontMcpLogger): void {
+  if (records.root instanceof MemoryStorageAdapter || storeSecretFromEnv()) return;
+  logger.warn(
+    `codecall: no MCP_CODECALL_SECRET (or MCP_SESSION_SECRET / MCP_SERVER_SECRET) is set, so ${what} are ` +
+      'stored under a secret of this process: another instance, or this one after a restart, cannot read them. ' +
+      'Set the same secret on every instance that shares the store.',
+  );
+}
+
+/**
+ * Opens the storage that counts what approvals let through, and says so when it cannot tell that an answer counts once.
+ * In memory, `memory.maxEntries`, where it is set, bounds what the store takes, as {@link openStore} has it: every count
+ * stays until it expires. `keepsAnswers` says whether the answers of approved calls are kept there too, which the
+ * server's secret encrypts.
+ */
+async function openApprovalStorage(
+  storage: StorageConfig,
+  namespace: string,
+  option: 'review' | 'budgets',
+  logger: FrontMcpLogger,
+  keepsAnswers = true,
+): Promise<{ records: NamespacedStorage; maxEntries: number }> {
+  if (storage.type === 'cloudflare-kv') {
     logger.warn(
-      `codecall: no MCP_CODECALL_SECRET (or MCP_SESSION_SECRET / MCP_SERVER_SECRET) is set, so ${what} are ` +
-        'stored under a secret of this process: another instance, or this one after a restart, cannot read them. ' +
-        'Set the same secret on every instance that shares the store.',
+      `codecall: ${option}.storage is Cloudflare KV, which has no conditional writes: a call that asks a client on ` +
+        "protocol 2026-07-28 for a person's approval, or for input, is refused when the answer comes, unless its run is " +
+        'kept paused (APPROVAL_STORAGE_UNSUPPORTED), a grant of the Approval plugin lets no call run, and budgets refuse ' +
+        "every call. Set another storage, such as { type: 'cloudflare-d1' }.",
     );
   }
+  const { maxEntries = 0, ...memory } = storage.memory ?? {};
+  const records = (await createStorage({ ...storage, memory })).namespace(namespace);
+  if (keepsAnswers)
+    warnWithoutSecret(records, `the answers ${option}.storage keeps of calls a person approved`, logger);
   return { records, maxEntries };
 }
 
@@ -159,14 +191,17 @@ function keptValueStoreProvider(keep: CodeCallKeepOptions): ProviderType {
 }
 
 /** The store of budget counts, opened when the server starts and closed when it stops. */
-function budgetStoreProvider(budgets: CodeCallBudgetsOptions): ProviderType {
+function budgetStoreProvider(budgets: CodeCallBudgetsOptions, keepsAnswers: boolean): ProviderType {
   const { storage, namespace, limits } = budgets;
   return storeProvider({
     name: 'codecall:budgets',
     provide: CodeCallBudgetStoreToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [] as const,
-    useFactory: async () => new CodeCallBudgetStore((await createStorage(storage)).namespace(namespace), limits),
+    inject: () => [FrontMcpLogger] as const,
+    useFactory: async (logger: FrontMcpLogger) => {
+      const { records, maxEntries } = await openApprovalStorage(storage, namespace, 'budgets', logger, keepsAnswers);
+      return new CodeCallBudgetStore(records, limits, Date.now, maxEntries);
+    },
   });
 }
 
@@ -182,8 +217,11 @@ function approvalLedgerProvider(review: CodeCallReviewOptions): ProviderType {
     name: 'codecall:approvals',
     provide: CodeCallApprovalLedgerToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [] as const,
-    useFactory: async () => new CodeCallApprovalLedger((await createStorage(storage)).namespace(namespace)),
+    inject: () => [FrontMcpLogger] as const,
+    useFactory: async (logger: FrontMcpLogger) => {
+      const { records, maxEntries } = await openApprovalStorage(storage, namespace, 'review', logger);
+      return new CodeCallApprovalLedger(records, Date.now, maxEntries);
+    },
   });
 }
 
@@ -292,7 +330,7 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
       ...(parsedOptions.review
         ? [reviewServiceProvider(parsedOptions.review), approvalLedgerProvider(parsedOptions.review)]
         : []),
-      ...(parsedOptions.budgets ? [budgetStoreProvider(parsedOptions.budgets)] : []),
+      ...(parsedOptions.budgets ? [budgetStoreProvider(parsedOptions.budgets, !parsedOptions.review)] : []),
     ];
   }
 

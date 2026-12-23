@@ -3741,6 +3741,28 @@ parseCookies('my%2dcart=1; theme=dark; theme=light'); // { 'my%2dcart': '1', the
 
 **Automatic fix:** no
 
+## BC2-232: An approval on 2026-07-28 needs a storage with conditional writes
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+With `elicitation` enabled CodeCall asks a person to approve a call that `review` holds back. On protocol 2026-07-28 the answer comes with the request sent again, and 2.0 records it in `review.storage`, which needs conditional writes (setting a key only where none is). Memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects have them; Cloudflare KV does not. With `review.storage: { type: 'cloudflare-kv' }` the server warns when it starts, and refuses a request sent again with an answer, without running the call (`APPROVAL_STORAGE_UNSUPPORTED`). The same holds for a call whose tool asks the client for input itself. Nothing to do for the other storages, for clients of an earlier protocol, whose answer comes in the same request, or for a script whose run is kept paused in `runs.storage`. To change: give `review` another storage; on Cloudflare a D1 database or a Durable Object. Verify: the server starts without the warning `review.storage is Cloudflare KV`, and a call that a person approves on protocol 2026-07-28 runs.
+
+**Before:**
+
+```typescript
+// 1.x: review keeps its entries in Cloudflare KV, which has no conditional writes
+CodeCallPlugin.init({ review: { storage: { type: 'cloudflare-kv' } } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a storage with conditional writes, here the D1 database of the Worker's binding
+CodeCallPlugin.init({ review: { storage: { type: 'cloudflare-d1' } } });
+```
+
+**Automatic fix:** no
+
 ## BC2-235: The rules of a workflow that an event starts run in a request of the event's role
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

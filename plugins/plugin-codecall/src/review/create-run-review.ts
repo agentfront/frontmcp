@@ -39,6 +39,10 @@ export interface RunReviewCaller {
   canElicit: boolean;
   /** Approval ids a person approved during this request; a call's is spent by the call it lets run. */
   granted: Set<string>;
+  /** Called when an approval is found to count for the run. */
+  onApproved?: () => void;
+  /** Called when the call at `callIndex` spends an approval in `granted`. */
+  onSpent?: (approvalId: string, callIndex: number) => void;
   /** What the Approval plugin's grants of review approvals let through, while `review` is set. */
   approvalLedger?: CodeCallApprovalLedger;
   /** The run reviewed, which holds a grant of its whole script for itself and its resumes. */
@@ -84,7 +88,10 @@ function reviewerToolsOf(caller: RunReviewCaller): ReviewerTool[] {
 
 /** The approvals people granted this caller for this script, which the review and the budgets read. */
 export function approvalsOf(
-  caller: Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId'>,
+  caller: Pick<
+    RunReviewCaller,
+    'authInfo' | 'approvalService' | 'granted' | 'onApproved' | 'onSpent' | 'approvalLedger' | 'runId'
+  >,
   scriptHash: string,
   service?: CodeCallReviewService,
 ): ReviewApprovals {
@@ -95,6 +102,8 @@ export function approvalsOf(
     service: caller.approvalService,
     approvalContext: approvalContextOf(caller.authInfo),
     granted: caller.granted,
+    onApproved: caller.onApproved,
+    onSpent: caller.onSpent,
     ledger: caller.approvalLedger,
     runId: caller.runId,
   });

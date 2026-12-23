@@ -1,7 +1,8 @@
 import { z } from '@frontmcp/lazy-zod';
-import type { FrontMcpContext, ScopeEntry } from '@frontmcp/sdk';
+import { runInInputScope, type FrontMcpContext, type ScopeEntry } from '@frontmcp/sdk';
 import { canonicalJson } from '@frontmcp/utils';
 
+import { carryingExchangeOf } from '../runs/run-continuation';
 import type { PendingApproval } from './run-review';
 
 /** How many times one CodeCall request asks a person, through elicitation, to approve what it stopped at. */
@@ -77,11 +78,27 @@ function undeclaredArgumentsOf(args: unknown, inputSchema: Readonly<Record<strin
 }
 
 /**
- * The input scope a question about `pending` is asked in, inside `scope`. On protocol 2026-07-28 the answer comes with
- * the request sent again: it is the answer to this approval, of this tool and these arguments, and to no other.
+ * The input scope a question about `pending` is asked in, inside `scope`, which names the run. On protocol 2026-07-28 the
+ * answer comes with the request sent again: it is the answer to this approval, of this tool and these arguments, in this
+ * run, and to no other.
  */
-export function approvalScopeOf({ reference }: PendingApproval, scope = 'codecall'): string {
+function approvalScopeOf({ reference }: PendingApproval, scope: string): string {
   return `${scope}/approval/${reference.id.split(':').at(-1)}`;
+}
+
+/**
+ * Asks with `ask` about `pending` in the scope of {@link approvalScopeOf}, which names the question: the answer counts
+ * also when the question has other words by then, such as the seconds until a budget resets.
+ */
+export function inApprovalScope<T>(
+  context: FrontMcpContext | undefined,
+  pending: PendingApproval,
+  scope: string,
+  ask: () => T,
+): T {
+  const approvalScope = approvalScopeOf(pending, scope);
+  carryingExchangeOf(context)?.nameQuestion?.(approvalScope);
+  return runInInputScope(approvalScope, ask);
 }
 
 /** The names a script calls tools by that are not the tools' own, for the question about the script. */

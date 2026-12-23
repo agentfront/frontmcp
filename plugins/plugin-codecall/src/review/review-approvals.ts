@@ -57,6 +57,10 @@ export interface ReviewApprovalsOptions {
   approvalContext?: { type: string; identifier: string };
   /** Approval ids a person approved during this request, through elicitation; a call's is spent by the call it lets run. */
   granted: Set<string>;
+  /** Called when an approval, of a person in this request or in the Approval plugin's store, is found to count. */
+  onApproved?: () => void;
+  /** Called when the call at `callIndex` spends an approval in `granted`. */
+  onSpent?: (approvalId: string, callIndex: number) => void;
   /** What the Approval plugin's grants let through; without it, none of them counts. */
   ledger?: CodeCallApprovalLedger;
   /** The run the approvals are for, which holds a grant of its whole script for itself and its resumes. */
@@ -117,8 +121,22 @@ export class ReviewApprovals {
   }
 
   /** Whether a person approved or refused the reference; with `consume`, a call's approval is spent by that call. */
-  async stateOf(reference: CodeCallApprovalReference, consume: boolean): Promise<CodeCallApprovalState> {
-    if (this.grantedInRequest(reference, consume)) return APPROVED;
+  async stateOf(
+    reference: CodeCallApprovalReference,
+    consume: boolean,
+    callIndex?: number,
+  ): Promise<CodeCallApprovalState> {
+    const state = await this.readState(reference, consume, callIndex);
+    if (state === APPROVED) this.options.onApproved?.();
+    return state;
+  }
+
+  private async readState(
+    reference: CodeCallApprovalReference,
+    consume: boolean,
+    callIndex: number | undefined,
+  ): Promise<CodeCallApprovalState> {
+    if (this.grantedInRequest(reference, consume, callIndex)) return APPROVED;
     const exact = await this.recordsOf(reference.id);
     if (exact.some((record) => record.state === DENIED)) return DENIED;
     const exactGrants = exact.filter((record) => record.state === APPROVED);
@@ -138,10 +156,13 @@ export class ReviewApprovals {
     return records.filter((record) => record.state === APPROVED).map((record) => this.grantOf(reference.id, record));
   }
 
-  private grantedInRequest(reference: CodeCallApprovalReference, consume: boolean): boolean {
-    const { granted } = this.options;
+  private grantedInRequest(reference: CodeCallApprovalReference, consume: boolean, callIndex?: number): boolean {
+    const { granted, onSpent } = this.options;
     if (!granted.has(reference.id)) return false;
-    if (consume && reference.toolName) granted.delete(reference.id);
+    if (consume && reference.toolName) {
+      granted.delete(reference.id);
+      if (callIndex !== undefined) onSpent?.(reference.id, callIndex);
+    }
     return true;
   }
 

@@ -204,7 +204,7 @@ no record until earlier ones expire, so no caller's run pushes out another calle
 | `runs.maxRecordBytes`     | `262144` (256 KiB) | The most one record takes; journal entries past it are left out and counted. A record whose metadata alone is over it isn't kept.                      |
 | `runs.resume`             | `true`             | Make runs replayable: each call's result or error, and the script's clock and random values, in memory while the run runs; pause runs and resume them. |
 | `runs.pause`              | 1800 and 1800      | `{ waitSeconds, lifetimeSeconds }`: how long a paused run waits, and how long a run lives from its first start, across resumes.                        |
-| `runs.maxRecordsPerOwner` | `100`              | The most new runs one owner keeps records of within `runs.ttlSeconds`; a run past it runs without a record.                                            |
+| `runs.maxRecordsPerOwner` | `100`              | The most new runs of one owner with records within `runs.ttlSeconds`, and the most of its requests that wait for a person or keep answers in 24 hours. |
 | `runs.storage`            | `{ type: 'auto' }` | Where records are kept, through `createStorage()`; at most 10000 entries in memory, none dropped for a new one.                                        |
 | `runs.namespace`          | `'codecall-runs'`  | The key prefix of records in the storage.                                                                                                              |
 
@@ -295,8 +295,9 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   `allow` is the answer, and the run stays paused.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
-  holds the script, and the results and clock and random values of the calls before the paused one, encrypted with the
-  record, to run it again; the script's SHA-256 must be the record's `scriptHash`. No other record keeps them.
+  holds the script, the results and clock and random values of the calls before the paused one, and the approvals a
+  person gave that no call it keeps used, encrypted with the record, to run it again; the script's SHA-256 must be the
+  record's `scriptHash`. No other record keeps them.
 - **Its call-phase hooks.** A replayed call is not reviewed again and does not go through the budgets again: a call
   that reached its tool is allowed, and a refusal the script caught (`needs_changes`, `denied`) is given again. A
   `needs_approval` is never answered from a record. The paused call is asked live, with its corrected arguments. Before
@@ -360,8 +361,9 @@ at that call, the calls that completed before it and beside it with their result
   `paused`. The calls that completed answer from the record and never run again; the stopped call runs again, from its
   start, with the same idempotency key, then the rest of the script. A tool that calls `codecall.execute` or
   `codecall.resume` more than once in one request gets each call's own continuation back; a call whose run already
-  answered in that request after a call with effects is refused on the retry (`RUN_ALREADY_ENDED`) rather than run
-  again. When the request cannot be
+  answered in that request, after a person approved it or a call with effects, does not run again on the retry, which
+  gets what it answered (see [Several calls in one request](#several-calls-in-one-request)), or `RUN_ALREADY_ENDED`
+  without `review` and `budgets`, whose storage keeps that. When the request cannot be
   linked to the pause (the store failed) and the request carries no continuation, the run answers with its `runId`
   and `paused` instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the
   script again.
@@ -369,7 +371,11 @@ at that call, the calls that completed before it and beside it with their result
   (`codecall/<runId>/<position>/elicitation-1`), and CodeCall's own question about a person's approval by the run and
   the approval it asks for (`codecall/<runId>/<position>/approval/<the hash in approval.id>/elicitation-1`): two calls
   of a `parallel()` that ask at once get one question each, and each gets its own answer, whatever order they ask in on
-  the retry. Every call that asked runs again on the retry; none is answered from the record.
+  the retry. Every call that asked runs again on the retry; none is answered from the record. When the script runs again
+  from its start, a call that asked keeps the position it asked at, also when the script makes its calls in another
+  order. What the tool of a `codecall.invoke` asks keeps the keys it has without CodeCall (`elicitation-1`), and what a
+  tool asks that another tool calls with `this.callTool()`, `codecall.invoke` too, is keyed by that call
+  (`tool:<name>:<n>/elicitation-1`).
 - **Once.** The retry claims the pause as a resume does: of two retries, on this instance or another one sharing the
   storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired or already
   went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), one whose run `codecall.cancel` ended gets `RUN_CANCELLED`,
@@ -536,17 +542,17 @@ instructions. The API key goes only into the provider request's `authorization` 
 never in a result. The rules answer first, then `reviewer`, then `provider`; the first answer that isn't `allow` is
 the review's.
 
-| Option                         | Default                | Description                                                                                                                 |
-| ------------------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `review.rules`                 | all on                 | The built-in rules above; `false` turns them all off.                                                                       |
-| `review.provider`              |                        | `{ provider: 'openai', apiKey, model, baseUrl?, timeoutMs? }`; `baseUrl` is https, or http on a loopback host.              |
-| `review.reviewer`              |                        | `({ code, analysis, policy, tools }) => ReviewDecision`, your own reviewer.                                                 |
-| `review.policy`                |                        | Your rules for scripts, as text, for `provider` and `reviewer`.                                                             |
-| `review.policyVersion`         |                        | Change it to ask again for every approval, for example when `reviewer` changes.                                             |
-| `review.timeoutMs`             | `30000`                | How long one review may take; a review that takes longer fails.                                                             |
-| `review.approvalMaxAgeSeconds` | `3600`                 | How long an approval counts after it was granted.                                                                           |
-| `review.storage`               | `{ type: 'auto' }`     | Where the calls the Approval plugin's grants let through are counted, through `createStorage()`. Share it across instances. |
-| `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts in the storage.                                                                              |
+| Option                         | Default                | Description                                                                                                                      |
+| ------------------------------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `review.rules`                 | all on                 | The built-in rules above; `false` turns them all off.                                                                            |
+| `review.provider`              |                        | `{ provider: 'openai', apiKey, model, baseUrl?, timeoutMs? }`; `baseUrl` is https, or http on a loopback host.                   |
+| `review.reviewer`              |                        | `({ code, analysis, policy, tools }) => ReviewDecision`, your own reviewer.                                                      |
+| `review.policy`                |                        | Your rules for scripts, as text, for `provider` and `reviewer`.                                                                  |
+| `review.policyVersion`         |                        | Change it to ask again for every approval, for example when `reviewer` changes.                                                  |
+| `review.timeoutMs`             | `30000`                | How long one review may take; a review that takes longer fails.                                                                  |
+| `review.approvalMaxAgeSeconds` | `3600`                 | How long an approval counts after it was granted.                                                                                |
+| `review.storage`               | `{ type: 'auto' }`     | Where the calls each grant let through, and each answer used, are counted, through `createStorage()`. Share it across instances. |
+| `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts in the storage.                                                                                   |
 
 With `review` on, `codecall.execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
@@ -613,11 +619,20 @@ A person approves through one of two channels:
   the arguments the tool does not declare named, and with control, bidirectional and invisible characters shown as
   escapes (for an approval of the whole script, the script, and the tools it calls by another name than their own). On
   protocol 2026-07-28, where the answer comes with the request sent again, it counts for the approval it was asked
-  for, with its tool and arguments, and for no other. Once they approve, it resumes the run from that call in
-  the same request (up to 5 approvals), or runs the same script again when it could not pause there, and a decline
-  gives `denied`. Each approval lets that one call run: a second identical call asks again. Arguments or a script
-  longer than 8192 characters are not asked about: the answer stays `needs_approval` for the Approval plugin when it
-  is installed, and is `denied` otherwise.
+  for, with its tool and arguments, and for no other. It counts in the run it was asked in, which the `requestState`
+  carries, and once: the first request that brings both runs, and `review.storage` (`budgets.storage` when only
+  `budgets` is set) remembers it, for one instance or for several sharing the store. The same request sent once more
+  asks the person again, or is refused when its run paused (`RUN_NOT_PAUSED`). A request whose calls all stopped before
+  their tools (a rate limit, invalid input) leaves the answer to the next one. An answer counts for 24 hours after the
+  question went out, or for as long as the `requestState` when that is longer (it is when files are to be uploaded);
+  after that the person is asked again. When the storage fails, nothing runs (`RUN_LOOKUP_FAILED`): the same request can
+  be sent again, and may ask once more. A storage without conditional writes (Cloudflare KV) cannot count an answer once:
+  the server warns when it starts, and a request that brings answers is refused (`APPROVAL_STORAGE_UNSUPPORTED`),
+  unless its run was kept paused, which the store of runs claims. Once the person
+  approves, CodeCall resumes the run from that call in the same request (up to 5 approvals), or runs the same script
+  again when it could not pause there, and a decline gives `denied`. Each approval lets that one call run: a second
+  identical call asks again. Arguments or a script longer than 8192 characters are not asked about: the answer stays
+  `needs_approval` for the Approval plugin when it is installed, and is `denied` otherwise.
 
 Without either, a destructive call is `denied`, and the reason says why.
 
@@ -625,9 +640,56 @@ Up to 1.13, a grant of `approval.id` let every identical call run until it was `
 a grant on `anyArgumentsId` counted its `maxCalls` per run, a grant of a whole script covered every run of it, and a
 question showed the arguments in the order the script wrote them, cut to 500 characters.
 
-`codecall.invoke` is reviewed as the one-call script it stands for, with the same rules, reviewers and approvals; a
+`codecall.invoke` is reviewed as the one-call script it stands for, with the same rules, reviewers and approvals, each
+asked for once; when its tool then asks the client for input itself, a person who approved is not asked again. A
 refusal is an error result whose structured content is the same payload. Tools a client calls directly (listed in
 `codecall_opt_in` or `metadata_driven`, or with `visibleInListTools: true`) are not reviewed yet.
+
+With `runs` off (`runs: { enabled: false }`) there is nothing to resume, so on protocol 2026-07-28 a script runs again
+from its start with each answer. A script that makes other calls before one that needs approval as it is made (the
+review cannot read its arguments in the script, or a budget is used up), or several such calls, can then end
+`needs_approval` or `denied` although the person approved each, with an approved call made, also more than once: such a
+script needs a run that can pause. That takes `runs.enabled` and `runs.resume`, and an owner below
+`runs.maxRecordsPerOwner`.
+
+### Several calls in one request
+
+A tool of the server can call `codecall.invoke` and `codecall.execute` more than once in one request. On protocol
+2026-07-28 the retry runs that tool from its start, so it makes each of those calls again; each keeps its place in the
+request, whether they are made at once or in turn, also when another tool calls that tool with arguments that change:
+
+- Calls made at once ask together, in one answer. Calls made in turn ask one after the other, one round each.
+- Each question is asked once, also one a called tool asks itself, and each call runs once. A call a person approved
+  that finished in an earlier round, or a script in which a tool without `readOnlyHint` ran, is not asked about and does
+  not run again: it answers what it answered then, unless the caller may no longer call one of the tools the script (or
+  `codecall.invoke`) called. Those are the ones judged again, not the tools that such a tool called through CodeCall in
+  its turn. The answer is kept in `review.storage` (or
+  `budgets.storage`), encrypted for the caller under `MCP_CODECALL_SECRET` (or `MCP_SESSION_SECRET` /
+  `MCP_SERVER_SECRET`), which instances that share the store need to share too, and for as long as the approval counts.
+  The server warns when it starts if none of these is set and the store is not in memory.
+- At most `runs.maxRecordsPerOwner` requests of one owner wait for a person's answer or keep one of a call within 24
+  hours, counted with the 24 hours before: windows are fixed, so a request counts for up to 48 hours. A request takes
+  its place before the first of its calls asks, holds it for all its calls and rounds, and gives it back at its end when
+  nothing was kept. Past the limit, or while a memory store is full, nobody is asked and the call does not run
+  (`KEPT_ANSWERS_LIMIT`; a script in which a tool already ran answers `needs_approval` or `denied` with that reason):
+  make it as a call of the client's own, which keeps nothing. Callers without an identity or a
+  session are not counted. When a memory store fills up after the person answered, the call is refused before it runs
+  (`RUN_LOOKUP_FAILED`), and the same request can be sent again later.
+- When the answer is larger than `runs.maxRecordBytes` or cannot be stored, when a script no person approved is past
+  that limit, or when the call failed after it reached its tool, the later round refuses the call (`RUN_ALREADY_ENDED`)
+  rather than ask or run again.
+- The question of a script that ended without waiting for its answer is not sent.
+- A `codecall.invoke` that needed no approval runs in every round, like the rest of the tool's code: make one whose tool
+  has effects after the calls that ask.
+- The answer that asks the person waits up to 30 seconds for the CodeCall calls still running beside it. One that takes
+  longer goes on when a person approved it, or when it reached a tool without `readOnlyHint`: the next round waits for
+  it, up to 30 seconds more, before it starts any other CodeCall call, and gets what it answered. While it still runs
+  then, the round runs nothing and answers `RUN_STILL_RUNNING`: the same request sent again later gets the answer and
+  goes on. Any other one is stopped, and the next round runs it again. A CodeCall call the tool makes after that answer
+  went out runs nothing (`REQUEST_ANSWERED`).
+
+`memory.maxEntries` in `review.storage` or `budgets.storage` bounds what a memory store holds. It drops no entry to make
+room: a call that needs a new one is refused until earlier ones expire. Without it there is no bound.
 
 ## Budgets
 
@@ -663,7 +725,7 @@ async execute({ ids }: { ids: string[] }) {
 | `budgets.limits[].limit`         |                      | The most a caller may use in one window.                                                                                   |
 | `budgets.limits[].windowSeconds` |                      | The window's length. Windows are fixed, from the Unix epoch: `3600` is each hour on the hour.                              |
 | `budgets.limits[].onExceeded`    | `'needs_approval'`   | What a call gets once its caller reached the limit: `'needs_approval'` (`'denied'` when nobody can approve) or `'denied'`. |
-| `budgets.storage`                | `{ type: 'auto' }`   | Where counts and spent-grant markers are kept, through `createStorage()`. Share it across instances.                       |
+| `budgets.storage`                | `{ type: 'auto' }`   | Where counts and markers of spent grants and answers are kept, through `createStorage()`. Share it across instances.       |
 | `budgets.namespace`              | `'codecall-budgets'` | The key prefix of counts in the storage.                                                                                   |
 
 - **What counts.** `toolCalls` counts each call whose tool started: the SDK's tool flow tells CodeCall as the tool's
@@ -703,7 +765,8 @@ async execute({ ids }: { ids: string[] }) {
   `readOnlyHint` ran in the script, a call over a budget gets `needs_changes` (`approval-after-effects`), as review
   answers, rather than an approval that would run that tool again. After read-only calls, the calls before the
   approved one run and count again, and each that is over the limit asks for its own approval; an approval is bound to
-  its place, so an earlier identical call never spends it.
+  its place, so an earlier identical call never spends it. On protocol 2026-07-28 a script with two calls over a budget
+  needs a run that can pause: without one it ends `needs_approval` after both were approved, and the first runs twice.
 - **The call that crosses a `recordsChanged` limit runs.** A call's records changed are known only once it ran, so the
   call that takes a caller past a `recordsChanged` limit runs, and the next one is stopped; calls that start together
   can each run before any of them reports. A `toolCalls` limit holds for calls that start together, in a `parallel()`

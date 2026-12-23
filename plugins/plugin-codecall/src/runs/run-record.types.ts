@@ -102,6 +102,8 @@ export interface CodeCallRunPause {
    * went out. The call ran and is run again, live, by the retry or `codecall.resume`.
    */
   client?: { code: string };
+  /** The ids of approvals a person gave the run that no call it recorded spent: the resumed run has them. */
+  approvals?: string[];
 }
 
 /**
@@ -115,11 +117,18 @@ export interface CodeCallRunContinuation {
 }
 
 /**
- * A continuation as a client's retry carries it: `ended` marks a run that answered in an earlier round of the request
- * after a call with effects, which the retry refuses rather than run those calls again.
+ * A continuation as a client's retry carries it: `ended` marks a run that is not run again, because it answered in an
+ * earlier round of the request, after a person's approval or a call with effects; `running`, that it was still at work
+ * when that round was answered, and `outcome` the id under which that round keeps how the run ended, which no other
+ * round has. `round` names the round the retry starts, of a run that did not pause, and `until` the time (epoch ms) up
+ * to which the round's answers count.
  */
 export interface CarriedRunContinuation extends CodeCallRunContinuation {
   ended?: true;
+  running?: true;
+  outcome?: string;
+  round?: string;
+  until?: number;
 }
 
 /** What one `codecall.execute` did, kept for its owner until `runs.ttlSeconds` runs out. */

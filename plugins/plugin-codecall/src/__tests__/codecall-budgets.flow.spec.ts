@@ -632,6 +632,30 @@ describe('approving a call over a budget', () => {
     expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3', 'tickets.get:4', 'tickets.get:5']);
   });
 
+  it('asks a person once for the call and once for the budget, when both need an approval', async () => {
+    const limits = [{ name: 'calls-per-hour', counts: 'toolCalls' as const, limit: 1, windowSeconds: 3600 }];
+    const config = serverConfig(
+      { review: {}, budgets: { limits, storage: { type: 'memory' } } },
+      { approvalPlugin: false, elicitation: true },
+    );
+    const questions: string[] = [];
+    const ada = await open(config, 'ada', {
+      onElicitation: async (request) => {
+        questions.push(request.message);
+        return { action: 'accept', content: { approve: true } };
+      },
+    });
+    await execute(ada, "await callTool('tickets.get', { id: 1 });");
+
+    expect(await execute(ada, "return await callTool('tickets.delete', { id: 7 });")).toMatchObject({ status: 'ok' });
+
+    expect(questions).toEqual([
+      expect.stringContaining('is destructive'),
+      expect.stringContaining('Budget "calls-per-hour"'),
+    ]);
+    expect(executed).toEqual(['tickets.get:1', 'tickets.delete:7']);
+  });
+
   it('denies the call when the person declines', async () => {
     const config = serverConfig({ budgets: threeCallsPerHour() }, { approvalPlugin: false, elicitation: true });
     const ada = await open(config, 'ada', { onElicitation: async () => ({ action: 'decline' }) });

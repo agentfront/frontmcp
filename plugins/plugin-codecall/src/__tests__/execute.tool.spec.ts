@@ -7,6 +7,9 @@ import { RunTelemetryToken } from '../runs/run-spans';
 import EnclaveService, { type EnclaveExecutionResult } from '../services/enclave.service';
 import ExecuteTool from '../tools/execute.tool';
 
+// The owner of a run is not what these specs are about
+jest.mock('@frontmcp/plugin-result-handles', () => ({ resultOwnerOf: () => ({}), ResultHandleStore: class {} }));
+
 // Mock the SDK - ToolContext with dependency injection
 jest.mock('@frontmcp/sdk', () => ({
   // Names are found, and tools for the app page only told apart, as the SDK does it
@@ -15,6 +18,9 @@ jest.mock('@frontmcp/sdk', () => ({
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
+  isInterimSignal: jest.requireActual('@frontmcp/sdk').isInterimSignal,
+  passesThroughCallTool: jest.requireActual('@frontmcp/sdk').passesThroughCallTool,
+  failureOf: jest.requireActual('@frontmcp/sdk').failureOf,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   // Each script call asks the client for input under keys of its own; these specs make no request
   runInInputScope: (_scope: string, run: () => unknown) => run(),

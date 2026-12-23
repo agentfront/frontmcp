@@ -16,6 +16,9 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import CodeCallConfig from '../providers/code-call.config';
 import InvokeTool from '../tools/invoke.tool';
 
+// The owner of a run is not what these specs are about
+jest.mock('@frontmcp/plugin-result-handles', () => ({ resultOwnerOf: () => ({}), ResultHandleStore: class {} }));
+
 jest.mock('@frontmcp/sdk', () => ({
   // Names are found, and tools for the app page only told apart, as the SDK does it
   lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
@@ -23,6 +26,9 @@ jest.mock('@frontmcp/sdk', () => ({
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
+  isInterimSignal: jest.requireActual('@frontmcp/sdk').isInterimSignal,
+  passesThroughCallTool: jest.requireActual('@frontmcp/sdk').passesThroughCallTool,
+  failureOf: jest.requireActual('@frontmcp/sdk').failureOf,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
   Tool:
@@ -57,6 +63,9 @@ jest.mock('@frontmcp/sdk', () => ({
         throw new Error(`Dependency not found: ${(token as { name?: string })?.name || token}`);
       }
       return this.dependencies.get(token) as T;
+    }
+    tryGetContext(): undefined {
+      return undefined;
     }
     tryGet<T>(token: unknown): T | undefined {
       return this.dependencies.get(token) as T | undefined;

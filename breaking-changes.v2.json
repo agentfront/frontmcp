@@ -1596,6 +1596,17 @@
     "migration": "In 1.x `parseCookies()` and `getCookie()` decode the name of every cookie, let the last of two cookies with one name count, and trim any white space around a name and a value. In 2.0 a name is taken as the browser sends it, and decoded only when it is spelled as `buildSetCookie()` writes it (`encodeURIComponent()`), so `my%20cart` still reads as `my cart`, and `my%2dcart` no longer as `my-cart`. A name that can't be decoded is kept as it is sent; 1.x leaves such a cookie out. Of two cookies with one name the first counts, as browsers send the one with the longest matching `Path` first (RFC 6265). Only spaces and tabs are trimmed. The framework reads its own cookies by the same rules. Unchanged: values are decoded, a cookie whose value can't be decoded is left out, and every cookie `buildSetCookie()` writes is read under its name. To change: nothing for cookies that `buildSetCookie()` writes, or whose names have only letters, digits, `-`, `_` and `.`. Read another cookie under the name the browser sends, and where two cookies share a name on different paths, set the one you want on the longer path, or give them two names."
   },
   {
+    "id": "BC2-232",
+    "title": "An approval on 2026-07-28 needs a storage with conditional writes",
+    "package": "@frontmcp/plugin-codecall",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: review keeps its entries in Cloudflare KV, which has no conditional writes\nCodeCallPlugin.init({ review: { storage: { type: 'cloudflare-kv' } } });",
+    "new": "// 2.0: a storage with conditional writes, here the D1 database of the Worker's binding\nCodeCallPlugin.init({ review: { storage: { type: 'cloudflare-d1' } } });",
+    "migration": "With `elicitation` enabled CodeCall asks a person to approve a call that `review` holds back. On protocol 2026-07-28 the answer comes with the request sent again, and 2.0 records it in `review.storage`, which needs conditional writes (setting a key only where none is). Memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects have them; Cloudflare KV does not. With `review.storage: { type: 'cloudflare-kv' }` the server warns when it starts, and refuses a request sent again with an answer, without running the call (`APPROVAL_STORAGE_UNSUPPORTED`). The same holds for a call whose tool asks the client for input itself. Nothing to do for the other storages, for clients of an earlier protocol, whose answer comes in the same request, or for a script whose run is kept paused in `runs.storage`. To change: give `review` another storage; on Cloudflare a D1 database or a Durable Object. Verify: the server starts without the warning `review.storage is Cloudflare KV`, and a call that a person approves on protocol 2026-07-28 runs."
+  },
+  {
     "id": "BC2-235",
     "title": "The rules of a workflow that an event starts run in a request of the event's role",
     "package": "@frontmcp/sdk",

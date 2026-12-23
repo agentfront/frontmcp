@@ -41,6 +41,7 @@ function reviewWith(options: {
   canPause?: () => boolean;
   hasApprovalChannel?: boolean;
   replaysRecord?: boolean;
+  spendsAtScriptReview?: boolean;
   scriptTools?: RunReviewOptions['scriptTools'];
   toolOfCall?: RunReviewOptions['toolOfCall'];
 }): RunReview {
@@ -60,6 +61,7 @@ function reviewWith(options: {
     effectsSoFar: options.effectsSoFar,
     canPause: options.canPause,
     replaysRecord: options.replaysRecord,
+    spendsAtScriptReview: options.spendsAtScriptReview,
     scriptTools: options.scriptTools,
     toolOfCall: options.toolOfCall,
   });
@@ -408,6 +410,33 @@ describe('RunReview', () => {
     const decision = await review.pre(scriptInput("return await callTool('users.close', { id: 'u1' });"));
 
     expect(decision.decision).toBe('needs_approval');
+  });
+
+  it('spends the approval of a call it reviews with its script only once the reviewers allow the script', async () => {
+    const call = approvalsWith().referenceFor({
+      toolName: 'users.close',
+      args: { id: 'u1' },
+      fullName: 'crm.users.close',
+    });
+    const granted = new Set([call.id]);
+    const approvals = new ReviewApprovals({ scriptHash: 'h', policyVersion: 'v', maxAgeMs: 60_000, granted });
+    const review = reviewWith({
+      rules: true,
+      approvals,
+      spendsAtScriptReview: true,
+      reviewers: [async () => ({ decision: 'needs_approval', reason: 'A person reads each script' })],
+    });
+    const script = scriptInput("return await callTool('users.close', { id: 'u1' });");
+
+    expect(await review.pre(script)).toMatchObject({
+      decision: 'needs_approval',
+      reason: 'A person reads each script',
+    });
+    expect(granted).toEqual(new Set([call.id]));
+    granted.add(review.pendingApproval?.reference.id ?? '');
+
+    expect(await review.pre(script)).toEqual({ decision: 'allow' });
+    expect(granted.has(call.id)).toBe(false);
   });
 
   it('leaves the approvals of a script it replays to each live call, which it still asks', async () => {

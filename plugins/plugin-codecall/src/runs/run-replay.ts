@@ -118,6 +118,11 @@ export class RunReplay {
     return this.source !== undefined;
   }
 
+  /** The position (from 1) of the first call this run may make live: the paused one of the run it replays, else the first. */
+  get firstLiveCall(): number {
+    return this.source?.pending?.call.position ?? 1;
+  }
+
   /** Whether the runtime applied {@link hooks}, so this run can be replayed in turn. */
   get recordsReads(): boolean {
     return this.applied;

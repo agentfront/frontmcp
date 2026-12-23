@@ -118,6 +118,8 @@ export interface BudgetApprovals {
   approvals: ReviewApprovals;
   /** Approval ids a person approved during this request; a budget's is spent by the one call it lets through. */
   grantedByPerson: Set<string>;
+  /** Called when approvals let a call over a budget run. */
+  onApproved?: () => void;
   /** Whether a person can approve: the Approval plugin is installed, or the client can answer an elicitation. */
   canApprove: boolean;
   /** The tools with effects that already ran in this run, which approving a later call would run again. */
@@ -268,6 +270,7 @@ export class BudgetMeter {
       if (!release) return this.waitForApproval(over, reference, call, true, pausable);
       claimed.push(release);
     }
+    this.approval.onApproved?.();
     return { decision: ALLOW };
   }
 

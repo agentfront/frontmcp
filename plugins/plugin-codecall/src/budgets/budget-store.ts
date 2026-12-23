@@ -2,6 +2,8 @@ import type { OnShutdown, Reference } from '@frontmcp/sdk';
 import { randomUUID, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
 import type { CodeCallBudget } from '../codecall.types';
+import { RunStarts } from '../runs/run-starts';
+import { admitsEntry, storeFullError } from '../runs/stored-keys';
 
 /** A budget the caller reached the limit of, and the seconds until its window ends. */
 export interface ExceededBudget {
@@ -18,11 +20,18 @@ export interface CallReservation {
 
 /** Each caller's counts in shared storage: one key per budget, caller and fixed window, kept for at least the window. */
 export class CodeCallBudgetStore implements OnShutdown {
+  /** The runs a client's retry started with a person's answers. */
+  readonly starts: RunStarts;
+
+  /** @param maxEntries - The entries a memory storage holds at most, past which no new count begins; 0 for no limit. */
   constructor(
     private readonly storage: NamespacedStorage,
     readonly budgets: readonly CodeCallBudget[],
     private readonly now: () => number = Date.now,
-  ) {}
+    private readonly maxEntries = 0,
+  ) {
+    this.starts = new RunStarts(storage, maxEntries);
+  }
 
   /** The budgets the caller reached in their windows. */
   async exceededOf(caller: string): Promise<ExceededBudget[]> {
@@ -69,6 +78,7 @@ export class CodeCallBudgetStore implements OnShutdown {
 
   /** Whether the call leaves the caller over `budget`: a `toolCalls` one counts it first, adding its key to `reserved`. */
   private async isOverWithCall(budget: CodeCallBudget, key: string, reserved: string[]): Promise<boolean> {
+    if (!(await admitsEntry(this.storage, this.maxEntries, key))) throw storeFullError();
     if (budget.counts === 'recordsChanged') return isReached(await this.storage.get(key), budget.limit);
     const countWithCall = await this.storage.incrBy(key, 1);
     reserved.push(key);
@@ -99,6 +109,7 @@ export class CodeCallBudgetStore implements OnShutdown {
     const ttlSeconds = Math.ceil((countsUntil - this.now()) / 1000);
     if (ttlSeconds <= 0) return undefined;
     const key = spentKeyOf(grantKey);
+    if (!(await admitsEntry(this.storage, this.maxEntries, key))) throw storeFullError();
     const claimant = randomUUID();
     await this.storage.set(key, claimant, { ttlSeconds, ifNotExists: true });
     return (await this.storage.get(key)) === claimant && this.now() < countsUntil ? claimant : undefined;
