@@ -33,7 +33,9 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then -310 KB: FrontMCP's own schemas parse without zod's JIT (#948)
 // Then +620 KB of headroom: Linux CI measures about 0.55 MB more than macOS (25.44 MB there for the 24.9 MB measured
 // here a step before), and macOS measures 23.9 MB here
-const LIVE_HEAP_MAX_BYTES = 24_800_000;
+// Then +100 KB: the sign-in options, callers named with their issuer, and the npm updates with the MCP SDK 2.6.0 (Linux CI
+// measures 24.82 MB)
+const LIVE_HEAP_MAX_BYTES = 24_900_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
