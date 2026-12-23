@@ -232,8 +232,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +838 and +836: production by default, the sign-in, tenant and incremental-grant defaults and the ticket's client
   // Then +510 and +510: the priority of an event's webhook deliveries and the slots reserved for high priority (#2128)
   // Then +98 and +94: the warning about an unused top-level sqlite counts the signed requests kept in it
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_511_099 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_518_292 },
+  // Then +3,225 and +3,225: the MCP SDK 2.6.0 (+3,217), which caps the validation issues of a list and hides extensions
+  // only 2026-07-28 has from older sessions, and lazy-zod defers clone() (+8)
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_514_324 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_521_517 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
