@@ -3964,6 +3964,30 @@ class HelpRunbookSkill extends SkillContext {}
 
 **Automatic fix:** no
 
+## BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every caller is listed what another caller registered with `register_job` or `register_workflow` (`jobs.allowDynamicRegistration`) and runs it. In 2.0 such an entry is its registrant's own, as `update_*` and `remove_*` have it since 1.14: `list_jobs` and `list_workflows` leave it out for anyone else, and `execute_job`, `execute_workflow` and a workflow step that names it answer `JOB_NOT_AUTHORIZED`, as for an entry that does not exist. The registrant is a subject with its issuer and tenant, or the session of an anonymous caller; an entry of an anonymous caller without a session is every anonymous caller's. Another caller lists and runs an entry whose definition declares `execute` rules it passes. A caller keeps at most 100 jobs and 100 workflows registered, all anonymous callers together, and gets `JOB_REGISTRATION_LIMIT` past that; the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Unchanged: entries declared in code or registered by the host without an owner, and who may read or cancel a run. To change: declare a job or workflow several callers share with `@Job` or `@Workflow`, or register it from the host's code with `execute` rules.
+
+**Before:**
+
+```typescript
+// 1.x: one caller registers the workflow, and every caller is listed it and runs it
+const steps = [{ id: 'report', jobName: 'report' }];
+await client.callTool({ name: 'register_workflow', arguments: { name: 'nightly', steps } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a workflow for every caller is declared
+@Workflow({ name: 'nightly', steps: [{ id: 'report', jobName: 'report' }] })
+class NightlyWorkflow {}
+```
+
+**Automatic fix:** no
+
 ## BC2-255: `this.fetch` requests `http` and `https` URLs only
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

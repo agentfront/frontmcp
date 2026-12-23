@@ -670,7 +670,7 @@ Once jobs are registered, the SDK exposes these MCP tools (snake_case per ecosys
 
 Workflows expose a parallel set: `list_workflows`, `execute_workflow`, `get_workflow_status`, `register_workflow`, `update_workflow`, `remove_workflow`. `register_workflow` and `update_workflow` take `startStepsWhenReady` as `@Workflow` does: each step starts as soon as the steps it depends on are done (the default), and `false` runs the ready steps as a batch, as 1.x did (BC2-050).
 
-`register_job` / `register_workflow` take a **raw script string** and register it as an executable job, and `update_job` / `update_workflow` replace a dynamic entry's fields with the ones given (an entry declared in code can't be updated; the entry's `update` rules decide who may, and a caller they deny reads it as unknown). A run already started keeps the definition it started with. Since 1.14 an entry registered at runtime belongs to the caller who registered it (their subject and token issuer, and their tenant under `auth.tenant`, or their session when they are anonymous): only that caller changes it with `update_job` / `update_workflow` or removes it with `remove_job` / `remove_workflow`, and anyone else reads it as unknown, unless the entry declares `update` / `delete` rules they pass. Since 1.7.2 they are not registered unless you opt in:
+`register_job` / `register_workflow` take a **raw script string** and register it as an executable job, and `update_job` / `update_workflow` replace a dynamic entry's fields with the ones given (an entry declared in code can't be updated; the entry's `update` rules decide who may, and a caller they deny reads it as unknown). A run already started keeps the definition it started with. Since 1.14 an entry registered at runtime belongs to the caller who registered it (their subject and token issuer, and their tenant under `auth.tenant`, or their session when they are anonymous): only that caller changes it with `update_job` / `update_workflow` or removes it with `remove_job` / `remove_workflow`, and anyone else reads it as unknown, unless the entry declares `update` / `delete` rules they pass. Since 2.0 it is also listed for, and run by, that caller only: `list_*` leaves it out for anyone else, and `execute_*` and a workflow step that names it answer `JOB_NOT_AUTHORIZED`, unless the entry declares `execute` rules they pass. Without a session to tell anonymous callers apart (a public server on protocol 2026-07-28), what one of them registers is every anonymous caller's. A caller keeps at most 100 jobs and 100 workflows registered, all anonymous callers together (`JOB_REGISTRATION_LIMIT`); the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Since 1.7.2 they are not registered unless you opt in:
 
 ```typescript
 @FrontMcp({ jobs: { enabled: true, allowDynamicRegistration: true } })
@@ -682,13 +682,14 @@ Leave it off unless an agent is genuinely meant to author jobs — with it on, a
 
 The management tools answer each refusal as an `isError` result with its own `_meta.code` and a message the caller reads in production too:
 
-| Code                 | When                                                                                        |
-| -------------------- | ------------------------------------------------------------------------------------------- |
-| `JOB_RUN_NOT_FOUND`  | `get_job_status`, `get_workflow_status` or `cancel_job` with an unknown run (`_meta.runId`) |
-| `JOBS_DISABLED`      | A job or workflow tool imported by hand while jobs are off (`JobsDisabledError`)            |
-| `JOB_ALREADY_EXISTS` | `register_job` / `register_workflow` with a name already taken                              |
-| `JOB_NOT_AUTHORIZED` | A job or workflow that doesn't exist, or that the caller may not touch                      |
-| `INVALID_INPUT`      | `update_*` or `remove_*` of an entry declared in code                                       |
+| Code                     | When                                                                                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JOB_RUN_NOT_FOUND`      | `get_job_status`, `get_workflow_status` or `cancel_job` with an unknown run (`_meta.runId`)                                                    |
+| `JOBS_DISABLED`          | A job or workflow tool imported by hand while jobs are off (`JobsDisabledError`)                                                               |
+| `JOB_ALREADY_EXISTS`     | `register_job` / `register_workflow` with a name already taken                                                                                 |
+| `JOB_REGISTRATION_LIMIT` | `register_job` / `register_workflow` by a caller with 100 of them registered, or an anonymous one when all anonymous callers together have 100 |
+| `JOB_NOT_AUTHORIZED`     | A job or workflow that doesn't exist, or that the caller may not touch                                                                         |
+| `INVALID_INPUT`          | `update_*` or `remove_*` of an entry declared in code                                                                                          |
 
 With `jobs.enabled` off the server registers none of these tools, so a call to one is an unknown tool (`-32602`, `TOOL_NOT_FOUND`).
 

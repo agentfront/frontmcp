@@ -473,20 +473,23 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     expect(status.logs[0]).toContain('attempt 1');
   }, 60_000);
 
-  it('refuses a run of a job an agent registered once its entry is disabled, whoever starts it', async () => {
-    const registered = await callTool(second, await agentToken(), 'register_job', {
+  it('runs a job an agent registered for that agent only, also once its entry is disabled', async () => {
+    const agent = await agentToken();
+    const registered = await callTool(second, agent, 'register_job', {
       name: 'agent-script',
       script: 'return { done: true };',
     });
     expect(registered.json()).toMatchObject({ success: true, jobId: 'agent-script' });
+    const own = await callTool(second, agent, 'execute_job', { name: 'agent-script', background: true });
+    expect(own.json()).toMatchObject({ state: 'pending' });
     const whileLive = await callTool(second, rootToken, 'execute_job', { name: 'agent-script', background: true });
-    expect(whileLive.json()).toMatchObject({ state: 'pending' });
+    expect(whileLive).toBeError('JOB_NOT_AUTHORIZED');
 
     await registry(first, rootToken, { op: 'disable', id: 'platform' });
     await afterStaleness();
 
     const refused = await callTool(second, rootToken, 'execute_job', { name: 'agent-script', background: true });
-    expect(refused).toBeError('WORKLOAD_ENTRY_DISABLED');
+    expect(refused).toBeError('JOB_NOT_AUTHORIZED');
   });
 
   /** The cursors `ledger.changed`'s check() was asked from for subscriptions tagged `tag`, on both instances. */

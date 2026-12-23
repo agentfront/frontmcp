@@ -254,7 +254,7 @@ Find the entries of an area:
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                                                                                    |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                                                                                        |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                           |
-| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                                                                                          |
+| Jobs and workflows                                             | BC2-035, BC2-050, BC2-253                                                                                                                                                                                                                                                                                                 |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                       |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                                                                                          |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259                                                                                                                                                                                                                                                                                        |
@@ -3025,6 +3025,30 @@ App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } })
 ```
 
 **Verify:** the server starts, and a read of each skill's `SKILL.md` answers with its own text.
+
+#### BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-253-a-job-or-workflow-registered-at-runtime-is-listed-for-and-run-by-the-caller-who-registered-it)
+
+**Applies when:** the server sets `jobs.allowDynamicRegistration`, and callers run what another caller registered:
+
+```bash
+rg -n "allowDynamicRegistration|register_job|register_workflow" -g '!node_modules'
+```
+
+**Change:** declare the jobs and workflows several callers share with `@Job` and `@Workflow`. Let other callers run an entry
+your own code registers with an `execute` rule:
+
+```ts
+scope.workflows.registerDynamic({
+  kind: WorkflowKind.DYNAMIC,
+  provide: 'nightly',
+  metadata: { name: 'nightly', steps, permissions: [{ action: 'execute', roles: ['ops'] }] },
+  registeredAt: Date.now(),
+});
+```
+
+**Verify:** each caller is listed the entries it registered and the declared ones, and runs them.
 
 #### BC2-255: `this.fetch` requests `http` and `https` URLs only
 

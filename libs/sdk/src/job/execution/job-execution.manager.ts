@@ -6,7 +6,7 @@ import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { type JobProgressTarget } from '../../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type WorkflowExecutionResult } from '../../common/interfaces/workflow.interface';
-import { type JobInterruptReason, type JobPermission, type JobRunner } from '../../common/metadata/job.metadata';
+import { type JobInterruptReason, type JobRunner } from '../../common/metadata/job.metadata';
 import { FrontMcpContext } from '../../context';
 import {
   JobCancelledError,
@@ -46,12 +46,12 @@ import {
   type JobRunRecorder,
 } from '../job-attempt';
 import { detachedRunContext, jobContextProviders } from '../job-context-providers';
-import { JobPermissionGuard } from '../job-permission.guard';
 import {
   assertRunOwnerLive,
   assertWorkloadCallerLive,
   callerSessionOf,
   jobRunUri,
+  mayUseEntry,
   registrantRefOf,
   runOwnerOf,
   runOwnerRefOf,
@@ -460,8 +460,8 @@ export class JobExecutionManager {
   }
 
   /**
-   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules, and a WAG
-   * caller's entry.
+   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules admit them, they
+   * registered it, for an entry registered at runtime, and a WAG caller's entry is live.
    *
    * Uses the same error for "not authorized" as the tools use for "not found",
    * so a caller cannot enumerate which restricted jobs exist by comparing
@@ -469,10 +469,9 @@ export class JobExecutionManager {
    */
   private async assertMaySubmit(entry: JobEntry | WorkflowEntry, opts: ExecuteJobOptions): Promise<void> {
     const { name } = entry;
-    const permissions: JobPermission[] | undefined = entry.metadata.permissions;
     for (const action of ['create', 'execute'] as const) {
-      if (!(await JobPermissionGuard.check(permissions, action, opts.authInfo, opts.authoritiesContextBuilder))) {
-        this.logger.warn(`Execution of "${name}" denied: caller does not satisfy its ${action} permissions`);
+      if (!(await mayUseEntry(entry, [action], opts))) {
+        this.logger.warn(`Execution of "${name}" denied: the caller may not ${action} it`);
         throw new JobNotAuthorizedError(name);
       }
     }

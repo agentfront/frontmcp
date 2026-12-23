@@ -383,6 +383,7 @@
   "JobKind": "object",
   "JobNotAuthorizedError": "class",
   "JobPermissionGuard": "class",
+  "JobRegistrationLimitError": "class",
   "JobRegistry": "class",
   "JobRunFinishedError": "class",
   "JobRunNotFoundError": "class",

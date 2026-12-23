@@ -2,7 +2,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
-import { JobPermissionGuard } from '../../job/job-permission.guard';
+import { mayUseEntry } from '../../job/job-run-access';
 
 @Tool({
   name: 'list_workflows',
@@ -59,10 +59,8 @@ export default class ListWorkflowsTool extends ToolContext {
   }
 
   private maySee(workflow: WorkflowEntry): Promise<boolean> {
-    return JobPermissionGuard.maySee(
-      workflow.metadata.permissions,
-      this.authInfo,
-      this.scope.authoritiesContextBuilder,
-    );
+    const { authInfo } = this;
+    const { authoritiesContextBuilder } = this.scope;
+    return mayUseEntry(workflow, ['list', 'create', 'execute'], { authInfo, authoritiesContextBuilder });
   }
 }
