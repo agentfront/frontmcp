@@ -22,7 +22,7 @@ import {
   builtInAuthPageHeaders,
   createFederatedAuthSession,
   escapeHtml,
-  grantEndsAt,
+  grantHasEnded,
   grantScopes,
   incrementalAuthRequiresSignIn,
   incrementalAuthTicketOwner,
@@ -846,8 +846,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     // With `requireSignIn` (the default) a ticket asks for a sign-in, unless this browser signed its user in here. It
     // always asks for one once the grant it expands has ended
-    const grantEnded =
-      incrementalTicket?.grantTimes !== undefined && Date.now() > grantEndsAt(incrementalTicket.grantTimes.startedAt);
+    const grantEnded = incrementalTicket?.grantTimes !== undefined && grantHasEnded(incrementalTicket.grantTimes);
     const signsIn =
       grantEnded ||
       (incrementalAuthRequiresSignIn(this.scope.auth?.options) &&

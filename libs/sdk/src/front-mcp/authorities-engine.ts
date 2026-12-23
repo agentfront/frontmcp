@@ -3,10 +3,14 @@ import {
   AuthoritiesEngine,
   AuthoritiesEvaluatorRegistry,
   AuthoritiesProfileRegistry,
+  mayIssuerNameTenant,
+  UNLISTED_TENANT_MESSAGE,
   type AuthoritiesEvaluator,
   type AuthoritiesPolicyMetadata,
   type AuthoritiesScopeMapping,
 } from '@frontmcp/auth';
+
+import { type FrontMcpLogger } from '../common';
 
 /** The authorities engine for `@FrontMcp({ authorities })`: its `profiles` and `evaluators`. */
 export function createAuthoritiesEngine(config: Record<string, unknown>): AuthoritiesEngine {
@@ -23,8 +27,39 @@ export function createAuthoritiesEngine(config: Record<string, unknown>): Author
 
 type ContextBuilderOptions = NonNullable<ConstructorParameters<typeof AuthoritiesContextBuilder>[0]>;
 
-/** What a scope enforces `@FrontMcp({ authorities })` with: the engine, the context builder and the scope mapping. */
-export function authoritiesFromConfig(config: Record<string, unknown>): {
+/** How many pairs of an issuer and a tenant are kept as logged, before they are logged anew. */
+const MAX_LOGGED_TENANTS = 1000;
+
+/**
+ * Whether another issuer than the scope's own may name a tenant, by the scope's auth options. One it may not is logged
+ * once: rules are evaluated many times in a request.
+ */
+function issuerTenantCheck(
+  authOptions: () => object | undefined,
+  logger: Pick<FrontMcpLogger, 'warn'> | undefined,
+): (issuer: string, tenant: string) => boolean {
+  const logged = new Set<string>();
+  return (issuer, tenant) => {
+    if (mayIssuerNameTenant(authOptions(), issuer, tenant)) return true;
+    const pair = JSON.stringify([issuer, tenant]);
+    if (!logged.has(pair)) {
+      if (logged.size >= MAX_LOGGED_TENANTS) logged.clear();
+      logged.add(pair);
+      logger?.warn(`authorities: ${UNLISTED_TENANT_MESSAGE}`, { issuer, tenant });
+    }
+    return false;
+  };
+}
+
+/**
+ * What a scope enforces `@FrontMcp({ authorities })` with: the engine, the context builder and the scope mapping.
+ * `authOptions` are the scope's, which say which tenants another issuer than its own may name.
+ */
+export function authoritiesFromConfig(
+  config: Record<string, unknown>,
+  authOptions: () => object | undefined = () => undefined,
+  logger?: Pick<FrontMcpLogger, 'warn'>,
+): {
   engine: AuthoritiesEngine;
   contextBuilder: AuthoritiesContextBuilder;
   scopeMapping: AuthoritiesScopeMapping | undefined;
@@ -35,6 +70,7 @@ export function authoritiesFromConfig(config: Record<string, unknown>): {
       claimsMapping: config['claimsMapping'] as ContextBuilderOptions['claimsMapping'],
       claimsResolver: config['claimsResolver'] as ContextBuilderOptions['claimsResolver'],
       relationshipResolver: config['relationshipResolver'] as ContextBuilderOptions['relationshipResolver'],
+      mayIssuerNameTenant: issuerTenantCheck(authOptions, logger),
     }),
     scopeMapping: config['scopeMapping'] as AuthoritiesScopeMapping | undefined,
   };

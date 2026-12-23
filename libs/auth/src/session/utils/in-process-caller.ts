@@ -8,6 +8,9 @@ import { scopesFromClaims } from '../../utils/token-scopes.utils';
 import { anonymousCallerClaims } from './auth-token.utils';
 import { detectPrincipal, type AuthPrincipal } from './principal';
 
+/** The `iss` of a caller an in-process client names without one. */
+export const IN_PROCESS_ISSUER = 'direct';
+
 /** The caller an in-process client names: a token, user claims, scopes and extra auth fields, each optional. */
 export interface InProcessCaller {
   token?: string;
@@ -51,9 +54,9 @@ function callerClaims(
   caller: InProcessCaller | undefined,
   sessionId: string,
 ): { sub: string; [claim: string]: unknown } {
-  if (caller?.user) return { iss: 'direct', ...caller.user, sub: caller.user.sub ?? 'direct' };
+  if (caller?.user) return { iss: IN_PROCESS_ISSUER, ...caller.user, sub: caller.user.sub ?? 'direct' };
   const anonymousId = sha256Hex(sessionId).slice(0, 32);
-  return anonymousCallerClaims({ issuer: 'direct', scopes: anonymousScopesOf(options) }, anonymousId);
+  return anonymousCallerClaims({ issuer: IN_PROCESS_ISSUER, scopes: anonymousScopesOf(options) }, anonymousId);
 }
 
 /**

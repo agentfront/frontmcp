@@ -19,6 +19,7 @@ import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
 import type { DpopSigningAlgorithm } from '../dpop/dpop.constants';
 import type { RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
+import type { IssuerTenants } from '../utils/issuer-tenants';
 
 // ============================================
 // SHARED CONFIG INTERFACES
@@ -685,8 +686,8 @@ export interface LoginFieldConfig {
  *
  * - `per-session` (default): every login yields a fresh subject (stateless).
  * - `per-account`: the value of {@link LoginSubjectConfig.fromField} is hashed
- *   into a stable subject so the same account maps to the same `sub`. A login
- *   without that value gets a fresh subject.
+ *   as it was submitted into a stable subject, so the same account maps to the
+ *   same `sub`. A login without that value gets a fresh subject.
  *
  * Applies when {@link LocalAuthOptionsInterface.authenticate} returns no `sub`.
  */
@@ -695,6 +696,12 @@ export interface LoginSubjectConfig {
   fromField?: string;
   /** How the subject is derived. @default 'per-session' */
   strategy?: 'per-session' | 'per-account';
+  /**
+   * With `per-account`, set `true` when `authenticate()` takes a value and its lower-case form for one account (an email,
+   * often): both then get one subject, as in 1.x. A verifier with other rules for what is one account returns `sub`.
+   * @default false: two values that differ in letter case are two accounts
+   */
+  ignoreCase?: boolean;
 }
 
 /**
@@ -1178,6 +1185,17 @@ export interface TransparentAuthOptionsInterface {
    * @default true
    */
   tenantRequired?: boolean;
+  /**
+   * The tenants an issuer other than the server's own may place its users in: a list per issuer, or a function that
+   * answers `true` for a tenant the issuer may name. Such a user's token names no tenant otherwise, neither for `tenant`
+   * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
+   * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
+   * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
+   * ones its ID-JAGs may name.
+   * @default none: only the server's own issuer names tenants
+   */
+  issuerTenants?: IssuerTenants;
   allowAnonymous?: boolean;
   anonymousScopes?: string[];
   publicAccess?: PublicAccessConfig;
@@ -1266,6 +1284,17 @@ export interface LocalAuthOptionsInterface {
    * @default true
    */
   tenantRequired?: boolean;
+  /**
+   * The tenants an issuer other than the server's own may place its users in: a list per issuer, or a function that
+   * answers `true` for a tenant the issuer may name. Such a user's token names no tenant otherwise, neither for `tenant`
+   * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
+   * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
+   * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
+   * ones its ID-JAGs may name.
+   * @default none: only the server's own issuer names tenants
+   */
+  issuerTenants?: IssuerTenants;
   incrementalAuth?: IncrementalAuthConfig;
   /** The connect links of this server: open them only in a browser signed in as their user (default). */
   connect?: ConnectLinkConfig;
@@ -1443,6 +1472,8 @@ export interface RemoteAuthOptionsInterface {
   tenant?: TenantResolver;
   /** With `tenant`, refuse a token whose tenant resolves to nothing (`false`: serve it). See {@link LocalAuthOptionsInterface.tenantRequired}. */
   tenantRequired?: boolean;
+  /** The tenants an issuer other than the provider may name. See {@link LocalAuthOptionsInterface.issuerTenants}. */
+  issuerTenants?: IssuerTenants;
   incrementalAuth?: IncrementalAuthConfig;
   /** The connect links of this server. See {@link LocalAuthOptionsInterface.connect}. */
   connect?: ConnectLinkConfig;

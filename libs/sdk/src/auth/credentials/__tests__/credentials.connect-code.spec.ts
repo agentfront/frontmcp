@@ -11,7 +11,7 @@ import {
   type JsonRpcMessage,
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
+import { codeInputName, disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import {
   App,
   LogLevel,
@@ -35,7 +35,14 @@ class CrmContactTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CrmContactTool] })
+@Tool({ name: 'voucher_status', inputSchema: {}, authProviders: ['confirmationCode'] })
+class VoucherStatusTool extends ToolContext {
+  async execute() {
+    return { voucher: (await this.credentials.get('confirmationCode'))?.secret };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [CrmContactTool, VoucherStatusTool] })
 class DeskApp {}
 
 const warnings: string[] = [];
@@ -58,7 +65,11 @@ describe('the confirmation code of the this.credentials connect page', () => {
   beforeEach(() => authenticate.mockClear());
   afterAll(() => disposeServers(servers));
 
-  async function deskServer(connect: Record<string, unknown> = {}, elicitation = true): Promise<TestFetchServer> {
+  async function deskServer(
+    connect: Record<string, unknown> = {},
+    elicitation = true,
+    overrides: Record<string, unknown> = {},
+  ): Promise<TestFetchServer> {
     const server = await createTestFetchServer({
       info: { name: 'connect-code', version: '1.0.0' },
       apps: [DeskApp],
@@ -68,6 +79,7 @@ describe('the confirmation code of the this.credentials connect page', () => {
         connect: { requireSignedInBrowser: false, ...connect },
         login: { fields: { apiKey: { type: 'password', label: 'CRM key', required: true } } },
         authenticate,
+        ...overrides,
       },
       ...(elicitation && { elicitation: { enabled: true } }),
     } as unknown as FrontMcpConfigInput);
@@ -85,11 +97,12 @@ describe('the confirmation code of the this.credentials connect page', () => {
     token: string,
     elicitation?: Record<string, unknown>,
     retry: Record<string, unknown> = {},
+    name = 'crm_contact',
   ): Promise<JsonRpcMessage> {
     const { message } = await rpc20260728(
       server.handler,
       'tools/call',
-      { name: 'crm_contact', arguments: {}, ...retry },
+      { name, arguments: {}, ...retry },
       {
         headers: { host: HOST, authorization: `Bearer ${token}` },
         ...(elicitation && { capabilities: { elicitation } }),
@@ -105,9 +118,14 @@ describe('the confirmation code of the this.credentials connect page', () => {
   const authUrlOf = (message: JsonRpcMessage) =>
     (message.result?.['_meta'] as { authUrl?: string } | undefined)?.authUrl;
 
+  async function pageOf(server: TestFetchServer, link: string): Promise<string> {
+    const { pathname, search } = new URL(link);
+    return (await httpGet(server.handler, `${pathname}${search}`, HOST)).text();
+  }
+
   async function submit(server: TestFetchServer, link: string, apiKey: string, code: string): Promise<string> {
     const token = new URL(link).searchParams.get('token') ?? '';
-    const form = { token, apiKey, confirmationCode: code };
+    const form = { token, apiKey, [codeInputName(await pageOf(server, link)) ?? '']: code };
     return (await postForm(server.handler, '/oauth/connect', form, HOST)).text();
   }
 
@@ -118,12 +136,11 @@ describe('the confirmation code of the this.credentials connect page', () => {
     const link = params.url ?? '';
     const code = codeOf(params.message);
 
-    const { pathname, search } = new URL(link);
-    const pageHtml = await (await httpGet(server.handler, `${pathname}${search}`, HOST)).text();
+    const pageHtml = await pageOf(server, link);
     const withoutCode = await submit(server, link, 'crm_olivia_0l1v', '');
 
     expect(key).toBe('connect-crm');
-    expect(pageHtml).toContain('name="confirmationCode"');
+    expect(codeInputName(pageHtml)).toBeDefined();
     expect(withoutCode).toContain('The confirmation code does not match this link.');
     expect(authenticate).not.toHaveBeenCalled();
     expect(await submit(server, link, 'crm_olivia_0l1v', code.toLowerCase())).toContain('is now connected');
@@ -132,6 +149,34 @@ describe('the confirmation code of the this.credentials connect page', () => {
       expect.anything(),
     );
     expect((await callContact(server, token)).result?.['structuredContent']).toEqual({ keyEndsWith: '0l1v' });
+  });
+
+  it.each([
+    [
+      'a sign-in field',
+      'crm_contact',
+      { login: { fields: { confirmationCode: { type: 'text', label: 'Voucher', required: true } } } },
+    ],
+    ['the credential', 'voucher_status', { login: undefined }],
+  ])('has an input apart from %s that is itself named confirmationCode', async (_name, tool, overrides) => {
+    const server = await deskServer({}, true, overrides);
+    const [, { params }] = askedOf(await callContact(server, await tokenFor(server, 'vera'), { url: {} }, {}, tool));
+    const link = params.url ?? '';
+    const pageHtml = await pageOf(server, link);
+    const [codeInput, valueInput] = [...pageHtml.matchAll(/<input type="(?:text|password)"[^>]*? name="([^"]+)"/g)].map(
+      ([, inputName]) => inputName,
+    );
+
+    const form = {
+      token: new URL(link).searchParams.get('token') ?? '',
+      [codeInput]: codeOf(params.message),
+      [valueInput]: 'voucher_v3ra',
+    };
+    await postForm(server.handler, '/oauth/connect', form, HOST);
+
+    expect(valueInput).toBe('confirmationCode');
+    expect(authenticate).toHaveBeenCalledTimes(1);
+    expect(authenticate.mock.calls[0][0].fields).toEqual({ confirmationCode: 'voucher_v3ra' });
   });
 
   it('is shown in a form to a client without URL elicitation, before the model gets the link it opens', async () => {

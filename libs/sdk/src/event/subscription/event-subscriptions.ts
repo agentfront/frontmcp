@@ -8,6 +8,7 @@ import {
   type FrontMcpLogger,
 } from '../../common';
 import { type EventsConfig } from '../../common/metadata/event.metadata';
+import { type OwnedSubscription } from '../event-reauthorization';
 import { type EventCallbackVerifier } from './event-callback-verifier';
 import { type EventTerminationError } from './event-subscription-termination';
 import {
@@ -31,6 +32,8 @@ export interface EventSubscriptionsOptions {
   logger: FrontMcpLogger;
   /** Whether owner keys have the caller's tenant: `auth.tenant` is set. */
   keysByTenant?: boolean;
+  /** Whether a subscription still says whose it is (`mayKeepOwner`). @default always */
+  mayKeepOwner?: (subscription: OwnedSubscription) => boolean;
   /** Runs the `events:ended` flow for a subscription that ended; the scope sets it. */
   ended?: (ending: EventSubscriptionEnding) => Promise<unknown>;
 }
@@ -106,11 +109,18 @@ export class EventSubscriptions {
   }
 
   /**
-   * Whether a subscription was stored before its owner key had the tenant (`auth.tenant`): whose tenant owns it is not
-   * known, so it is ended, never served or taken over by a refresh.
+   * Whether a subscription was stored without a tenant that says whose it is: before its owner key had the tenant
+   * (`auth.tenant`), or with one the owner's issuer may not name (`auth.issuerTenants`), so a request of the owner has
+   * it no longer. The same holds for one that does not say whose user an ID-JAG named. It is ended, never served or
+   * taken over by a refresh.
    */
-  isStoredWithoutTenant(record: Pick<EventSubscriptionRecord, 'tenantKeyed'>): boolean {
-    return this.keysByTenant && record.tenantKeyed !== true;
+  isStoredWithoutTenant({
+    tenantKeyed,
+    subscriber,
+    owner,
+  }: Pick<EventSubscriptionRecord, 'tenantKeyed'> & Partial<OwnedSubscription>): boolean {
+    if (this.keysByTenant && tenantKeyed !== true) return true;
+    return subscriber !== undefined && this.options.mayKeepOwner?.({ subscriber, owner }) === false;
   }
 
   /** The identity of a subscription: the same owner, callback, event and arguments always give the same id. */

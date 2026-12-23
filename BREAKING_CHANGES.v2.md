@@ -3595,7 +3595,7 @@ await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a%2Cb
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x the connect page of an `authProvidersVault` provider that declares `connect`, and the one of `this.credentials`, ask for the value only. In 2.0 a link in `local` and `remote` mode opens in the browser its user signed in with (BC2-070). Where no browser binds the links, in `transparent` and `static` mode, and in `local` or `remote` mode with `auth.connect.requireSignedInBrowser: false`, the page now asks for a confirmation code, which only the user is shown: `authProvidersVault.confirmationCode`, and `auth.connect.confirmationCode` for the page of `this.credentials`, are on there unless you set them to `false`. A client that declares URL-mode elicitation shows the code in the message that asks the user to open the page (`... The page asks for this confirmation code: K7QM-2XRA`). A client that shows forms gets the code in a form elicitation first, and the `isError` result with the link once the user accepts it. Both need `elicitation: { enabled: true }` on the server. A client that shows no elicitation, a user who declines, and a task get an `isError` result without a link that says why, so the provider can't be connected there. A host that keeps no sessions (a web `fetch` handler, or `transport.protocol: 'stateless-api'`) doesn't know what a client of protocol 2025-11-25 or older can show, so there only a client of 2026-07-28 is shown the code, and an older one gets no link. `this.credentials.requireConnect()` returns the code of such a link as `confirmation.code`: a tool that answers with the link itself shows the user the code by elicitation, or passes both to `ToolCredentialsRequiredError` (`confirmations`), which a client with URL-mode elicitation is shown; the tool's `authProviders` does this for every client. `confirmation` is not enumerable, so a tool that returns, spreads or logs the whole answer leaves the code out: never return or log `confirmation` itself. The server says at startup when its links need a code and elicitation is not enabled or `transport.protocol` is `'stateless-api'`, and when `confirmationCode: false` leaves unbound links without one. Unchanged: links bound to a signed-in browser ask for no code unless `authProvidersVault.confirmationCode` is `true`; the single use, the five attempts and the ten-minute lifetime of a link. To change: set `elicitation: { enabled: true }` on such a server whose users connect their own credentials; where its clients show no elicitation, or older clients reach a host without sessions, set `authProvidersVault: { confirmationCode: false }`, or `auth: { connect: { requireSignedInBrowser: false, confirmationCode: false } }` for `this.credentials`, and treat each unused link as a secret of its user.
+In 1.x the connect page of an `authProvidersVault` provider that declares `connect`, and the one of `this.credentials`, ask for the value only. In 2.0 a link in `local` and `remote` mode opens in the browser its user signed in with (BC2-070). Where no browser binds the links, in `transparent` and `static` mode, and in `local` or `remote` mode with `auth.connect.requireSignedInBrowser: false`, the page now asks for a confirmation code, which only the user is shown: `authProvidersVault.confirmationCode`, and `auth.connect.confirmationCode` for the page of `this.credentials`, are on there unless you set them to `false`. A client that declares URL-mode elicitation shows the code in the message that asks the user to open the page (`... The page asks for this confirmation code: K7QM-2XRA`). A client that shows forms gets the code in a form elicitation first, and the `isError` result with the link once the user accepts it. Both need `elicitation: { enabled: true }` on the server. A client that shows no elicitation, a user who declines, and a task get an `isError` result without a link that says why, so the provider can't be connected there. A host that keeps no sessions (a web `fetch` handler, or `transport.protocol: 'stateless-api'`) doesn't know what a client of protocol 2025-11-25 or older can show, so there only a client of 2026-07-28 is shown the code, and an older one gets no link. `this.credentials.requireConnect()` returns the code of such a link as `confirmation.code`: a tool that answers with the link itself shows the user the code by elicitation, or throws `ToolCredentialsRequiredError` with both (`confirmations`) from `execute()`: the client is then asked as for a provider in the tool's `authProviders`. An action of the Skilled OpenAPI plugin whose `authProviders` credential is missing does this. `confirmation` is not enumerable, so a tool that returns, spreads or logs the whole answer leaves the code out: never return or log `confirmation` itself. The server says at startup when its links need a code and elicitation is not enabled or `transport.protocol` is `'stateless-api'`, and when `confirmationCode: false` leaves unbound links without one. Unchanged: links bound to a signed-in browser ask for no code unless `authProvidersVault.confirmationCode` is `true`; the single use, the five attempts and the ten-minute lifetime of a link. To change: set `elicitation: { enabled: true }` on such a server whose users connect their own credentials; where its clients show no elicitation, or older clients reach a host without sessions, set `authProvidersVault: { confirmationCode: false }`, or `auth: { connect: { requireSignedInBrowser: false, confirmationCode: false } }` for `this.credentials`, and treat each unused link as a secret of its user.
 
 **Before:**
 
@@ -3624,7 +3624,7 @@ auth: { mode: 'local', connect: { requireSignedInBrowser: false, confirmationCod
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.x each refresh in `local` and `remote` mode returns a refresh token that lasts 30 days, however long ago the user signed in. In 2.0 the refresh tokens of one sign-in end 90 days after it: each one still lasts 30 days, and none lasts longer than its grant. A refresh after that answers `400 invalid_grant`, as for any expired refresh token, and an MCP client then starts a sign-in, which starts a new grant. An app added without a sign-in (`incrementalAuth`, in the browser its user signed in with or with `requireSignIn: false`) stays in the grant it adds to, and its link asks for a sign-in once that grant has ended. A refresh token stored before the upgrade counts from when it was issued, so no user signs in again because of the upgrade. New: the access tokens of a sign-in name when the user signed in as `auth_time` (epoch seconds, RFC 9068), which `this.auth.principal.authTime` reads, where the server knows it. In `local` mode that is the sign-in on this server, or the `auth_time` among the `claims` of `authenticate()` when it is a number and not later. In `remote` mode, and where a linked provider names the user, it is the provider's `auth_time` (ID token or userinfo), without `forwardClaims`; a provider that sends none leaves the claim out. The tokens refreshed from a refresh token of 1.x have no `auth_time` until the user signs in again. An earlier `auth_time` does not shorten the grant, whose own start the tokens name in `frontmcp_grant_start`, a claim only the server writes. From `@frontmcp/auth`: `GRANT_MAX_AGE_MS`, `grantEndsAt()`, `grantTimesOf()` and `GrantTimes`, as `grantTimes` on the code and refresh token records. Unchanged: an access token lasts an hour, also one issued just before its grant ends; the tokens of `client_credentials` and of `assertionGrants`, which have no refresh token; the tokens of an upstream provider. To change: nothing for a client that starts a sign-in on `invalid_grant`. A client that runs unattended uses the `client_credentials` grant or `auth.assertionGrants` instead of a person's refresh token.
+In 1.x each refresh in `local` and `remote` mode returns a refresh token that lasts 30 days, however long ago the user signed in. In 2.0 the refresh tokens of one sign-in end 90 days after it: each one still lasts 30 days, and none lasts longer than its grant. A refresh after that answers `400 invalid_grant`, as for any expired refresh token, and an MCP client then starts a sign-in, which starts a new grant. An app added without a sign-in (`incrementalAuth`, in the browser its user signed in with or with `requireSignIn: false`) stays in the grant it adds to, and its link asks for a sign-in once that grant has ended, as does an authorization code redeemed after the end (`400 invalid_grant`). A refresh token stored before the upgrade counts from when it was issued, so no user signs in again because of the upgrade. New: the access tokens of a sign-in name when the user signed in as `auth_time` (epoch seconds, RFC 9068), which `this.auth.principal.authTime` reads, where the server knows it. In `local` mode that is the sign-in on this server, or the `auth_time` among the `claims` of `authenticate()` when it is a number and not later. In `remote` mode, and where a linked provider names the user, it is the provider's `auth_time` (ID token or userinfo), without `forwardClaims`; a provider that sends none leaves the claim out. The tokens refreshed from a refresh token of 1.x have no `auth_time` until the user signs in again. An earlier `auth_time` does not shorten the grant, whose own start the tokens name in `frontmcp_grant_start`, a claim only the server writes. From `@frontmcp/auth`: `GRANT_MAX_AGE_MS`, `grantEndsAt()`, `grantHasEnded()`, `grantTimesOf()` and `GrantTimes`, as `grantTimes` on the code and refresh token records. Unchanged: an access token lasts an hour, also one issued just before its grant ends; the tokens of `client_credentials` and of `assertionGrants`, which have no refresh token; the tokens of an upstream provider. To change: nothing for a client that starts a sign-in on `invalid_grant`. A client that runs unattended uses the `client_credentials` grant or `auth.assertionGrants` instead of a person's refresh token.
 
 **Before:**
 
@@ -3756,6 +3756,112 @@ await fetch(url, { method: tool.metadata.method, headers, body: JSON.stringify(b
 // 2.0
 const { url, method, headers, body, rawBody } = buildRequest(tool, input, security, baseUrl);
 await fetch(url, { method, headers, body }); // rawBody: the object, list or text the body was written from
+```
+
+**Automatic fix:** no
+
+## BC2-240: In a rule, `user.sub` of another issuer's user names the issuer too
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x `user.sub` in a rule of `authorities` is the subject alone, whichever issuer named the user. In 2.0 it is the subject for a user of the server's own issuer, and `issuer-principal:<encoded issuer>:<subject>` for a user another issuer named: one of `providerConfig.additionalIssuers`, any issuer with `verifyIssuer: false`, a provider that signs users in in local mode, or an additional issuer of a remote provider. A token without an `iss`, which `verifyIssuer: false` accepts, names a user of an issuer without a name: `issuer-principal::<subject>`, with `''` as the issuer. It is the name that `userId` rate limits and approvals use for the same user. The `userSub` a `relationshipResolver` gets, `ctx.user.sub` in a guard or a custom evaluator, and what `audience.sub` of an event or a channel message is compared with are the same value. So are `createdBy.sub`, the subject in the audit log and what `registry.admins` compares, for an admin of the WAG registry whom another issuer named. New beside it: `user.subject`, the subject alone, and `user.principalIssuer`, the other issuer (`undefined` for the server's own users). `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth` builds the value. The targeting of `@frontmcp/plugin-feature-flags` gets the same value as `userId` for such a user. A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out the one it names: with the subject alone, the server's own user, and no longer that subject of another issuer. Unchanged: rules on a server with one issuer, which a server in local mode that signs users in with `providers` is not, also with one entry there; `claims.*` and `{ fromClaims }`, which read the token as it is, so a rule on `claims.sub` needs one on `claims.iss` beside it when the server accepts several issuers; `this.auth.user.sub`. To change: where a rule, a relationship or a flag is meant for a user of another issuer, name that user with `qualifiedSubject()`, or compare `user.subject` together with `user.principalIssuer`. In a rule that leaves a user out, name the user of each issuer the same way, or compare `user.subject` to leave the subject out whoever named it.
+
+**Before:**
+
+```typescript
+// 1.x: subject 1042 of any issuer the server accepts
+auth: { mode: 'transparent', provider: IDP, providerConfig: { additionalIssuers: [PARTNER] } },
+authorities: { attributes: { match: { 'user.sub': '1042' } } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the server's own user 1042, or the partner's
+authorities: { attributes: { match: { 'user.sub': '1042' } } }
+authorities: { attributes: { match: { 'user.sub': qualifiedSubject('1042', { issuer: PARTNER }) } } }
+```
+
+**Automatic fix:** no
+
+## BC2-241: `auth.issuerTenants` lists the tenants another issuer may name
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x the tenant of a caller is the one its token names (`auth.tenant`, or `claimsMapping.tenantId` for `user.tenantId` in a rule), whichever issuer named the user. In 2.0 that holds for the server's own issuer. Another issuer (one of `providerConfig.additionalIssuers`, any with `verifyIssuer: false`, a provider that signs users in in local mode) places its users only in the tenants listed for it in the new `auth.issuerTenants`: a list per issuer, or a function `(issuer, tenant) => boolean`. Both take the tenant as the server reads it, which for an `auth.tenant` function is the value it returns. For a token without an `iss`, which `verifyIssuer: false` accepts, only a function can say so, with `''` as the issuer. A token of such an issuer that names another tenant is read as one that names none: with `auth.tenant` it is refused with a 401, unless `tenantRequired: false` serves the caller without a tenant, and `user.tenantId` is `undefined` in rules. So a rule that leaves a tenant out (`neq`, `notIn`, `not`) or asks for none (`exists: false`) admits that caller, as it admits one whose token names no tenant. The event publish endpoint answers them with a 403, unless `events.publishEndpoint.crossTenant` grants them. The server log names the issuer and the tenant that is not listed. An `id-jag` entry of `assertionGrants` lists its tenants itself, and `auth.tenant` may read the tenant of its access token from another claim than `tenant`, such as `email`: when that is a tenant the entry does not list, the token endpoint answers `invalid_grant`. The provider of remote mode names the server's own users, in any tenant unless its entry lists some. A webhook event subscription stored with a tenant that its owner's issuer may not name ends the next time it would be served, with the `terminated` message a revoked access sends, and its owner subscribes again. In transparent mode, so does one that 1.x stored for an in-process caller whose auth info names an `iss` other than the server's: it is read as that issuer's until its owner subscribes again. Unchanged: the server's own issuer; `claims.*` in rules, which read the token as it is. To change: list the tenants of each additional issuer, and of each provider that signs users in in local mode. Beside a rule that leaves a tenant out, ask for one (`user.tenantId` with `exists: true`), or for the server's own users (`user.principalIssuer` with `exists: false`). When an issuer may name every tenant, such as a gateway that signs new tokens for the users of your provider, say so with a function.
+
+**Before:**
+
+```typescript
+// 1.x: a token of the partner names any tenant
+auth: {
+  mode: 'transparent',
+  provider: IDP,
+  tenant: 'org_id',
+  providerConfig: { additionalIssuers: [PARTNER] },
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the partner's users belong to globex; its tokens for other tenants get a 401
+auth: {
+  mode: 'transparent',
+  provider: IDP,
+  tenant: 'org_id',
+  providerConfig: { additionalIssuers: [PARTNER] },
+  issuerTenants: { [PARTNER]: ['globex'] },
+}
+```
+
+**Automatic fix:** no
+
+## BC2-242: `login.subject` with `per-account` hashes the value as it was submitted
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `login.subject: { strategy: 'per-account', fromField }` makes the `sub` of a login from the lower-case form of the field's value, so two values that differ in letter case only are one account. In 2.0 it takes the value as it was submitted. An account whose value has a capital letter gets a new `sub` at its next sign-in: what the server and your tools keep under the old one is not found under the new one. The refresh tokens issued before keep the old `sub` until they end. New: `login.subject.ignoreCase: true` makes the `sub` from the lower-case form, as 1.x does, for a value that `authenticate()` accepts in any letter case, such as an email address. Unchanged: accounts whose value has no capital letter, the `sub` that `authenticate()` returns, `per-session`, and the built-in email page. To change: for a field where letter case makes no difference, set `ignoreCase: true`, which keeps every `sub`. For an API key, a token or another value where it does, change nothing in code, and move what your tools keep for the accounts with capital letters. When an account may be typed in other ways too, return its `sub` from `authenticate()`.
+
+**Before:**
+
+```typescript
+// 1.x: 'Dana' and 'dana' are one account
+login: { subject: { fromField: 'username', strategy: 'per-account' } },
+```
+
+**After:**
+
+```typescript
+// 2.0: two accounts
+login: { subject: { fromField: 'username', strategy: 'per-account' } },
+// one account, with the sub of 1.x
+login: { subject: { fromField: 'username', strategy: 'per-account', ignoreCase: true } },
+```
+
+**Automatic fix:** no
+
+## BC2-243: A server whose apps sign users in in several ways names each caller with the issuer
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-approval`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-cache` | **Category:** change | **Severity:** medium
+
+In 1.x a caller of the scope's own issuer is kept under the subject alone, also on a server with `splitByApp` (or standalone apps) whose apps each have an `auth` of their own, except in the per-user stores of BC2-224. In 2.0, on a server whose scopes sign users in in more than one way, the issuer of the scope's sign-in is part of every key: the `session` credentials of `authProvidersVault`, `this.secureStore` and `this.credentials` without a session, what CodeCall keeps per caller (runs, stored results, budgets), the handles of the results plugin, the grants and requests of the approval plugin, `userId` and `caller` rate limits, the remembered consent and the approved clients of `rememberConsent`. Tasks, idempotency keys, questions, job runs, the memory of the Remember plugin and the entries of the cache plugin already have the issuer of the user's token; for a user whom an in-process client (`create()`, `connect()`, `createDirect()`) or `auth.stdio` names without an issuer, they have the one of the app's sign-in there. The approval plugin's `userId`, in records and in webhook requests, is `issuer-principal:<encoded issuer>:<subject>` there. The request names that issuer as `authInfo.extra.signInIssuer`. Entries 1.x wrote under the subject alone are not read on such a server, and there is no migration: they end with their TTL, users approve and consent once again, and counters start anew. Unchanged: a server with one sign-in, whatever the number of its apps, and one whose other scopes are public or static; apps that set the same `local.issuer` share their users, as one sign-in does. The same issuer and subject are one caller at every app of the server, so an app that accepts an issuer verifies its tokens with the keys of that issuer. To change: nothing in code. A webhook that reads the `userId` of an approval, and a grant made through the store, use `approvalUserId(sub, { principalIssuer, tenant })` with the issuer of the app's sign-in.
+
+**Before:**
+
+```typescript
+// 1.x: the approvals of 'user-1' of either app are under 'user-1'
+@App({ id: 'crm', auth: { mode: 'transparent', provider: CRM_IDP } }) class Crm {}
+@App({ id: 'erp', auth: { mode: 'transparent', provider: ERP_IDP } }) class Erp {}
+@FrontMcp({ splitByApp: true, apps: [Crm, Erp] })
+```
+
+**After:**
+
+```typescript
+// 2.0: under the issuer of each app's sign-in and 'user-1'
+approvalUserId('user-1', { principalIssuer: CRM_IDP }); // the user of crm
+approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
 ```
 
 **Automatic fix:** no

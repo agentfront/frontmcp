@@ -211,7 +211,9 @@ flow runs a credential gate **before** `execute()`:
    created there.
 4. The client retries the tool call — the gate now passes and `execute()` runs.
 
-A tool that throws `ToolCredentialsRequiredError` itself, or passes it to `this.fail()`, gets the same answer. A
+A tool that throws `ToolCredentialsRequiredError` itself, or passes it to `this.fail()`, gets the same answer. For a
+page that asks for a confirmation code it passes `confirmations: { [provider]: { url, code } }`, and a client that shows
+forms is shown the code first; on 2026-07-28 the retry that answers that form doesn't run `execute()` again. A
 resource or prompt that raises it is asked the same way with URL-mode elicitation, and otherwise answers JSON-RPC
 `-32003` with the same `data`. Any other method (a list hook, `completion/complete`) answers `-32003` on 2026-07-28,
 which has no `input_required` there, and `-32042` to a URL-mode client on a 2025-11-25 session. A task stores the `isError` result: a stored outcome can't ask the client.

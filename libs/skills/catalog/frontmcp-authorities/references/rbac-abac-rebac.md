@@ -109,12 +109,45 @@ ABAC evaluates conditions against a context envelope containing `user`, `claims`
 
 The evaluation context has four top-level namespaces:
 
-| Prefix     | Content                                                                               | Example Path                               |
-| ---------- | ------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `user.*`   | Resolved user info (`sub`, `roles`, `permissions`, `claims`, `tenantId`, `principal`) | `user.sub`, `user.roles`, `user.principal` |
-| `claims.*` | Raw JWT claims                                                                        | `claims.org_id`, `claims.email`            |
-| `input.*`  | Tool, agent and event subscription arguments, as the input schema parses them         | `input.tenantId`, `input.projectId`        |
-| `env.*`    | Runtime environment variables                                                         | `env.NODE_ENV`, `env.REGION`               |
+| Prefix     | Content                                                                                                             | Example Path                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `user.*`   | Resolved user info (`sub`, `subject`, `principalIssuer`, `roles`, `permissions`, `claims`, `tenantId`, `principal`) | `user.sub`, `user.roles`, `user.principal` |
+| `claims.*` | Raw JWT claims                                                                                                      | `claims.org_id`, `claims.email`            |
+| `input.*`  | Tool, agent and event subscription arguments, as the input schema parses them                                       | `input.tenantId`, `input.projectId`        |
+| `env.*`    | Runtime environment variables                                                                                       | `env.NODE_ENV`, `env.REGION`               |
+
+### Users of Another Issuer
+
+A subject names a person only within the issuer that named it. For a user of the server's own issuer, `user.sub` is the subject. For a user another issuer named (one of `providerConfig.additionalIssuers`, any with `verifyIssuer: false`, a provider that signs users in in local mode, or the identity provider of an ID-JAG), it is `issuer-principal:<encoded issuer>:<subject>` (since 2.0, BC2-240), so a rule or a relationship for `1042` is about the server's own user alone:
+
+```typescript
+import { qualifiedSubject } from '@frontmcp/auth';
+
+const partnerUser = qualifiedSubject('1042', { issuer: 'https://partner.example.com' });
+// 'issuer-principal:https%3A%2F%2Fpartner.example.com:1042'
+
+authorities: {
+  attributes: {
+    conditions: [{ path: 'user.sub', op: 'in', value: ['1042', partnerUser] }];
+  }
+}
+```
+
+A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out only the user it names. Name that user of every issuer the server accepts, or compare `user.subject` to leave the subject out whoever named it:
+
+```typescript
+{ path: 'user.sub', op: 'notIn', value: ['1042', partnerUser] }
+{ path: 'user.subject', op: 'neq', value: '1042' }
+```
+
+`user.subject` is the subject alone, and `user.principalIssuer` the other issuer (`undefined` for the server's own users, and `''` for a token without an `iss`, which `verifyIssuer: false` accepts: `issuer-principal::1042`). `claims.*` and `{ fromClaims }` read the token as it is, so a rule on `claims.sub` needs one on `claims.iss` beside it when the server accepts several issuers. The same holds for a server-level tool that apps with sign-ins of their own share under `splitByApp`: `user.sub` is the subject at each app.
+
+The tenant works the same way: `user.tenantId` is a tenant another issuer named only when `auth.issuerTenants` lists it for that issuer (BC2-241; the server log names one that is not listed), while a claim such as `claims.org_id` is what the token says, whoever issued it. A rule that leaves a tenant out (`neq`, `notIn`, `not`), or asks for none (`exists: false`), admits a caller whose tenant is not listed, as it admits one whose token names no tenant. Put a condition beside it that asks for a tenant, or for the server's own users:
+
+```typescript
+{ path: 'user.tenantId', op: 'exists', value: true }
+{ path: 'user.principalIssuer', op: 'exists', value: false }
+```
 
 ### Simple Match
 
@@ -281,6 +314,7 @@ const myRelationshipResolver: RelationshipResolver = {
     userSub: string,
     ctx: AuthoritiesEvaluationContext,
   ): Promise<boolean> {
+    // userSub is ctx.user.sub: the subject, with its issuer for a user of another issuer
     // Example: query SpiceDB / OpenFGA / your database
     const result = await spiceDb.checkPermission({
       subject: { object: { objectType: 'user', objectId: userSub } },

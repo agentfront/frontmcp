@@ -16,7 +16,12 @@ import {
   type EventDeliveryTarget,
 } from '../delivery/event-outbox';
 import { eventOutboundTargetOptions } from '../event-outbound';
-import { reauthorizeSubscriber, reauthorizeWorkloadOwner, type EventReauthorization } from '../event-reauthorization';
+import {
+  namedSubscriber,
+  reauthorizeSubscriber,
+  reauthorizeWorkloadOwner,
+  type EventReauthorization,
+} from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import {
   accessRevokedError,
@@ -265,7 +270,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
 
   /** The owner's WAG entry; after a wait for it, once `reauthorizeEveryMs` passed, the event's own checks too. */
   private async checkAccess(subscription: EventSubscriptionRecord): Promise<EventReauthorization> {
-    const { subscriber } = subscription;
+    const subscriber = namedSubscriber(this.scope, subscription);
     const now = Date.now();
     const isDue = now - subscription.lastAuthorizedAt > this.events.config.subscriptions.reauthorizeEveryMs;
     const waited = this.input.delivery.ownerWaitSince !== undefined;

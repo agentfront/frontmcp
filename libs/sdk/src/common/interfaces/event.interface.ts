@@ -15,6 +15,8 @@ export type EventCtorArgs = ExecutionContextBaseArgs & {
 export interface EventSubscriber {
   sub: string;
   iss?: string;
+  /** The issuer that named `sub`, when it is not the server's own (`authInfo.extra.principalIssuer`). */
+  principalIssuer?: string;
   tenantId?: string;
   roles: string[];
   permissions: string[];
@@ -79,7 +81,7 @@ export type EventReference<Payload = Record<string, unknown>> =
 
 /** Narrows a published event to the subscriptions of some owners, before `match()` runs. */
 export interface EventAudience {
-  /** The owner's subject, or one of several. */
+  /** The owner's subject, or one of several: `qualifiedSubject(sub, { issuer })` for a user of another issuer. */
   sub?: string | string[];
   /** The owner's tenant, or one of several. */
   tenantId?: string | string[];

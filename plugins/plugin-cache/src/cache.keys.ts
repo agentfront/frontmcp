@@ -208,8 +208,8 @@ function tagGenerationKey(tag: string): string {
 function verifiedIssuerOf(authInfo: unknown): string | undefined {
   const info = authInfo as Partial<Record<string, unknown>> | undefined;
   const tokenIssuer = resolvePrincipal(info).claims['iss'];
-  const principalIssuer = (info?.['extra'] as { principalIssuer?: unknown } | undefined)?.principalIssuer;
-  const issuer = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', principalIssuer);
+  const { principalIssuer, signInIssuer } = (info?.['extra'] ?? {}) as Record<string, unknown>;
+  const issuer = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', principalIssuer, signInIssuer);
   return issuer.length > 0 ? issuer : undefined;
 }
 

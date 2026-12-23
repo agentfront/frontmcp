@@ -817,8 +817,8 @@ A build (`frontmcp build`) reads the server without opening the approval store o
 opened them.
 
 **Whose approvals.** A caller's approvals belong to its `sub`. A caller whose token comes from another issuer than the
-server's own (transparent mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`) is named by issuer and
-subject, `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the
+server's own (transparent mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`), and every caller of a
+server whose apps sign users in in more than one way (BC2-243), is named by issuer and subject, `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the
 same `sub` at two issuers never shares grants, denials, pending requests or CodeCall review grants. That id is the
 `userId` of its records and of webhook and recheck requests; `approvalUserId(sub, { principalIssuer, tenant })` builds
 it for a grant through the store. An own-issuer `sub` that itself starts with `principal:`, `issuer-principal:` or
@@ -1405,6 +1405,11 @@ class CustomFlagServer {}
 - `launchdarkly` -- LaunchDarkly integration. Requires `launchdarkly-node-server-sdk` package.
 - `unleash` -- Unleash integration. Requires `unleash-client` package.
 - `custom` -- Provide your own adapter instance (`adapterInstance`, required) implementing the `FeatureFlagAdapter` interface. Its optional `initialize()` runs before the server serves and `destroy()` when the server is disposed, as for the built-in adapters (up to 1.9.1 neither was called).
+
+Each adapter evaluates a flag for the `userId` of the caller: the subject of its token, and for a user of another issuer
+than the server's own (`providerConfig.additionalIssuers`, `verifyIssuer: false`, a provider in local mode)
+`issuer-principal:<encoded issuer>:<subject>`, which `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth` builds
+for a rule at the flag service (since 2.0, BC2-240). `userIdResolver` names the user another way.
 
 ### A flag flip updates connected clients
 

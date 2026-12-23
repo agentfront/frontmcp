@@ -43,6 +43,17 @@ describe('subjectIssuerOf', () => {
     expect(subjectIssuerOf('https://a.example', 'https://a.example/')).toBe('https://a.example');
     expect(subjectIssuerOf('https://a.example/', 'https://a.example')).toBe('https://a.example/');
   });
+
+  it.each(['', 'direct'])("names an own user whose claims have iss '%s' with the scope's sign-in", (iss) => {
+    expect(subjectIssuerOf(iss, undefined, 'https://desk.example')).toBe('https://desk.example');
+    expect(subjectIssuerOf(iss, undefined)).toBe(iss);
+    expect(subjectIssuerOf(iss, 'https://partner.example', 'https://desk.example')).toBe('https://partner.example');
+  });
+
+  it('keeps the issuer the claims name, and the empty name of an issuer that gave none', () => {
+    expect(subjectIssuerOf('https://a.example', undefined, 'https://desk.example')).toBe('https://a.example');
+    expect(subjectIssuerOf('', '', 'https://desk.example')).toBe('');
+  });
 });
 
 describe('issuerSubjectKey', () => {

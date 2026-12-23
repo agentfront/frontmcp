@@ -19,7 +19,12 @@ import { EventNotRegisteredError } from '../../errors';
 import { type RegisteredServer } from '../../notification/notification.service';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
-import { hasReauthorization, reauthorizeSubscriber, reauthorizeWorkloadOwner } from '../event-reauthorization';
+import {
+  hasReauthorization,
+  namedSubscriber,
+  reauthorizeSubscriber,
+  reauthorizeWorkloadOwner,
+} from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { type BufferedEvent } from '../poll/event-buffer';
 import {
@@ -173,8 +178,9 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     // One stored before owner keys had the tenant (`auth.tenant`) is ended, so its owner subscribes again
     const served: EventSubscriptionRecord[] = [];
     for (const subscription of loaded) {
-      if (!subscriptions.isStoredWithoutTenant(subscription)) served.push(subscription);
-      else await this.terminate(subscription, accessRevokedError(subscription.dialect));
+      if (!subscriptions.isStoredWithoutTenant(subscription)) {
+        served.push({ ...subscription, subscriber: namedSubscriber(this.scope, subscription) });
+      } else await this.terminate(subscription, accessRevokedError(subscription.dialect));
     }
     this.state.set('subscriptions', served);
   }

@@ -20,6 +20,7 @@ import {
   federatedAuthConfigSchema,
   flatRemoteProviderFields,
   incrementalAuthConfigSchema,
+  issuerTenantsSchema,
   localDcrConfigSchema,
   localSigningConfigSchema,
   principalResolverSchema,
@@ -88,6 +89,8 @@ const sharedAuthFields = {
   tenant: tenantResolverSchema.optional(),
   // With `tenant`, refuse a verified token whose tenant resolves to nothing (default true)
   tenantRequired: z.boolean().optional(),
+  // The tenants an issuer other than the server's own may place its users in
+  issuerTenants: issuerTenantsSchema.optional(),
   incrementalAuth: incrementalAuthConfigSchema.optional(),
   connect: connectLinkConfigSchema.optional(),
   /**
@@ -161,6 +164,7 @@ export const loginConfigSchema = z.object({
     .object({
       fromField: z.string().optional(),
       strategy: z.enum(['per-session', 'per-account']).optional(),
+      ignoreCase: z.boolean().optional(),
     })
     .optional(),
 });

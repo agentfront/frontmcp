@@ -56,6 +56,11 @@ export interface EventSubscriptionRecord {
   principalKey: string;
   /** The owner as the server knew them at the last `events/subscribe`. */
   subscriber: EventSubscriber;
+  /**
+   * Who named the owner at the last `events/subscribe`: the issuer, when it is not the server's own. Absent on one
+   * stored before this field.
+   */
+  owner?: { principalIssuer?: string };
   eventName: string;
   arguments: Record<string, unknown>;
   /** The canonical JSON of `arguments`. */

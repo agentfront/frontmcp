@@ -358,6 +358,9 @@ names only the `vaultRef`, and the server decides where its credential comes fro
   with `_meta: { code: 'TOOL_CREDENTIALS_REQUIRED', tool, providers, authUrl }`. The error's own message, which
   reaches workflow errors and the audit log, never holds the link. A caller who isn't signed in gets
   `signInRequired: true` and no `authUrl`, since no link works before sign-in.
+  Where the page asks for a confirmation code (`auth.connect.requireSignedInBrowser: false`), the client shows the user
+  the code: with the page it is asked to open, or in a form before the model gets the link. A client that shows neither
+  gets no link, and the text says so. Set `elicitation: { enabled: true }`.
   Nothing is sent to the API.
 - A mapped `vaultRef` never falls back to `credentials`, to a resolver, or to another caller's credential. A
   `vaultRef` listed in both `credentials` and `authProviders` is refused at startup with `VaultRefListedTwiceError`,

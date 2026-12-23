@@ -237,10 +237,13 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,736 and +1,736: the confirmation code of a connect page shown for `this.credentials` too, and an answer
   // without a link that says why (BC2-228)
   // Then +369 and +369: a token names when its grant started, and an "authorize this app" ticket carries it (BC2-229)
+  // Then +1,353 and +1,356: a caller named with the issuer of its sign-in (`signInIssuer`), in rules too, and the tenants
+  // another issuer may name (`issuerTenants`) (BC2-240, BC2-241, BC2-243)
+  // Then +1,422 and +1,426: a call shows the confirmation code of a refusal its tool threw, with 1,024 bytes to spare
   // Then +3,225 and +3,225: the MCP SDK 2.6.0 (+3,217), which caps the validation issues of a list and hides extensions
   // only 2026-07-28 has from older sessions, and lazy-zod defers clone() (+8)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_518_998 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_526_191 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_521_773 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_528_973 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

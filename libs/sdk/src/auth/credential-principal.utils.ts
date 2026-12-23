@@ -1,4 +1,4 @@
-import { tenantOf, type CredentialPrincipal } from '@frontmcp/auth';
+import { principalIssuerOf, tenantOf, type CredentialPrincipal } from '@frontmcp/auth';
 
 import { resolveIssuer } from '../common/utils/issuer-subject.utils';
 import type { FrontMcpContext } from '../context/frontmcp-context';
@@ -14,9 +14,7 @@ export function principalOfAuthInfo(
 ): CredentialPrincipal {
   const issuer = resolveIssuer(authInfo);
   const tenantId = tenantOf(authInfo);
-  const tokenPrincipalIssuer = authInfo?.extra?.['principalIssuer'];
-  const principalIssuer =
-    typeof tokenPrincipalIssuer === 'string' && tokenPrincipalIssuer !== '' ? tokenPrincipalIssuer : userStoreIssuer;
+  const principalIssuer = principalIssuerOf(authInfo) ?? userStoreIssuer;
   return {
     sub,
     ...(issuer && { issuer }),

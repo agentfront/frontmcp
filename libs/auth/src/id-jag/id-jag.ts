@@ -158,11 +158,9 @@ export class IdJagVerifier {
     return { entry: found.entry, position: found.position };
   }
 
-  /** Whether `entry` may name `tenant`: one it lists, or any when it is the only `id-jag` entry and lists none. */
+  /** Whether `entry` may name `tenant`: one it lists. */
   private mayNameTenant(entry: IdJagGrantEntry, tenant: unknown): boolean {
-    if (!nonEmpty(tenant)) return false;
-    if (entry.tenants !== undefined) return entry.tenants.includes(tenant);
-    return this.idJagEntries.length === 1;
+    return nonEmpty(tenant) && entry.tenants?.includes(tenant) === true;
   }
 
   private async keysOf(entry: IdJagGrantEntry, position: number): Promise<JWTVerifyGetKey> {
