@@ -363,6 +363,7 @@
   "IpNotAllowedError": "class",
   "IpRejectedError": "class",
   "isCalledToolError": "function",
+  "isOtherCaller": "function",
   "JOB_WORKER_MARKER": "string",
   "JobAlreadyExistsError": "class",
   "JobsDisabledError": "class",
