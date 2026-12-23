@@ -3890,6 +3890,27 @@ const text = <ContentView content={greetingSource} />; // its source
 
 **Automatic fix:** no
 
+## BC2-245: A remote app's circuit breaker counts the failures of the remote
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every tool call of a remote app (`App.remote()`) that fails counts for the app's circuit breaker, for its health (`/readyz`) and for the reconnect that follows three failures in a row, whatever the remote answered. In 2.0 the calls count that the remote itself fails: an HTTP 5xx answer, or no answer (a timeout, a lost connection) while the gateway's own check of the remote, a `tools/list`, fails too. A call it answers with another HTTP status, such as 401, 403, 404 or 429, or with a JSON-RPC error, one that runs past `timeout` while the remote works, and one that is not sent because it has no credentials or the remote does not list the tool, fail for their caller alone. A JSON-RPC error is not tried again either, whatever its message says; in 1.x a message with a word such as `timeout` or `network` was. A caller's own session (`remoteAuth` mode `forward` or `mapped`) that the remote ended is opened again by the caller's next call, and the sessions of others stay open. To change: where a monitor or a test waits for `REMOTE_CIRCUIT_OPEN` after refused calls, let the remote answer with a 5xx, or watch the refusals (`REMOTE_AUTH_ERROR`, `REMOTE_TOOL_EXECUTION_ERROR`). Verify: `rg -n "REMOTE_CIRCUIT_OPEN|getCircuitBreakerStatus" -g '!node_modules'` finds no check that refused calls open the circuit.
+
+**Before:**
+
+```typescript
+// 1.x: after 5 calls in a row that the remote answers with HTTP 403, the next call of the app
+{ "isError": true, "_meta": { "code": "REMOTE_CIRCUIT_OPEN" } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the next call reaches the remote; 5 calls in a row that end with HTTP 503 open the circuit
+```
+
+**Automatic fix:** no
+
 ## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

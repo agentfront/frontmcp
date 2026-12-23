@@ -8,6 +8,7 @@ export {
   isTransientError,
   isConnectionError,
   isAuthError,
+  isRemoteFailure,
   remoteHttpFailureOf,
   type RemoteHttpFailure,
   type RetryOptions,
