@@ -183,8 +183,9 @@ Type resolution for setup steps:
 | `deployment.userConfig.X.type: 'directory'` override | `directory`           |
 | `deployment.userConfig.X.type: 'file'` override      | `file`                |
 
-Secrets: defaults are stripped when `sensitive: true` so tokens never appear
-in the manifest.
+Secrets: the default of an entry with `sensitive: true`, set in its setup step or
+in `userConfig`, is left out of the manifest, and the build warns. The person who
+installs the bundle types the value.
 
 Unsupported: `showWhen` / `next` branching — MCPB forms are flat; the
 generator logs a warning and renders every step unconditionally.
