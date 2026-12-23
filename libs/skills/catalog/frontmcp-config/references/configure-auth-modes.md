@@ -208,9 +208,10 @@ to an MCP client the operator did not list, FrontMCP shows its own approval page
 once the IdP returns: the client's name, the host its code returns to, the host of
 its client ID metadata document, and "Not listed by this server". Approve sends
 the code to the client; Deny sends it `error=access_denied`. The approval is kept
-per user and client (in `tokenStorage`) while `consent.rememberConsent` holds (the
-default), so each user is asked once per client; with `consent.enabled` the tool
-consent screen is the approval. List the clients you know by their metadata
+per user (and tenant, with `auth.tenant`), client and host the code returns to (in
+`tokenStorage`) while `consent.rememberConsent` holds (the default), so each user is
+asked once for the three; every loopback address counts as one host. With
+`consent.enabled` the tool consent screen is the approval. List the clients you know by their metadata
 document URL in `cimd.trustedClientIds` to skip the page for them. A client
 registered through `/oauth/register` can't be listed: its users approve it once.
 Up to 1.13 remote mode sent any client its code right after the IdP's sign-in.

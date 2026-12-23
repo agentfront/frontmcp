@@ -24,6 +24,7 @@ import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
   completeCurrentProvider,
+  consentDestinationOf,
   consentRecordUser,
   escapeHtml,
   getNextProvider,
@@ -76,7 +77,7 @@ import { oauthBasePath } from '../../flows/flow.http-path';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
-import { LocalPrimaryAuth, validateAuthorizationIssuer } from '../instances/instance.local-primary-auth';
+import { LocalPrimaryAuth, validateAuthorizationIssuer, type UserInfo } from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -86,6 +87,7 @@ import {
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
   signedInOwnerOf,
+  signedInTenantOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -947,7 +949,15 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     // Stable user for rememberConsent — the minted token's `userSub`, with the issuer that named it.
     const rememberConsent = consentConfig?.rememberConsent ?? true;
-    const consentUser = this.rememberedUserOf(session, userSub);
+    const customClaims = this.tokenClaimsOf(session);
+    const signedIn = {
+      sub: userSub,
+      subjectIssuer,
+      subjectOrigin,
+      email: session.userInfo.email,
+      name: session.userInfo.name,
+    };
+    const consentUser = this.rememberedUserOf(session, signedIn, customClaims);
     const canRemember = consentEnabled && rememberConsent;
 
     // Remote mode shows no page before the provider: the client is approved here, or on the consent screen.
@@ -963,7 +973,11 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // (new tool appeared); otherwise render the screen fresh (keep the session).
       if (!consent?.consentSubmitted) {
         if (canRemember) {
-          const remembered = await localAuth.consentStore.get(consentUser, session.clientId);
+          const remembered = await localAuth.consentStore.get(
+            consentUser,
+            session.clientId,
+            consentDestinationOf(session.redirectUri),
+          );
           if (remembered) {
             const seen = new Set(remembered.seenToolIds);
             const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -1030,6 +1044,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           consentToRemember = {
             ...consentRecordUser(consentUser),
             clientId: session.clientId,
+            destination: consentDestinationOf(session.redirectUri),
             selectedToolIds: submitted,
             seenToolIds: availableToolIds,
             updatedAt: Date.now(),
@@ -1052,14 +1067,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
-    const customClaims = this.tokenClaimsOf(session);
-    const signedIn = {
-      sub: userSub,
-      subjectIssuer,
-      subjectOrigin,
-      email: session.userInfo.email,
-      name: session.userInfo.name,
-    };
     const signedInOwner = signedInOwnerOf(localAuth, this.rawInput.request, signedIn, session.scopes, {
       audience: session.resource,
       consentMetadata: {
@@ -1164,12 +1171,24 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. An own
-   * user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   * Who remembered consent and approvals belong to: the subject, with its tenant (`auth.tenant`), and with its issuer
+   * unless that is the server's own. An own user has the issuer of the scope's sign-in on a server with several, whose
+   * apps may share the token storage.
    */
-  private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
-    const otherIssuer = this.getLocalAuth().otherSubjectIssuer(this.subjectIssuerOf(session, userSub));
-    return rememberedConsentUser({ sub: userSub, subjectIssuer: otherIssuer ?? this.scope.signInIssuer });
+  private rememberedUserOf(
+    session: FederatedAuthSession,
+    user: UserInfo,
+    customClaims: Record<string, unknown> | undefined,
+  ): UserStoreOwner {
+    const localAuth = this.getLocalAuth();
+    return rememberedConsentUser({
+      sub: user.sub,
+      subjectIssuer: localAuth.otherSubjectIssuer(user.subjectIssuer) ?? this.scope.signInIssuer,
+      tenantId: signedInTenantOf(localAuth, this.rawInput.request, user, session.scopes, {
+        audience: session.resource,
+        consentMetadata: { customClaims },
+      }),
+    });
   }
 
   /** The issuer that named `userSub`, when a provider of this sign-in named it. */
@@ -1193,7 +1212,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   ): Promise<boolean> {
     if (submitted || !this.asksClientApproval(session)) return false;
     try {
-      return !remember || !(await this.getLocalAuth().clientApprovalStore.get(user, session.clientId));
+      const approvals = this.getLocalAuth().clientApprovalStore;
+      return !remember || !(await approvals.get(user, session.clientId, consentDestinationOf(session.redirectUri)));
     } catch (err) {
       this.logger.warn('Client approval: the approval store failed', err);
       return true;
@@ -1213,6 +1233,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       await this.getLocalAuth().clientApprovalStore.set({
         ...consentRecordUser(user),
         clientId: session.clientId,
+        destination: consentDestinationOf(session.redirectUri),
         selectedToolIds: [],
         seenToolIds: [],
         updatedAt: Date.now(),

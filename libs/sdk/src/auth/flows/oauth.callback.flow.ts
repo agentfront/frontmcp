@@ -15,6 +15,7 @@ import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
   checkIncrementalSignIn,
+  consentDestinationOf,
   consentRecordUser,
   createFederatedAuthSession,
   escapeHtml,
@@ -74,7 +75,7 @@ import {
   getConfiguredProviders,
   renderFederatedStep,
 } from '../federated-steps';
-import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -85,6 +86,7 @@ import {
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
   signedInOwnerOf,
+  signedInTenantOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -739,7 +741,10 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       );
       return;
     }
-    const consentUser = userSub ? this.rememberedUserOf(localAuth, userSub, subjectIssuer) : undefined;
+    const consentUser = userSub
+      ? this.rememberedUserOf(localAuth, { sub: userSub, subjectIssuer, subjectOrigin, email, name }, pendingAuth)
+      : undefined;
+    const consentDestination = consentDestinationOf(pendingAuth.redirectUri);
 
     let finalSelectedTools = availableToolIds;
     // True when a remembered selection lets us skip the consent screen entirely
@@ -748,9 +753,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     let rememberSkip = false;
 
     // Step 0 (rememberConsent): on a first visit (no submission yet), consult the
-    // remembered record for this (user, client).
+    // remembered record for this user, client and destination.
     if (consentGateApplies && rememberConsent && consentUser && !consentSubmitted && selectedTools === undefined) {
-      const remembered = await localAuth.consentStore.get(consentUser, pendingAuth.clientId);
+      const remembered = await localAuth.consentStore.get(consentUser, pendingAuth.clientId, consentDestination);
       if (remembered) {
         const seen = new Set(remembered.seenToolIds);
         const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -840,7 +845,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         return;
       }
 
-      // Persist the selection so a later login for the same (user, client) can
+      // Persist the selection so a later login for the same user, client and destination can
       // reuse it (rememberConsent). `seenToolIds` records the full offered set so
       // a newly-added tool re-prompts instead of being silently granted. No PII
       // is stored — only the opaque subject, client id, and tool ids.
@@ -849,6 +854,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
           await localAuth.consentStore.set({
             ...consentRecordUser(consentUser),
             clientId: pendingAuth.clientId,
+            destination: consentDestination,
             selectedToolIds: submitted,
             seenToolIds: availableToolIds,
             updatedAt: Date.now(),
@@ -1280,12 +1286,23 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. An
-   * own user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   * Who remembered consent belongs to: the subject, with its tenant (`auth.tenant`), and with the issuer that named it
+   * unless that is the server's own. An own user has the issuer of the scope's sign-in on a server with several, whose
+   * apps may share the token storage.
    */
-  private rememberedUserOf(localAuth: LocalPrimaryAuth, userSub: string, subjectIssuer?: string): UserStoreOwner {
-    const issuer = localAuth.otherSubjectIssuer(subjectIssuer) ?? this.scope.signInIssuer;
-    return rememberedConsentUser({ sub: userSub, subjectIssuer: issuer });
+  private rememberedUserOf(
+    localAuth: LocalPrimaryAuth,
+    user: UserInfo,
+    pendingAuth: PendingAuthorizationRecord,
+  ): UserStoreOwner {
+    return rememberedConsentUser({
+      sub: user.sub,
+      subjectIssuer: localAuth.otherSubjectIssuer(user.subjectIssuer) ?? this.scope.signInIssuer,
+      tenantId: signedInTenantOf(localAuth, this.rawInput.request, user, pendingAuth.scopes, {
+        audience: pendingAuth.resource,
+        consentMetadata: { customClaims: this.state.customClaims },
+      }),
+    });
   }
 
   /**

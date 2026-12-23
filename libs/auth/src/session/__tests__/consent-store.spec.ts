@@ -10,6 +10,7 @@ import { createNamespacedStorage, MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { credentialUserOwner } from '../../utils/credential-user-owner';
 import {
+  consentDestinationOf,
   consentRecordKey,
   consentRecordUser,
   InMemoryConsentStore,
@@ -39,6 +40,12 @@ describe('consentRecordKey', () => {
     expect(consentRecordKey('a:b%c', 'https://client.example/meta')).toBe(
       'consent:a%3Ab%25c:https://client.example/meta',
     );
+  });
+
+  it("names the place the client's code goes to before the client", () => {
+    const key = consentRecordKey('user-1', 'client-1', 'https://desk.example:8443');
+
+    expect(key).toBe('consent:user-1:https%3A//desk.example%3A8443:client-1');
   });
 
   it('names a user of another issuer by issuer and subject, in a family no subject alone reaches', () => {
@@ -121,6 +128,20 @@ function runConsentStoreContract(name: string, makeStore: () => Promise<ConsentS
       expect((await store.get('a', 'b:c'))?.selectedToolIds).toEqual(['second']);
     });
 
+    it("keeps a record for each place the client's code goes to", async () => {
+      const [desk, web] = ['loopback', 'https://web.example'];
+      await store.set(makeRecord({ destination: desk, selectedToolIds: ['desk'] }));
+
+      expect(await store.get('user-1', 'client-1', web)).toBeNull();
+      expect(await store.get('user-1', 'client-1')).toBeNull();
+      await store.set(makeRecord({ destination: web, selectedToolIds: ['web'] }));
+      expect((await store.get('user-1', 'client-1', desk))?.selectedToolIds).toEqual(['desk']);
+      expect((await store.get('user-1', 'client-1', web))?.selectedToolIds).toEqual(['web']);
+      await store.delete('user-1', 'client-1', desk);
+      expect(await store.get('user-1', 'client-1', desk)).toBeNull();
+      expect(await store.get('user-1', 'client-1', web)).not.toBeNull();
+    });
+
     it('deletes a record', async () => {
       await store.set(makeRecord());
       await store.delete('user-1', 'client-1');
@@ -162,6 +183,20 @@ runConsentStoreContract('StorageConsentStore (memory adapter)', async () => {
   return new StorageConsentStore(adapter);
 });
 
+describe('consentDestinationOf', () => {
+  it.each([
+    ['http://127.0.0.1:5555/cb', 'loopback'],
+    ['http://localhost:61234/callback', 'loopback'],
+    ['https://Web.example/cb?x=1', 'https://web.example'],
+    ['https://web.example:8443/other', 'https://web.example:8443'],
+    ['cursor://anysphere.cursor/callback', 'cursor://anysphere.cursor'],
+    ['com.example.app:/callback', 'com.example.app://'],
+    ['not a uri', 'not a uri'],
+  ])('reads %s as %s', (redirectUri, destination) => {
+    expect(consentDestinationOf(redirectUri)).toBe(destination);
+  });
+});
+
 describe('rememberedConsentUser', () => {
   const OWN = 'https://idp.example';
   const PARTNER = 'https://partner.example';
@@ -177,6 +212,15 @@ describe('rememberedConsentUser', () => {
 
     expect(partnerUser).toEqual(credentialUserOwner({ sub: 'user-1', principalIssuer: PARTNER }));
     expect(consentRecordKey(partnerUser, 'client-a')).not.toBe(consentRecordKey('user-1', 'client-a'));
+  });
+
+  it('is the subject with its tenant, and with the issuer that is not the own one', () => {
+    const inAcme = rememberedConsentUser({ sub: 'user-1', subjectIssuer: OWN, ownIssuer: OWN, tenantId: 'acme' });
+
+    expect(inAcme).toEqual(credentialUserOwner({ sub: 'user-1', tenantId: 'acme' }));
+    expect(rememberedConsentUser({ sub: 'user-1', subjectIssuer: PARTNER, tenantId: 'acme' })).toEqual(
+      credentialUserOwner({ sub: 'user-1', issuer: PARTNER, tenantId: 'acme' }),
+    );
   });
 
   it('names a user an issuer named with its issuer when the server has no issuer of its own (local mode)', () => {

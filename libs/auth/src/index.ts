@@ -259,6 +259,7 @@ export {
   // Remembered Consent Store
   InMemoryConsentStore,
   StorageConsentStore,
+  consentDestinationOf,
   consentRecordKey,
   consentRecordOwner,
   consentRecordUser,
