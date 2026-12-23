@@ -5,7 +5,10 @@ import * as vm from 'node:vm';
 const { mcpSdkImports, onFirstReadSource, withDeferredValues } = require('../../esbuild.mcp-sdk.js') as {
   mcpSdkImports: import('esbuild').Plugin;
   onFirstReadSource: (load: string) => string;
-  withDeferredValues: (source: string, deferred: { schemas?: string[]; values?: string[] }) => string;
+  withDeferredValues: (
+    source: string,
+    deferred: { schemas?: string[]; values?: string[]; builders?: string[]; schemaReaders?: boolean },
+  ) => string;
 };
 
 const MODULE = [
@@ -58,6 +61,85 @@ describe('withDeferredValues', () => {
 
   it('fails the build when a deferred value is never read', () => {
     expect(() => withDeferredValues('const UNUSED = 1;\nexports.x = 2;', { values: ['UNUSED'] })).toThrow(/never read/);
+  });
+});
+
+describe('withDeferredValues: builders and schemaReaders', () => {
+  // As @modelcontextprotocol/core 2.6.0 writes them: functions that replace a method of the schema they return, and
+  // schemas whose initializer calls a method lazy-zod answers by building the schema
+  const SCHEMAS = [
+    'function limitIssues(schema) {',
+    '\tschema._zod.run = () => "limited";',
+    '\treturn schema;',
+    '}',
+    'function arrayOf(item) {',
+    '\treturn limitIssues(zod.array(item));',
+    '}',
+    'const NumberSchema = zod.any().meta({ type: "number" });',
+    'const ObjectSchema = zod.any().overwrite((value) => value);',
+    'const SpreadSchema = zod.array({ ...NumberSchema.shape });',
+    'const NamesSchema = arrayOf("name");',
+    'const PlainSchema = zod.array("plain");',
+    'exports.schemas = { NumberSchema, ObjectSchema, SpreadSchema, NamesSchema, PlainSchema };',
+  ].join('\n');
+
+  function loadSchemas(source: string) {
+    const reads: string[] = [];
+    const schema = (kind: string) => {
+      const internals: { run?: () => string } = {};
+      const read = (name: string) => reads.push(`${kind}.${name}`);
+      return {
+        get _zod() {
+          read('_zod');
+          return internals;
+        },
+        get shape() {
+          read('shape');
+          return {};
+        },
+        meta() {
+          read('meta');
+          return this;
+        },
+        overwrite() {
+          read('overwrite');
+          return this;
+        },
+      };
+    };
+    const exports = {} as { schemas: Record<string, unknown> };
+    const deferred = (build: () => unknown) => ({ build });
+    vm.runInNewContext(source, {
+      exports,
+      zod: { any: () => schema('any'), array: () => schema('array') },
+      require: () => ({ __frontmcpDeferredSchema: deferred }),
+    });
+    return { reads, schemas: exports.schemas };
+  }
+
+  it('build no schema when the module loads, and a builder changes its schema when it is built', () => {
+    const original = loadSchemas(SCHEMAS);
+    const deferred = loadSchemas(withDeferredValues(SCHEMAS, { builders: ['limitIssues'], schemaReaders: true }));
+
+    expect(original.reads).toEqual(['any.meta', 'any.overwrite', 'any.shape', 'array._zod']);
+    expect(deferred.reads).toEqual([]);
+    const { NamesSchema, ObjectSchema, PlainSchema } = deferred.schemas as Record<string, { build?: () => unknown }>;
+    expect(PlainSchema.build).toBeUndefined();
+    expect(ObjectSchema.build).toBeDefined();
+    const built = NamesSchema.build?.() as { _zod: { run: () => string } };
+    expect(built._zod.run()).toBe('limited');
+  });
+
+  it('fails the build when the SDK no longer declares a builder it defers', () => {
+    expect(() => withDeferredValues(SCHEMAS, { builders: ['countIssues'] })).toThrow(
+      /no longer declares countIssues\(\)/,
+    );
+  });
+
+  it('fails the build when no schema of the module reads another one', () => {
+    expect(() => withDeferredValues('const PlainSchema = zod.string();', { schemaReaders: true })).toThrow(
+      /drop schemaReaders/,
+    );
   });
 });
 

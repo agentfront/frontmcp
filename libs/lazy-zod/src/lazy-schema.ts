@@ -32,11 +32,15 @@ export class LazyZodSchema {
     if (materialize) this._materialize = materialize;
   }
 
-  /** Materialize (and memoize) the underlying real zod schema, then drop the factory and what it captured. */
+  /**
+   * Materialize (and memoize) the underlying real zod schema, then drop the factory and what it captured. A factory may
+   * return a stand-in, as `lazyZ(() => z.object({ ... }))` does: the schema is the one that stand-in builds.
+   */
   materialize(): ZodTypeAny {
     const factory = this._materialize;
     if (factory) {
-      this._resolved = this.build(factory);
+      const built = this.build(factory);
+      this._resolved = (built as { [LAZY_TARGET]?: LazyZodSchema })[LAZY_TARGET]?.materialize() ?? built;
       this._materialize = undefined;
     }
     return this._resolved as ZodTypeAny;

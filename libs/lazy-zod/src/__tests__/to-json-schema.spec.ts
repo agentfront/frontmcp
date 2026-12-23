@@ -1,4 +1,4 @@
-import { eagerZ, toJSONSchema, z } from '../index';
+import { eagerZ, internalZ, lazyZ, toJSONSchema, z } from '../index';
 
 type JsonObject = Record<string, unknown>;
 
@@ -70,6 +70,20 @@ describe('toJSONSchema (lazy-aware)', () => {
     const second = toJSONSchema(schema);
 
     expect(second).toEqual(first);
+  });
+
+  it.each([
+    ['z', z],
+    ['internalZ', internalZ],
+  ])('converts a lazyZ schema whose factory returns a schema of %s', (_name, Z) => {
+    const shape = () => Z.object({ tags: Z.array(Z.object({ id: Z.string() })).optional() });
+    const lazy = lazyZ(shape);
+
+    const expected = toJSONSchema(shape());
+    expect(toJSONSchema(lazy)).toEqual(expected);
+    expect(toJSONSchema(z.object({ field: lazy.optional() }))).toMatchObject({
+      properties: { field: { type: 'object', properties: { tags: { type: 'array' } } } },
+    });
   });
 
   it('still converts plain (already-real) zod schemas', () => {
