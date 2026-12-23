@@ -268,6 +268,8 @@ skillsConfig: {
 
 Memory cache is the default; for multi-pod deployments use Redis or another supported provider.
 
+`/llm.txt` and `/llm_full.txt` are kept. A kept document is served only while everything it prints (the skills' text, the tools and their schemas) is still what this server would print, so a changed skill shows at once. Each server of a process has its own cache. Servers that share a Redis need a `keyPrefix` each (default `frontmcp:skills:<scope id>:cache:`): with the same one they replace each other's documents, and none is ever reused.
+
 ## Audit Log
 
 `skillsConfig.audit` enables a tamper-evident, hash-chained audit log of skill action executions (authority pass / authority fail / HTTP success / HTTP failure phases). Records are signed and chained so that any later mutation breaks verification.

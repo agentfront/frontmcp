@@ -228,23 +228,6 @@ export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
   );
 }
 
-/** The names of the tools whose `enabled` is off by a static switch, sorted: what a cached document must still match. */
-export function toolsSwitchedOff(scope: SkillToolSwitchesScope): string[] {
-  const off = [...firstToolsByName(scope.tools?.getTools(true) ?? []).values()].filter((tool) => {
-    const switches = switchesOf(scope, 'tools', tool);
-    return (Array.isArray(switches) ? switches : [switches]).some((one) => one === false);
-  });
-  return off.map((tool) => tool.name).sort();
-}
-
-/** Whether a tool's `enabled` has a source, whose answer can change per request or over time. */
-export function hasToolSwitchSources(scope: SkillToolSwitchesScope): boolean {
-  return (scope.tools?.getTools(true) ?? []).some((tool) => {
-    const switches = switchesOf(scope, 'tools', tool);
-    return (Array.isArray(switches) ? switches : [switches]).some((one) => typeof one === 'object' && one !== null);
-  });
-}
-
 /** `loaded` with `names` moved from its available tools to its missing ones, and named in its warning. */
 function withToolsMissing<T extends LoadedSkillTools>(loaded: T, names: string[]): T {
   if (names.length === 0) return loaded;
