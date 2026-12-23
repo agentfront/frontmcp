@@ -244,9 +244,9 @@ export class McpClientService {
     // Update status
     this.updateConnectionStatus(appId, 'connecting');
 
+    const requestScopes = createRemoteRequestScopes();
     try {
       const headers = await this.connectionHeaders(request);
-      const requestScopes = createRemoteRequestScopes();
       this.requireStatelessForCallerIdentity(request);
       // Protocol 2026-07-28 remotes are stateless and have no `initialize`, so
       // the upstream SDK client cannot drive them. When selected (or discovered
@@ -254,7 +254,7 @@ export class McpClientService {
       // presents the same surface to everything downstream.
       const connection2026 = await this.tryConnect2026(request, headers, requestScopes);
       if (connection2026) {
-        this.connections.set(appId, connection2026);
+        this.storeConnection(appId, connection2026);
         await this.discoverCapabilities(appId);
         this.startCapabilityRefresh(appId, request);
         this.startHealthCheck(appId);
@@ -279,7 +279,7 @@ export class McpClientService {
       };
 
       // Store connection
-      this.connections.set(appId, connection);
+      this.storeConnection(appId, connection);
 
       // Discover capabilities
       await this.discoverCapabilities(appId);
@@ -301,9 +301,17 @@ export class McpClientService {
 
       return connection;
     } catch (error) {
+      // A connection already stored keeps its scopes until it is closed or replaced
+      if (this.connections.get(appId)?.requestScopes !== requestScopes) requestScopes.unregister();
       this.updateConnectionStatus(appId, 'error', error as Error);
       throw new RemoteConnectionError(appId, url, error as Error);
     }
+  }
+
+  /** Keeps `connection` as the remote's own, in place of one that was lost. */
+  private storeConnection(appId: string, connection: McpClientConnection): void {
+    this.connections.get(appId)?.requestScopes.unregister();
+    this.connections.set(appId, connection);
   }
 
   /**
@@ -343,6 +351,7 @@ export class McpClientService {
       return;
     }
 
+    connection.requestScopes.unregister();
     try {
       await connection.client.close();
     } catch (error) {
@@ -1009,14 +1018,17 @@ export class McpClientService {
     callerHeaders: Record<string, string>,
     authInfo: Partial<AuthInfo> | undefined,
   ): Promise<McpClientConnection> {
-    const requestScopes = createRemoteRequestScopes();
     const headers = await this.connectionHeaders(request);
+    const requestScopes = createRemoteRequestScopes();
     const { client, transport } = await withRemoteRequestHeaders(
       requestScopes,
       callerHeaders,
       () => this.openSessionClient(request, headers, requestScopes),
       authInfo,
-    );
+    ).catch((error: unknown) => {
+      requestScopes.unregister();
+      throw error;
+    });
     this.logger.debug(`Opened an upstream session of ${request.appId} for one caller`);
     return {
       client,
@@ -1033,6 +1045,8 @@ export class McpClientService {
   private async closeCallerSession(appId: string, session: CallerSession): Promise<void> {
     try {
       const connection = await session.connection;
+      // The end request below can still use it
+      connection.requestScopes.unregister();
       const transport = connection.transport as { terminateSession?: () => Promise<void> } | undefined;
       const ending = withRemoteRequestHeaders(connection.requestScopes, session.headers, async () => {
         await transport?.terminateSession?.();

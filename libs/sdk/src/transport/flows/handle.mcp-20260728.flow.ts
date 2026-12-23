@@ -22,7 +22,7 @@ import {
   type LoggingLevel,
   type SubscriptionFilter,
 } from '@frontmcp/protocol';
-import { runRequestExclusive } from '@frontmcp/utils';
+import { captureRequest } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
@@ -39,7 +39,6 @@ import {
   type StdioRequestOrigin,
 } from '../../common';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
-import { FrontMcpContextStorage } from '../../context';
 import { HttpMethodNotAllowedError } from '../../errors';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
@@ -320,27 +319,21 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
   }
 
   /**
-   * Re-enter this request's `FrontMcpContext` for work deferred past the flow.
+   * Re-enter this request for work deferred past the flow.
    *
    * A streamed response is drained by the renderer after the flow has unwound,
    * so anything that runs there has lost the AsyncLocalStorage scope. Capturing
-   * the context here and re-entering it keeps every context-dependent API
+   * the request here and re-entering it keeps every context-dependent API
    * (`notify`, `progress`, `elicit`, provider resolution) behaving identically
    * whether the response was buffered or streamed.
    */
   private buildContextRunner(): (fn: () => Promise<void>) => Promise<void> {
-    // Both the context and the storage are resolved NOW, while the stage is
-    // still inside the AsyncLocalStorage scope. Reading them lazily from inside
-    // the generator would find no active context and silently drop it.
-    const context = this.tryGetContext();
-    if (!context) return (fn) => fn();
-
-    const storage = this.scope.providers.get(FrontMcpContextStorage);
+    // Captured NOW, while the stage is still inside the request: inside the
+    // generator it would be the request of whoever drains the response.
+    const request = captureRequest();
     // The deferred work runs after this request's turn ended, so in a browser build without
     // AsyncContext it takes a turn of its own (a no-op on Node and Workers).
-    return async (fn) => {
-      await runRequestExclusive(() => storage.runWithContext(context, fn));
-    };
+    return (fn) => request.start(fn);
   }
 
   /**

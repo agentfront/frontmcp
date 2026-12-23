@@ -19,9 +19,10 @@
  */
 
 import { type AuthInfo } from '@frontmcp/protocol';
-import { AsyncLocalStorage, randomUUID } from '@frontmcp/utils';
+import { createRequestStore, randomUUID } from '@frontmcp/utils';
 
 import { Provider } from '../common/decorators';
+import { type ScopeEntry } from '../common/entries/scope.entry';
 import { ProviderScope } from '../common/metadata';
 import { ServerRequestTokens } from '../common/tokens';
 import { getRequestBaseUrl } from '../common/utils/path.utils';
@@ -36,7 +37,7 @@ import { parseTraceContext } from './trace-context';
  * This is the ONLY place where the storage is created.
  * Access should be through DI, not through static imports.
  */
-const frontmcpContextStorage = new AsyncLocalStorage<FrontMcpContext>();
+const frontmcpContextStorage = createRequestStore<FrontMcpContext>();
 
 /**
  * The bindings object (a Cloudflare Worker's `env`) of a request: `context`'s, else that of the
@@ -96,8 +97,15 @@ export class FrontMcpContextStorage {
    * @returns Result of the callback
    */
   run<T>(args: FrontMcpContextArgs, fn: () => T | Promise<T>): T | Promise<T> {
-    const context = new FrontMcpContext(this.withServerConfig(args));
-    return frontmcpContextStorage.run(context, fn);
+    return frontmcpContextStorage.run(this.createContext(args), fn);
+  }
+
+  /**
+   * A new FrontMcpContext with the server's defaults, for work that enters it more than once.
+   * @internal
+   */
+  createContext(args: FrontMcpContextArgs): FrontMcpContext {
+    return new FrontMcpContext(this.withServerConfig(args));
   }
 
   /**
@@ -248,5 +256,14 @@ export class FrontMcpContextStorage {
     const current = this.getStoreOrThrow();
     current.updateAuthInfo(authInfo);
     return fn();
+  }
+}
+
+/** The context storage of `scope`; undefined for a scope without one (a bare test scope). */
+export function contextStorageOf(scope: ScopeEntry): FrontMcpContextStorage | undefined {
+  try {
+    return scope.providers.get(FrontMcpContextStorage);
+  } catch {
+    return undefined;
   }
 }
