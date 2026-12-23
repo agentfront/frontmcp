@@ -3911,6 +3911,32 @@ In 1.x every tool call of a remote app (`App.remote()`) that fails counts for th
 
 **Automatic fix:** no
 
+## BC2-246: sendElicitationResult answers a failed tool with the tool's own error result
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A client without elicitation answers a tool's question with the `sendElicitationResult` tool, which runs the tool again. In 1.x a tool that then fails is answered with a text of its own, `Error re-invoking <tool>: <message>`. In 2.0 `sendElicitationResult`, and the call that waited for the answer, get the error result that a call of the tool gives when it fails: the same text, `_meta.code` and `errorId`. A custom elicitation store carries that result: `publishFallbackResult()` gets it as `result` beside `success: false`, and `error` is its text. To change: where a client or a test looks for `Error re-invoking`, check `isError` and `_meta.code`. Verify: `rg -n "Error re-invoking" -g '!node_modules'` finds nothing.
+
+**Before:**
+
+```typescript
+// 1.x: the tool asked, got its answer and failed
+{ "isError": true, "content": [{ "type": "text", "text": "Error re-invoking desk.close: The ticket is still open." }] }
+```
+
+**After:**
+
+```typescript
+// 2.0: the error result of any call of the tool
+{
+  "isError": true,
+  "content": [{ "type": "text", "text": "The ticket is still open." }],
+  "_meta": { "code": "TICKET_OPEN", "errorId": "err_4f0c2a9b1d3e5f67", "timestamp": "2026-12-23T10:00:00.000Z" }
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

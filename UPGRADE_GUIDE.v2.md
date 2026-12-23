@@ -242,7 +242,7 @@ Find the entries of an area:
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256                                                                                                                                                                                                                                           |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                          |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                                                                                                                                                 |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                                                                                                                                         |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246                                                                                                                                                                                                                |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263                                                                                                                                                                                                                                           |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260                                                                                                                                                                                                                |
@@ -3001,6 +3001,23 @@ remote.answerWith(new Response(null, { status: 503 }));
 Watch refused calls by their own codes, `REMOTE_AUTH_ERROR` and `REMOTE_TOOL_EXECUTION_ERROR`.
 
 **Verify:** five calls the remote answers with HTTP 403 leave the app's other tools callable, and `/readyz` stays 200.
+
+#### BC2-246: sendElicitationResult answers a failed tool with the tool's own error result
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-246-sendelicitationresult-answers-a-failed-tool-with-the-tools-own-error-result)
+
+**Applies when:** tools ask with `this.elicit()`, clients without elicitation use them, and a client, a prompt or a test reads the error text:
+`rg -n "Error re-invoking" -g '!node_modules'`.
+
+**Change:** a tool that fails after its question was answered now gives the error result of any call of the tool. Check the code in
+place of the text:
+
+```typescript
+expect(result.isError).toBe(true);
+expect(result._meta?.code).toBe('TICKET_OPEN');
+```
+
+**Verify:** a tool that throws after `this.elicit()` answers `sendElicitationResult` with its own message and code.
 
 #### BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 

@@ -1673,6 +1673,17 @@
     "migration": "In 1.x every tool call of a remote app (`App.remote()`) that fails counts for the app's circuit breaker, for its health (`/readyz`) and for the reconnect that follows three failures in a row, whatever the remote answered. In 2.0 the calls count that the remote itself fails: an HTTP 5xx answer, or no answer (a timeout, a lost connection) while the gateway's own check of the remote, a `tools/list`, fails too. A call it answers with another HTTP status, such as 401, 403, 404 or 429, or with a JSON-RPC error, one that runs past `timeout` while the remote works, and one that is not sent because it has no credentials or the remote does not list the tool, fail for their caller alone. A JSON-RPC error is not tried again either, whatever its message says; in 1.x a message with a word such as `timeout` or `network` was. A caller's own session (`remoteAuth` mode `forward` or `mapped`) that the remote ended is opened again by the caller's next call, and the sessions of others stay open. To change: where a monitor or a test waits for `REMOTE_CIRCUIT_OPEN` after refused calls, let the remote answer with a 5xx, or watch the refusals (`REMOTE_AUTH_ERROR`, `REMOTE_TOOL_EXECUTION_ERROR`). Verify: `rg -n \"REMOTE_CIRCUIT_OPEN|getCircuitBreakerStatus\" -g '!node_modules'` finds no check that refused calls open the circuit."
   },
   {
+    "id": "BC2-246",
+    "title": "sendElicitationResult answers a failed tool with the tool's own error result",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: the tool asked, got its answer and failed\n{ \"isError\": true, \"content\": [{ \"type\": \"text\", \"text\": \"Error re-invoking desk.close: The ticket is still open.\" }] }",
+    "new": "// 2.0: the error result of any call of the tool\n{\n  \"isError\": true,\n  \"content\": [{ \"type\": \"text\", \"text\": \"The ticket is still open.\" }],\n  \"_meta\": { \"code\": \"TICKET_OPEN\", \"errorId\": \"err_4f0c2a9b1d3e5f67\", \"timestamp\": \"2026-12-23T10:00:00.000Z\" }\n}",
+    "migration": "A client without elicitation answers a tool's question with the `sendElicitationResult` tool, which runs the tool again. In 1.x a tool that then fails is answered with a text of its own, `Error re-invoking <tool>: <message>`. In 2.0 `sendElicitationResult`, and the call that waited for the answer, get the error result that a call of the tool gives when it fails: the same text, `_meta.code` and `errorId`. A custom elicitation store carries that result: `publishFallbackResult()` gets it as `result` beside `success: false`, and `error` is its text. To change: where a client or a test looks for `Error re-invoking`, check `isError` and `_meta.code`. Verify: `rg -n \"Error re-invoking\" -g '!node_modules'` finds nothing."
+  },
+  {
     "id": "BC2-250",
     "title": "An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent",
     "package": "@frontmcp/sdk",

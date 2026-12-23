@@ -211,10 +211,10 @@ export interface FallbackExecutionResult {
   /** Whether the tool execution succeeded */
   success: boolean;
 
-  /** The tool result when success is true (MCP CallToolResult) */
+  /** The tool result (MCP CallToolResult): when success is false, the `isError` result the client gets */
   result?: unknown;
 
-  /** Error message when success is false */
+  /** The text of that `isError` result when success is false */
   error?: string;
 }
 
