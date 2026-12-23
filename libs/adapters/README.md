@@ -44,7 +44,7 @@ Required options:
 
 Each tool checks its arguments against the operation's parameters and body schema before it sends the request. Other options set credentials (`staticAuth`, `authProviderMapper`, `securityResolver`), filter and rename operations (`generateOptions`, `toolTransforms`), fill in inputs on the server (`inputTransforms`), reshape responses (`dataTransforms`), and re-read the spec while the server runs (`polling`). [OpenAPI adapter](https://frontmcp.dev/reference/adapters/openapi) documents every option.
 
-Parsing the spec and generating the tools is done by [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi).
+Parsing the spec, generating the tools and building the requests is done by [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi). A request follows the document: each parameter's `style` and `explode`, and the media type of the body (JSON, a form, `multipart/form-data`, text).
 
 ### Entry points
 

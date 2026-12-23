@@ -11,7 +11,8 @@ FrontMCP tools with full type safety, authentication support, and automatic requ
 
 ✅ **Full Type Safety** - Automatic Zod schema generation from JSON Schema
 
-✅ **Smart Request Building** - Automatic parameter mapping (path, query, header, body)
+✅ **Smart Request Building** - Parameters and bodies are sent as the document describes them: every `style`, forms and
+multipart bodies included
 
 ✅ **Security Resolution** - Framework-agnostic authentication from context
 
@@ -236,6 +237,14 @@ const adapter = new OpenapiAdapter({
     };
   },
 });
+```
+
+A mapper gets the body before it is written in the operation's media type: an object of its fields, or the list or text
+that is the whole body. What it returns is sent in that media type, so a mapper of a `multipart/form-data` operation adds
+a file as a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer`, and several files of one field as a list of them:
+
+```typescript
+bodyMapper: (authInfo, body) => ({ ...body, avatar: new File([bytes], 'avatar.png', { type: 'image/png' }) }),
 ```
 
 ### Multiple Auth Providers
@@ -969,6 +978,29 @@ postToolTransforms: {
   },
 }
 ```
+
+## Requests
+
+Each request is built with `buildHttpRequest()` of [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi),
+as the OpenAPI document describes it:
+
+- A parameter in the path, the query, a header or a cookie is sent by its `style` and `explode`, so it can be a list or
+  an object (`/orders/7,8`, `?filter[state]=open`). A parameter with `content` is sent in its media type.
+- A body is sent in the media type its operation declares: JSON, `application/x-www-form-urlencoded`,
+  `multipart/form-data`, or a text. For a range such as `*/*` that is JSON, or `text/plain` for a text.
+  `maxRequestSize` counts the bytes that are sent.
+- A value the API would read as another one is refused with `INVALID_INPUT`, `INVALID_PATH_PARAMETER` or
+  `INVALID_HEADER_VALUE`, and nothing is sent: an item that holds the separator of its list, or a property of an exploded
+  object that has the name of another parameter.
+
+`buildRequest(tool, input, security, baseUrl, options?)` builds the same request in your own code:
+
+```typescript
+const { url, method, headers, body } = buildRequest(tool, { ids: ['7', '8'] }, security, 'https://api.example.com');
+const response = await fetch(url, { method, headers, body });
+```
+
+`body` is written in the operation's media type, and `rawBody` is the object, list or text it was written from.
 
 ## Description Mode
 
