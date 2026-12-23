@@ -54,11 +54,13 @@ const inputSchema = z.object({
   request: CallToolRequestSchema,
   // z.any() used because ctx is the MCP SDK's ToolCallExtra type which varies by SDK version
   ctx: z.any(),
+  /** The agent to run, set by its `invoke_<agent>` tool; else the agent the call's name finds. */
+  agent: z.instanceof(AgentEntry).optional(),
   /**
    * Set when the agent's `invoke_<agent>` tool runs this flow. That tool's `tools:call-tool` flow
-   * has already applied the agent's authorities, rate limit, concurrency and timeout (they are
+   * has already applied the authorities, rate limit, concurrency and timeout of `agent` (they are
    * copied onto the tool), so this flow's stages for them leave the checks to it instead of
-   * counting the call twice. Their hooks still run.
+   * counting the call twice. Their hooks still run. For any other agent the stages check as usual.
    */
   gatedBy: z.literal('tools:call-tool').optional(),
 });
@@ -161,7 +163,7 @@ const { Stage } = FlowHooksOf<'agents:call-agent'>(name);
 
 /**
  * The agent a `tools/call` names: by id, then by name, then by full name, hidden agents included.
- * `findAgent` and the run's static-hook resolution use it, so both resolve the same agent.
+ * Used when the call does not hand over its agent.
  */
 function findAgentForCall(agents: NonNullable<ScopeEntry['agents']>, toolName: string): AgentEntry | undefined {
   return (
@@ -185,7 +187,9 @@ function findAgentForCall(agents: NonNullable<ScopeEntry['agents']>, toolName: s
 export default class CallAgentFlow extends FlowBase<typeof name> {
   /** The class of the agent the call names, whose `static` hooks run from `parseInput` on (#701). */
   static override resolveHookEntryClass(rawInput: unknown, scope: ScopeEntry): Token | undefined {
-    const toolName = (rawInput as { request?: { params?: { name?: unknown } } } | undefined)?.request?.params?.name;
+    const call = rawInput as { request?: { params?: { name?: unknown } }; agent?: unknown } | undefined;
+    if (call?.agent instanceof AgentEntry) return call.agent.record.provide;
+    const toolName = call?.request?.params?.name;
     if (typeof toolName !== 'string' || !scope.agents) return undefined;
     return findAgentForCall(scope.agents, toolName)?.record.provide;
   }
@@ -195,9 +199,10 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
   /** The arguments `checkEntryAuthorities` parsed and decided on, which `validateInput` hands the agent. */
   private authorizedParse?: AuthorizedParse;
 
-  /** Whether the `invoke_<agent>` tool's flow already applied the agent's gates. */
+  /** Whether the `invoke_<agent>` tool's flow already applied the gates of the agent that runs. */
   private get gatedByToolFlow(): boolean {
-    return this.input.gatedBy === 'tools:call-tool';
+    const { gatedBy, agent } = this.input;
+    return gatedBy === 'tools:call-tool' && agent !== undefined && (this.state.agent ?? agent) === agent;
   }
 
   /**
@@ -231,8 +236,8 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     // Agent ID is the tool name (agents use standard tool names)
     const agentId = toolName;
 
-    let agent: AgentEntry | undefined;
-    if (this.scope.agents) {
+    let agent: Pick<AgentEntry, 'owner'> | undefined = this.input.agent;
+    if (!agent && this.scope.agents) {
       agent = this.scope.agents.findById(agentId) ?? this.scope.agents.findByName(agentId);
     }
 
@@ -279,7 +284,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
 
     // Agent ID is the tool name (agents use standard tool names)
     const agentId = toolName;
-    const agent = findAgentForCall(agents, toolName);
+    const agent = this.input.agent ?? findAgentForCall(agents, toolName);
 
     if (!agent) {
       this.logger.warn(`findAgent: agent "${agentId}" not found`);
@@ -321,6 +326,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
       this.logger.verbose('checkEntryAuthorities:skip (checked by the invoke tool flow)');
       return;
     }
+    this.authorizedParse = undefined;
     const agent = this.state.agent;
     if (!agent) return;
 

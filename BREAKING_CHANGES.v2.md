@@ -3866,6 +3866,34 @@ approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
 
 **Automatic fix:** no
 
+## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the own tools of an agent with `execution.useToolFlow: false` get the arguments as the model writes them. In 2.0 they get what the tool's `inputSchema` gives, as through the `tools:call-tool` flow: defaults filled in, transforms applied, keys it does not declare left out; the tool's `authorities` see that same value as their input. The model reads arguments the schema refuses as `Invalid tool input`, with the fields, and can call again. In 1.x, when two apps each have an agent with the same id, `<app>.invoke_<id>` of either app runs the agent registered last. In 2.0 each runs the agent of its own app, with that agent's hooks and the peers it sees (`swarm`). For a hook or code that runs the `agents:call-agent` flow itself: its input takes the agent to run as `agent`, and `gatedBy: 'tools:call-tool'` leaves the checks to the tool flow for that agent only. Unchanged: agents without `execution.useToolFlow: false`, agent ids that are used once, and that hooks, limits and plugins do not run for a tool an agent runs directly. To change: declare in the `inputSchema` every argument the tool reads, and give an agent an `id` of its own when you want one name for one agent.
+
+**Before:**
+
+```typescript
+// 1.x: the tool gets { city: ' Lisbon ' }
+@Tool({ name: 'forecast', inputSchema: { city: z.string().trim(), days: z.number().default(3) } })
+class ForecastTool extends ToolContext {}
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**After:**
+
+```typescript
+// 2.0: the same tool gets { city: 'Lisbon', days: 3 }
+@Tool({ name: 'forecast', inputSchema: { city: z.string().trim(), days: z.number().default(3) } })
+class ForecastTool extends ToolContext {}
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**Automatic fix:** no
+
 ## BC2-255: `this.fetch` requests `http` and `https` URLs only
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

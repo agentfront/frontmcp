@@ -247,9 +247,9 @@ Find the entries of an area:
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260                                                                                                                                                                                                       |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                                                                                                      |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-255                                                                                                                                                                                                       |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-255                                                                                                                                                                                              |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                                                                                      |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-257                                                                                                                                                                                                                                                             |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-250, BC2-257                                                                                                                                                                                                                                                    |
 | Skills                                                         | BC2-008, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                               |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                                                                                    |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                                                                                        |
@@ -2958,6 +2958,23 @@ same issuer and subject are one caller at every app.
 
 **Verify:** a user approves a tool once and is not asked again, and the `userId` of the approval's webhook starts with
 `issuer-principal:`.
+
+#### BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-250-an-agents-tools-get-parsed-arguments-without-the-tool-flow-and-its-invoke-tool-runs-that-agent)
+
+**Applies when:** an agent sets `useToolFlow: false`, or two apps of the server have an agent with the same `id` (or the same `name`
+without an `id`):
+
+```bash
+rg -n "useToolFlow: *false|@Agent\(" -g '!node_modules'
+```
+
+**Change:** add an argument that such a tool reads and its `inputSchema` does not declare to the schema. A client that calls
+`<app>.invoke_<id>` of two agents with one id now reaches both: give each an `id` that says which is which.
+
+**Verify:** a call of the agent runs its tool with the schema's defaults filled in, and each `invoke_<id>` tool answers as the
+agent of its app.
 
 #### BC2-255: `this.fetch` requests `http` and `https` URLs only
 

@@ -667,6 +667,8 @@ export class AgentInstance<
           ...(requestId !== undefined ? { requestId } : {}),
           ...(toolCtx.signal ? { signal: toolCtx.signal } : {}),
         },
+        // Not found again by its name, which an agent of another app may share
+        agent: this,
         gatedBy: 'tools:call-tool',
       });
     };
@@ -875,7 +877,7 @@ export class AgentInstance<
   /** The agents of the scope this agent is registered in that it may call (`swarm`). */
   private getSwarmAgents(): AgentInstance[] {
     if (!this.canSeeSwarm()) return [];
-    return this.scope.agents?.getVisibleAgentsFor(this.id) ?? [];
+    return this.scope.agents?.getVisibleAgentsFor(this) ?? [];
   }
 
   /** With `execution.inheritParentTools`, the tools of the scope this agent is registered in, other than agents. */
