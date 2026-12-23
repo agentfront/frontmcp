@@ -217,7 +217,7 @@ export function ApiTools() {
 
 Each operation becomes a tool named `api_<operationId>` (set `prefix` to change `api`). `client` takes any `HttpClient`, an object with `request({ method, url, headers, body? })`, so you can use axios or a client that adds auth headers.
 
-An argument that fills the path can't be empty, `.` or `..`, and can't contain `/` or `\`: the tool answers with an error result (`_meta.code` is `INVALID_PATH_PARAMETER`) and nothing is sent. For an API whose ids contain a slash, such as `group/project`, pass `allowPathSlashes: true`, which sends it as `%2F`.
+An argument that fills the path can't be an object, can't be empty, `.` or `..`, and can't contain `/` or `\`: the tool answers with an error result (`_meta.code` is `INVALID_PATH_PARAMETER`) and nothing is sent. For an API whose ids contain a slash, such as `group/project`, pass `allowPathSlashes: true`, which sends it as `%2F`.
 
 ### Handing the tools to an AI SDK
 
