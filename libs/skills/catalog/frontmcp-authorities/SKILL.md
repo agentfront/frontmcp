@@ -399,7 +399,8 @@ To leave an entry open, remove its `authorities`. There is no opt-out.
 `tools/list`, refused on `tools/call`), and tools declared inside an agent are checked against
 the caller the agent runs for, also with `execution.useToolFlow: false`. The agent's model reads a
 refused tool as a direct `tools/call` caller does, `{"error":"Access denied to Tool \"<name>\""}`
-as the tool result (since 2.0), and the server log says why.
+as the tool result (since 2.0), and the server log says why. The model is not given the definition of
+a tool whose `authorities` refuse that caller, unless its rule reads the arguments.
 
 ## Scenario Routing Table
 
