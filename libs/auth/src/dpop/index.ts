@@ -7,6 +7,7 @@ export {
   DpopKey,
   DpopProofError,
   dpopTargetUri,
+  tokenBindingOf,
   verifyDpopProof,
   type DpopChallengeOptions,
   type DpopProofCheck,

@@ -11,7 +11,7 @@
  * @module skill/auth/skill-http-auth
  */
 
-import { providerAddressProblem } from '@frontmcp/auth';
+import { providerAddressProblem, tokenBindingOf } from '@frontmcp/auth';
 import { timingSafeEqual } from '@frontmcp/utils';
 
 import {
@@ -270,6 +270,9 @@ export class SkillHttpAuthValidator {
         audience: jwtConfig.audience,
         requiredClaims: ['exp'],
       });
+      if (tokenBindingOf(payload) !== undefined) {
+        throw new Error('the token is bound to a key, so it is no bearer token');
+      }
 
       this.logger?.verbose('JWT validated successfully', { sub: payload.sub });
       return { authorized: true };

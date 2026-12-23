@@ -41,6 +41,7 @@ import {
   isJwt,
   isOwnServerToken,
   JwksService,
+  tokenBindingOf,
   tokenTenantOf,
   UNLISTED_TENANT_MESSAGE,
   validateAudience,
@@ -843,14 +844,13 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
    * A token bound to a key (`cnf.jkt`, RFC 9449 §6) is sender-constrained: it is accepted only with the `DPoP` scheme
    * and a proof by that key for this request (RFC 9449 §4.3, §7), never as a bearer token (§7.2), and only where
    * `auth.dpop` is set. A token presented with the `DPoP` scheme must be bound, and `auth.dpop.required` refuses every
-   * token that is not.
+   * token that is not. A token bound to anything else, such as a client certificate, is refused: nothing here checks it.
    */
   @Stage('verifyProofOfPossession')
   async verifyProofOfPossession() {
     const { jwtPayload, tokenScheme, token, dpopHeader } = this.state;
     const dpop = dpopOptionsOf(this.scope.auth?.options);
-    const cnf = jwtPayload?.['cnf'] as { jkt?: unknown } | undefined;
-    const boundJkt = typeof cnf?.jkt === 'string' ? cnf.jkt : undefined;
+    const binding = tokenBindingOf(jwtPayload);
     const refuseToken = (description: string) => {
       this.logger.warn(`verifyProofOfPossession: ${description}`);
       this.respond({
@@ -859,7 +859,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       });
     };
 
-    if (boundJkt === undefined) {
+    if (binding === 'unsupported') return refuseToken('The access token is bound to a key this server cannot check');
+    if (binding === undefined) {
       if (tokenScheme === 'dpop') refuseToken('The access token is not bound to a DPoP key');
       else if (dpop?.required) refuseToken('This server requires a DPoP-bound access token');
       return;
@@ -875,7 +876,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
         method: request.method,
         url: dpopRequestUrl(request),
         accessToken: token,
-        expectedJkt: boundJkt,
+        expectedJkt: binding.jkt,
         algorithms: dpop.algorithms,
         maxAgeSeconds: dpop.proofMaxAgeSeconds,
         claimOnce: async (key, ttlMs) =>

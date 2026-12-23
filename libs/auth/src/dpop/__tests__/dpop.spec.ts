@@ -7,11 +7,26 @@ import {
   DpopKey,
   DpopProofError,
   dpopTargetUri,
+  tokenBindingOf,
   verifyDpopProof,
   type DpopProofCheck,
 } from '../dpop';
 
 const URL_ = 'https://mcp.example.com/mcp';
+
+describe('tokenBindingOf', () => {
+  it.each([
+    ['no cnf', { sub: 'ada' }, undefined],
+    ['the thumbprint of a DPoP key', { cnf: { jkt: 'thumb' } }, { jkt: 'thumb' }],
+    ['a DPoP key and a certificate', { cnf: { jkt: 'thumb', 'x5t#S256': 'cert' } }, { jkt: 'thumb' }],
+    ['a client certificate', { cnf: { 'x5t#S256': 'cert' } }, 'unsupported'],
+    ['a jkt that is no string', { cnf: { jkt: 7 } }, 'unsupported'],
+    ['an empty cnf', { cnf: {} }, 'unsupported'],
+    ['a cnf that is no object', { cnf: null }, 'unsupported'],
+  ])('reads %s', (_name, claims, binding) => {
+    expect(tokenBindingOf(claims)).toEqual(binding);
+  });
+});
 
 let privateKey: CryptoKey;
 let publicJwk: JWK;
