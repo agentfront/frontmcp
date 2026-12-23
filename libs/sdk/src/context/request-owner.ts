@@ -65,9 +65,11 @@ export function ownRequest(scope: ScopeEntry, owner: RequestOwner): RequestEntry
 
 /**
  * Later work for the caller of the running request, such as each view of a stream it opened. Call it inside that
- * request. Every `run` and `start` is a request of its own, with a new request id and providers built anew, and with
- * the caller, session, headers, client info and trace of the first. It keeps the context tokens as they are now.
- * Called outside a request, the work runs outside every request.
+ * request. Every `run` and `start` is a request of its own, with a new request id and with the caller, session,
+ * headers, client info and trace of the first, but not with what code stored on the first one's context. Its
+ * request-scoped providers are those of any request of the caller: the ones its session keeps, when the server
+ * verified one, else built anew. It keeps the context tokens as they are now. Called outside a request, the work runs
+ * outside every request.
  */
 export function followUpRequest(scope: ScopeEntry): RequestEntry {
   const storage = contextStorageOf(scope);

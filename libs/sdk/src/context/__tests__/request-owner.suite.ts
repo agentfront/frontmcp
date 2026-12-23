@@ -325,23 +325,40 @@ export function describeRequestOwner(runtime: string): void {
         await server.dispose();
       });
 
-      it('builds the providers of a request anew for each later piece of work', async () => {
+      /** Later work for a reader whose request on the server was made with `args`, and a tool call that counts in it. */
+      function laterWork(args: Partial<FrontMcpContextArgs> = {}) {
         const served = (server as unknown as { scope: ScopeEntry }).scope;
         const contexts = served.providers.get(FrontMcpContextStorage);
         const request = { method: 'tools/call', params: { name: 'request_counter', arguments: {} } };
         const count = async () => {
-          const result = await served.runFlow('tools:call-tool', { request, ctx: {} } as never);
+          const ctx = { authInfo: args.authInfo };
+          const result = await served.runFlow('tools:call-tool', { request, ctx } as never);
           return (result as { structuredContent?: { number: number; sub: string } }).structuredContent;
         };
-        const entry = contexts.runWithContext(readerRequest({ scopeId: served.id }), () => followUpRequest(served));
+        const first = readerRequest({ scopeId: served.id, ...args });
+        const entry = contexts.runWithContext(first, () => followUpRequest(served)) as RequestEntry;
+        return { entry, count, countInFirst: async () => contexts.runWithContext(first, count) };
+      }
 
-        const views = await (entry as RequestEntry).run(async () => [await count(), await count()]);
-        const next = await (entry as RequestEntry).run(count);
+      it('builds the providers of a request anew for each later piece of work', async () => {
+        const { entry, count } = laterWork();
+
+        const views = await entry.run(async () => [await count(), await count()]);
+        const next = await entry.run(count);
 
         expect(views.map((view) => view?.sub)).toEqual(['reader', 'reader']);
         expect(next?.sub).toBe('reader');
         expect(views[1]?.number).toBe(views[0]?.number);
         expect(next?.number).not.toBe(views[0]?.number);
+      });
+
+      it('has the providers of the session in all later work when the server verified one', async () => {
+        const { entry, count, countInFirst } = laterWork({ authInfo: { ...READER, sessionId: 'reader-session' } });
+
+        const counts = [await countInFirst(), await entry.run(count), await entry.run(count)];
+
+        expect(counts.map((seen) => seen?.sub)).toEqual(['reader', 'reader', 'reader']);
+        expect(new Set(counts.map((seen) => seen?.number)).size).toBe(1);
       });
     });
   });
