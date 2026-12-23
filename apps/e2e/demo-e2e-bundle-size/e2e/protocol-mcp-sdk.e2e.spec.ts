@@ -131,6 +131,17 @@ describe("@frontmcp/protocol's MCP SDK bundles", () => {
     expect(result).toEqual({ atLoad: 4, same: true, sameRefusal: true, keys: true });
   });
 
+  it('cap the issues of a list at ten, as the SDK package’s schemas do', () => {
+    const result = run([
+      `const core = require('./libs/protocol/dist/mcp/core.js');`,
+      `const upstream = require('@modelcontextprotocol/core/internal');`,
+      `const refused = ({ ListToolsResultSchema }) => ListToolsResultSchema.safeParse({ tools: Array(20).fill({}) }).error.issues;`,
+      `process.stdout.write(JSON.stringify({ issues: refused(core).length, same: JSON.stringify(refused(core)) === JSON.stringify(refused(upstream)) }));`,
+    ]);
+
+    expect(result).toEqual({ issues: 10, same: true });
+  });
+
   it('serve the client from its own bundle, and its stdio transport loads cross-spawn when first read', () => {
     const result = run([
       `const client = require('@frontmcp/protocol/client');`,

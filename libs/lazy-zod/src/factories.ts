@@ -55,6 +55,8 @@ export const LEAF_FACTORIES: ReadonlySet<string> = new Set([
   'custom',
   'instanceof',
   'preprocess',
+  // Not a factory, but it builds a schema: the MCP SDK clones its own on their first parse
+  'clone',
 ]);
 
 export const CHAIN_METHODS: ReadonlySet<string> = new Set([
