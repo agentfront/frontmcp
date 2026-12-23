@@ -14,7 +14,7 @@ import {
   toCodeCallPolicyTool,
   type JudgeTool,
 } from '../security';
-import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
 import { ReviewRules, type ReviewedTool } from './review-rules';
@@ -179,7 +179,7 @@ export async function createRunReview(
   scriptHash: string,
 ): Promise<RunReview> {
   const { options } = service;
-  const withheld = await toolsWithheldByAuthorities(caller.scope, caller.authInfo);
+  const withheld = await toolsWithheldFromCaller(caller.scope, caller.authInfo);
   const toolOf = (name: string, callIndex?: number): ReviewedTool | undefined => {
     const access = caller.judge(name, callIndex);
     if (!access.allowed || withheld.has(access.entry.fullName)) return undefined;

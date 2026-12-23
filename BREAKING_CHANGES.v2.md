@@ -5229,6 +5229,30 @@ formatDiffSummary(diffBundles(served, pulled));
 
 **Automatic fix:** no
 
+## BC2-303: The CodeCall review denies a call of a tool that is switched off
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+With `review`, CodeCall checks each call of a script, and of `codecall.invoke`, against the tool's annotations and input schema before it runs. In 1.x that included a tool whose `enabled` is off for the caller, or that the server's or the app's `enabled` turns off; the call was refused once it ran. In 2.0 the review's `availability` rule denies it, as it denies a tool the caller's authorities withhold and a name that reaches no tool. To change: a client that reads `status` handles `denied` for such a call where it handled `needs_changes` or `needs_approval`.
+
+**Before:**
+
+```typescript
+// 1.x, with review: {} and a tool whose `enabled` is off for the caller
+await callTool('payouts.wire', {});
+// { status: 'needs_changes', findings: [{ rule: 'input-schema', ... }] }
+```
+
+**After:**
+
+```typescript
+// 2.0: as for a tool that does not exist
+await callTool('payouts.wire', {});
+// { status: 'denied', reason: 'Tool "payouts.wire" is not available to this script' }
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low

@@ -530,13 +530,13 @@ CodeCallPlugin.init({
 The built-in rules run in the server, from tool annotations and input schemas, with no model call. Only an explicit
 annotation counts: an unannotated tool is not destructive or open-world here, whatever MCP's defaults say.
 
-| Rule (`rules.*`)                   | Finds                                                                                                                   | Answer                                                 |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `inputSchema` (`true`)             | A literal argument of the wrong type or value (`limit: "20"` where a number is wanted), or the real arguments of a call | `needs_changes`, with the place and a suggestion       |
-| `availability` (`true`)            | A tool outside the CodeCall policy (`includeTools`, `mode`), the caller's authorities or the script's `allowedTools`    | `denied`                                               |
-| `destructive` (`true`)             | A tool with `destructiveHint: true`                                                                                     | `needs_approval`, or `denied` when nobody can approve  |
-| `readThenSend` (`'needs_changes'`) | A `readOnlyHint` tool's result flowing into an `openWorldHint` tool's arguments                                         | `needs_changes`, `'denied'`, or nothing with `false`   |
-| `fanOut` (`true`)                  | A call in a loop over a tool result with no bound below `vm.maxToolCalls`                                               | `needs_changes`; cut the items first (`.slice(0, 20)`) |
+| Rule (`rules.*`)                   | Finds                                                                                                                                                 | Answer                                                 |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `inputSchema` (`true`)             | A literal argument of the wrong type or value (`limit: "20"` where a number is wanted), or the real arguments of a call                               | `needs_changes`, with the place and a suggestion       |
+| `availability` (`true`)            | A tool outside the CodeCall policy (`includeTools`, `mode`), the caller's authorities, a tool that is off (`enabled`), or the script's `allowedTools` | `denied`                                               |
+| `destructive` (`true`)             | A tool with `destructiveHint: true`                                                                                                                   | `needs_approval`, or `denied` when nobody can approve  |
+| `readThenSend` (`'needs_changes'`) | A `readOnlyHint` tool's result flowing into an `openWorldHint` tool's arguments                                                                       | `needs_changes`, `'denied'`, or nothing with `false`   |
+| `fanOut` (`true`)                  | A call in a loop over a tool result with no bound below `vm.maxToolCalls`                                                                             | `needs_changes`; cut the items first (`.slice(0, 20)`) |
 
 `provider` and `reviewer` are Enclave's `providerReviewer` and `functionReviewer`. They review the script, with its
 static analysis, against `policy` (required with `provider`), and get the names and descriptions of the tools a script

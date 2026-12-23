@@ -2278,6 +2278,17 @@
     "migration": "`diffBundles()` of `@frontmcp/adapters/skills` compared skills and operations by some of their fields. In 2.0 it compares all of them, in any key order, and its `BundleDiff` has two more fields: `changedServices` (`{ id, from?, to? }`, each address as origin and path) and `changedAuthBindingRefs`. `isNoOp` is true only when nothing but `generatedAt`, `sourceDigest` and `integrity` differs. `formatDiffSummary()`, and with it the log line `[bundle-sync] applied <bundle>@<version> (...)`, names each service that moved and each auth binding that changed; for the first bundle, all of them. `details.lastSync.status` of the plugin's `skilled-openapi:bundle-sync` readiness check reads `applied` where it read `unchanged` for such a bundle. To change: code that builds a `BundleDiff` itself adds the two fields, and a log filter that matches the whole summary allows for more text after `ops`."
   },
   {
+    "id": "BC2-303",
+    "title": "The CodeCall review denies a call of a tool that is switched off",
+    "package": "@frontmcp/plugin-codecall",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x, with review: {} and a tool whose `enabled` is off for the caller\nawait callTool('payouts.wire', {});\n// { status: 'needs_changes', findings: [{ rule: 'input-schema', ... }] }",
+    "new": "// 2.0: as for a tool that does not exist\nawait callTool('payouts.wire', {});\n// { status: 'denied', reason: 'Tool \"payouts.wire\" is not available to this script' }",
+    "migration": "With `review`, CodeCall checks each call of a script, and of `codecall.invoke`, against the tool's annotations and input schema before it runs. In 1.x that included a tool whose `enabled` is off for the caller, or that the server's or the app's `enabled` turns off; the call was refused once it ran. In 2.0 the review's `availability` rule denies it, as it denies a tool the caller's authorities withhold and a name that reaches no tool. To change: a client that reads `status` handles `denied` for such a call where it handled `needs_changes` or `needs_approval`."
+  },
+  {
     "id": "BC2-310",
     "title": "The structured log writes an object as JSON does",
     "package": "@frontmcp/observability, @frontmcp/utils",

@@ -88,6 +88,14 @@ class PurgeTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'users.merge', description: 'Merges two users', inputSchema: { into: z.string() }, enabled: false })
+class MergeUsersTool extends ToolContext {
+  async execute({ into }: { into: string }) {
+    executed.push(`users.merge:${into}`);
+    return { merged: into };
+  }
+}
+
 @Tool({
   name: 'approvals.grant',
   description: 'Grants a CodeCall approval for this session, as a person would through the server',
@@ -123,7 +131,16 @@ function serverConfig({ codecall, approvalPlugin = false, elicitation = false }:
   @App({
     id: 'crm',
     name: 'CRM',
-    tools: [ListUsersTool, CloseUserTool, SendMailTool, BounceMailTool, PurgeTool, GrantApprovalTool, ReadRunTool],
+    tools: [
+      ListUsersTool,
+      CloseUserTool,
+      SendMailTool,
+      BounceMailTool,
+      PurgeTool,
+      MergeUsersTool,
+      GrantApprovalTool,
+      ReadRunTool,
+    ],
     plugins: [
       CodeCallPlugin.init({
         mode: 'codecall_only',
@@ -269,6 +286,14 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
 
       expect(outcome).toMatchObject({ status: 'denied', reason: 'Tool "admin.purge" is not available to this script' });
       expect(executed).toEqual([]);
+    });
+
+    it('denies a tool whose `enabled` is off as one the script may not reach', async () => {
+      const client = await open(setup);
+
+      const outcome = await execute(client, "return await callTool('users.merge', {});");
+
+      expect(outcome).toMatchObject({ status: 'denied', reason: 'Tool "users.merge" is not available to this script' });
     });
 
     it("denies a tool outside the script's own allowedTools", async () => {
@@ -880,6 +905,14 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(result.isError).toBe(true);
       expect(result.structuredContent).toMatchObject({ status: 'denied' });
       expect(executed).toEqual([]);
+    });
+
+    it('denies a tool whose `enabled` is off', async () => {
+      const client = await open(setup);
+
+      const result = (await client.callTool('codecall.invoke', { tool: 'users.merge', input: {} })) as CallToolResult;
+
+      expect(result.structuredContent).toMatchObject({ status: 'denied' });
     });
 
     it('asks for changes to arguments of the wrong type', async () => {
