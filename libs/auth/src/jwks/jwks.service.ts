@@ -3,7 +3,7 @@ import type { LookupAddress } from 'node:dns';
 
 import type { JSONWebKeySet, JWK } from 'jose';
 
-import { isProduction, isRedirectResponse, readTextWithLimit, rsaVerify } from '@frontmcp/utils';
+import { isEdgeRuntime, isProduction, isRedirectResponse, readTextWithLimit, rsaVerify } from '@frontmcp/utils';
 
 import { fetchPinnedTo, resolveAndCheckHostname } from '../cimd/cimd.validator';
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
@@ -42,6 +42,9 @@ const MAX_JWKS_FETCH_HOPS = 3;
 
 /** The shortest time between two key refetches a token with an unknown `kid` starts, per provider. */
 const UNKNOWN_KID_REFETCH_COOLDOWN_MS = 60_000;
+
+/** How long a fetch that found no keys answers for its provider, before the next one is made. */
+const FAILED_KEY_FETCH_TTL_MS = 5_000;
 
 /** The shortest RSA key of a provider that verifies a token. One below 2048 bits does so with a warning. */
 const MIN_RSA_KEY_BITS = 1024;
@@ -136,6 +139,9 @@ export class JwksService {
 
   // The last key refetch an unknown `kid` started, per provider (see refetchForUnknownKid)
   private unknownKidRefetches = new Map<string, { startedAt: number; done: Promise<JSONWebKeySet | undefined> }>();
+
+  // The key fetch in flight, or the last one that found none, per provider (see fetchProviderJwks)
+  private keyFetches = new Map<string, { done: Promise<JSONWebKeySet | undefined>; failedAt?: number }>();
 
   constructor(opts?: JwksServiceOptions) {
     this.logger = opts?.logger ?? noopAuthLogger;
@@ -482,12 +488,43 @@ export class JwksService {
    * fetched keys are returned: a failed refetch never revives cached keys past the stale window.
    */
   private refetchForUnknownKid(ref: ProviderVerifyRef): Promise<JSONWebKeySet | undefined> {
-    let refetch = this.unknownKidRefetches.get(ref.id);
-    if (!refetch || Date.now() - refetch.startedAt >= UNKNOWN_KID_REFETCH_COOLDOWN_MS) {
-      refetch = { startedAt: Date.now(), done: this.fetchProviderJwks(ref) };
-      this.unknownKidRefetches.set(ref.id, refetch);
-    }
+    const last = this.unknownKidRefetches.get(ref.id);
+    if (last && Date.now() - last.startedAt < UNKNOWN_KID_REFETCH_COOLDOWN_MS) return last.done;
+
+    const refetch: { startedAt: number; done: Promise<JSONWebKeySet | undefined> } = {
+      startedAt: Date.now(),
+      done: this.fetchProviderJwks(ref).then((jwks) => {
+        this.unknownKidRefetches.set(ref.id, refetch);
+        return jwks;
+      }),
+    };
+    if (!isEdgeRuntime()) this.unknownKidRefetches.set(ref.id, refetch);
     return refetch.done;
+  }
+
+  /**
+   * A provider's keys, fetched. Callers share the fetch in flight, and one that found no keys answers for
+   * {@link FAILED_KEY_FETCH_TTL_MS}: tokens that arrive while a provider is down make no requests of their own.
+   * An edge runtime cancels a request's I/O when the request ends, so a fetch another request started may never
+   * settle: there only one that is over is shared, here and in {@link refetchForUnknownKid}.
+   */
+  private fetchProviderJwks(ref: ProviderVerifyRef): Promise<JSONWebKeySet | undefined> {
+    const last = this.keyFetches.get(ref.id);
+    if (last && (last.failedAt === undefined || Date.now() - last.failedAt < FAILED_KEY_FETCH_TTL_MS)) return last.done;
+
+    const fetching: { done: Promise<JSONWebKeySet | undefined>; failedAt?: number } = {
+      done: this.requestProviderJwks(ref).then((jwks) => {
+        if (jwks) {
+          this.keyFetches.delete(ref.id);
+        } else {
+          fetching.failedAt = Date.now();
+          this.keyFetches.set(ref.id, fetching);
+        }
+        return jwks;
+      }),
+    };
+    if (!isEdgeRuntime()) this.keyFetches.set(ref.id, fetching);
+    return fetching.done;
   }
 
   /**
@@ -495,7 +532,7 @@ export class JwksService {
    * the `jwks_uri` of the issuer's OAuth or OpenID metadata. Every URL goes through the same scheme
    * and SSRF checks (`fetchJson`), `jwks_uri` included.
    */
-  private async fetchProviderJwks(ref: ProviderVerifyRef): Promise<JSONWebKeySet | undefined> {
+  private async requestProviderJwks(ref: ProviderVerifyRef): Promise<JSONWebKeySet | undefined> {
     if (ref.jwksUri) {
       const fromUri = await this.tryFetchJwks(ref.id, ref.jwksUri);
       if (fromUri?.keys?.length) return fromUri;
