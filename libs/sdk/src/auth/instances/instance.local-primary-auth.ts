@@ -14,6 +14,7 @@ import {
   discoversRemoteEndpoints,
   DpopProofError,
   findAuthoritiesRuleProblems,
+  grantHasEnded,
   grantScopes,
   grantSubjectOf,
   grantTimeClaims,
@@ -1815,14 +1816,23 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
-    // A code issued before a namespace was reserved for workloads or clients is not redeemed for a person
-    if (this.isReservedPersonSubject(codeRecord.userSub)) {
-      this.logger.warn('Authorization code refused: its subject is in a reserved namespace');
+    // A code issued before a namespace was reserved for workloads or clients is not redeemed for a person, nor is one
+    // that adds an app to a grant which ended since
+    const grantEnded = grantHasEnded(grantTimesOf(codeRecord));
+    if (grantEnded || this.isReservedPersonSubject(codeRecord.userSub)) {
+      this.logger.warn(
+        `Authorization code refused: ${grantEnded ? 'its grant has ended' : 'its subject is in a reserved namespace'}`,
+      );
       await this.authorizationStore.deleteAuthorizationCode(code);
       if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {
         await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
       }
-      return { error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' };
+      return {
+        error: 'invalid_grant',
+        error_description: grantEnded
+          ? 'Sign in again: the grant has ended'
+          : 'Authorization code is invalid or expired',
+      };
     }
 
     if (defaultAudience !== undefined && !isOwnResource(codeRecord.resource, defaultAudience)) {

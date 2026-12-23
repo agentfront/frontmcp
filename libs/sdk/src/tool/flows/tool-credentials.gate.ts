@@ -39,6 +39,7 @@ import {
   CredentialStoreUnavailableError,
 } from '@frontmcp/auth';
 import type { Token } from '@frontmcp/di';
+import { sha256Hex } from '@frontmcp/utils';
 
 import {
   AUTH_PROVIDERS_CONNECT,
@@ -47,6 +48,7 @@ import {
   type ConnectCodePrompt,
 } from '../../auth/vault/auth-providers.connect';
 import type { NormalizedToolAuthProvider } from '../../common/metadata/tool.metadata';
+import type { MrtrExchangeRef } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import { isInputRequired, ToolCredentialsRequiredError } from '../../errors';
 
@@ -265,4 +267,58 @@ export function credentialsRequiredErrorOf(toolId: string, missing: MissingProvi
     confirmations,
     signInRequired: missing.some((provider) => provider.signInRequired),
   });
+}
+
+/** What a round carries to its retry: the refusal whose codes it asks to show, without the codes. */
+const CODES_ASKED = 'connect-codes';
+
+/** The question that shows the code of a refusal's page. */
+const codeKeyOf = (refusal: ToolCredentialsRequiredError, provider: string) =>
+  connectCodeKeyOf(provider, sha256Hex(refusal.confirmations[provider].url));
+
+/**
+ * The answer of a tool that threw the refusal itself, with pages that ask for a confirmation code: the user is shown
+ * each code, and the model gets the links of those the user accepted. On 2026-07-28 it asks first, by the signal it
+ * throws, and {@link answeredRefusalOf} gives the retry the same refusal.
+ */
+export async function withCodesShown(
+  refusal: ToolCredentialsRequiredError,
+  showCode: ConnectCodePrompt,
+  exchange: MrtrExchangeRef | undefined,
+): Promise<ToolCredentialsRequiredError> {
+  const { toolId, providers, authUrl, authUrls, message } = refusal;
+  const confirmations = Object.fromEntries(
+    Object.entries(refusal.confirmations).map(([provider, { url }]) => [provider, { url, code: '' }]),
+  );
+  exchange?.carry?.(CODES_ASKED, JSON.stringify({ toolId, providers, authUrl, authUrls, message, confirmations }));
+  const shown: string[] = [];
+  let inputRequired: unknown;
+  for (const provider of refusal.providersWithoutLink()) {
+    const { code } = refusal.confirmations[provider];
+    try {
+      if (await showCode({ provider, code, key: codeKeyOf(refusal, provider) })) shown.push(provider);
+    } catch (error) {
+      if (!isInputRequired(error)) throw error;
+      inputRequired = error;
+    }
+  }
+  if (inputRequired) throw inputRequired;
+  return refusal.withLinksOf(shown);
+}
+
+/**
+ * The refusal the previous round of a 2026-07-28 call asked to show the codes of, when the retry answers each question:
+ * the tool does not run again to throw it. Its codes are not carried, so a retry that leaves one open runs the tool.
+ */
+export function answeredRefusalOf(exchange: MrtrExchangeRef | undefined): ToolCredentialsRequiredError | undefined {
+  const carried = exchange?.carried?.(CODES_ASKED);
+  if (!exchange || carried === undefined) return undefined;
+  exchange.carry?.(CODES_ASKED, undefined);
+  if (exchange.supportsElicitation?.('url')) return undefined;
+  const params: ConstructorParameters<typeof ToolCredentialsRequiredError>[0] = JSON.parse(carried);
+  const refusal = new ToolCredentialsRequiredError(params);
+  const answered = refusal
+    .providersWithoutLink()
+    .every((provider) => exchange.hasAnswer?.(codeKeyOf(refusal, provider)));
+  return answered ? refusal : undefined;
 }

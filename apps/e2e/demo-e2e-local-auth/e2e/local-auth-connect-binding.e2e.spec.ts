@@ -84,7 +84,10 @@ async function call20260728(
   return JSON.parse(last ? last.slice('data:'.length) : text);
 }
 
-function submit(
+/** The input of the confirmation code on a connect page, named after the link. */
+const CODE_INPUT = /<input[^>]* name="(confirmationCode-[^"]+)"/;
+
+async function submit(
   browser: BrowserFetch,
   baseUrl: string,
   connectUrl: string,
@@ -92,7 +95,11 @@ function submit(
   confirmationCode?: string,
 ): Promise<Response> {
   const token = new URL(connectUrl).searchParams.get('token') ?? '';
-  const form = { token, value, ...(confirmationCode !== undefined && { confirmationCode }) };
+  const form: Record<string, string> = { token, value };
+  if (confirmationCode !== undefined) {
+    const page = await (await browser(connectUrl, { redirect: 'manual' })).text();
+    form[CODE_INPUT.exec(page)?.[1] ?? ''] = confirmationCode;
+  }
   return browser(`${baseUrl}/oauth/connect`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -211,7 +218,7 @@ describe('a connect link with connect.requireSignedInBrowser: false alone', () =
       const page = await browser(asked?.url ?? '', { redirect: 'manual' });
 
       expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
-      expect(await page.text()).toContain('name="confirmationCode"');
+      expect(await page.text()).toMatch(CODE_INPUT);
       expect(await (await submit(browser, baseUrl, asked?.url ?? '', 'tk_alice_c0d3', code)).text()).toContain(
         'is now connected',
       );
@@ -253,7 +260,7 @@ describe('a connect link with authProvidersVault.confirmationCode', () => {
       const wrong = await submit(browser, baseUrl, url, 'tk_alice_c0de', 'AAAA-AAAA');
       const right = await submit(browser, baseUrl, url, 'tk_alice_c0de', code);
 
-      expect(await page.text()).toContain('name="confirmationCode"');
+      expect(await page.text()).toMatch(CODE_INPUT);
       expect(await wrong.text()).toContain('The confirmation code does not match this link.');
       expect(await right.text()).toContain('is now connected');
       const retried = await alice.tools.call('ticketing-status', {});

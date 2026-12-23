@@ -12,7 +12,7 @@ import {
   type AuthorizationStore,
   type CreateRefreshTokenRecordParams,
 } from '../authorization.store';
-import { GRANT_MAX_AGE_MS, grantEndsAt, grantTimesOf } from '../grant-times';
+import { GRANT_MAX_AGE_MS, grantEndsAt, grantHasEnded, grantTimesOf } from '../grant-times';
 import { StorageAuthorizationStore } from '../storage-authorization.store';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -124,5 +124,22 @@ describe.each(stores)('the grant of a sign-in on %s', (_name, createStore) => {
 
     expect(grantTimesOf(earlier)).toEqual({ startedAt: issuedAt });
     expect((await store.getRefreshToken(next.token))?.grantTimes).toEqual({ startedAt: issuedAt });
+  });
+});
+
+describe('grantHasEnded', () => {
+  it('is true from the end of the grant on, whenever its user signed in', () => {
+    const startedAt = Date.now();
+    const grantTimes = { startedAt, signedInAt: startedAt - DAY };
+    const clock = jest.spyOn(Date, 'now');
+
+    const endedAt = (now: number) => {
+      clock.mockReturnValue(now);
+      return grantHasEnded(grantTimes);
+    };
+    const answers = [startedAt, grantEndsAt(startedAt) - 1, grantEndsAt(startedAt)].map(endedAt);
+    clock.mockRestore();
+
+    expect(answers).toEqual([false, false, true]);
   });
 });

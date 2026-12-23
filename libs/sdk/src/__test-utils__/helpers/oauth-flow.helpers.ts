@@ -176,6 +176,11 @@ export function inputValue(html: string, name: string): string | undefined {
   return match?.[1];
 }
 
+/** The name of the confirmation code's input on a connect page; undefined on a page that asks for no code. */
+export function codeInputName(html: string): string | undefined {
+  return /<input[^>]* name="(confirmationCode-[^"]+)"/.exec(html)?.[1];
+}
+
 /** The `code` (and the rest of the query) a 302 carries back to the client. */
 export function redirectParams(response: Response): URLSearchParams {
   const location = response.headers.get('location');

@@ -141,6 +141,7 @@ export {
   buildPendingRecord,
   buildRefreshTokenRecord,
   grantEndsAt,
+  grantHasEnded,
   grantTimesOf,
   GRANT_MAX_AGE_MS,
   type GrantTimes,

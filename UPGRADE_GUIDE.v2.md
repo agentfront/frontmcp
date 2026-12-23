@@ -2682,9 +2682,9 @@ auth: { mode: 'local', connect: { requireSignedInBrowser: false, confirmationCod
 ```
 
 A tool that answers with the `resumeUrl` of `this.credentials.requireConnect()` lists the credential in its
-`authProviders` instead, which shows the code, or passes `confirmation.code` with the link to
-`ToolCredentialsRequiredError` as `confirmations`. Never return or log `confirmation` itself: a tool that passes on the
-whole answer leaves it out, as the property is not enumerable.
+`authProviders` instead, which shows the code, or throws `ToolCredentialsRequiredError` from `execute()` with the link
+and `confirmation.code` as `confirmations`, which shows it too. Never return or log `confirmation` itself: a tool that
+passes on the whole answer leaves it out, as the property is not enumerable.
 
 **Verify:** a tool call without its credential asks the client to open the connect page, the message names a code such
 as `K7QM-2XRA`, and the page takes a value with that code. The startup log has no warning on confirmation codes.

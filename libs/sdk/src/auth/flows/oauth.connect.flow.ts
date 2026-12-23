@@ -116,11 +116,20 @@ const LINK_REFUSAL_DESCRIPTIONS: Record<ConnectLinkRefusal, string> = {
 const RESERVED_CONNECT_PARAMS = new Set<string>(['token', 'csrf', 'action']);
 /** The input of a provider's connect page: one name for every provider, so none takes a reserved name. */
 const PROVIDER_CONNECT_FIELD = 'value';
-/** The input of the confirmation code a client showed with a connect page (#1694). */
-const CONFIRMATION_CODE_FIELD = 'confirmationCode';
-const CONFIRMATION_CODE_INPUT = toLoginExtraFields({
-  [CONFIRMATION_CODE_FIELD]: { type: 'text', label: 'Confirmation code', required: true, placeholder: 'XXXX-XXXX' },
-})[0];
+
+/**
+ * The input of the confirmation code a client showed with a connect page (#1694), named after the link, so that no
+ * sign-in field or credential key has its name.
+ */
+const confirmationCodeInputOf = (linkId: string) =>
+  toLoginExtraFields({
+    [`confirmationCode-${linkId}`]: {
+      type: 'text',
+      label: 'Confirmation code',
+      required: true,
+      placeholder: 'XXXX-XXXX',
+    },
+  })[0];
 
 /** What a provider connect page is named by: the provider, with its connection when the link names one (#1678). */
 function connectedName(link: AuthProvidersConnectLink): string {
@@ -249,7 +258,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const { [CONFIRMATION_CODE_FIELD]: confirmationCode = '', ...values } = fields ?? {};
+    const { [confirmationCodeInputOf(payload.jti).name]: confirmationCode = '', ...values } = fields ?? {};
     if (payload.confirm && !confirmationCodeMatches(localAuth.signingSecret, payload.jti, confirmationCode)) {
       this.respond(
         this.htmlPage(this.renderConnectPage(payload, localOptions.login, token, WRONG_CONFIRMATION_CODE), 200),
@@ -257,7 +266,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const result = await this.runAuthenticate(authenticateFn, payload.confirm ? values : (fields ?? {}), payload);
+    const result = await this.runAuthenticate(authenticateFn, values, payload);
     if (!result.ok) {
       // Re-render the connect page with the verifier's error.
       this.respond(this.htmlPage(this.renderConnectPage(payload, localOptions.login, token, result.message), 200));
@@ -340,7 +349,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
               placeholder: 'Enter value',
             },
           })[0],
-          ...(link.confirm && { codeField: CONFIRMATION_CODE_INPUT }),
+          ...(link.confirm && { codeField: confirmationCodeInputOf(link.jti) }),
           action: `${this.scope.fullPath}/oauth/connect`,
           title: `Connect ${connectedName(link)}`,
           subtitle: `For ${link.account}`,
@@ -365,7 +374,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     const result = await connectPages.complete(
       link,
       fields[PROVIDER_CONNECT_FIELD] ?? '',
-      fields[CONFIRMATION_CODE_FIELD] ?? '',
+      fields[confirmationCodeInputOf(link.jti).name] ?? '',
     );
     if (!result.ok) {
       this.noteConnect(link, result.reason);
@@ -462,7 +471,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     return buildConnectPage({
       token,
       field,
-      ...(payload.confirm && { codeField: CONFIRMATION_CODE_INPUT }),
+      ...(payload.confirm && { codeField: confirmationCodeInputOf(payload.jti) }),
       action,
       title: login?.title ?? `Connect ${payload.key}`,
       subtitle: payload.account !== undefined ? `For ${payload.account}` : login?.subtitle,

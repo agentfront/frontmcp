@@ -6,7 +6,13 @@
  */
 import 'reflect-metadata';
 
-import { credentialUserOwner, sealPendingLogin, signIncrementalAuthTicket, type GrantTimes } from '@frontmcp/auth';
+import {
+  credentialUserOwner,
+  GRANT_MAX_AGE_MS,
+  sealPendingLogin,
+  signIncrementalAuthTicket,
+  type GrantTimes,
+} from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -328,6 +334,28 @@ describe('incrementalAuth.requireSignIn by default', () => {
     expect(await authTimeWith({ startedAt, signedInAt })).toBe(signedInAt / 1000);
     expect(await authTimeWith({ startedAt })).toBeUndefined();
     expect(await authTimeWith()).toBeUndefined();
+  });
+
+  it('takes the code of an app added to a grant until the grant ends', async () => {
+    const { server, scope } = await localServer(undefined);
+    const browser = new CookieJar();
+    await signInBrowser(server, browser, 'ada-key');
+    const startedAt = Date.now() - GRANT_MAX_AGE_MS + 20_000;
+    const errorOfCodeAt = async (now: number) => {
+      const ticket = ticketFor(scope, 'user-ada', CLIENT_ID, { startedAt });
+      const page = await (await authorizeWith(server, ticket, browser)).text();
+      const code = redirectParams(await submitOn(server, page, browser, {})).get('code') ?? '';
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      const { body } = await exchangeCode(
+        server.handler,
+        { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI },
+        HOST,
+      ).finally(() => clock.mockRestore());
+      return body['error'];
+    };
+
+    expect(await errorOfCodeAt(startedAt + GRANT_MAX_AGE_MS - 1_000)).toBeUndefined();
+    expect(await errorOfCodeAt(startedAt + GRANT_MAX_AGE_MS + 1_000)).toBe('invalid_grant');
   });
 
   it('takes the time of the sign-in a ticket asks for', async () => {

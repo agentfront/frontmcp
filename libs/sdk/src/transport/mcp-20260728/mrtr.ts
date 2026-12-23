@@ -251,6 +251,11 @@ export class MrtrExchange {
     throw new InputRequiredSignal(this.pending, this.requestState());
   }
 
+  /** Whether the client answered the question named `inputKey`, in this round or an earlier one. */
+  hasAnswer(inputKey: string): boolean {
+    return Object.hasOwn(this.responses, inputKey);
+  }
+
   /**
    * The value a previous round of this request carried under `name` (see {@link carry}), from its verified
    * `requestState`; undefined in a first round, or when the client sent no state, or state that failed verification.
