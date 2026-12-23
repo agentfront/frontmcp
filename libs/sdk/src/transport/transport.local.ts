@@ -1,3 +1,5 @@
+import { type RequestId } from '@frontmcp/protocol';
+
 import { type ServerResponse } from '../common';
 import { MethodNotImplementedError, UnsupportedTransportTypeError } from '../errors/transport.errors';
 import { type Scope } from '../scope';
@@ -62,6 +64,13 @@ export class LocalTransporter implements Transporter {
       console.error('MCP POST error:', err instanceof Error ? err.message : 'Unknown error');
       sendRefusal(err, req, res);
     }
+  }
+
+  /** Run a widget's `ui/callServerTool` call with a signal that ends it with the session or when the client cancels it. */
+  runWidgetCall<T>(requestId: RequestId, call: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+    return this.adapter instanceof TransportStreamableHttpAdapter
+      ? this.adapter.runWidgetCall(requestId, call)
+      : call();
   }
 
   async ready(): Promise<void> {

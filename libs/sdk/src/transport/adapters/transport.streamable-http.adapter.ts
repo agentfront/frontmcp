@@ -29,6 +29,9 @@ export const resolveSessionIdGenerator = (
 };
 
 export class TransportStreamableHttpAdapter extends LocalTransportAdapter<RecreateableStreamableHTTPServerTransport> {
+  /** The `ui/callServerTool` calls in flight, which the MCP server does not track, with their request ids. */
+  private readonly widgetCalls = new Map<AbortController, RequestId>();
+
   override createTransport(sessionId: string, response: ServerResponse): RecreateableStreamableHTTPServerTransport {
     const sessionIdGenerator = resolveSessionIdGenerator(this.key.type, sessionId);
 
@@ -149,13 +152,39 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       if (this.handleIfElicitResult(req)) {
         return;
       }
+      this.cancelWidgetCalls(req.body);
       return this.transport.handleRequest(req, res, req.body);
+    }
+  }
+
+  /** Run a widget's `ui/callServerTool` call: its signal aborts as the one of a `tools/call` with this request id does. */
+  async runWidgetCall<T>(requestId: RequestId, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    this.widgetCalls.set(controller, requestId);
+    try {
+      return await call(controller.signal);
+    } finally {
+      this.widgetCalls.delete(controller);
+    }
+  }
+
+  /** Abort the widget calls that the `notifications/cancelled` of a request's body name. */
+  private cancelWidgetCalls(body: unknown): void {
+    if (this.widgetCalls.size === 0) return;
+    for (const message of [body].flat() as Array<{ method?: unknown; params?: Record<string, unknown> } | null>) {
+      if (message?.method !== 'notifications/cancelled') continue;
+      for (const [controller, requestId] of this.widgetCalls) {
+        if (requestId === message.params?.['requestId']) controller.abort(message.params['reason']);
+      }
     }
   }
 
   /** A destroy without a reason is the client's DELETE: closing the transport aborts the session's in-flight calls. */
   override async destroy(reason?: string): Promise<void> {
-    if (reason === undefined) await this.transport.close().catch(() => undefined);
+    if (reason === undefined) {
+      for (const controller of this.widgetCalls.keys()) controller.abort();
+      await this.transport.close().catch(() => undefined);
+    }
     return super.destroy(reason);
   }
 
@@ -307,7 +336,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
   }
 
   override get hasOpenStreams(): boolean {
-    return this.transport.openStreamCount > 0;
+    return this.transport.openStreamCount > 0 || this.widgetCalls.size > 0;
   }
 
   /**

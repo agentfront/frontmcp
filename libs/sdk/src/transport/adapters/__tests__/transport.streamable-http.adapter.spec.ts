@@ -33,6 +33,7 @@ describe('TransportStreamableHttpAdapter.destroy', () => {
       key: { type: 'streamable-http', sessionId: 'session-1' },
       scope: { metadata: {}, eventStore: undefined, notifications: { unregisterServer: jest.fn() } },
       onDispose: jest.fn(),
+      widgetCalls: new Map(),
     });
     const transport = adapter.createTransport('session-1', {} as never);
     Object.assign(adapter, { transport });
@@ -77,6 +78,20 @@ describe('TransportStreamableHttpAdapter.destroy', () => {
     expect(signal.aborted).toBe(false);
     warn.mockRestore();
     await transport.close();
+  });
+});
+
+describe('TransportStreamableHttpAdapter.runWidgetCall', () => {
+  it("counts as an open stream of the session while the widget's call runs", async () => {
+    const adapter = Object.create(TransportStreamableHttpAdapter.prototype) as TransportStreamableHttpAdapter;
+    Object.assign(adapter, { widgetCalls: new Map(), transport: { openStreamCount: 0 } });
+    let finish: () => void = () => undefined;
+
+    const call = adapter.runWidgetCall(1, () => new Promise<void>((resolve) => (finish = resolve)));
+    expect(adapter.hasOpenStreams).toBe(true);
+    finish();
+    await call;
+    expect(adapter.hasOpenStreams).toBe(false);
   });
 });
 
