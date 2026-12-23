@@ -140,6 +140,30 @@ describe('SessionRateLimiter', () => {
   });
 
   // -----------------------------------------------------------------------
+  // giveBack()
+  // -----------------------------------------------------------------------
+  describe('giveBack()', () => {
+    it('should make room for one more request of the key', () => {
+      const limiter = new SessionRateLimiter({ maxRequests: 2, cleanupIntervalMs: 0 });
+      limiter.check('ip1');
+      limiter.check('ip1');
+      limiter.giveBack('ip1');
+
+      expect(limiter.check('ip1').allowed).toBe(true);
+      expect(limiter.check('ip1').allowed).toBe(false);
+    });
+
+    it('should keep nothing of a key without requests', () => {
+      const limiter = new SessionRateLimiter({ cleanupIntervalMs: 0 });
+      limiter.check('ip1');
+      limiter.giveBack('ip1');
+      limiter.giveBack('ip2');
+
+      expect(limiter.getStats()).toEqual({ totalKeys: 0, totalRequests: 0 });
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // reset()
   // -----------------------------------------------------------------------
   describe('reset()', () => {
