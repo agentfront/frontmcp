@@ -132,12 +132,10 @@ export class EsmModuleLoader {
     return this.fetchAndCache(specifier, resolvedVersion, cacheVersion);
   }
 
-  /** The version a bundle is cached under: a bundle rewritten by an import map is cached apart, per map. */
+  /** The version a bundle is cached under: apart per server it comes from, and per import map that rewrites it. */
   private cacheVersionOf(resolvedVersion: string): string {
     const entries = Object.entries(this.importMap).sort(([a], [b]) => a.localeCompare(b));
-    return entries.length > 0
-      ? `${resolvedVersion}+import-map.${sha256Hex(JSON.stringify(entries)).slice(0, 12)}`
-      : resolvedVersion;
+    return `${resolvedVersion}+${sha256Hex(JSON.stringify([this.bundleServer, entries])).slice(0, 16)}`;
   }
 
   /** The manifest of `rawModule`, or an {@link EsmManifestInvalidError} naming the package. */
@@ -325,8 +323,8 @@ export class EsmModuleLoader {
    */
   private async importFromPath(filePath: string): Promise<unknown> {
     const { pathToFileURL } = require('node:url') as typeof import('node:url');
-    // NO cache-busting query. The disk cache path is keyed by package@version
-    // (an immutable coordinate — see EsmCache.getEntryDir), so the same path
+    // NO cache-busting query. The disk cache path is keyed by package@version,
+    // server and import map (see cacheVersionOf), so the same path
     // always holds the same content and reusing Node's ESM module cache is
     // correct; a new version resolves to a new path and is imported fresh.
     //
