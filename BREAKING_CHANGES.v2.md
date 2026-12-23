@@ -3591,6 +3591,28 @@ await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a%2Cb
 
 **Automatic fix:** no
 
+## BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+In 1.x `parseCookies()` and `getCookie()` decode the name of every cookie, let the last of two cookies with one name count, and trim any white space around a name and a value. In 2.0 a name is taken as the browser sends it, and decoded only when it is spelled as `buildSetCookie()` writes it (`encodeURIComponent()`), so `my%20cart` still reads as `my cart`, and `my%2dcart` no longer as `my-cart`. A name that can't be decoded is kept as it is sent; 1.x leaves such a cookie out. Of two cookies with one name the first counts, as browsers send the one with the longest matching `Path` first (RFC 6265). Only spaces and tabs are trimmed. The framework reads its own cookies by the same rules. Unchanged: values are decoded, a cookie whose value can't be decoded is left out, and every cookie `buildSetCookie()` writes is read under its name. To change: nothing for cookies that `buildSetCookie()` writes, or whose names have only letters, digits, `-`, `_` and `.`. Read another cookie under the name the browser sends, and where two cookies share a name on different paths, set the one you want on the longer path, or give them two names.
+
+**Before:**
+
+```typescript
+// 1.x: every name is decoded, and the last of two cookies with one name counts
+parseCookies('my%2dcart=1; theme=dark; theme=light'); // { 'my-cart': '1', theme: 'light' }
+```
+
+**After:**
+
+```typescript
+// 2.0: a name counts as it is sent, and the first of two cookies with one name counts
+parseCookies('my%2dcart=1; theme=dark; theme=light'); // { 'my%2dcart': '1', theme: 'dark' }
+```
+
+**Automatic fix:** no
+
 ## BC2-236: An OpenAPI body is sent in the media type of its operation
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** high

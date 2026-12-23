@@ -239,7 +239,7 @@ Find the entries of an area:
 | Area                                                           |                                                                                                                                                                                                               |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207 |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                                        |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231                                                                                                                               |
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                              |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
@@ -2652,6 +2652,22 @@ Rename a property of an exploded object that has the name of another query param
 takes an input that fits in a question of 8,192 characters.
 
 **Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
+
+#### BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
+
+**Package:** `@frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-231-parsecookies-and-getcookie-take-a-cookies-name-as-the-browser-sends-it)
+
+**Applies when:** your code reads cookies with `parseCookies()` or `getCookie()`:
+
+```bash
+rg -n "\b(parseCookies|getCookie)\(" -g '!node_modules'
+```
+
+**Change:** nothing for cookies that `buildSetCookie()` writes, or whose names have only letters, digits, `-`, `_` and
+`.`. Read another cookie under the name the browser sends. Where two cookies share a name on different paths, set the
+one you want on the longer path, or give them two names: the first one sent counts.
+
+**Verify:** the pages that read your cookies find each of them after a sign-in in a browser.
 
 #### BC2-236: An OpenAPI body is sent in the media type of its operation
 
