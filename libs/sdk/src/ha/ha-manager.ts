@@ -92,7 +92,14 @@ export class HaManager {
     this.heartbeat = new HeartbeatService(redis, nodeId, this.config);
 
     if (options.pubsubSubscriber && options.pubsubPublisher) {
-      this.relay = new NotificationRelay(options.pubsubSubscriber, options.pubsubPublisher, nodeId, this.config);
+      this.relay = new NotificationRelay(
+        options.pubsubSubscriber,
+        options.pubsubPublisher,
+        nodeId,
+        this.config,
+        undefined,
+        options.logger,
+      );
     }
   }
 

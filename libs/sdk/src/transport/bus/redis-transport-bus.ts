@@ -272,7 +272,7 @@ export class RedisTransportBus implements TransportBus {
       const receivers = await publishRedisMessage(
         this.redis,
         entry.channel,
-        signChannelMessage(this.signingKey, message),
+        signChannelMessage(this.signingKey, entry.channel, message),
       );
       this.logger?.info('[TransportBus] Sent destroy-remote', {
         sessionId: key.sessionId.slice(0, 20),

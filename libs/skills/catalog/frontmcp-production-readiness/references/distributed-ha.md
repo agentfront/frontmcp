@@ -149,9 +149,11 @@ A `DELETE` repeated for a session every other instance already confirmed closed 
 
 Messages between instances are signed (since 1.14): each one on the session-end channel and on `mcp:ha:notify:{nodeId}` carries `sig`, an HMAC-SHA256 under a key derived from `MCP_SESSION_SECRET`, and an instance acts only on messages that verify, so a message that no instance of the deployment sent ends no session and confirms no end. Give every instance the same `MCP_SESSION_SECRET` (which session ids already need). In distributed mode, during a rolling deploy from a version before 1.14, a 1.14 pod drops the unsigned relay messages of an older pod, while an older pod, which ignores `sig`, still acts on a 1.14 pod's signed ones. So a request an older pod relays to a 1.14 pod does not run there, and one a 1.14 pod relays to an older pod, a `DELETE` included, runs there but its answer is dropped: the 1.14 pod answers `503` with `Retry-After` although the request ran. Until every pod runs 1.14, do not retry a request that changes state, a tool call included, on that `503` alone: confirm its outcome first (in the tool's own records, or with an idempotency key the tool honours), or deploy every pod at once so no two versions relay to each other. A retried `DELETE` is safe. See BC-075.
 
+Since 2.0 a message also says in `sent` which channel it was published on, when, and an id of its own: an instance acts on it once, on that channel, and within a minute of its sending by its own clock (BC2-286). So keep the clocks of the instances in step (NTP), and deploy 2.0 on every instance at once: a 2.0 instance drops the messages of a 1.x one, with the answers described above.
+
 ### Notification Relay
 
-Each pod subscribes to `mcp:ha:notify:{nodeId}` via Redis Pub/Sub. A notification for a session on another pod is published to the channel of the pod that owns it (looked up on the bus) and delivered there; it is never relayed twice. Every message on the channel is signed with a key derived from `MCP_SESSION_SECRET`, and one that does not verify is dropped (since 1.14).
+Each pod subscribes to `mcp:ha:notify:{nodeId}` via Redis Pub/Sub. A notification for a session on another pod is published to the channel of the pod that owns it (looked up on the bus) and delivered there; it is never relayed twice. Every message on the channel is signed with a key derived from `MCP_SESSION_SECRET`, and one that does not verify is dropped (since 1.14), as is one sent more than a minute ago or read before (since 2.0).
 
 ## Redis Connection, TTL and Recovery
 
@@ -203,7 +205,7 @@ upstream mcp_backend {
 ### Configuration
 
 - [ ] `FRONTMCP_DEPLOYMENT_MODE=distributed` set in deployment
-- [ ] Same `MCP_SESSION_SECRET` on every pod
+- [ ] Same `MCP_SESSION_SECRET` on every pod, and clocks in step (NTP)
 - [ ] Redis accessible from all pods
 - [ ] `heartbeatTtlMs` >= 2x `heartbeatIntervalMs`
 - [ ] Transport persistence configured with Redis
@@ -219,16 +221,17 @@ upstream mcp_backend {
 
 ## Troubleshooting
 
-| Problem                                    | Cause                                          | Solution                                                                                                                                          |
-| ------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `503` "did not answer the relayed request" | Owner just stopped (heartbeat not expired yet) | Expected for up to `heartbeatTtlMs`; the client retries after `Retry-After` and the session is taken over                                         |
-| `404` on another pod for a live session    | Pods use different `MCP_SESSION_SECRET`        | Give every pod the same `MCP_SESSION_SECRET`                                                                                                      |
-| Sessions not transferred after pod death   | `heartbeatTtlMs` too high                      | Lower TTL while keeping >= 2x interval (e.g., 20-30s for a 10s interval)                                                                          |
-| `HaConfigurationError` on startup          | Missing Redis config                           | Add `redis` to `@FrontMcp()` decorator                                                                                                            |
-| Duplicate notifications                    | Shared Redis subscriber connection             | Use dedicated connections per relay                                                                                                               |
-| Sessions expire too early or too late      | TTL not configured                             | Set `transport.persistence.defaultTtlMs` (or `persistence.redis.defaultTtlMs`); default is 1 hour and slides while the owning pod serves requests |
-| Redis was down when pods started           | Startup connect failed                         | Nothing to do: the session store reconnects with backoff (1s to 30s) and `/readyz` turns 200                                                      |
-| Session takeover race failures             | High pod count + simultaneous restarts         | Increase `takeoverGracePeriodMs`                                                                                                                  |
+| Problem                                                                                           | Cause                                          | Solution                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `503` "did not answer the relayed request"                                                        | Owner just stopped (heartbeat not expired yet) | Expected for up to `heartbeatTtlMs`; the client retries after `Retry-After` and the session is taken over                                         |
+| Every relayed request answers `503`, and the owner logs `Dropped a message from another instance` | Clocks more than a minute apart                | Run NTP on every host (since 2.0 a message is read within a minute of its sending)                                                                |
+| `404` on another pod for a live session                                                           | Pods use different `MCP_SESSION_SECRET`        | Give every pod the same `MCP_SESSION_SECRET`                                                                                                      |
+| Sessions not transferred after pod death                                                          | `heartbeatTtlMs` too high                      | Lower TTL while keeping >= 2x interval (e.g., 20-30s for a 10s interval)                                                                          |
+| `HaConfigurationError` on startup                                                                 | Missing Redis config                           | Add `redis` to `@FrontMcp()` decorator                                                                                                            |
+| Duplicate notifications                                                                           | Shared Redis subscriber connection             | Use dedicated connections per relay                                                                                                               |
+| Sessions expire too early or too late                                                             | TTL not configured                             | Set `transport.persistence.defaultTtlMs` (or `persistence.redis.defaultTtlMs`); default is 1 hour and slides while the owning pod serves requests |
+| Redis was down when pods started                                                                  | Startup connect failed                         | Nothing to do: the session store reconnects with backoff (1s to 30s) and `/readyz` turns 200                                                      |
+| Session takeover race failures                                                                    | High pod count + simultaneous restarts         | Increase `takeoverGracePeriodMs`                                                                                                                  |
 
 ## Examples
 

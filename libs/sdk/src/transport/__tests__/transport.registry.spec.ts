@@ -1055,7 +1055,9 @@ describe('TransportService', () => {
     };
     const flush = () => new Promise((resolve) => setImmediate(resolve));
     const published = () => pubsub.publish.mock.calls.map(([, message]) => JSON.parse(message as string));
-    const signed = (message: object) => signChannelMessage(deriveChannelKey('session-end'), message);
+    const signingKey = deriveChannelKey('session-end');
+    const signed = (message: object) =>
+      signChannelMessage(signingKey, `session-end:${channelKeyId(signingKey)}`, message);
 
     beforeEach(async () => {
       Object.assign(mockRedisSessionStore, pubsub);
