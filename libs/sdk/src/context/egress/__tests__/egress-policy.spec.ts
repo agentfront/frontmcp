@@ -97,6 +97,16 @@ describe('EgressPolicy', () => {
       expect(policy.addressesRefusal('db.internal', [{ address: '10.20.9.1' }])).toContain('fetch.egress.deny');
     });
 
+    it('refuses a denied IPv4 address in an IPv6 address that carries it, over an allow entry', () => {
+      const carrying = ['64:ff9b::203.0.113.7', '::ffff:203.0.113.7', '::ffff:0:203.0.113.7', '2002:cb00:7107::1'];
+      for (const address of carrying) {
+        expect(policy.addressesRefusal('api.example.com', [{ address }])).toContain('203.0.113.0/24');
+        expect(policy.addressesRefusal('billing.internal', [{ address }])).toContain('203.0.113.0/24');
+        expect(policy.hostVerdict(`[${address}]`)).toMatchObject({ kind: 'refused' });
+      }
+      expect(policy.addressesRefusal('api.example.com', [{ address: '64:ff9b::8.8.8.8' }])).toBeUndefined();
+    });
+
     it('resolves a listed host, since a deny address entry still applies to it', () => {
       expect(policy.hostVerdict('billing.internal')).toEqual({ kind: 'resolve' });
       expect(policy.addressesRefusal('billing.internal', [{ address: '203.0.113.7' }])).toBe(
