@@ -252,7 +252,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                                        |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-244, BC2-295, BC2-316                                                                                                                                                                                                                                                    |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301                                                                                                                               |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302                                                                                                                      |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                             |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-253                                                                                                                                                                                                                                                                                                                   |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                                         |
@@ -3584,6 +3584,16 @@ rg -n "App\.remote\(|\.remote\(" -g '!node_modules'
 **Change:** compare the `baseUrl` of the services in your bundle with the `origins` of the provider, and add each origin that is missing: `https://api.example.com`, or `https://*.example.com` for every subdomain.
 
 **Verify:** an action of each service answers as before, and none fails with `auth resolution failed`.
+
+#### BC2-302: The comparison of two skill bundles covers their services and auth bindings
+
+**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-302-the-comparison-of-two-skill-bundles-covers-their-services-and-auth-bindings)
+
+**Applies when:** your code calls `diffBundles()` or `formatDiffSummary()`, builds a `BundleDiff`, or a log filter reads the summary of an applied bundle: `rg -n "diffBundles|formatDiffSummary|BundleDiff|bundle-sync" -g '!node_modules'`
+
+**Change:** add `changedServices: []` and `changedAuthBindingRefs: []` to a `BundleDiff` you build, and let the log filter accept text after `ops`.
+
+**Verify:** `tsc` passes, and the filter matches the line of a bundle whose service moved.
 
 #### BC2-310: The structured log writes an object as JSON does
 

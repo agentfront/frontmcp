@@ -1,6 +1,16 @@
 // file: plugins/plugin-skilled-openapi/src/bundle/bundle-diff.ts
 
-import type { OperationDescriptor, ResolvedBundle } from './bundle.types';
+import { canonicalize } from '../security/bundle-signature';
+import type { ResolvedBundle } from './bundle.types';
+
+/** A service whose base URL is another in the new bundle. Each is given as its origin and path. */
+export interface BundleServiceChange {
+  id: string;
+  /** Where the old bundle has the service; left out for a service it doesn't have. */
+  from?: string;
+  /** Where the new bundle has the service; left out for a service it doesn't have. */
+  to?: string;
+}
 
 export interface BundleDiff {
   /** Skill ids added by the new bundle (not present in old). */
@@ -15,33 +25,26 @@ export interface BundleDiff {
   removedOperationIds: string[];
   /** Operation ids whose descriptor changed. */
   changedOperationIds: string[];
-  /** True if the diff is structurally a no-op (same version + same content). */
+  /** Services added, removed, or with another base URL. */
+  changedServices: BundleServiceChange[];
+  /** The `authBindingRef` of each auth binding added, removed or changed. */
+  changedAuthBindingRefs: string[];
+  /** True if the diff is structurally a no-op (same bundle id + same version + same content). */
   isNoOp: boolean;
 }
 
-const opEqual = (a: OperationDescriptor, b: OperationDescriptor): boolean =>
-  a.operationId === b.operationId &&
-  a.serviceId === b.serviceId &&
-  a.httpMethod === b.httpMethod &&
-  a.pathTemplate === b.pathTemplate &&
-  a.authBindingRef === b.authBindingRef &&
-  JSON.stringify(a.mapper ?? null) === JSON.stringify(b.mapper ?? null) &&
-  JSON.stringify(a.inputSchema) === JSON.stringify(b.inputSchema) &&
-  JSON.stringify(a.outputSchema) === JSON.stringify(b.outputSchema) &&
-  JSON.stringify(a.requiredAuthorities ?? null) === JSON.stringify(b.requiredAuthorities ?? null) &&
-  (a.public ?? false) === (b.public ?? false) &&
-  a.maxResponseBytes === b.maxResponseBytes &&
-  a.timeoutMs === b.timeoutMs &&
-  JSON.stringify(a.tags ?? []) === JSON.stringify(b.tags ?? []);
+const same = (a: unknown, b: unknown): boolean => canonicalize(a) === canonicalize(b);
 
-const skillEqual = (a: ResolvedBundle['skills'][number], b: ResolvedBundle['skills'][number]): boolean =>
-  a.id === b.id &&
-  a.name === b.name &&
-  a.description === b.description &&
-  a.instructions === b.instructions &&
-  JSON.stringify(a.tags ?? []) === JSON.stringify(b.tags ?? []) &&
-  JSON.stringify(a.operationIds) === JSON.stringify(b.operationIds) &&
-  JSON.stringify(a.requiredAuthorities ?? null) === JSON.stringify(b.requiredAuthorities ?? null);
+/** What a bundle says, without when and from what it was built and how it is signed. */
+function contentOf({ generatedAt: _at, sourceDigest: _source, integrity: _signature, ...content }: ResolvedBundle) {
+  return content;
+}
+
+/** The origin and path of a base URL. */
+function addressOf(baseUrl: string): string {
+  const { origin, pathname } = new URL(baseUrl);
+  return `${origin}${pathname}`;
+}
 
 /**
  * Compute the structural diff between two bundles.
@@ -60,7 +63,7 @@ export function diffBundles(oldBundle: ResolvedBundle | undefined, newBundle: Re
   for (const [id, skill] of newSkills) {
     const prev = oldSkills.get(id);
     if (!prev) addedSkillIds.push(id);
-    else if (!skillEqual(prev, skill)) changedSkillIds.push(id);
+    else if (!same(prev, skill)) changedSkillIds.push(id);
   }
   for (const id of oldSkills.keys()) {
     if (!newSkills.has(id)) removedSkillIds.push(id);
@@ -76,21 +79,26 @@ export function diffBundles(oldBundle: ResolvedBundle | undefined, newBundle: Re
   for (const [id, op] of Object.entries(newOps)) {
     const prev = oldOps[id];
     if (!prev) addedOperationIds.push(id);
-    else if (!opEqual(prev, op)) changedOperationIds.push(id);
+    else if (!same(prev, op)) changedOperationIds.push(id);
   }
   for (const id of Object.keys(oldOps)) {
     if (!(id in newOps)) removedOperationIds.push(id);
   }
 
-  const isNoOp =
-    !!oldBundle &&
-    oldBundle.version === newBundle.version &&
-    addedSkillIds.length === 0 &&
-    removedSkillIds.length === 0 &&
-    changedSkillIds.length === 0 &&
-    addedOperationIds.length === 0 &&
-    removedOperationIds.length === 0 &&
-    changedOperationIds.length === 0;
+  const oldUrls = new Map(oldBundle?.services.map(({ id, baseUrl }) => [id, baseUrl]));
+  const newUrls = new Map(newBundle.services.map(({ id, baseUrl }) => [id, baseUrl]));
+  const changedServices = [...new Set([...oldUrls.keys(), ...newUrls.keys()])]
+    .filter((id) => oldUrls.get(id) !== newUrls.get(id))
+    .map((id): BundleServiceChange => {
+      const [from, to] = [oldUrls.get(id), newUrls.get(id)];
+      return { id, ...(from && { from: addressOf(from) }), ...(to && { to: addressOf(to) }) };
+    });
+
+  const oldBindings = oldBundle?.authBindings ?? {};
+  const newBindings = newBundle.authBindings;
+  const changedAuthBindingRefs = [...new Set([...Object.keys(oldBindings), ...Object.keys(newBindings)])].filter(
+    (ref) => !same(oldBindings[ref], newBindings[ref]),
+  );
 
   return {
     addedSkillIds,
@@ -99,12 +107,15 @@ export function diffBundles(oldBundle: ResolvedBundle | undefined, newBundle: Re
     addedOperationIds,
     removedOperationIds,
     changedOperationIds,
-    isNoOp,
+    changedServices,
+    changedAuthBindingRefs,
+    isNoOp: !!oldBundle && same(contentOf(oldBundle), contentOf(newBundle)),
   };
 }
 
 /**
- * Render a one-line audit-friendly summary of a diff.
+ * Render a one-line audit-friendly summary of a diff. It counts skills and operations, and names each service that
+ * moved and each auth binding that changed.
  * Used by the bundle-swap log line that operators tail for rug-pull detection.
  */
 export function formatDiffSummary(diff: BundleDiff): string {
@@ -112,5 +123,9 @@ export function formatDiffSummary(diff: BundleDiff): string {
   return [
     `+${diff.addedSkillIds.length}/-${diff.removedSkillIds.length}/~${diff.changedSkillIds.length} skills`,
     `+${diff.addedOperationIds.length}/-${diff.removedOperationIds.length}/~${diff.changedOperationIds.length} ops`,
+    ...diff.changedServices.map(({ id, from = 'none', to = 'none' }) =>
+      from === to ? `service ${id}: ${to} (the rest of its base URL changed)` : `service ${id}: ${from} -> ${to}`,
+    ),
+    ...diff.changedAuthBindingRefs.map((ref) => `auth binding ${JSON.stringify(ref)} changed`),
   ].join(', ');
 }

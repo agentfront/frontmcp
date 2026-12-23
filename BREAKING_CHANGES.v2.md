@@ -4706,6 +4706,33 @@ authProvidersVault: {
 
 **Automatic fix:** no
 
+## BC2-302: The comparison of two skill bundles covers their services and auth bindings
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+`diffBundles()` of `@frontmcp/adapters/skills` compared skills and operations by some of their fields. In 2.0 it compares all of them, in any key order, and its `BundleDiff` has two more fields: `changedServices` (`{ id, from?, to? }`, each address as origin and path) and `changedAuthBindingRefs`. `isNoOp` is true only when nothing but `generatedAt`, `sourceDigest` and `integrity` differs. `formatDiffSummary()`, and with it the log line `[bundle-sync] applied <bundle>@<version> (...)`, names each service that moved and each auth binding that changed; for the first bundle, all of them. `details.lastSync.status` of the plugin's `skilled-openapi:bundle-sync` readiness check reads `applied` where it read `unchanged` for such a bundle. To change: code that builds a `BundleDiff` itself adds the two fields, and a log filter that matches the whole summary allows for more text after `ops`.
+
+**Before:**
+
+```typescript
+// 1.x: the same version, with a service at another base URL
+diffBundles(served, pulled).isNoOp; // true
+formatDiffSummary(diffBundles(served, pulled)); // 'no-op'
+// The sync's outcome: { status: 'unchanged', ... }
+```
+
+**After:**
+
+```typescript
+// 2.0
+diffBundles(served, pulled).isNoOp; // false
+formatDiffSummary(diffBundles(served, pulled));
+// '+0/-0/~0 skills, +0/-0/~0 ops, service billing: https://api.example.com/ -> https://api2.example.com/'
+// The sync's outcome: { status: 'applied', ... }
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low

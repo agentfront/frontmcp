@@ -455,6 +455,13 @@ Up to 1.11.0 a new bundle sent one notification per skill, operation tool and re
 25 for a modest bundle), a rolled-back bundle sent them too, and every poll registered the bundle being served again,
 which sent them again.
 
+The log has one line for each new bundle, at info level. It counts the skills and operations added, removed and changed,
+and names each service with another address, by origin and path, and each auth binding that changed:
+
+```text
+[bundle-sync] applied acme:billing@1.5.0 (+0/-0/~2 skills, +1/-0/~0 ops, service billing: https://api.example.com/ -> https://api2.example.com/)
+```
+
 A bundle from the `saas` source, pulled or pushed, is applied only when it isn't older than the bundle being served, so
 a validly signed old bundle, replayed or served by mistake, can't roll the server back:
 
