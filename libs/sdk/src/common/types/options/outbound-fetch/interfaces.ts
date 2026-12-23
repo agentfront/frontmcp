@@ -47,7 +47,8 @@ export interface OutboundFetchOptionsInterface {
 /**
  * The destinations `this.fetch()` may reach. A `deny` entry wins over an `allow` entry, which wins over the defaults:
  * a `deny` address or CIDR refuses a host an `allow` entry names when its DNS answer holds that address.
- * An entry is a host (`api.internal`, or `*.internal` for its subdomains), an IP address or a CIDR (`10.0.0.0/8`).
+ * An entry is a host (`api.internal`, or `*.internal` for its subdomains), an IP address or a CIDR (`10.0.0.0/8`);
+ * startup refuses any other, such as a URL, a host with a port or a netmask.
  */
 export interface FetchEgressOptionsInterface {
   /**

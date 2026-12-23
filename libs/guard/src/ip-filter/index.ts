@@ -1,2 +1,2 @@
 export type { IpFilterConfig, IpFilterResult } from './types';
-export { IpFilter } from './ip-filter';
+export { IpFilter, isIpRule } from './ip-filter';

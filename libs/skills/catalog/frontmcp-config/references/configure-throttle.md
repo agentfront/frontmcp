@@ -239,8 +239,8 @@ is what takes callers out of it.
 
 | Field               | Type                | Default   | Description                                                                      |
 | ------------------- | ------------------- | --------- | -------------------------------------------------------------------------------- |
-| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges                                                       |
-| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges                                                       |
+| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges; startup refuses any other entry                      |
+| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges; startup refuses any other entry                      |
 | `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | Action when IP matches neither list, or no client IP is known                    |
 | `trustProxy`        | `boolean`           | `false`   | `true` reads `X-Forwarded-For` like `FRONTMCP_TRUST_PROXY`; `false` defers to it |
 | `trustedProxyDepth` | `number`            | `1`       | Proxies appending to `X-Forwarded-For`; read with `trustProxy: true`             |

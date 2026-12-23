@@ -1,4 +1,4 @@
-import { IpFilter } from '@frontmcp/guard';
+import { IpFilter, isIpRule } from '@frontmcp/guard';
 import { classifyIpAddress, type SpecialPurposeIpRange } from '@frontmcp/utils';
 
 import type { FetchEgressOptionsInterface } from '../../common/types/options/outbound-fetch';
@@ -19,12 +19,16 @@ const METADATA_HOSTNAMES = new Set([
 ]);
 
 function normalizedHost(hostname: string): string {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = withoutBrackets(hostname.toLowerCase());
   return host.endsWith('.') ? host.slice(0, -1) : host;
 }
 
+function withoutBrackets(entry: string): string {
+  return entry.replace(/^\[|\]$/g, '');
+}
+
 function isAddressEntry(entry: string): boolean {
-  return classifyIpAddress(entry.split('/')[0].replace(/^\[|\]$/g, '')) !== undefined;
+  return isIpRule(withoutBrackets(entry));
 }
 
 function hostEntryMatches(entry: string, host: string): boolean {
@@ -50,8 +54,8 @@ export class EgressPolicy {
     this.allowedHosts = allow.filter((entry) => !isAddressEntry(entry));
     this.deniedHosts = deny.filter((entry) => !isAddressEntry(entry));
     this.addressRules = new IpFilter({
-      allowList: allow.filter(isAddressEntry).map((entry) => entry.replace(/^\[|\]$/g, '')),
-      denyList: deny.filter(isAddressEntry).map((entry) => entry.replace(/^\[|\]$/g, '')),
+      allowList: allow.filter(isAddressEntry).map(withoutBrackets),
+      denyList: deny.filter(isAddressEntry).map(withoutBrackets),
       defaultAction: 'allow',
     });
     this.deniesAddresses = deny.some(isAddressEntry);
