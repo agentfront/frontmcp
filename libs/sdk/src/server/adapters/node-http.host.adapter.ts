@@ -306,6 +306,8 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   private readonly listener: HttpListener;
   /** Active host-validation middleware, or undefined while nothing is enforced. */
   private hostValidation?: HostValidation;
+  /** The rules of a request another server hands to `getRequestListener()`, until this host listens itself. */
+  private embeddedHostValidation?: HostValidation;
   /** Builds the derived allow-list, once this process commits to listening. */
   private deriveHostValidation?: DeriveHostValidation;
 
@@ -354,9 +356,10 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     const plan = planHostValidation(options);
     if (plan) {
       this.hostValidation = plan.initial;
+      this.embeddedHostValidation = plan.embedded;
       this.deriveHostValidation = plan.derive;
       this.app.use('/', (req, res, next) => {
-        const validate = this.hostValidation;
+        const validate = this.embeddedHostValidation ?? this.hostValidation;
         if (!validate) return next();
         return validate(req as never, res as never, next);
       });
@@ -424,6 +427,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
       portOrSocketPath,
       bindAddress,
       (boundPortOrSocketPath, boundAddress, loopbackNames) => {
+        this.embeddedHostValidation = undefined;
         if (this.deriveHostValidation) {
           this.hostValidation =
             this.deriveHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames) ?? this.hostValidation;

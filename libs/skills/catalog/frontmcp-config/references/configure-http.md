@@ -222,6 +222,14 @@ host does (since 1.14; up to 1.13 it checked nothing there). A local reverse pro
 host of the request URL, which the server serves under, and against the `Host` header when it names another
 (up to 1.13 the `Host` header only).
 
+**In an `http.Server` of your own.** The listener of `createRequestListener()` or `createHandler()` reads the address
+that server listens on from each request. On a loopback address it answers what a loopback bind answers: `localhost`,
+`127.0.0.1` and `[::1]` at any port, and the host of `FRONTMCP_PUBLIC_URL`, with the derived `Origin` check (since 2.0).
+Behind a reverse proxy on the same machine that passes the public name on, in `Host` or `X-Forwarded-Host`, set
+`FRONTMCP_PUBLIC_URL` to its URL. `allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name it as well, and replace the loopback
+names, which a local health check may use, and the derived `Origin` check. On another address, on a unix socket and on a
+serverless platform it checks the configured lists only.
+
 ### JSON Content Type
 
 A `POST` to the MCP endpoint (and to `/message` of legacy SSE) carries its message as `application/json`

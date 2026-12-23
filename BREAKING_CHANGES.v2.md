@@ -3887,3 +3887,27 @@ const image = await fetch('data:image/png;base64,iVBORw0KGgo=');
 ```
 
 **Automatic fix:** no
+
+## BC2-256: A request listener on a loopback address answers its loopback names
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the names a server answers to come from the address that `bootstrap()` or `start()` binds, or from `http.security.dnsRebindingProtection`. In 2.0 the listener of `createRequestListener()` and `createHandler()` takes them from the `http.Server` that runs it too: on a loopback address (`127.0.0.1`, `::1`) it answers `localhost`, `127.0.0.1` and `[::1]` at any port and the host of `FRONTMCP_PUBLIC_URL`, and checks `Origin` as a loopback bind does. A request with another name in `Host` or `X-Forwarded-Host`, or another `Origin`, is answered `403`. Unchanged: a server on another address or a unix socket, serverless platforms, configured `allowedHosts` and `allowedOrigins`, and `enabled: false`. To change: where a reverse proxy on the same machine passes the public name on, in either header, set `FRONTMCP_PUBLIC_URL`. `allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name the host as well, and replace the loopback names, which a local health check may use, and the derived `Origin` check.
+
+**Before:**
+
+```typescript
+// 1.x
+const listener = await FrontMcpInstance.createRequestListener(config);
+http.createServer(listener).listen(3000, '127.0.0.1');
+```
+
+**After:**
+
+```typescript
+// 2.0: behind a proxy on this machine, with FRONTMCP_PUBLIC_URL=https://mcp.example.com in the environment
+const listener = await FrontMcpInstance.createRequestListener(config);
+http.createServer(listener).listen(3000, '127.0.0.1');
+```
+
+**Automatic fix:** no

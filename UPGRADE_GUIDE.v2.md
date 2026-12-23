@@ -239,7 +239,7 @@ Find the entries of an area:
 | Area                                                           |                                                                                                                                                                                                                                                   |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                     |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231                                                                                                                                                                   |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256                                                                                                                                                          |
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                                                                  |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                                                                |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                                                        |
@@ -2977,6 +2977,30 @@ const image = await fetch('data:image/png;base64,iVBORw0KGgo=');
 ```
 
 **Verify:** the tool answers as before, and no call fails with `EGRESS_DENIED` naming a URL's scheme.
+
+#### BC2-256: A request listener on a loopback address answers its loopback names
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-256-a-request-listener-on-a-loopback-address-answers-its-loopback-names)
+
+**Applies when:** your own `http.Server`, or a framework's, runs `createRequestListener()` or `createHandler()` on a loopback address, and
+clients reach it under another name, such as through nginx or a tunnel on the same machine that passes the name on in `Host` or
+`X-Forwarded-Host`:
+
+```bash
+rg -n "createRequestListener|createHandler\(" -g '!node_modules'
+```
+
+**Change:** name the public host:
+
+```bash
+export FRONTMCP_PUBLIC_URL=https://mcp.example.com
+```
+
+`allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name it as well, and replace the loopback names and the derived `Origin` check: add the name
+a health check on the machine uses, such as `127.0.0.1:3000`, and set `allowedOrigins`.
+
+**Verify:** a request through the proxy and a local health check are answered as before, and no answer is
+`403 {"error":"Forbidden","message":"Invalid Host header"}` or `"Invalid X-Forwarded-Host header"`.
 
 ### Removals
 

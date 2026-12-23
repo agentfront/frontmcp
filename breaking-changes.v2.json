@@ -1660,5 +1660,16 @@
     "old": "// 1.x\nconst image = await this.fetch('data:image/png;base64,iVBORw0KGgo=');",
     "new": "// 2.0: a URL that names no server is read with the runtime's fetch\nconst image = await fetch('data:image/png;base64,iVBORw0KGgo=');",
     "migration": "In 1.x `this.fetch()` takes every URL the runtime's `fetch` takes, such as a `data:` or a `blob:` URL. In 2.0 it requests `http:` and `https:` URLs, and refuses a URL of another scheme with `EgressDeniedError` (`EGRESS_DENIED`), whatever `fetch.egress` allows. Unchanged: the runtime's own `fetch`, and where an `http:` or `https:` URL may connect. To change: read a `data:` or `blob:` URL with the runtime's own `fetch`."
+  },
+  {
+    "id": "BC2-256",
+    "title": "A request listener on a loopback address answers its loopback names",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x\nconst listener = await FrontMcpInstance.createRequestListener(config);\nhttp.createServer(listener).listen(3000, '127.0.0.1');",
+    "new": "// 2.0: behind a proxy on this machine, with FRONTMCP_PUBLIC_URL=https://mcp.example.com in the environment\nconst listener = await FrontMcpInstance.createRequestListener(config);\nhttp.createServer(listener).listen(3000, '127.0.0.1');",
+    "migration": "In 1.x the names a server answers to come from the address that `bootstrap()` or `start()` binds, or from `http.security.dnsRebindingProtection`. In 2.0 the listener of `createRequestListener()` and `createHandler()` takes them from the `http.Server` that runs it too: on a loopback address (`127.0.0.1`, `::1`) it answers `localhost`, `127.0.0.1` and `[::1]` at any port and the host of `FRONTMCP_PUBLIC_URL`, and checks `Origin` as a loopback bind does. A request with another name in `Host` or `X-Forwarded-Host`, or another `Origin`, is answered `403`. Unchanged: a server on another address or a unix socket, serverless platforms, configured `allowedHosts` and `allowedOrigins`, and `enabled: false`. To change: where a reverse proxy on the same machine passes the public name on, in either header, set `FRONTMCP_PUBLIC_URL`. `allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name the host as well, and replace the loopback names, which a local health check may use, and the derived `Origin` check."
   }
 ]
