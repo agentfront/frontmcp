@@ -223,7 +223,7 @@ and `@frontmcp/host-express` (BC2-002), `croner`, `ioredis` and `vectoriadb` (BC
 (BC2-052), `@modelcontextprotocol/client` (BC2-163), `@frontmcp/plugin-skilled-openapi` in a managed
 Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), ioredis 6 for Redis
 (BC2-195), the `@enclave-vm/core` range of the SDK (BC2-196), and `@opentelemetry/sdk-trace` 3 in place of
-`@opentelemetry/sdk-trace-base` for tracing (BC2-201). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
+`@opentelemetry/sdk-trace-base` for tracing (BC2-201). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.6.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
 imports it. `@frontmcp/adapters` no longer installs `openapi-types` (BC2-207): list it if your own code
 imports it.
