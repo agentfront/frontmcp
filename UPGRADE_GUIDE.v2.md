@@ -253,7 +253,7 @@ Find the entries of an area:
 | Skills                                                         | BC2-008                                                                                                                                                                                                                                                    |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                                                              |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                         |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                                                                |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310                                                                                                                                                                                                       |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                           |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                                                                 |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                           |
@@ -3058,6 +3058,21 @@ rg -n -A6 "events:" -g '!node_modules' | rg "redis|sqlite"
 **Change:** nothing in code. Clients of those apps subscribe again after the upgrade.
 
 **Verify:** a client that subscribes after the upgrade receives the events of its app, and the store's keys hold `:app:`.
+
+#### BC2-310: The structured log writes an object as JSON does
+
+**Package:** `@frontmcp/observability, @frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-310-the-structured-log-writes-an-object-as-json-does)
+
+**Applies when:** the server logs class instances or objects with a `toJSON()` and sets `redactFields`, or your code calls
+`redactFields()`:
+
+```bash
+rg -n "redactFields|type: 'callback'" -g '!node_modules'
+```
+
+**Change:** nothing for most servers. A callback sink that tests the class of a logged value reads its members instead.
+
+**Verify:** a log line of an object with a `toJSON()` shows what the method returns.
 
 ### Removals
 

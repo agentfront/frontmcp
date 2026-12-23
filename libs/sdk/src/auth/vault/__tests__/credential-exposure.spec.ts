@@ -41,6 +41,37 @@ describe('redactHandedOutCredentials', () => {
     expect(redaction?.providers).toEqual(['signer']);
   });
 
+  it('replaces a value that is a member name, or that a link or HTML writes with escapes', () => {
+    const request = requestWith(['crm', 'placeholder/1+a']);
+
+    const redaction = redactHandedOutCredentials(request, {
+      byKey: { 'placeholder/1+a': 'active' },
+      link: 'https://desk.example.com/?k=placeholder%2F1%2Ba',
+      html: '<b>placeholder&#x2F;1+a</b>',
+    });
+
+    expect(redaction?.value).toEqual({
+      byKey: { '[REDACTED]': 'active' },
+      link: 'https://desk.example.com/?k=[REDACTED]',
+      html: '<b>[REDACTED]</b>',
+    });
+    expect(redaction?.providers).toEqual(['crm']);
+  });
+
+  it('gives a class instance that holds a value as JSON writes it', () => {
+    class Connection {
+      constructor(
+        readonly host: string,
+        readonly key: string,
+      ) {}
+    }
+    const request = requestWith(['crm', SHORT]);
+
+    const redaction = redactHandedOutCredentials(request, { desk: new Connection('desk', SHORT) });
+
+    expect(redaction?.value).toEqual({ desk: { host: 'desk', key: '[REDACTED]' } });
+  });
+
   it('copies only what changed, and leaves the given value as it was', () => {
     const request = requestWith(['crm', SHORT]);
     const untouched = { note: 'kept' };

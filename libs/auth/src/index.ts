@@ -787,7 +787,6 @@ export {
   REDACTED_CREDENTIAL_VALUE,
   MIN_REDACTED_SECRET_LENGTH,
   redactedCredential,
-  credentialSecretForms,
   credentialSecretsOf,
   withRedactedSerialization,
   redactCredentialText,

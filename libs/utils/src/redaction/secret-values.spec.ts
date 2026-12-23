@@ -20,6 +20,100 @@ describe('redactSecrets', () => {
     expect(value.code).toBe(12345678);
   });
 
+  it('gives the parts that hold no secret as they are, and a class instance that holds one as JSON writes it', () => {
+    class Row {
+      constructor(readonly key: string) {}
+    }
+    const kept = { row: new Row('none'), at: new Date(0) };
+
+    const redacted = redactSecrets({ kept, row: new Row('sk-live-1') }, ['sk-live-1']) as { kept: unknown };
+
+    expect(redacted).toEqual({ kept, row: { key: '[REDACTED]' } });
+    expect(redacted.kept).toBe(kept);
+    expect(redactSecrets(kept, ['sk-live-1'])).toBe(kept);
+  });
+
+  it('gives a Map, a Set and an Error that hold a secret as sanitizeToJson() does', () => {
+    const map = new Map([
+      ['host', 'desk'],
+      ['key', 'sk-live-1'],
+    ]);
+    const error = new Error('key sk-live-1 refused');
+
+    const redacted = redactSecrets({ map, set: new Set(['desk', 'sk-live-1']), error }, ['sk-live-1']);
+
+    expect(redacted).toEqual({
+      map: { host: 'desk', key: '[REDACTED]' },
+      set: ['desk', '[REDACTED]'],
+      error: { name: 'Error', message: 'key [REDACTED] refused', stack: expect.stringContaining('[REDACTED] refused') },
+    });
+  });
+
+  it('reads the members of an object whose toJSON() throws', () => {
+    const row = {
+      key: 'sk-live-1',
+      toJSON: () => {
+        throw new Error('not written');
+      },
+    };
+
+    expect(redactSecrets(row, ['sk-live-1'])).toMatchObject({ key: '[REDACTED]' });
+  });
+
+  it('reads objects that link to each other once', () => {
+    let written = 0;
+    class Model {
+      links: Model[] = [];
+      constructor(readonly id: number) {}
+      toJSON() {
+        written++;
+        return { id: this.id };
+      }
+    }
+    const models = Array.from({ length: 7 }, (_, id) => new Model(id));
+    for (const model of models) model.links = models.filter((other) => other !== model);
+
+    expect(redactSecrets({ models, key: 'sk-live-1' }, ['sk-live-1'])).toEqual({
+      models: models.map(({ id }) => ({ id })),
+      key: '[REDACTED]',
+    });
+    expect(written).toBeLessThan(50);
+  });
+
+  it('writes an object the same in each place, also where another one links back to it', () => {
+    class Reply {
+      thread?: Thread;
+      toJSON() {
+        return { text: 'thanks' };
+      }
+    }
+    class Thread {
+      constructor(readonly reply: Reply) {
+        reply.thread = this;
+      }
+      toJSON() {
+        return { reply: this.reply };
+      }
+    }
+    const reply = new Reply();
+
+    expect(redactSecrets([reply, new Thread(reply), 'sk-live-1'], ['sk-live-1'])).toEqual([
+      { text: 'thanks' },
+      { reply: { text: 'thanks' } },
+      '[REDACTED]',
+    ]);
+  });
+
+  it('names each secret it replaces', () => {
+    const found: string[] = [];
+
+    redactSecrets(['sk-live-1', 'sk-live-3 sk-live-1'], ['sk-live-1', 'sk-live-2', 'sk-live-3'], (secret) =>
+      found.push(secret),
+    );
+
+    expect(found).toEqual(['sk-live-1', 'sk-live-3', 'sk-live-1']);
+  });
+
   it.each([
     ['as it is', SECRET],
     ['as JSON', JSON.stringify(SECRET).slice(1, -1)],
@@ -34,6 +128,8 @@ describe('redactSecrets', () => {
     ],
     ['with HTML names', 'sk-Live/8+f&quot;é='],
     ['with HTML numbers', 'sk-Live&#x2F;8&#43;f&#34;&#233;&#61;'],
+    ['with HTML numbers from the second character', 's&#107;-Live/8+f"é='],
+    ['with HTML numbers from the first character', '&#115;k-Live/8+f"é='],
     ['as Latin-1 bytes read as UTF-8', 'sk-Live/8+f"\ufffd='],
   ])('finds a secret written %s', (_form, written) => {
     expect(redactSecrets(`token <${written}> refused`, [SECRET])).toBe('token <[REDACTED]> refused');

@@ -3985,3 +3985,28 @@ In 1.x the endpoints of a server with `splitByApp` or standalone apps keep the s
 ```
 
 **Automatic fix:** no
+
+## BC2-310: The structured log writes an object as JSON does
+
+**Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+In 1.x the structured log copies the own members of an object you log, also when the object has a `toJSON()`, and `redactFields` passes over a class instance inside a logged object or list. In 2.0 both read an object as `JSON.stringify()` writes it: what its `toJSON()` returns, and the members of a class instance. A class instance with a member named in `redactFields` is a plain object in the log entry, with that member as `[REDACTED]`. The same holds for `redactFields()` of `@frontmcp/utils` and `@frontmcp/observability`, and for the calls `CallRecorderPlugin` records. In a log entry and with `redactFields()`, an `Error` with such a member keeps its name and message as members, and a class instance with members below the depth limit of five levels is `[TRUNCATED]`, as a plain object is. Unchanged: plain objects and lists, a class instance with nothing to redact, and `Date`, `Map`, `Set`, `RegExp` and `Error` values without such a member. To change: nothing for most servers. A callback sink or a caller of `redactFields()` that needs the class of a nested value (`entry.attributes.account instanceof Account`) reads its members instead.
+
+**Before:**
+
+```typescript
+observability: { logging: { redactFields: ['password'], sinks: [{ type: 'stdout' }] } }
+// 1.x
+this.logger.info('order', order); // the own members of `order`, whatever its toJSON() returns
+redactFields({ account: new Account('ada') }, ['password']).account; // the same instance, as it is
+```
+
+**After:**
+
+```typescript
+// 2.0
+this.logger.info('order', order); // what order.toJSON() returns
+redactFields({ account: new Account('ada') }, ['password']).account; // { owner: 'ada', password: '[REDACTED]' }
+```
+
+**Automatic fix:** no
