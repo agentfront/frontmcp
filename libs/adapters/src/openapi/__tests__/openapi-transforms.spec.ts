@@ -53,13 +53,13 @@ function createMockTool(overrides: Partial<McpOpenAPITool> = {}): McpOpenAPITool
 
 // Helper to get tool metadata from FrontMCP tool wrapper
 // The SDK stores metadata using FrontMcpToolTokens.metadata symbol key
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+
 function getToolMeta(tool: any): any {
   return tool[FrontMcpToolTokens.metadata] || {};
 }
 
 // Helper to get first tool from result with assertion
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+
 function getFirstTool(result: { tools?: any[] }): any {
   expect(result.tools).toBeDefined();
   expect(result.tools!.length).toBeGreaterThan(0);
@@ -627,6 +627,26 @@ describe('OpenapiAdapter - Input Transforms', () => {
     const meta = getToolMeta(getFirstTool(result));
     expect(meta.rawInputSchema?.properties?.tenant_id).toBeUndefined();
     expect(meta.rawInputSchema?.required).not.toContain('tenant_id');
+  });
+
+  it('lists no required input when the transforms fill every one', async () => {
+    const { OpenAPIToolGenerator } = require('mcp-from-openapi');
+
+    OpenAPIToolGenerator.fromJSON.mockResolvedValue({
+      generateTools: jest.fn().mockResolvedValue([createMockTool()]),
+    });
+
+    const adapter = new OpenapiAdapter({
+      name: 'test-api',
+      baseUrl: 'https://api.example.com',
+      spec: basicOpenApiSpec,
+      logger: createMockLogger(),
+      inputTransforms: { global: [{ inputKey: 'limit', inject: () => 20 }] },
+    });
+
+    const { rawInputSchema } = getToolMeta(getFirstTool(await adapter.fetch()));
+
+    expect(rawInputSchema).toEqual({ type: 'object', properties: { offset: { type: 'number' } } });
   });
 
   it('should throw error for reserved inputKey __proto__', async () => {

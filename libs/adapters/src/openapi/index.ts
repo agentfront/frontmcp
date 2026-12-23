@@ -11,6 +11,15 @@ export {
   type SecuritySchemeInfo,
   type SecurityValidationResult,
 } from './openapi.security';
+export {
+  checkValue,
+  compileSchemaCheck,
+  uncheckedSchemaKeywords,
+  type CheckedValue,
+  type SchemaCheck,
+  type SchemaCheckOptions,
+  type SchemaProblem,
+} from './openapi.schema-check';
 export { OpenApiSpecPoller } from './openapi-spec-poller';
 export * from './openapi-spec-poller.types';
 export { OpenAPIFetchError, OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';

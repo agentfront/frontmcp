@@ -59,6 +59,13 @@ class MyServer {}
 Each OpenAPI operation becomes a tool named `<adapter-name>:<operationId>`. A call is checked against the
 operation's schema before any request goes out: a value outside an `enum` or a missing required field fails with
 `Invalid arguments for tool '<name>': <field>: <problem>` (up to 1.9.1 such arguments were sent as given).
+Every limit counts, also in a part of the schema without a `type`, beside a `$ref`, `enum` or `const`, and in combined
+schemas. `not` (other than `not: {}`), `if` with `then` or `else`, a `$ref` that names nothing in the document, a
+pattern that JavaScript can't read or whose matching time can grow out of proportion to the value, a `type` that no
+value of the `enum` or `const` beside it has (`type: string` with `enum: [1, 2]`), `unevaluatedProperties` or
+`unevaluatedItems` beside a combined schema, and `additionalProperties: false` for the properties a combined schema
+adds are left to the API, each by itself; a warning at startup names them: `[createRefund] Arguments are not checked
+against /properties/code/pattern of the input schema, only by the API`.
 `format` is not enforced (an annotation in JSON Schema 2020-12), a `oneOf` passes when any branch matches, and a
 credential argument (`securitySchemesInInput`) may be left out when the server supplies the credential. A required
 parameter with a spec `default` that the model leaves out is sent with that default (up to 1.9.2 the call failed with
@@ -582,6 +589,27 @@ A query parameter is sent by its OpenAPI `style` and `explode`:
 The values are shown before percent-encoding: a comma is sent as `%2C`, a space as `+`, a pipe as `%7C` and the
 brackets as `%5B` and `%5D`. An array item or object property that is itself an array or an object is refused, and a
 path, header or cookie parameter still takes a single value.
+
+What the API reads has to be what the parameter was given, so these calls fail with `INVALID_INPUT` and send nothing:
+
+- an exploded object with a property named like another query parameter of the operation, like a property another
+  exploded object declares, or like a query credential
+  (`Query parameter 'filter' cannot have a property that is sent as part of query parameter 'tenant'`).
+  `Tenant`, `tenant[]`, `tenant[id]` and `tenant.id` count as `tenant`, since some APIs read them so; `page[size]`
+  beside a parameter `page[number]`, and `filter[created][gte]` beside `filter[created][lte]`, are two names and are
+  sent;
+- an exploded or `deepObject` object with a property its schema doesn't declare and some APIs read as another of its
+  properties, such as `Status` where the schema names `status`
+  (`Query parameter 'filter' cannot have a property 'Status', which some APIs read as its property 'status'`);
+- a property the schema doesn't declare whose name isn't a text or a text with parts in brackets, such as `[size]`
+  (`Query parameter 'filter' cannot have a property named '[size]': a name is a text such as 'size' or 'page[size]'`).
+  A name the schema declares is sent as it is;
+- an item, a property name or a value that holds the delimiter it is joined with
+  (`Query parameter 'ids' joins its values with ',', so none of them can contain it`): declare
+  `explode: true` for lists whose items hold commas. A text for a parameter with `explode: false` that takes a list or
+  an object too can't hold the delimiter either: send `ids: ['a', 'b']`, not `ids: 'a,b'`. A `default` of the spec is
+  sent as it is;
+- a `deepObject` property whose name holds `[` or `]`.
 
 Up to 1.11.0 every array was sent comma-joined, even with the default `explode: true`, and an object was refused. An
 API that reads a comma-joined list and whose spec doesn't say `explode: false` now gets the key repeated: declare

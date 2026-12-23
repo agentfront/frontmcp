@@ -191,7 +191,7 @@ What the framework leaves to the operator, or accepts by design. Each item names
 
 - Jobs and workflows without `permissions` are open to every caller who can reach them.
 - Widget sanitization (`ui.contentSecurity`) is opt-in, and the default widget CSP allows inline scripts and public CDNs.
-- Tools with a raw JSON input schema (remote, OpenAPI) are validated by their upstream, not locally.
+- A remote server's tools are validated by that server, not locally. An OpenAPI tool checks its arguments against its operation's schema; a keyword it can't check is left to the API, and a warning at startup names it.
 - CodeCall's sandbox is not a process boundary: scripts run in the server's process. `review` and `budgets` are off unless set.
 - Without `egress.strict`, edge, browser and proxied fetches resolve the name again at connect time. Code that calls the global `fetch` instead of `this.fetch` bypasses the egress policy.
 - A remote MCP server's tool descriptions and annotations are passed to the model as they are. Treat a remote server as trusted for what it says about its tools, and namespace it.
