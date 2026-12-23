@@ -4,7 +4,7 @@ import type { SkillAction } from '@frontmcp/sdk';
 
 import type { ParameterMapper } from '../../openapi';
 
-/** HTTP methods we accept in v1.2. Multipart, SSE, websockets are out of scope. */
+/** HTTP methods an operation can have. SSE and websockets are out of scope. */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
 
 /** ABAC/RBAC policy carried by skills/ops. Loose at the boundary; libs/auth interprets. */
@@ -57,7 +57,8 @@ export interface OperationDescriptor {
   /**
    * Parameter mapper produced by the SaaS analyzer at OpenAPI parse time —
    * tells the executor which input keys land in path / query / header / cookie /
-   * body slots. Reused verbatim by `@frontmcp/adapters/openapi`'s buildRequest.
+   * body slots, in which style, and in which media type. Used as it is by
+   * `@frontmcp/adapters/openapi`'s buildRequest.
    */
   mapper: ParameterMapper[];
   /** AuthBinding key (`bundle.authBindings[ref]`). */

@@ -1044,7 +1044,7 @@ In 1.x the job and workflow tools refused with plain `Error`s, masked in product
 
 **Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
 
-In 1.x a generated OpenAPI tool answered an upstream non-2xx status with `_meta: { status, errorCode: 'OPENAPI_ERROR' }` and no `_meta.code`, so a client keyed on `_meta.code` missed it, and an argument of the wrong shape (an object or array for a path, header or cookie parameter, a missing required parameter, a path parameter left unresolved, an input that is not an object) was a plain `Error`, masked in production as `TOOL_EXECUTION_ERROR` (#1704). In 2.0 an upstream failure is `_meta: { code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }` (`OpenApiUpstreamError`) and a refused redirect `_meta: { code: 'OPENAPI_REDIRECT_NOT_FOLLOWED', status, errorId, timestamp }`; `_meta.errorCode` is removed. The result's text is unchanged (`{ status, error, data }` as JSON). Argument shape problems are `InvalidInputError` (`INVALID_INPUT`) with their message, in production too; the message names the parameter, never its value, which an `inputTransforms` injector may have filled in; a value the server's own security config supplies stays internal. To change: read `_meta.code` instead of `_meta.errorCode`, and `OPENAPI_UPSTREAM_ERROR` instead of `OPENAPI_ERROR`.
+In 1.x a generated OpenAPI tool answered an upstream non-2xx status with `_meta: { status, errorCode: 'OPENAPI_ERROR' }` and no `_meta.code`, so a client keyed on `_meta.code` missed it, and an argument of the wrong shape (an object or array for a path, header or cookie parameter, a missing required parameter, a path parameter left unresolved, an input that is not an object) was a plain `Error`, masked in production as `TOOL_EXECUTION_ERROR` (#1704). In 2.0 an upstream failure is `_meta: { code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }` (`OpenApiUpstreamError`) and a refused redirect `_meta: { code: 'OPENAPI_REDIRECT_NOT_FOLLOWED', status, errorId, timestamp }`; `_meta.errorCode` is removed. The result's text is unchanged (`{ status, error, data }` as JSON). Argument shape problems (a list or an object of single values is none of them any more, see BC2-237) are `InvalidInputError` (`INVALID_INPUT`) with their message, in production too; the message names the parameter, never its value, which an `inputTransforms` injector may have filled in; a value the server's own security config supplies stays internal. To change: read `_meta.code` instead of `_meta.errorCode`, and `OPENAPI_UPSTREAM_ERROR` instead of `OPENAPI_ERROR`.
 
 **Before:**
 
@@ -1052,7 +1052,7 @@ In 1.x a generated OpenAPI tool answered an upstream non-2xx status with `_meta:
 // 1.x: getProduct({ id: 'missing' }), the API answers 404
 { "isError": true, "content": [{ "type": "text", "text": "{\"status\":404,\"error\":\"HTTP 404 error\",\"data\":{\"error\":\"Product not found\"}}" }],
   "_meta": { "status": 404, "errorCode": "OPENAPI_ERROR" } }
-// 1.x: listProductReviews({ id: { nested: true } }), in production
+// 1.x: listProductReviews({ id: { nested: { deep: true } } }), in production
 { "isError": true, "content": [{ "type": "text", "text": "Internal FrontMCP error. Please contact support with error ID: err_4d" }],
   "_meta": { "code": "TOOL_EXECUTION_ERROR" } }
 ```
@@ -1063,8 +1063,8 @@ In 1.x a generated OpenAPI tool answered an upstream non-2xx status with `_meta:
 // 2.0: getProduct({ id: 'missing' }), the API answers 404
 { "isError": true, "content": [{ "type": "text", "text": "{\"status\":404,\"error\":\"HTTP 404 error\",\"data\":{\"error\":\"Product not found\"}}" }],
   "_meta": { "status": 404, "code": "OPENAPI_UPSTREAM_ERROR", "errorId": "err_4c", "timestamp": "2026-12-04T10:00:00.000Z" } }
-// 2.0: listProductReviews({ id: { nested: true } })
-{ "isError": true, "content": [{ "type": "text", "text": "path parameter 'id' cannot be an object" }],
+// 2.0: listProductReviews({ id: { nested: { deep: true } } })
+{ "isError": true, "content": [{ "type": "text", "text": "path parameter 'id' cannot be an object (operation 'listProductReviews')" }],
   "_meta": { "code": "INVALID_INPUT", "errorId": "err_4d", "timestamp": "..." } }
 ```
 
@@ -3564,6 +3564,124 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvider
 ```typescript
 // 2.0: under https://idp.example.com and 'alice', with no migration: alice connects crm once again
 auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvidersVault: { providers: [crm] },
+```
+
+**Automatic fix:** no
+
+## BC2-226: An OpenAPI call is checked against its whole schema and sends each query value under its own name
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
+
+An OpenAPI adapter tool and a Skilled OpenAPI operation check a call against the operation's whole schema before a request goes out: every limit holds, also in a part without a `type`, beside a `$ref`, `enum` or `const`, in combined schemas, and for a required property the schema does not declare. A keyword that can't be checked (`not` other than `not: {}`, `if` with `then` or `else`, a `$ref` that names nothing, a pattern JavaScript can't read or whose matching time can grow out of proportion to the value, a `type` that no value of the `enum` or `const` beside it has, `unevaluatedProperties` or `unevaluatedItems` beside a combined schema, `additionalProperties: false` for the properties a combined schema adds) is left out by itself, and a startup warning names it with its tool or operation. A Skilled OpenAPI operation checks a JSON answer against `outputSchema` in the same way, and a default of its `inputSchema` like a value of the call: a default that breaks its own schema, such as `default: '20'` beside `type: integer`, refuses each call that leaves the value out. A query names each value by its own parameter, so a call fails with `INVALID_INPUT` and sends nothing when an exploded object has a property named like another query parameter of the operation, a part of one or the whole of it (`Tenant`, `tenant[]`, `tenant[id]` and `tenant.id` count as `tenant`), when an exploded or `deepObject` object has a property its schema does not declare and some APIs read as another of its properties (`Status` beside `status`), when the name of such a property is not a text or a text with parts in brackets (`size`, `page[size]`), when an item of a joined list or object holds its delimiter, when a text for a parameter that is not exploded and takes a list or an object too holds the delimiter (a default of the document is sent as it is), or when a `deepObject` property name holds `[` or `]`; a Skilled OpenAPI operation answers `request build failed: …`. The Skilled OpenAPI plugin does not run an action whose `confirm` question is over 8,192 characters, and fails a workflow that returns more than 8 MiB of JSON. Unchanged: a call within its schema whose names and values are its own, and `format`, which stays an annotation for the adapter. To change: fix the spec where it is stricter than the API (a warning or a refused call names the place), write a default in the type of its schema, send a list as a list and declare `explode: true` for one whose items hold its delimiter, name an object's property and a parameter differently or use `style: deepObject`, and return only what is needed from a workflow. Verify: the startup log names the keywords that are not checked, and your calls answer as before.
+
+**Before:**
+
+```typescript
+// 1.x: one item with a comma in a list the API splits at commas (explode: false) is sent
+await callTool('listInvoices', { ids: ['a,b'] }); // GET /invoices?ids=a%2Cb
+```
+
+**After:**
+
+```typescript
+// 2.0: Query parameter 'ids' joins its values with ',', so none of them can contain it (INVALID_INPUT)
+await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a%2Cb
+// For items that hold commas, `explode: true` in the spec: GET /invoices?ids=a%2Cb&ids=c
+```
+
+**Automatic fix:** no
+
+## BC2-236: An OpenAPI body is sent in the media type of its operation
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** high
+
+In 1.x an OpenAPI adapter tool and a Skilled OpenAPI operation send every body as `application/json`. In 2.0 the body is sent in the media type its operation declares, which is its `content-type` too: JSON for `application/json` and the `+json` types (with the declared type, such as `application/merge-patch+json`), a form for `application/x-www-form-urlencoded` (a list repeats its field, an object is JSON), one part for each field for `multipart/form-data` (a list or an object is JSON), and for any other type the text a body that is one string has, or the JSON of an object. The Encoding Object of a field is followed, and a line break in a part of a multipart body is sent as CRLF. A range (`*/*`, `application/*`, `application/*+json`) is no `content-type`: a body declared as one is sent as `application/json` as in 1.x, but a text as `text/plain` where the range takes it, and a binary body in the type of the `Blob` or `File` that `bodyMapper` returns, or as `application/octet-stream`. A body that is a list, a text or another single value is sent as it is, where 1.x sent `{"body": …}`; a required body is sent as `{}` when the call gives none of its fields, where 1.x sent none (`GET` and `HEAD` still send none); and a field or a body whose value is `null` is sent as `null` in JSON, where 1.x left it out or sent its default (a form leaves it out). A form can't carry every value, so a call fails with `INVALID_INPUT` when a form body is no object, when a field of an `application/x-www-form-urlencoded` body is a file or a list that holds an object, when a field can't be written in the type its Encoding Object names (`contentType: text/plain` takes no object), when an item of a field with `explode: false` holds the separator it is joined with, when a property of a field that is an exploded object has the name of another field, or when a body that is one form has a field its schema doesn't declare and some APIs read as one it does (`Name` or `name[]` beside `name`). A bundle written by hand whose `mapper` has a `wholeBody` entry beside another `body` entry fails the calls of that operation, where 1.x sent both in one object: map the whole body, or each of its properties. `bodyMapper` still gets the body as an object, list or text, now also `{}` for a required body without fields, and its result is sent in the media type of the operation. For a file in a multipart body it returns a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer`, and for several files in one field a list of them, which is one part for each; the body of a type that is no form and no JSON can be such bytes as a whole; a `URLSearchParams` or a `FormData` it returns is the whole form. A `null` it returns is sent as `null` in JSON, where 1.x sent no body: return `undefined` for none. `maxRequestSize` counts the bytes that are sent, with the boundaries and files of a multipart body, where 1.x counted the characters of the JSON. A `content-type` that `additionalHeaders` or `headersMapper` sets is kept for a body of another type than a form. The way back, for an API that takes JSON although its document says otherwise: declare `application/json` for that operation in the document you give the adapter, or in an overlay (`loadOptions.overlays`). Verify: call each operation with a body once against your API, and compare its `content-type` with the document's.
+
+**Before:**
+
+```typescript
+// 1.x: requestBody.content['application/x-www-form-urlencoded']
+await callTool('createToken', { grant_type: 'refresh', scope: ['a', 'b'] });
+// POST /token, content-type: application/json, {"grant_type":"refresh","scope":["a","b"]}
+```
+
+**After:**
+
+```typescript
+// 2.0
+await callTool('createToken', { grant_type: 'refresh', scope: ['a', 'b'] });
+// POST /token, content-type: application/x-www-form-urlencoded, grant_type=refresh&scope=a&scope=b
+```
+
+**Automatic fix:** no
+
+## BC2-237: OpenAPI parameters are sent by their style, and a query is percent-encoded
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
+
+In 2.0 a request follows the OpenAPI document in every place of a parameter. A path, header or cookie parameter takes a list, and a path or header parameter an object, sent by its `style` and `explode`; `style: label` and `style: matrix` add their prefix (`/.7`, `/;id=7`), which 1.x left out, also for a single value. A query writes a space as `%20` where 1.x wrote `+`, keeps `(`, `)`, `!`, `~` and the brackets of a name as they are where 1.x wrote `%28`, `%29`, `%21`, `%7E`, `%5B` and `%5D`, and keeps the reserved characters of a value with `allowReserved: true`: an API that decodes its query reads the same values. A `deepObject` value can hold objects and lists, and a list with `style: deepObject` and no `explode` repeats its name, where 1.x joined it with commas. An empty list of a query parameter that is not exploded is left out, and so is an empty object with `spaceDelimited` or `pipeDelimited`, where 1.x sent the name with an empty value. A parameter with `content` is sent in its media type, so `application/x-www-form-urlencoded` takes an object and a text type no list or object; an OpenAPI 3.2 parameter `in: querystring` is the whole query, and in JSON or a text type it leaves no place for a credential in the query: a call that has one fails, where 1.x sent the parameter as a pair beside it (send the credential in a header). A server URL takes the defaults of its variables. A call fails with `INVALID_INPUT` and sends nothing for a `null` inside a list or an object of a parameter (1.x sent an empty value), for an item, a name or a value that holds the separator it is joined with, for one in a header with a `"` that is not closed, for a `;` in a `matrix` parameter, for a property of an exploded object that has the name of another parameter in the same place, for an object of a `deepObject` parameter named as a part of another one when a call gives both (`page[number]` beside `page`), for a `Cookie` header parameter of a bundle written by hand that holds a cookie the operation has a parameter for, and for a text with half of a surrogate pair; it fails with `INVALID_HEADER_VALUE` for a header value that begins or ends with a space, which HTTP drops. With the OpenAPI 3.2 `style: cookie` a cookie is sent as it is given, and refused where it has to be percent-encoded, where 1.x encoded it. A tool whose path in the document doesn't begin with `/`, or has an empty, `.` or `..` segment, fails its calls. Error texts end with the operation (`… cannot be null (operation 'listOrders')`), and the codes are unchanged. The way back, for an API that reads another form: change the `style`, `explode` or `schema` of the parameter in the document, or in an overlay (`loadOptions.overlays`): `style: simple` for a path without a prefix, `type: string` for a value the caller writes itself. There is no option for the escapes of a query. Unchanged: which values a path parameter can hold (`allowPathSlashes`), the redirect rules, and `useApiClient` of `@frontmcp/react`. Verify: your tests that compare a request URL as text, and one call of each operation with a `label`, `matrix` or `content` parameter.
+
+**Before:**
+
+```typescript
+// 1.x: ids is `in: path`, filter is `style: deepObject`
+await callTool('getOrders', { ids: ['7', '8'] }); // INVALID_INPUT: path parameter 'ids' cannot be an array
+await callTool('listOrders', { filter: { state: 'open now' } }); // GET /orders?filter%5Bstate%5D=open+now
+```
+
+**After:**
+
+```typescript
+// 2.0
+await callTool('getOrders', { ids: ['7', '8'] }); // GET /orders/7,8
+await callTool('listOrders', { filter: { state: 'open now' } }); // GET /orders?filter[state]=open%20now
+```
+
+**Automatic fix:** no
+
+## BC2-238: An OpenAPI cookie credential is sent as it is, and a header credential has its name to itself
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+In 1.x the credential of a cookie security scheme is percent-encoded, so an API that compares it as it arrives gets another text for a value with `=`, `/` or `+`. In 2.0 it is sent as it is given; a call whose credential a cookie can't carry (it holds a space, `"`, `;`, `\` or a character outside ASCII) fails, without the credential in its message. To change: pass a value that needs percent-encoding, or that your API decodes, as `encodeURIComponent(value)`. A credential has its name to itself in a header and a cookie, as it has in a query: a call that gives a header parameter with the name of a header credential in any letter case, or a `Cookie` header parameter beside a cookie credential, fails with `Header collision: …`, and one that gives a cookie parameter with the name of a cookie credential, or of a cookie in a credential for the header `Cookie`, fails with `Cookie collision: …`. Tools made from a document don't have such a parameter; a bundle written by hand can. A credential the caller gives (`securitySchemesInInput`, `includeSecurityInInput`) that its header or cookie can't carry fails with `INVALID_HEADER_VALUE`. Verify: one call of an operation with a cookie security scheme answers as before.
+
+**Before:**
+
+```typescript
+// 1.x: apiKey in: cookie, name: sid
+staticAuth: { apiKey: 'dGVzdA==' }, // Cookie: sid=dGVzdA%3D%3D
+```
+
+**After:**
+
+```typescript
+// 2.0
+staticAuth: { apiKey: 'dGVzdA==' }, // Cookie: sid=dGVzdA==
+// Where the API decodes its cookies and the value holds a `%`: encodeURIComponent(value)
+```
+
+**Automatic fix:** no
+
+## BC2-239: buildRequest() returns the body as it is sent
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+`buildRequest()` of `@frontmcp/adapters` takes the same parameters and builds the request with `buildHttpRequest()` of `mcp-from-openapi`. In 2.0 its `body` is ready for `fetch` in the media type of the operation (a text, `FormData`, `Blob` or bytes) and `headers` has its `content-type` (not for a `FormData`, whose boundary `fetch` adds); the body as an object, which 1.x returned as `body`, is `rawBody`, and the new `method` is the method in upper case. The request itself is the one BC2-236, BC2-237 and BC2-238 describe. New beside it: `encodeBody(request)`, the text or bytes of a body for a client that takes no `FormData`, and `withRequiredDefaults(tool, input)`, the input with the defaults a request is sent with. To change: pass `body` on as it is, drop `JSON.stringify` and your own `content-type`, and read `rawBody` where you looked into the body. Verify: `rg -n "buildRequest\(" -g '!node_modules'` finds no `JSON.stringify` of its `body`.
+
+**Before:**
+
+```typescript
+// 1.x
+const { url, headers, body } = buildRequest(tool, input, security, baseUrl);
+await fetch(url, { method: tool.metadata.method, headers, body: JSON.stringify(body) });
+```
+
+**After:**
+
+```typescript
+// 2.0
+const { url, method, headers, body, rawBody } = buildRequest(tool, input, security, baseUrl);
+await fetch(url, { method, headers, body }); // rawBody: the object, list or text the body was written from
 ```
 
 **Automatic fix:** no

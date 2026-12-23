@@ -67,10 +67,10 @@ function isSameAddress(left: string, right: string): boolean {
   return leftGroups.every((group, index) => group === rightGroups[index]);
 }
 
-/** The request `pinnedFetch` sends: a string body or none. */
-export type PinnedRequestInit = Omit<RequestInit, 'body'> & { body?: string };
+/** The request `pinnedFetch` sends: a body of text or bytes, or none. */
+export type PinnedRequestInit = Omit<RequestInit, 'body'> & { body?: string | Uint8Array<ArrayBuffer> };
 
-/** A `fetch` for a URL, not a `Request`, with a string body or none. */
+/** A `fetch` for a URL, not a `Request`, with a body of text or bytes, or none. */
 export type PinnedFetch = (input: string | URL, init?: PinnedRequestInit) => Promise<Response>;
 
 /**
@@ -78,7 +78,7 @@ export type PinnedFetch = (input: string | URL, init?: PinnedRequestInit) => Pro
  * resolves the hostname again, and a second answer can name an address the check never saw. The
  * hostname still goes in `Host` and names the TLS server (SNI and the certificate check).
  *
- * Node.js only. It sends a string body or none, sends `fetch`'s default `accept`, `accept-encoding`
+ * Node.js only. It sends a body of text or bytes, or none, sends `fetch`'s default `accept`, `accept-encoding`
  * and `user-agent` when the request has none, decodes a compressed body as `fetch` does, does not
  * follow a redirect, and opens a connection per request: a pooled one may lead elsewhere.
  */

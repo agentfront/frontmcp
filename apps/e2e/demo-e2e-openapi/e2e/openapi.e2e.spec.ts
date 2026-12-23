@@ -114,7 +114,7 @@ describe('OpenAPI Adapter E2E', () => {
     });
 
     it('answers an argument of the wrong shape with INVALID_INPUT, not TOOL_EXECUTION_ERROR', async () => {
-      const result = await client.tools.call('listProductReviews', { id: { nested: true } });
+      const result = await client.tools.call('listProductReviews', { id: { size: { nested: true } } });
 
       expect(result).toBeError('INVALID_INPUT');
       expect(result).toHaveTextContent("path parameter 'id' cannot be an object");

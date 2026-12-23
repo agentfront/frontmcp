@@ -20,19 +20,7 @@ import type { McpOpenAPITool } from 'mcp-from-openapi';
 import { createOpenApiTool } from '../openapi.tool';
 import { basicOpenApiSpec, createMockLogger } from './fixtures';
 
-jest.mock('mcp-from-openapi', () => ({
-  SecurityResolver: jest.fn().mockImplementation(() => ({
-    resolve: jest.fn().mockResolvedValue({ headers: {}, query: {}, cookies: {} }),
-  })),
-  createSecurityContext: jest.fn((context) => context),
-}));
-
 jest.mock('../openapi.utils', () => ({
-  buildRequest: jest.fn((tool, input, security, baseUrl) => ({
-    url: `${baseUrl}${tool.metadata.path}`,
-    headers: new Map([['x-api-key', 'STATIC_BACKEND_API_KEY']]),
-    body: input,
-  })),
   applyAdditionalHeaders: jest.fn(),
   parseResponse: jest.fn(async (response: Response) => ({
     success: true,
@@ -43,7 +31,9 @@ jest.mock('../openapi.utils', () => ({
 }));
 
 jest.mock('../openapi.security', () => ({
-  resolveToolSecurity: jest.fn().mockResolvedValue({}),
+  resolveToolSecurity: jest
+    .fn()
+    .mockResolvedValue({ headers: { 'x-api-key': 'STATIC_BACKEND_API_KEY' }, query: {}, cookies: {} }),
   assertRequestHasCredential: jest.fn(),
 }));
 

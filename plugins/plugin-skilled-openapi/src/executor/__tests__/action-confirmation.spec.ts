@@ -99,14 +99,23 @@ describe('askingBeforeEachCall', () => {
     );
   });
 
-  it('cuts a long input in the question', async () => {
+  it('asks with the whole of a long input', async () => {
+    const askUser = jest.fn(accepted);
+    const input = { note: 'x'.repeat(7000), id: 'inv_1' };
+
+    await asking(askUser, { entry: voidInvoice, input });
+
+    expect(askUser).toHaveBeenCalledWith(
+      `Run voidInvoice: Void an invoice (DELETE /invoices/{id}) with ${JSON.stringify(input)}?`,
+    );
+  });
+
+  it('asks without an input about an action called with none', async () => {
     const askUser = jest.fn(accepted);
 
-    await asking(askUser, { entry: voidInvoice, input: { note: 'x'.repeat(2000) } });
+    await asking(askUser, { entry: voidInvoice, input: {} });
 
-    const [question] = askUser.mock.calls[0];
-    expect(question.length).toBeLessThan(1200);
-    expect(question).toMatch(/x…\?$/);
+    expect(askUser).toHaveBeenCalledWith('Run voidInvoice: Void an invoice (DELETE /invoices/{id})?');
   });
 
   it.each([

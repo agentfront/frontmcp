@@ -3,7 +3,7 @@
 // Thin runtime wrapper around `@frontmcp/adapters/openapi`'s `buildRequest`
 // and `parseResponse`. We DO NOT reinvent path interpolation, header injection
 // defenses, body building, or response parsing — those exist in the adapter
-// and are battle-tested.
+// and in `mcp-from-openapi`, whose request builder it uses.
 //
 // What this module adds on top of the adapter:
 //   1. Projection from our `OperationDescriptor` to the upstream `McpOpenAPITool`
@@ -17,6 +17,7 @@
 
 import {
   buildRequest,
+  encodeBody,
   parseResponse,
   type HTTPMethod,
   type McpOpenAPITool,
@@ -185,13 +186,7 @@ export interface OpenApiRuntimeDeps {
   fetchImpl?: typeof fetch;
 }
 
-/**
- * Execute one hidden operation against the customer's REST API. Returns a
- * structured envelope; never raw-stringifies the response into model context.
- * Throws `ToolCredentialsRequiredError` when the caller hasn't connected the
- * credential the operation's binding sends, so the caller is asked to connect it.
- */
-export async function executeOperation(args: {
+interface ExecuteOperationArgs {
   entry: HiddenOpEntry;
   bundleId: string;
   input: OperationInput;
@@ -199,10 +194,19 @@ export async function executeOperation(args: {
   authInfo?: CallerAuthInfo;
   /** Aborts the request in flight, and keeps one from starting, once the call it belongs to has ended. */
   signal?: AbortSignal;
+  /** Told the credentials of the request before anything uses them. The result of a failed call can repeat them. */
+  onCredentials?: (credentials: SecurityContext) => void;
   deps: OpenApiRuntimeDeps;
-}): Promise<ExecutionResult> {
-  const { entry, bundleId, input, authInfo = {}, signal, deps } = args;
-  const { outbound, resolver, allowedHosts, logger } = deps;
+}
+
+/**
+ * Execute one hidden operation against the customer's REST API. Returns a
+ * structured envelope; never raw-stringifies the response into model context.
+ * Throws `ToolCredentialsRequiredError` when the caller hasn't connected the
+ * credential the operation's binding sends, so the caller is asked to connect it.
+ */
+export async function executeOperation(args: ExecuteOperationArgs): Promise<ExecutionResult> {
+  const { entry, bundleId, authInfo = {}, deps } = args;
 
   let mcpTool: McpOpenAPITool;
   try {
@@ -216,7 +220,7 @@ export async function executeOperation(args: {
     auth = await buildSecurityContext({
       binding: entry.authBinding,
       bundleId,
-      resolver,
+      resolver: deps.resolver,
       serviceBaseUrl: entry.service.baseUrl,
       authInfo,
     });
@@ -224,6 +228,18 @@ export async function executeOperation(args: {
     if (e instanceof ToolCredentialsRequiredError) throw e;
     return failure(0, `auth resolution failed: ${(e as Error).message}`);
   }
+
+  args.onCredentials?.(auth.context);
+  return sendOperation(args, mcpTool, auth);
+}
+
+/** Build the operation's request with the resolved credential, check where it goes, and send it. */
+async function sendOperation(
+  { entry, input, signal, deps }: ExecuteOperationArgs,
+  mcpTool: McpOpenAPITool,
+  auth: ResolvedAuth,
+): Promise<ExecutionResult> {
+  const { outbound, allowedHosts, logger } = deps;
 
   let security: AwaitedSecurity;
   try {
@@ -264,17 +280,12 @@ export async function executeOperation(args: {
     }
   }
 
-  // The body is sent JSON-serialized below. Label it: a string body with no content-type goes out
-  // as `text/plain;charset=UTF-8`, which a JSON API rejects or misreads. A content-type the
-  // request already carries (a `header` mapper) is kept, as the OpenAPI adapter does.
-  let body: string | undefined;
+  // Text or bytes: the clients below send nothing else, and a form's boundary is then in its content type.
+  let body: string | Uint8Array<ArrayBuffer> | undefined;
   try {
-    body = req.body !== undefined ? JSON.stringify(req.body) : undefined;
+    body = await encodeBody(req);
   } catch (e) {
     return failure(0, `request body serialization failed: ${(e as Error).message}`);
-  }
-  if (body !== undefined && !req.headers.has('content-type')) {
-    req.headers.set('content-type', 'application/json');
   }
 
   let fetchImpl: typeof fetch | PinnedFetch;
@@ -307,7 +318,7 @@ export async function executeOperation(args: {
 
     try {
       const response = await fetchImpl(req.url, {
-        method: entry.op.httpMethod,
+        method: req.method,
         headers: req.headers,
         body,
         signal: requestSignal,

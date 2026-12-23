@@ -247,7 +247,10 @@ class Server {}
 ```
 
 - The question is `{ confirmed: boolean }`. `execute_action` and an operation tool ask after the call is authorized
-  and its input checked, naming the action, its summary and its input.
+  and its input checked, naming the action, its summary and its whole input, defaults included. Characters that don't
+  show (line breaks, zero-width and bidirectional ones) and spaces other than the ordinary one are written as escapes.
+- A question over 8,192 characters isn't asked, with `'allow'` too: nothing is sent, and the call fails with
+  `the user's confirmation is needed for <actionId>, and the question can't be shown in full; nothing was sent`.
 - `run_workflow` asks once, before its script starts, about the matching actions the script names as strings, so a
   script that deletes twelve records asks once. A matching action the question didn't name fails with an error that
   tells the model to write its id as a string.

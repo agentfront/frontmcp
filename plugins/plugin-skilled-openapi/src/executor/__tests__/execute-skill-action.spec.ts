@@ -346,6 +346,70 @@ describe('executeSkillAction: the guard judges the values the request is sent wi
   });
 });
 
+describe('executeSkillAction: the defaults of the input schema', () => {
+  beforeEach(() => {
+    mockExecuteOperation.mockReset().mockResolvedValue({ ok: true, status: 200, data: {} });
+  });
+
+  const withDefault = (value: unknown, properties: Record<string, unknown> = {}) => ({
+    type: 'object',
+    properties,
+    default: value,
+  });
+
+  async function call(properties: Record<string, unknown>, input: Record<string, unknown>) {
+    const mapper = Object.keys(properties).map((key) => ({ inputKey: key, type: 'body' as const, key }));
+    const entry = makeEntry({ inputSchema: { type: 'object', properties }, mapper });
+    return executeSkillAction({ listings: [entry], input, authInfo: {}, deps: makeDeps() });
+  }
+
+  const sentInput = () => mockExecuteOperation.mock.calls[0][0].input;
+
+  it('fill an object that is itself a default, however deep', async () => {
+    const currency = { type: 'string', default: 'USD' };
+    const total = withDefault({}, { currency });
+    const properties = { limit: { type: 'integer', default: 20 }, filter: withDefault({ open: true }, { total }) };
+
+    await call(properties, { id: 1 });
+
+    expect(sentInput()).toEqual({ id: 1, limit: 20, filter: { open: true, total: { currency: 'USD' } } });
+  });
+
+  it('leave a value the caller gave', async () => {
+    await call({ filter: withDefault({}, { page: { type: 'integer', default: 1 } }) }, { filter: { page: 3 } });
+
+    expect(sentInput()).toEqual({ filter: { page: 3 } });
+  });
+
+  it('are sent when their enum lists them and the type beside it names another', async () => {
+    await call({ version: { type: 'string', enum: [1, 2], default: 2 } }, {});
+
+    expect(sentInput()).toEqual({ version: 2 });
+  });
+
+  it('are checked as a value of the caller is', async () => {
+    const result = await call({ limit: { type: 'integer', default: 'many' } }, {});
+
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/^input validation failed: limit: /) });
+  });
+
+  it('refuse the call when each brings another without end', async () => {
+    const node: Record<string, unknown> = { type: 'object', default: {} };
+    const properties = { node: { $ref: '#/$defs/node' } };
+    node['properties'] = properties;
+    const entry = makeEntry({ inputSchema: { type: 'object', properties, $defs: { node } }, mapper: [] });
+
+    const result = await executeSkillAction({ listings: [entry], input: {}, authInfo: {}, deps: makeDeps() });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 0,
+      error: 'input validation failed: the defaults of its schema bring further defaults without end',
+    });
+    expect(mockExecuteOperation).not.toHaveBeenCalled();
+  });
+});
+
 describe('executeSkillAction: an action the confirm option names', () => {
   const DELETES = { methods: ['DELETE' as const], whenUnsupported: 'refuse' as const };
   const deleteThing = () => makeEntry({ operationId: 'deleteThing', httpMethod: 'DELETE' });
