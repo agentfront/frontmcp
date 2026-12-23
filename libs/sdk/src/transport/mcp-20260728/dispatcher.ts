@@ -448,7 +448,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     return { kind: 'error', status: 200, error: { code: -32602, message: taskDecision.reason } };
   }
 
-  const dispatchBody = taskDecision.kind === 'create' ? { ...body, params: { ...params, task: {} } } : body;
+  // Only the decision above makes a task; a `task` parameter of the client asks for nothing in this revision
+  const dispatchBody = { ...body, params: { ...params, task: taskDecision.kind === 'create' ? {} : undefined } };
 
   const ctx = {
     signal: signal ?? new AbortController().signal,

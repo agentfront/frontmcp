@@ -8,6 +8,14 @@ export type TransportType = 'sse' | 'streamable-http' | 'http' | 'stateless-http
 /** Session id the stateless HTTP transport gives every request; it identifies no client. */
 export const STATELESS_SESSION_ID = '__stateless__';
 
+/** Session id the fetch handler gives a request it serves outside a session. */
+const WEB_REQUEST_SESSION_ID = /^web:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+
+/** Whether a session id is only a stand-in for a request without a session, which identifies no client. */
+export function isRequestSessionId(sessionId: string): boolean {
+  return sessionId === STATELESS_SESSION_ID || WEB_REQUEST_SESSION_ID.test(sessionId);
+}
+
 export interface TransportKey {
   type: TransportType;
   token: string;

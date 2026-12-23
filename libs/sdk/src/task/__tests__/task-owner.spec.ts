@@ -27,6 +27,14 @@ describe('the owner of a task', () => {
     expect(taskOwnerOf(statelessCaller('sam'))).not.toBe(owner);
   });
 
+  it('is the signed-in caller of a request the fetch handler serves outside a session', () => {
+    const request = { ...statelessCaller('nour'), sessionId: 'web:0b6a1f0e-5a43-4c1f-9d57-6f1f0c2f7a11' };
+
+    expect(taskOwnerOf(request)).toBe(taskOwnerOf(statelessCaller('nour')));
+    expect(taskOwnerOf({ ...request, clientId: 'anon:1234' })).toBeUndefined();
+    expect(taskOwnerOf({ ...request, sessionId: 'web:front-desk' })).toBe('web:front-desk');
+  });
+
   it('tells the same subject of another issuer or another tenant apart', () => {
     const owner = taskOwnerOf(statelessCaller('nour'));
     const otherIssuer = { ...statelessCaller('nour'), user: { iss: 'https://other.example', sub: 'nour' } };
