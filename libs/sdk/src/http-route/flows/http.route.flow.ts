@@ -30,6 +30,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { countsUnauthenticatedByIp } from '../../common/utils/unauthenticated-throttle.utils';
+import { workloadPushCheck } from '../../common/utils/workload-owner.utils';
 import { followUpRequest } from '../../context/request-owner';
 import { CrossOriginRequestError, InvalidHttpRouteResponseError, PersonNotSignedInError } from '../../errors';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
@@ -334,12 +335,14 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
     return person && (person.subject !== undefined) === (auth === 'subject') ? person : undefined;
   }
 
-  /** What keeps a stream open: the person's session, or until the bearer token expires. */
+  /** What keeps a stream open: the person's session, or until the bearer token expires or its registry entry ends. */
   private streamAuthorized(route: HttpRouteEntry): (() => boolean | Promise<boolean>) | undefined {
     if (route.auth === 'public') return undefined;
     if (route.auth !== 'bearer') return async () => (await this.verifyPerson(route.auth)) !== undefined;
-    const expiresAt = this.state.caller?.expiresAt;
-    return expiresAt === undefined ? undefined : () => Date.now() < expiresAt * 1000;
+    const { caller } = this.state;
+    const unexpired = () => caller?.expiresAt === undefined || Date.now() < caller.expiresAt * 1000;
+    const isLive = workloadPushCheck(this.scope.auth, { ...caller });
+    return isLive ? async () => unexpired() && (await isLive()) : unexpired;
   }
 
   private openStream(

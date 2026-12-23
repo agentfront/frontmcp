@@ -16,6 +16,7 @@ import { awaitOutsideRequest } from '@frontmcp/utils';
 import { appGrantOf } from '../auth/authorized-apps.utils';
 import { decidedPrincipalOf } from '../auth/caller-identity';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
+import { workloadPushCheck } from '../common/utils/workload-owner.utils';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
 import { announcesListChangeNow } from '../surface/list-change-batch';
@@ -433,6 +434,8 @@ export interface RegisteredServer {
   stdio?: boolean;
   /** The caller of the session's latest request, without its token: an event pushed to the session is checked against it */
   caller?: SessionCaller;
+  /** Settles when the notifications sent so far to a session of a WAG principal are written or dropped */
+  pushes?: Promise<void>;
   /** The platform bindings (`this.workerEnv`) of the session's latest subscribing request: an update is checked with them */
   platformEnv?: unknown;
   /** Client capabilities from the initialize request */
@@ -1518,6 +1521,21 @@ export class NotificationService {
       void this.sendOnRequestStream(server, sessionId, method, params, relatedRequestId);
       return;
     }
+    const registered = this.servers.get(sessionId);
+    const mayGoOn = workloadPushCheck(this.scope.auth, { ...registered?.caller });
+    if (!registered || !mayGoOn) return this.writeNotification(server, sessionId, method, params);
+    // One after the other, so the session gets them in the order they were sent
+    registered.pushes = (registered.pushes ?? Promise.resolve()).then(async () => {
+      if (await mayGoOn()) this.writeNotification(server, sessionId, method, params);
+    });
+  }
+
+  private writeNotification(
+    server: McpServer,
+    sessionId: string,
+    method: McpNotificationMethod,
+    params?: Record<string, unknown>,
+  ): void {
     try {
       // MCP SDK's server.notification() sends a JSON-RPC notification
       server.notification({ method, params: params ?? {} });

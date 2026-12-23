@@ -62,3 +62,16 @@ export async function isWorkloadOwnerLive(auth: unknown, owner: WorkloadOwnerRef
   if (!check?.isWorkloadOwnerLive) return owner.workload === undefined;
   return check.isWorkloadOwnerLive(owner);
 }
+
+/**
+ * What is asked before something is pushed to a WAG principal: whether its entry is still live, which a registry that
+ * cannot be read does not say. Undefined for any other caller, who needs no check.
+ */
+export function workloadPushCheck(
+  auth: unknown,
+  caller: Partial<Record<string, unknown>> | undefined,
+): (() => Promise<boolean>) | undefined {
+  const owner = workloadOwnerOf(caller);
+  if (!isWorkloadOwned(owner)) return undefined;
+  return () => isWorkloadOwnerLive(auth, owner).catch(() => false);
+}
