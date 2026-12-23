@@ -371,6 +371,9 @@ export type InstructionsScope = Pick<
   | 'authoritiesEngine'
   | 'authoritiesContextBuilder'
   | 'authoritiesScopeMapping'
+  | 'apps'
+  | 'auth'
+  | 'fullPath'
 > & {
   readonly channels?: ChannelRegistryLike;
   readonly events?: ChannelEventsLike;

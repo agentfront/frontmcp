@@ -56,6 +56,7 @@ import {
   runOwnerOf,
   runOwnerRefOf,
   runWorkloadOf,
+  ungrantedJobOf,
   type RunOwnerRef,
 } from '../job-run-access';
 import { type JobRegistryInterface } from '../job.registry';
@@ -470,13 +471,21 @@ export class JobExecutionManager {
   private async assertMaySubmit(entry: JobEntry | WorkflowEntry, opts: ExecuteJobOptions): Promise<void> {
     const { name } = entry;
     for (const action of ['create', 'execute'] as const) {
-      if (!(await mayUseEntry(entry, [action], opts))) {
+      if (!(await mayUseEntry(this.scopeOf(entry), entry, [action], opts))) {
         this.logger.warn(`Execution of "${name}" denied: the caller may not ${action} it`);
         throw new JobNotAuthorizedError(name);
       }
     }
+    this.assertStepAppsGranted(entry, opts.authInfo);
     await assertWorkloadCallerLive(this.authOf(entry), opts.authInfo);
     await this.assertRegistrantLive(entry);
+  }
+
+  /** A detached workflow run has no token to check its steps with, so the apps of their jobs are checked before it. */
+  private assertStepAppsGranted(entry: JobEntry | WorkflowEntry, authInfo: ExecuteJobOptions['authInfo']): void {
+    if (!('steps' in entry.metadata) || entry.metadata.runner !== 'detached') return;
+    const jobName = ungrantedJobOf(this.scopeOf(entry), entry, this.options.workflows?.jobs, authInfo);
+    if (jobName !== undefined) throw new JobNotAuthorizedError(jobName);
   }
 
   /** Throw `WorkloadEntryDisabledError` for a runtime job or workflow whose registrant's WAG entry is not live. */
@@ -487,7 +496,11 @@ export class JobExecutionManager {
 
   /** The auth instance the WAG checks of an entry's runs read: the manager's scope, else the entry's own, as runs use. */
   private authOf(entry: JobEntry | WorkflowEntry): unknown {
-    return (this.scope ?? entry.providers.getActiveScope()).auth;
+    return this.scopeOf(entry).auth;
+  }
+
+  private scopeOf(entry: JobEntry | WorkflowEntry): ScopeEntry {
+    return this.scope ?? entry.providers.getActiveScope();
   }
 
   /**

@@ -1,6 +1,7 @@
 import { isAnonymousSubject, tenantOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
+import { appIdOfEntry, isAppGranted } from '../auth/app-grant';
 import { type ScopeEntry } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type WorkflowEntry } from '../common/entries/workflow.entry';
@@ -12,6 +13,7 @@ import { JobRegistrationLimitError, WorkloadEntryDisabledError } from '../errors
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import type { JobExecutionManager } from './execution/job-execution.manager';
 import { JobPermissionGuard } from './job-permission.guard';
+import type { JobRegistryInterface } from './job.registry';
 import { type JobRunRecord, type WorkflowRunRecord } from './store/job-state.interface';
 
 /** The session that identifies a caller: none for the stateless transport's shared id, which every caller has. */
@@ -120,8 +122,9 @@ function holdsRunToken(record: JobRunRecord, runToken: string | undefined): bool
  * Whether the caller may read (`'read'`) or cancel (`'delete'`) a run. The caller who started it may: a
  * match on the owning issuer, subject and tenant, or on the session for a run without one (anonymous and public
  * servers), or the run token it got at start (`runToken`). Anyone else may only when the job or workflow declares `permissions` for that action and the
- * caller passes them, so a job with no such rule keeps its runs private (GHSA-58v2-gpcc-jmqv). A run another
- * scope started is not reachable here, even when the scopes share a store.
+ * caller passes them, so a job with no such rule keeps its runs private (GHSA-58v2-gpcc-jmqv). Without the run token,
+ * the caller's token must be granted the app of the job, or of each job of the workflow. A run another scope started is
+ * not reachable here, even when the scopes share a store.
  */
 export async function mayAccessRun(
   scope: ScopeEntry,
@@ -131,14 +134,16 @@ export async function mayAccessRun(
   runToken?: string,
 ): Promise<boolean> {
   if (record.scopeId !== undefined && record.scopeId !== scope.id) return false;
+  if (holdsRunToken(record, runToken)) return true;
+  const entry = entryOfRun(scope, record);
+  if (entry && ungrantedJobOf(scope, entry, scope.jobs, authInfo) !== undefined) return false;
   const builder = scope.authoritiesContextBuilder;
   if (record.ownerSub) {
     if (isSameOwner(record, runOwnerOf(authInfo, builder))) return true;
   } else if (callerSessionOf(record.sessionId) && record.sessionId === authInfo['sessionId']) {
     return true;
   }
-  if (holdsRunToken(record, runToken)) return true;
-  const permissions = permissionsOfRun(scope, record);
+  const permissions: JobPermission[] | undefined = entry?.metadata.permissions;
   if (!permissions?.some((rule) => rule.action === action)) return false;
   return JobPermissionGuard.check(permissions, action, authInfo, builder);
 }
@@ -200,14 +205,17 @@ export interface EntryCaller {
 }
 
 /**
- * Whether the caller may list or run a job or workflow. It passes the entry's rules for each action, and an entry
- * registered at runtime is its registrant's own: anyone else also needs `execute` rules it declares.
+ * Whether the caller may list or run a job or workflow. Their token is granted the entry's app, they pass the entry's
+ * rules for each action, and an entry registered at runtime is its registrant's own: anyone else also needs `execute`
+ * rules it declares.
  */
 export async function mayUseEntry(
+  scope: ScopeEntry,
   entry: JobEntry | WorkflowEntry,
   actions: readonly ('list' | 'create' | 'execute')[],
   caller: EntryCaller,
 ): Promise<boolean> {
+  if (!isAppGranted(scope, appIdOfEntry(scope, entry), caller.authInfo)) return false;
   const permissions: JobPermission[] | undefined = entry.metadata.permissions;
   if (!permissions?.some((rule) => rule.action === 'execute') && !isOwnOrShared(entry, caller)) return false;
   for (const action of actions) {
@@ -275,7 +283,24 @@ export function makeRoomToRegister(
   registry.removeDynamic(oldest.name);
 }
 
-function permissionsOfRun(scope: ScopeEntry, record: JobRunRecord | WorkflowRunRecord): JobPermission[] | undefined {
-  if ('workflowName' in record) return scope.workflows?.findByName(record.workflowName)?.metadata.permissions;
-  return scope.jobs?.findByName(record.jobName)?.metadata.permissions;
+/** The job or workflow of a stored run, while it is registered. */
+function entryOfRun(scope: ScopeEntry, record: JobRunRecord | WorkflowRunRecord): JobEntry | WorkflowEntry | undefined {
+  return 'workflowName' in record
+    ? scope.workflows?.findByName(record.workflowName)
+    : scope.jobs?.findByName(record.jobName);
+}
+
+/** The first job a run of the entry runs, itself or a workflow's step, whose app the caller's token was not granted. */
+export function ungrantedJobOf(
+  scope: ScopeEntry,
+  entry: JobEntry | WorkflowEntry,
+  jobs: Pick<JobRegistryInterface, 'findByName'> | undefined,
+  authInfo: Partial<Record<string, unknown>> | undefined,
+): string | undefined {
+  const { metadata } = entry;
+  const jobNames = 'steps' in metadata ? metadata.steps.map((step) => step.jobName) : [entry.name];
+  return jobNames.find((jobName) => {
+    const job = jobs?.findByName(jobName);
+    return job !== undefined && !isAppGranted(scope, appIdOfEntry(scope, job), authInfo);
+  });
 }

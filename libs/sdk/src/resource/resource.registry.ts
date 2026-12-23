@@ -475,6 +475,12 @@ export default class ResourceRegistry extends RegistryAbstract<
     return this.lineages.lineageOf(entry);
   }
 
+  /** The registrations of a resource's URI or URI template: the served one, and those of the apps after it. */
+  registrationsOf(entry: ResourceEntry): readonly ResourceEntry[] {
+    const { uri, uriTemplate } = entry;
+    return this.listAllInstances().filter((other) => other.uri === uri && other.uriTemplate === uriTemplate);
+  }
+
   /** List instances by owner path (e.g. "app:Portal/plugin:Okta") */
   listByOwner(ownerPath: string): readonly ResourceEntry[] {
     return (this.byOwner.get(ownerPath) ?? []).map((r) => r.instance);
@@ -532,7 +538,8 @@ export default class ResourceRegistry extends RegistryAbstract<
       .getActiveScope()
       .logger.warn(
         `Resource URI "${uri}" is registered by both "${served.qualifiedName}" and "${shadowed.qualifiedName}"; ` +
-          `"${served.qualifiedName}" serves it and the other is not listed or read. Give each a distinct URI.`,
+          `"${served.qualifiedName}" serves it; the other is not listed, and is read only with a token that names its ` +
+          'app and not the first one. Give each a distinct URI.',
       );
   }
 

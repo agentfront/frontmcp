@@ -2,9 +2,10 @@
 
 import { AuthorityDeniedError, resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { EmptyResultSchema, SubscribeRequestSchema } from '@frontmcp/protocol';
+import { EmptyResultSchema, SubscribeRequestSchema, type AuthInfo } from '@frontmcp/protocol';
 
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { appIdOfEntry, assertAppGranted, grantedRegistration } from '../../auth/app-grant';
 import { argumentsOf, settledParse } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
@@ -50,7 +51,7 @@ const stateSchema = z.object({
 });
 
 const plan = {
-  pre: ['parseInput', 'validateResource', 'checkPublicAccess', 'checkEntryAuthorities'],
+  pre: ['parseInput', 'validateResource', 'checkPublicAccess', 'checkAppGrant', 'checkEntryAuthorities'],
   execute: ['subscribe'],
   finalize: ['finalize'],
 } as const satisfies FlowPlan<string>;
@@ -126,23 +127,25 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     // Remote apps list their resources lazily, as resources/read accounts for
     const match = await resolveResourceForUri(this.scope.resources, uri, () => loadRemoteAppCapabilities(this.scope));
     if (!match) throw new ResourceNotFoundError(uri);
+    const { params } = match;
+    const resource = grantedRegistration(this.scope, this.scope.resources, match.instance, this.authInfo);
 
-    const { availableWhen } = match.instance.metadata;
+    const { availableWhen } = resource.metadata;
     const surface = callSurfaceOf(this.input.ctx);
     const availability = availabilityForCall(availableWhen, surface);
     if (availability === 'not-offered') throw new ResourceNotFoundError(uri);
-    const entryType = match.instance.isTemplate ? 'ResourceTemplate' : 'Resource';
+    const entryType = resource.isTemplate ? 'ResourceTemplate' : 'Resource';
     if (availability === 'unavailable') throw entryUnavailableError(entryType, uri, availableWhen, surface);
     await assertEntryEnabled(
       entryType,
       uri,
-      switchesOf(this.scope, 'resources', match.instance),
+      switchesOf(this.scope, 'resources', resource),
       this.tryGetContext(),
       this.logger,
     );
-    const from: unknown = match.instance.isTemplate ? (match.instance.metadata as { from?: unknown }).from : undefined;
-    if (isResourceKeyFamily(from)) assertResourceKeyParams(match.params);
-    this.state.set({ resource: match.instance, params: match.params });
+    const from: unknown = resource.isTemplate ? (resource.metadata as { from?: unknown }).from : undefined;
+    if (isResourceKeyFamily(from)) assertResourceKeyParams(params);
+    this.state.set({ resource, params });
 
     this.logger.verbose('validateResource:done');
   }
@@ -161,6 +164,19 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       partition: buildPartitionContext(this.tryGetContext()),
       count: false,
     });
+  }
+
+  /** Refuse a caller whose token was not granted the resource's app, as `resources/read` does. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { resource } = this.state;
+    if (!resource) return;
+    const appId = appIdOfEntry(this.scope, resource, this.scope.resources.lineageOf(resource));
+    assertAppGranted(this.scope, appId, resource.name, this.authInfo);
+  }
+
+  private get authInfo(): AuthInfo | undefined {
+    return (this.input.ctx as { authInfo?: AuthInfo } | undefined)?.authInfo;
   }
 
   /**

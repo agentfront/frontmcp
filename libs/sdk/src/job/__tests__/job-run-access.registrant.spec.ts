@@ -6,7 +6,7 @@ import 'reflect-metadata';
 
 import { createTestFetchServer, rpc20260728 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, Job, JobContext, LogLevel } from '../../common';
+import { App, Job, JobContext, LogLevel, type ScopeEntry } from '../../common';
 import { type JobEntry } from '../../common/entries/job.entry';
 import { type JobPermission } from '../../common/metadata/job.metadata';
 import { type DirectMcpServer } from '../../direct/direct.types';
@@ -38,9 +38,10 @@ function runtimeJob(
 }
 
 describe('mayUseEntry', () => {
+  const scope = { apps: { getApps: () => [] } } as unknown as ScopeEntry;
   const ada = registrantOf(signedIn('ada'), undefined);
   const mayRun = (job: JobEntry, authInfo: Record<string, unknown>) =>
-    mayUseEntry(job, ['create', 'execute'], { authInfo });
+    mayUseEntry(scope, job, ['create', 'execute'], { authInfo });
 
   it('admits the registrant of an entry, by subject and issuer', async () => {
     expect(await mayRun(runtimeJob(ada), signedIn('ada'))).toBe(true);
@@ -75,8 +76,10 @@ describe('mayUseEntry', () => {
 
   it('reads the caller of a detached run from its stored owner', async () => {
     const caller = (runOwner: RuntimeEntryOwner) => ({ authInfo: {}, runOwner });
-    expect(await mayUseEntry(runtimeJob(ada), ['execute'], caller(ada))).toBe(true);
-    expect(await mayUseEntry(runtimeJob(ada), ['execute'], caller({ ownerSub: 'bob', ownerIss: ISSUER }))).toBe(false);
+    expect(await mayUseEntry(scope, runtimeJob(ada), ['execute'], caller(ada))).toBe(true);
+    expect(await mayUseEntry(scope, runtimeJob(ada), ['execute'], caller({ ownerSub: 'bob', ownerIss: ISSUER }))).toBe(
+      false,
+    );
   });
 });
 

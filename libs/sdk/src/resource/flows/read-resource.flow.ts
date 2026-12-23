@@ -8,6 +8,7 @@ import { escapeControlCharacters, randomBytes } from '@frontmcp/utils';
 import { fitResourceAnswer } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { appIdOfEntry, assertAppGranted, grantedRegistration } from '../../auth/app-grant';
 import { argumentsOf, settledParse, type SettledParse } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
@@ -95,6 +96,7 @@ const plan = {
     'checkEnabled',
     'checkAppLoaded',
     'checkPublicAccess',
+    'checkAppGrant',
     'checkEntryAuthorities',
     'createResourceContext',
   ],
@@ -269,7 +271,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       throw this.notFound(uri);
     }
 
-    this.settleResource(match.instance, match.params);
+    const { resources } = this.scope;
+    const resource = grantedRegistration(this.scope, resources, match.instance, this.state.authInfo);
+    this.settleResource(resource, match.params);
     this.logger.verbose('findResource:done');
   }
 
@@ -397,6 +401,15 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       ctx: { ...(this.input.ctx as object | undefined), authInfo: this.state.authInfo },
       partition: buildPartitionContext(this.tryGetContext()),
     });
+  }
+
+  /** Refuse a caller whose token was not granted the resource's app, as a call of one of its tools is refused. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { resource, authInfo } = this.state;
+    if (!resource) return;
+    const appId = appIdOfEntry(this.scope, resource, this.scope.resources.lineageOf(resource));
+    assertAppGranted(this.scope, appId, resource.name, authInfo);
   }
 
   /**

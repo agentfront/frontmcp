@@ -66,6 +66,6 @@ export default class ListJobsTool extends ToolContext {
   private maySee(job: JobEntry): Promise<boolean> {
     const { authInfo } = this;
     const { authoritiesContextBuilder } = this.scope;
-    return mayUseEntry(job, ['list', 'create', 'execute'], { authInfo, authoritiesContextBuilder });
+    return mayUseEntry(this.scope, job, ['list', 'create', 'execute'], { authInfo, authoritiesContextBuilder });
   }
 }

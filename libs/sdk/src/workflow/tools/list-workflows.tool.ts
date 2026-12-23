@@ -61,6 +61,6 @@ export default class ListWorkflowsTool extends ToolContext {
   private maySee(workflow: WorkflowEntry): Promise<boolean> {
     const { authInfo } = this;
     const { authoritiesContextBuilder } = this.scope;
-    return mayUseEntry(workflow, ['list', 'create', 'execute'], { authInfo, authoritiesContextBuilder });
+    return mayUseEntry(this.scope, workflow, ['list', 'create', 'execute'], { authInfo, authoritiesContextBuilder });
   }
 }

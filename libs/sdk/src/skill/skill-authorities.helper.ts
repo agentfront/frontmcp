@@ -24,14 +24,24 @@
 
 import { AuthorityDeniedError, resolveRequiredScopes } from '@frontmcp/auth';
 
+import { assertAppGranted, isAppGranted } from '../auth/app-grant';
 import { AUTHORITIES_NOT_CONFIGURED } from '../builtin/authorities/authorities-not-configured';
 import type { FrontMcpLogger, ScopeEntry, SkillEntry } from '../common';
 import { isListedByAuthorities } from '../surface/entry-authorized';
+import { appOwnerIdOf } from '../utils/lineage.utils';
+import { SkillInstance } from './skill.instance';
+import { isSameSkill } from './skill.utils';
 
 /** Minimal duck-typed surface of the scope we rely on for authorities. */
 type AuthoritiesScopeView = Pick<
   ScopeEntry,
-  'authoritiesEngine' | 'authoritiesContextBuilder' | 'authoritiesScopeMapping'
+  | 'authoritiesEngine'
+  | 'authoritiesContextBuilder'
+  | 'authoritiesScopeMapping'
+  | 'apps'
+  | 'auth'
+  | 'fullPath'
+  | 'skills'
 > & { readonly logger?: Pick<FrontMcpLogger, 'warn'> };
 
 /**
@@ -65,8 +75,33 @@ export function getSkillAuthorities(skill: SkillEntry): import('@frontmcp/auth')
   return authorities as import('@frontmcp/auth').AuthoritiesMetadata | undefined;
 }
 
+/** The app a skill belongs to; none for a skill an external provider serves. */
+function appIdOf(scope: AuthoritiesScopeView, skill: SkillEntry): string | undefined {
+  return appOwnerIdOf(scope.skills?.lineageOf?.(skill) ?? [], skill.owner);
+}
+
 /**
- * Assert that the caller is authorized to load/read the given skill.
+ * The skills the apps of the caller's token have. One that several apps register is served once, with the same text for
+ * all of them, so the grant of any of them is enough, unless its class loads the text with the providers of its own app.
+ */
+function grantedSkills<T extends SkillEntry>(
+  scope: AuthoritiesScopeView,
+  skills: readonly T[],
+  authInfo: unknown,
+): T[] {
+  const isGranted = (skill: SkillEntry) => isAppGranted(scope, appIdOf(scope, skill), authInfo);
+  let granted: SkillEntry[] | undefined;
+  return skills.filter((skill) => {
+    if (isGranted(skill)) return true;
+    if (skill instanceof SkillInstance && skill.loadsOwnContent()) return false;
+    granted ??= scope.skills.getSkills(true).filter(isGranted);
+    return granted.some((other) => isSameSkill(other.record, skill.record));
+  });
+}
+
+/**
+ * Assert that the caller is authorized to load/read the given skill: their token is granted the skill's app, and the
+ * skill's `authorities` admit them.
  *
  * Mirrors `checkEntryAuthorities` for tools/resources: throws
  * `AuthorityDeniedError` (MCP code -32003) when the skill declares
@@ -86,6 +121,9 @@ export async function assertSkillAuthorized(
   authInfo: Record<string, unknown>,
   input: Record<string, unknown> = {},
 ): Promise<void> {
+  if (grantedSkills(scope, [skill], authInfo).length === 0) {
+    assertAppGranted(scope, appIdOf(scope, skill), skill.name, authInfo);
+  }
   const authorities = getSkillAuthorities(skill);
   if (!authorities) return;
 
@@ -123,7 +161,8 @@ export async function assertSkillAuthorized(
  * Filter a list of skill entries down to those the caller is authorized to
  * discover. Mirrors `filterByAuthorities` for tools/resources.
  *
- * Skills without `authorities` always pass. When no engine/context builder is
+ * Skills of an app the caller's token was not granted are left out. The other
+ * skills without `authorities` always pass. When no engine/context builder is
  * configured, every skill with `authorities` is left out. A skill whose policy
  * throws is left out and logged; the rest are still served.
  *
@@ -133,15 +172,16 @@ export async function assertSkillAuthorized(
  * authorities for skills that must remain discoverable.
  *
  * @param scope    The active scope (provides engine/context builder).
- * @param skills   The candidate skill entries.
+ * @param candidates The candidate skill entries.
  * @param authInfo Request AuthInfo (claims, roles, permissions).
  * @returns The subset of skills the caller is authorized to see.
  */
 export async function filterSkillsByAuthorities<T extends SkillEntry>(
   scope: AuthoritiesScopeView,
-  skills: readonly T[],
+  candidates: readonly T[],
   authInfo: Record<string, unknown>,
 ): Promise<T[]> {
+  const skills = grantedSkills(scope, candidates, authInfo);
   const engine = scope.authoritiesEngine;
   const ctxBuilder = scope.authoritiesContextBuilder;
   if (!engine || !ctxBuilder) return skills.filter((skill) => !getSkillAuthorities(skill));

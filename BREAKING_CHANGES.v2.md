@@ -3988,6 +3988,28 @@ class NightlyWorkflow {}
 
 **Automatic fix:** no
 
+## BC2-254: The apps a token names in `authorized_apps` cover every kind of entry, not only tools and routes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+With `auth.incrementalAuth` on, 1.x asks for an app's grant before a tool or a bearer `@HttpRoute` of the app runs. In 2.0 the same rule applies to the app's resources (`resources/read` and `resources/subscribe`), prompts, completions, jobs, skills and events, and to the resources and prompts its agents export. `resources/read`, `resources/subscribe`, `prompts/get` and `skills/load` answer `AUTHORIZATION_REQUIRED` with the `authUrl` a tool call gives, a completion has no values, `execute_job` and a workflow step answer `JOB_NOT_AUTHORIZED`, a run of a job, or of a workflow with a step of the app, is read or cancelled as an unknown one unless the call gives its `runToken`, `channel-reply` answers as for an unknown channel, a skill is left out of the skill lists and search and its `SKILL.md` answers as an unknown resource, and an event answers `Forbidden`. `resources/list` and `prompts/list` still list every entry, as `tools/list` does. `skippedAppBehavior: 'anonymous'` admits an app with `auth: { mode: 'public' }`, as for tools. The job tools (`list_jobs`, `execute_job` and the others) and the tools of an agent belong to no app and need no grant of their own. A resource, prompt or skill that several apps have needs the grant of any one of them; a job or event that several apps declare with one class runs with the providers of the app that declares it last, and needs that app's grant. Unchanged: the tools and agents of an app, a server without `incrementalAuth`, callers without a token, and entries `@FrontMcp` declares outside every app. To change: request every app a client uses on `/oauth/authorize?…&apps=` (leave `apps` out for all), or follow the `authUrl` of the answer.
+
+**Before:**
+
+```typescript
+// 1.x: the client asks for the apps whose tools it calls
+const authorize = `${issuer}/oauth/authorize?${query}&apps=notes`;
+```
+
+**After:**
+
+```typescript
+// 2.0: it asks for every app it uses: here the tools of `notes` and the prompts of `payroll`
+const authorize = `${issuer}/oauth/authorize?${query}&apps=notes,payroll`;
+```
+
+**Automatic fix:** no
+
 ## BC2-255: `this.fetch` requests `http` and `https` URLs only
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

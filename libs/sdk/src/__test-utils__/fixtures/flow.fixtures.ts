@@ -218,6 +218,7 @@ export function createMockScopeEntry(options: MockScopeOptions = {}): ScopeEntry
   const mockAuth = createMockAuth(options.auth);
 
   const apps = (options.apps || []).map((app) => ({
+    id: app.id,
     metadata: {
       id: app.id,
       name: app.name,

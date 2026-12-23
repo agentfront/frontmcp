@@ -5,6 +5,7 @@ import { ExecutionTimeoutError, withTimeout, type SemaphoreTicket } from '@front
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
 
+import { appIdOfEntry, assertAppGranted } from '../../auth/app-grant';
 import {
   argumentsOf,
   authorizedParseOf,
@@ -403,46 +404,14 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Check if the agent's parent app is authorized.
+   * Refuse a caller whose token was not granted the agent's app, as a call of one of its tools is refused. Skipped when
+   * the `invoke_<agent>` tool's flow checked it.
    */
   @Stage('checkAgentAuthorization')
   async checkAgentAuthorization() {
-    this.logger.verbose('checkAgentAuthorization:start');
     const { agent, authInfo } = this.state;
-
-    // Get authorization from authInfo.extra if available
-    const authorization = authInfo?.extra?.['authorization'] as
-      | {
-          authorizedAppIds?: string[];
-          authorizedApps?: Record<string, unknown>;
-        }
-      | undefined;
-
-    // No auth context = public mode, skip authorization check
-    if (!authorization) {
-      this.logger.verbose('checkAgentAuthorization:skip (no auth context)');
-      return;
-    }
-
-    // Get app ID from agent owner (uses existing lineage system)
-    const appId = agent?.owner?.id;
-    if (!appId) {
-      // Agent has no owner = global agent, skip app-level authorization check
-      this.logger.verbose('checkAgentAuthorization:skip (no owner)');
-      return;
-    }
-
-    // Check if app is authorized using existing session structure
-    const isAppAuthorized =
-      authorization.authorizedAppIds?.includes(appId) || appId in (authorization.authorizedApps || {});
-
-    if (!isAppAuthorized) {
-      // For now, agents follow the same authorization rules as tools
-      // In the future, we may want to add agent-specific authorization
-      this.logger.verbose(`checkAgentAuthorization: app "${appId}" not authorized, but proceeding`);
-    }
-
-    this.logger.verbose('checkAgentAuthorization:done');
+    if (!agent || this.gatedByToolFlow) return;
+    assertAppGranted(this.scope, appIdOfEntry(this.scope, agent), agent.name, authInfo);
   }
 
   /**

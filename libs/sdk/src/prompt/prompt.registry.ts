@@ -365,6 +365,11 @@ export default class PromptRegistry extends RegistryAbstract<
     return this.lineages.lineageOf(entry);
   }
 
+  /** The registrations of a prompt's bare name: the one it finds, and those of the apps after it. */
+  registrationsOf(entry: PromptEntry): readonly PromptEntry[] {
+    return this.findAllByName(entry.name);
+  }
+
   /** List instances by owner path (e.g. "app:Portal/plugin:Okta") */
   listByOwner(ownerPath: string): readonly PromptEntry[] {
     return (this.byOwner.get(ownerPath) ?? []).map((r) => r.instance);
