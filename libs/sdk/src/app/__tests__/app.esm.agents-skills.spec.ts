@@ -4,7 +4,7 @@
  */
 import 'reflect-metadata';
 
-import { Agent, AgentContext, App, Skill, skill, type SkillType } from '../../common';
+import { Agent, AgentContext, App, Skill, skill, type FrontMcpConfigInput } from '../../common';
 import type { DirectMcpServer } from '../../direct/direct.types';
 import { normalizeEsmExport, type FrontMcpPackageManifest } from '../../esm-loader/esm-manifest';
 import { EsmModuleLoader, type EsmLoadResult } from '../../esm-loader/esm-module-loader';
@@ -195,7 +195,7 @@ describe('App.esm() skills and agents across versions', () => {
 
   async function startPolling(
     first: EsmLoadResult,
-    options: { skills?: SkillType[] } = {},
+    options: Pick<FrontMcpConfigInput, 'skills'> = {},
   ): Promise<{ srv: DirectMcpServer; poll: () => Promise<void> }> {
     load.mockResolvedValueOnce(first);
     const { FrontMcpInstance } = await import('../../front-mcp/front-mcp');
@@ -260,7 +260,7 @@ describe('App.esm() skills and agents across versions', () => {
 
   it('keeps the loaded version when the new one exports a skill with the id of a skill of the server', async () => {
     const { srv, poll } = await startPolling(loaded({ agents: [helperAgent('helper', () => 'v1')] }), {
-      skills: [ReviewSkill as SkillType],
+      skills: [ReviewSkill],
     });
     const other = skill({ name: 'review', description: 'Review a plan', instructions: 'Read the plan.' });
     load.mockResolvedValueOnce(loaded({ agents: [helperAgent('helper', () => 'v2')], skills: [other] }, '1.1.0'));
