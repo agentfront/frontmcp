@@ -7,11 +7,11 @@
  * resource, the skill tools) reads it here, so an entry the caller could not reach directly stays out
  * of reach through them.
  */
-import { AsyncLocalStorage } from '@frontmcp/utils';
+import { createRequestStore } from '@frontmcp/utils';
 
 import { type CallSurface } from '../common/availability';
 
-const callSurfaces = new AsyncLocalStorage<{ readonly surface: CallSurface | undefined }>();
+const callSurfaces = createRequestStore<{ readonly surface: CallSurface | undefined }>();
 
 /**
  * Run `fn` as serving a call from `surface` (undefined for in-process dispatch, which no surface restricts).

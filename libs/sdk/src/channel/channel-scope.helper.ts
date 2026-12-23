@@ -302,6 +302,7 @@ export async function registerChannelCapabilities(
       }
     }
     for (const unsub of unsubscribers) unsub();
+    for (const instance of channelRegistry.getChannelInstances()) instance.close();
     if (!args.eventBus) channelEventBus.clear();
   };
 

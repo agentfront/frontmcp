@@ -31,6 +31,7 @@ export async function jobContextProviders(job: JobEntry, context: FrontMcpContex
  */
 export function detachedRunContext(context: FrontMcpContext): FrontMcpContext {
   const runContext = new FrontMcpContext({
+    originId: context.originId,
     sessionId: context.sessionId,
     authInfo: context.authInfo,
     scopeId: context.scopeId,

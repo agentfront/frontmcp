@@ -6,7 +6,7 @@
  * code runs in therefore cannot be a field of that object; it follows the async call chain instead,
  * the way the running tool does (`running-tool.ts`).
  */
-import { AsyncLocalStorage } from '@frontmcp/utils';
+import { createRequestStore } from '@frontmcp/utils';
 
 import type { FrontMcpContext } from './frontmcp-context';
 
@@ -18,7 +18,7 @@ export interface RunningFlow {
   readonly scope: NonNullable<FrontMcpContext['scope']>;
 }
 
-const runningFlows = new AsyncLocalStorage<RunningFlow>();
+const runningFlows = createRequestStore<RunningFlow>();
 
 /**
  * Run `fn` as `running`: until it settles, `context.flow` and `context.scope` name this flow and scope

@@ -337,6 +337,19 @@ class DeleteRecordTool extends ToolContext {
 }
 ```
 
+### State the plugin keeps per caller
+
+A provider that lives longer than one request, such as a `ProviderScope.GLOBAL` cache, keeps the auth info each entry was made for and compares it with `isOtherCaller(a, b)` from `@frontmcp/sdk` before it returns the entry:
+
+```typescript
+import { isOtherCaller } from '@frontmcp/sdk';
+
+// In a tool or a hook: `entry.authInfo` is the `this.authInfo` the entry was stored with
+if (isOtherCaller(entry.authInfo, this.authInfo)) return undefined;
+```
+
+Two callers are different when their subjects differ, when one subject comes from two issuers or two tenants, or when only one of them is signed in. It returns `false` when it can't tell: for auth info that names nobody, and for two anonymous callers. Key such entries by session (`this.context.sessionId`).
+
 ## Step 4: Create a Configurable Plugin with DynamicPlugin
 
 For plugins that accept runtime options, extend `DynamicPlugin`:
