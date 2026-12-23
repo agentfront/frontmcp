@@ -223,19 +223,20 @@ Instead of hardcoding values, reference runtime data from tool input or JWT clai
 
 `input.*` paths and `{ fromInput }` values read the arguments as the entry's input schema parses them, with its defaults, coercions and transforms applied (since 1.14; before, the arguments as sent): a rule `input.tier neq 'restricted'` refuses a call that leaves `tier` out when the schema defaults it to `'restricted'`, and `input.project notIn ['payroll']` refuses `' Payroll '` when the schema trims and lowercases it. Arguments the schema refuses are checked as sent, and the call then fails its input validation. A `null` taken from the input or the claims counts as missing, as an absent value does, and so does an empty string for `startsWith`, `endsWith`, `contains` and `matches`, which every string would pass.
 
-> **`fromInput` is for tools, agents, events and resource templates.** **Tools**,
-> **agents** and **events** (the arguments of `events/subscribe`, `events/poll`
-> and `events/stream`) pass request input into the authorities evaluation, and a
-> **`@ResourceTemplate`** passes its URI's parameters on `resources/read` and
-> `resources/subscribe`: the value its `paramsSchema` gives, so a parameter the
-> schema makes a number is compared with a number (`value: 7`, not `'7'`), and
-> the strings of the URI without one. A `@Resource` with a fixed `uri` and a
-> `@Prompt` have no such input, so a `fromInput` reference (in an ABAC condition
-> or a ReBAC `resourceId`) has nothing to resolve against on those entries —
-> gate them with role / permission / `fromClaims` policies instead. (Separately, list-time discovery
-> filtering, `tools/list` and `events/list` alike, runs without any input at
-> all, so entries with `fromInput` policies are also left out of list results
-> for everyone — reserve them for call-time and subscribe-time enforcement.)
+> **`fromInput` is for tools, agents, prompts, events and resource templates.** **Tools**,
+> **agents**, **prompts** (the arguments of `prompts/get`) and **events** (the
+> arguments of `events/subscribe`, `events/poll` and `events/stream`) pass
+> request input into the authorities evaluation, and a **`@ResourceTemplate`**
+> passes its URI's parameters on `resources/read` and `resources/subscribe`: the
+> value its `paramsSchema` gives, so a parameter the schema makes a number is
+> compared with a number (`value: 7`, not `'7'`), and the strings of the URI
+> without one. A `@Resource` with a fixed `uri` has no such input, so a
+> `fromInput` reference (in an ABAC condition or a ReBAC `resourceId`) has nothing
+> to resolve against there — gate it with role / permission / `fromClaims`
+> policies instead. (Separately, list-time discovery filtering, `tools/list`,
+> `prompts/list` and `events/list` alike, runs without any input at all, so
+> entries with `fromInput` policies are also left out of list results for
+> everyone — reserve them for call-time and subscribe-time enforcement.)
 
 ### ABAC Examples
 
