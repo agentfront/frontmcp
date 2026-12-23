@@ -10,9 +10,10 @@
 // isn't connected, which throws `ToolCredentialsRequiredError`.
 
 import { checkValue, type SchemaProblem } from '@frontmcp/adapters/openapi';
-import { type SkillAuditWriter } from '@frontmcp/adapters/skills';
+import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/adapters/skills';
 import type { AuthoritiesResult } from '@frontmcp/auth';
 import type { FrontMcpLogger } from '@frontmcp/sdk';
+import { redactSecrets } from '@frontmcp/utils';
 
 import { type HiddenOpEntry, type OperationListings } from '../registry/hidden-op.registry';
 import { type AuthorityGuard, type UnprotectedOpsPolicy } from '../security/authority-guard';
@@ -21,7 +22,8 @@ import { type ConfirmOptions } from '../skilled-openapi.types';
 import { needsConfirmation, type ConfirmAction } from './action-confirmation';
 import { unknownActionError } from './action-outcome';
 import type { CallerAuthInfo } from './credential-resolver';
-import { executeOperation, type OpenApiRuntimeDeps } from './openapi-runtime';
+import { credentialTextsOf } from './credential-texts';
+import { executeOperation, type ExecutionResult, type OpenApiRuntimeDeps } from './openapi-runtime';
 import { getCompiledOpSchemas } from './schema-cache';
 
 /** Structured result envelope (the structured envelope the skill-action executor returns). */
@@ -179,6 +181,45 @@ export async function authorizeAction(args: {
   return firstAnswer;
 }
 
+/** A call that failed before its operation answered. */
+function failed(error: string): SkillActionResult {
+  return { ok: false, status: 0, error };
+}
+
+/** What an operation answered as the result of its action: JSON that breaks the operation's output schema is a failure. */
+function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult): SkillActionResult {
+  const { ok, status, data, contentType, error } = answer;
+  const hasData = data !== undefined && data !== null;
+  const described = contentType ? { contentType } : {};
+  if (ok && hasData && (contentType ?? '').toLowerCase().includes('application/json')) {
+    const checked = checkValue(getCompiledOpSchemas(entry.op).output, data);
+    if (!checked.ok) {
+      const problem = `upstream response failed output schema: ${formatProblems(checked.problems)}`;
+      return { ok: false, status, ...described, error: problem };
+    }
+  }
+  return { ok, status, ...(hasData ? { data } : {}), ...described, ...(error ? { error } : {}) };
+}
+
+/** A failure with `[REDACTED]` where it repeats one of the credential texts. */
+function withoutCredentials(failure: SkillActionResult, credentials: string[]): SkillActionResult {
+  const { data, contentType, error } = failure;
+  const redacted = (text: string): string => redactSecrets(text, credentials) as string;
+  return {
+    ...failure,
+    ...(data === undefined ? {} : { data: redactSecrets(data, credentials) }),
+    ...(contentType === undefined ? {} : { contentType: redacted(contentType) }),
+    ...(error === undefined ? {} : { error: redacted(error) }),
+  };
+}
+
+/** The error a call ends with, as it is unless its message repeats one of the credential texts. */
+function errorWithoutCredentials(error: unknown, credentials: string[]): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  const redacted = redactSecrets(message, credentials) as string;
+  return redacted === message ? error : new Error(redacted);
+}
+
 /**
  * Execute a single resolved skill action. `listings` are the pinned entries of
  * every skill that lists the operation (`HiddenOpRegistry.get`/`listingsOf`);
@@ -210,7 +251,7 @@ export async function executeSkillAction(args: {
 
   // Audit context shared by every write; writes are detached (a slow/failing
   // audit backend must never block or fail the caller).
-  const auditCtx = {
+  let auditCtx: SkillAuditWriteContext = {
     subject: audit?.subject ?? 'anonymous',
     skillId: entry.skillId,
     actionId: entry.op.operationId,
@@ -225,28 +266,37 @@ export async function executeSkillAction(args: {
   if (!authResult.granted) {
     const reason = authResult.deniedBy ?? 'policy not satisfied';
     detach(audit?.writer.writeAuthorityFail(auditCtx, { reason }), 'authority-fail');
-    const error = authorization.hidden ? unknownActionError(entry.op.operationId) : `authority denied: ${reason}`;
-    return { ok: false, status: 0, error };
+    return failed(authorization.hidden ? unknownActionError(entry.op.operationId) : `authority denied: ${reason}`);
   }
   detach(audit?.writer.writeAuthorityPass(auditCtx), 'authority-pass');
 
+  // The texts of the request's credentials, once it has any.
+  let credentials: string[] = [];
+  const auditFailure = (status: number, error: unknown): void =>
+    detach(audit?.writer.writeHttpCallFailure(auditCtx, { status, error }), 'http-call-failure');
+
+  // The one way out for a result from here on, whatever ended the call: the audit records what the caller gets, and a
+  // failure of any kind repeats no credential to either of them.
+  const end = (result: SkillActionResult): SkillActionResult => {
+    if (result.ok) {
+      const { status, data: output = null } = result;
+      detach(audit?.writer.writeHttpCallSuccess(auditCtx, { status, output }), 'http-call-success');
+      return result;
+    }
+    const failure = withoutCredentials(result, credentials);
+    auditFailure(failure.status, failure.error ?? `http call failed with status ${failure.status}`);
+    return failure;
+  };
+
   // 2) An input the operation's schema refuses sends nothing.
-  if (callInput.problem !== undefined) {
-    const error = `input validation failed: ${callInput.problem}`;
-    detach(audit?.writer.writeHttpCallFailure(auditCtx, { status: 0, error }), 'http-call-failure');
-    return { ok: false, status: 0, error };
-  }
+  if (callInput.problem !== undefined) return end(failed(`input validation failed: ${callInput.problem}`));
 
   // 3) An action the `confirm` option names asks the user before its request; a refusal sends nothing.
   const decision = needsConfirmation(config.confirm, listings)
     ? await deps.confirmAction({ entry, input: callInput.values })
     : NO_CONFIRMATION_REQUIRED;
-  const decidedAuditCtx = { ...auditCtx, confirmation: decision.confirmation };
-  if ('refusal' in decision) {
-    const error = decision.refusal;
-    detach(audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: 0, error }), 'http-call-failure');
-    return { ok: false, status: 0, error };
-  }
+  auditCtx = { ...auditCtx, confirmation: decision.confirmation };
+  if ('refusal' in decision) return end(failed(decision.refusal));
 
   // 4) Allowed hosts: ONLY the single service this op is bound to (B3).
   //    The credential injected below is the op's per-service vault credential;
@@ -269,60 +319,25 @@ export async function executeSkillAction(args: {
   };
 
   // 5) Execute the outbound call.
-  let result: Awaited<ReturnType<typeof executeOperation>>;
+  let answer: ExecutionResult;
   try {
-    result = await executeOperation({
+    answer = await executeOperation({
       entry,
       bundleId: entry.bundleId,
       input: callInput.values,
       authInfo,
       signal,
+      onCredentials: (context) => {
+        credentials = credentialTextsOf(context);
+      },
       deps: runtimeDeps,
     });
   } catch (e) {
-    detach(audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: 0, error: e }), 'http-call-failure');
-    throw e;
-  }
-  if (!result.ok) {
-    detach(
-      audit?.writer.writeHttpCallFailure(decidedAuditCtx, {
-        status: result.status,
-        error: result.error ?? `http call failed with status ${result.status}`,
-      }),
-      'http-call-failure',
-    );
+    const error = errorWithoutCredentials(e, credentials);
+    auditFailure(0, error);
+    throw error;
   }
 
-  // 6) Validate JSON response against the op's output schema; the audit records the outcome the caller gets.
-  const isJsonResponse = (result.contentType ?? '').toLowerCase().includes('application/json');
-  if (result.ok && isJsonResponse && result.data !== undefined && result.data !== null) {
-    const outputCheck = checkValue(getCompiledOpSchemas(entry.op).output, result.data);
-    if (!outputCheck.ok) {
-      const error = `upstream response failed output schema: ${formatProblems(outputCheck.problems)}`;
-      detach(
-        audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: result.status, error }),
-        'http-call-failure',
-      );
-      return {
-        ok: false,
-        status: result.status,
-        ...(result.contentType ? { contentType: result.contentType } : {}),
-        error,
-      };
-    }
-  }
-  if (result.ok) {
-    detach(
-      audit?.writer.writeHttpCallSuccess(decidedAuditCtx, { status: result.status, output: result.data ?? null }),
-      'http-call-success',
-    );
-  }
-
-  return {
-    ok: result.ok,
-    status: result.status,
-    ...(result.data !== undefined && result.data !== null ? { data: result.data } : {}),
-    ...(result.contentType ? { contentType: result.contentType } : {}),
-    ...(result.error ? { error: result.error } : {}),
-  };
+  // 6) Validate a JSON answer against the op's output schema.
+  return end(actionResultOf(entry, answer));
 }
