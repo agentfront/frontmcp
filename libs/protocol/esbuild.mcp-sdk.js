@@ -22,9 +22,15 @@ const SDK_PACKAGE = /^@modelcontextprotocol\/(core|server|client|node)(\/.*)?$/;
 // read: @opentelemetry/api, read by a Server or Client built with `openTelemetry: true`
 const ON_FIRST_READ = new Set(['@opentelemetry/api']);
 // Module-level values of the SDK that build protocol schemas when it loads, each built on first use instead (#948):
-// a core schema that spreads other schemas' shapes, and the elicitation key sets that read five schemas' shapes.
+// a core schema that reads another one (see READS_SCHEMA), the core lists and records whose issues limitIssues() caps by
+// replacing their `_zod.run`, and the elicitation key sets that read five schemas' shapes.
 const DEFERRED = [
-  { file: /[\\/]@modelcontextprotocol[\\/]core[\\/]dist[\\/](?:auth|schemas)-[\w-]+\.cjs$/, shapeReaders: true },
+  {
+    file: /[\\/]@modelcontextprotocol[\\/]core[\\/]dist[\\/]schemas-[\w-]+\.cjs$/,
+    schemaReaders: true,
+    builders: ['limitIssues'],
+  },
+  { file: /[\\/]@modelcontextprotocol[\\/]core[\\/]dist[\\/]auth-[\w-]+\.cjs$/, schemaReaders: true },
   {
     file: /[\\/]@modelcontextprotocol[\\/]server[\\/]dist[\\/]src-[\w-]+\.cjs$/,
     values: ['ROOT_KEYS', 'PROPERTY_KEYS_BY_TYPE', 'SUPPORTED_STRING_FORMATS'],
@@ -117,25 +123,42 @@ function constDeclaration(source, name) {
   throw new Error(`${name}'s declaration doesn't end`);
 }
 
-/** The module-level `const <name>Schema = ...;` of a module whose initializer reads another schema's `.shape`. */
-function schemasReadingShapes(source) {
+// What builds a lazy-zod stand-in when it is read: its shape, and the schema methods lazy-zod doesn't chain
+const READS_SCHEMA = /\.(?:shape|meta|overwrite)\b/;
+
+/** The module-level `const <name>Schema = ...;` of a module whose initializer builds another schema. */
+function schemasReadingSchemas(source) {
   const names = [...source.matchAll(/^const (\w+Schema) = /gm)].map((match) => match[1]);
   const readers = names.filter((name) => {
     const { from, end } = constDeclaration(source, name);
-    return source.slice(from, end).includes('.shape');
+    return READS_SCHEMA.test(source.slice(from, end));
   });
   if (names.length > 0 && readers.length === 0)
-    throw new Error('No MCP SDK schema reads a shape any more: drop shapeReaders');
+    throw new Error('No MCP SDK schema reads another one any more: drop schemaReaders');
   return readers;
 }
 
 /**
  * The source of an SDK module with the module-level values DEFERRED names built on first use: a schema becomes a
- * lazy-zod stand-in, and a value becomes a function that builds it once, called where the value was read.
+ * lazy-zod stand-in, a builder (a function that returns a schema) returns a stand-in that calls it on first use, and a
+ * value becomes a function that builds it once, called where the value was read.
  */
-function withDeferredValues(source, { schemas = [], values = [], shapeReaders = false }) {
+function withDeferredValues(source, { schemas = [], values = [], builders = [], schemaReaders = false }) {
   let result = source;
-  if (shapeReaders) schemas = [...schemas, ...schemasReadingShapes(source)];
+  if (schemaReaders) schemas = [...schemas, ...schemasReadingSchemas(source)];
+  for (const name of builders) {
+    const declaration = `\nfunction ${name}(`;
+    const start = `\n${result}`.indexOf(declaration);
+    if (start === -1) {
+      throw new Error(
+        `The MCP SDK no longer declares ${name}() at the top of a module: update DEFERRED in esbuild.mcp-sdk.js`,
+      );
+    }
+    const rest = result.slice(start + declaration.length - 1);
+    const parameters = rest.slice(0, rest.indexOf(')'));
+    const deferred = `require("zod/v4").${DEFERRED_SCHEMA}(() => ${name}$(${parameters}))`;
+    result = `${result.slice(0, start)}function ${name}(${parameters}) { return ${deferred}; }\nfunction ${name}$(${rest}`;
+  }
   for (const name of schemas) {
     const { from, end } = constDeclaration(result, name);
     const init = result.slice(from, end);
