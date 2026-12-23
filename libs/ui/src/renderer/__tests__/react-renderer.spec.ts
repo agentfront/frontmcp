@@ -205,16 +205,10 @@ const App = () => <div />;`;
   // ============================================
 
   describe('canHandle()', () => {
-    it('should handle JSX components', () => {
+    it('should leave every content to the other renderers', () => {
       const code = `function App() { return <div>Hello</div>; }`;
-      expect(renderer.canHandle(code)).toBe(true);
-    });
-
-    it('should not handle plain text', () => {
+      expect(renderer.canHandle(code)).toBe(false);
       expect(renderer.canHandle('hello world')).toBe(false);
-    });
-
-    it('should not handle HTML', () => {
       expect(renderer.canHandle('<div>just html</div>')).toBe(false);
     });
   });

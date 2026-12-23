@@ -251,7 +251,7 @@ Find the entries of an area:
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                                                                                               |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-250, BC2-251, BC2-252, BC2-257                                                                                                                                                                                                                                           |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                               |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                                                                                             |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-244, BC2-316                                                                                                                                                                                                                                                    |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                                                                                                 |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                    |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-253                                                                                                                                                                                                                                                                                                          |
@@ -2958,6 +2958,28 @@ same issuer and subject are one caller at every app.
 
 **Verify:** a user approves a tool once and is not asked again, and the `userId` of the approval's webhook starts with
 `issuer-principal:`.
+
+#### BC2-244: ContentView shows the source of a React component as text
+
+**Package:** `@frontmcp/ui` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-244-contentview-shows-the-source-of-a-react-component-as-text)
+
+**Applies when:** the app shows React components from their source with `@frontmcp/ui/renderer`:
+`rg -n "registerAllRenderers|[rR]eactJsxRenderer|getRenderer\(" -g '!node_modules'`, and one of the texts it gives `ContentView` or
+`renderContent()` is the source of a component you wrote. Also when a chart's JSON styles single rows with more than `fill`, or a
+flow's JSON uses `domAttributes`.
+
+**Change:** render that component with the JSX renderer itself:
+
+```tsx
+import { ContentView, reactJsxRenderer } from '@frontmcp/ui/renderer';
+
+const preview = isComponent ? reactJsxRenderer.render(source) : <ContentView content={source} />;
+```
+
+`isComponent` is what your app knows about the text, such as the file it comes from, not what the text looks like. Style a row
+of a chart with `fill`, and a node or an edge of a flow with `style`.
+
+**Verify:** the component is rendered, and `ContentView` shows other content as before.
 
 #### BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 

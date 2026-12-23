@@ -245,12 +245,16 @@ function ReactJsxView({ source, className }: ReactJsxViewProps): React.ReactElem
 // Renderer
 // ============================================
 
+/**
+ * Runs the source of a React component and renders the component. `ContentView` and `renderContent()` never choose it,
+ * whatever a text looks like: call `render()` with the source of a component you wrote.
+ */
 export class ReactJsxRenderer implements ContentRenderer {
   readonly type = 'jsx';
   readonly priority = 10;
 
-  canHandle(content: string): boolean {
-    return isReactJsx(content);
+  canHandle(_content: string): boolean {
+    return false;
   }
 
   render(content: string, options?: RenderOptions): React.ReactElement {

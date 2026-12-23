@@ -3866,6 +3866,30 @@ approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
 
 **Automatic fix:** no
 
+## BC2-244: ContentView shows the source of a React component as text
+
+**Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low
+
+In 1.x `registerAllRenderers()` of `@frontmcp/ui/renderer` registers the JSX renderer with the others, and `ContentView` and `renderContent()` render a text they detect as the source of a React component as that component. In 2.0 a component is rendered by a call of the JSX renderer itself, `reactJsxRenderer.render(source)`: `registerAllRenderers()` leaves the renderer out, its `canHandle()` answers `false`, and `ContentView` and `renderContent()` show the source like any other text, as Markdown or HTML, also after `registerRenderer(reactJsxRenderer)`. `getRenderer('jsx')` finds a renderer only when the app registers one. `detectContentType()` still names the kind `jsx`, and a renderer of your own whose `canHandle()` takes the source is chosen as before. In a chart's JSON, a row sets the `fill` of its shape and no other attribute, and in a flow's JSON, `domAttributes` of a node or an edge has no effect. To change: where your app shows a component you wrote from its source, call `reactJsxRenderer.render(source)` in place of `<ContentView content={source} />`. Verify: the component is rendered, and `ContentView` shows other content as before.
+
+**Before:**
+
+```tsx
+// 1.x
+registerAllRenderers();
+const preview = <ContentView content={greetingSource} />; // the component
+```
+
+**After:**
+
+```tsx
+// 2.0
+const preview = reactJsxRenderer.render(greetingSource); // the component
+const text = <ContentView content={greetingSource} />; // its source
+```
+
+**Automatic fix:** no
+
 ## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

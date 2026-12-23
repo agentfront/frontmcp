@@ -1,4 +1,4 @@
-import { ContentView } from '@frontmcp/ui/renderer';
+import { ContentView, reactJsxRenderer } from '@frontmcp/ui/renderer';
 import { FrontMcpThemeProvider } from '@frontmcp/ui/theme';
 
 import { getGroup } from './fixtures';
@@ -24,7 +24,7 @@ export function RenderOnly({ groupId, exampleIndex, themeMode }: RenderOnlyProps
   return (
     <FrontMcpThemeProvider theme={{ mode: themeMode }}>
       <div data-testid="preview-content" style={{ padding: 16, minHeight: '100vh' }}>
-        <ContentView content={fixture.content} />
+        {groupId === 'react' ? reactJsxRenderer.render(fixture.content) : <ContentView content={fixture.content} />}
       </div>
     </FrontMcpThemeProvider>
   );

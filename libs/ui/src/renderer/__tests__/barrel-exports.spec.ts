@@ -96,8 +96,21 @@ describe('Renderer barrel exports', () => {
     Renderer.clearRegistry();
     Renderer.registerAllRenderers();
     const renderers = Renderer.getRegisteredRenderers();
-    // Exactly 13 built-in renderers registered in registerAllRenderers() (see renderer/index.ts)
-    expect(renderers.length).toBe(13);
+    // Every built-in renderer that ContentView chooses for a content (see renderer/index.ts)
+    expect(renderers.map((renderer) => renderer.type)).toEqual([
+      'pdf',
+      'chart',
+      'flow',
+      'map',
+      'mermaid',
+      'math',
+      'image',
+      'video',
+      'audio',
+      'csv',
+      'mdx',
+      'html',
+    ]);
     Renderer.clearRegistry();
   });
 });
