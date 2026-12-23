@@ -257,7 +257,7 @@ Find the entries of an area:
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                           |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                                                                 |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                           |
-| Channels                                                       | BC2-220, BC2-221, BC2-222                                                                                                                                                                                                                                  |
+| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259                                                                                                                                                                                                                         |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                    |
 
 ### Changes
@@ -3031,6 +3031,21 @@ rg -n "maxSessions|SESSION_LIMIT_REACHED" -g '!node_modules'
 **Change:** raise `maxSessions` when one user, such as a service account, keeps very many sessions open at once.
 
 **Verify:** no `initialize` is answered `503` with `SESSION_LIMIT_REACHED` in the server's logs.
+
+#### BC2-259: An app with its own endpoint keeps its events under its own keys
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-259-an-app-with-its-own-endpoint-keeps-its-events-under-its-own-keys)
+
+**Applies when:** the server serves MCP events from apps with endpoints of their own, and keeps them in Redis or SQLite:
+
+```bash
+rg -n "splitByApp|standalone:" -g '!node_modules'
+rg -n -A6 "events:" -g '!node_modules' | rg "redis|sqlite"
+```
+
+**Change:** nothing in code. Clients of those apps subscribe again after the upgrade.
+
+**Verify:** a client that subscribes after the upgrade receives the events of its app, and the store's keys hold `:app:`.
 
 ### Removals
 

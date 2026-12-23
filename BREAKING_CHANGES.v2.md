@@ -3963,3 +3963,25 @@ transport: {
 ```
 
 **Automatic fix:** no
+
+## BC2-259: An app with its own endpoint keeps its events under its own keys
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the endpoints of a server with `splitByApp` or standalone apps keep the subscriptions, events and cursors of MCP events under the one key prefix of `events.store`. In 2.0 an app with an endpoint of its own keeps them under `<keyPrefix>app:<hash of the app's id>:`. A subscription that such an app kept in Redis or SQLite before the upgrade is not found after it, and its client subscribes again; what is left under the old keys ends with its time to live. Unchanged: a server with one endpoint, the endpoint of the server itself beside standalone apps, and a store in memory, which ends with the process. To prepare: have clients of a split server renew their subscriptions after the upgrade, as they do when one expires.
+
+**Before:**
+
+```typescript
+// 1.x: both apps keep their events under 'reports:'
+@FrontMcp({ splitByApp: true, apps: [Desk, Partners], events: { store: { keyPrefix: 'reports:', redis } } })
+```
+
+**After:**
+
+```typescript
+// 2.0: under 'reports:app:<hash of desk>:' and 'reports:app:<hash of partners>:'
+@FrontMcp({ splitByApp: true, apps: [Desk, Partners], events: { store: { keyPrefix: 'reports:', redis } } })
+```
+
+**Automatic fix:** no

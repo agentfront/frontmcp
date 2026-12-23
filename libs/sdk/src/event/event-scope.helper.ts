@@ -2,6 +2,7 @@ import { isPublicMode } from '@frontmcp/auth/schemas';
 import { type Token } from '@frontmcp/di';
 import { getRuntimeContext, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
+import { layoutScopeOf } from '../auth/user-store-issuer';
 import {
   ProviderScope,
   type EntryOwnerRef,
@@ -126,11 +127,15 @@ function keysByTenant(scope: ScopeEntry): boolean {
   return (scope.auth?.options as { tenant?: unknown } | undefined)?.tenant !== undefined;
 }
 
-/** The key prefix of the server's subscriptions: its own, so servers that share a store never see each other's. */
+/**
+ * The key prefix of what the scope stores of its events. An app with an endpoint of its own keeps them apart from the
+ * other apps of the server, and servers with other names apart from each other.
+ */
 function storeKeyPrefixOf(scope: ScopeEntry, eventsConfig: EventsConfig): string {
-  const configuredPrefix = eventsConfig.store?.keyPrefix;
-  if (configuredPrefix) return configuredPrefix;
-  return `mcp:events:${sha256Hex(`server:${scope.metadata.info.name}`).slice(0, 16)}:`;
+  const serverPrefix =
+    eventsConfig.store?.keyPrefix ?? `mcp:events:${sha256Hex(`server:${scope.metadata.info.name}`).slice(0, 16)}:`;
+  const appId = layoutScopeOf(scope);
+  return appId === undefined ? serverPrefix : `${serverPrefix}app:${sha256Hex(appId).slice(0, 16)}:`;
 }
 
 /** The readiness of the outbox: healthy with its depth while its storage answers. */
