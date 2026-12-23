@@ -18,6 +18,7 @@ export {
   assertionGrantSubjectConflict,
   assertionGrantTenantConflict,
   isAssertionGrantEntryId,
+  isReservedPersonSubject,
   isWorkloadSubject,
   reservedNamespaceOverlap,
 } from './assertion-grants.config';

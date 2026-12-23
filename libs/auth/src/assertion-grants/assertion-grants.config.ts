@@ -2,6 +2,7 @@
 import { canonicalJson, sha256Base64url } from '@frontmcp/utils';
 
 import {
+  CLIENT_SUBJECT_NAMESPACE,
   GRANT_PROFILE_URN_PREFIX,
   ID_JAG_PROFILE,
   RESERVED_SUBJECT_NAMESPACES,
@@ -19,6 +20,11 @@ export function isAssertionGrantEntryId(value: string): boolean {
 /** Whether a subject takes the workload namespace `wag:`, which only workload grants issue. */
 export function isWorkloadSubject(subject: string): boolean {
   return subject.startsWith(WORKLOAD_SUBJECT_NAMESPACE);
+}
+
+/** Whether a subject is in a namespace no person signs in under: `wag:` (workloads) or `client:` (clients themselves). */
+export function isReservedPersonSubject(subject: string): boolean {
+  return isWorkloadSubject(subject) || subject.startsWith(CLIENT_SUBJECT_NAMESPACE);
 }
 
 /** The reserved namespace a subject prefix overlaps (one starts the other), or undefined. */

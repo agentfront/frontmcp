@@ -1389,8 +1389,8 @@ export interface LocalAuthOptionsInterface {
   /**
    * Accept the `client_credentials` grant (RFC 6749 §4.4) at `/oauth/token`, for an agent acting for itself with no
    * user. Only a `dcr.clients` entry that lists `client_credentials` in its `grantTypes` and authenticates (a client
-   * secret, or `private_key_jwt`) may use it. The token's subject is `client:<client id>`, so it never shares a
-   * person's per-user state; it is a `machine` principal, carries the client's `scope` at most, and comes without a refresh token.
+   * secret, or `private_key_jwt`) may use it. The token's subject is `client:<client id>`, which no
+   * person signs in under, so it never shares a person's per-user state; it is a `machine` principal, carries the client's `scope` at most, and comes without a refresh token.
    * @default false
    */
   clientCredentials?: boolean;

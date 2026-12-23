@@ -34,6 +34,7 @@ import {
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isReservedJwtClaim,
+  isReservedPersonSubject,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
   isUnverifiedEmail,
@@ -2246,10 +2247,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     };
   }
 
-  /** Whether a person's subject takes the workload namespace `wag:`, or `client:` while `client_credentials` is on. */
+  /** Whether a person's subject is in the namespace of workloads (`wag:`) or of clients (`client:`). */
   isReservedPersonSubject(sub: string): boolean {
-    if (isWorkloadSubject(sub)) return true;
-    return this.isClientCredentialsEnabled() && sub.startsWith('client:');
+    return isReservedPersonSubject(sub);
   }
 
   /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials` in local mode. */
