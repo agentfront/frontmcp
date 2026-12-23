@@ -276,7 +276,9 @@ export {
   wagRegistryEntryProblems,
   wagRegistryPatchedInput,
   wagRegistryRuleScopes,
+  wagRegistryScopeTenants,
   wagStoredEntryPolicy,
+  type WagRegistryLimitsOf,
   type WagRegistryWriteLimits,
 } from './wag/wag.registry.rules';
 export { WagRegistry, type WagRegistryDeps } from './wag/wag.registry';

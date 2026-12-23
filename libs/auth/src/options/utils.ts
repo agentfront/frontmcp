@@ -1,11 +1,11 @@
 // options/utils.ts
 // Helper functions for auth options
 
-import { LocalAuthOptions, LocalOrRemoteAuthOptions, RemoteAuthOptions } from './orchestrated.schema';
-import { PublicAuthOptions } from './public.schema';
-import { AuthOptions, AuthOptionsInput, authOptionsSchema } from './schema';
-import { StaticAuthOptions } from './static.schema';
-import { TransparentAuthOptions } from './transparent.schema';
+import { type LocalAuthOptions, type LocalOrRemoteAuthOptions, type RemoteAuthOptions } from './orchestrated.schema';
+import { type PublicAuthOptions } from './public.schema';
+import { authOptionsSchema, type AuthOptions, type AuthOptionsInput } from './schema';
+import { type StaticAuthOptions } from './static.schema';
+import { type TransparentAuthOptions } from './transparent.schema';
 
 // ============================================
 // PARSING
@@ -71,6 +71,13 @@ export function isOrchestratedMode(options: AuthOptions | AuthOptionsInput): opt
  */
 export function requiresSignedInBrowser(options: AuthOptions | AuthOptionsInput): boolean {
   return isOrchestratedMode(options) && options.connect?.requireSignedInBrowser !== false;
+}
+
+/** Whether the `this.credentials` page asks for a confirmation code: where no browser binds its links, unless turned off. */
+export function asksForConnectCode(options: AuthOptions | AuthOptionsInput): boolean {
+  return (
+    isOrchestratedMode(options) && !requiresSignedInBrowser(options) && options.connect?.confirmationCode !== false
+  );
 }
 
 // ============================================

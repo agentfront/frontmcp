@@ -25,7 +25,8 @@ export type WagRegistryPolicy = (
 ) => WagPolicyResult | Promise<WagPolicyResult>;
 
 /**
- * The scopes a tenant's stored entries may name; undefined falls back to `allowedScopes`.
+ * The scopes a tenant's stored entries may name; undefined falls back to `allowedScopes`. Called for every tenant an
+ * entry names when it is written, and for the token's tenant (undefined: none) for each token.
  * @experimental
  */
 export type WagRegistryScopesFor = (
@@ -43,7 +44,10 @@ export interface WagRegistryOptions {
   admins: AuthoritiesMetadata;
   /** Applies to every stored entry, with the `policy` contract of a static entry. */
   policy?: WagRegistryPolicy;
-  /** The scopes each tenant's entries may name; unset, `allowedScopes`; with neither, stored entries get no scopes. */
+  /**
+   * The scopes each tenant's entries may name and their tokens carry; unset, `allowedScopes`; with neither, stored
+   * entries get no scopes.
+   */
   scopesFor?: WagRegistryScopesFor;
   /**
    * Earlier values of `JWT_SECRET`, after a rotation: records and id claims sealed with one are still read, and sealed

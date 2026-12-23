@@ -1,10 +1,12 @@
 // A local-mode server whose authProvidersVault provider has a connect page (e2e/local-auth-connect-binding.e2e.spec.ts).
-// REQUIRE_SIGNED_IN_BROWSER=false and CONFIRMATION_CODE=true set the two options of #1694. TENANT=true sets auth.tenant
-// and signs in sk-tenant-a and sk-tenant-b as the same subject in two tenants; TENANT=aud reads the tenant from `aud`.
+// REQUIRE_SIGNED_IN_BROWSER=false and CONFIRMATION_CODE=true|false set the two options of #1694; without CONFIRMATION_CODE
+// the server uses the default. TENANT=true sets auth.tenant and signs in sk-tenant-a and sk-tenant-b as the same subject in
+// two tenants; TENANT=aud reads the tenant from `aud`.
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 import { ConnectBindingApp } from './apps/connect-binding';
 
+const confirmationCode = process.env['CONFIRMATION_CODE'];
 const port = parseInt(process.env['PORT'] ?? '3161', 10);
 const signInKeys = new Set([
   'sk-test-alice',
@@ -43,7 +45,7 @@ const tenantFromAudience = process.env['TENANT'] === 'aud';
     },
   },
   authProvidersVault: {
-    confirmationCode: process.env['CONFIRMATION_CODE'] === 'true',
+    ...(confirmationCode !== undefined && { confirmationCode: confirmationCode === 'true' }),
     providers: [
       {
         name: 'ticketing',

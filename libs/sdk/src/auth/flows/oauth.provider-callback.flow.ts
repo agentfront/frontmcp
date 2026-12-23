@@ -19,6 +19,7 @@
  */
 
 import {
+  authTimeOf,
   buildClientApprovalPage,
   buildToolConsentPage,
   builtInAuthPageHeaders,
@@ -687,6 +688,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
           session.userInfo.subjectIssuer = userInfo.issuer ?? providerIssuer;
+          // The grant starts here; its user may have signed in at the provider before, and only the provider knows when
+          const authTime = authTimeOf(userInfo.claims ?? {});
+          session.grantTimes = {
+            startedAt: Date.now(),
+            ...(authTime !== undefined && { signedInAt: authTime * 1000 }),
+          };
         }
         if (namesSubject && profileFromSubject) {
           // With `federatedAuth.subjectFrom: 'provider'` the email and name come from the account that names the user
@@ -1088,6 +1095,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       pendingAuthId: session.pendingAuthId,
       clientAuthMethod: session.clientAuthMethod,
       customClaims,
+      grantTimes: session.grantTimes,
     });
     // The claimed session is gone, so nothing else would discard its credentials
     const code = await issuing.catch(async (err: unknown) => {

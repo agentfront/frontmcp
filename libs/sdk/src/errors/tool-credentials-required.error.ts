@@ -21,11 +21,12 @@
  *
  * In local and remote mode the connect link opens only in a browser signed in to the server as its user (#1694), so the
  * model may pass it on. It still stays out of the error's `message`, which reaches logs, workflow errors and audit
- * trails: only the public message adds it. With `authProvidersVault.confirmationCode`, a provider's URL elicitation
- * opens a link that asks for a code, and only its message shows the code. Where links are bound to a signed-in browser,
- * the link the model reads asks for none, so an answer that asks the client nothing (a retry that already carries its
- * answer, another provider without a page, a task) still gives a page the user can complete. Elsewhere it gets one only
- * after the call-tool gate showed the code in a form elicitation the user accepted (#1849).
+ * trails: only the public message adds it. Where no signed-in browser binds the link, its page asks for a confirmation
+ * code (unless `authProvidersVault.confirmationCode` is `false`): a provider's URL elicitation shows the code, and the
+ * model gets the link only after the call-tool gate showed the code in a form elicitation the user accepted (#1849).
+ * With `confirmationCode: true` a bound link's URL elicitation asks for a code too; the link the model reads there asks
+ * for none, so an answer that asks the client nothing (a retry that already carries its answer, another provider
+ * without a page, a task) still gives a page the user can complete.
  */
 import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
 import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
@@ -91,9 +92,16 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     });
   }
 
-  /** What the model reads and tells the user: the message, with the connect page when there is one. */
+  /**
+   * What the model reads and tells the user: the message, with the connect page when there is one, and what to do about
+   * a page whose link is given only with the confirmation code it asks for.
+   */
   override getPublicMessage(): string {
-    return this.authUrl && !this.signInRequired ? withLink(this.message, this.authUrl) : this.message;
+    if (this.signInRequired) return this.message;
+    const message = this.authUrl ? withLink(this.message, this.authUrl) : this.message;
+    const withoutLink = this.providers.filter((provider) => this.confirmations[provider] && !this.authUrls[provider]);
+    if (withoutLink.length === 0 || (this.authUrl && this.providers.length === 1)) return message;
+    return `${message}\n${codeNotShownText(withoutLink)}`;
   }
 
   override getTelemetryMessage(): string {
@@ -156,6 +164,16 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
     shown.errorId = this.errorId;
     return shown;
   }
+}
+
+/** What a user can do about connect pages whose confirmation code this answer can't show: never a code or a link. */
+function codeNotShownText(providers: string[]): string {
+  return (
+    `The connect page of ${providers.join(' and ')} asks for a confirmation code, which the MCP client shows the user ` +
+    'by elicitation, so this answer gives no link to it. Once the user has connected there, or to have the code shown, ' +
+    'run the tool again. If the client shows nothing, use one that supports elicitation, or ask the administrator of ' +
+    'this server.'
+  );
 }
 
 function defaultMessageOf(params: { toolId: string; providers: string[]; signInRequired?: boolean }): string {

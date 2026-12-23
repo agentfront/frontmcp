@@ -5,10 +5,10 @@
  */
 import 'reflect-metadata';
 
-import { AsyncLocalStorage, MemoryStorageAdapter, runRequestExclusive } from '@frontmcp/utils';
+import { AsyncLocalStorage, runRequestExclusive } from '@frontmcp/utils';
 
 import type { FrontMcpContext } from '../../../context/frontmcp-context';
-import { AuthProvidersConnect, type AuthProvidersConnectOptions } from '../auth-providers.connect';
+import { showConfirmationCode } from '../auth-providers.connect';
 
 jest.mock('#async-context', () => jest.requireActual('../../../../../utils/src/async-context/browser-async-context'));
 
@@ -23,10 +23,6 @@ describe('showing a confirmation code to an in-memory client on a runtime withou
       if (!requestContext.getStore()) throw new Error('no request context');
       return { status: 'accept' };
     });
-    const connect = new AuthProvidersConnect({
-      storage: new MemoryStorageAdapter(),
-      logger: { warn: jest.fn() },
-    } as unknown as AuthProvidersConnectOptions);
     const ctx = {
       getMrtrExchange: () => undefined,
       transport: { supportsElicit: true, elicit },
@@ -34,7 +30,7 @@ describe('showing a confirmation code to an in-memory client on a runtime withou
     const page = { provider: 'crm', toolId: 'crm_contact', code: 'K7QM-2XRA', key: 'connect-code-crm-1' };
 
     const shown = await runRequestExclusive(() =>
-      requestContext.run({ sessionId: 's1' }, () => connect.showConfirmationCode(ctx, page)),
+      requestContext.run({ sessionId: 's1' }, () => showConfirmationCode(ctx, page, { warn: jest.fn() })),
     );
 
     expect(shown).toBe(true);

@@ -335,7 +335,7 @@ sequenceDiagram
   FrontMCP ->> Store: Get refresh token
   FrontMCP ->> FrontMCP: Validate token<br/>(not expired, not revoked, client matches)
   FrontMCP ->> FrontMCP: Sign new access token
-  FrontMCP ->> Store: Rotate refresh token<br/>(revoke old, create new)
+  FrontMCP ->> Store: Rotate refresh token<br/>(revoke old, create new in the same grant)
   FrontMCP -->> Client: { access_token, refresh_token, expires_in }
 ```
 
@@ -1047,7 +1047,7 @@ graph LR
   subgraph "Authorization Store"
     PC[Pending Authorizations<br/>10 min TTL]
     AC[Authorization Codes<br/>60s TTL, single-use]
-    RT[Refresh Tokens<br/>30 day TTL, rotated]
+    RT[Refresh Tokens<br/>30 day TTL, rotated,<br/>90 days after the sign-in at most]
   end
 
   subgraph "Backends"
@@ -1067,6 +1067,7 @@ graph LR
 
 - Authorization codes are single-use (marked as used immediately)
 - Refresh tokens are rotated on each use
+- A grant ends 90 days after its sign-in (`GRANT_MAX_AGE_MS`): no refresh token of it lasts longer
 - Automatic cleanup of expired records
 - PKCE verification (S256 only per OAuth 2.1)
 

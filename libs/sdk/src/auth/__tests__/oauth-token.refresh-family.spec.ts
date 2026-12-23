@@ -15,6 +15,7 @@ import { mkdtemp, rm } from '@frontmcp/utils';
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   authorizePath,
+  decodeJwtPayload,
   disposeServers,
   httpGet,
   inputValue,
@@ -103,6 +104,19 @@ describe.each<[string, (directory: string) => TokenStorageConfig]>([
       current = await refresh(refreshTokenOf(current));
       expect(current.status).toBe(200);
     }
+  });
+
+  it('names the time of the sign-in (auth_time) in the access token, also after a refresh', async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const issued = await exchange(await signIn());
+    const authTime = decodeJwtPayload(String(issued.body['access_token']))['auth_time'];
+    expect(authTime).toBeGreaterThanOrEqual(before);
+
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+    const refreshed = await refresh(refreshTokenOf(issued)).finally(() => clock.mockRestore());
+
+    expect(refreshed.status).toBe(200);
+    expect(decodeJwtPayload(String(refreshed.body['access_token']))['auth_time']).toBe(authTime);
   });
 
   it('refuses a replaced refresh token, and then the token that replaced it', async () => {

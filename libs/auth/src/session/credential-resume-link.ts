@@ -19,6 +19,7 @@
 import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
 import { isQualifiedUser, qualifiedUser, subjectOfOwner, type UserStoreOwner } from '../utils/user-store-owner';
+import { type ConnectLinkRef } from './connect-link-guard';
 
 /**
  * The kind every resume token carries, so no other payload signed with the same secret reads as one. Not 1.x's
@@ -45,6 +46,8 @@ export interface CredentialResumePayload {
   jti: string;
   /** Absolute expiry, epoch milliseconds. */
   exp: number;
+  /** The page asks for the link's confirmation code (`connectConfirmationCode()`), as no signed-in browser binds it. */
+  confirm?: true;
 }
 
 /** Who a connect page names: the user's email, else name, else subject; never a token or a secret. */
@@ -59,12 +62,19 @@ export const DEFAULT_RESUME_TTL_MS = 600_000;
 /**
  * Sign a credential resume token (HMAC-SHA256 over the payload).
  *
- * @param input - subject, key, optional context, and TTL.
+ * @param input - subject, key, optional context, and TTL; with `confirm`, the link its confirmation code belongs to.
  * @param secret - the server signing secret (HMAC key).
  * @returns a compact base64url token string suitable for a URL query param.
  */
 export function signCredentialResumeToken(
-  input: { sub: UserStoreOwner; key: string; context?: string; account?: string; ttlMs?: number },
+  input: {
+    sub: UserStoreOwner;
+    key: string;
+    context?: string;
+    account?: string;
+    ttlMs?: number;
+    confirm?: ConnectLinkRef;
+  },
   secret: string,
 ): string {
   const payload: CredentialResumePayload = {
@@ -74,8 +84,9 @@ export function signCredentialResumeToken(
     key: input.key,
     ...(input.context !== undefined ? { context: input.context } : {}),
     ...(input.account !== undefined ? { account: input.account } : {}),
-    jti: randomUUID(),
-    exp: Date.now() + (input.ttlMs ?? DEFAULT_RESUME_TTL_MS),
+    ...(input.confirm
+      ? { jti: input.confirm.jti, exp: input.confirm.exp, confirm: true }
+      : { jti: randomUUID(), exp: Date.now() + (input.ttlMs ?? DEFAULT_RESUME_TTL_MS) }),
   };
   // signData yields a JSON `{ data, sig, v }`; base64url-encode it so the whole
   // thing is a single opaque URL-safe token.
@@ -113,6 +124,7 @@ export function verifyCredentialResumeToken(
     return null;
   }
   if (payload.kind !== CREDENTIAL_RESUME_KIND || typeof payload.jti !== 'string' || payload.jti === '') return null;
+  if (payload.confirm !== undefined && payload.confirm !== true) return null;
   if (payload.account !== undefined && typeof payload.account !== 'string') return null;
   // When present, `context` MUST be a string (it is forwarded to authenticate()).
   if (payload.context !== undefined && typeof payload.context !== 'string') {

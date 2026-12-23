@@ -140,6 +140,10 @@ export {
   buildCodeRecord,
   buildPendingRecord,
   buildRefreshTokenRecord,
+  grantEndsAt,
+  grantTimesOf,
+  GRANT_MAX_AGE_MS,
+  type GrantTimes,
   pkceChallengeSchema,
   authorizationCodeRecordSchema,
   // Credential schemas
@@ -187,6 +191,7 @@ export {
   // Utilities
   TinyTtlCache,
   // Who a token speaks for: a person, a machine or no one (#1363)
+  authTimeOf,
   detectPrincipal,
   detectPrincipalForMode,
   isAuthPrincipal,
@@ -681,6 +686,8 @@ export {
   subjectOfOwner,
   userStoreKeyPart,
   // Sign-in policy
+  grantTimeClaims,
+  grantTimesOfToken,
   isReservedJwtClaim,
   signInClaimsOf,
   subjectFromProvider,

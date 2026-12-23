@@ -872,6 +872,7 @@ export type FederatedAuthConfigInput = z.input<typeof federatedAuthConfigSchema>
 /** The connect links of a local or remote server (#1694): see {@link ConnectLinkConfig}. */
 export const connectLinkConfigSchema = z.object({
   requireSignedInBrowser: z.boolean().default(true),
+  confirmationCode: z.boolean().optional(),
 } satisfies RawZodShape<ConnectLinkConfig>);
 
 /**
