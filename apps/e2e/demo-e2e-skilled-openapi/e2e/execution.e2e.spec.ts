@@ -117,6 +117,17 @@ test.describe('errors the agent can act on (E2)', () => {
     expect(environment.billingApi.requests).toEqual([]);
   });
 
+  test('a path parameter with a slash or a backslash, before any request is sent', async ({ mcp }) => {
+    for (const id of ['inv/1', 'inv\\1']) {
+      const call = `callTool('refundInvoice', { id: ${JSON.stringify(id)}, amount: 1 })`;
+      const result = await runWorkflow(mcp, `return await ${call};`);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Path parameter 'id' of operation 'refundInvoice' cannot contain '/' or '\\'");
+    }
+    expect(environment.billingApi.requests).toEqual([]);
+  });
+
   test("a 4xx answer names the status and carries the API's error body", async ({ mcp }) => {
     const result = await runWorkflow(mcp, "return await callTool('getInvoice', { id: 'inv_missing' });");
 

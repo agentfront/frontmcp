@@ -6,13 +6,14 @@
  *
  * Options may be written inline: the tools are registered again only when the
  * `prefix`, the target server, or what an operation declares (its id, description,
- * method, path, input schema or parameters) changes. `baseUrl`, `headers`,
- * and `client` are read when a tool runs, from the latest committed render.
+ * method, path, input schema or parameters) changes. `baseUrl`, `headers`, `client`
+ * and `allowPathSlashes` are read when a tool runs, from the latest committed render.
  */
 
 import { useContext, useEffect, useRef } from 'react';
 
 import type { CallToolResult } from '@frontmcp/sdk';
+import { pathParameterProblem } from '@frontmcp/utils';
 
 import { FrontMcpContext } from '../provider/FrontMcpContext';
 import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect';
@@ -26,11 +27,48 @@ import type {
 } from './api.types';
 import { createFetchClient } from './createFetchClient';
 
-function interpolatePath(path: string, params: Record<string, unknown>): string {
-  return path.replace(/\{(\w+)\}/g, (_, key) => {
-    const value = params[key];
-    return value != null ? encodeURIComponent(String(value)) : `{${key}}`;
+/** Why a tool's arguments can't be sent, with the code its error result carries. */
+interface ArgumentProblem {
+  code: 'INVALID_INPUT' | 'INVALID_PATH_PARAMETER';
+  message: string;
+}
+
+function pathArgumentProblem(
+  op: ApiOperation,
+  name: string,
+  text: string | undefined,
+  allowSlashes?: boolean,
+): ArgumentProblem | undefined {
+  if (text === undefined) {
+    const message = `Required path parameter '${name}' is missing for operation '${op.operationId}'`;
+    return { code: 'INVALID_INPUT', message };
+  }
+  const problem = pathParameterProblem(text, { allowSlashes });
+  if (problem === undefined) return undefined;
+  return {
+    code: 'INVALID_PATH_PARAMETER',
+    message: `Path parameter '${name}' of operation '${op.operationId}' ${problem}`,
+  };
+}
+
+/**
+ * The operation's path with its `{param}` placeholders filled, or the first problem with an argument that fills one.
+ * A placeholder of the path's own query string (`/search?q={q}`) takes any value.
+ */
+function interpolatePath(
+  op: ApiOperation,
+  args: Record<string, unknown>,
+  allowSlashes?: boolean,
+): string | ArgumentProblem {
+  const queryStart = op.path.includes('?') ? op.path.indexOf('?') : op.path.length;
+  let problem: ArgumentProblem | undefined;
+  const path = op.path.replace(/\{(\w+)\}/g, (placeholder: string, name: string, offset: number) => {
+    const value = args[name];
+    const text = value === undefined || value === null ? undefined : String(value);
+    if (offset < queryStart) problem ??= pathArgumentProblem(op, name, text, allowSlashes);
+    return text === undefined ? placeholder : encodeURIComponent(text);
   });
+  return problem ?? path;
 }
 
 /** A single value as text: objects as JSON, everything else with `String()`. */
@@ -72,11 +110,8 @@ function queryPairs(param: ApiParameter, value: unknown): string[] {
   return Array.isArray(value) ? items.map((item) => `${name}=${item}`) : items;
 }
 
-/**
- * The request URL: the base URL, the path with its `{param}` placeholders filled, and the arguments
- * the operation declares `in: 'query'` as the query string.
- */
-function buildRequestUrl(baseUrl: string, op: ApiOperation, args: Record<string, unknown>): string {
+/** The request URL: the base URL, the filled path, and the arguments declared `in: 'query'` as the query string. */
+function buildRequestUrl(baseUrl: string, path: string, op: ApiOperation, args: Record<string, unknown>): string {
   const pairs: string[] = [];
   for (const param of op.parameters ?? []) {
     if (param.in !== 'query') continue;
@@ -84,7 +119,7 @@ function buildRequestUrl(baseUrl: string, op: ApiOperation, args: Record<string,
     if (value === undefined || value === null) continue;
     pairs.push(...queryPairs(param, value));
   }
-  const url = baseUrl + interpolatePath(op.path, args);
+  const url = baseUrl + path;
   return pairs.length > 0 ? `${url}${url.includes('?') ? '&' : '?'}${pairs.join('&')}` : url;
 }
 
@@ -113,13 +148,14 @@ function registrationKey(operations: ApiOperation[]): string {
 }
 
 export function useApiClient(options: ApiClientOptions): void {
-  const { baseUrl, operations, headers, prefix = 'api', client } = options;
+  const { baseUrl, operations, headers, prefix = 'api', client, allowPathSlashes } = options;
   const { getDynamicRegistry } = useContext(FrontMcpContext);
   const dynamicRegistry = getDynamicRegistry(options.server);
 
   const baseUrlRef = useRef(baseUrl);
   const headersRef = useRef(headers);
   const operationsRef = useRef(operations);
+  const allowPathSlashesRef = useRef(allowPathSlashes);
   const clientRef = useRef<HttpClient>(client ?? createFetchClient());
 
   // Set at commit, before passive effects and never during render: a render React discards must not reach a running tool
@@ -127,8 +163,9 @@ export function useApiClient(options: ApiClientOptions): void {
     baseUrlRef.current = baseUrl;
     headersRef.current = headers;
     operationsRef.current = operations;
+    allowPathSlashesRef.current = allowPathSlashes;
     clientRef.current = client ?? createFetchClient();
-  }, [baseUrl, headers, operations, client]);
+  }, [baseUrl, headers, operations, allowPathSlashes, client]);
 
   const key = registrationKey(operations);
 
@@ -136,6 +173,10 @@ export function useApiClient(options: ApiClientOptions): void {
     const cleanups = operationsRef.current.map((registered) => {
       const execute = async (args: Record<string, unknown>): Promise<CallToolResult> => {
         const op = operationsRef.current.find((o) => o.operationId === registered.operationId) ?? registered;
+        const path = interpolatePath(op, args, allowPathSlashesRef.current);
+        if (typeof path !== 'string') {
+          return { isError: true, content: [{ type: 'text', text: path.message }], _meta: { code: path.code } };
+        }
         const resolvedHeaders: Record<string, string> = {
           'Content-Type': 'application/json',
           ...(typeof headersRef.current === 'function' ? headersRef.current() : (headersRef.current ?? {})),
@@ -147,7 +188,7 @@ export function useApiClient(options: ApiClientOptions): void {
 
         const requestConfig: HttpRequestConfig = {
           method,
-          url: buildRequestUrl(baseUrlRef.current, op, args),
+          url: buildRequestUrl(baseUrlRef.current, path, op, args),
           headers: resolvedHeaders,
         };
 
