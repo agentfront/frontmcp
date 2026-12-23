@@ -1994,3 +1994,35 @@ new AuthoritiesContextBuilder({ claimsResolver }).build(authInfo).user.principal
 ```
 
 **Automatic fix:** no
+
+## BC-092: 1.15.10: a path value cannot contain a slash unless allowPathSlashes is set
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** medium
+
+A path parameter's value fills one segment of the path. An OpenAPI adapter tool called with a value that contains `/` or `\` fails with `INVALID_PATH_PARAMETER` (400, `Path parameter 'id' of operation '…' cannot contain '/' or '\'`) and sends nothing, and a Skilled OpenAPI operation called so answers a failed result whose `error` is `request build failed: Path parameter 'id' of operation '…' cannot contain '/' or '\'` and sends nothing; up to 1.15.9 the two characters were sent as `%2F` and `%5C`. The check reads the text a value is sent as, so it covers a `default` of the spec, and the JSON text of a parameter with a JSON media type, where a `"`, a `\` or a control character in a string is written with a `\`.
+
+For an API whose ids contain a slash (`group/project`, `@scope/package`), set `allowPathSlashes: true` on `OpenapiAdapter.init()`, `outbound.allowPathSlashes: true` on the Skilled OpenAPI plugin, or pass `{ allowPathSlashes: true }` as the fifth argument of `buildRequest()`: a `/` is sent as `%2F`, as before. A `\` stays refused, and so does a value with an empty, `.` or `..` segment when it is split at `/` (also written `%2e`).
+
+`useApiClient` of `@frontmcp/react` now checks the arguments that fill an operation's path, and takes `allowPathSlashes: true` too. An argument that is an object, is empty, `.` or `..`, or contains `/` or `\` answers an `isError: true` result with `_meta.code` `INVALID_PATH_PARAMETER`, and a missing one a result with `INVALID_INPUT`; no request is sent. Up to 1.15.9 the hook sent every value, and a missing one as the literal `{id}`.
+
+Query, header, cookie and body values may contain slashes, as before.
+
+**Before:**
+
+```typescript
+await callTool('getProject', { id: 'group/project' }); // GET https://api.example.com/v4/projects/group%2Fproject is sent
+```
+
+**After:**
+
+```typescript
+await callTool('getProject', { id: 'group/project' }); // adapter tool: INVALID_PATH_PARAMETER (400); nothing is sent
+// Skilled OpenAPI operation: { ok: false, error: "request build failed: Path parameter 'id' … cannot contain '/' or '\\'" }
+
+// For an API whose ids contain a slash, which is then sent as %2F:
+OpenapiAdapter.init({ name: 'projects', baseUrl, url, allowPathSlashes: true });
+SkilledOpenApiPlugin.init({ source, outbound: { allowPathSlashes: true } });
+useApiClient({ baseUrl, operations, allowPathSlashes: true });
+```
+
+**Automatic fix:** no

@@ -237,12 +237,12 @@ describe('OpenapiAdapter - Edge Cases', () => {
         },
       };
 
-      const input = { name: 'John Doe/Admin' };
+      const input = { name: 'John Doe & Co?#1' };
       const security = { headers: {}, query: {}, cookies: {} };
 
       const result = buildRequest(tool, input, security, 'https://api.example.com');
 
-      expect(result.url).toBe('https://api.example.com/users/John%20Doe%2FAdmin');
+      expect(result.url).toBe('https://api.example.com/users/John%20Doe%20%26%20Co%3F%231');
     });
   });
 

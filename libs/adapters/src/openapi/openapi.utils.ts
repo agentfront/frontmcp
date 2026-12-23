@@ -1,7 +1,13 @@
 import type { McpOpenAPITool, ParameterMapper, SecurityResolver } from 'mcp-from-openapi';
 
 import { PublicMcpError } from '@frontmcp/sdk';
-import { readTextWithLimit, ResponseTooLargeError, trimTrailing, validateBaseUrl } from '@frontmcp/utils';
+import {
+  pathParameterProblem,
+  readTextWithLimit,
+  ResponseTooLargeError,
+  trimTrailing,
+  validateBaseUrl,
+} from '@frontmcp/utils';
 
 /**
  * Request configuration for building HTTP requests
@@ -145,6 +151,16 @@ function specDefault(tool: McpOpenAPITool, inputKey: string): unknown {
   return typeof property === 'object' ? property.default : undefined;
 }
 
+/** Options for {@link buildRequest} */
+export interface BuildRequestOptions {
+  /**
+   * Send a `/` in a path parameter's value as `%2F` instead of refusing the value, for an API whose ids contain one.
+   * A `\` and an empty, `.` or `..` segment stay refused.
+   * @default false
+   */
+  allowPathSlashes?: boolean;
+}
+
 /**
  * Build HTTP request from OpenAPI tool and input parameters
  *
@@ -152,13 +168,16 @@ function specDefault(tool: McpOpenAPITool, inputKey: string): unknown {
  * @param input - User input parameters
  * @param security - Resolved security (headers, query params, etc.)
  * @param baseUrl - API base URL
+ * @param options - Options
  * @returns Request configuration ready for fetch
+ * @throws PublicMcpError (`INVALID_PATH_PARAMETER`) for a path parameter that is empty, a dot segment, or holds `/` or `\`
  */
 export function buildRequest(
   tool: McpOpenAPITool,
   input: Record<string, unknown>,
   security: Awaited<ReturnType<SecurityResolver['resolve']>>,
   baseUrl: string,
+  options: BuildRequestOptions = {},
 ): RequestConfig {
   // Normalize base URL by removing trailing slash to prevent double slashes
   // Validate server URL from OpenAPI spec to prevent SSRF attacks
@@ -200,18 +219,10 @@ export function buildRequest(
     switch (mapper.type) {
       case 'path': {
         const pathValue = coerceToString(parameterValue, mapper.key, 'path');
-        // An empty value would drop its segment (`/tickets//replies`)
-        if (pathValue === '') {
+        const problem = pathParameterProblem(pathValue, { allowSlashes: options.allowPathSlashes });
+        if (problem) {
           throw new PublicMcpError(
-            `Path parameter '${mapper.key}' of operation '${tool.name}' cannot be empty`,
-            'INVALID_PATH_PARAMETER',
-            400,
-          );
-        }
-        // encodeURIComponent leaves dots as they are, and URL parsing resolves a dot segment
-        if (DOT_SEGMENTS.has(pathValue)) {
-          throw new PublicMcpError(
-            `Path parameter '${mapper.key}' of operation '${tool.name}' cannot be '.' or '..'`,
+            `Path parameter '${mapper.key}' of operation '${tool.name}' ${problem}`,
             'INVALID_PATH_PARAMETER',
             400,
           );

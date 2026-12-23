@@ -311,12 +311,11 @@ describe('passthroughCallerToken: true', () => {
     expect(sent).toEqual([]);
   });
 
-  it('sends nothing when a path parameter hides a ".." segment behind an encoded slash', async () => {
-    const result = await runWorkflow('return await callTool("getAccountProfile", { accountId: "../.." })');
+  it('sends nothing when a path parameter contains a slash', async () => {
+    const result = await runWorkflow('return await callTool("getAccountProfile", { accountId: "group/acct_1" })');
 
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/passthrough caller token refused/);
-    expect(result.error).toMatch(/has a "\.\." segment once percent-decoded/);
+    expect(result.error).toMatch(/request build failed: Path parameter 'accountId' .* cannot contain '\/' or '\\'/);
     expect(sent).toEqual([]);
   });
 

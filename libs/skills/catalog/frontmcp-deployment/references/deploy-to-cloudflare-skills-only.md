@@ -44,6 +44,11 @@ whose text is that same error and whose `structuredContent` is the `{ ok:
 false, status, data?, error? }` outcome; on success its `structuredContent` is
 the action's data.
 
+A path parameter whose value contains `/` or `\` fails the call (`request build
+failed: Path parameter 'id' of operation 'getProject' cannot contain '/' or
+'\'`) and nothing is sent. For an API whose ids contain a slash
+(`group/project`), `outbound.allowPathSlashes: true` sends it as `%2F`.
+
 `managed.confirm` is the plugin's `confirm` option, checked by the plugin's
 schema (an invalid value answers `500 CONFIG_INVALID`, and the log names the
 field): `confirm: { methods: ['DELETE'], tags: ['destructive'], operations:

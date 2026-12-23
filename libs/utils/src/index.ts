@@ -20,8 +20,9 @@ export {
   expandUriTemplate,
   extractTemplateParams,
   isUriTemplate,
+  pathParameterProblem,
 } from './uri';
-export type { ParsedUriTemplate } from './uri';
+export type { ParsedUriTemplate, PathParameterOptions } from './uri';
 
 // Path utilities
 export {

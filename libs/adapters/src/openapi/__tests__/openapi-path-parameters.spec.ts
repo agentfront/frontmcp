@@ -6,7 +6,7 @@ import type { OpenAPIV3 } from 'openapi-types';
 import { App, FrontMcpInstance, LogLevel, PublicMcpError, type DirectMcpServer } from '@frontmcp/sdk';
 
 import OpenapiAdapter from '../openapi.adapter';
-import { buildRequest } from '../openapi.utils';
+import { buildRequest, type BuildRequestOptions } from '../openapi.utils';
 
 const BASE_URL = 'https://api.example.com/v1';
 const noSecurity = { headers: {}, query: {}, cookies: {} };
@@ -21,9 +21,9 @@ function toolFor(path: string, keys: string[]): McpOpenAPITool {
   };
 }
 
-function buildError(path: string, input: Record<string, unknown>): unknown {
+function buildError(path: string, input: Record<string, unknown>, options?: BuildRequestOptions): unknown {
   try {
-    buildRequest(toolFor(path, Object.keys(input)), input, noSecurity, BASE_URL);
+    buildRequest(toolFor(path, Object.keys(input)), input, noSecurity, BASE_URL, options);
   } catch (error) {
     return error;
   }
@@ -95,6 +95,88 @@ describe('path parameters in buildRequest', () => {
     expect(new URL(url).pathname).toBe(pathname);
   });
 
+  it.each(['group/project', 'a/', '/', 'a\\b'])('refuses %j, naming the parameter and not the value', (value) => {
+    const error = buildError('/tickets/{id}/replies', { id: value });
+
+    expect(error).toBeInstanceOf(PublicMcpError);
+    expect((error as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+    expect((error as PublicMcpError).statusCode).toBe(400);
+    expect((error as PublicMcpError).getPublicMessage()).toBe(
+      "Path parameter 'id' of operation 'replyToTicket' cannot contain '/' or '\\'",
+    );
+  });
+
+  it('refuses a slash in the default a left out parameter is sent with', () => {
+    const tool = toolFor('/tickets/{id}/replies', ['id']);
+    tool.inputSchema = { type: 'object', properties: { id: { type: 'string', default: 'group/project' } } };
+
+    expect(() => buildRequest(tool, {}, noSecurity, BASE_URL)).toThrow("cannot contain '/' or '\\'");
+  });
+
+  it('refuses a slash in the JSON text of a parameter with a JSON media type', () => {
+    const tool = toolFor('/tickets/{id}/replies', ['id']);
+    tool.mapper = [{ ...tool.mapper[0], serialization: { contentType: 'application/json' } }];
+
+    expect(() => buildRequest(tool, { id: { key: 'a/b' } }, noSecurity, BASE_URL)).toThrow(
+      "cannot contain '/' or '\\'",
+    );
+    expect(buildRequest(tool, { id: { key: 'a' } }, noSecurity, BASE_URL).url).toBe(
+      `${BASE_URL}/tickets/%7B%22key%22%3A%22a%22%7D/replies`,
+    );
+  });
+
+  it('keeps a slash in query, header, cookie and body values, in the template and in the base URL', () => {
+    const tool = toolFor('/v2/tickets/{id}', ['id']);
+    tool.mapper = [
+      ...tool.mapper,
+      { inputKey: 'q', type: 'query', key: 'q', required: false },
+      { inputKey: 'trace', type: 'header', key: 'X-Trace', required: false },
+      { inputKey: 'session', type: 'cookie', key: 'session', required: false },
+      { inputKey: 'file', type: 'body', key: 'file', required: false },
+    ];
+    const input = { id: '42', q: 'a/b\\c', trace: 'a/b\\c', session: 'a/b\\c', file: 'a/b\\c' };
+
+    const { url, headers, body } = buildRequest(tool, input, noSecurity, BASE_URL);
+
+    expect(url).toBe(`${BASE_URL}/v2/tickets/42?q=a%2Fb%5Cc`);
+    expect(headers.get('X-Trace')).toBe('a/b\\c');
+    expect(headers.get('Cookie')).toBe('session=a%2Fb%5Cc');
+    expect(body).toEqual({ file: 'a/b\\c' });
+  });
+
+  describe('with allowPathSlashes', () => {
+    it.each([
+      ['group/project', '/v1/tickets/group%2Fproject/replies'],
+      ['@scope/package', '/v1/tickets/%40scope%2Fpackage/replies'],
+      ['a/b/v1.2', '/v1/tickets/a%2Fb%2Fv1.2/replies'],
+      ['42', '/v1/tickets/42/replies'],
+    ])('sends %j with each slash as %%2F', (value, pathname) => {
+      const { url } = buildRequest(toolFor('/tickets/{id}/replies', ['id']), { id: value }, noSecurity, BASE_URL, {
+        allowPathSlashes: true,
+      });
+
+      expect(new URL(url).pathname).toBe(pathname);
+    });
+
+    it.each([
+      ['a\\b', "cannot contain '\\'"],
+      ['a//b', "cannot have an empty, '.' or '..' segment"],
+      ['a/', "cannot have an empty, '.' or '..' segment"],
+      ['a/../b', "cannot have an empty, '.' or '..' segment"],
+      ['a/%2E%2e/b', "cannot have an empty, '.' or '..' segment"],
+      ['..', "cannot be '.' or '..'"],
+      ['', 'cannot be empty'],
+    ])('refuses %j: %s', (value, problem) => {
+      const error = buildError('/tickets/{id}/replies', { id: value }, { allowPathSlashes: true });
+
+      expect(error).toBeInstanceOf(PublicMcpError);
+      expect((error as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+      expect((error as PublicMcpError).getPublicMessage()).toBe(
+        `Path parameter 'id' of operation 'replyToTicket' ${problem}`,
+      );
+    });
+  });
+
   it('builds an operation without path parameters under the base path', () => {
     const { url } = buildRequest(toolFor('/tickets', []), {}, noSecurity, BASE_URL);
 
@@ -123,29 +205,40 @@ const spec: OpenAPIV3.Document = {
   },
 };
 
-describe('an OpenAPI tool with a dot-segment path parameter', () => {
+describe('the path parameters of an OpenAPI tool', () => {
   const requestedUrls: string[] = [];
   const realFetch = global.fetch;
   let server: DirectMcpServer;
+
+  async function deskServer(options: { allowPathSlashes?: boolean } = {}): Promise<DirectMcpServer> {
+    @App({
+      id: 'desk',
+      name: 'Desk',
+      adapters: [
+        OpenapiAdapter.init({
+          name: 'desk',
+          baseUrl: BASE_URL,
+          spec,
+          staticAuth: { jwt: 'desk-token' },
+          ...options,
+        }),
+      ],
+    })
+    class DeskApp {}
+
+    return FrontMcpInstance.createDirect({
+      info: { name: 'openapi-path-parameters', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+    });
+  }
 
   beforeAll(async () => {
     global.fetch = (async (url: string | URL | Request) => {
       requestedUrls.push(String(url));
       return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
-
-    @App({
-      id: 'desk',
-      name: 'Desk',
-      adapters: [OpenapiAdapter.init({ name: 'desk', baseUrl: BASE_URL, spec, staticAuth: { jwt: 'desk-token' } })],
-    })
-    class DeskApp {}
-
-    server = await FrontMcpInstance.createDirect({
-      info: { name: 'openapi-path-parameters', version: '1.0.0' },
-      apps: [DeskApp],
-      logging: { level: LogLevel.Off },
-    });
+    server = await deskServer();
   });
 
   afterAll(async () => {
@@ -170,6 +263,31 @@ describe('an OpenAPI tool with a dot-segment path parameter', () => {
 
     expect(requestedUrls).toEqual([]);
     expect((outcome as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+  });
+
+  it.each(['group/project', 'a\\b'])('sends nothing for an id of %j', async (id) => {
+    const outcome = await server.callTool('replyToTicket', { id }).catch((error: unknown) => error);
+
+    expect(requestedUrls).toEqual([]);
+    expect(outcome).toBeInstanceOf(PublicMcpError);
+    expect((outcome as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
+    expect((outcome as PublicMcpError).getPublicMessage()).toBe(
+      "Path parameter 'id' of operation 'replyToTicket' cannot contain '/' or '\\'",
+    );
+  });
+
+  it('sends a slash as %2F with allowPathSlashes, and still refuses a dot segment', async () => {
+    const withSlashes = await deskServer({ allowPathSlashes: true });
+    try {
+      const sent = await withSlashes.callTool('replyToTicket', { id: 'group/project' });
+      const refused = withSlashes.callTool('replyToTicket', { id: 'group/../project' });
+
+      expect(sent.isError).toBeFalsy();
+      await expect(refused).rejects.toMatchObject({ code: 'INVALID_PATH_PARAMETER' });
+      expect(requestedUrls).toEqual(['https://api.example.com/v1/tickets/group%2Fproject/replies']);
+    } finally {
+      await withSlashes.dispose();
+    }
   });
 
   it.each([
