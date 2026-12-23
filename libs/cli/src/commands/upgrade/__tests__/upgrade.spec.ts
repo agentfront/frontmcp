@@ -280,7 +280,7 @@ describe('frontmcp upgrade', () => {
     const manualIds = result.manualEntries.map((entry) => entry.id);
     expect(manualIds).toContain('BC-058');
     expect(manualIds).toContain('BC2-001');
-    expect(manualIds.findIndex((id) => id.startsWith('BC2-'))).toBeGreaterThan(manualIds.lastIndexOf('BC-091'));
+    expect(manualIds.findIndex((id) => id.startsWith('BC2-'))).toBeGreaterThan(manualIds.lastIndexOf('BC-092'));
     const output = lines.join('\n');
     expect(output).toContain('FrontMCP 1.13.2 -> 2.0.0 (yarn)');
     expect(output).toContain('Applied 6 automatic fixes:');
