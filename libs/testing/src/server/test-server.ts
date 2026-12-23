@@ -542,6 +542,12 @@ export class TestServer {
       if (exitStatus.exited) {
         throw exitStatus.error ?? new ServerStartError('Server process exited unexpectedly');
       }
+      // Reported as EADDRINUSE, so that start() goes on with another port
+      if (this.lacksLocalhost()) {
+        throw new ServerStartError(
+          `EADDRINUSE: port ${this.options.port} is taken on the other loopback address, so the server does not answer ${this._info.baseUrl}`,
+        );
+      }
 
       healthCheckAttempts++;
       try {
@@ -594,6 +600,11 @@ export class TestServer {
         `=== Server Logs ===\n${allLogs || 'No logs captured'}\n\n` +
         `TIP: Set DEBUG_SERVER=1 or DEBUG=1 environment variable for verbose output`,
     );
+  }
+
+  /** Whether a FrontMCP server said that `localhost` may lead to another process (its port on ::1 or 127.0.0.1 is taken). */
+  private lacksLocalhost(): boolean {
+    return this.logs.some((line) => line.includes(`http://localhost:${this.options.port} may reach`));
   }
 
   private log(message: string): void {
