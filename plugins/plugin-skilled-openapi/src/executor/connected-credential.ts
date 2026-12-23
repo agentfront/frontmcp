@@ -4,7 +4,7 @@
 
 import { AUTH_PROVIDERS_ACCESSOR, CREDENTIALS_ACCESSOR, type Credential } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
-import { ToolCredentialsRequiredError } from '@frontmcp/sdk';
+import { PublicMcpError, ToolCredentialsRequiredError } from '@frontmcp/sdk';
 
 /** The context-scoped providers of the tool call, and the tool's name for the error a missing credential raises. */
 interface CallerVaultLookup {
@@ -48,7 +48,7 @@ function secretOf(credential: Credential, provider: string): string {
     case 'api_key':
       return credential.key;
     default:
-      throw new Error(
+      throw new PublicMcpError(
         `the "${provider}" credential is a ${credential.type} credential, which an auth binding can't send`,
       );
   }

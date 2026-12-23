@@ -2014,6 +2014,17 @@
     "migration": "In 1.x an answer of an `App.remote()` app is read up to 16 MiB on protocol 2026-07-28, and to its end on the earlier revisions. In 2.0 the 16 MiB hold on every revision, for one answer or one event of an event stream, and for the metadata and token answers that the `remoteAuth` modes `'oauth'` and `'wag'` read. A longer one ends the connection, and the call fails. To change: return a large result in pages, or as a resource link the client reads itself."
   },
   {
+    "id": "BC2-300",
+    "title": "In production, a Skilled OpenAPI call that could not be made names what failed and an error ID",
+    "package": "@frontmcp/plugin-skilled-openapi",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x, in production\nconst balance = await callTool('getBalance', {}, { throwOnError: false });\n// { ok: false, status: 0, error: 'fetch failed: connect ECONNREFUSED' }",
+    "new": "// 2.0, in production\nconst balance = await callTool('getBalance', {}, { throwOnError: false });\n// { ok: false, status: 0, error: 'request to the service failed (error ID: err_3f9c...)' }\n// The server's log: action \"getBalance\" failed (error ID: err_3f9c...): request to the service failed: fetch failed: connect ECONNREFUSED",
+    "migration": "In 1.x the `error` of an action whose request got no answer (`execute_action`, `run_workflow` and the operation tools) held the reason in every environment. In 2.0 production answers `auth resolution failed`, `ssrf check rejected request`, `egress proxy unavailable` or `request to the service failed`, each with an error ID, and the server logs the reason under that ID as a warning; the audit record has the reason too. Development answers with the reason, as before, and a connection's error there begins with `request to the service failed: `. A `SkilledOpenApiCredentialResolver` that throws a `PublicMcpError` has its message passed on in both. Unchanged: an API's error answer, a refused input, a timeout, an abort, and the reasons `vaultRef \"...\" did not resolve` and `passthrough caller token refused: ...`. To change: code or a script that looks for a text such as `ECONNREFUSED` in `error` reads the part before `(error ID:`, and a resolver with a message for the caller throws `PublicMcpError`."
+  },
+  {
     "id": "BC2-310",
     "title": "The structured log writes an object as JSON does",
     "package": "@frontmcp/observability, @frontmcp/utils",

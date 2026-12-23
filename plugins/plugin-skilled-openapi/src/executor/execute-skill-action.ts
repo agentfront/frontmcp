@@ -11,9 +11,9 @@
 
 import { checkValue, withRequiredDefaults, type McpOpenAPITool, type SchemaProblem } from '@frontmcp/adapters/openapi';
 import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/adapters/skills';
-import type { AuthoritiesResult } from '@frontmcp/auth';
-import type { FrontMcpLogger } from '@frontmcp/sdk';
-import { redactSecrets } from '@frontmcp/utils';
+import { redactCredentialText, type AuthoritiesResult } from '@frontmcp/auth';
+import { InternalMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
+import { escapeControlCharacters, isProduction, redactSecrets } from '@frontmcp/utils';
 
 import { type HiddenOpEntry, type OperationListings } from '../registry/hidden-op.registry';
 import { type AuthorityGuard, type UnprotectedOpsPolicy } from '../security/authority-guard';
@@ -34,6 +34,9 @@ export interface SkillActionResult {
   contentType?: string;
   error?: string;
 }
+
+/** How a call ended, with what production tells the caller of it in place of `error`, where that is set. */
+type ActionEnd = SkillActionResult & Pick<ExecutionResult, 'publicError'>;
 
 /** Dependencies the shared executor needs — all resolved from DI by the caller. */
 export interface SkillActionDeps {
@@ -176,8 +179,8 @@ function failed(error: string): SkillActionResult {
 }
 
 /** What an operation answered as the result of its action: JSON that breaks the operation's output schema is a failure. */
-function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult): SkillActionResult {
-  const { ok, status, data, contentType, error } = answer;
+function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult): ActionEnd {
+  const { ok, status, data, contentType, error, publicError } = answer;
   const hasData = data !== undefined && data !== null;
   const described = contentType ? { contentType } : {};
   if (ok && hasData && (contentType ?? '').toLowerCase().includes('application/json')) {
@@ -187,18 +190,30 @@ function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult): SkillAct
       return { ok: false, status, ...described, error: problem };
     }
   }
-  return { ok, status, ...(hasData ? { data } : {}), ...described, ...(error ? { error } : {}) };
+  return {
+    ok,
+    status,
+    ...(hasData ? { data } : {}),
+    ...described,
+    ...(error ? { error } : {}),
+    ...(publicError ? { publicError } : {}),
+  };
 }
 
-/** A failure with `[REDACTED]` where it repeats one of the credential texts. */
-function withoutCredentials(failure: SkillActionResult, credentials: string[]): SkillActionResult {
-  const { data, contentType, error } = failure;
+/**
+ * A failure with `[REDACTED]` where it repeats one of the credential texts, and where a reason that is not for the
+ * caller, such as a resolver's error, has a text that looks like a credential.
+ */
+function withoutCredentials(failure: ActionEnd, credentials: string[]): ActionEnd {
+  const { data, contentType, error, publicError } = failure;
   const redacted = (text: string): string => redactSecrets(text, credentials) as string;
+  const redactedError = (text: string): string =>
+    publicError === undefined ? redacted(text) : redactCredentialText(redacted(text));
   return {
     ...failure,
     ...(data === undefined ? {} : { data: redactSecrets(data, credentials) }),
     ...(contentType === undefined ? {} : { contentType: redacted(contentType) }),
-    ...(error === undefined ? {} : { error: redacted(error) }),
+    ...(error === undefined ? {} : { error: redactedError(error) }),
   };
 }
 
@@ -265,17 +280,23 @@ export async function executeSkillAction(args: {
   const auditFailure = (status: number, error: unknown): void =>
     detach(audit?.writer.writeHttpCallFailure(auditCtx, { status, error }), 'http-call-failure');
 
-  // The one way out for a result from here on, whatever ended the call: the audit records what the caller gets, and a
-  // failure of any kind repeats no credential to either of them.
-  const end = (result: SkillActionResult): SkillActionResult => {
+  // The one way out for a result from here on, whatever ended the call: the audit records what the caller gets, or the
+  // reason that is not for the caller, and a failure of any kind repeats no credential to either of them.
+  const end = (result: ActionEnd): SkillActionResult => {
     if (result.ok) {
       const { status, data: output = null } = result;
       detach(audit?.writer.writeHttpCallSuccess(auditCtx, { status, output }), 'http-call-success');
       return result;
     }
-    const failure = withoutCredentials(result, credentials);
-    auditFailure(failure.status, failure.error ?? `http call failed with status ${failure.status}`);
-    return failure;
+    const { publicError, ...failure } = withoutCredentials(result, credentials);
+    const { status, error = `http call failed with status ${status}` } = failure;
+    auditFailure(status, error);
+    if (publicError === undefined) return failure;
+    const { errorId } = new InternalMcpError(error);
+    logger.warn(
+      `[skilled-openapi] action "${entry.op.operationId}" failed (error ID: ${errorId}): ${escapeControlCharacters(error)}`,
+    );
+    return isProduction() ? { ...failure, error: `${publicError} (error ID: ${errorId})` } : failure;
   };
 
   // 2) An input the operation's schema refuses sends nothing.

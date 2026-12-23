@@ -142,6 +142,18 @@ body as `data` (a body over 2 KB as its cut text). A failure with no answer (aut
 abort, an unknown action) has `status: 0` and an `error` string. AgentScript has no `try`/`catch`. The call is checked
 and audited the same way: a failure is still audited as one.
 
+A request that could not be made fails with its reason in development. In production the error names only what failed
+and an error ID, and the server's log has the reason under that ID, as a warning: `auth resolution failed` (the
+credential could not be read), `ssrf check rejected request` (the service's address is not allowed, or its name does
+not resolve), `egress proxy unavailable`, or `request to the service failed` (no connection, or one that broke off):
+
+```text
+request to the service failed (error ID: err_5b0f6c1d2e3a4b59)
+```
+
+The audit record of the call has the reason too. A [credential resolver](#credentials) that has something to tell the
+caller throws a `PublicMcpError`: its message is passed on, as `auth resolution failed: <message>`.
+
 ```js
 const invoice = await callTool('getInvoice', { id: 'INV-1' }, { throwOnError: false });
 if (invoice.status === 404) return { invoice: null };

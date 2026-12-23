@@ -4655,6 +4655,31 @@ a tool result of 20 MiB: Remote tool "export" on "crm" failed
 
 **Automatic fix:** no
 
+## BC2-300: In production, a Skilled OpenAPI call that could not be made names what failed and an error ID
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+In 1.x the `error` of an action whose request got no answer (`execute_action`, `run_workflow` and the operation tools) held the reason in every environment. In 2.0 production answers `auth resolution failed`, `ssrf check rejected request`, `egress proxy unavailable` or `request to the service failed`, each with an error ID, and the server logs the reason under that ID as a warning; the audit record has the reason too. Development answers with the reason, as before, and a connection's error there begins with `request to the service failed: `. A `SkilledOpenApiCredentialResolver` that throws a `PublicMcpError` has its message passed on in both. Unchanged: an API's error answer, a refused input, a timeout, an abort, and the reasons `vaultRef "..." did not resolve` and `passthrough caller token refused: ...`. To change: code or a script that looks for a text such as `ECONNREFUSED` in `error` reads the part before `(error ID:`, and a resolver with a message for the caller throws `PublicMcpError`.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+const balance = await callTool('getBalance', {}, { throwOnError: false });
+// { ok: false, status: 0, error: 'fetch failed: connect ECONNREFUSED' }
+```
+
+**After:**
+
+```typescript
+// 2.0, in production
+const balance = await callTool('getBalance', {}, { throwOnError: false });
+// { ok: false, status: 0, error: 'request to the service failed (error ID: err_3f9c...)' }
+// The server's log: action "getBalance" failed (error ID: err_3f9c...): request to the service failed: fetch failed: connect ECONNREFUSED
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low
