@@ -26,8 +26,8 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/core": "2.5.0",
-    "@modelcontextprotocol/server": "2.5.0"
+    "@modelcontextprotocol/core": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0"
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "2.0.0-rc.2",

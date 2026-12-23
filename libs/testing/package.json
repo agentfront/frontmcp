@@ -126,8 +126,8 @@
     "@frontmcp/auth": "2.0.0-rc.2",
     "@frontmcp/protocol": "2.0.0-rc.2",
     "@frontmcp/utils": "2.0.0-rc.2",
-    "@modelcontextprotocol/client": "^2.5.0",
-    "@swc/core": "~1.16.31",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@swc/core": "~1.16.32",
     "@swc/jest": "^0.2.39",
     "jose": "^6.3.1",
     "tslib": "^2.9.1"
