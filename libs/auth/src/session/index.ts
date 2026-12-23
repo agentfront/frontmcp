@@ -29,7 +29,7 @@ export {
   pkceChallengeSchema,
   authorizationCodeRecordSchema,
 } from './authorization.store';
-export { GRANT_MAX_AGE_MS, grantEndsAt, grantTimesOf, type GrantTimes } from './grant-times';
+export { GRANT_MAX_AGE_MS, grantEndsAt, grantHasEnded, grantTimesOf, type GrantTimes } from './grant-times';
 export type {
   // Interfaces
   AuthorizationStore,
@@ -279,6 +279,7 @@ export {
   deriveTypedUser,
   anonymousCallerClaims,
   anonymousScopesOf,
+  IN_PROCESS_ISSUER,
   inProcessAuthInfo,
   extractBearerToken,
   getKey,

@@ -13,7 +13,7 @@ import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
-import { userStoreIssuerOf } from '../auth/user-store-issuer';
+import { layoutScopeOf, signInIssuerOf, userStoreIssuerOf } from '../auth/user-store-issuer';
 import { CREDENTIAL_CHANGES } from '../auth/vault/credential-changes.token';
 import { type ChannelNotificationService } from '../channel/channel-notification.service';
 import type ChannelRegistry from '../channel/channel.registry';
@@ -299,6 +299,8 @@ export class Scope extends ScopeEntry {
   /** Authorities engine for RBAC/ABAC/ReBAC enforcement (optional) */
   private _authoritiesEngine?: import('@frontmcp/auth').AuthoritiesEngine;
   private _authoritiesContextBuilder?: import('@frontmcp/auth').AuthoritiesContextBuilder;
+  /** {@link signInIssuer}, read from the server's configuration once. */
+  private signIn?: { issuer: string | undefined };
   private _authoritiesScopeMapping?: import('@frontmcp/auth').AuthoritiesScopeMapping;
 
   /** Server-level adapters (`@FrontMcp({ adapters })`), optional */
@@ -786,7 +788,7 @@ export class Scope extends ScopeEntry {
         this.metadata.authProvidersVault,
         this.auth.tokenStorageAdapter,
         this.logger,
-        userStoreIssuerOf(this.globalProviders.get(FrontMcpConfig), this.id, this.auth.issuer),
+        userStoreIssuerOf(this.globalProviders.get(FrontMcpConfig), layoutScopeOf(this), this.auth.issuer),
       );
       if (closeVaultStorage) this.onDispose(closeVaultStorage);
     }
@@ -1681,6 +1683,13 @@ export class Scope extends ScopeEntry {
     return this.scopeAuth.getPrimary();
   }
 
+  override get signInIssuer(): string | undefined {
+    this.signIn ??= {
+      issuer: signInIssuerOf(this.globalProviders.get(FrontMcpConfig), layoutScopeOf(this), this.auth.issuer),
+    };
+    return this.signIn.issuer;
+  }
+
   get hooks(): HookRegistry {
     return this.scopeHooks;
   }
@@ -2219,7 +2228,7 @@ export class Scope extends ScopeEntry {
 
     try {
       const { authoritiesFromConfig } = await import('../front-mcp/authorities-engine.js');
-      const authorities = authoritiesFromConfig(config);
+      const authorities = authoritiesFromConfig(config, () => this.auth.options, this.logger);
       this._authoritiesEngine = authorities.engine;
       this._authoritiesContextBuilder = authorities.contextBuilder;
       this._authoritiesScopeMapping = authorities.scopeMapping;

@@ -22,6 +22,14 @@ describe('eventSubscriberOf', () => {
     });
   });
 
+  it('keeps the issuer that named a user, when it is not the own one of the server', () => {
+    const authInfo = { ...signedIn, extra: { principalIssuer: 'https://partner.example.com' } };
+
+    const identity = eventSubscriberOf(authInfo, new AuthoritiesContextBuilder());
+
+    expect(identity?.subscriber).toMatchObject({ sub: 'ada', principalIssuer: 'https://partner.example.com' });
+  });
+
   it('names a caller whose token has no issuer by subject alone', () => {
     const identity = eventSubscriberOf({ user: { sub: 'bob' } } as never);
 

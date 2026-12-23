@@ -19,6 +19,7 @@ import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpo
 import { isSecureIdJagUrl } from '../id-jag/id-jag.config';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
+import type { IssuerTenants } from '../utils/issuer-tenants';
 import type {
   ConnectLinkConfig,
   DpopOptions,
@@ -956,6 +957,14 @@ export const tenantResolverSchema = z.custom<TenantResolver>(
   { message: 'auth.tenant must be a claim name or a function of the claims' },
 );
 
+/** `auth.issuerTenants`: the tenants another issuer than the server's own may name, as a list per issuer or a function. */
+export const issuerTenantsSchema = z.union([
+  z.record(z.string().min(1), z.array(z.string().min(1))),
+  z.custom<Exclude<IssuerTenants, Record<string, string[]>>>((value) => typeof value === 'function', {
+    message: 'auth.issuerTenants must be a list of tenants per issuer, or a function (issuer, tenant) => boolean',
+  }),
+]);
+
 /** The `principal` resolver of a mode that verifies tokens: a function of the claims and the detected principal. */
 export const principalResolverSchema = z.custom<PrincipalResolver>((value) => typeof value === 'function', {
   message: 'auth.principal must be a function (claims, detected) => Partial<AuthPrincipal> | undefined',
@@ -989,6 +998,7 @@ const idJagGrantEntrySchema = z
       .refine(isSecureIdJagUrl, { message: 'auth.assertionGrants jwksUri must be https, or http on a loopback host' })
       .optional(),
     subjectPrefix: z.string().optional(),
+    subjects: z.enum(['provider', 'server']).optional(),
     tenants: z.array(z.string().min(1)).optional(),
   } satisfies RawZodShape<IdJagGrantEntry>)
   .refine((entry) => !!entry.jwks || !!entry.jwksUri, {

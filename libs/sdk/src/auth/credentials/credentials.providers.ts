@@ -12,6 +12,7 @@ import {
   CREDENTIALS_ACCESSOR,
   CredentialsAccessorImpl,
   credentialUserOwner,
+  principalIssuerOf,
   tenantOf,
   type SessionCredentialVault,
   type UserStoreOwner,
@@ -48,12 +49,11 @@ export function resolveRequestSub(ctx: FrontMcpContext, userStoreIssuer?: string
   if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
     return undefined;
   }
-  const principalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
   return userStoreOwnerOf(
     sub,
     resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>),
     tenantOf(ctx.authInfo),
-    typeof principalIssuer === 'string' && principalIssuer !== '' ? principalIssuer : userStoreIssuer,
+    principalIssuerOf(ctx.authInfo) ?? userStoreIssuer,
   );
 }
 

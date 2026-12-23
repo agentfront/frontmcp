@@ -7,7 +7,7 @@ import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
  * them in one place stops each call site from inventing its own claim lookup.
  */
 export interface ResolvedPrincipal {
-  /** Subject identifier, or '' when the caller is anonymous. */
+  /** Subject identifier as the token or `claimsMapping.userId` names it, or '' when the caller is anonymous. */
   sub: string;
   roles: string[];
   permissions: string[];
@@ -117,7 +117,7 @@ export function resolvePrincipal(
   if (contextBuilder) {
     const ctx = contextBuilder.build(info as never);
     return {
-      sub: ctx.user.sub ?? '',
+      sub: ctx.user.subject ?? '',
       roles: ctx.user.roles,
       permissions: ctx.user.permissions,
       scopes,

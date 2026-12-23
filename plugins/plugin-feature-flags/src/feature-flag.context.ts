@@ -1,4 +1,10 @@
-import { isAnonymousSubject, STATELESS_SESSION_ID, type FrontMcpContext } from '@frontmcp/sdk';
+import {
+  isAnonymousSubject,
+  principalIssuerOf,
+  qualifiedSubject,
+  STATELESS_SESSION_ID,
+  type FrontMcpContext,
+} from '@frontmcp/sdk';
 
 import type { FeatureFlagContext, FeatureFlagPluginOptions } from './feature-flag.types';
 
@@ -24,13 +30,17 @@ export function verifiedSessionId(ctx: FrontMcpContext): string | undefined {
  * An anonymous caller's subject (`anon:…`) is made up by the server, for each request when the
  * caller has no session, so targeting by it would put the caller in a new bucket on every request.
  * Without a user, adapters target the verified session, else `anonymous`.
+ *
+ * A user of another issuer than the server's own is `issuer-principal:<encoded issuer>:<sub>`, as in every key per
+ * caller: its subject is unique only within that issuer.
  */
 function signedInUserId(ctx: FrontMcpContext): string | undefined {
   const userId =
     (ctx.authInfo?.extra?.['sub'] as string | undefined) ??
     (ctx.authInfo?.extra?.['userId'] as string | undefined) ??
     ctx.authInfo?.clientId;
-  return isAnonymousSubject(userId) ? undefined : userId;
+  if (userId === undefined || isAnonymousSubject(userId)) return undefined;
+  return qualifiedSubject(userId, { issuer: principalIssuerOf(ctx.authInfo) });
 }
 
 /**

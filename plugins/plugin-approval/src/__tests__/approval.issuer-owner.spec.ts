@@ -44,6 +44,16 @@ describe('approval user id', () => {
     expect(partner.sessionId).toBe(`stateless-caller:${partner.userId}`);
   });
 
+  it("names a user with the issuer of the app's sign-in, where the apps of a server have several", () => {
+    const extra = { signInIssuer: OWN_ISSUER };
+    const { userId } = resolveApprovalIdentity({
+      verifiedSessionId: undefined,
+      authInfo: { clientId: SUBJECT, extra },
+    });
+
+    expect(userId).toBe(approvalUserId(SUBJECT, { principalIssuer: OWN_ISSUER }));
+  });
+
   it('adds the tenant of a user of any issuer', () => {
     expect(callerOf(PARTNER_ISSUER, undefined, 'acme').userId).toBe(
       `tenant-principal:acme:issuer-principal:${encodeURIComponent(PARTNER_ISSUER)}:${SUBJECT}`,

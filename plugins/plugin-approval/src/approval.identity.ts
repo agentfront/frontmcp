@@ -4,7 +4,14 @@
  * @module @frontmcp/plugin-approval
  */
 
-import { principalScopeIdentity, tenantOf, type FrontMcpContext } from '@frontmcp/sdk';
+import {
+  isAnonymousSubject,
+  isPrincipalIdentity,
+  keptIssuerOf,
+  qualifiedSubject,
+  tenantOf,
+  type FrontMcpContext,
+} from '@frontmcp/sdk';
 import { randomUUID } from '@frontmcp/utils';
 
 export interface ApprovalIdentity {
@@ -22,7 +29,10 @@ type ApprovalCallerContext = Pick<FrontMcpContext, 'verifiedSessionId' | 'authIn
  * @experimental
  */
 export interface ApprovalUserIssuer {
-  /** The issuer of a token from another issuer than the server's own (`authInfo.extra.principalIssuer`). */
+  /**
+   * The issuer of a token from another issuer than the server's own (`authInfo.extra.principalIssuer`), or, on a server
+   * whose apps sign users in in more than one way, of the app's sign-in (`authInfo.extra.signInIssuer`).
+   */
   principalIssuer?: string;
   /** The caller's tenant (`auth.tenant`). */
   tenant?: string;
@@ -30,9 +40,6 @@ export interface ApprovalUserIssuer {
 
 /** The prefix of the key a call with neither a verified session nor a principal gets. */
 const UNIDENTIFIED_SESSION_PREFIX = 'unidentified:';
-
-/** The forms `principalScopeIdentity()` names a caller with; an own-issuer subject starting so is named by it too. */
-const PRINCIPAL_IDENTITY_PREFIXES = ['principal:', 'issuer-principal:', 'tenant-principal:'];
 
 /** Whether a session key names no one: no approval granted to it can ever match a later call. */
 export function isUnidentifiedSession(sessionId: string): boolean {
@@ -45,7 +52,7 @@ function nonEmptyString(value: unknown): string | undefined {
 
 /** Whether an id has a `principalScopeIdentity()` form; such user ids are keyed apart from records kept before. */
 export function isPrincipalFormId(id: string): boolean {
-  return PRINCIPAL_IDENTITY_PREFIXES.some((prefix) => id.startsWith(prefix));
+  return isPrincipalIdentity(id);
 }
 
 /** The session key of a call without a verified session; a principal-form user's prefix is one no earlier key has. */
@@ -55,19 +62,13 @@ function statelessSessionIdOf(userId: string): string {
 
 /**
  * The user id a subject's approvals are kept under: the subject itself for the server's own issuer without a tenant, as
- * before. A tenant's user, another issuer's user, or an own-issuer subject spelled like one, gets `principalScopeIdentity()`.
+ * before. A tenant's user, a user named with an issuer, or a subject spelled like one, gets `principalScopeIdentity()`.
  *
  * @experimental
  */
 export function approvalUserId(subject: string, issuedBy: ApprovalUserIssuer = {}): string {
-  const principalIssuer = nonEmptyString(issuedBy.principalIssuer);
-  const tenant = nonEmptyString(issuedBy.tenant);
-  if (principalIssuer === undefined && tenant === undefined) {
-    if (!isPrincipalFormId(subject)) return subject;
-    return principalScopeIdentity({ clientId: subject }) ?? subject;
-  }
-  const extra = { ...(principalIssuer !== undefined && { principalIssuer }), ...(tenant !== undefined && { tenant }) };
-  return principalScopeIdentity({ clientId: subject, extra }) ?? subject;
+  if (isAnonymousSubject(subject)) return subject;
+  return qualifiedSubject(subject, { issuer: issuedBy.principalIssuer, tenant: issuedBy.tenant });
 }
 
 /**
@@ -80,8 +81,9 @@ export function resolveApprovalIdentity(ctx: ApprovalCallerContext | undefined):
   const extra = ctx?.authInfo?.extra;
   const subject =
     nonEmptyString(extra?.['userId']) ?? nonEmptyString(extra?.['sub']) ?? nonEmptyString(ctx?.authInfo?.clientId);
-  const principalIssuer = nonEmptyString(extra?.['principalIssuer']);
-  const userId = subject && approvalUserId(subject, { principalIssuer, tenant: tenantOf(ctx?.authInfo) });
+  const userId =
+    subject &&
+    approvalUserId(subject, { principalIssuer: keptIssuerOf(ctx?.authInfo), tenant: tenantOf(ctx?.authInfo) });
   const sessionId = nonEmptyString(ctx?.verifiedSessionId);
 
   if (sessionId) {

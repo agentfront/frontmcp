@@ -21,6 +21,7 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { type EventMetrics } from './delivery/event-metrics';
 import { type EventOutbox } from './delivery/event-outbox';
+import { namedSubscriber } from './event-reauthorization';
 import { webhookSubscriptionInfoOf, type EventSubscriptionInfo } from './event-subscription-info';
 import { EventInstance } from './event.instance';
 import { normalizeEvent } from './event.utils';
@@ -226,9 +227,12 @@ export default class EventRegistry
     const listed: EventSubscriptionInfo[] = [];
     const store = this.subscriptions?.store;
     if (store) {
+      const scope = this.providers.getActiveScope();
       const eventNames = eventName === undefined ? this.getEvents().map((event) => event.name) : [eventName];
       for (const name of eventNames) {
-        for (const record of await store.listByEvent(name)) listed.push(webhookSubscriptionInfoOf(record));
+        for (const record of await store.listByEvent(name)) {
+          listed.push(webhookSubscriptionInfoOf({ ...record, subscriber: namedSubscriber(scope, record) }));
+        }
       }
     }
     listed.push(...(this.pollLeases?.list(eventName) ?? []), ...(this.streams?.list(eventName) ?? []));

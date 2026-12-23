@@ -137,6 +137,15 @@ describe('buildPartitionContext', () => {
     });
   });
 
+  it("names an own user with the issuer of the app's sign-in on a server with several", () => {
+    const caller = {
+      sessionId: 'anon:5',
+      authInfo: { clientId: 'user-1', extra: { signInIssuer: 'https://desk.example' } },
+    };
+
+    expect(buildPartitionContext(caller)?.userId).toBe('issuer-principal:https%3A%2F%2Fdesk.example:user-1');
+  });
+
   it('returns undefined without a request context', () => {
     expect(buildPartitionContext(undefined)).toBeUndefined();
   });

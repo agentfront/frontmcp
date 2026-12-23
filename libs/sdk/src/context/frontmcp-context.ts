@@ -87,6 +87,9 @@ export interface MrtrExchangeRef {
   /** Whether this request is a retry of one answered `input_required` (it carries input responses or state). */
   readonly retried?: boolean;
 
+  /** Whether the client answered the question named `inputKey`, in this round or an earlier one. */
+  hasAnswer?(inputKey: string): boolean;
+
   /** A value the previous round of this request carried to it in its verified `requestState`. */
   carried?(name: string): string | undefined;
 

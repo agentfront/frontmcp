@@ -14,6 +14,11 @@ export function grantEndsAt(startedAt: number): number {
   return startedAt + GRANT_MAX_AGE_MS;
 }
 
+/** Whether the grant with these times has ended: nothing more is issued from it. */
+export function grantHasEnded({ startedAt }: GrantTimes): boolean {
+  return Date.now() >= grantEndsAt(startedAt);
+}
+
 /** The times of the grant of a code or refresh token. A record without them counts from when it was issued. */
 export function grantTimesOf(record: { grantTimes?: GrantTimes; createdAt: number }): GrantTimes {
   return record.grantTimes ?? { startedAt: record.createdAt };

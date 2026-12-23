@@ -11,12 +11,12 @@ import {
   createSigninBinding,
   credentialUserOwner,
   readBrowserSignins,
-  resolveTenant,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
   signinBindingCookieName,
   signinBindingMatches,
+  tokenTenantOf,
   type SigninBinding,
-  type TenantResolver,
+  type TokenTenantOptions,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { isSecureRequest } from '@frontmcp/utils';
@@ -109,9 +109,10 @@ export function requestHoldsSigninBinding(
 
 /**
  * Who a browser sign-in signs in, as the access token it mints names them to each per-user store (`resolveRequestSub`):
- * with a tenant (`auth.tenant`, read from the token's claims with its `aud`, the resource the grant is for), the
- * qualified user of the other issuer (else the token's), the tenant and the subject; without one, a user of another
- * issuer with that issuer, else the subject under the scope's `userStoreIssuer`, else the subject alone.
+ * with a tenant (`auth.tenant`, read from the token's claims with its `aud`, the resource the grant is for, where the
+ * other issuer may name it), the qualified user of the other issuer (else the token's), the tenant and the subject;
+ * without one, a user of another issuer with that issuer, else the subject under the scope's `userStoreIssuer`, else the
+ * subject alone.
  */
 export function signedInOwnerOf(
   localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'> &
@@ -123,8 +124,8 @@ export function signedInOwnerOf(
 ): UserStoreOwner {
   const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
   const ownerIssuer = principalIssuer ?? localAuth.userStoreIssuer;
-  const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
-  if (tenantResolver === undefined) {
+  const tenantOptions = localAuth.options as TokenTenantOptions | undefined;
+  if (tenantOptions?.tenant === undefined) {
     return credentialUserOwner({ sub: user.sub, principalIssuer: ownerIssuer });
   }
   const tokenIssuer = localAuth.issuerFor(request);
@@ -133,7 +134,7 @@ export function signedInOwnerOf(
     iss: tokenIssuer,
     ...(token.audience !== undefined && { aud: token.audience }),
   };
-  const tenantId = resolveTenant(claims, tenantResolver);
+  const { tenant: tenantId } = tokenTenantOf(claims, tenantOptions, principalIssuer);
   return credentialUserOwner({
     sub: user.sub,
     issuer: principalIssuer ?? tokenIssuer,

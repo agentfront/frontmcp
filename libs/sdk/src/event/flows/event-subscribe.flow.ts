@@ -339,6 +339,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       id: subscriptionId,
       principalKey: owner.principalKey,
       subscriber: owner.subscriber,
+      owner: { principalIssuer: owner.subscriber.principalIssuer },
       eventName: event.name,
       arguments: this.state.required.arguments,
       argumentsKey,

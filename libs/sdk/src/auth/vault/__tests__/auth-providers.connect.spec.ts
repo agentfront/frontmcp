@@ -25,7 +25,7 @@ import {
   type TestFetchServer,
   type TestJwtIssuer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
+import { codeInputName, disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
 import type { FrontMcpContext } from '../../../context/frontmcp-context';
 import { type LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
@@ -146,7 +146,11 @@ async function submit(
   confirmationCode?: string,
 ): Promise<string> {
   const token = new URLSearchParams(connectPath.split('?')[1]).get('token') ?? '';
-  const form = { token, value, ...(confirmationCode !== undefined && { confirmationCode }) };
+  const form: Record<string, string> = { token, value };
+  if (confirmationCode !== undefined) {
+    const page = await (await httpGet(server.handler, connectPath, HOST, browser)).text();
+    form[codeInputName(page) ?? ''] = confirmationCode;
+  }
   const response = await postForm(server.handler, '/oauth/connect', form, HOST, browser);
   return response.text();
 }
@@ -591,7 +595,7 @@ describe('a confirmation code on the connect page (#1694)', () => {
     const withoutCode = await submit(server, connectPath, 'crm_olivia_0l1v', {}, '');
     const withCode = await submit(server, connectPath, 'crm_olivia_0l1v', {}, code.toLowerCase());
 
-    expect(pageHtml).toContain('name="confirmationCode"');
+    expect(codeInputName(pageHtml)).toBeDefined();
     expect(withoutCode).toContain('The confirmation code does not match this link.');
     expect(withCode).toContain('is now connected');
   });
@@ -773,7 +777,7 @@ describe('a confirmation code without the option', () => {
     const code = message.match(/confirmation code: (\S+)$/)?.[1] ?? '';
 
     expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
-    expect(await (await httpGet(server.handler, connectPath, HOST)).text()).toContain('name="confirmationCode"');
+    expect(codeInputName(await (await httpGet(server.handler, connectPath, HOST)).text())).toBeDefined();
     expect(await submit(server, connectPath, 'crm_xena_x3na', {}, code)).toContain('is now connected');
   });
 

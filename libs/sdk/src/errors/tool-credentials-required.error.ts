@@ -23,10 +23,11 @@
  * model may pass it on. It still stays out of the error's `message`, which reaches logs, workflow errors and audit
  * trails: only the public message adds it. Where no signed-in browser binds the link, its page asks for a confirmation
  * code (unless `authProvidersVault.confirmationCode` is `false`): a provider's URL elicitation shows the code, and the
- * model gets the link only after the call-tool gate showed the code in a form elicitation the user accepted (#1849).
- * With `confirmationCode: true` a bound link's URL elicitation asks for a code too; the link the model reads there asks
- * for none, so an answer that asks the client nothing (a retry that already carries its answer, another provider
- * without a page, a task) still gives a page the user can complete.
+ * model gets the link only after a form elicitation showed the code and the user accepted it (#1849), both from the
+ * call-tool gate and for an error with `confirmations` that `execute()` throws. With `confirmationCode: true` a bound
+ * link's URL elicitation asks for a code too; the link the model reads there asks for none, so an answer that asks the
+ * client nothing (a retry that already carries its answer, another provider without a page, a task) still gives a page
+ * the user can complete.
  */
 import { isAbsoluteHttpUrl, withLink } from './authorization-required.error';
 import { MCP_ERROR_CODES, PublicMcpError, type UrlElicitation } from './mcp.error';
@@ -99,9 +100,44 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
   override getPublicMessage(): string {
     if (this.signInRequired) return this.message;
     const message = this.authUrl ? withLink(this.message, this.authUrl) : this.message;
-    const withoutLink = this.providers.filter((provider) => this.confirmations[provider] && !this.authUrls[provider]);
-    if (withoutLink.length === 0 || (this.authUrl && this.providers.length === 1)) return message;
-    return `${message}\n${codeNotShownText(withoutLink)}`;
+    const withoutLink = this.providersWithoutLink();
+    return withoutLink.length === 0 ? message : `${message}\n${codeNotShownText(withoutLink)}`;
+  }
+
+  /**
+   * The providers whose page asks for a confirmation code, so that the model gets no link to it yet.
+   *
+   * @internal
+   */
+  providersWithoutLink(): string[] {
+    if (this.signInRequired || (this.authUrl && this.providers.length === 1)) return [];
+    return this.providers.filter((provider) => this.confirmations[provider] && !this.authUrls[provider]);
+  }
+
+  /**
+   * This error, under the same id, with the links to the pages of `providers` that ask for a confirmation code: once
+   * the user was shown it.
+   *
+   * @internal
+   */
+  withLinksOf(providers: string[]): ToolCredentialsRequiredError {
+    const confirmations = { ...this.confirmations };
+    const authUrls = { ...this.authUrls };
+    for (const provider of providers) {
+      authUrls[provider] = this.confirmations[provider].url;
+      delete confirmations[provider];
+    }
+    const linked = new ToolCredentialsRequiredError({
+      toolId: this.toolId,
+      providers: this.providers,
+      authUrls,
+      authUrl: this.providers.map((provider) => authUrls[provider]).find(Boolean) ?? this.authUrl,
+      confirmations,
+      signInRequired: this.signInRequired,
+      message: this.message,
+    });
+    linked.errorId = this.errorId;
+    return linked;
   }
 
   override getTelemetryMessage(): string {
@@ -147,22 +183,8 @@ export class ToolCredentialsRequiredError extends PublicMcpError {
    * they open, which ask for the confirmation code, rather than the ones that ask for none.
    */
   urlElicitationError(): ToolCredentialsRequiredError {
-    const confirmed = Object.entries(this.confirmations);
-    if (confirmed.length === 0) return this;
-    const authUrls = {
-      ...this.authUrls,
-      ...Object.fromEntries(confirmed.map(([provider, { url }]) => [provider, url])),
-    };
-    const shown = new ToolCredentialsRequiredError({
-      toolId: this.toolId,
-      providers: this.providers,
-      authUrls,
-      authUrl: this.providers.map((provider) => authUrls[provider]).find(Boolean) ?? this.authUrl,
-      signInRequired: this.signInRequired,
-      message: this.message,
-    });
-    shown.errorId = this.errorId;
-    return shown;
+    const confirmed = Object.keys(this.confirmations);
+    return confirmed.length === 0 ? this : this.withLinksOf(confirmed);
   }
 }
 

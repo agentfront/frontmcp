@@ -66,7 +66,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +34 KB: the helpers that capture and leave a request's async context (+20 KB), and escapeHiddenCharacters and
 // redactSecrets (+10 KB)
 // Then +8 KB: the start and end of a sign-in, and the confirmation code of a connect page
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_208_000;
+// Then +40 KB: a caller named with the issuer of its sign-in, and the confirmation code of a refusal a tool threw
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_248_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

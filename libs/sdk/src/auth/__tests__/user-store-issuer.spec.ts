@@ -1,9 +1,9 @@
 import 'reflect-metadata';
 
-import { App } from '../../common';
+import { App, ScopeKind } from '../../common';
 import { resolveRequestSub } from '../credentials/credentials.providers';
 import { signedInOwnerOf } from '../flows/signin-binding.utils';
-import { userStoreIssuerOf } from '../user-store-issuer';
+import { layoutScopeOf, userStoreIssuerOf } from '../user-store-issuer';
 
 const local = (name: string) => ({ mode: 'local' as const, local: { issuer: `https://${name}.example.com` } });
 const transparent = (provider: string) => ({ mode: 'transparent' as const, provider, expectedAudience: 'x' });
@@ -84,6 +84,17 @@ describe('userStoreIssuerOf', () => {
       desk: userStoreIssuerOf(server, 'desk', 'https://desk.example.com'),
       root: userStoreIssuerOf(server, 'root', 'https://gateway.example.com'),
     }).toEqual({ desk: 'https://desk.example.com', root: 'https://gateway.example.com' });
+  });
+
+  it("names the issuer of an app with the id root, and of the server's own scope beside it", () => {
+    const server = { auth: local('gateway'), apps: [app('root', transparent('https://idp.example.com'), true)] };
+    const own = layoutScopeOf({ id: 'root', record: { kind: ScopeKind.MULTI_APP } });
+    const ofApp = layoutScopeOf({ id: 'root', record: { kind: ScopeKind.SPLIT_BY_APP } });
+
+    expect({
+      own: userStoreIssuerOf(server, own, 'https://gateway.example.com'),
+      ofApp: userStoreIssuerOf(server, ofApp, 'http://localhost:3000/root'),
+    }).toEqual({ own: 'https://gateway.example.com', ofApp: 'https://idp.example.com' });
   });
 
   it('names a single-auth user at sign-in as request-time reads do', () => {

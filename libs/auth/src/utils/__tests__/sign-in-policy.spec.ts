@@ -1,7 +1,7 @@
 /**
  * The sign-in policy the SDK's flows apply: which claims a sign-in adds, who names its user, which grants belong to an
- * app, which issuer the per-user stores keep a scope's users under, and which startup checks refuse a sign-in nothing
- * verifies or a tenant claim the token never carries.
+ * app, which issuer the per-user stores and the keys per caller name a scope's users with, and which startup checks
+ * refuse a sign-in nothing verifies or a tenant claim the token never carries.
  */
 import { ISSUING_SERVER_CLAIM } from '../issuing-server.utils';
 import { isOwnResource } from '../own-resource';
@@ -9,7 +9,7 @@ import { grantTimeClaims, grantTimesOfToken, isReservedJwtClaim, signInClaimsOf 
 import { unforwardedTenantClaim, unverifiedLocalSignIn } from '../sign-in-policy';
 import { subjectFromProvider } from '../sign-in-subject';
 import { SUBJECT_ID_CLAIM } from '../subject-identifier';
-import { userStoreIssuerOf } from '../user-store-issuer';
+import { signInIssuerOf, userStoreIssuerOf } from '../user-store-issuer';
 
 describe('signInClaimsOf', () => {
   it('keeps the custom claims of a sign-in and drops every claim the server writes itself', () => {
@@ -142,6 +142,57 @@ describe('userStoreIssuerOf', () => {
     expect(
       userStoreIssuerOf({ auth: publicMode, scopes: new Map() }, 'root', 'https://gateway.example.com'),
     ).toBeUndefined();
+  });
+});
+
+describe('signInIssuerOf', () => {
+  const idp = { mode: 'transparent', provider: 'https://idp.example.com/' } as never;
+  const sameIdp = { mode: 'transparent', provider: 'https://idp.example.com' } as never;
+  const local = { mode: 'local' } as never;
+  const publicMode = { mode: 'public' } as never;
+  const staticKeys = { mode: 'static', keys: [] } as never;
+  const DESK = 'https://desk.example.com/';
+  const scopesOf = (scopes: Record<string, never | undefined>) => new Map(Object.entries(scopes));
+
+  it('names the issuer of each scope when the scopes sign users in in more than one way', () => {
+    const layout = { auth: local, scopes: scopesOf({ desk: local, payroll: idp, notes: undefined }) };
+
+    expect({
+      desk: signInIssuerOf(layout, 'desk', DESK),
+      payroll: signInIssuerOf(layout, 'payroll', 'ignored'),
+      notes: signInIssuerOf(layout, 'notes', 'https://gateway.example.com'),
+    }).toEqual({
+      desk: 'https://desk.example.com',
+      payroll: 'https://idp.example.com',
+      notes: 'https://gateway.example.com',
+    });
+  });
+
+  it.each([
+    ['one scope', { scopes: scopesOf({ desk: local }) }],
+    ["scopes that share the server's auth", { auth: local, scopes: scopesOf({ desk: undefined, notes: undefined }) }],
+    ['transparent scopes of one provider', { scopes: scopesOf({ desk: idp, notes: idp }) }],
+    ['one provider spelled with a slash at the end and without', { scopes: scopesOf({ desk: idp, notes: sameIdp }) }],
+    ['public scopes beside one sign-in', { auth: publicMode, scopes: scopesOf({ desk: local, notes: undefined }) }],
+    ['static keys beside one sign-in', { scopes: scopesOf({ desk: local, notes: staticKeys }) }],
+    ['scopes without auth beside one sign-in', { scopes: scopesOf({ desk: local, notes: undefined }) }],
+  ])('names none for %s', (_label, layout) => {
+    expect(signInIssuerOf(layout, 'desk', DESK)).toBeUndefined();
+  });
+
+  it("tells the server's own scope, which no id names, from an app with any id", () => {
+    const layout = { auth: local, scopes: new Map([...scopesOf({ root: idp }), [undefined, undefined]]) };
+
+    expect(signInIssuerOf(layout, 'root', 'ignored')).toBe('https://idp.example.com');
+    expect(signInIssuerOf(layout, undefined, 'https://gateway.example.com')).toBe('https://gateway.example.com');
+  });
+
+  it('names none for a scope that signs no one in, nor without a layout', () => {
+    const layout = { auth: publicMode, scopes: scopesOf({ desk: local, payroll: idp, notes: undefined }) };
+
+    expect(signInIssuerOf(layout, 'desk', DESK)).toBe('https://desk.example.com');
+    expect(signInIssuerOf(layout, 'notes', DESK)).toBeUndefined();
+    expect(signInIssuerOf(undefined, 'desk', DESK)).toBeUndefined();
   });
 });
 

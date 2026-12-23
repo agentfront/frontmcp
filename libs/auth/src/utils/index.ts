@@ -77,5 +77,12 @@ export {
   type SignedInSubject,
 } from './incremental-sign-in';
 export { isOwnResource } from './own-resource';
-export { userStoreIssuerOf, type ServerSignInLayout } from './user-store-issuer';
+export { signInIssuerOf, userStoreIssuerOf, type ServerSignInLayout } from './user-store-issuer';
+export { isPrincipalIdentity, principalIdentity, qualifiedSubject, type SubjectNaming } from './principal-identity';
+export {
+  mayIssuerNameTenant,
+  UNLISTED_TENANT_MESSAGE,
+  type IssuerTenantOptions,
+  type IssuerTenants,
+} from './issuer-tenants';
 export { MAX_AUTHORIZE_PARAM_LENGTH } from './authorize-params';
