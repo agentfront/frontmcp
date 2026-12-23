@@ -11,7 +11,8 @@ FrontMCP tools with full type safety, authentication support, and automatic requ
 
 ✅ **Full Type Safety** - Automatic Zod schema generation from JSON Schema
 
-✅ **Smart Request Building** - Automatic parameter mapping (path, query, header, body)
+✅ **Smart Request Building** - Parameters and bodies are sent as the document describes them: every `style`, forms and
+multipart bodies included
 
 ✅ **Security Resolution** - Framework-agnostic authentication from context
 
@@ -236,6 +237,14 @@ const adapter = new OpenapiAdapter({
     };
   },
 });
+```
+
+A mapper gets the body before it is written in the operation's media type: an object of its fields, or the list or text
+that is the whole body. What it returns is sent in that media type, so a mapper of a `multipart/form-data` operation adds
+a file as a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer`, and several files of one field as a list of them:
+
+```typescript
+bodyMapper: (authInfo, body) => ({ ...body, avatar: new File([bytes], 'avatar.png', { type: 'image/png' }) }),
 ```
 
 ### Multiple Auth Providers
@@ -970,6 +979,29 @@ postToolTransforms: {
 }
 ```
 
+## Requests
+
+Each request is built with `buildHttpRequest()` of [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi),
+as the OpenAPI document describes it:
+
+- A parameter in the path, the query, a header or a cookie is sent by its `style` and `explode`, so it can be a list or
+  an object (`/orders/7,8`, `?filter[state]=open`). A parameter with `content` is sent in its media type.
+- A body is sent in the media type its operation declares: JSON, `application/x-www-form-urlencoded`,
+  `multipart/form-data`, or a text. For a range such as `*/*` that is JSON, or `text/plain` for a text.
+  `maxRequestSize` counts the bytes that are sent.
+- A value the API would read as another one is refused with `INVALID_INPUT`, `INVALID_PATH_PARAMETER` or
+  `INVALID_HEADER_VALUE`, and nothing is sent: an item that holds the separator of its list, or a property of an exploded
+  object that has the name of another parameter.
+
+`buildRequest(tool, input, security, baseUrl, options?)` builds the same request in your own code:
+
+```typescript
+const { url, method, headers, body } = buildRequest(tool, { ids: ['7', '8'] }, security, 'https://api.example.com');
+const response = await fetch(url, { method, headers, body });
+```
+
+`body` is written in the operation's media type, and `rawBody` is the object, list or text it was written from.
+
 ## Description Mode
 
 Control how tool descriptions are generated from OpenAPI operations:
@@ -1220,7 +1252,25 @@ The tool's output schema lists the API's answer under `data`, built from the ope
 one passes. `writeOnly` properties are left out. Up to 1.11.0 a description-only response was listed as
 `{ "type": "null" }`, which every JSON answer failed, and the union was a `oneOf`.
 
-### 3. Request Building
+### 3. Argument Check
+
+A call's arguments are checked against the operation's schema before a request goes out, and one that breaks a limit
+fails with `INVALID_INPUT` and the field's name. Every limit counts, also in a part of the schema without a `type`,
+beside a `$ref`, `enum` or `const`, and in combined schemas; `format` is an annotation, and a `oneOf` passes when any
+branch matches. A keyword that can't be checked is left to the API by itself: `not` (other than `not: {}`), `if` with
+`then` or `else`, a `$ref` that names nothing in the document, a `type` that no value of the `enum` or `const` beside it
+has (of `type: string` with `enum: [1, 2]` only the `enum` is checked), `unevaluatedProperties` or `unevaluatedItems`
+beside a combined schema, `additionalProperties: false` for the properties a combined schema adds, and a pattern that
+JavaScript can't read or whose matching time can grow out of proportion to the value. One warning at startup names them:
+
+```text
+[createRefund] Arguments are not checked against /properties/code/pattern of the input schema, only by the API
+```
+
+`compileSchemaCheck(jsonSchema)` returns the `schema` and the keywords left `unchecked` for a JSON Schema of your own, and
+`checkValue(schema, value)` checks a value: `{ ok: true, value }` with the defaults filled in, or `{ ok: false, problems }`.
+
+### 4. Request Building
 
 The adapter automatically builds requests using the parameter mapper:
 
@@ -1230,8 +1280,8 @@ The adapter automatically builds requests using the parameter mapper:
 - **Query parameters** → Query string (`?page=1&limit=10`), by each parameter's `style` and `explode`. By default
   (`form`, `explode: true`) an array repeats its key (`?ids=1&ids=2`) and an object sends each property as its own
   parameter. With `explode: false` the items are joined: by commas for `form`, spaces for `spaceDelimited`, pipes for
-  `pipeDelimited`. `deepObject` sends `?filter[status]=open`. Up to 1.11.0 every array was sent comma-joined and an
-  object was refused.
+  `pipeDelimited`. `deepObject` sends `?filter[status]=open`. A name or a value the API could read as another one is not
+  sent (see below). Up to 1.11.0 every array was sent comma-joined and an object was refused.
 - **Header parameters** → HTTP headers. A header the HTTP client, a credential or a proxy sets (`Accept`,
   `Content-Type`, `Authorization`, `Host`, `X-Forwarded-*`, ...) is not an input; send it with `additionalHeaders`,
   `headersMapper` or a security scheme.
@@ -1242,10 +1292,23 @@ The adapter automatically builds requests using the parameter mapper:
   media type the value is sent as its JSON text.
 - **Security** → Authentication headers (resolved from context)
 
+A call fails with `INVALID_INPUT`, and nothing is sent, when in its query:
+
+- a property of an exploded object has the name of another query parameter of the operation, of a part of one or of the
+  whole of it. Names are compared by their parts, which brackets or dots separate, without letter case, positions in a
+  list and the difference between a dot, a space and `_`. `Tenant`, `tenant[]`, `tenant[id]` and `tenant.id` count as
+  `tenant`; `filter[created][gte]` and `filter[created][lte]` are two names;
+- a property the schema does not declare has, by those rules, the name of another property of its object (`Status` beside
+  `status`), or a name that is not a text or a text with parts in brackets (`size`, `page[size]`). A name the schema
+  declares is sent as it is;
+- a joined item, or a text for an unexploded parameter that takes a list or an object too, contains the delimiter. A
+  default of the document is sent as it is;
+- a `deepObject` property name contains `[` or `]`.
+
 Up to 1.12.2 those headers and `readOnly` properties were inputs, an open object body was split into the properties it
 names, so the others could not be sent, and a `content` parameter was a string the model wrote as JSON.
 
-### 4. Authentication Resolution
+### 5. Authentication Resolution
 
 Security is resolved automatically using the `SecurityResolver`. Tokens are routed to the correct context field based on the security scheme type:
 

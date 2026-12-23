@@ -11,6 +11,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { App, FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
 
 import OpenapiAdapter from '../openapi.adapter';
+import { createMockLogger } from './fixtures';
 
 const spec: OAS30.OpenAPIObject = {
   openapi: '3.0.0',
@@ -318,5 +319,39 @@ describe('OpenAPI 3.1 tool arguments', () => {
 
     expect(result.isError).toBeFalsy();
     expect(requestedUrls).toEqual(['https://api.example.com/codes']);
+  });
+});
+
+describe('the arguments a tool does not check', () => {
+  async function warningsFor(schema: Record<string, unknown>): Promise<unknown[][]> {
+    const logger = createMockLogger();
+    const parameters = [{ name: 'code', in: 'query', schema }] as OAS30.ParameterObject[];
+    const adapter = new OpenapiAdapter({
+      name: 'desk',
+      baseUrl: 'https://api.example.com',
+      spec: {
+        openapi: '3.0.0',
+        info: { title: 'Desk', version: '1.0.0' },
+        paths: {
+          '/codes': { get: { operationId: 'listCodes', parameters, responses: { '200': { description: 'ok' } } } },
+        },
+      },
+      logger,
+    });
+    await adapter.fetch();
+    return logger.warn.mock.calls;
+  }
+
+  it.each([
+    ['a keyword the check does not support', { type: 'string', not: { enum: ['x'] } }, '/properties/code/not'],
+    ['a pattern with nested repetition', { type: 'string', pattern: '^(a+)+$' }, '/properties/code/pattern'],
+  ])('are named in one warning: %s', async (_case, schema, pointer) => {
+    expect(await warningsFor(schema)).toEqual([
+      [`[listCodes] Arguments are not checked against ${pointer} of the input schema, only by the API`],
+    ]);
+  });
+
+  it('bring no warning when every keyword is checked', async () => {
+    expect(await warningsFor({ maxLength: 3, pattern: '^[a-z]+$' })).toEqual([]);
   });
 });

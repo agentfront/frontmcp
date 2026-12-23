@@ -1,4 +1,4 @@
-import { getCompiledOpSchemas } from '../executor/schema-cache';
+import { getCompiledOpSchemas, uncheckedKeywordsOf } from '../executor/schema-cache';
 
 describe('schema-cache', () => {
   it('compiles an operation once, and returns the same schemas for it after', () => {
@@ -49,5 +49,28 @@ describe('schema-cache', () => {
 
     expect(inputConversionFailed).toBe(true);
     expect(input.safeParse({ a: 1 }).success).toBe(true);
+  });
+
+  it('names the keywords of both schemas that calls are not checked against', () => {
+    const operation = {
+      inputSchema: { type: 'object', properties: { id: { type: 'string', not: { const: 'x' } } } },
+      outputSchema: { if: { required: ['a'] }, then: { required: ['b'] } },
+    };
+
+    expect(uncheckedKeywordsOf(operation)).toEqual(['inputSchema /properties/id/not', 'outputSchema /if']);
+    expect(uncheckedKeywordsOf({ inputSchema: { type: 'object' }, outputSchema: {} })).toEqual([]);
+    expect(getCompiledOpSchemas(operation)).toMatchObject({
+      inputConversionFailed: false,
+      outputConversionFailed: false,
+    });
+  });
+
+  it('says why an operation cannot be called when a schema of it is not JSON', () => {
+    const outputSchema: Record<string, unknown> = {};
+    outputSchema['self'] = outputSchema;
+    const operation = { inputSchema: {}, outputSchema };
+
+    expect(getCompiledOpSchemas(operation).unreadable).toMatch(/circular/i);
+    expect(uncheckedKeywordsOf(operation)).toEqual([]);
   });
 });

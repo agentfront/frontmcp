@@ -181,24 +181,19 @@ describe('OpenapiAdapter - Edge Cases', () => {
       expect(result.url).toBe('https://api.example.com/test');
     });
 
-    it('should throw error for arrays in header params', () => {
-      const tool = createTestTool({
-        mapper: [{ inputKey: 'custom', key: 'X-Custom', type: 'header', required: true }],
-      });
+    it.each([
+      ['X-Custom', 'header', 'x-custom', 'a,b'],
+      ['session', 'cookie', 'cookie', 'session=a,b'],
+    ] as const)('joins the items of an array for %s with commas in a %s', (key, type, header, expected) => {
+      const tool = createTestTool({ mapper: [{ inputKey: 'items', key, type, required: true }] });
 
-      expect(() => {
-        buildRequest(tool, { custom: ['a', 'b'] }, { headers: {}, query: {}, cookies: {} }, 'https://api.example.com');
-      }).toThrow(/cannot be an array/);
-    });
-
-    it('should throw error for arrays in cookie params', () => {
-      const tool = createTestTool({
-        mapper: [{ inputKey: 'session', key: 'session', type: 'cookie', required: true }],
-      });
-
-      expect(() => {
-        buildRequest(tool, { session: ['a', 'b'] }, { headers: {}, query: {}, cookies: {} }, 'https://api.example.com');
-      }).toThrow(/cannot be an array/);
+      const { headers } = buildRequest(
+        tool,
+        { items: ['a', 'b'] },
+        { headers: {}, query: {}, cookies: {} },
+        'https://api.example.com',
+      );
+      expect(headers.get(header)).toBe(expected);
     });
   });
 
@@ -268,7 +263,7 @@ describe('OpenapiAdapter - Edge Cases', () => {
       expect(result.url).toBe('https://api.example.com/users?tags=admin&tags=user&tags=guest');
     });
 
-    it('should throw error for object values in path parameters', () => {
+    it('joins the properties of an object in a path parameter with commas', () => {
       const tool: McpOpenAPITool = {
         name: 'getUser',
         description: 'Get user',
@@ -284,9 +279,9 @@ describe('OpenapiAdapter - Edge Cases', () => {
       const input = { id: { nested: 'value' } };
       const security = { headers: {}, query: {}, cookies: {} };
 
-      expect(() => {
-        buildRequest(tool, input, security, 'https://api.example.com');
-      }).toThrow(/path parameter.*cannot be an object/);
+      expect(buildRequest(tool, input, security, 'https://api.example.com').url).toBe(
+        'https://api.example.com/users/nested,value',
+      );
     });
   });
 

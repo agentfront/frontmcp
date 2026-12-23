@@ -128,6 +128,31 @@ describe('BundleSyncService', () => {
     expect(store.current()).toBe(bundle);
   });
 
+  it('warns once per operation of an applied bundle about the keywords its calls are not checked against', async () => {
+    loggerMocks.warn.mockClear();
+    const bundle = buildBundle();
+    const [invoices] = bundle.skills;
+    bundle.skills = [invoices, { ...invoices, id: 'admin', name: 'Admin' }];
+    bundle.operations['createInvoice'].inputSchema = { properties: { id: { not: { const: 'x' } } } };
+    bundle.operations['createInvoice'].outputSchema = { $ref: 'invoice.json' };
+    const sync = new BundleSyncService(
+      new FakeRegistry() as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      fakeLogger,
+    );
+
+    await sync.apply(bundle);
+
+    expect(loggerMocks.warn.mock.calls).toEqual([
+      [
+        '[bundle-sync] operation "createInvoice" is not checked against inputSchema /properties/id/not, ' +
+          'outputSchema /$ref; the rest of its schemas is checked',
+      ],
+    ]);
+  });
+
   it('leaves the registries as they are for the bundle being served applied again, and re-registers one generated later', async () => {
     const fakeReg = new FakeRegistry();
     const store = new BundleStore();

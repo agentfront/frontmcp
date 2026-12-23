@@ -85,6 +85,18 @@ function hasInput(tool: McpOpenAPITool, inputKey: string): boolean {
   return inputProperties !== undefined && Object.prototype.hasOwnProperty.call(inputProperties, inputKey);
 }
 
+/** The tool's input schema without the inputs, also in its `required`. */
+function withoutInputs(tool: McpOpenAPITool, inputKeys: ReadonlySet<string>): Record<string, unknown> {
+  const { properties, required, ...schema } = (tool.inputSchema ?? {}) as Record<string, unknown>;
+  const isKept = (key: string): boolean => !inputKeys.has(key);
+  const stillRequired = ((required ?? []) as string[]).filter(isKept);
+  return {
+    ...schema,
+    properties: Object.fromEntries(Object.entries(properties ?? {}).filter(([key]) => isKept(key))),
+    ...(stillRequired.length > 0 ? { required: stillRequired } : {}),
+  };
+}
+
 function transformWithoutInputWarning(adapterName: string, finding: string): string {
   return (
     `[OpenAPI Adapter: ${adapterName}] inputTransforms: ${finding}, so the value injected for it is not sent. ` +
@@ -572,31 +584,13 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
 
     const transformedInputKeys = new Set(transforms.map((t) => t.inputKey));
 
-    // Clone and modify inputSchema to remove transformed keys
-    const inputSchema = tool.inputSchema as Record<string, unknown>;
-    const properties = (inputSchema?.['properties'] as Record<string, unknown>) || {};
-    const required = (inputSchema?.['required'] as string[]) || [];
-
-    // Remove transformed keys from properties
-    const newProperties = { ...properties };
-    for (const key of transformedInputKeys) {
-      delete newProperties[key];
-    }
-
-    // Update required array to exclude transformed keys
-    const newRequired = required.filter((key) => !transformedInputKeys.has(key));
-
     this.logger.debug(`Applied ${transforms.length} input transforms to tool '${tool.name}'`);
 
     const metadataRecord = tool.metadata as unknown as Record<string, unknown>;
     const existingAdapter = metadataRecord['adapter'] as Record<string, unknown> | undefined;
     return {
       ...tool,
-      inputSchema: {
-        ...inputSchema,
-        properties: newProperties,
-        ...(newRequired.length > 0 ? { required: newRequired } : {}),
-      },
+      inputSchema: withoutInputs(tool, transformedInputKeys),
       // Store transforms in metadata for runtime use
       metadata: {
         ...tool.metadata,
@@ -645,18 +639,6 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
 
     if (inputKeysToRemove.size === 0) return tool;
 
-    // Remove security inputs from inputSchema
-    const inputSchema = tool.inputSchema as Record<string, unknown>;
-    const properties = (inputSchema?.['properties'] as Record<string, unknown>) || {};
-    const required = (inputSchema?.['required'] as string[]) || [];
-
-    const newProperties = { ...properties };
-    for (const key of inputKeysToRemove) {
-      delete newProperties[key];
-    }
-
-    const newRequired = required.filter((key) => !inputKeysToRemove.has(key));
-
     this.logger.debug(
       `[${tool.name}] Filtered security schemes from input: ${Array.from(schemesToRemove).join(', ')}. ` +
         `Kept in input: ${
@@ -670,11 +652,7 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     const existingAdapter = metadataRecord['adapter'] as Record<string, unknown> | undefined;
     return {
       ...tool,
-      inputSchema: {
-        ...inputSchema,
-        properties: newProperties,
-        ...(newRequired.length > 0 ? { required: newRequired } : {}),
-      },
+      inputSchema: withoutInputs(tool, inputKeysToRemove),
       // Store which security schemes are in input vs context for later resolution
       metadata: {
         ...tool.metadata,

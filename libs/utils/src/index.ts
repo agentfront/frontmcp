@@ -198,7 +198,7 @@ export type {
 } from './stdio-bridge';
 
 // Redaction of sensitive fields in log entries and recorded calls
-export { redactFields, redactJson } from './redaction';
+export { redactFields, redactJson, redactSecrets } from './redaction';
 export type { RedactedFields } from './redaction';
 
 // Escape utilities (HTML, JS, XSS prevention, control characters in text output)
@@ -209,6 +209,7 @@ export {
   escapeScriptClose,
   safeJsonForScript,
   escapeControlCharacters,
+  escapeHiddenCharacters,
 } from './escape';
 
 // Class identity across two copies of a package in one process (`instanceof` by brand)
@@ -365,9 +366,16 @@ export {
   AsyncContextOverlapError,
   AsyncLocalStorage,
   awaitOutsideRequest,
+  captureRequest,
+  createRequestStore,
   getAsyncContextMode,
+  runEach,
+  runOutsideRequest,
   runRequestExclusive,
+  startOutsideRequest,
   type AsyncContextMode,
+  type ObjectRequestStore,
+  type RequestEntry,
 } from './async-context';
 
 // Event emitter (cross-platform)

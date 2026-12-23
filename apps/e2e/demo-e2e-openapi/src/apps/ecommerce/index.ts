@@ -34,7 +34,7 @@ const openapiUrl = process.env['OPENAPI_SPEC_URL'] || `${apiBaseUrl}/openapi.jso
       // A server-side value of the wrong shape: the error a client gets must never show it
       inputTransforms: {
         perTool: {
-          getStoreSettings: [{ inputKey: 'tenant', inject: () => ({ token: 'e2e-injected-tenant-secret' }) }],
+          getStoreSettings: [{ inputKey: 'tenant', inject: () => [{ token: 'e2e-injected-tenant-secret' }] }],
         },
       },
     }),

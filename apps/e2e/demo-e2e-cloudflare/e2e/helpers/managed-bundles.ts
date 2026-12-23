@@ -99,6 +99,34 @@ const createInvoiceOperation: OperationDescriptor = {
   authBindingRef: 'default',
 };
 
+/** The actions that pay invoices, each with the media type its operation takes. */
+export const PAYMENT_ACTIONS = {
+  payByForm: 'application/x-www-form-urlencoded',
+  payByMultipart: 'multipart/form-data',
+} as const;
+
+const payOperation = (operationId: keyof typeof PAYMENT_ACTIONS): OperationDescriptor => ({
+  operationId,
+  serviceId: 'billing',
+  httpMethod: 'POST',
+  pathTemplate: '/v1/payments',
+  summary: 'Pay invoices',
+  public: true,
+  inputSchema: {
+    type: 'object',
+    properties: { note: { type: 'string' }, invoices: { type: 'array', items: { type: 'string' } } },
+    required: ['note'],
+  },
+  outputSchema: { type: 'object' },
+  mapper: ['note', 'invoices'].map((key) => ({
+    inputKey: key,
+    type: 'body',
+    key,
+    serialization: { contentType: PAYMENT_ACTIONS[operationId] },
+  })),
+  authBindingRef: 'default',
+});
+
 const voidInvoiceOperation: OperationDescriptor = {
   operationId: 'voidInvoice',
   serviceId: 'billing',
@@ -133,7 +161,7 @@ const billingSkills: Record<BillingSkillId, ResolvedBundle['skills'][number]> = 
     description: 'Read billing reports about revenue.',
     instructions: '# Billing reports\n\nAsk finance for the monthly billing report.',
     tags: ['billing'],
-    operationIds: [],
+    operationIds: ['payByForm', 'payByMultipart'],
   },
   refunds: {
     id: 'refunds',
@@ -156,6 +184,11 @@ export function billingBundle(version: string, skillIds: readonly BillingSkillId
     services: [{ id: 'billing', baseUrl: BILLING_API_URL }],
     authBindings: { default: { kind: 'bearer', vaultRef: 'billing-token' } },
     skills: skillIds.map((skillId) => billingSkills[skillId]),
-    operations: { createInvoice: createInvoiceOperation, voidInvoice: voidInvoiceOperation },
+    operations: {
+      createInvoice: createInvoiceOperation,
+      voidInvoice: voidInvoiceOperation,
+      payByForm: payOperation('payByForm'),
+      payByMultipart: payOperation('payByMultipart'),
+    },
   };
 }

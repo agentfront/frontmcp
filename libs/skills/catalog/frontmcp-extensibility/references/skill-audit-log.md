@@ -67,13 +67,13 @@ Each `SkillAuditRecord` carries:
 
 A record written once a call's input passed its schema check, its `http-call-success` or `http-call-failure`, says what the plugin's `confirm` option came to, in `confirmation`. The `authority-check-*` records, and the `http-call-failure` of an input that fails its schema, come before it and leave it out, as do records written up to 1.11.0.
 
-| `confirmation` | When                                                                                                                                                                    |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `not_required` | No `confirm` rule names the action, so nobody was asked                                                                                                                 |
-| `confirmed`    | The user said yes. A generated CLI's `--yes` answers yes for the user, so the server can't tell it apart and records it the same                                        |
-| `skipped`      | The client can't ask (or the server has elicitation disabled), and `whenUnsupported: 'allow'` sent the request without asking                                           |
-| `declined`     | The user said no, or cancelled (a generated CLI with no terminal declines). Nothing was sent                                                                            |
-| `unanswered`   | No answer came, so nothing was sent: the client can't ask (`whenUnsupported: 'refuse'`), the question timed out, or a script reached the action by an id it didn't name |
+| `confirmation` | When                                                                                                                                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not_required` | No `confirm` rule names the action, so nobody was asked                                                                                                                                        |
+| `confirmed`    | The user said yes. A generated CLI's `--yes` answers yes for the user, so the server can't tell it apart and records it the same                                                               |
+| `skipped`      | The client can't ask (or the server has elicitation disabled), and `whenUnsupported: 'allow'` sent the request without asking                                                                  |
+| `declined`     | The user said no, or cancelled (a generated CLI with no terminal declines). Nothing was sent                                                                                                   |
+| `unanswered`   | No answer came, so nothing was sent: the client can't ask (`whenUnsupported: 'refuse'`), the question is too long to show or timed out, or a script reached the action by an id it didn't name |
 
 In a `run_workflow`, each action call carries the workflow's answer: the calls of the actions its question named get `confirmed` (or `skipped`), and the calls of actions no rule names get `not_required`. The field is signed with the rest of the record, so a verifier from 1.11.0 or before still verifies a record that has it. `SkillAuditConfirmation` is the field's type, and a plugin that writes its own records may set `confirmation` on the `SkillAuditWriteContext` it passes.
 

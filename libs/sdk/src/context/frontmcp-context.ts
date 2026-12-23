@@ -23,6 +23,7 @@ import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { checkedElicitAnswer } from '../elicitation/helpers/checked-elicit-answer';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { AIPlatformType, ClientInfo } from '../notification';
+import { SKILLS_ONLY_REQUEST } from '../skill/skill-mode.utils';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import { getRunningFlow } from './running-flow';
 import { generateTraceContext, type TraceContext } from './trace-context';
@@ -146,6 +147,11 @@ export interface FrontMcpContextConfig {
 export interface FrontMcpContextArgs {
   /** Optional request ID (generated if not provided) */
   requestId?: string;
+  /**
+   * The request this context is a copy of (see {@link FrontMcpContext.originId}).
+   * @internal
+   */
+  originId?: string;
   /** Optional trace context (generated if not provided) */
   traceContext?: TraceContext;
   /** Session identifier (required) */
@@ -171,6 +177,21 @@ export interface FrontMcpContextArgs {
    * @internal
    */
   unverifiedRequest?: Record<string, unknown>;
+}
+
+/**
+ * What later work for the caller of a request takes over from it. Keeping it keeps neither the request's context nor the
+ * providers built for it.
+ * @internal
+ */
+export interface FollowUpTemplate {
+  readonly args: FrontMcpContextArgs;
+  readonly contextTokens: ReadonlyMap<unknown, unknown>;
+  readonly clientInfo?: ClientInfo;
+  readonly platformType?: AIPlatformType;
+  readonly sessionMetadata?: SessionIdPayload;
+  /** The request asked for skills-only mode, which its later work stays in. */
+  readonly skillsOnly: boolean;
 }
 
 /**
@@ -276,6 +297,13 @@ export class FrontMcpContext {
   readonly requestId: string;
 
   /**
+   * Which request this context stands for: its own request id, or for a copy made for later or background work the
+   * `originId` of the context it was copied from.
+   * @internal
+   */
+  readonly originId: string;
+
+  /**
    * The session id the request names: over HTTP, the client's `mcp-session-id` header (a fresh `anon:` id when it
    * sends none). Only its length and characters are checked, so it does not prove a session; key per-session state
    * on {@link verifiedSessionId}.
@@ -357,6 +385,7 @@ export class FrontMcpContext {
     validateSessionId(args.sessionId);
 
     this.requestId = args.requestId ?? randomUUID();
+    this.originId = args.originId ?? this.requestId;
     this.sessionId = args.sessionId;
     this.scopeId = args.scopeId;
     this.traceContext = args.traceContext ?? generateTraceContext();
@@ -733,6 +762,53 @@ export class FrontMcpContext {
    */
   getContextTokens(): ReadonlyMap<unknown, unknown> {
     return new Map(this._contextTokens);
+  }
+
+  // =====================
+  // Later Work
+  // =====================
+
+  /**
+   * What later work for the same caller takes over: session, auth, trace, headers, bindings, context tokens and client
+   * info. What serves this request alone stays behind: its request id, key/value store, transport and credential
+   * middleware.
+   * @internal
+   */
+  followUpTemplate(): FollowUpTemplate {
+    // A connection's requests carry its transport in the auth info too, where the flows look for it
+    const { transport: _transport, ...authInfo } = this._authInfo as Partial<AuthInfo> & { transport?: unknown };
+    return {
+      args: {
+        originId: this.originId,
+        sessionId: this.sessionId,
+        authInfo,
+        scopeId: this.scopeId,
+        traceContext: this.traceContext,
+        metadata: this.metadata,
+        config: this.config,
+        platformEnv: this.platformEnv,
+        unverifiedRequest: this._unverifiedRequest,
+      },
+      contextTokens: this.getContextTokens(),
+      clientInfo: this._clientInfo,
+      platformType: this._platformType,
+      sessionMetadata: this._sessionMetadata,
+      skillsOnly: this.store.has(SKILLS_ONLY_REQUEST),
+    };
+  }
+
+  /**
+   * A new request made from `template`, with a request id of its own.
+   * @internal
+   */
+  static fromFollowUpTemplate(template: FollowUpTemplate): FrontMcpContext {
+    const context = new FrontMcpContext(template.args);
+    for (const [token, instance] of template.contextTokens) context.setContextToken(token, instance);
+    context._clientInfo = template.clientInfo;
+    context._platformType = template.platformType;
+    context._sessionMetadata = template.sessionMetadata;
+    if (template.skillsOnly) context.set(SKILLS_ONLY_REQUEST, true);
+    return context;
   }
 
   // =====================

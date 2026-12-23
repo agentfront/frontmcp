@@ -9,9 +9,11 @@
 // returned as `{ ok:false, error }` envelopes, except a caller credential that
 // isn't connected, which throws `ToolCredentialsRequiredError`.
 
-import { type SkillAuditWriter } from '@frontmcp/adapters/skills';
+import { checkValue, withRequiredDefaults, type McpOpenAPITool, type SchemaProblem } from '@frontmcp/adapters/openapi';
+import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/adapters/skills';
 import type { AuthoritiesResult } from '@frontmcp/auth';
 import type { FrontMcpLogger } from '@frontmcp/sdk';
+import { redactSecrets } from '@frontmcp/utils';
 
 import { type HiddenOpEntry, type OperationListings } from '../registry/hidden-op.registry';
 import { type AuthorityGuard, type UnprotectedOpsPolicy } from '../security/authority-guard';
@@ -20,7 +22,8 @@ import { type ConfirmOptions } from '../skilled-openapi.types';
 import { needsConfirmation, type ConfirmAction } from './action-confirmation';
 import { unknownActionError } from './action-outcome';
 import type { CallerAuthInfo } from './credential-resolver';
-import { executeOperation, type OpenApiRuntimeDeps } from './openapi-runtime';
+import { credentialTextsOf, userInfoTextsOf } from './credential-texts';
+import { executeOperation, type ExecutionResult, type OpenApiRuntimeDeps } from './openapi-runtime';
 import { getCompiledOpSchemas } from './schema-cache';
 
 /** Structured result envelope (the structured envelope the skill-action executor returns). */
@@ -52,39 +55,61 @@ export interface SkillActionDeps {
   audit?: { writer: SkillAuditWriter; subject: string };
 }
 
-/** Compact one-line render of zod issues for the envelope's `error` string. */
-function formatZodIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string {
-  if (!issues.length) return 'unspecified validation error';
-  return issues
+/** Compact one-line render of a schema's problems with a value for the envelope's `error` string. */
+function formatProblems(problems: readonly SchemaProblem[]): string {
+  if (!problems.length) return 'unspecified validation error';
+  return problems
     .slice(0, 3)
-    .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
+    .map(({ path, message }) => `${path.join('.') || '<root>'}: ${message}`)
     .join('; ');
 }
 
+/** The input of one call: its rule judges it, the user confirms it, the audit records it and the request is built from it. */
+interface CallInput {
+  values: Record<string, unknown>;
+  /** Why the operation's schema refuses the values; a refused call sends nothing. */
+  problem?: string;
+}
+
+/** The most rounds of filling in defaults, each of which can bring an object with defaults of its own. */
+const MAX_DEFAULT_ROUNDS = 32;
+
 /**
- * The values `entry`'s request is built from: the input with its schema's defaults filled in, and a required
- * parameter that is absent or `null` given its spec default, as `buildRequest` sends it. An input the schema refuses
- * is returned as given: validation refuses it before anything is sent.
+ * The input with its schema's defaults filled in, and a required parameter it leaves out given its spec default, as
+ * `buildRequest` sends it. A default is filled in and checked as a value of the caller is, so the values
+ * hold every default of the request. An input the schema refuses is returned as given.
  */
-export function effectiveInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): Record<string, unknown> {
-  const parsed = getCompiledOpSchemas(entry.op).input.safeParse(input);
-  if (!parsed.success) return input;
-  const effective = { ...(parsed.data as Record<string, unknown>) };
-  const properties = (entry.op.inputSchema['properties'] ?? {}) as Record<string, { default?: unknown } | null>;
-  for (const mapper of entry.op.mapper) {
-    if (mapper.security || !mapper.required) continue;
-    const value = effective[mapper.inputKey];
-    const specDefault = properties[mapper.inputKey]?.default;
-    if ((value === undefined || value === null) && specDefault !== undefined) {
-      effective[mapper.inputKey] = specDefault;
-    }
+function callInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): CallInput {
+  const schemas = getCompiledOpSchemas(entry.op);
+  if (schemas.unreadable !== undefined) {
+    return { values: input, problem: `a schema of the operation can't be read: ${schemas.unreadable}` };
   }
-  return effective;
+  let values = input;
+  for (let round = 0; round < MAX_DEFAULT_ROUNDS; round++) {
+    const checked = checkValue(schemas.input, values);
+    if (!checked.ok) return { values: input, problem: formatProblems(checked.problems) };
+    const operation = entry.op as unknown as Pick<McpOpenAPITool, 'mapper' | 'inputSchema'>;
+    const filled = withRequiredDefaults(operation, checked.value as Record<string, unknown>);
+    if (isSameJson(filled, values)) return { values: filled };
+    values = filled;
+  }
+  return { values: input, problem: 'the defaults of its schema bring further defaults without end' };
+}
+
+/** Whether two inputs are the same JSON. One that isn't JSON, as the server's own code can pass, counts as settled. */
+function isSameJson(one: Record<string, unknown>, other: Record<string, unknown>): boolean {
+  try {
+    return JSON.stringify(one) === JSON.stringify(other);
+  } catch {
+    return true;
+  }
 }
 
 /** The listing a call runs under, and the guard's answer for it. */
 export interface ActionAuthorization {
   entry: HiddenOpEntry;
+  /** The input the guard judged, which is the one the call sends. */
+  input: CallInput;
   result: AuthoritiesResult;
   /** Set when `skills:filter` hides every skill listing the operation: the call is answered as an unknown action. */
   hidden?: true;
@@ -103,7 +128,7 @@ const HIDDEN_SKILLS_REASON = 'skills:filter hides every skill that lists the act
  * skill-level rule of at least one of them. The call runs, and is audited,
  * under the first listing that admits the caller; when none does, the first
  * visible listing's denial is returned, and when none is visible, a `hidden` one.
- * Each rule reads the values the listing's request would be sent with ({@link effectiveInputOf}).
+ * Each rule reads the values the listing's request would be sent with ({@link callInputOf}).
  */
 export async function authorizeAction(args: {
   listings: OperationListings;
@@ -114,31 +139,74 @@ export async function authorizeAction(args: {
   input: Record<string, unknown>;
 }): Promise<ActionAuthorization> {
   const { listings, visibleListings, guard, unprotectedOps, authInfo, input } = args;
-  const checkListing = (entry: HiddenOpEntry): Promise<AuthoritiesResult> =>
-    guard.check({
+  const checkListing = async (entry: HiddenOpEntry): Promise<ActionAuthorization> => {
+    const callInput = callInputOf(entry, input);
+    const result = await guard.check({
       policy: entry.op.requiredAuthorities,
       skillPolicy: entry.skillRequiredAuthorities,
       isPublic: entry.op.public,
       unprotectedOps,
       authInfo: (authInfo ?? {}) as Parameters<AuthorityGuard['check']>[0]['authInfo'],
-      input: effectiveInputOf(entry, input),
+      input: callInput.values,
     });
+    return { entry, input: callInput, result };
+  };
 
   const [firstListing, ...otherListings] = await visibleListings(listings);
   if (!firstListing) {
     return {
       entry: listings[0],
+      input: callInputOf(listings[0], input),
       result: { granted: false, deniedBy: HIDDEN_SKILLS_REASON, evaluatedPolicies: [] },
       hidden: true,
     };
   }
-  const firstResult = await checkListing(firstListing);
-  if (firstResult.granted) return { entry: firstListing, result: firstResult };
+  const firstAnswer = await checkListing(firstListing);
+  if (firstAnswer.result.granted) return firstAnswer;
   for (const entry of otherListings) {
-    const result = await checkListing(entry);
-    if (result.granted) return { entry, result };
+    const answer = await checkListing(entry);
+    if (answer.result.granted) return answer;
   }
-  return { entry: firstListing, result: firstResult };
+  return firstAnswer;
+}
+
+/** A call that failed before its operation answered. */
+function failed(error: string): SkillActionResult {
+  return { ok: false, status: 0, error };
+}
+
+/** What an operation answered as the result of its action: JSON that breaks the operation's output schema is a failure. */
+function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult): SkillActionResult {
+  const { ok, status, data, contentType, error } = answer;
+  const hasData = data !== undefined && data !== null;
+  const described = contentType ? { contentType } : {};
+  if (ok && hasData && (contentType ?? '').toLowerCase().includes('application/json')) {
+    const checked = checkValue(getCompiledOpSchemas(entry.op).output, data);
+    if (!checked.ok) {
+      const problem = `upstream response failed output schema: ${formatProblems(checked.problems)}`;
+      return { ok: false, status, ...described, error: problem };
+    }
+  }
+  return { ok, status, ...(hasData ? { data } : {}), ...described, ...(error ? { error } : {}) };
+}
+
+/** A failure with `[REDACTED]` where it repeats one of the credential texts. */
+function withoutCredentials(failure: SkillActionResult, credentials: string[]): SkillActionResult {
+  const { data, contentType, error } = failure;
+  const redacted = (text: string): string => redactSecrets(text, credentials) as string;
+  return {
+    ...failure,
+    ...(data === undefined ? {} : { data: redactSecrets(data, credentials) }),
+    ...(contentType === undefined ? {} : { contentType: redacted(contentType) }),
+    ...(error === undefined ? {} : { error: redacted(error) }),
+  };
+}
+
+/** The error a call ends with, as it is unless its message repeats one of the credential texts. */
+function errorWithoutCredentials(error: unknown, credentials: string[]): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  const redacted = redactSecrets(message, credentials) as string;
+  return redacted === message ? error : new Error(redacted);
 }
 
 /**
@@ -168,19 +236,17 @@ export async function executeSkillAction(args: {
     authInfo,
     input: input ?? {},
   });
-  const { entry, result: authResult } = authorization;
-  // The values the guard judged: validation, confirmation and the request use these, so no default is added after.
-  const effectiveInput = effectiveInputOf(entry, input ?? {});
+  const { entry, input: callInput, result: authResult } = authorization;
 
   // Audit context shared by every write; writes are detached (a slow/failing
   // audit backend must never block or fail the caller).
-  const auditCtx = {
+  let auditCtx: SkillAuditWriteContext = {
     subject: audit?.subject ?? 'anonymous',
     skillId: entry.skillId,
     actionId: entry.op.operationId,
     bundleId: entry.bundleId,
     bundleVersion: entry.bundleVersion,
-    input: effectiveInput,
+    input: callInput.values,
   };
   const detach = (op: Promise<void> | undefined, phase: string): void => {
     op?.catch((e) => logger.warn(`[skill-audit] ${phase} write failed: ${e instanceof Error ? e.message : String(e)}`));
@@ -189,31 +255,38 @@ export async function executeSkillAction(args: {
   if (!authResult.granted) {
     const reason = authResult.deniedBy ?? 'policy not satisfied';
     detach(audit?.writer.writeAuthorityFail(auditCtx, { reason }), 'authority-fail');
-    const error = authorization.hidden ? unknownActionError(entry.op.operationId) : `authority denied: ${reason}`;
-    return { ok: false, status: 0, error };
+    return failed(authorization.hidden ? unknownActionError(entry.op.operationId) : `authority denied: ${reason}`);
   }
   detach(audit?.writer.writeAuthorityPass(auditCtx), 'authority-pass');
 
-  // 2) Compile (cached) input/output schemas, then validate input strictly.
-  const schemas = getCompiledOpSchemas(entry.op);
-  const inputParse = schemas.input.safeParse(effectiveInput);
-  if (!inputParse.success) {
-    const error = `input validation failed: ${formatZodIssues(inputParse.error.issues)}`;
-    detach(audit?.writer.writeHttpCallFailure(auditCtx, { status: 0, error }), 'http-call-failure');
-    return { ok: false, status: 0, error };
-  }
-  const validInput = inputParse.data as Record<string, unknown>;
+  // The texts of the credentials in the service's URL, and of the request's, once it has any.
+  const urlCredentials = userInfoTextsOf(entry.service.baseUrl);
+  let credentials = urlCredentials;
+  const auditFailure = (status: number, error: unknown): void =>
+    detach(audit?.writer.writeHttpCallFailure(auditCtx, { status, error }), 'http-call-failure');
+
+  // The one way out for a result from here on, whatever ended the call: the audit records what the caller gets, and a
+  // failure of any kind repeats no credential to either of them.
+  const end = (result: SkillActionResult): SkillActionResult => {
+    if (result.ok) {
+      const { status, data: output = null } = result;
+      detach(audit?.writer.writeHttpCallSuccess(auditCtx, { status, output }), 'http-call-success');
+      return result;
+    }
+    const failure = withoutCredentials(result, credentials);
+    auditFailure(failure.status, failure.error ?? `http call failed with status ${failure.status}`);
+    return failure;
+  };
+
+  // 2) An input the operation's schema refuses sends nothing.
+  if (callInput.problem !== undefined) return end(failed(`input validation failed: ${callInput.problem}`));
 
   // 3) An action the `confirm` option names asks the user before its request; a refusal sends nothing.
   const decision = needsConfirmation(config.confirm, listings)
-    ? await deps.confirmAction({ entry, input: validInput })
+    ? await deps.confirmAction({ entry, input: callInput.values })
     : NO_CONFIRMATION_REQUIRED;
-  const decidedAuditCtx = { ...auditCtx, confirmation: decision.confirmation };
-  if ('refusal' in decision) {
-    const error = decision.refusal;
-    detach(audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: 0, error }), 'http-call-failure');
-    return { ok: false, status: 0, error };
-  }
+  auditCtx = { ...auditCtx, confirmation: decision.confirmation };
+  if ('refusal' in decision) return end(failed(decision.refusal));
 
   // 4) Allowed hosts: ONLY the single service this op is bound to (B3).
   //    The credential injected below is the op's per-service vault credential;
@@ -236,60 +309,25 @@ export async function executeSkillAction(args: {
   };
 
   // 5) Execute the outbound call.
-  let result: Awaited<ReturnType<typeof executeOperation>>;
+  let answer: ExecutionResult;
   try {
-    result = await executeOperation({
+    answer = await executeOperation({
       entry,
       bundleId: entry.bundleId,
-      input: validInput,
+      input: callInput.values,
       authInfo,
       signal,
+      onCredentials: (context) => {
+        credentials = [...urlCredentials, ...credentialTextsOf(context)];
+      },
       deps: runtimeDeps,
     });
   } catch (e) {
-    detach(audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: 0, error: e }), 'http-call-failure');
-    throw e;
-  }
-  if (!result.ok) {
-    detach(
-      audit?.writer.writeHttpCallFailure(decidedAuditCtx, {
-        status: result.status,
-        error: result.error ?? `http call failed with status ${result.status}`,
-      }),
-      'http-call-failure',
-    );
+    const error = errorWithoutCredentials(e, credentials);
+    auditFailure(0, error);
+    throw error;
   }
 
-  // 6) Validate JSON response against the op's output schema; the audit records the outcome the caller gets.
-  const isJsonResponse = (result.contentType ?? '').toLowerCase().includes('application/json');
-  if (result.ok && isJsonResponse && result.data !== undefined && result.data !== null) {
-    const outputParse = schemas.output.safeParse(result.data);
-    if (!outputParse.success) {
-      const error = `upstream response failed output schema: ${formatZodIssues(outputParse.error.issues)}`;
-      detach(
-        audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: result.status, error }),
-        'http-call-failure',
-      );
-      return {
-        ok: false,
-        status: result.status,
-        ...(result.contentType ? { contentType: result.contentType } : {}),
-        error,
-      };
-    }
-  }
-  if (result.ok) {
-    detach(
-      audit?.writer.writeHttpCallSuccess(decidedAuditCtx, { status: result.status, output: result.data ?? null }),
-      'http-call-success',
-    );
-  }
-
-  return {
-    ok: result.ok,
-    status: result.status,
-    ...(result.data !== undefined && result.data !== null ? { data: result.data } : {}),
-    ...(result.contentType ? { contentType: result.contentType } : {}),
-    ...(result.error ? { error: result.error } : {}),
-  };
+  // 6) Validate a JSON answer against the op's output schema.
+  return end(actionResultOf(entry, answer));
 }

@@ -1117,6 +1117,9 @@ export { tenantOf } from '@frontmcp/auth';
 // The signed-in caller with its issuer and tenant, for plugins that keep state per caller
 export { principalScopeIdentity } from './auth/session-scope-identity';
 
+// Whether two auth infos name two different signed-in callers, for plugins that keep state per caller
+export { isOtherCaller } from './context/request-owner';
+
 // The changes to callers' kept authProviders credentials, which a plugin can listen to
 export { CREDENTIAL_CHANGES, CredentialChanges } from './auth/vault/credential-changes';
 export type {
