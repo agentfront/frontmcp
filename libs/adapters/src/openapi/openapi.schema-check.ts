@@ -417,6 +417,20 @@ export function declaredPropertyNames(document: unknown, schema: unknown): strin
   );
 }
 
+/** Whether a type that a schema of the document, or one it applies to the same value, names is a list or an object. */
+export function takesSeveralValues(document: unknown, schema: unknown): boolean {
+  return [...schemasOfSameValue(document, schema)].some(({ type }) =>
+    [type].flat().some((name) => name === 'array' || name === 'object'),
+  );
+}
+
+/** The defaults that a schema of the document, and those it applies to the same value, give. */
+export function declaredDefaults(document: unknown, schema: unknown): unknown[] {
+  return [...schemasOfSameValue(document, schema)].flatMap((part) =>
+    part['default'] === undefined ? [] : [part['default']],
+  );
+}
+
 /** Whether `null` has the type, and is one of the listed values, of a schema and of those it applies to the same value. */
 function takesNull(document: unknown, schema: unknown, known = new Map<unknown, boolean>()): boolean {
   if (!isRecord(schema)) return schema !== false;
