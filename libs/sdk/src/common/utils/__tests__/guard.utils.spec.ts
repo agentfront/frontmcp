@@ -84,6 +84,7 @@ describe('buildPartitionContext', () => {
     const without = buildPartitionContext({ sessionId: 's', authInfo: { clientId: 'user-1' } });
 
     expect(withTenant?.tenant).toBe('acme');
+    expect(withTenant?.sessionId).toBe(resolvePartitionKey('caller', withTenant));
     expect(without).toEqual({ sessionId: 'user:user-1', clientIp: undefined, userId: 'user-1' });
     expect(without).not.toHaveProperty('tenant');
   });

@@ -9,7 +9,7 @@ A partition key determines how requests are grouped into buckets. Built-in strat
 | Strategy    | Key Source                                         | Fallback                                   |
 | ----------- | -------------------------------------------------- | ------------------------------------------ |
 | `'global'`  | Returns the literal string `'global'`              | --                                         |
-| `'ip'`      | `context.clientIp`                                 | `'unknown-ip'`                             |
+| `'ip'`      | `context.clientIp`                                 | as `'caller'`, then `'ip:unresolved'`      |
 | `'session'` | `context.sessionId`                                | -- (always present)                        |
 | `'userId'`  | `context.userId` (with `context.tenant`, when set) | `context.clientIp`, or `'anonymous'`       |
 | `'tenant'`  | `context.tenant`                                   | `'no-tenant'`                              |

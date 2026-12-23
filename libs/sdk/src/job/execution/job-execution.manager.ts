@@ -1625,8 +1625,11 @@ function currentPid(): number {
 }
 
 /** The caller a detached run counts for: its owner, or the session of a caller without a subject; none for a trigger. */
-function callerKeyOf(record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'sessionId'>): string | undefined {
-  if (record.ownerSub) return `owner:${record.ownerIss ?? ''}#${record.ownerSub}`;
+function callerKeyOf(
+  record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant' | 'sessionId'>,
+): string | undefined {
+  const { ownerIss, ownerTenant, ownerSub } = record;
+  if (ownerSub) return `owner:${JSON.stringify([ownerIss, ownerTenant, ownerSub])}`;
   const sessionId = callerSessionOf(record.sessionId);
   return sessionId ? `session:${sessionId}` : undefined;
 }

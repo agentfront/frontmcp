@@ -2,6 +2,7 @@ import { isAnonymousSubject, isAuthPrincipal, qualifiedSubject, tenantOf } from 
 import {
   ConcurrencyLimitError,
   GuardStorageUnavailableError,
+  resolvePartitionKey,
   type ConcurrencyConfig,
   type GuardManager,
   type PartitionKey,
@@ -64,7 +65,7 @@ export interface PartitionSource {
  * Only a session the server verified is a partition: the client picks the `mcp-session-id`
  * it sends, and a request without one gets a per-request placeholder (`anon:…`), so keying on
  * either would give each request a fresh budget. Other requests fall back to the signed-in
- * user, or to one shared `anonymous` partition. An anonymous subject is never a user id. A user of another issuer
+ * user of its tenant, or to one shared `anonymous` partition. An anonymous subject is never a user id. A user of another issuer
  * than the server's own is `issuer-principal:<issuer>:<sub>`, since its subject is unique only within that issuer, and
  * so is every user of a server whose apps sign users in in more than one way.
  * The caller's tenant (`auth.tenant`) is given when its token names one, and the grant entry when this server issued
@@ -76,14 +77,14 @@ export function buildPartitionContext(source: PartitionSource | undefined): Part
   const userId = isAnonymousSubject(clientId)
     ? undefined
     : qualifiedSubject(String(clientId), { issuer: keptIssuerOf(source.authInfo) });
-  const callerKey = userId ? `user:${userId}` : 'anonymous';
   const tenant = tenantOf(source.authInfo);
+  const user = { userId, ...(tenant !== undefined && { tenant }) };
+  const callerKey = userId ? resolvePartitionKey('caller', { sessionId: 'anonymous', ...user }) : 'anonymous';
   const grantEntry = grantEntryOf(source.authInfo?.extra?.principal);
   return {
     sessionId: verifiedSessionOf(source) ?? callerKey,
     clientIp: source.metadata?.clientIp,
-    userId,
-    ...(tenant !== undefined && { tenant }),
+    ...user,
     ...(grantEntry !== undefined && { grantEntry }),
   };
 }
