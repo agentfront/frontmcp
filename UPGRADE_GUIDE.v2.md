@@ -244,7 +244,7 @@ Find the entries of an area:
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                               |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219          |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228                                                                                                             |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223                                                                                                                                                                   |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
@@ -2688,6 +2688,27 @@ whole answer leaves it out, as the property is not enumerable.
 
 **Verify:** a tool call without its credential asks the client to open the connect page, the message names a code such
 as `K7QM-2XRA`, and the page takes a value with that code. The startup log has no warning on confirmation codes.
+
+#### BC2-229: The refresh tokens of a sign-in end 90 days after it
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-229-the-refresh-tokens-of-a-sign-in-end-90-days-after-it)
+
+**Applies when:** the server is in `local` or `remote` mode, and a client keeps one sign-in going by refreshing it, or
+code reads or sets `auth_time`, or builds the records of an `AuthorizationStore`:
+
+```bash
+rg -n "mode:\s*['\"](local|remote)|auth_time|authTime|createRefreshTokenRecord|createCodeRecord" -g '!node_modules'
+```
+
+**Change:** nothing for MCP clients, which start a sign-in when a refresh answers `400 invalid_grant`: tell users that
+they sign in at least every 90 days. Move a client that runs unattended from a person's refresh token to the
+`client_credentials` grant or `auth.assertionGrants`. Return an `auth_time` from `authenticate()` only as a number of
+seconds that is not later than the sign-in, such as the time of an earlier sign-in at your identity provider. A tool
+that asks for a recent sign-in treats a missing `authTime` as not recent: tokens refreshed from a refresh token of 1.x
+have none until the user signs in again, nor do those of a remote provider that sends no `auth_time`.
+
+**Verify:** the access tokens of a new sign-in carry `auth_time` in local mode, and in remote mode when the provider
+sends it, and it stays the same after a refresh.
 
 #### BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 

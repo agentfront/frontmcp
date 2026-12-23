@@ -172,8 +172,8 @@ export interface ProviderConfig {
 
   /**
    * Remote mode: the claims of the provider's id_token or userinfo to add to the token FrontMCP mints, beside
-   * `sub`, `email` and `name`: a list adds each under its own name, a record maps a provider claim to the name it
-   * gets (`{ roles: 'idp_roles' }`). A name FrontMCP sets itself is never overwritten. Unset, no other claim is
+   * `sub`, `email`, `name` and `auth_time`: a list adds each under its own name, a record maps a provider claim to the
+   * name it gets (`{ roles: 'idp_roles' }`). A name FrontMCP sets itself is never overwritten. Unset, no other claim is
    * added, so identity-provider data stays out of FrontMCP's tokens unless listed. Ignored in transparent mode.
    * @default none
    */

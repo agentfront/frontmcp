@@ -3620,6 +3620,29 @@ auth: { mode: 'local', connect: { requireSignedInBrowser: false, confirmationCod
 
 **Automatic fix:** no
 
+## BC2-229: The refresh tokens of a sign-in end 90 days after it
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x each refresh in `local` and `remote` mode returns a refresh token that lasts 30 days, however long ago the user signed in. In 2.0 the refresh tokens of one sign-in end 90 days after it: each one still lasts 30 days, and none lasts longer than its grant. A refresh after that answers `400 invalid_grant`, as for any expired refresh token, and an MCP client then starts a sign-in, which starts a new grant. An app added without a sign-in (`incrementalAuth`, in the browser its user signed in with or with `requireSignIn: false`) stays in the grant it adds to, and its link asks for a sign-in once that grant has ended. A refresh token stored before the upgrade counts from when it was issued, so no user signs in again because of the upgrade. New: the access tokens of a sign-in name when the user signed in as `auth_time` (epoch seconds, RFC 9068), which `this.auth.principal.authTime` reads, where the server knows it. In `local` mode that is the sign-in on this server, or the `auth_time` among the `claims` of `authenticate()` when it is a number and not later. In `remote` mode, and where a linked provider names the user, it is the provider's `auth_time` (ID token or userinfo), without `forwardClaims`; a provider that sends none leaves the claim out. The tokens refreshed from a refresh token of 1.x have no `auth_time` until the user signs in again. An earlier `auth_time` does not shorten the grant, whose own start the tokens name in `frontmcp_grant_start`, a claim only the server writes. From `@frontmcp/auth`: `GRANT_MAX_AGE_MS`, `grantEndsAt()`, `grantTimesOf()` and `GrantTimes`, as `grantTimes` on the code and refresh token records. Unchanged: an access token lasts an hour, also one issued just before its grant ends; the tokens of `client_credentials` and of `assertionGrants`, which have no refresh token; the tokens of an upstream provider. To change: nothing for a client that starts a sign-in on `invalid_grant`. A client that runs unattended uses the `client_credentials` grant or `auth.assertionGrants` instead of a person's refresh token.
+
+**Before:**
+
+```typescript
+// 1.x: refreshed every 25 days, a sign-in of January 1 lasts on
+POST /oauth/token  grant_type=refresh_token   // January 26, February 20, March 17, April 11, ...: 200
+```
+
+**After:**
+
+```typescript
+// 2.0: the grant of a sign-in of January 1 ends on April 1
+POST /oauth/token  grant_type=refresh_token   // January 26, February 20, March 17: 200
+POST /oauth/token  grant_type=refresh_token   // April 11: 400 invalid_grant, and the client starts a sign-in
+```
+
+**Automatic fix:** no
+
 ## BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 
 **Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low

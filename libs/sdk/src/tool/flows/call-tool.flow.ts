@@ -2,6 +2,7 @@
 import {
   AuthorityDeniedError,
   credentialUserOwner,
+  grantTimesOfToken,
   resolveRequiredScopes,
   signInClaimsOf,
   signIncrementalAuthTicket,
@@ -1130,6 +1131,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const owner = credentialUserOwner(principalOfAuthInfo(sub, authInfo, auth.userStoreIssuer));
     const principal = (authInfo?.extra as { principal?: { clientId?: unknown } } | undefined)?.principal;
     const clientId = typeof principal?.clientId === 'string' && principal.clientId ? principal.clientId : undefined;
+    const grantTimes = grantTimesOfToken(user as Record<string, unknown>);
 
     return signIncrementalAuthTicket(
       {
@@ -1145,6 +1147,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         ...(typeof user.email === 'string' ? { email: user.email } : {}),
         ...(typeof user.name === 'string' ? { name: user.name } : {}),
         claims: signInClaimsOf(user as Record<string, unknown>),
+        ...(grantTimes && { grantTimes }),
       },
       secret,
     );

@@ -220,6 +220,18 @@ describe('federated-auth.session', () => {
       }
     });
 
+    it('should keep the times of its grant, also through a round-trip, and omit them when they are not given', () => {
+      const store = new InMemoryFederatedAuthSessionStore();
+      const grantTimes = { startedAt: 1_700_000_000_000 };
+      const params = { ...makeCreateParams(), grantTimes };
+
+      for (const session of [createFederatedAuthSession(params), store.createSession(params)]) {
+        expect(fromSessionRecord(toSessionRecord(session)).grantTimes).toEqual(grantTimes);
+      }
+      expect(createFederatedAuthSession(makeCreateParams())).not.toHaveProperty('grantTimes');
+      store.dispose();
+    });
+
     it('should create a session with custom TTL', () => {
       const params = makeCreateParams();
       const ttlMs = 5 * 60 * 1000;

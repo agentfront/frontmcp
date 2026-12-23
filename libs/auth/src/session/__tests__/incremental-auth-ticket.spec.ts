@@ -77,6 +77,19 @@ describe('signIncrementalAuthTicket / verifyIncrementalAuthTicket', () => {
     expect(verifyIncrementalAuthTicket(unknown, SECRET)).toBeNull();
   });
 
+  it('carries the times of the grant it expands, and omits them when they are not known', () => {
+    const signed = (grantTimes: unknown) =>
+      signIncrementalAuthTicket({ sub: 'u', appId: 'B', grantTimes: grantTimes as never }, SECRET);
+    const times = { startedAt: 1_700_000_000_000, signedInAt: 1_690_000_000_000 };
+
+    expect(verifyIncrementalAuthTicket(signed(times), SECRET)?.grantTimes).toEqual(times);
+    expect(verifyIncrementalAuthTicket(signed({ startedAt: 1 }), SECRET)?.grantTimes).toEqual({ startedAt: 1 });
+    expect(verifyIncrementalAuthTicket(signed(undefined), SECRET)).not.toHaveProperty('grantTimes');
+    for (const notTimes of ['today', null, {}, { startedAt: 'today' }, { startedAt: 1, signedInAt: 'today' }]) {
+      expect(verifyIncrementalAuthTicket(signed(notTimes), SECRET)).toBeNull();
+    }
+  });
+
   it('marks the ticket with its kind, and refuses a payload signed with the secret that is not a ticket', () => {
     const token = signIncrementalAuthTicket({ sub: 'u', appId: 'B' }, SECRET);
     const unmarked = Buffer.from(
