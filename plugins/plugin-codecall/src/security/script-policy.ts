@@ -6,6 +6,7 @@ import {
   JSAstValidator,
   UnknownGlobalRule,
   ValidationSeverity,
+  type ValidationConfig,
   type ValidationContext,
   type ValidationIssue,
   type ValidationRule,
@@ -27,23 +28,20 @@ interface AstNode {
   [key: string]: unknown;
 }
 
-const AGENTSCRIPT_PARSE_OPTIONS = {
+/** The parses the sandbox tries, in its order: a script, a module, then the body of an async function. */
+const PARSE_ATTEMPTS = [
+  { wrap: (code: string) => code, sourceType: 'script', lineOffset: 0 },
+  { wrap: (code: string) => code, sourceType: 'module', lineOffset: 0 },
+  { wrap: (code: string) => `async function __temp__() {\n${code}\n}`, sourceType: 'script', lineOffset: 1 },
+] as const;
+
+/** How the sandbox's analysis of a script, which the rules of `review` read, parses it. */
+const ANALYSIS_PARSE_OPTIONS = {
   ecmaVersion: 'latest',
   sourceType: 'script',
   allowReturnOutsideFunction: true,
   allowAwaitOutsideFunction: true,
 } as const;
-
-/** The parses the sandbox tries, in its order: a script, a module, then the body of an async function. */
-const PARSE_ATTEMPTS = [
-  { wrap: (code: string) => code, parseOptions: AGENTSCRIPT_PARSE_OPTIONS, lineOffset: 0 },
-  { wrap: (code: string) => code, parseOptions: { ...AGENTSCRIPT_PARSE_OPTIONS, sourceType: 'module' }, lineOffset: 0 },
-  {
-    wrap: (code: string) => `async function __temp__() {\n${code}\n}`,
-    parseOptions: AGENTSCRIPT_PARSE_OPTIONS,
-    lineOffset: 1,
-  },
-] as const;
 
 const NON_REFERENCE_KEYS = new Set(['type', 'loc', 'start', 'end', 'range', 'label']);
 
@@ -193,27 +191,49 @@ function scriptPolicyRules(options: ScriptPolicyOptions): ValidationRule[] {
   return rules;
 }
 
+/** Parses with the sandbox's own parser, which the plugin's `acorn` may differ from, and checks the rules given. */
+async function readScript(
+  code: string,
+  parseOptions: NonNullable<ValidationConfig['parseOptions']>,
+  rules: ValidationRule[] = [],
+) {
+  const tokenPlaces: string[] = [];
+  const { parseError, issues } = await new JSAstValidator(rules).validate(code, {
+    parseOptions: { ...parseOptions, onToken: ({ start, end }) => tokenPlaces.push(`${start}-${end}`) },
+    preScan: { enabled: false },
+  });
+  return parseError ? undefined : { issues, tokenPlaces: tokenPlaces.join() };
+}
+
+const READ_TWO_WAYS: ValidationIssue = {
+  code: 'AMBIGUOUS_SYNTAX',
+  severity: ValidationSeverity.ERROR,
+  message:
+    'The script can be read in two ways: write a comment with // and not with <!--, ' +
+    'put spaces between operators (a < !--b), and give no variable the name await',
+};
+
 /**
  * The places a script uses a loop `vm.allowLoops: false` turns off, a global `vm.disabledBuiltins` or
  * `vm.disabledGlobals` lists, `console` without `vm.allowConsole: true`, `Reflect`, `Proxy` or `globalThis`, or a
  * global the sandbox doesn't have (`Set`, `Promise`, ...), in the script's own lines. The sandbox takes no option for
  * the first three and has no advice for the last, so CodeCall checks before it runs the script, parsing it the way the
  * sandbox does. A script none of those parses accept is left to the sandbox, which fails on the same parse and reports
- * the syntax error.
+ * the syntax error. A script the sandbox runs as a module and its analysis reads with other tokens, as after `<!--`,
+ * which starts no comment in a module, is refused as a whole.
  */
 export async function findScriptPolicyIssues(code: string, options: ScriptPolicyOptions): Promise<ValidationIssue[]> {
-  const validator = new JSAstValidator(scriptPolicyRules(options));
-  for (const attempt of PARSE_ATTEMPTS) {
-    const result = await validator.validate(attempt.wrap(code), {
-      parseOptions: attempt.parseOptions,
-      preScan: { enabled: false },
-    });
-    if (result.parseError) continue;
-    return result.issues.map((issue) =>
-      issue.location && attempt.lineOffset > 0
-        ? { ...issue, location: { ...issue.location, line: issue.location.line - attempt.lineOffset } }
-        : issue,
-    );
+  const rules = scriptPolicyRules(options);
+  for (const { wrap, sourceType, lineOffset } of PARSE_ATTEMPTS) {
+    const run = await readScript(wrap(code), { ecmaVersion: 'latest', sourceType }, rules);
+    if (!run) continue;
+    if (lineOffset > 0) {
+      return run.issues.map((issue) =>
+        issue.location ? { ...issue, location: { ...issue.location, line: issue.location.line - lineOffset } } : issue,
+      );
+    }
+    const analyzed = await readScript(code, ANALYSIS_PARSE_OPTIONS);
+    return analyzed && analyzed.tokenPlaces !== run.tokenPlaces ? [READ_TWO_WAYS] : run.issues;
   }
   return [];
 }

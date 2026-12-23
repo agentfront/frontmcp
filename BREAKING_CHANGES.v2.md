@@ -5279,6 +5279,31 @@ return Object.keys(reports); // ['read']
 
 **Automatic fix:** no
 
+## BC2-305: CodeCall refuses a script in which `<!--` can be read in two ways
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+JavaScript reads `<!--` as the start of a comment in a script, and as the operators `<`, `!` and `--` in a module, which is what a script with a top-level `await` and no top-level `return` is read as. In 2.0 `codecall.execute` refuses a script whose tokens differ between the two readings before it runs, with the status `illegal_access`. A script with `<!--` in a string, a template or a comment runs, and so does one that has it as a comment and a top-level `return`. To change: write a comment with `//`, and put spaces between the operators.
+
+**Before:**
+
+<!-- prettier-ignore -->
+```typescript
+// 1.x: runs
+const list = await callTool('users.list', {});
+const less = one <!--two;
+```
+
+**After:**
+
+```typescript
+// 2.0: { status: 'illegal_access' }, AMBIGUOUS_SYNTAX: The script can be read in two ways: ...
+// write the operators with spaces between them, and a comment with //
+const less = one < !--two;
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low

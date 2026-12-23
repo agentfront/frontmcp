@@ -2300,6 +2300,17 @@
     "migration": "A tool named `<namespace>.<method>` is a method of that namespace in a script. In 1.x that was every tool the CodeCall policy allows. In 2.0 a tool that the caller's `authorities`, its `enabled` or its `availableWhen` keeps from the caller is left out, as `codecall.search`, `codecall.describe` and `getTool()` leave it out, and a namespace with no other tool does not exist. `codecall.invoke` and a script's `callTool()` answer for a tool the caller's authorities hide as for a name that reaches no tool (`ACCESS_DENIED` in a script), as BC2-030 does for `tools/call`; its call flow and hooks don't run. Where `authorities.scopeMapping` names the scopes that would grant the tool, the answer stays the refusal. To change: a script calls a tool whose rule reads its arguments by its name, `callTool('reports.publish', { id })`, not as a method (with `review`, the `availability` rule denies such a tool), and a client that looks for `Access denied` handles both answers."
   },
   {
+    "id": "BC2-305",
+    "title": "CodeCall refuses a script in which `<!--` can be read in two ways",
+    "package": "@frontmcp/plugin-codecall",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: runs\nconst list = await callTool('users.list', {});\nconst less = one <!--two;",
+    "new": "// 2.0: { status: 'illegal_access' }, AMBIGUOUS_SYNTAX: The script can be read in two ways: ...\n// write the operators with spaces between them, and a comment with //\nconst less = one < !--two;",
+    "migration": "JavaScript reads `<!--` as the start of a comment in a script, and as the operators `<`, `!` and `--` in a module, which is what a script with a top-level `await` and no top-level `return` is read as. In 2.0 `codecall.execute` refuses a script whose tokens differ between the two readings before it runs, with the status `illegal_access`. A script with `<!--` in a string, a template or a comment runs, and so does one that has it as a comment and a top-level `return`. To change: write a comment with `//`, and put spaces between the operators."
+  },
+  {
     "id": "BC2-310",
     "title": "The structured log writes an object as JSON does",
     "package": "@frontmcp/observability, @frontmcp/utils",

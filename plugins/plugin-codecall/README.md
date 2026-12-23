@@ -164,6 +164,9 @@ CodeCallPlugin.init({
 - **Script time and calls.** Under the default `secure` preset, a script times out after 3.5 seconds (`vm.timeoutMs`)
   and may call tools up to 5,000 times (`vm.maxToolCalls`). Loops are limited to `for…of`, and `for (…; …; …)` with
   `vm.allowLoops: true`. The other presets set other limits.
+- **`<!--` in code.** JavaScript reads `<!--` as a comment or as operators, depending on the rest of the script. A
+  script that reads differently with a top-level `await` is refused with `illegal_access` (`AMBIGUOUS_SYNTAX`): write a
+  comment with `//`, and operators with spaces between them (`a < !--b`). `<!--` in a string or a comment is fine.
 - **`vm.maxSteps`, the old name of `vm.maxToolCalls`, is removed in 2.0 (BC2-184).** A config that sets it is refused
   when the plugin starts; `frontmcp upgrade` renames it. `vm.maxToolCalls` must be an integer from 1 to 100,000.
 - **Calls to one tool.** More than `vm.rapidEnumerationThreshold` calls (default 30) to one tool within about 2

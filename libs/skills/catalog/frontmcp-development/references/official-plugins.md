@@ -159,7 +159,8 @@ no effect. The `codecall.execute` description is written from the effective
 `vm.disabledBuiltins` and `vm.disabledGlobals` refuse a script that refers to a listed global (`illegal_access`,
 `JSON is disabled by vm.disabledGlobals`); they add to what the sandbox already refuses (up to 1.9.2 they were
 ignored). A script that names `Reflect`, `Proxy` or `globalThis` is refused in every configuration, whatever these
-lists hold (`Reflect is not available in CodeCall scripts`). Every loop that runs more than 10,000 times ends with
+lists hold (`Reflect is not available in CodeCall scripts`). So is one where `<!--` is a comment or an operator depending
+on the rest of the script (`AMBIGUOUS_SYNTAX`): comments start with `//`; `<!--` in a string is fine. Every loop that runs more than 10,000 times ends with
 `Maximum iteration limit exceeded (10000). This limit prevents infinite loops.`
 
 `vm.maxToolCalls` caps the tool calls of one script (`callTool()`, namespace methods and `parallel()` calls alike), an
