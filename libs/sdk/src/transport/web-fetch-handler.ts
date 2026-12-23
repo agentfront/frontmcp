@@ -113,14 +113,16 @@ export type WebFetchHandler = (request: Request, ctx?: FetchHandlerCtx, env?: un
 /**
  * Routes an MCP request to a stateful session host (a Cloudflare Durable Object)
  * instead of handling it statelessly. Receives the per-request `env` (for the DO
- * binding). Returns a `Response` when it routed the request, or `undefined` to
- * fall through to stateless handling (e.g. the binding isn't present).
+ * binding). Returns a `Response` when it routed the request, a transport for
+ * the `http:request` flow to hand the request to once it admitted the caller
+ * (see `openHostedSession`), or `undefined` to fall through to stateless
+ * handling (e.g. the binding isn't present).
  */
 export type WebFetchSessionRouter = (
   request: Request,
   env: unknown,
   ctx?: FetchHandlerCtx,
-) => Promise<Response | undefined>;
+) => Promise<Response | WebStandardMcpPair | undefined>;
 
 /**
  * CORS for the web-fetch adapter — the transport-level analog of the Express
@@ -489,19 +491,18 @@ function buildWebFetchHandler(
     // output. We render whatever normalized output the flow emits (a 401 from
     // the auth stage, the MCP response, etc.) to a Web `Response`.
     // Stateful sessions: offer the request to the Durable Object session router
-    // first. If it routed (returned a Response), use it; otherwise fall through
-    // to stateless handling. A browser opening the MCP URL needs no session of its own.
+    // first. If it routed (returned a Response), use it; otherwise run the flow
+    // here, on the router's transport or statelessly. A browser opening the MCP
+    // URL needs no session of its own.
     const opensLandingPage = isLandingPageRequest(scope, {
       method: request.method,
       path: url.pathname,
       accept: request.headers.get('accept'),
     });
-    if (options.sessionRouter && !opensLandingPage) {
-      const routed = await options.sessionRouter(request, env, ctx);
-      if (routed) return withCors(routed, request);
-    }
+    const routed = opensLandingPage ? undefined : await options.sessionRouter?.(request, env, ctx);
+    if (routed && !('transport' in routed)) return withCors(routed, request);
 
-    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env });
+    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env, persistent: routed });
     // `next`/`handled`/no-output means no MCP handler claimed the request.
     return withCors(rendered ?? Response.json({ error: 'Not Found' }, { status: 404 }), request);
   };
@@ -632,15 +633,17 @@ async function enforceBodyLimit(
  * and the Durable Object session host (which passes its `persistent` transport
  * so the GET notification stream + server push work). Returns `undefined` when
  * the flow produced no response (`next`/`handled`) — the caller decides the
- * fallback (typically 404).
+ * fallback (typically 404). `isProofClaimed` says that the host which handed the
+ * request on has claimed its DPoP proof.
  */
 export async function runHttpRequestFlowWeb(
   scope: Scope,
   request: Request,
-  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair } = {},
+  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair; isProofClaimed?: boolean } = {},
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
   const serverRequest = await toServerRequest(request, url, opts.ctx, opts.persistent, opts.env);
+  if (opts.isProofClaimed) serverRequest[ServerRequestTokens.proofClaimed] = true;
   let output: HttpOutput | undefined;
   try {
     // One request at a time in a browser build without AsyncContext (a no-op on Node and Workers).

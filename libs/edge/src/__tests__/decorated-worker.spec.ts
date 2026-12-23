@@ -14,6 +14,7 @@ jest.mock('@frontmcp/sdk', () => {
     jest.requireActual('@frontmcp/sdk');
   return {
     applyProductionThrottle,
+    isHostedSessionId: (id: string) => id === 'session-1',
     FrontMcpInstance: {
       createFetchHandler: (...args: unknown[]) => createFetchHandler(...args),
       createForGraph: (...args: unknown[]) => createForGraph(...args),

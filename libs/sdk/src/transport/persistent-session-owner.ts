@@ -2,11 +2,10 @@
  * Who a persistent MCP session belongs to.
  *
  * A Durable Object (edge `createEdgeSessionDurableObject`) holds one persistent
- * server + transport per `mcp-session-id`. The id is chosen by the worker's
- * router (a plain id, not one `session:verify` can check against the caller's
- * token), so presenting it proves nothing about who is asking. The session
- * therefore belongs to the caller that first reached it, and the `http:request`
- * flow refuses anyone else (`checkPersistentSessionOwner`).
+ * server + transport per `mcp-session-id`. The server seals the id, which names
+ * a session and not a caller, so presenting it says nothing about who is asking.
+ * The session therefore belongs to the caller that first reached it, and the
+ * `http:request` flow refuses anyone else (`checkPersistentSessionOwner`).
  */
 import { isAnonymousSubject } from '@frontmcp/auth';
 import { sha256Hex } from '@frontmcp/utils';

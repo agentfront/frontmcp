@@ -3017,9 +3017,9 @@ rg -n "(App|app|Resource)\.remote\(" -g '!node_modules'
 
 **Verify:** `resources/list` names one resource for each URI, and `resources/read` answers with the content of the one you expect.
 
-#### BC2-258: Which session a full server releases
+#### BC2-258: Which session a full server releases, and which request opens one on a Worker
 
-**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-258-which-session-a-full-server-releases)
+**Package:** `@frontmcp/sdk, @frontmcp/edge` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-258-which-session-a-full-server-releases-and-which-request-opens-one-on-a-worker)
 
 **Applies when:** the server has an `auth` that signs users in, serves clients of a protocol before 2026-07-28, and reaches
 `transport.sessions.maxSessions` (10,000 by default):
@@ -3028,9 +3028,21 @@ rg -n "(App|app|Resource)\.remote\(" -g '!node_modules'
 rg -n "maxSessions|SESSION_LIMIT_REACHED" -g '!node_modules'
 ```
 
-**Change:** raise `maxSessions` when one user, such as a service account, keeps very many sessions open at once.
+or it runs on Cloudflare Workers with `sessions`:
 
-**Verify:** no `initialize` is answered `503` with `SESSION_LIMIT_REACHED` in the server's logs.
+```bash
+rg -n "sessions: \{|FRONTMCP_SESSIONS" -g '!node_modules'
+```
+
+**Change:** raise `maxSessions` when one user, such as a service account, keeps very many sessions open at once. On Workers, set the
+secret that session ids are encrypted with, in every auth mode, before the deploy. Clients then open new sessions, on the
+`404` their old ones get:
+
+```bash
+npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32
+```
+
+**Verify:** no `initialize` is answered `503` with `SESSION_LIMIT_REACHED`, or `500` with `SESSION_SECRET_REQUIRED`.
 
 #### BC2-259: An app with its own endpoint keeps its events under its own keys
 

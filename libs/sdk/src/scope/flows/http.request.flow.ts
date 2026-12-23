@@ -828,14 +828,13 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   /**
    * A Durable Object's persistent MCP session (the web-fetch request carries its
    * server + transport under {@link ServerRequestTokens.webTransport}) belongs to
-   * the caller that opened it. Its `mcp-session-id` is a plain id the worker's
-   * router chose, which `session:verify` cannot check against the caller's
-   * token, so the first request to reach the session claims it for its caller
-   * and any other caller is answered as MCP answers an unknown session (404),
-   * before the transport sees the request. The caller is its verified subject
-   * (and tenant, under `auth.tenant`), else its token; an anonymous caller
-   * without a token has neither, and the unguessable id is then the only
-   * credential, as for any anonymous session.
+   * the caller that opened it. Its `mcp-session-id` is sealed by the server and
+   * names a session, not a caller, so the first request to reach the session
+   * claims it for its caller and any other caller is answered as MCP answers an
+   * unknown session (404), before the transport sees the request. The caller is
+   * its verified subject (and tenant, under `auth.tenant`), else its token; an
+   * anonymous caller without a token has neither, and the unguessable id is then
+   * the only credential, as for any anonymous session.
    * The owner is also recorded in the session's owner store (a Durable Object's
    * storage), so an instance rebuilt after eviction keeps refusing strangers.
    * No-op outside that path.

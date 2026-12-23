@@ -12,6 +12,7 @@ import {
   isTransparentMode,
   normalizeEntryPrefix,
   normalizeScopeBase,
+  ServerRequestTokens,
   sessionIdSchema,
   StageHookOf,
   userClaimSchema,
@@ -877,7 +878,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
         expectedJkt: boundJkt,
         algorithms: dpop.algorithms,
         maxAgeSeconds: dpop.proofMaxAgeSeconds,
-        claimOnce: dpopClaimOnce(this.scope),
+        claimOnce: async (key, ttlMs) =>
+          (await dpopClaimOnce(this.scope)(key, ttlMs)) || request[ServerRequestTokens.proofClaimed] === true,
       });
     } catch (err) {
       if (!(err instanceof DpopProofError)) throw err;

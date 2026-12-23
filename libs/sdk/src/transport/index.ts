@@ -115,6 +115,7 @@ export type {
  * `handleWebFetch` stage and the Cloudflare DO session host.
  */
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './web-standard-mcp';
+export { isHostedSessionId, openHostedSession } from './hosted-session';
 export type { WebStandardMcpPair, RunWebStandardMcpOptions } from './web-standard-mcp';
 export type { PersistentSessionOwnerStore } from './persistent-session-owner';
 

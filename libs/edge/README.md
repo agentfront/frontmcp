@@ -58,7 +58,7 @@ What the handler does:
 
 ## Sessions in a Durable Object
 
-Without `sessions`, the Worker keeps no sessions: each request from a client on a protocol version before 2026-07-28 is served on its own (2026-07-28 needs no session). With `sessions: {}`, each session's requests go to a Durable Object named after the session id, which keeps that session's server and transport between requests. Export the class and bind it:
+Without `sessions`, the Worker keeps no sessions: each request from a client on a protocol version before 2026-07-28 is served on its own (2026-07-28 needs no session). With `sessions: {}`, each session's requests go to a Durable Object named after the session id, which keeps that session's server and transport between requests. An `initialize` that the Worker admits opens the session, under an id encrypted with `MCP_SESSION_SECRET`; the Worker answers a request with any other id `404` itself. Export the class and bind it:
 
 ```ts
 // src/worker.ts
@@ -93,7 +93,7 @@ tag = "v1"
 new_classes = ["FrontMcpSession"]
 ```
 
-If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions.
+If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. In production, sessions need `MCP_SESSION_SECRET` in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`.
 
 ## Stores on KV, D1 and Durable Objects
 
