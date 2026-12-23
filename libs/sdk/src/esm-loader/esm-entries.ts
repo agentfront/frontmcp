@@ -37,6 +37,7 @@ import { EsmCacheManager } from './esm-cache';
 import { type FrontMcpPackageManifest } from './esm-manifest';
 import { EsmModuleLoader, type EsmLoadResult } from './esm-module-loader';
 import { buildEsmPromptRecord, buildEsmResourceRecord, buildEsmToolRecord } from './factories/esm-record-builders';
+import { assertPackageAddress } from './package-address';
 import { type ParsedPackageSpecifier } from './package-specifier';
 
 /** The registry auth a `PackageLoader` resolves package versions with. */
@@ -70,6 +71,10 @@ export function createPackageModuleLoader(options: {
   importMap?: Record<string, string>;
   logger?: FrontMcpLogger;
 }): EsmModuleLoader {
+  for (const option of ['url', 'registryUrl'] as const) {
+    const address = options.loader?.[option];
+    if (address) assertPackageAddress(address, `loader.${option}`);
+  }
   return new EsmModuleLoader({
     cache: new EsmCacheManager({ maxAgeMs: options.cacheTTL }),
     registryAuth: registryAuthOf(options.loader),

@@ -16,6 +16,7 @@ import { EsmCacheError, EsmManifestInvalidError, EsmPackageLoadError } from '../
 import { resolveRegistryToken, type EsmRegistryAuth } from './esm-auth.types';
 import { type EsmCacheEntry, type EsmCacheManager } from './esm-cache';
 import { normalizeEsmExport, optionsNotLoaded, type FrontMcpPackageManifest } from './esm-manifest';
+import { fetchPackage } from './package-address';
 import {
   applyImportMap,
   buildEsmShUrl,
@@ -272,7 +273,7 @@ export class EsmModuleLoader {
 
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await fetchPackage(url, {
         headers: this.bundleHeaders(),
         signal: controller.signal,
       });
