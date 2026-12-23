@@ -63,6 +63,16 @@ function tokenizeGlob(pattern: string): GlobToken[] {
   return tokens;
 }
 
+/** The text every key a glob pattern matches starts with, for a backend that lists keys by prefix. */
+export function literalPrefixOf(pattern: string): string {
+  let prefix = '';
+  for (const token of tokenizeGlob(pattern)) {
+    if (token.kind !== 'literal') break;
+    prefix += token.char;
+  }
+  return prefix;
+}
+
 function matchesEverything(tokens: readonly GlobToken[]): boolean {
   return tokens.length === 0 || (tokens.length === 1 && tokens[0].kind === 'star');
 }
