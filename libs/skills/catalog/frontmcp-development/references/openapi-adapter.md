@@ -548,7 +548,7 @@ merely contain dots or encoded dots (`v1.2`, `...`, `%2e%2e`, `..%2Fadmin`) are 
 
 A path value cannot contain a slash or a backslash (`Path parameter 'id' of operation '…' cannot contain '/' or '\'`,
 the same `INVALID_PATH_PARAMETER`; earlier releases sent it as `%2F` or `%5C`). This holds for the text a value is
-sent as: a `default` of the spec, an array item, the JSON text of a parameter with a JSON media type. For an API
+sent as: a `default` of the spec, or the JSON text of a parameter with a JSON media type. For an API
 whose ids contain a slash (GitLab's `group/project`, a scoped npm name), set `allowPathSlashes: true` on that adapter:
 
 ```typescript
