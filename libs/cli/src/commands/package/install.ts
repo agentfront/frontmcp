@@ -275,9 +275,16 @@ const NPM_PROJECT_FILES = new Set([
   'node_modules',
 ]);
 
-/** The first part of `file`, as macOS and Windows match it: case, a `:` stream and trailing dots or spaces ignored. */
+/** Characters some file systems pass over in a file name, such as a zero-width space. */
+const IGNORED_IN_NAMES = /\p{Default_Ignorable_Code_Point}/gu;
+
+/**
+ * The first part of `file`, as the file systems of macOS and Windows can match it: letter case, forms of a letter
+ * (`ſ` is an `s`), characters without a width, a `:` stream and trailing dots or spaces ignored.
+ */
 function topLevelEntry(file: string): string {
-  let entry = path.normalize(file).split(path.sep)[0].split(':')[0].toLowerCase();
+  const [name] = path.normalize(file).split(path.sep)[0].split(':');
+  let entry = name.normalize('NFKC').replace(IGNORED_IN_NAMES, '').toLowerCase();
   while (entry.endsWith('.') || entry.endsWith(' ')) entry = entry.slice(0, -1);
   return entry;
 }
