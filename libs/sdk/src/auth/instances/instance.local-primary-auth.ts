@@ -1,5 +1,6 @@
 import {
   anonymousScopesOf,
+  asksForConnectCode,
   assertionGrantAudience,
   AssertionGrantIssuerNotPinnedError,
   AuthoritiesContextBuilder,
@@ -13,8 +14,11 @@ import {
   discoversRemoteEndpoints,
   DpopProofError,
   findAuthoritiesRuleProblems,
+  grantHasEnded,
   grantScopes,
   grantSubjectOf,
+  grantTimeClaims,
+  grantTimesOf,
   IdJagError,
   IdJagVerifier,
   incrementalAuthRequiresSignIn,
@@ -50,8 +54,10 @@ import {
   SUBJECT_ID_CLAIM,
   subjectIdIssuerOf,
   tokenStorageKeyHashSecret,
+  tokenTenantOf,
   tokenVerifyFailureOf,
   unforwardedTenantClaim,
+  UNLISTED_TENANT_MESSAGE,
   unverifiedLocalSignIn,
   vaultSecretFromEnv,
   verifyClientAssertion,
@@ -70,6 +76,8 @@ import {
   type FederatedAuthSessionStore,
   type GrantSubject,
   type GrantSubjectPolicy,
+  type GrantTimes,
+  type IdJagGrantEntry,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -81,6 +89,7 @@ import {
   type TokenRefreshCallback,
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
+  type TokenTenantOptions,
   type UnverifiedSignInOptions,
   type VerifyResult,
   type WagStore,
@@ -141,7 +150,8 @@ import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/w
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
-import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
+import { layoutScopeOf, userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
+import { noteUnboundConnectLinks } from '../vault/auth-providers.connect';
 import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';
 
 let wagModules: Promise<typeof import('../wag/wag-modules')> | undefined;
@@ -569,7 +579,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     } catch {
       config = { auth: this.options as AuthOptionsInput, apps: [] };
     }
-    return userStoreIssuerOf(config, this.scope.id, this.issuer);
+    return userStoreIssuerOf(config, layoutScopeOf(this.scope), this.issuer);
   }
 
   get credentialVault(): SessionCredentialVault | undefined {
@@ -735,6 +745,19 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** The other issuer that the `sub_id` of a token {@link verifyGatewayToken} accepted names; none for own users. */
   principalIssuerOf(verifiedClaims: Readonly<Record<string, unknown>>): string | undefined {
     return this.otherSubjectIssuer(subjectIdIssuerOf(verifiedClaims));
+  }
+
+  /**
+   * Whether the claims of a token of this server say whose user its person is. The token of an ID-JAG names the provider
+   * in `sub_id`, except where `subjects: 'server'` makes its people the server's own; one an earlier version issued
+   * names no provider, so without a `sub_id` the claims say it only when each `id-jag` entry's people are the own ones.
+   */
+  saysWhoseUser(claims: Readonly<Record<string, unknown>>): boolean {
+    if (claims['gty'] !== JWT_BEARER_GRANT_TYPE || subjectIdIssuerOf(claims) !== undefined) return true;
+    const entries = (this.assertionGrantsOptions?.issuers ?? []).filter((entry) => entry.profile === 'id-jag');
+    const isOwn = ({ subjects, issuer }: IdJagGrantEntry) =>
+      subjects === 'server' || this.otherSubjectIssuer(normalizeIssuer(issuer)) === undefined;
+    return entries.length > 0 && entries.every(isOwn);
   }
 
   /** Who named a stored grant's subject; a grant stored without it is read by mode (see the docs on upgrading). */
@@ -1367,14 +1390,27 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         vault: this.credentialVaultImpl,
         signingSecret,
         basePath,
+        asksForConnectCode: asksForConnectCode(this.options),
         userStoreIssuer: this.userStoreIssuer,
       }),
     );
+    this.noteUnboundCredentialLinks();
 
     // Install `this.credentials` on ExecutionContextBase (idempotent).
     installContextExtensions('credentials', [credentialsContextExtension]);
 
     this.logger.debug('SessionCredentialVault initialized; this.credentials enabled');
+  }
+
+  /** Says at startup what the links of the `this.credentials` page do where no signed-in browser binds them. */
+  private noteUnboundCredentialLinks(): void {
+    if (this.options.mode !== 'local' || this.requiresSignedInBrowser || !this.options.authenticate) return;
+    noteUnboundConnectLinks(
+      { option: 'auth.connect.confirmationCode', pages: 'The connect links of this.credentials' },
+      this.options.connect?.confirmationCode,
+      this.providers.getActiveScope().metadata,
+      this.logger,
+    );
   }
 
   /**
@@ -1663,8 +1699,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     dpopJkt?: string,
     /** The OAuth client the token is issued to (`client_id`, RFC 9068 §2.2). */
     clientId?: string,
+    /** When the grant started and its user signed in (`auth_time`, RFC 9068 §2.2.1). */
+    grantTimes?: GrantTimes,
   ): Promise<string> {
     const claims = this.accessTokenClaims(user, scopes, consentMetadata);
+    if (grantTimes) Object.assign(claims, grantTimeClaims(grantTimes, claims['auth_time']));
     if (dpopJkt !== undefined) claims['cnf'] = { jkt: dpopJkt };
     if (clientId !== undefined) claims['client_id'] = clientId;
 
@@ -1777,14 +1816,23 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
-    // A code issued before a namespace was reserved for workloads or clients is not redeemed for a person
-    if (this.isReservedPersonSubject(codeRecord.userSub)) {
-      this.logger.warn('Authorization code refused: its subject is in a reserved namespace');
+    // A code issued before a namespace was reserved for workloads or clients is not redeemed for a person, nor is one
+    // that adds an app to a grant which ended since
+    const grantEnded = grantHasEnded(grantTimesOf(codeRecord));
+    if (grantEnded || this.isReservedPersonSubject(codeRecord.userSub)) {
+      this.logger.warn(
+        `Authorization code refused: ${grantEnded ? 'its grant has ended' : 'its subject is in a reserved namespace'}`,
+      );
       await this.authorizationStore.deleteAuthorizationCode(code);
       if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {
         await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
       }
-      return { error: 'invalid_grant', error_description: 'Authorization code is invalid or expired' };
+      return {
+        error: 'invalid_grant',
+        error_description: grantEnded
+          ? 'Sign in again: the grant has ended'
+          : 'Authorization code is invalid or expired',
+      };
     }
 
     if (defaultAudience !== undefined && !isOwnResource(codeRecord.resource, defaultAudience)) {
@@ -1849,6 +1897,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       issuer,
       dpopJkt,
       codeRecord.clientId,
+      grantTimesOf(codeRecord),
     );
 
     // Migrate tokens from pending to real authorization ID (for federated auth)
@@ -1891,6 +1940,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       providerTokensId,
       clientAuthMethod: clientAuthMethodToRecord(codeRecord.clientAuthMethod, declared.authMethod),
       familyId: refreshTokenFamilyOfCode(code),
+      grantTimes: grantTimesOf(codeRecord),
       dpopJkt: isPublicClientAuth(declared.authMethod) ? dpopJkt : undefined,
     });
     await this.authorizationStore.storeRefreshToken(refreshTokenRecord);
@@ -2139,6 +2189,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       issuer,
       dpopJkt,
       tokenRecord.clientId,
+      grantTimesOf(tokenRecord),
     );
     // Provider tokens are copied to the new access token, and leave the old one only once the rotation succeeded.
     const sourceId = tokenRecord.providerTokensId;
@@ -2170,6 +2221,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       providerTokensId: copiedTo ?? sourceId,
       clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
       dpopJkt: tokenRecord.dpopJkt,
+      grantTimes: grantTimesOf(tokenRecord),
     });
     try {
       await this.authorizationStore.rotateRefreshToken(refreshToken, newRefreshRecord);
@@ -2587,8 +2639,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /**
    * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4): the client authenticates as
    * registered (a public client by its id alone), the ID-JAG is verified for it, and the access token names the
-   * ID-JAG's subject (after its entry's `subjectPrefix`), its client, and the ID-JAG's scopes within
-   * `allowedScopes`. Its audience is this server. No refresh token: the client presents the ID-JAG again (§4.4.3).
+   * ID-JAG's subject (after its entry's `subjectPrefix`) with the identity provider that named it (`sub_id`, unless its
+   * entry says that the subjects are this server's own), its client, and the ID-JAG's scopes within `allowedScopes`.
+   * Its audience is this server. No refresh token: the client presents the ID-JAG again (§4.4.3).
    */
   async issueIdJagToken(request: {
     clientId: string;
@@ -2641,9 +2694,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       ? assertedScopes.filter((scope) => request.requestedScopes.includes(scope))
       : assertedScopes;
 
-    const { SignJWT } = await loadJose();
-    const accessToken = await new SignJWT({
+    const tokenClaims = {
       sub: subject,
+      ...(entry.subjects !== 'server' && {
+        [SUBJECT_ID_CLAIM]: issuerSubjectIdentifier(normalizeIssuer(entry.issuer), subject),
+      }),
       client_id: request.clientId,
       gty: JWT_BEARER_GRANT_TYPE,
       scope: scopes.join(' '),
@@ -2652,7 +2707,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       ...(claims.tenant !== undefined && { tenant: claims.tenant }),
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
       ...issuingServerClaim(this.serverName),
-    })
+    };
+    const tenant = this.unlistedTenantOf(entry, { ...tokenClaims, iss: request.issuer, aud: request.audience });
+    if (tenant !== undefined) {
+      this.logger.warn(`Identity assertion refused at token endpoint: ${UNLISTED_TENANT_MESSAGE}`, {
+        issuer: entry.issuer,
+        tenant,
+      });
+      return { error: 'invalid_grant', error_description: new IdJagError('wrong_tenant').message };
+    }
+
+    const { SignJWT } = await loadJose();
+    const accessToken = await new SignJWT(tokenClaims)
       .setProtectedHeader(this.tokenKeys.protectedHeader())
       .setIssuedAt()
       .setIssuer(request.issuer)
@@ -2667,6 +2733,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       expires_in: this.accessTokenTtlSeconds,
       ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
     };
+  }
+
+  /**
+   * The tenant `auth.tenant` reads from the claims of an ID-JAG's access token, whichever claim it reads, when the
+   * provider of `entry` may not name it: an entry with `tenants` names those, and one without them none, unless its
+   * provider is the server's own. As for the `tenant` claim, `auth.issuerTenants` adds none.
+   */
+  private unlistedTenantOf(entry: IdJagGrantEntry, tokenClaims: Record<string, unknown>): string | undefined {
+    const provider = normalizeIssuer(entry.issuer);
+    const limited = entry.tenants === undefined ? this.otherSubjectIssuer(provider) : provider;
+    const { tenant } = this.options as TokenTenantOptions;
+    return tokenTenantOf(tokenClaims, { tenant, assertionGrants: { issuers: [entry] } }, limited).unlistedTenant;
   }
 
   /** Authenticate the client of a jwt-bearer request as registered: undefined when it may redeem an ID-JAG. */
@@ -2765,6 +2843,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     customClaims?: Record<string, unknown>;
     // How the client authenticates, recorded when the authorization started; undefined when it wasn't.
     clientAuthMethod: string | undefined;
+    /** When the grant started and its user signed in: by default it starts now, at a sign-in of an unknown time. */
+    grantTimes?: GrantTimes;
   }): Promise<string> {
     const codeRecord = this.authorizationStore.createCodeRecord({
       clientId: params.clientId,
@@ -2791,6 +2871,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       // Custom claims from a local authenticate() verifier (Checkpoint 3a)
       customClaims: params.customClaims,
       clientAuthMethod: params.clientAuthMethod,
+      grantTimes: params.grantTimes,
     });
 
     await this.authorizationStore.storeAuthorizationCode(codeRecord);

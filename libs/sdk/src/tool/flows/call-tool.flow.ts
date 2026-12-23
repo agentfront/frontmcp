@@ -2,6 +2,7 @@
 import {
   AuthorityDeniedError,
   credentialUserOwner,
+  grantTimesOfToken,
   resolveRequiredScopes,
   signInClaimsOf,
   signIncrementalAuthTicket,
@@ -37,6 +38,7 @@ import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/autho
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { principalOfAuthInfo } from '../../auth/credential-principal.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
+import { connectCodePromptOf } from '../../auth/vault/auth-providers.connect';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
 import {
   argumentsOf,
@@ -99,6 +101,7 @@ import {
   TaskAugmentationRequiredError,
   TaskConcurrencyLimitError,
   TaskStoreNotInitializedError,
+  ToolCredentialsRequiredError,
   ToolExecutionError,
   ToolNotConsentedError,
   ToolNotFoundError,
@@ -147,7 +150,12 @@ import {
   shortenedKeyPath,
   type ArgumentKeyPath,
 } from '../undeclared-arguments';
-import { credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
+import {
+  answeredRefusalOf,
+  credentialsRequiredErrorOf,
+  evaluateToolCredentialGate,
+  withCodesShown,
+} from './tool-credentials.gate';
 
 /**
  * Type for transport extension on AuthInfo.
@@ -1129,6 +1137,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const owner = credentialUserOwner(principalOfAuthInfo(sub, authInfo, auth.userStoreIssuer));
     const principal = (authInfo?.extra as { principal?: { clientId?: unknown } } | undefined)?.principal;
     const clientId = typeof principal?.clientId === 'string' && principal.clientId ? principal.clientId : undefined;
+    const grantTimes = grantTimesOfToken(user as Record<string, unknown>);
 
     return signIncrementalAuthTicket(
       {
@@ -1144,6 +1153,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         ...(typeof user.email === 'string' ? { email: user.email } : {}),
         ...(typeof user.name === 'string' ? { name: user.name } : {}),
         claims: signInClaimsOf(user as Record<string, unknown>),
+        ...(grantTimes && { grantTimes }),
       },
       secret,
     );
@@ -1363,10 +1373,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     toolContext.mark('checkToolCredentials');
 
     const toolId = tool.fullName || tool.metadata.name;
-    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token), {
-      toolId,
-      askClient: !isTaskRunContext(this.input.ctx),
-    });
+    const showCode = isTaskRunContext(this.input.ctx)
+      ? undefined
+      : connectCodePromptOf(this.tryGetContext(), this.scope.notifications, toolId, this.logger);
+    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token), { showCode });
 
     if (!result.evaluated) {
       // No credential accessor wired — cannot gate. Preserve legacy behavior.
@@ -1564,10 +1574,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
 
+    const refused = this.asksToShowCodes() ? answeredRefusalOf(this.mrtrExchange()) : undefined;
     const running = runOnSurface(callSurfaceOf(this.input.ctx), () =>
       runAsTool(runningToolOf(tool), async () => {
         await this.input.ctx.beforeExecute?.();
         if (toolContext.signal?.aborted) return;
+        if (refused) throw refused;
         toolContext.output = await toolContext.execute(toolContext.input);
         this.toolRan = true;
       }),
@@ -1579,9 +1591,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       this.executed = this.executedOf(toolContext.output);
       await this.checkpointIdempotentCall();
       this.logger.verbose('execute:done');
-    } catch (error) {
+    } catch (thrown) {
       // `this.respond(value)` set the output and ends execute(), which validateOutput and finalize treat as returned
-      if (error instanceof FlowControl && error.type === 'respond') {
+      if (thrown instanceof FlowControl && thrown.type === 'respond') {
         this.toolRan = true;
         this.redactExecuteOutput(toolContext);
         this.executed = this.executedOf(toolContext.output);
@@ -1589,8 +1601,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         this.logger.verbose('execute:done (respond)');
         return;
       }
-      const redaction = redactHandedOutCredentialsInError(this.credentialsRequest(), error);
+      const redaction = redactHandedOutCredentialsInError(this.credentialsRequest(), thrown);
       if (redaction?.firstInRequest) this.warnRedactedCredentials(redaction.providers, 'threw an error carrying');
+      const error = await this.refusalWithCodesShown(thrown);
       // A call that asks for input keeps its key for the call that brings it (an elicitation fallback settles it below)
       const awaitsInput = error instanceof InputRequiredSignal || error instanceof ElicitationFallbackRequired;
       if (!(error instanceof InputRequiredSignal)) this.idempotentClaim = undefined;
@@ -1769,6 +1782,27 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   /** The request's 2026-07-28 input exchange, if it runs under that protocol. */
   private mrtrExchange() {
     return (this.state.toolContext?.tryGetContext() ?? this.tryGetContext())?.getMrtrExchange?.();
+  }
+
+  /** Whether this call may ask its client to show the user the confirmation codes of a refusal the tool threw. */
+  private asksToShowCodes(): boolean {
+    return this.isClientCall() && !this.isTaskRun();
+  }
+
+  /**
+   * What a call whose tool threw `thrown` fails with. For a refusal with a connect page that asks for a confirmation
+   * code, the client shows the user the code before the model gets the link, as `checkToolCredentials` does it.
+   */
+  private async refusalWithCodesShown(thrown: unknown): Promise<unknown> {
+    const refusal = failureOf(thrown);
+    if (!(refusal instanceof ToolCredentialsRequiredError) || !this.asksToShowCodes()) return thrown;
+    const showCode = connectCodePromptOf(this.tryGetContext(), this.scope.notifications, refusal.toolId, this.logger);
+    if (!showCode || refusal.providersWithoutLink().length === 0) return thrown;
+    try {
+      return await withCodesShown(refusal, showCode, this.mrtrExchange());
+    } catch (error) {
+      return error;
+    }
   }
 
   /** Keep the output execute() returned on the running call, so a server taking it over goes on from it. */

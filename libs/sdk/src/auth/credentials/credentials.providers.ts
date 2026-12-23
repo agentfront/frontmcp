@@ -12,6 +12,7 @@ import {
   CREDENTIALS_ACCESSOR,
   CredentialsAccessorImpl,
   credentialUserOwner,
+  principalIssuerOf,
   tenantOf,
   type SessionCredentialVault,
   type UserStoreOwner,
@@ -21,6 +22,7 @@ import { ProviderScope, type Token } from '@frontmcp/di';
 import { FrontMcpLogger, resolveIssuer, type ProviderType } from '../../common';
 import { type FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
+import { carriedConnectLink } from '../vault/auth-providers.connect';
 
 /**
  * GLOBAL DI token for the per-session credential vault singleton. Provided by
@@ -47,12 +49,11 @@ export function resolveRequestSub(ctx: FrontMcpContext, userStoreIssuer?: string
   if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
     return undefined;
   }
-  const principalIssuer = ctx.authInfo?.extra?.['principalIssuer'];
   return userStoreOwnerOf(
     sub,
     resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>),
     tenantOf(ctx.authInfo),
-    typeof principalIssuer === 'string' && principalIssuer !== '' ? principalIssuer : userStoreIssuer,
+    principalIssuerOf(ctx.authInfo) ?? userStoreIssuer,
   );
 }
 
@@ -77,16 +78,18 @@ export function userStoreOwnerOf(
  * @param signingSecret - server HMAC secret used to sign resume tokens.
  * @param basePath - auth scope base path used to build resume URLs.
  * @param resumeTtlMs - optional resume-token TTL override.
+ * @param asksForConnectCode - whether the connect page asks for a confirmation code (`asksForConnectCode()`).
  */
 export function createCredentialsProviders(opts: {
   vault: SessionCredentialVault;
   signingSecret: string;
   basePath: string;
   resumeTtlMs?: number;
+  asksForConnectCode?: boolean;
   /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
   userStoreIssuer?: string;
 }): ProviderType[] {
-  const { vault, signingSecret, basePath, resumeTtlMs, userStoreIssuer } = opts;
+  const { vault, signingSecret, basePath, resumeTtlMs, asksForConnectCode, userStoreIssuer } = opts;
 
   // GLOBAL: the vault singleton (so other features can resolve it too).
   const vaultProvider: ProviderType = {
@@ -111,6 +114,9 @@ export function createCredentialsProviders(opts: {
         signingSecret,
         basePath,
         resumeTtlMs,
+        ...(asksForConnectCode && {
+          confirmedLink: (key, fresh) => carriedConnectLink(ctx, `credentials:${key}`, fresh),
+        }),
         logger: logger.child('CredentialsAccessor'),
       }),
     scope: ProviderScope.CONTEXT,

@@ -29,7 +29,12 @@ import {
   wagRegistryMacKey,
 } from '../wag.registry.record';
 import { wagRegistryRuleScopes, wagStoredEntryPolicy } from '../wag.registry.rules';
-import type { WagRegistryActor, WagRegistryAuditRecord, WagStoredEntry } from '../wag.registry.types';
+import type {
+  WagRegistryActor,
+  WagRegistryAuditRecord,
+  WagRegistryOptions,
+  WagStoredEntry,
+} from '../wag.registry.types';
 import { WAG_ENTRY_BINDING_KEY_PREFIX } from '../wag.store';
 import type { WagGrantEntry } from '../wag.types';
 import { WagVerifier } from '../wag.verifier';
@@ -300,6 +305,71 @@ describe('WagRegistry write rules', () => {
     expect(await problemsOf(withNeither.registry.add(admin(), adminEntry({ scopes: ['a'] })))).toEqual([
       'scopes cannot be set: neither registry.scopesFor nor allowedScopes names the scopes of this tenant',
     ]);
+  });
+
+  it('holds an audTenants entry to the scopes of its tenant, when it is added and when it is updated', async () => {
+    const { registry } = await harness({
+      options: { admins: [], scopesFor: (tenant) => (tenant === 'A' ? ['a', 'b'] : []) },
+    });
+    await registry.add(tenantAdmin('A'), tenantEntry({ audTenants: { 'acme-prod': 'A' }, scopes: ['a'] }));
+
+    expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { maxAgents: 5 }))).toBe('accepted');
+    expect(await problemsOf(registry.update(admin(), 'acme', { scopes: ['a', 'b'] }))).toBe('accepted');
+    expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { scopes: ['c'] }))).toEqual([
+      "scopes outside this tenant's scopes: c",
+    ]);
+  });
+
+  it('holds an entry of several tenants to the scopes they share', async () => {
+    const scopes: Record<string, string[]> = { A: ['a', 'shared'], B: ['b', 'shared'] };
+    const { registry } = await harness({
+      options: { admins: [], scopesFor: async (tenant) => scopes[tenant ?? ''] ?? [] },
+    });
+    const both = { audTenants: { 'acme-prod': 'A', 'acme-stage': 'B' } };
+
+    expect(await problemsOf(registry.add(admin(), adminEntry({ ...both, scopes: ['a', 'shared'] })))).toEqual([
+      "scopes outside this tenant's scopes: a",
+    ]);
+    expect(await problemsOf(registry.add(admin(), adminEntry({ ...both, scopes: ['shared'] })))).toBe('accepted');
+    expect(
+      await problemsOf(registry.update(admin(), 'acme', { audTenants: { 'acme-prod': 'A' }, scopes: ['a', 'shared'] })),
+    ).toBe('accepted');
+  });
+
+  it('takes no scopes for an entry of several tenants while one of them has none named', async () => {
+    const { registry } = await harness({
+      allowedScopes: undefined,
+      options: { admins: [], scopesFor: (tenant) => (tenant === 'A' ? ['a'] : undefined) },
+    });
+    const both = { audTenants: { 'acme-prod': 'A', 'acme-stage': 'B' } };
+    const unnamed = [
+      'scopes cannot be set: neither registry.scopesFor nor allowedScopes names the scopes of this tenant',
+    ];
+
+    expect(await problemsOf(registry.add(admin(), adminEntry({ ...both, scopes: ['a'] })))).toEqual(unnamed);
+    expect(await problemsOf(registry.add(admin(), adminEntry(both)))).toBe('accepted');
+    expect(await problemsOf(registry.update(admin(), 'acme', { scopes: ['a'] }))).toEqual(unnamed);
+    expect(
+      await problemsOf(registry.update(admin(), 'acme', { audTenants: { 'acme-prod': 'A' }, scopes: ['a'] })),
+    ).toBe('accepted');
+  });
+
+  it('takes only a list of strings or undefined from scopesFor, for a write and for a token', async () => {
+    let answer: unknown = ['tickets:read'];
+    const options = { admins: [], scopesFor: () => answer } as unknown as WagRegistryOptions;
+    const { registry } = await harness({ options });
+    await registry.add(admin(), adminEntry());
+    const [entry] = await registry.entriesFor(WIP);
+    const context = { claims: {}, entry: { id: 'acme', issuer: WIP }, requestedScopes: [], resource: AS };
+    const wrongAnswer = 'registry.scopesFor must return string[] or undefined';
+
+    for (answer of [null, 'tickets:read']) {
+      expect(await problemsOf(registry.update(admin(), 'acme', { maxAgents: 5 }))).toBe(`TypeError: ${wrongAnswer}`);
+      await expect(Promise.resolve(entry.policy?.(context))).rejects.toThrow(wrongAnswer);
+    }
+    answer = undefined;
+    expect(await problemsOf(registry.update(admin(), 'acme', { maxAgents: 5 }))).toBe('accepted');
+    await expect(Promise.resolve(entry.policy?.(context))).resolves.toBeUndefined();
   });
 
   it('refuses rules on nickname, and rule scopes outside the entry scopes', async () => {
@@ -1136,6 +1206,19 @@ describe('WagRegistry rules and policy', () => {
     expect(await wagStoredEntryPolicy(stored, undefined)?.(context)).toEqual(['a', 'b']);
     await expect(wagStoredEntryPolicy(stored, () => ({}) as never)?.(context)).rejects.toThrow('registry.policy');
     expect(wagStoredEntryPolicy({ id: 'x' } as WagStoredEntry, undefined)).toBeUndefined();
+  });
+
+  it("intersects them with the scopes given for the token's tenant", async () => {
+    const context = { claims: {}, entry: { id: 'acme', issuer: WIP, tenant: 'A' }, requestedScopes: [], resource: AS };
+    const stored = { id: 'acme', issuer: WIP, scopes: ['a', 'b', 'c'] } as unknown as WagStoredEntry;
+    const tenantScopes = jest.fn(async (tenant?: string) => (tenant === 'A' ? ['a', 'b'] : undefined));
+
+    await expect(wagStoredEntryPolicy(stored, undefined, tenantScopes)?.(context)).resolves.toEqual(['a', 'b']);
+    await expect(wagStoredEntryPolicy(stored, () => ['b', 'c'], tenantScopes)?.(context)).resolves.toEqual(['b']);
+    await expect(
+      wagStoredEntryPolicy(stored, undefined, tenantScopes)?.({ ...context, entry: { id: 'acme', issuer: WIP } }),
+    ).resolves.toBeUndefined();
+    expect(tenantScopes.mock.calls).toEqual([['A'], ['A'], [undefined]]);
   });
 });
 

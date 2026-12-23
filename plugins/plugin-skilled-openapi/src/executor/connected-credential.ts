@@ -17,8 +17,9 @@ interface CallerVaultLookup {
  * (`this.authProviders`), else the session credential vault (`this.credentials`). A caller who has none gets a
  * `ToolCredentialsRequiredError`, with the session vault's connect URL as `authUrl` when it has one, or
  * `signInRequired` when the caller isn't signed in. The client is asked to open the page (URL-mode elicitation), or the
- * model is told to ask the user to (an `isError` result). The error's `message` never holds the URL, because the
- * message reaches workflow errors and the audit log; only the answer the caller receives carries it.
+ * model is told to ask the user to (an `isError` result); the code of a page that asks for one goes to the client, which
+ * shows it to the user before the model gets the link. The error's `message` never holds the URL, because the message
+ * reaches workflow errors and the audit log; only the answer the caller receives carries it.
  */
 export async function connectedCredentialOf(provider: string, toolCall: CallerVaultLookup): Promise<string> {
   const resolved = await toolCall.tryGet(AUTH_PROVIDERS_ACCESSOR)?.get(provider);
@@ -27,10 +28,12 @@ export async function connectedCredentialOf(provider: string, toolCall: CallerVa
   const connection = await toolCall.tryGet(CREDENTIALS_ACCESSOR)?.requireConnect({ key: provider });
   if (connection?.connected) return connection.credential.secret;
 
+  const url = connection?.resumeUrl || undefined;
+  const code = connection?.confirmation?.code;
   throw new ToolCredentialsRequiredError({
     toolId: toolCall.metadata.name,
     providers: [provider],
-    authUrl: connection?.resumeUrl || undefined,
+    ...(url && code ? { confirmations: { [provider]: { url, code } } } : { authUrl: url }),
     signInRequired: connection?.signInRequired,
   });
 }

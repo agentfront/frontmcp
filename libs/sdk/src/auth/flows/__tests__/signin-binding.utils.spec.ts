@@ -97,9 +97,9 @@ describe('signedInOwnerOf', () => {
   const RESOURCE = 'https://mcp.example.com/mcp';
   const OWN_ISSUER = 'https://idp.example.com';
   const PARTNER_ISSUER = 'https://partner.example.com';
-  const localAuth = (tenant: unknown) =>
+  const localAuth = (tenant: unknown, issuerTenants?: Record<string, string[]>) =>
     ({
-      options: { tenant },
+      options: { tenant, issuerTenants },
       issuerFor: () => ISSUER,
       accessTokenClaims: (user: { sub: string }, scopes: string[]) => ({ sub: user.sub, scope: scopes.join(' ') }),
       otherSubjectIssuer: (subjectIssuer?: string) => (subjectIssuer === OWN_ISSUER ? undefined : subjectIssuer),
@@ -127,7 +127,8 @@ describe('signedInOwnerOf', () => {
       credentialUserOwner({ sub: 'alice', principalIssuer: PARTNER_ISSUER }),
     );
     expect(signedInOwnerOf(localAuth(undefined), requestWith({}), ownUser, [])).toBe('alice');
-    expect(signedInOwnerOf(localAuth('aud'), requestWith({}), partnerUser, [], { audience: RESOURCE })).toEqual(
+    const listing = localAuth('aud', { [PARTNER_ISSUER]: [RESOURCE] });
+    expect(signedInOwnerOf(listing, requestWith({}), partnerUser, [], { audience: RESOURCE })).toEqual(
       credentialUserOwner({
         sub: 'alice',
         issuer: PARTNER_ISSUER,
@@ -135,6 +136,23 @@ describe('signedInOwnerOf', () => {
         principalIssuer: PARTNER_ISSUER,
       }),
     );
+  });
+
+  it('names a user of another issuer as their requests do, in a tenant listed for the issuer and in another', () => {
+    const extra = { user: { sub: 'alice', iss: ISSUER }, principalIssuer: PARTNER_ISSUER };
+    const requestIn = (tenant?: string) =>
+      ({ authInfo: { extra: { ...extra, tenant } } }) as unknown as FrontMcpContext;
+    const ownerWith = (issuerTenants: Record<string, string[]>) =>
+      signedInOwnerOf(
+        localAuth('aud', issuerTenants),
+        requestWith({}),
+        { sub: 'alice', subjectIssuer: PARTNER_ISSUER },
+        [],
+        { audience: RESOURCE },
+      );
+
+    expect(ownerWith({ [PARTNER_ISSUER]: [RESOURCE] })).toEqual(resolveRequestSub(requestIn(RESOURCE)));
+    expect(ownerWith({ [PARTNER_ISSUER]: [] })).toEqual(resolveRequestSub(requestIn()));
   });
 
   it('names a user whose token has no tenant as request-time reads do, under the scope user-store issuer', () => {

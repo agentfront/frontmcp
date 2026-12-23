@@ -213,8 +213,34 @@ describe('ToolCredentialsRequiredError', () => {
         },
       ]);
       expect(answered.authUrl).toBeUndefined();
-      expect(answered.getPublicMessage()).toBe('Connect github to use deploy.');
+      expect(answered.message).toBe('Connect github to use deploy.');
       expect(JSON.stringify(errorResultOf(answered, false))).not.toMatch(/K7QM-2XRA|asks-for-the-code/);
+    });
+
+    it('tells the model why there is no link, and what to do, only where a page is left without one', () => {
+      const withoutLink = (providers: string[], authUrls: Record<string, string> = {}) =>
+        new ToolCredentialsRequiredError({
+          toolId: 'deploy',
+          providers,
+          authUrls,
+          confirmations: { github: { url: CODED_URL, code: 'K7QM-2XRA' } },
+        });
+
+      expect(withoutLink(['github']).getPublicMessage()).toBe(
+        'Connect github to use deploy.\nThe connect page of github asks for a confirmation code, which the MCP client ' +
+          'shows the user by elicitation, so this answer gives no link to it. Once the user has connected there, or to ' +
+          'have the code shown, run the tool again. If the client shows nothing, use one that supports elicitation, or ' +
+          'ask the administrator of this server.',
+      );
+      expect(withoutLink(['jira', 'github'], { jira: CONNECT_URL }).getPublicMessage()).toContain(
+        `Connect jira and github to use deploy: ${CONNECT_URL}\nThe connect page of github asks for`,
+      );
+      expect(withoutLink(['github'], { github: CONNECT_URL }).getPublicMessage()).toBe(
+        `Connect github to use deploy: ${CONNECT_URL}`,
+      );
+      expect(withoutLink(['github']).urlElicitationError().getPublicMessage()).toBe(
+        `Connect github to use deploy: ${CODED_URL}`,
+      );
     });
   });
 });

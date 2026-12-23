@@ -9,5 +9,7 @@ import { qualifiedUser, type UserStoreOwner } from './user-store-owner';
  */
 export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: CredentialPrincipal): UserStoreOwner {
   if (tenantId !== undefined) return qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
-  return principalIssuer ? qualifiedUser(sub, issuerSubjectKey(principalIssuer, sub)) : sub;
+  if (principalIssuer === undefined) return sub;
+  // An issuer that gave no name (`''`) is `:<sub>`, which no key with a name is
+  return qualifiedUser(sub, principalIssuer === '' ? `:${sub}` : issuerSubjectKey(principalIssuer, sub));
 }

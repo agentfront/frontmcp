@@ -1,8 +1,8 @@
 /**
  * E2E: the connected-service recipes and identity provider presets of the docs (#1641). The five recipes run in one
  * server: each tool, called by a signed-in user who has not connected the service, is gated with
- * TOOL_CREDENTIALS_REQUIRED naming its provider (a connect link for the token recipes). Each identity provider
- * preset is a valid auth option in both modes.
+ * TOOL_CREDENTIALS_REQUIRED naming its provider. A client that opens pages is asked to open the connect page of a token
+ * recipe, with the code the page asks for. Each identity provider preset is a valid auth option in both modes.
  */
 import { authOptionsSchema } from '@frontmcp/auth/schemas';
 import { expect, McpTestClient, MockOAuthServer, TestServer, TestTokenFactory } from '@frontmcp/testing';
@@ -22,6 +22,7 @@ describe('Connected-service recipes E2E', () => {
   let tokens: TestTokenFactory;
   let server: TestServer;
   let client: McpTestClient;
+  let pageOpener: McpTestClient;
 
   beforeAll(async () => {
     const probe = new MockOAuthServer(new TestTokenFactory({ issuer: 'http://localhost', audience: 'probe' }));
@@ -41,15 +42,16 @@ describe('Connected-service recipes E2E', () => {
       startupTimeout: 60_000,
     });
     const token = await tokens.createTestToken({ sub: 'ada', claims: { sub: 'ada' } });
-    client = await McpTestClient.create({
-      baseUrl: server.info.baseUrl,
-      transport: 'streamable-http',
-      auth: { token },
-    }).buildAndConnect();
+    const connection = { baseUrl: server.info.baseUrl, transport: 'streamable-http' as const, auth: { token } };
+    client = await McpTestClient.create(connection).buildAndConnect();
+    pageOpener = await McpTestClient.create(connection)
+      .withCapabilities({ elicitation: { url: {} } })
+      .buildAndConnect();
   }, 120_000);
 
   afterAll(async () => {
     await client?.disconnect();
+    await pageOpener?.disconnect();
     await server?.stop();
     await idp?.stop();
   });
@@ -60,13 +62,24 @@ describe('Connected-service recipes E2E', () => {
     expect(names.sort()).toEqual(RECIPE_TOOLS.map(([tool]) => tool).sort());
   });
 
-  it.each(RECIPE_TOOLS)('gates %s until the user connects %s', async (tool, provider, args, connectPage) => {
+  it.each(RECIPE_TOOLS)('gates %s until the user connects %s', async (tool, provider, args) => {
     const result = await client.tools.call(tool, args);
 
     expect(result).toBeError('TOOL_CREDENTIALS_REQUIRED');
     expect(result.raw._meta).toMatchObject({ providers: [provider] });
-    if (connectPage) expect(String(result.raw._meta?.['authUrl'])).toContain('/oauth/connect?token=');
   });
+
+  it.each(RECIPE_TOOLS.filter(([, , , connectPage]) => connectPage))(
+    'asks for %s to open the connect page of %s, with its confirmation code',
+    async (tool, _provider, args) => {
+      const { error } = await pageOpener.tools.call(tool, args);
+      const [asked] = (error?.data as { elicitations: Array<{ url: string; message: string }> }).elicitations;
+
+      expect(error?.code).toBe(-32042);
+      expect(asked.url).toContain('/oauth/connect?token=');
+      expect(asked.message).toMatch(/confirmation code: [0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    },
+  );
 
   it.each(Object.entries(identityProviderPresets))(
     'accepts the %s presets in transparent and remote mode',

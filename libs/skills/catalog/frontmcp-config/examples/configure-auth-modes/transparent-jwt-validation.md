@@ -71,6 +71,9 @@ signing keys, transparent mode also validates two claims:
   check off for a trusted gateway whose re-minted issuer you cannot enumerate,
   set `providerConfig.verifyIssuer: false` — and keep a strict `expectedAudience`
   when you do.
+  The users of an extra issuer are callers of their own, even with a `sub` that
+  `provider` uses too. With `auth.tenant`, list the tenants it may name:
+  `issuerTenants: { 'https://gateway.example': ['acme'] }`.
 - **Audience (`aud`)** — the token must carry one, and it must match
   `expectedAudience`. A token without an `aud` is refused (401). For an IdP
   that issues tokens without one, set `requireAudience: false`: such tokens are

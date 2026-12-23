@@ -23,6 +23,7 @@
 import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
+import { isGrantTimes, type GrantTimes } from './grant-times';
 import { openPendingLogin, sealPendingLogin, type PendingLoginState } from './pending-login';
 
 /** The kind every incremental ticket carries, so no other payload signed with the same secret reads as one. */
@@ -51,6 +52,8 @@ export interface IncrementalAuthTicketPayload {
   priorAppIds?: string[];
   /** The subject's email, name and custom sign-in claims, sealed because the ticket travels in URLs and logs. */
   profile?: string;
+  /** The times of the grant the ticket expands, as the caller's token says. */
+  grantTimes?: GrantTimes;
   /** The server and endpoint the ticket was minted for; the authorize flow refuses it anywhere else. */
   aud?: string;
   /** Unique ticket id, used to enforce single use. */
@@ -93,6 +96,8 @@ export function signIncrementalAuthTicket(
     name?: string;
     /** The custom claims of the subject's sign-in, so the token the grant expansion mints keeps them. */
     claims?: Record<string, unknown>;
+    /** The times of the grant the ticket expands, so one expanded without a sign-in ends when it did. */
+    grantTimes?: GrantTimes;
     /** The server and endpoint the ticket is for, so it is refused at another one sharing the secret. */
     audience?: string;
     ttlMs?: number;
@@ -122,6 +127,7 @@ export function signIncrementalAuthTicket(
           }),
         }
       : {}),
+    ...(input.grantTimes !== undefined ? { grantTimes: input.grantTimes } : {}),
     ...(input.audience !== undefined ? { aud: input.audience } : {}),
     jti,
     exp: Date.now() + (input.ttlMs ?? DEFAULT_INCREMENTAL_TICKET_TTL_MS),
@@ -166,6 +172,7 @@ export function verifyIncrementalAuthTicket(
   if (typeof payload.appId !== 'string' || payload.appId.length === 0) return null;
   if (typeof payload.jti !== 'string' || payload.jti.length === 0) return null;
   if (!Number.isFinite(payload.exp)) return null;
+  if (payload.grantTimes !== undefined && !isGrantTimes(payload.grantTimes)) return null;
   if (payload.toolId !== undefined && typeof payload.toolId !== 'string') return null;
   if (payload.profile !== undefined && typeof payload.profile !== 'string') return null;
   if (payload.aud !== undefined && typeof payload.aud !== 'string') return null;

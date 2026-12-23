@@ -31,6 +31,7 @@ Every provider lists `origins`: the credential is sent only there (required in 2
     providers: [githubProvider, slackProvider, notionProvider, googleProvider, salesforceProvider],
     source: connectionSource, // Google Workspace and Salesforce
   },
+  elicitation: { enabled: true }, // the client shows the code the connect pages ask for in transparent mode
 })
 export default class Server {}
 ```
@@ -120,7 +121,9 @@ a SOQL query against `<instance>/services/data/v62.0/query`.
 
 A call without the credential is refused before `execute()` with `TOOL_CREDENTIALS_REQUIRED`: a URL-mode elicitation
 for clients that take one, else an `isError` result whose text gives the connect link (token recipes) or names the
-provider (connection-platform recipes). See `create-tool` → `auth-providers.md`.
+provider (connection-platform recipes). In transparent mode the connect page asks for a confirmation code, which the
+client shows with the URL-mode elicitation, or in a form before the model gets the link; a client that shows neither
+gets no link. See `create-tool` → `auth-providers.md`.
 
 ## Integrations gallery
 

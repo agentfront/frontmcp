@@ -19,7 +19,7 @@
  *     turns the value into the user's credential, and the link works once.
  *   - In local and remote mode both pages open only in a browser that signed in to
  *     this server as the link's user (`auth.connect.requireSignedInBrowser`, #1694);
- *     elsewhere they answer 403 and the link stays usable.
+ *     elsewhere they answer 403 and the link stays usable. With the option off, both pages ask for a confirmation code.
  *
  * This is auth-internal: it lives on the existing OAuth flow surface (registered
  * by LocalPrimaryAuth), not via the public custom-route feature.
@@ -29,6 +29,7 @@ import {
   buildConnectPage,
   buildConnectSuccessPage,
   builtInAuthPageHeaders,
+  confirmationCodeMatches,
   ConnectLinkGuard,
   credentialUserOwner,
   escapeHtml,
@@ -64,6 +65,7 @@ import {
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import {
   AUTH_PROVIDERS_CONNECT,
+  WRONG_CONFIRMATION_CODE,
   type AuthProvidersConnect,
   type AuthProvidersConnectLink,
 } from '../vault/auth-providers.connect';
@@ -114,11 +116,20 @@ const LINK_REFUSAL_DESCRIPTIONS: Record<ConnectLinkRefusal, string> = {
 const RESERVED_CONNECT_PARAMS = new Set<string>(['token', 'csrf', 'action']);
 /** The input of a provider's connect page: one name for every provider, so none takes a reserved name. */
 const PROVIDER_CONNECT_FIELD = 'value';
-/** The input of the confirmation code a client showed with a provider's connect page (#1694). */
-const CONFIRMATION_CODE_FIELD = 'confirmationCode';
-const CONFIRMATION_CODE_INPUT = toLoginExtraFields({
-  [CONFIRMATION_CODE_FIELD]: { type: 'text', label: 'Confirmation code', required: true, placeholder: 'XXXX-XXXX' },
-})[0];
+
+/**
+ * The input of the confirmation code a client showed with a connect page (#1694), named after the link, so that no
+ * sign-in field or credential key has its name.
+ */
+const confirmationCodeInputOf = (linkId: string) =>
+  toLoginExtraFields({
+    [`confirmationCode-${linkId}`]: {
+      type: 'text',
+      label: 'Confirmation code',
+      required: true,
+      placeholder: 'XXXX-XXXX',
+    },
+  })[0];
 
 /** What a provider connect page is named by: the provider, with its connection when the link names one (#1678). */
 function connectedName(link: AuthProvidersConnectLink): string {
@@ -247,7 +258,15 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const result = await this.runAuthenticate(authenticateFn, fields ?? {}, payload);
+    const { [confirmationCodeInputOf(payload.jti).name]: confirmationCode = '', ...values } = fields ?? {};
+    if (payload.confirm && !confirmationCodeMatches(localAuth.signingSecret, payload.jti, confirmationCode)) {
+      this.respond(
+        this.htmlPage(this.renderConnectPage(payload, localOptions.login, token, WRONG_CONFIRMATION_CODE), 200),
+      );
+      return;
+    }
+
+    const result = await this.runAuthenticate(authenticateFn, values, payload);
     if (!result.ok) {
       // Re-render the connect page with the verifier's error.
       this.respond(this.htmlPage(this.renderConnectPage(payload, localOptions.login, token, result.message), 200));
@@ -330,7 +349,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
               placeholder: 'Enter value',
             },
           })[0],
-          ...(link.confirm && { codeField: CONFIRMATION_CODE_INPUT }),
+          ...(link.confirm && { codeField: confirmationCodeInputOf(link.jti) }),
           action: `${this.scope.fullPath}/oauth/connect`,
           title: `Connect ${connectedName(link)}`,
           subtitle: `For ${link.account}`,
@@ -355,7 +374,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     const result = await connectPages.complete(
       link,
       fields[PROVIDER_CONNECT_FIELD] ?? '',
-      fields[CONFIRMATION_CODE_FIELD] ?? '',
+      fields[confirmationCodeInputOf(link.jti).name] ?? '',
     );
     if (!result.ok) {
       this.noteConnect(link, result.reason);
@@ -452,6 +471,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     return buildConnectPage({
       token,
       field,
+      ...(payload.confirm && { codeField: confirmationCodeInputOf(payload.jti) }),
       action,
       title: login?.title ?? `Connect ${payload.key}`,
       subtitle: payload.account !== undefined ? `For ${payload.account}` : login?.subtitle,

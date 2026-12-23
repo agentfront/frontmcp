@@ -88,7 +88,7 @@ beforeAll(async () => {
       providerConfig: { jwks: issuer.jwks },
       expectedAudience: RESOURCE,
     } as NonNullable<FrontMcpConfigInput['auth']>,
-    authProvidersVault: { providers: [crm] },
+    authProvidersVault: { confirmationCode: false, providers: [crm] },
   });
   servers.push(server);
 });

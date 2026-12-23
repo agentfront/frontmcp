@@ -165,6 +165,17 @@ describe('resolveStdioAuthorization', () => {
       );
     });
 
+    it("carries the issuer of the scope's sign-in, on a server with several", async () => {
+      const { scope } = scopeWith({ ...transparent, stdio: { identity: () => ({ sub: 'cli:dana' }) } });
+
+      const withSeveral = { ...scope, signInIssuer: 'https://idp.example.com' } as unknown as Scope;
+
+      await expect(resolveStdioAuthorization(withSeveral, {})).resolves.toMatchObject({
+        signInIssuer: 'https://idp.example.com',
+      });
+      await expect(resolveStdioAuthorization(scope, {})).resolves.not.toHaveProperty('signInIssuer');
+    });
+
     it('leaves the caller anonymous when it returns undefined', async () => {
       const { scope } = scopeWith({ mode: 'public', stdio: { identity: async () => undefined } });
       await expect(resolveStdioAuthorization(scope, {})).resolves.toBeUndefined();

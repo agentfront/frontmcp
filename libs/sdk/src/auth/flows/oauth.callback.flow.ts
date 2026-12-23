@@ -17,12 +17,12 @@ import {
   checkIncrementalSignIn,
   consentRecordUser,
   createFederatedAuthSession,
-  credentialUserOwner,
   escapeHtml,
   isOwnResource,
   isQualifiedUser,
   openPendingLogin,
   qualifiedUser,
+  rememberedConsentUser,
   renderLocalLoginPage,
   sealPendingLogin,
   startNextProvider,
@@ -122,6 +122,8 @@ const stateSchema = z.object({
   subjectIssuer: z.string().optional(),
   // Who named `userSub`: this server's login, or as an incremental authorization's ticket carried it
   subjectOrigin: z.enum(['issuer', 'server']).optional(),
+  // When the grant starts and its user signed in: this sign-in, or those of a grant expanded without one
+  grantTimes: z.object({ startedAt: z.number(), signedInAt: z.number().optional() }).optional(),
   // Checkpoint 3a — custom verification (authenticate()) results.
   // Submitted login fields (built-in email/name + any custom `login.fields`).
   loginFields: z.record(z.string(), z.string()).optional(),
@@ -194,6 +196,12 @@ declare global {
 
 const name = 'oauth:callback' as const;
 const Stage = StageHookOf(name);
+
+/** A subject made from a value alone: its hash, in the form of a UUID. */
+function subjectOfValue(value: string): string {
+  const hash = sha256Hex(value);
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+}
 
 @Flow({
   name,
@@ -433,6 +441,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       if (verifiedLogin.claims) this.state.set('customClaims', verifiedLogin.claims);
       if (verifiedLogin.credentials?.length) this.state.set('credentials', verifiedLogin.credentials);
     }
+
+    const signedInAt = verifiedLogin?.signedInAt ?? Date.now();
+    this.state.set(
+      'grantTimes',
+      skipsSignIn
+        ? (pendingAuth.incrementalGrantTimes ?? { startedAt: Date.now() })
+        : { startedAt: signedInAt, signedInAt },
+    );
 
     // An incremental grant keeps the email, name and custom claims its ticket proved, never ones submitted with the form.
     if (skipsSignIn) {
@@ -704,7 +720,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
           name,
           claims: this.state.customClaims,
           credentials: this.state.credentials,
-          ...(!skipsSignIn && { signedIn: true }),
+          ...(!skipsSignIn && { signedIn: true, signedInAt: this.state.grantTimes?.signedInAt }),
         }
       : undefined;
     const subjectIssuer = skipsSignIn ? pendingAuth.incrementalSubjectIssuer : undefined;
@@ -1031,6 +1047,12 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       return;
     }
 
+    // With `federatedAuth.subjectFrom: 'provider'` the first provider linked names the user, and so the sign-in
+    const providerNamesUser = subjectFromProvider(
+      (this.scope.auth as LocalPrimaryAuth).options,
+      this.state.isIncremental,
+    );
+
     // Create federated session using type-safe factory function
     const federatedSession = createFederatedAuthSession({
       pendingAuthId: this.state.required.pendingAuthId || randomUUID(),
@@ -1039,8 +1061,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       scopes: scopes ?? [],
       state: originalState,
       resource,
-      // With `federatedAuth.subjectFrom: 'provider'` the first provider linked names the user
-      userInfo: subjectFromProvider((this.scope.auth as LocalPrimaryAuth).options, this.state.isIncremental)
+      userInfo: providerNamesUser
         ? {}
         : {
             email,
@@ -1063,6 +1084,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       clientName: await resolveClientDisplayName(this.scope, { clientId, clientName: this.state.clientName }),
       // The provider callback refuses another user, and sets no sign-in cookie for this grant
       ...(this.state.incrementalSubject && { incrementalSubject: this.state.incrementalSubject }),
+      grantTimes: providerNamesUser ? undefined : this.state.grantTimes,
     });
 
     // Store the session
@@ -1144,6 +1166,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // Checkpoint 3b — credentials from authenticate()
       credentials,
       isIncremental,
+      grantTimes,
     } = this.state;
 
     // Validate required fields before creating authorization code
@@ -1220,6 +1243,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // Checkpoint 3a — custom claims to embed (namespaced) in the access token.
       customClaims,
       clientAuthMethod: this.state.clientAuthMethod,
+      grantTimes,
     });
 
     this.logger.info(
@@ -1254,10 +1278,13 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
   }
 
-  /** Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. */
+  /**
+   * Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. An
+   * own user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   */
   private rememberedUserOf(localAuth: LocalPrimaryAuth, userSub: string, subjectIssuer?: string): UserStoreOwner {
-    const otherIssuer = localAuth.otherSubjectIssuer(subjectIssuer);
-    return otherIssuer === undefined ? userSub : credentialUserOwner({ sub: userSub, principalIssuer: otherIssuer });
+    const issuer = localAuth.otherSubjectIssuer(subjectIssuer) ?? this.scope.signInIssuer;
+    return rememberedConsentUser({ sub: userSub, subjectIssuer: issuer });
   }
 
   /**
@@ -1505,8 +1532,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   /**
    * The subject of a login whose authenticate() returned no `sub`, from the login subject strategy.
    *
-   * - `per-account`: hash the value of `login.subject.fromField` into a stable
-   *   subject (same account → same `sub`).
+   * - `per-account`: hash the value of `login.subject.fromField`, as it was
+   *   submitted, into a stable subject (same account → same `sub`). With
+   *   `ignoreCase` its lower-case form.
    * - otherwise (`per-session` / unset), or a login without that value: undefined,
    *   and the caller makes a fresh subject for this login, never one another login shares.
    */
@@ -1514,7 +1542,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const subject = login?.subject;
     if (subject?.strategy === 'per-account' && subject.fromField) {
       const seed = fields[subject.fromField];
-      if (seed) return this.generateUserSub(seed);
+      if (seed) return subjectOfValue(subject.ignoreCase === true ? seed.toLowerCase() : seed);
     }
     return undefined;
   }
@@ -1807,11 +1835,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * In production, this would be the user's ID from the database
    */
   private generateUserSub(email: string): string {
-    // Create a deterministic UUID from the email for demo purposes
-    // In production, this would be the actual user ID
-    const hash = sha256Hex(email.toLowerCase());
-    // Format as UUID
-    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+    return subjectOfValue(email.toLowerCase());
   }
 
   /**

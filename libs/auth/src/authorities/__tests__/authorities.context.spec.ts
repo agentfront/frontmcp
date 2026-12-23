@@ -237,6 +237,44 @@ describe('AuthoritiesContextBuilder', () => {
     });
   });
 
+  describe('a user another issuer named', () => {
+    const PARTNER = 'https://partner.example.com';
+    const caller = { user: { sub: '1042', org: 'globex' }, extra: { principalIssuer: PARTNER } };
+
+    it('is the subject alone when no other issuer named the user', () => {
+      const { user } = new AuthoritiesContextBuilder().build({ user: { sub: '1042' } });
+
+      expect(user.sub).toBe('1042');
+      expect(user.subject).toBe('1042');
+      expect(user).not.toHaveProperty('principalIssuer');
+    });
+
+    it('asks mayIssuerNameTenant about the tenant claimsMapping.tenantId names', () => {
+      const mayIssuerNameTenant = jest.fn((_issuer: string, tenant: string) => tenant === 'globex');
+      const builder = new AuthoritiesContextBuilder({ claimsMapping: { tenantId: 'org' }, mayIssuerNameTenant });
+
+      expect(builder.build(caller).user.tenantId).toBe('globex');
+      expect(mayIssuerNameTenant).toHaveBeenCalledWith(PARTNER, 'globex');
+    });
+
+    it('tells a caller whose issuer may not name the tenant from one whose token names none', () => {
+      const claimsMapping = { tenantId: 'org' };
+      const builder = new AuthoritiesContextBuilder({ claimsMapping, mayIssuerNameTenant: () => false });
+      const listing = new AuthoritiesContextBuilder({ claimsMapping, mayIssuerNameTenant: () => true });
+      const resolving = new AuthoritiesContextBuilder({
+        claimsMapping,
+        claimsResolver: () => ({ roles: [], permissions: [], claims: {} }),
+      });
+
+      expect(builder.unlistedTenantOf(caller)).toBe('globex');
+      expect(builder.unlistedTenantOf({ ...caller, user: { sub: '1042' } })).toBeUndefined();
+      expect(builder.unlistedTenantOf({ user: caller.user })).toBeUndefined();
+      expect(listing.unlistedTenantOf(caller)).toBeUndefined();
+      // The tenant is not read from claimsMapping there
+      expect(resolving.unlistedTenantOf(caller)).toBeUndefined();
+    });
+  });
+
   describe('the principal', () => {
     const builder = new AuthoritiesContextBuilder();
     const peopleOnly = { match: { 'user.principal': 'person' } };

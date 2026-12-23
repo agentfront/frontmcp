@@ -113,7 +113,7 @@ If no `claimsMapping` is provided, the engine falls back to (in order):
 - **roles**: `authInfo.user.roles` → `authInfo.extra.authorization.scopes` → `[]`
 - **permissions**: `authInfo.user.permissions` → `[]`
 
-`tenantId` has no fallback: with the mapping, a non-empty string claim becomes `user.tenantId`, which rules match on (`match: { 'user.tenantId': 'acme' }`) and guards read as `ctx.user.tenantId`; without it, `user.tenantId` is `undefined`.
+`tenantId` has no fallback: with the mapping, a non-empty string claim becomes `user.tenantId`, which rules match on (`match: { 'user.tenantId': 'acme' }`) and guards read as `ctx.user.tenantId`; without it, `user.tenantId` is `undefined`. For a user another issuer than the server's own named, `user.sub` has the issuer in it, and the tenant counts only when `auth.issuerTenants` lists it for that issuer (see `references/rbac-abac-rebac.md`, Users of Another Issuer).
 
 `user.principal` is `'person'`, `'machine'` (a client acting for itself, such as a client-credentials token) or `'anonymous'`, as the request's auth decided it on every transport (the auth options' `principal` resolver, where one is set, and `'anonymous'` when that resolver fails; see `frontmcp-config` → `configure-auth-modes`). Since 1.14, a rule for people only is `match: { 'user.principal': 'person' }`. Detection alone does not mark every machine: a service account whose `sub` differs from its client id (a Keycloak service account, say) reads as a `'person'`, so `match: { 'user.principal': 'person' }` admits it. A people-only rule needs the auth options' `principal` resolver, or provider claims that mark every machine token (`gty`, `idtyp: 'app'`, or a `sub` equal to its client id).
 

@@ -22,6 +22,7 @@ import {
   builtInAuthPageHeaders,
   createFederatedAuthSession,
   escapeHtml,
+  grantHasEnded,
   grantScopes,
   incrementalAuthRequiresSignIn,
   incrementalAuthTicketOwner,
@@ -843,19 +844,22 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // With `requireSignIn` (the default) a ticket asks for a sign-in, unless this browser signed its user in here
+    // With `requireSignIn` (the default) a ticket asks for a sign-in, unless this browser signed its user in here. It
+    // always asks for one once the grant it expands has ended
+    const grantEnded = incrementalTicket?.grantTimes !== undefined && grantHasEnded(incrementalTicket.grantTimes);
     const signsIn =
-      incrementalAuthRequiresSignIn(this.scope.auth?.options) &&
-      !(
-        incrementalTicket &&
-        localAuth.signingSecret &&
-        requestOpensConnectPage(
-          this.rawInput.request,
-          true,
-          incrementalAuthTicketOwner(incrementalTicket),
-          localAuth.signingSecret,
-        )
-      );
+      grantEnded ||
+      (incrementalAuthRequiresSignIn(this.scope.auth?.options) &&
+        !(
+          incrementalTicket &&
+          localAuth.signingSecret &&
+          requestOpensConnectPage(
+            this.rawInput.request,
+            true,
+            incrementalAuthTicketOwner(incrementalTicket),
+            localAuth.signingSecret,
+          )
+        ));
     this.ticketSignsIn = signsIn;
     // Local mode's sign-in page names only its own users, not one a provider named
     if (signsIn && incrementalTicket && !signInCanNameTicketUser(metadata.auth, incrementalTicket)) {
@@ -976,6 +980,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       incrementalSubjectIssuer: effectiveIncremental ? incrementalTicket?.subjectIssuer : undefined,
       incrementalSubjectOrigin: effectiveIncremental ? incrementalTicket?.subjectOrigin : undefined,
       incrementalWithoutSignIn: effectiveIncremental && !signsIn,
+      incrementalGrantTimes: effectiveIncremental && !signsIn ? incrementalTicket?.grantTimes : undefined,
       targetAppId: effectiveIncremental ? targetAppId : undefined,
       targetToolId: effectiveIncremental ? targetToolId : undefined,
       existingSessionId,

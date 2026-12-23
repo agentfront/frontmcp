@@ -223,7 +223,7 @@ and `@frontmcp/host-express` (BC2-002), `croner`, `ioredis` and `vectoriadb` (BC
 (BC2-052), `@modelcontextprotocol/client` (BC2-163), `@frontmcp/plugin-skilled-openapi` in a managed
 Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), ioredis 6 for Redis
 (BC2-195), the `@enclave-vm/core` range of the SDK (BC2-196), and `@opentelemetry/sdk-trace` 3 in place of
-`@opentelemetry/sdk-trace-base` for tracing (BC2-201). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.5.0), not
+`@opentelemetry/sdk-trace-base` for tracing (BC2-201). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.6.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
 imports it. `@frontmcp/adapters` no longer installs `openapi-types` (BC2-207): list it if your own code
 imports it.
@@ -236,29 +236,29 @@ what is left for you.
 
 Find the entries of an area:
 
-| Area                                                           |                                                                                                                                                                                                               |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207 |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                                        |
-| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                              |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                               |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219          |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224                                                                                                                      |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223                                                                                                                                                                   |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
-| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                          |
-| Skills                                                         | BC2-008                                                                                                                                                                                                       |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                 |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239                                              |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                   |
-| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                              |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                    |
-| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                              |
-| Channels                                                       | BC2-220, BC2-221, BC2-222                                                                                                                                                                                     |
-| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                       |
+| Area                                                           |                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                     |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231                                                                                                                                                                   |
+| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                                                                  |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                                                                |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                                                        |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                                                                   |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243 |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243                                                                                                                                        |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                              |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                                                        |
+| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                              |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                                                              |
+| Skills                                                         | BC2-008                                                                                                                                                                                                                                           |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                                                     |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                                                       |
+| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                  |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                                                        |
+| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                  |
+| Channels                                                       | BC2-220, BC2-221, BC2-222                                                                                                                                                                                                                         |
+| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                           |
 
 ### Changes
 
@@ -2653,6 +2653,79 @@ takes an input that fits in a question of 8,192 characters.
 
 **Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
 
+#### BC2-228: A connect page that no signed-in browser binds asks for a confirmation code
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-228-a-connect-page-that-no-signed-in-browser-binds-asks-for-a-confirmation-code)
+
+**Applies when:** the server is in `transparent` or `static` mode, or sets `connect: { requireSignedInBrowser: false }`,
+and users connect credentials on the connect page of an `authProvidersVault` provider or of `this.credentials`:
+
+```bash
+rg -n "authProvidersVault|requireSignedInBrowser: false|requireConnect\(|mode:\s*['\"](transparent|static)" -g '!node_modules'
+```
+
+**Change:** the page asks for a code that the user's client shows by elicitation. Enable elicitation on the server:
+
+```ts
+elicitation: { enabled: true },
+```
+
+Where your clients show no elicitation, neither a page (`elicitation.url`) nor a form, they get no link. Nor do clients
+of protocol 2025-11-25 and older on a host that keeps no sessions (a web `fetch` handler, or
+`transport.protocol: 'stateless-api'`), which knows only what a 2026-07-28 client can show: serve them from a host with
+sessions, or keep the 1.x links there, and treat each one as a secret of its user:
+
+```ts
+authProvidersVault: { confirmationCode: false, providers: [/* ... */] },
+// the page of this.credentials
+auth: { mode: 'local', connect: { requireSignedInBrowser: false, confirmationCode: false } },
+```
+
+A tool that answers with the `resumeUrl` of `this.credentials.requireConnect()` lists the credential in its
+`authProviders` instead, which shows the code, or throws `ToolCredentialsRequiredError` from `execute()` with the link
+and `confirmation.code` as `confirmations`, which shows it too. Never return or log `confirmation` itself: a tool that
+passes on the whole answer leaves it out, as the property is not enumerable.
+
+**Verify:** a tool call without its credential asks the client to open the connect page, the message names a code such
+as `K7QM-2XRA`, and the page takes a value with that code. The startup log has no warning on confirmation codes.
+
+#### BC2-229: The refresh tokens of a sign-in end 90 days after it
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-229-the-refresh-tokens-of-a-sign-in-end-90-days-after-it)
+
+**Applies when:** the server is in `local` or `remote` mode, and a client keeps one sign-in going by refreshing it, or
+code reads or sets `auth_time`, or builds the records of an `AuthorizationStore`:
+
+```bash
+rg -n "mode:\s*['\"](local|remote)|auth_time|authTime|createRefreshTokenRecord|createCodeRecord" -g '!node_modules'
+```
+
+**Change:** nothing for MCP clients, which start a sign-in when a refresh answers `400 invalid_grant`: tell users that
+they sign in at least every 90 days. Move a client that runs unattended from a person's refresh token to the
+`client_credentials` grant or `auth.assertionGrants`. Return an `auth_time` from `authenticate()` only as a number of
+seconds that is not later than the sign-in, such as the time of an earlier sign-in at your identity provider. A tool
+that asks for a recent sign-in treats a missing `authTime` as not recent: tokens refreshed from a refresh token of 1.x
+have none until the user signs in again, nor do those of a remote provider that sends no `auth_time`.
+
+**Verify:** the access tokens of a new sign-in carry `auth_time` in local mode, and in remote mode when the provider
+sends it, and it stays the same after a refresh.
+
+#### BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
+
+**Package:** `@frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-231-parsecookies-and-getcookie-take-a-cookies-name-as-the-browser-sends-it)
+
+**Applies when:** your code reads cookies with `parseCookies()` or `getCookie()`:
+
+```bash
+rg -n "\b(parseCookies|getCookie)\(" -g '!node_modules'
+```
+
+**Change:** nothing for cookies that `buildSetCookie()` writes, or whose names have only letters, digits, `-`, `_` and
+`.`. Read another cookie under the name the browser sends. Where two cookies share a name on different paths, set the
+one you want on the longer path, or give them two names: the first one sent counts.
+
+**Verify:** the pages that read your cookies find each of them after a sign-in in a browser.
+
 #### BC2-236: An OpenAPI body is sent in the media type of its operation
 
 **Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-236-an-openapi-body-is-sent-in-the-media-type-of-its-operation)
@@ -2767,6 +2840,124 @@ await fetch(url, { method, headers, body });
 
 **Verify:** your code type-checks (`body` is `BodyInit | undefined`), and a request with a body reaches the API once encoded, not
 twice.
+
+#### BC2-240: In a rule, `user.sub` of another issuer's user names the issuer too
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-240-in-a-rule-usersub-of-another-issuers-user-names-the-issuer-too)
+
+**Applies when:** the server takes users of more than one issuer, or signs users in with `providers` in local mode (also
+with one entry), and a rule, a relationship resolver, a guard or a flag compares `user.sub`:
+
+```bash
+rg -n "additionalIssuers|verifyIssuer: false|mode: ['\"]local" -g '!node_modules' # the issuers
+rg -n "user\.sub|userSub|relationshipResolver|audience: \{ sub" -g '!node_modules' # what compares a user
+rg -n "'neq'|'notIn'|\bnot:" -g '!node_modules' # rules that leave a user out
+```
+
+**Change:** name a user of another issuer with `qualifiedSubject()`, or compare the subject and the issuer. In local mode
+the issuer is the one of the entry in `providers` that signed the user in:
+
+```ts
+import { qualifiedSubject } from '@frontmcp/auth';
+
+{ path: 'user.sub', op: 'in', value: ['1042', qualifiedSubject('1042', { issuer: PARTNER })] }
+{ match: { 'user.subject': '1042', 'user.principalIssuer': PARTNER } }
+```
+
+A rule that leaves a user out needs that user of every issuer, or the subject alone:
+
+```ts
+{ path: 'user.sub', op: 'notIn', value: ['1042', qualifiedSubject('1042', { issuer: PARTNER })] }
+{ path: 'user.subject', op: 'neq', value: '1042' } // subject 1042 of any issuer
+```
+
+Store relationships of such users under the same value, and publish to one of them with it as `audience.sub`:
+`qualifiedSubject(subscriber.sub, { issuer: subscriber.principalIssuer })` for a stored subscriber. Put a rule on
+`claims.iss` beside one on `claims.sub`. For tokens without an `iss` (`verifyIssuer: false`), the issuer is `''`.
+
+**Verify:** a user of each issuer reaches the entries meant for them, and gets `AUTHORITY_DENIED` on the others; a user a
+rule leaves out still gets `AUTHORITY_DENIED`, with a token of each issuer that names them.
+
+#### BC2-241: `auth.issuerTenants` lists the tenants another issuer may name
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-241-authissuertenants-lists-the-tenants-another-issuer-may-name)
+
+**Applies when:** the server takes users of more than one issuer, or signs users in with `providers` in local mode (also
+with one entry), and reads a tenant:
+
+```bash
+rg -n "additionalIssuers|verifyIssuer: false|mode: ['\"]local" -g '!node_modules' # the issuers
+rg -n "tenantRequired|tenantId|tenant:" -g '!node_modules' # what reads a tenant
+```
+
+**Change:** list the tenants of each additional issuer, or of each such provider, or answer with a function:
+
+```ts
+auth: { ...auth, issuerTenants: { 'https://partner.example.com': ['globex'] } },
+// a gateway that signs tokens for the users of every tenant
+auth: { ...auth, issuerTenants: (issuer) => issuer === 'https://gateway.example.com' },
+```
+
+With a function as `auth.tenant`, list what it returns, not the claim. Where `auth.tenant` reads another claim than
+`tenant`, list the tenants of each `id-jag` entry in its `tenants` too. A webhook subscription whose tenant is not listed
+ends, and its owner subscribes again.
+
+A caller whose tenant is not listed has no `user.tenantId`, so a rule that leaves a tenant out admits them. Ask for a
+tenant beside it, or for the server's own users:
+
+```ts
+{ conditions: [{ path: 'user.tenantId', op: 'neq', value: 'acme' }, { path: 'user.tenantId', op: 'exists', value: true }] }
+{ path: 'user.principalIssuer', op: 'exists', value: false } // the server's own users
+```
+
+**Verify:** a user of each additional issuer is served in its tenant, and the server log has no line that names
+`auth.issuerTenants`.
+
+#### BC2-242: `login.subject` with `per-account` hashes the value as it was submitted
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-242-loginsubject-with-per-account-hashes-the-value-as-it-was-submitted)
+
+**Applies when:** the server signs users in with `strategy: 'per-account'`:
+
+```bash
+rg -n "per-account" -g '!node_modules'
+```
+
+**Change:** set `ignoreCase: true` where `authenticate()` takes a value in any letter case, which keeps the `sub` of every
+account:
+
+```ts
+login: { subject: { fromField: 'username', strategy: 'per-account', ignoreCase: true } },
+```
+
+For an API key or another value where letter case counts, change nothing in code. An account whose value has a capital
+letter gets a new `sub` at its next sign-in, so move what your tools keep for it.
+
+**Verify:** a user who signs in twice with the same value has the same `this.auth.user.sub`.
+
+#### BC2-243: A server whose apps sign users in in several ways names each caller with the issuer
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth, @frontmcp/plugin-approval, @frontmcp/plugin-remember, @frontmcp/plugin-cache` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-243-a-server-whose-apps-sign-users-in-in-several-ways-names-each-caller-with-the-issuer)
+
+**Applies when:** the server has `splitByApp: true` or standalone apps, and at least two of its apps, or an app and the
+server, sign users in with an `auth` of their own:
+
+```bash
+rg -n "splitByApp|standalone:|approvalUserId|grantApproval\(" -g '!node_modules'
+```
+
+**Change:** nothing in code for most servers. Tell users that they approve tools and consent to clients once more. Where
+your code names a user of the approval plugin, name the issuer of the app's sign-in too:
+
+```ts
+approvalUserId(sub, { principalIssuer: 'https://crm-idp.example.com' });
+```
+
+An app that accepts an issuer verifies its tokens with that issuer's own keys (`jwks` or `jwksUri` of the issuer): the
+same issuer and subject are one caller at every app.
+
+**Verify:** a user approves a tool once and is not asked again, and the `userId` of the approval's webhook starts with
+`issuer-principal:`.
 
 ### Removals
 
@@ -3171,9 +3362,11 @@ Optional 2.0 features, none of which an upgrade needs. Turn them on in their own
   prompts found in their folders.
 - **Agent grants:** `auth.assertionGrants` (local and remote mode) redeems JWT authorization grants at `/oauth/token`,
   one entry per issuer and grant profile; `profile: 'id-jag'` takes enterprise identity assertions (ID-JAG, SEP-990).
+  Its token names a user of that provider; with `subjects: 'server'` on the entry it names your server's own user.
   It needs a pinned issuer (`FRONTMCP_PUBLIC_URL` or `local.issuer`) or `allowedHosts`.
 - **Credentials:** several accounts per provider (`connections: true`, BC2-075), upstream revocation (`onRevoke`,
-  `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`, BC2-070), and DPoP
+  `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`,
+  `auth.connect.confirmationCode`, BC2-228), and DPoP
   (`auth.dpop`, BC2-080).
 - **Outbound requests:** `fetch.egress.strict` refuses requests whose connection can't be pinned to the checked
   addresses (behind a proxy, on a runtime without DNS) (BC2-028).

@@ -11,6 +11,7 @@ import { randomUUID, sha256Base64url } from '@frontmcp/utils';
 
 import { AuthFlowError } from '../errors/auth-internal.errors';
 import { AuthorizationRowNames, type AuthorizationKeyHashSecret } from './authorization-row-names';
+import { grantEndsAt, grantTimesAt, grantTimesOf, type GrantTimes } from './grant-times';
 
 /**
  * PKCE challenge data
@@ -53,6 +54,8 @@ export interface AuthorizationCodeRecord {
   state?: string;
   /** Creation timestamp (epoch ms) */
   createdAt: number;
+  /** When the grant started, which the refresh tokens of the code count their end from, and its user signed in. */
+  grantTimes?: GrantTimes;
   /** Expiration timestamp (epoch ms) - codes are short-lived (60s default) */
   expiresAt: number;
   /** Whether this code has been used (single-use) */
@@ -174,6 +177,8 @@ export interface PendingAuthorizationRecord {
    * its user, or `incrementalAuth.requireSignIn` is false. Otherwise its user signs in again.
    */
   incrementalWithoutSignIn?: boolean;
+  /** The times of the grant the ticket expands: expanded without a sign-in, it still ends when it did. */
+  incrementalGrantTimes?: GrantTimes;
   /** Target app ID for incremental authorization */
   targetAppId?: string;
   /** Target tool ID that triggered the incremental auth */
@@ -251,7 +256,9 @@ export interface RefreshTokenRecord {
   resource?: string;
   /** Creation timestamp */
   createdAt: number;
-  /** Expiration timestamp */
+  /** When the grant started and its user signed in. Absent on records from before 2.0, which count from `createdAt`. */
+  grantTimes?: GrantTimes;
+  /** Expiration timestamp: 30 days after `createdAt`, and never after the grant ends (see {@link grantEndsAt}) */
   expiresAt: number;
   /** Whether this token has been revoked */
   revoked: boolean;
@@ -320,6 +327,7 @@ export const authorizationCodeRecordSchema = z.object({
   userName: z.string().optional(),
   state: z.string().optional(),
   createdAt: z.number(),
+  grantTimes: z.object({ startedAt: z.number(), signedInAt: z.number().optional() }).optional(),
   expiresAt: z.number(),
   used: z.boolean(),
   resource: z.string().url().optional(),
@@ -365,6 +373,8 @@ export interface CreateCodeRecordParams {
   // Custom claims from a local authenticate() verifier (Checkpoint 3a).
   customClaims?: Record<string, unknown>;
   clientAuthMethod?: string;
+  /** The grant's times, never later than now: by default it starts now, and the time of the sign-in is not known. */
+  grantTimes?: GrantTimes;
 }
 
 /**
@@ -384,6 +394,7 @@ export interface CreatePendingRecordParams {
   incrementalSubjectIssuer?: string;
   incrementalSubjectOrigin?: SubjectOrigin;
   incrementalWithoutSignIn?: boolean;
+  incrementalGrantTimes?: GrantTimes;
   targetAppId?: string;
   targetToolId?: string;
   existingSessionId?: string;
@@ -430,6 +441,8 @@ export interface CreateRefreshTokenRecordParams {
   clientAuthMethod?: string;
   /** The family the token joins: a new one by default. The token's value starts with it, so it names it for good. */
   familyId?: string;
+  /** The grant's times, never later than now: by default it starts now, and the time of the sign-in is not known. */
+  grantTimes?: GrantTimes;
 }
 
 /** Default TTL for authorization codes (60 seconds). */
@@ -487,6 +500,7 @@ export function buildCodeRecord(params: CreateCodeRecordParams): AuthorizationCo
     state: params.state,
     resource: params.resource,
     createdAt: now,
+    grantTimes: grantTimesAt(now, params.grantTimes),
     expiresAt: now + AUTH_CODE_TTL_MS,
     used: false,
     selectedToolIds: params.selectedToolIds,
@@ -521,6 +535,7 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
     ...(params.incrementalSubjectIssuer !== undefined && { incrementalSubjectIssuer: params.incrementalSubjectIssuer }),
     ...(params.incrementalSubjectOrigin !== undefined && { incrementalSubjectOrigin: params.incrementalSubjectOrigin }),
     ...(params.incrementalWithoutSignIn === true && { incrementalWithoutSignIn: true }),
+    ...(params.incrementalGrantTimes && { incrementalGrantTimes: params.incrementalGrantTimes }),
     targetAppId: params.targetAppId,
     targetToolId: params.targetToolId,
     existingSessionId: params.existingSessionId,
@@ -541,6 +556,7 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
 export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams): RefreshTokenRecord {
   const now = Date.now();
   const familyId = params.familyId ?? randomUUID();
+  const grantTimes = grantTimesAt(now, params.grantTimes);
   return {
     token: `${familyId}.${generateRefreshTokenValue()}`,
     clientId: params.clientId,
@@ -550,7 +566,8 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     scopes: params.scopes,
     resource: params.resource,
     createdAt: now,
-    expiresAt: now + REFRESH_TOKEN_TTL_MS,
+    grantTimes,
+    expiresAt: Math.min(now + REFRESH_TOKEN_TTL_MS, grantEndsAt(grantTimes.startedAt)),
     revoked: false,
     familyId,
     // Preserve grant metadata so a refreshed access token keeps its
@@ -568,6 +585,16 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     clientAuthMethod: params.clientAuthMethod,
     ...(params.dpopJkt !== undefined && { dpopJkt: params.dpopJkt }),
   };
+}
+
+/**
+ * Makes `successor` part of the grant of the token it replaces: in its family, with its times, to its end. A start that
+ * is later than now, from a clock set back since, counts as now.
+ */
+export function continueGrant(replaced: RefreshTokenRecord, successor: RefreshTokenRecord): void {
+  successor.familyId = replaced.familyId ?? successor.familyId;
+  successor.grantTimes = grantTimesAt(Date.now(), grantTimesOf(replaced));
+  successor.expiresAt = Math.min(successor.expiresAt, grantEndsAt(successor.grantTimes.startedAt));
 }
 
 /** Whether an authorization code record can still be redeemed: present, unused and unexpired. */
@@ -652,9 +679,9 @@ export interface AuthorizationStore {
    */
   revokeReusedRefreshToken(token: string): Promise<void>;
   /**
-   * Revokes `oldToken` and stores `newRecord` in its place, in the family of `oldToken`. Throws when `oldToken` is
-   * missing, expired or already revoked, or its family was, so of two concurrent rotations of one token only one
-   * succeeds.
+   * Revokes `oldToken` and stores `newRecord` in its place, in the grant of `oldToken` (see {@link continueGrant}).
+   * Throws when `oldToken` is missing, expired or already revoked, or its family was, so of two concurrent rotations
+   * of one token only one succeeds.
    */
   rotateRefreshToken(oldToken: string, newRecord: RefreshTokenRecord): Promise<void>;
 
@@ -820,7 +847,7 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
     record.revoked = true;
     record.rotatedAt = Date.now();
 
-    newRecord.familyId = record.familyId ?? newRecord.familyId;
+    continueGrant(record, newRecord);
     await this.storeRefreshToken(newRecord);
   }
 
@@ -1070,7 +1097,7 @@ export class RedisAuthorizationStore implements AuthorizationStore {
       rotatedAt: Date.now(),
     }));
     if (!claimed || (await this.isFamilySeenRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
-    newRecord.familyId = claimed.familyId ?? newRecord.familyId;
+    continueGrant(claimed, newRecord);
     await this.storeRefreshToken(newRecord);
   }
 

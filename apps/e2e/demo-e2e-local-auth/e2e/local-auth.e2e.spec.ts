@@ -201,7 +201,8 @@ describe('LOCAL-mode auth E2E (single-operator, non-federated)', () => {
       }
     });
 
-    it('serves the signed-in caller as a person, with no sign-in time, as its token has no auth_time (#1363)', async () => {
+    it('serves the signed-in caller as a person, with the time they signed in (#1363, BC2-229)', async () => {
+      const before = Math.floor(Date.now() / 1000);
       const { verifier, challenge } = makePkce();
       const { pendingAuthId } = await startAuthorization(baseUrl, challenge, { scope: 'read' });
       const { code } = await completeLogin(baseUrl, pendingAuthId);
@@ -221,12 +222,14 @@ describe('LOCAL-mode auth E2E (single-operator, non-federated)', () => {
       try {
         const result = await client.tools.call('whoami', {});
         expect(result).toBeSuccessful();
-        expect(claims.auth_time).toBeUndefined();
+        expect(claims.auth_time).toBeGreaterThanOrEqual(before);
+        expect(claims.auth_time).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
         // The token names the client it was issued to (BC2-219)
         expect(result.json<{ principal: unknown }>().principal).toEqual({
           kind: 'person',
           sub: claims.sub,
           clientId: 'local-test-client',
+          authTime: claims.auth_time,
         });
       } finally {
         await client.disconnect();

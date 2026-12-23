@@ -15,7 +15,7 @@ import {
   type LoginRenderContext,
 } from '@frontmcp/auth';
 import { z } from '@frontmcp/lazy-zod';
-import { MemoryStorageAdapter } from '@frontmcp/utils';
+import { MemoryStorageAdapter, sha256Hex } from '@frontmcp/utils';
 
 import { createMockHttpRequest, createMockScopeEntry, runFlowStages } from '../../../__test-utils__';
 import { bindSignin, signinCookie } from '../../../__test-utils__/helpers/oauth-flow.helpers';
@@ -365,6 +365,31 @@ describe('OAuth Callback Flow — custom authenticate() (Checkpoint 3a)', () => 
     const subB = await subjectOfLogin({ authenticate, login }, { account: 'bob' });
 
     expect(subB).not.toBe(subA);
+  });
+
+  it('gives one subject to an account written in capitals and in small letters with ignoreCase', async () => {
+    const authenticate = jest.fn().mockResolvedValue({ ok: true });
+    const subject = { fromField: 'email', strategy: 'per-account' };
+    const ignoringCase = { subject: { ...subject, ignoreCase: true } };
+
+    const typed = await subjectOfLogin({ authenticate, login: ignoringCase }, { email: 'Ana@Example.com' });
+    const lower = await subjectOfLogin({ authenticate, login: ignoringCase }, { email: 'ana@example.com' });
+
+    expect(typed).toBe(lower);
+    // The subject of an account written in small letters is the same without the option
+    await expect(subjectOfLogin({ authenticate, login: { subject } }, { email: 'ana@example.com' })).resolves.toBe(
+      lower,
+    );
+  });
+
+  it('makes a per-account subject from the value as it was submitted', async () => {
+    const authenticate = jest.fn().mockResolvedValue({ ok: true });
+    const login = { subject: { fromField: 'account', strategy: 'per-account' } };
+    const hash = sha256Hex(' Acct-42 ');
+
+    const subject = await subjectOfLogin({ authenticate, login }, { account: ' Acct-42 ' });
+
+    expect(subject.replaceAll('-', '')).toBe(hash.slice(0, 32));
   });
 
   it('captures credentials returned by authenticate() into flow state (Checkpoint 3b)', async () => {

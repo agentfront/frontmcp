@@ -107,7 +107,8 @@ export class MailApp {}
 
 - `onSubscribe` runs once per new subscription (not on a refresh) and `onUnsubscribe` when it ends, unsubscribed or
   expired: the place to start and stop what an upstream needs per subscriber.
-- `audience: { sub: owner }` keeps one user's mail away from every other subscription of the same event.
+- `audience: { sub: owner }` keeps one user's mail away from every other subscription of the same event. On a server
+  that takes users of several issuers, `owner` is `qualifiedSubject(subscriber.sub, { issuer: subscriber.principalIssuer })`.
 - Ending the publish flow at `bufferOccurrence` with `ctx.respond(...)` drops the event for every mode: no webhook
   delivery, nothing kept for `events/poll`, nothing streamed.
 - The payload is the message id, the sender and the subject; the client reads the body with a tool. Subjects come from

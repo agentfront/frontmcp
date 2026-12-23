@@ -185,6 +185,7 @@ export {
   isRemoteMode,
   isOrchestratedMode,
   requiresSignedInBrowser,
+  asksForConnectCode,
   isOrchestratedLocal,
   isOrchestratedRemote,
   allowsPublicAccess,

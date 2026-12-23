@@ -554,14 +554,18 @@ export interface AuthProvidersVaultOptions {
    * Ask for a confirmation code on the connect pages of providers that declare `connect` (#1694). A client that
    * declared URL-mode elicitation shows the code with the page it opens (on a server with
    * `elicitation: { enabled: true }`), and the page takes a value only with it; a wrong code uses one of the link's
-   * five attempts. It proves that the person on the page is the one their MCP client asked, which matters most where
-   * the link can't be bound to a signed-in browser (`transparent` mode, `auth.connect.requireSignedInBrowser: false`).
-   * The elicitation opens its own link. Where links are bound to a signed-in browser, the link given to the model in an
-   * `isError` result asks for no code, also when a client with URL-mode elicitation is asked nothing (a 2026-07-28
-   * retry that carries its answer, a task). Where they are not, every link asks for the code. A client that shows forms
+   * five attempts. It proves that the person on the page is the one their MCP client asked.
+   *
+   * Unset, the page asks for it where no signed-in browser binds the link: in `transparent` and `static` mode, and
+   * with `auth.connect.requireSignedInBrowser: false`. There every link asks for the code. A client that shows forms
    * but not URL elicitation is shown the code in a form first, and the model then gets the link (#1849); any other
-   * client, a decline and a task get none.
-   * @default false
+   * client, a decline, a task and a server without elicitation get no link. `false` turns the code off there, with a
+   * startup warning: whoever opens an unused link then connects a credential for its user.
+   *
+   * `true` also asks for it where links are bound to a signed-in browser. There the elicitation opens its own link, and
+   * the link given to the model in an `isError` result asks for no code, also when a client with URL-mode elicitation
+   * is asked nothing (a 2026-07-28 retry that carries its answer, a task).
+   * @default `true` where no signed-in browser binds the links, else `false`
    */
   confirmationCode?: boolean;
 
@@ -655,8 +659,9 @@ export interface CredentialPrincipal {
   /** The user's tenant, on a server with `auth.tenant`. */
   tenantId?: string;
   /**
-   * The issuer of a token from another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`): such
-   * a subject names a user only together with it, so their credentials are kept under both.
+   * The issuer of a token from another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`), `''`
+   * for a token without an `iss`: such a subject names a user only together with it, so their credentials are kept
+   * under both.
    */
   principalIssuer?: string;
 }

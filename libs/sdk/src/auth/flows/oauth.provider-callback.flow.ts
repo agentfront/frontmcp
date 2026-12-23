@@ -19,6 +19,7 @@
  */
 
 import {
+  authTimeOf,
   buildClientApprovalPage,
   buildToolConsentPage,
   builtInAuthPageHeaders,
@@ -687,6 +688,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
           session.userInfo.subjectIssuer = userInfo.issuer ?? providerIssuer;
+          // The grant starts here; its user may have signed in at the provider before, and only the provider knows when
+          const authTime = authTimeOf(userInfo.claims ?? {});
+          session.grantTimes = {
+            startedAt: Date.now(),
+            ...(authTime !== undefined && { signedInAt: authTime * 1000 }),
+          };
         }
         if (namesSubject && profileFromSubject) {
           // With `federatedAuth.subjectFrom: 'provider'` the email and name come from the account that names the user
@@ -1088,6 +1095,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       pendingAuthId: session.pendingAuthId,
       clientAuthMethod: session.clientAuthMethod,
       customClaims,
+      grantTimes: session.grantTimes,
     });
     // The claimed session is gone, so nothing else would discard its credentials
     const code = await issuing.catch(async (err: unknown) => {
@@ -1135,10 +1143,13 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     );
   }
 
-  /** Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. */
+  /**
+   * Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. An own
+   * user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   */
   private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
-    const subjectIssuer = this.subjectIssuerOf(session, userSub);
-    return rememberedConsentUser({ sub: userSub, subjectIssuer, ownIssuer: this.getLocalAuth().ownSubjectIssuer() });
+    const otherIssuer = this.getLocalAuth().otherSubjectIssuer(this.subjectIssuerOf(session, userSub));
+    return rememberedConsentUser({ sub: userSub, subjectIssuer: otherIssuer ?? this.scope.signInIssuer });
   }
 
   /** The issuer that named `userSub`, when a provider of this sign-in named it. */

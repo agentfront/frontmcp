@@ -19,6 +19,7 @@ import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
 import type { DpopSigningAlgorithm } from '../dpop/dpop.constants';
 import type { RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
+import type { IssuerTenants } from '../utils/issuer-tenants';
 
 // ============================================
 // SHARED CONFIG INTERFACES
@@ -172,8 +173,8 @@ export interface ProviderConfig {
 
   /**
    * Remote mode: the claims of the provider's id_token or userinfo to add to the token FrontMCP mints, beside
-   * `sub`, `email` and `name`: a list adds each under its own name, a record maps a provider claim to the name it
-   * gets (`{ roles: 'idp_roles' }`). A name FrontMCP sets itself is never overwritten. Unset, no other claim is
+   * `sub`, `email`, `name` and `auth_time`: a list adds each under its own name, a record maps a provider claim to the
+   * name it gets (`{ roles: 'idp_roles' }`). A name FrontMCP sets itself is never overwritten. Unset, no other claim is
    * added, so identity-provider data stays out of FrontMCP's tokens unless listed. Ignored in transparent mode.
    * @default none
    */
@@ -588,10 +589,22 @@ export interface ConnectLinkConfig {
    * the page refuses, and the link stays usable for the right user. Guards against a link that reaches someone else
    * (through the model, a log or a forwarded message) being used to connect a credential to that user, and against a
    * user being tricked into entering their secret on another user's link. Set `false` only when users never sign in
-   * to this server in a browser, for example when tokens are issued by the client-credentials grant.
+   * to this server in a browser, for example when tokens are issued by the client-credentials grant. The connect pages
+   * then ask for a confirmation code instead (`confirmationCode` here, `authProvidersVault.confirmationCode` there).
    * @default true
    */
   requireSignedInBrowser?: boolean;
+
+  /**
+   * With `requireSignedInBrowser: false`, have the `this.credentials` connect page ask for a confirmation code, as the
+   * pages of `authProvidersVault` do: a client that shows pages or forms by elicitation (on a server with
+   * `elicitation: { enabled: true }`) shows the code to the user, and a wrong one uses one of the link's five attempts.
+   * Any other client gets no link from a tool's `authProviders`. `false` turns the code off, with a startup warning:
+   * whoever opens an unused link then connects a credential for its user. Where the signed-in browser binds the links,
+   * this page asks for no code.
+   * @default true
+   */
+  confirmationCode?: boolean;
 }
 
 /**
@@ -673,8 +686,8 @@ export interface LoginFieldConfig {
  *
  * - `per-session` (default): every login yields a fresh subject (stateless).
  * - `per-account`: the value of {@link LoginSubjectConfig.fromField} is hashed
- *   into a stable subject so the same account maps to the same `sub`. A login
- *   without that value gets a fresh subject.
+ *   as it was submitted into a stable subject, so the same account maps to the
+ *   same `sub`. A login without that value gets a fresh subject.
  *
  * Applies when {@link LocalAuthOptionsInterface.authenticate} returns no `sub`.
  */
@@ -683,6 +696,12 @@ export interface LoginSubjectConfig {
   fromField?: string;
   /** How the subject is derived. @default 'per-session' */
   strategy?: 'per-session' | 'per-account';
+  /**
+   * With `per-account`, set `true` when `authenticate()` takes a value and its lower-case form for one account (an email,
+   * often): both then get one subject, as in 1.x. A verifier with other rules for what is one account returns `sub`.
+   * @default false: two values that differ in letter case are two accounts
+   */
+  ignoreCase?: boolean;
 }
 
 /**
@@ -1166,6 +1185,17 @@ export interface TransparentAuthOptionsInterface {
    * @default true
    */
   tenantRequired?: boolean;
+  /**
+   * The tenants an issuer other than the server's own may place its users in: a list per issuer, or a function that
+   * answers `true` for a tenant the issuer may name. Such a user's token names no tenant otherwise, neither for `tenant`
+   * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
+   * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
+   * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
+   * ones its ID-JAGs may name.
+   * @default none: only the server's own issuer names tenants
+   */
+  issuerTenants?: IssuerTenants;
   allowAnonymous?: boolean;
   anonymousScopes?: string[];
   publicAccess?: PublicAccessConfig;
@@ -1254,6 +1284,17 @@ export interface LocalAuthOptionsInterface {
    * @default true
    */
   tenantRequired?: boolean;
+  /**
+   * The tenants an issuer other than the server's own may place its users in: a list per issuer, or a function that
+   * answers `true` for a tenant the issuer may name. Such a user's token names no tenant otherwise, neither for `tenant`
+   * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
+   * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
+   * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
+   * ones its ID-JAGs may name.
+   * @default none: only the server's own issuer names tenants
+   */
+  issuerTenants?: IssuerTenants;
   incrementalAuth?: IncrementalAuthConfig;
   /** The connect links of this server: open them only in a browser signed in as their user (default). */
   connect?: ConnectLinkConfig;
@@ -1431,6 +1472,8 @@ export interface RemoteAuthOptionsInterface {
   tenant?: TenantResolver;
   /** With `tenant`, refuse a token whose tenant resolves to nothing (`false`: serve it). See {@link LocalAuthOptionsInterface.tenantRequired}. */
   tenantRequired?: boolean;
+  /** The tenants an issuer other than the provider may name. See {@link LocalAuthOptionsInterface.issuerTenants}. */
+  issuerTenants?: IssuerTenants;
   incrementalAuth?: IncrementalAuthConfig;
   /** The connect links of this server. See {@link LocalAuthOptionsInterface.connect}. */
   connect?: ConnectLinkConfig;

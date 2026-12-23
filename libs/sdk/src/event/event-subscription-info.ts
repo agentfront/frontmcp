@@ -8,6 +8,8 @@ import { type EventSubscriptionRecord } from './subscription/event-subscription.
 export interface EventSubscriberSummary {
   sub: string;
   iss?: string;
+  /** The issuer that named the subject, when it is not the server's own; `''` when the token names none. */
+  principalIssuer?: string;
   tenantId?: string;
 }
 
@@ -78,6 +80,7 @@ export function subscriberSummaryOf(subscriber: EventSubscriber): EventSubscribe
   return {
     sub: subscriber.sub,
     ...(subscriber.iss !== undefined && { iss: subscriber.iss }),
+    ...(subscriber.principalIssuer !== undefined && { principalIssuer: subscriber.principalIssuer }),
     ...(subscriber.tenantId !== undefined && { tenantId: subscriber.tenantId }),
   };
 }

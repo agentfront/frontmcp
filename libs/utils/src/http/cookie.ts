@@ -158,35 +158,66 @@ export function buildSetCookie(options: CookieOptions, req?: SecureDetectionRequ
 // Cookie Parsing
 // ============================================
 
+/** Removes the spaces and tabs RFC 6265 allows around a name and a value; any other character is part of them. */
+function trimCookieSpace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  const isSpace = (index: number) => text[index] === ' ' || text[index] === '\t';
+  while (start < end && isSpace(start)) start++;
+  while (end > start && isSpace(end - 1)) end--;
+  return text.slice(start, end);
+}
+
+/** The name of a cookie as the browser sends it, decoded only when it is spelled as {@link buildSetCookie} writes it. */
+function cookieNameOf(sent: string): string {
+  try {
+    const decoded = decodeURIComponent(sent);
+    return encodeURIComponent(decoded) === sent ? decoded : sent;
+  } catch {
+    return sent;
+  }
+}
+
+/** The cookies of a `Cookie` header in the order they are sent, without those that have no name or a malformed value. */
+function* cookiesOf(cookieHeader: string): Generator<[name: string, value: string]> {
+  for (const pair of cookieHeader.split(';')) {
+    const separator = pair.indexOf('=');
+    if (separator < 0) continue;
+    const name = cookieNameOf(trimCookieSpace(pair.slice(0, separator)));
+    if (!name) continue;
+    let value: string;
+    try {
+      value = decodeURIComponent(trimCookieSpace(pair.slice(separator + 1)));
+    } catch {
+      continue;
+    }
+    yield [name, value];
+  }
+}
+
 /**
  * Parse a Cookie header string into key-value pairs.
  * Works in both Node.js and browser environments.
+ *
+ * Values are decoded; a name is taken as the browser sends it, and decoded only when it is spelled as
+ * {@link buildSetCookie} writes it. Of two cookies with one name the first counts: browsers send the one with the
+ * longest matching `Path` first.
  *
  * @param cookieHeader - The Cookie header value (e.g., "name=value; other=123")
  * @returns Record of cookie name to value
  */
 export function parseCookies(cookieHeader: string): Record<string, string> {
-  const cookies: Record<string, string> = {};
-  if (!cookieHeader) return cookies;
-
-  const pairs = cookieHeader.split(';');
-  for (const pair of pairs) {
-    const eqIdx = pair.indexOf('=');
-    if (eqIdx < 0) continue;
-    try {
-      const name = decodeURIComponent(pair.slice(0, eqIdx).trim());
-      const value = decodeURIComponent(pair.slice(eqIdx + 1).trim());
-      if (name) cookies[name] = value;
-    } catch {
-      continue;
-    }
+  if (!cookieHeader) return {};
+  const cookies = new Map<string, string>();
+  for (const [name, value] of cookiesOf(cookieHeader)) {
+    if (!cookies.has(name)) cookies.set(name, value);
   }
-
-  return cookies;
+  return Object.fromEntries(cookies);
 }
 
 /**
- * Extract a specific cookie value from a Cookie header string.
+ * Extract a specific cookie value from a Cookie header string, by the rules of {@link parseCookies}. Read every cookie
+ * of a request with it, so that one name means one cookie everywhere.
  *
  * @param cookieHeader - The Cookie header value
  * @param name - Cookie name to find
@@ -194,5 +225,8 @@ export function parseCookies(cookieHeader: string): Record<string, string> {
  */
 export function getCookie(cookieHeader: string | undefined, name: string): string | undefined {
   if (!cookieHeader) return undefined;
-  return parseCookies(cookieHeader)[name];
+  for (const [sentName, value] of cookiesOf(cookieHeader)) {
+    if (sentName === name) return value;
+  }
+  return undefined;
 }

@@ -1,5 +1,6 @@
 // file: libs/sdk/src/notification/notification.service.ts
 
+import { principalIssuerOf, tenantOf } from '@frontmcp/auth';
 import {
   ListRootsResultSchema,
   type AuthInfo,
@@ -323,21 +324,34 @@ export function isChannelCapableSession(session: Pick<RegisteredServer, 'stdio' 
  * token, the session payload or the transport.
  */
 export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user' | 'claims' | 'expiresAt'>> & {
-  /** The caller's tenant (`auth.tenant`), when the token names one. */
-  extra?: { tenant?: string };
+  extra?: {
+    /** The caller's tenant (`auth.tenant`), when the token names one. */
+    tenant?: string;
+    /** The issuer that named the caller, when it is not the server's own. */
+    principalIssuer?: string;
+    /** The issuer of the scope's own sign-in, on a server with several (see `Authorization.signInIssuer`). */
+    signInIssuer?: string;
+  };
 };
 
 /** The caller a request's auth info names, as a session keeps it: its identity, tenant and expiry, without its token. */
 export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
   const { clientId, scopes, user, claims } = authInfo;
-  const tenant = authInfo.extra?.['tenant'];
+  const tenant = tenantOf(authInfo);
+  const principalIssuer = principalIssuerOf(authInfo);
+  const signInIssuer = authInfo.extra?.['signInIssuer'];
+  const extra = {
+    ...(tenant !== undefined && { tenant }),
+    ...(principalIssuer !== undefined && { principalIssuer }),
+    ...(typeof signInIssuer === 'string' && { signInIssuer }),
+  };
   return {
     clientId,
     scopes,
     user,
     claims,
     expiresAt: authInfo.expiresAt ?? user?.exp,
-    ...(typeof tenant === 'string' && tenant !== '' && { extra: { tenant } }),
+    ...(Object.keys(extra).length > 0 && { extra }),
   };
 }
 

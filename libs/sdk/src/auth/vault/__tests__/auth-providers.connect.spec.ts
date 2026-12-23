@@ -25,15 +25,11 @@ import {
   type TestFetchServer,
   type TestJwtIssuer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
+import { codeInputName, disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
 import type { FrontMcpContext } from '../../../context/frontmcp-context';
 import { type LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
-import {
-  AuthProvidersConnect,
-  clientAsksByFormElicitation,
-  type AuthProvidersConnectOptions,
-} from '../auth-providers.connect';
+import { clientAsksByFormElicitation, connectCodePromptOf, showConfirmationCode } from '../auth-providers.connect';
 import { CREDENTIAL_CHANGES } from '../credential-changes';
 
 @Tool({ name: 'crm_contact', inputSchema: {}, authProviders: ['crm'] })
@@ -80,6 +76,9 @@ const crm: CredentialProviderConfig = {
 
 type AuthConfig = NonNullable<FrontMcpConfigInput['auth']>;
 
+/** For the suites on what the page does with a value, whichever mode serves it. */
+const WITHOUT_CODE = { confirmationCode: false };
+
 const servers: TestFetchServer[] = [];
 const savedSecrets = { JWT_SECRET: process.env['JWT_SECRET'], VAULT_SECRET: process.env['VAULT_SECRET'] };
 
@@ -111,7 +110,7 @@ async function serverWith(
     authProvidersVault: {
       providers: [provider],
       ...(storage && { storage: { adapter: storage } }),
-      ...(confirmationCode && { confirmationCode }),
+      ...(confirmationCode !== undefined && { confirmationCode }),
     },
     ...config,
   });
@@ -147,7 +146,11 @@ async function submit(
   confirmationCode?: string,
 ): Promise<string> {
   const token = new URLSearchParams(connectPath.split('?')[1]).get('token') ?? '';
-  const form = { token, value, ...(confirmationCode !== undefined && { confirmationCode }) };
+  const form: Record<string, string> = { token, value };
+  if (confirmationCode !== undefined) {
+    const page = await (await httpGet(server.handler, connectPath, HOST, browser)).text();
+    form[codeInputName(page) ?? ''] = confirmationCode;
+  }
   const response = await postForm(server.handler, '/oauth/connect', form, HOST, browser);
   return response.text();
 }
@@ -198,12 +201,13 @@ describe.each([
     'transparent',
     async () => {
       const issuer: TestJwtIssuer = await createTestJwtIssuer();
-      const server = await serverWith({
+      const auth = {
         mode: 'transparent',
         provider: issuer.issuer,
         providerConfig: { jwks: issuer.jwks },
         expectedAudience: RESOURCE,
-      } as AuthConfig);
+      } as AuthConfig;
+      const server = await serverWith(auth, crm, undefined, DeskApp, WITHOUT_CODE);
       return { server, tokenFor: (sub: string) => issuer.sign({ aud: RESOURCE }, sub), browserOf: () => ({}) };
     },
   ],
@@ -300,7 +304,7 @@ describe('the connect page of a provider in transparent mode', () => {
   });
 
   it('keeps what the user enters for a provider named as a field of the page, such as token', async () => {
-    const server = await serverWith(transparent(), { ...crm, name: 'token' }, undefined, TokensApp);
+    const server = await serverWith(transparent(), { ...crm, name: 'token' }, undefined, TokensApp, WITHOUT_CODE);
     const connectPath = await connectPathFrom(server, await tokenFor('henry'), 'token_contact');
 
     expect(await submit(server, connectPath, 'crm_henry_h3nr')).toContain('&quot;token&quot; is now connected');
@@ -318,7 +322,7 @@ describe('the connect page of a provider in transparent mode', () => {
         }) as unknown as NonNullable<CredentialProviderConfig['connect']>['verify'],
       },
     };
-    const server = await serverWith(transparent(), throwing);
+    const server = await serverWith(transparent(), throwing, undefined, DeskApp, WITHOUT_CODE);
     const connectPath = await connectPathFrom(server, await tokenFor('ivan'));
 
     expect(await submit(server, connectPath, 'crm_ivan_1van')).toContain('Could not connect. Please try again.');
@@ -336,7 +340,7 @@ describe('the connect page of a provider in transparent mode', () => {
         },
       },
     };
-    const server = await serverWith(transparent(), slow);
+    const server = await serverWith(transparent(), slow, undefined, DeskApp, WITHOUT_CODE);
     const connectPath = await connectPathFrom(server, await tokenFor('judy'));
 
     const answer = await submit(server, connectPath, 'crm_judy_jud1');
@@ -361,6 +365,8 @@ describe('a credential kept through the connect page', () => {
       } as AuthConfig,
       { ...crm, cacheTtl: 1_000 },
       storage,
+      DeskApp,
+      WITHOUT_CODE,
     );
 
     await submit(server, await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'alice')), 'crm_kept');
@@ -442,8 +448,9 @@ describe('the connect page of a provider in remote mode, bound to the signed-in 
     expect(page.status).toBe(200);
   });
 
-  it('opens in any browser with connect.requireSignedInBrowser: false, as before', async () => {
-    const unbound = await serverWith(remoteMode({ connect: { requireSignedInBrowser: false } } as Partial<AuthConfig>));
+  it('opens in any browser with connect.requireSignedInBrowser: false', async () => {
+    const anyBrowser = remoteMode({ connect: { requireSignedInBrowser: false } } as Partial<AuthConfig>);
+    const unbound = await serverWith(anyBrowser, crm, undefined, DeskApp, WITHOUT_CODE);
     const connectPath = await connectPathFrom(unbound, await remoteTokenFor(unbound)('noah'));
 
     expect((await httpGet(unbound.handler, connectPath, HOST)).status).toBe(200);
@@ -588,7 +595,7 @@ describe('a confirmation code on the connect page (#1694)', () => {
     const withoutCode = await submit(server, connectPath, 'crm_olivia_0l1v', {}, '');
     const withCode = await submit(server, connectPath, 'crm_olivia_0l1v', {}, code.toLowerCase());
 
-    expect(pageHtml).toContain('name="confirmationCode"');
+    expect(codeInputName(pageHtml)).toBeDefined();
     expect(withoutCode).toContain('The confirmation code does not match this link.');
     expect(withCode).toContain('is now connected');
   });
@@ -721,6 +728,70 @@ describe('a confirmation code on the connect page (#1694)', () => {
   });
 });
 
+describe('a confirmation code without the option', () => {
+  /** What a client that opens pages is asked when the call needs the provider. */
+  async function asked(server: TestFetchServer, token: string): Promise<{ url: string; message: string }> {
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'crm_contact', arguments: {} },
+      { headers: { host: HOST, authorization: `Bearer ${token}` }, capabilities: { elicitation: { url: {} } } },
+    );
+    const requests = message.result?.['inputRequests'] as Record<string, { params: { url: string; message: string } }>;
+    return requests['connect-crm'].params;
+  }
+
+  it.each([
+    [
+      'in transparent mode',
+      async () => {
+        const issuer = await createTestJwtIssuer();
+        const auth = {
+          mode: 'transparent',
+          provider: issuer.issuer,
+          providerConfig: { jwks: issuer.jwks },
+          expectedAudience: RESOURCE,
+        } as AuthConfig;
+        return { auth, tokenFor: () => (sub: string) => issuer.sign({ aud: RESOURCE }, sub) };
+      },
+    ],
+    [
+      'in static mode',
+      async () => ({
+        auth: { mode: 'static', tokens: ['static-key-of-the-desk-app-0123456789'] } as AuthConfig,
+        tokenFor: () => async () => 'static-key-of-the-desk-app-0123456789',
+      }),
+    ],
+    [
+      'with connect.requireSignedInBrowser: false',
+      async () => ({
+        auth: remoteMode({ connect: { requireSignedInBrowser: false } } as Partial<AuthConfig>),
+        tokenFor: remoteTokenFor,
+      }),
+    ],
+  ])('is asked for %s', async (_name, start) => {
+    const { auth, tokenFor } = await start();
+    const server = await serverWith(auth, crm, undefined, DeskApp, { elicitation: { enabled: true } });
+    const { url, message } = await asked(server, await tokenFor(server)('xena'));
+    const connectPath = url.slice(RESOURCE.length);
+    const code = message.match(/confirmation code: (\S+)$/)?.[1] ?? '';
+
+    expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    expect(codeInputName(await (await httpGet(server.handler, connectPath, HOST)).text())).toBeDefined();
+    expect(await submit(server, connectPath, 'crm_xena_x3na', {}, code)).toContain('is now connected');
+  });
+
+  it('is not asked for where the link opens only in the browser its user signed in with', async () => {
+    const server = await serverWith(remoteMode(), crm, undefined, DeskApp, { elicitation: { enabled: true } });
+    const { url, message } = await asked(server, await remoteTokenFor(server)('yuri'));
+
+    expect(message).not.toContain('confirmation code');
+    expect(
+      await submit(server, url.slice(RESOURCE.length), 'crm_yuri_yur1', signedInBrowser(server, 'yuri')),
+    ).toContain('is now connected');
+  });
+});
+
 describe('a confirmation code on a connect page bound to the signed-in browser (#1694)', () => {
   const URL_MODE = { elicitation: { url: {} } };
   let server: TestFetchServer;
@@ -845,13 +916,6 @@ describe('the outcomes of a connect page, as credential uses (#1672)', () => {
 });
 
 describe('showing a confirmation code by form on a session (#1849)', () => {
-  function connectWith(warn = jest.fn()): AuthProvidersConnect {
-    return new AuthProvidersConnect({
-      storage: new MemoryStorageAdapter(),
-      logger: { warn },
-    } as unknown as AuthProvidersConnectOptions);
-  }
-
   function sessionContext(elicit?: jest.Mock): FrontMcpContext {
     return {
       getMrtrExchange: () => undefined,
@@ -863,10 +927,10 @@ describe('showing a confirmation code by form on a session (#1849)', () => {
 
   it('sends one form elicitation with the code and an empty form, and reports whether the user accepted', async () => {
     const elicit = jest.fn().mockResolvedValueOnce({ status: 'accept' }).mockResolvedValueOnce({ status: 'decline' });
-    const connect = connectWith();
+    const logger = { warn: jest.fn() };
 
-    expect(await connect.showConfirmationCode(sessionContext(elicit), page)).toBe(true);
-    expect(await connect.showConfirmationCode(sessionContext(elicit), page)).toBe(false);
+    expect(await showConfirmationCode(sessionContext(elicit), page, logger)).toBe(true);
+    expect(await showConfirmationCode(sessionContext(elicit), page, logger)).toBe(false);
     expect(elicit).toHaveBeenCalledWith(expect.stringContaining('confirmation code: K7QM-2XRA'), expect.anything(), {
       mode: 'form',
     });
@@ -875,12 +939,11 @@ describe('showing a confirmation code by form on a session (#1849)', () => {
 
   it('reports not shown, with a warning that names no code, when the elicitation fails or there is no transport', async () => {
     const warn = jest.fn();
-    const connect = connectWith(warn);
 
     expect(
-      await connect.showConfirmationCode(sessionContext(jest.fn().mockRejectedValue(new Error('timeout'))), page),
+      await showConfirmationCode(sessionContext(jest.fn().mockRejectedValue(new Error('timeout'))), page, { warn }),
     ).toBe(false);
-    expect(await connect.showConfirmationCode(sessionContext(), page)).toBe(false);
+    expect(await showConfirmationCode(sessionContext(), page, { warn })).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(warn.mock.calls)).not.toContain('K7QM');
   });
@@ -901,5 +964,21 @@ describe('showing a confirmation code by form on a session (#1849)', () => {
     expect(clientAsksByFormElicitation(notifications(true), ctx(undefined, { supportsElicitation: () => true }))).toBe(
       true,
     );
+  });
+
+  it('prompts for a code only a client that shows forms and is not asked to open the page itself', () => {
+    const logger = { warn: jest.fn() };
+    const promptOf = (elicitation: Record<string, unknown>, enabled = true) =>
+      connectCodePromptOf(
+        { sessionId: 's1', getMrtrExchange: () => undefined } as unknown as FrontMcpContext,
+        { elicitationEnabled: enabled, getClientCapabilities: () => ({ elicitation }) },
+        'crm_contact',
+        logger,
+      );
+
+    expect(promptOf({ form: {} })).toBeInstanceOf(Function);
+    expect(promptOf({ form: {}, url: {} })).toBeUndefined();
+    expect(promptOf({ url: {} })).toBeUndefined();
+    expect(promptOf({ form: {} }, false)).toBeUndefined();
   });
 });

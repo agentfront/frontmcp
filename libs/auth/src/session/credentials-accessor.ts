@@ -36,6 +36,14 @@ export interface CredentialNotConnected {
    * connect link works before the caller signs in.
    */
   resumeUrl: string;
+  /**
+   * Set when no signed-in browser binds the link (`auth.connect.requireSignedInBrowser: false`): the page at `resumeUrl`
+   * then asks for `code`. Show it to the user, by elicitation, and never to the model: declare the credential in the
+   * tool's `authProviders`, or pass `confirmations: { [key]: { url: resumeUrl, code } }` instead of `authUrl` to
+   * `ToolCredentialsRequiredError`. `linkId` names the link, the same on a 2026-07-28 retry of the request. The property
+   * is not enumerable: an answer that is serialized, spread or logged leaves it out.
+   */
+  confirmation?: { code: string; linkId: string };
   /** Set when the caller isn't signed in: it signs in to this server first, then connects the credential. */
   signInRequired?: true;
   /** Human-readable hint for the agent/user. */

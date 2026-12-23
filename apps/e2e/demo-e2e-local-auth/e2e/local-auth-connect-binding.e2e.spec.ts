@@ -84,7 +84,10 @@ async function call20260728(
   return JSON.parse(last ? last.slice('data:'.length) : text);
 }
 
-function submit(
+/** The input of the confirmation code on a connect page, named after the link. */
+const CODE_INPUT = /<input[^>]* name="(confirmationCode-[^"]+)"/;
+
+async function submit(
   browser: BrowserFetch,
   baseUrl: string,
   connectUrl: string,
@@ -92,7 +95,11 @@ function submit(
   confirmationCode?: string,
 ): Promise<Response> {
   const token = new URL(connectUrl).searchParams.get('token') ?? '';
-  const form = { token, value, ...(confirmationCode !== undefined && { confirmationCode }) };
+  const form: Record<string, string> = { token, value };
+  if (confirmationCode !== undefined) {
+    const page = await (await browser(connectUrl, { redirect: 'manual' })).text();
+    form[CODE_INPUT.exec(page)?.[1] ?? ''] = confirmationCode;
+  }
   return browser(`${baseUrl}/oauth/connect`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -160,18 +167,18 @@ describe('a connect link bound to the signed-in browser (default in local mode)'
   });
 });
 
-describe('a connect link with connect.requireSignedInBrowser: false', () => {
+describe('a connect link with connect.requireSignedInBrowser: false and confirmationCode: false', () => {
   let server: TestServer;
 
   beforeAll(async () => {
-    server = await startServer({ REQUIRE_SIGNED_IN_BROWSER: 'false' });
+    server = await startServer({ REQUIRE_SIGNED_IN_BROWSER: 'false', CONFIRMATION_CODE: 'false' });
   }, 90000);
 
   afterAll(async () => {
     if (server) await server.stop();
   });
 
-  it('opens in any browser, as before', async () => {
+  it('opens in any browser and asks for no code', async () => {
     const baseUrl = server.info.baseUrl;
     const strangerBrowser = newBrowser();
     const alice = await signedInClient(baseUrl, newBrowser(), 'sk-test-alice');
@@ -183,6 +190,38 @@ describe('a connect link with connect.requireSignedInBrowser: false', () => {
 
       expect(page.status).toBe(200);
       expect(await connected.text()).toContain('is now connected');
+    } finally {
+      await alice.disconnect();
+    }
+  });
+});
+
+describe('a connect link with connect.requireSignedInBrowser: false alone', () => {
+  let server: TestServer;
+
+  beforeAll(async () => {
+    server = await startServer({ REQUIRE_SIGNED_IN_BROWSER: 'false' });
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it('opens in any browser and asks for the code its URL elicitation shows', async () => {
+    const baseUrl = server.info.baseUrl;
+    const browser = newBrowser();
+    const alice = await signedInClient(baseUrl, newBrowser(), 'sk-test-alice', URL_ELICITATION);
+    try {
+      const refused = await alice.tools.call('ticketing-status', {});
+      const asked = (refused.error?.data as ConnectAnswerData | undefined)?.elicitations?.[0];
+      const code = asked?.message.match(/confirmation code: (\S+)$/)?.[1] ?? '';
+      const page = await browser(asked?.url ?? '', { redirect: 'manual' });
+
+      expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+      expect(await page.text()).toMatch(CODE_INPUT);
+      expect(await (await submit(browser, baseUrl, asked?.url ?? '', 'tk_alice_c0d3', code)).text()).toContain(
+        'is now connected',
+      );
     } finally {
       await alice.disconnect();
     }
@@ -221,7 +260,7 @@ describe('a connect link with authProvidersVault.confirmationCode', () => {
       const wrong = await submit(browser, baseUrl, url, 'tk_alice_c0de', 'AAAA-AAAA');
       const right = await submit(browser, baseUrl, url, 'tk_alice_c0de', code);
 
-      expect(await page.text()).toContain('name="confirmationCode"');
+      expect(await page.text()).toMatch(CODE_INPUT);
       expect(await wrong.text()).toContain('The confirmation code does not match this link.');
       expect(await right.text()).toContain('is now connected');
       const retried = await alice.tools.call('ticketing-status', {});

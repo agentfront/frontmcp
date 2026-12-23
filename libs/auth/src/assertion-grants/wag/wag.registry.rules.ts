@@ -1,12 +1,14 @@
 // What a registry write may set, and how a stored entry's rules and the server-wide policy narrow its scopes.
 import { wagEntryProblems, wagMatchClaimProblem, wagScopeProblem } from './wag.config';
 import { WAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './wag.constants';
+import { intersectWagScopes } from './wag.policy';
 import type {
   WagRegistryActor,
   WagRegistryEntryInput,
   WagRegistryEntryPatch,
   WagRegistryPolicy,
   WagRegistryRule,
+  WagRegistryScopesFor,
   WagStoredEntry,
 } from './wag.registry.types';
 import type { WagGrantEntry, WagPolicy } from './wag.types';
@@ -66,7 +68,7 @@ const REFUSED_FIELD_REASONS: Readonly<Record<string, string>> = {
  * @experimental
  */
 export interface WagRegistryWriteLimits {
-  /** The scopes the entry's tenant may name; undefined allows none. */
+  /** The scopes every tenant of the entry may name ({@link wagRegistryScopeTenants}); undefined allows none. */
   tenantScopes: readonly string[] | undefined;
   /** The server's access-token lifetime, in seconds. */
   maxAccessTokenTtlSeconds: number;
@@ -79,14 +81,34 @@ export interface WagRegistryWriteLimits {
 }
 
 /**
+ * The limits of the entry a write stores, read once its fields are known.
+ * @experimental
+ */
+export type WagRegistryLimitsOf = (entry: WagRegistryEntryInput) => Promise<WagRegistryWriteLimits>;
+
+/**
+ * The tenants whose scopes an entry keeps to: every tenant it names; for one that names none, the caller's, or no
+ * tenant (`undefined`) for a registry administrator.
+ * @experimental
+ */
+export function wagRegistryScopeTenants(
+  entry: WagRegistryEntryInput,
+  actor: WagRegistryActor,
+): ReadonlyArray<string | undefined> {
+  const named = [...new Set(entryTenantsOf(entry))];
+  if (named.length > 0) return named;
+  return [actor.registryAdmin ? undefined : actor.tenant];
+}
+
+/**
  * The entry a valid `add` input stores (its tenant set from the caller), or every reason it is refused.
  * @experimental
  */
-export function wagRegistryAddInput(
+export async function wagRegistryAddInput(
   input: unknown,
   actor: WagRegistryActor,
-  limits: WagRegistryWriteLimits,
-): { entry: WagRegistryEntryInput } | { problems: string[] } {
+  limitsOf: WagRegistryLimitsOf,
+): Promise<{ entry: WagRegistryEntryInput } | { problems: string[] }> {
   const shapeProblems = inputShapeProblems(input);
   if (shapeProblems.length > 0) return { problems: shapeProblems };
   const given = withoutUndefined(input as Record<string, unknown>) as unknown as WagRegistryEntryInput;
@@ -95,7 +117,7 @@ export function wagRegistryAddInput(
   // An entry that maps aud_tenant values to tenants names no tenant of its own
   const tenant = given.tenant ?? (given.audTenants === undefined ? actor.tenant : undefined);
   const entry: WagRegistryEntryInput = { ...given, ...(tenant !== undefined && { tenant }) };
-  const problems = wagRegistryEntryProblems(entry, actor, limits);
+  const problems = wagRegistryEntryProblems(entry, actor, await limitsOf(entry));
   return problems.length > 0 ? { problems } : { entry };
 }
 
@@ -103,12 +125,12 @@ export function wagRegistryAddInput(
  * The entry an `update` stores (the stored fields with the patch over them), or every reason it is refused.
  * @experimental
  */
-export function wagRegistryPatchedInput(
+export async function wagRegistryPatchedInput(
   stored: WagStoredEntry,
   patch: unknown,
   actor: WagRegistryActor,
-  limits: WagRegistryWriteLimits,
-): { entry: WagRegistryEntryInput } | { problems: string[] } {
+  limitsOf: WagRegistryLimitsOf,
+): Promise<{ entry: WagRegistryEntryInput } | { problems: string[] }> {
   if (!isPlainObject(patch)) return { problems: ['the patch must be an object'] };
   const immutable = Object.keys(patch).filter((field) => WAG_REGISTRY_IMMUTABLE_FIELDS.includes(field));
   if (immutable.length > 0) {
@@ -124,7 +146,7 @@ export function wagRegistryPatchedInput(
   const entry = withoutUndefined(merged) as unknown as WagRegistryEntryInput;
   const tenantProblems = tenantRuleProblems(entry, actor);
   if (tenantProblems.length > 0) return { problems: tenantProblems };
-  const problems = wagRegistryEntryProblems(entry, actor, keepingStoredTenants(limits, storedFields));
+  const problems = wagRegistryEntryProblems(entry, actor, keepingStoredTenants(await limitsOf(entry), storedFields));
   return problems.length > 0 ? { problems } : { entry };
 }
 
@@ -207,15 +229,17 @@ export function wagRegistryRuleScopes(
 }
 
 /**
- * The `policy` a stored entry runs: its rules and the server-wide `registry.policy`, intersected; undefined with neither.
+ * The `policy` a stored entry runs: its rules, the server-wide `registry.policy` and the scopes of the token's tenant
+ * (`tenantScopes`), intersected; undefined with none of them.
  * @experimental
  */
 export function wagStoredEntryPolicy(
   stored: WagStoredEntry,
   registryPolicy: WagRegistryPolicy | undefined,
+  tenantScopes?: WagRegistryScopesFor,
 ): WagPolicy | undefined {
   const { rules } = stored;
-  if (rules === undefined && registryPolicy === undefined) return undefined;
+  if (rules === undefined && registryPolicy === undefined && tenantScopes === undefined) return undefined;
   const frozen = Object.freeze(structuredClone(stored));
   return async (context) => {
     const ruleScopes = rules === undefined ? undefined : wagRegistryRuleScopes(rules, context.claims);
@@ -224,9 +248,9 @@ export function wagStoredEntryPolicy(
     if (serverResult !== undefined && !isStringArray(serverResult)) {
       throw new TypeError('registry.policy must return string[], false or undefined');
     }
-    if (ruleScopes === undefined) return serverResult;
-    if (serverResult === undefined) return ruleScopes;
-    return ruleScopes.filter((scope) => serverResult.includes(scope));
+    const limits = [ruleScopes, serverResult, await tenantScopes?.(context.entry.tenant)];
+    const [first, ...others] = limits.filter((limit) => limit !== undefined);
+    return first === undefined ? undefined : intersectWagScopes(first, ...others);
   };
 }
 
@@ -365,7 +389,7 @@ function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function isStringArray(value: unknown): value is string[] {
+export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isString);
 }
 

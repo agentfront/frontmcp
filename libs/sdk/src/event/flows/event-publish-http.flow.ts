@@ -1,3 +1,4 @@
+import { principalIssuerOf, tokenTenantOf } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 
@@ -275,7 +276,10 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     this.refuse(403, 'Forbidden');
   }
 
-  /** Keep a bearer caller with a tenant in that tenant, unless `crossTenant` lets it name an audience outside it. */
+  /**
+   * Keep a bearer caller with a tenant in that tenant, unless `crossTenant` lets it name an audience outside it. One
+   * whose token names a tenant that its issuer may not name (`auth.issuerTenants`) publishes only by `crossTenant`.
+   */
   @Stage('checkTenant')
   async checkTenant() {
     const { caller, publication } = this.state;
@@ -284,13 +288,26 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     if (tenantId !== undefined) this.state.set('callerTenantId', tenantId);
     const named = publication.audience?.tenantId;
     const namedTenants = named === undefined ? [] : [named].flat();
-    if (named === undefined ? tenantId === undefined : namedTenants.every((name) => name === tenantId)) return;
+    const namesUnlistedTenant = tenantId === undefined && this.namesUnlistedTenant(caller);
+    const isOwnAudience =
+      named === undefined ? tenantId === undefined : namedTenants.every((name) => name === tenantId);
+    if (isOwnAudience && !namesUnlistedTenant) return;
     if (await this.allowsCrossTenant(caller)) return;
+    if (namesUnlistedTenant) {
+      this.logger.verbose('checkTenant: a publish request came from a tenant that is not listed for its issuer');
+      this.refuse(403, 'Forbidden', { message: "auth.issuerTenants does not list the caller's tenant" });
+    }
     if (named !== undefined) {
       this.logger.verbose('checkTenant: a publish request named an audience outside the caller tenant');
       this.refuse(403, 'Forbidden', { message: "audience.tenantId may name only the caller's own tenant" });
     }
     this.state.set('publication', { ...publication, audience: { ...publication.audience, tenantId } });
+  }
+
+  /** Whether the caller's token names a tenant, but not one that its issuer may name. */
+  private namesUnlistedTenant(caller: Partial<AuthInfo>): boolean {
+    const { unlistedTenant } = tokenTenantOf(caller.user ?? {}, this.scope.auth.options, principalIssuerOf(caller));
+    return (unlistedTenant ?? this.scope.authoritiesContextBuilder?.unlistedTenantOf(caller)) !== undefined;
   }
 
   /** Whether `events.publishEndpoint.crossTenant` grants the caller, with the request body as input. */

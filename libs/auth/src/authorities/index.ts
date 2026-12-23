@@ -59,12 +59,14 @@ export { findAuthoritiesRuleProblems, findAuthoritiesProfileProblems } from './a
 // Context builder
 export {
   AuthoritiesContextBuilder,
+  evaluatedCaller,
   isAnonymousSubject,
+  principalIssuerOf,
   resolveTenant,
   tenantOf,
   tokenTenantOf,
 } from './authorities.context';
-export type { ClaimsResolverFn, TenantResolver } from './authorities.context';
+export type { ClaimsResolverFn, TenantResolver, TokenTenantOptions } from './authorities.context';
 
 // Registries
 export { AuthoritiesEvaluatorRegistry, AuthoritiesProfileRegistry } from './authorities.registry';

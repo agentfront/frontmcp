@@ -203,15 +203,17 @@ flow runs a credential gate **before** `execute()`:
 
    In `local` and `remote` mode the connect link opens only in a browser signed in to the server as the link's user
    (see [A connect page for a user credential](#a-connect-page-for-a-user-credential)), so it may pass through the
-   model. In `transparent` mode it is bound to no browser: treat it as a secret there, or turn on
-   `authProvidersVault.confirmationCode`. It stays out of the error's own `message`, which reaches logs, spans and
-   request logs.
+   model. In `transparent` and `static` mode, and with `auth.connect.requireSignedInBrowser: false`, no browser binds
+   it, and its page asks for a confirmation code only the user is shown: set `elicitation: { enabled: true }`, or no
+   link is given and the text says what to do. It stays out of the error's own `message`, which reaches logs, spans and request logs.
 
 3. The user opens the URL and connects the credential. A signed-in caller who has no credential vault yet gets one
    created there.
 4. The client retries the tool call — the gate now passes and `execute()` runs.
 
-A tool that throws `ToolCredentialsRequiredError` itself, or passes it to `this.fail()`, gets the same answer. A
+A tool that throws `ToolCredentialsRequiredError` itself, or passes it to `this.fail()`, gets the same answer. For a
+page that asks for a confirmation code it passes `confirmations: { [provider]: { url, code } }`, and a client that shows
+forms is shown the code first; on 2026-07-28 the retry that answers that form doesn't run `execute()` again. A
 resource or prompt that raises it is asked the same way with URL-mode elicitation, and otherwise answers JSON-RPC
 `-32003` with the same `data`. Any other method (a list hook, `completion/complete`) answers `-32003` on 2026-07-28,
 which has no `input_required` there, and `-32042` to a URL-mode client on a 2025-11-25 session. A task stores the `isError` result: a stored outcome can't ask the client.
@@ -441,8 +443,8 @@ with a signed-in user (`transparent` and `remote` included):
 ```
 
 - A tool that lists `crm` in `authProviders` and has none is refused with a URL-mode elicitation when the client takes
-  one, else an `isError` result whose text and `_meta.authUrl` give `<server>/oauth/connect?token=…`. A caller who
-  isn't signed in gets `signInRequired: true` and no link.
+  one, else an `isError` result whose text and `_meta.authUrl` give `<server>/oauth/connect?token=…` (where the page
+  asks for a confirmation code, once a form elicitation showed it; see below). A caller who isn't signed in gets `signInRequired: true` and no link.
 - The link is signed for the caller (subject, issuer and tenant) and the provider, works once, and lasts ten minutes.
   `{ ok: false, message }` shows the page again with the message and leaves the link usable. What `verify` returns is
   kept with `set()`, so the change is reported and the cache plugin drops the caller's entries.
@@ -459,21 +461,29 @@ Two guards decide who can use a link (#1694):
   answers 403 `signed_in_browser_required`, takes no attempt, and the link still works for its user. It guards against
   a link that reaches someone else (through the model, a log or a forwarded message), and against a user entering their
   secret on another user's link. Turn it off with `auth: { connect: { requireSignedInBrowser: false } }` only when users
-  never sign in in a browser (client-credentials or other-issuer tokens). `transparent` mode has no browser sign-in, so
-  its links are never bound.
-- **Confirmation code** (opt-in, every mode): `authProvidersVault: { confirmationCode: true }`. A client that declared
-  URL-mode elicitation shows a code with the page it opens (`... The page asks for this confirmation code: K7QM-2XRA`),
-  and the page takes a value only with it; a wrong code uses one of the five attempts. It proves the person on the
-  page is the one the MCP client asked. Turn it on where links can't be bound to a browser and your users' clients
-  declare URL-mode elicitation (it needs `elicitation: { enabled: true }`). The URL elicitation opens its own link,
-  which asks for the code. Where links are bound to a signed-in browser, the link an `isError` result gives the model
-  asks for none. That is the answer for a client without URL-mode elicitation, and for one that has it when the answer
-  asks it nothing: a 2026-07-28 retry that already carries its answer, a tool whose other provider has no connect page,
-  or a task. Where links are not bound (`transparent` mode, `requireSignedInBrowser: false`), every link asks for the
-  code. A client without URL-mode elicitation that shows forms is shown the code in a form elicitation first (an empty
-  form; on 2026-07-28 an `input_required` round whose retry keeps the same link). Once the user accepts it, the
-  `isError` result gives the model the link, which takes a value only with that code. A decline, a client that shows
-  no elicitation, or a task gets no link.
+  never sign in in a browser (client-credentials or other-issuer tokens). `transparent` and `static` mode have no
+  browser sign-in, so their links are never bound. The confirmation code guards those links instead.
+- **Confirmation code** (`authProvidersVault.confirmationCode`; on by default where links are not bound: `transparent`
+  and `static` mode, `requireSignedInBrowser: false`). A client that declared URL-mode elicitation shows a code with the page it
+  opens (`... The page asks for this confirmation code: K7QM-2XRA`), and the page takes a value only with it; a wrong
+  code uses one of the five attempts. It proves the person on the page is the one the MCP client asked. It needs
+  `elicitation: { enabled: true }`; without it, no client can show the code, so none gets a link, and startup warns.
+  - Where links are not bound, every link asks for the code. A client without URL-mode elicitation that shows forms is
+    shown the code in a form elicitation first (an empty form; on 2026-07-28 an `input_required` round whose retry
+    keeps the same link). Once the user accepts it, the `isError` result gives the model the link, which takes a value
+    only with that code. A decline, a client that shows no elicitation, or a task gets no link.
+  - On a host that keeps no sessions (`createFetchHandler()`, a Worker without Durable Object sessions,
+    `transport.protocol: 'stateless-api'`) the server knows only what a 2026-07-28 client can show, as each of its
+    requests says it. A client of 2025-11-25 or older gets no link there, whatever it can show: serve it from a host
+    with sessions, or set `confirmationCode: false`. Startup warns for `'stateless-api'`; a fetch handler can't tell.
+  - The connect page of `this.credentials` asks for the code there too, with an option of its own,
+    `auth.connect.confirmationCode` (see `configure-auth`).
+  - `confirmationCode: false` turns the code off there: whoever opens an unused link then connects a credential for its
+    user, so use it only where nobody else can read the link. Startup warns.
+  - `confirmationCode: true` asks for the code where links are bound to a signed-in browser too. The URL elicitation
+    opens its own link, which asks for the code; the link an `isError` result gives the model asks for none. That is
+    the answer for a client without URL-mode elicitation, and for one that has it when the answer asks it nothing: a
+    2026-07-28 retry that already carries its answer, a tool whose other provider has no connect page, or a task.
 
 ## Several accounts per provider
 

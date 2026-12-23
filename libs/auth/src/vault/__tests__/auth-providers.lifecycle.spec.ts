@@ -120,10 +120,10 @@ describe('credentialUserOwner', () => {
     );
   });
 
-  it('is the user qualified by issuer and subject for a token of another issuer; an empty issuer is none', () => {
+  it('is the user qualified by issuer and subject for a token of another issuer', () => {
     expect([
       credentialUserOwner({ sub: 'alice', principalIssuer: 'https://partner.example.com' }),
-      credentialUserOwner({ sub: 'alice', principalIssuer: '' }),
+      credentialUserOwner({ sub: 'alice' }),
     ]).toEqual([qualifiedUser('alice', issuerSubjectKey('https://partner.example.com', 'alice')), 'alice']);
   });
 

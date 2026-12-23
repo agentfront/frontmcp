@@ -23,7 +23,7 @@ export class CredentialChangeInvalidation {
     private readonly currentCaller: () => CallerSource | undefined,
     private readonly generationTtl: () => number | undefined,
     private readonly logger: FrontMcpLogger,
-    /** The issuers a user named without one may have signed in with: the server's own, and direct calls'. */
+    /** The issuers a user named without one may be kept under: the server's own, and direct calls'. */
     private readonly ownIssuers: () => readonly string[] = () => [],
   ) {}
 
@@ -86,6 +86,6 @@ function identitiesOfNamedUser(
   user: NonNullable<CredentialChangeEvent['caller']['user']>,
   ownIssuers: readonly string[],
 ): string[] {
-  if (user.issuer !== undefined || user.principalIssuer) return identitiesOfUser(user);
+  if (user.issuer !== undefined || user.principalIssuer !== undefined) return identitiesOfUser(user);
   return [identitiesOfUser(user), ...ownIssuers.map((issuer) => identitiesOfUser({ ...user, issuer }))].flat();
 }
