@@ -1605,5 +1605,16 @@
     "old": "// 1.x\nconst { url, headers, body } = buildRequest(tool, input, security, baseUrl);\nawait fetch(url, { method: tool.metadata.method, headers, body: JSON.stringify(body) });",
     "new": "// 2.0\nconst { url, method, headers, body, rawBody } = buildRequest(tool, input, security, baseUrl);\nawait fetch(url, { method, headers, body }); // rawBody: the object, list or text the body was written from",
     "migration": "`buildRequest()` of `@frontmcp/adapters` takes the same parameters and builds the request with `buildHttpRequest()` of `mcp-from-openapi`. In 2.0 its `body` is ready for `fetch` in the media type of the operation (a text, `FormData`, `Blob` or bytes) and `headers` has its `content-type` (not for a `FormData`, whose boundary `fetch` adds); the body as an object, which 1.x returned as `body`, is `rawBody`, and the new `method` is the method in upper case. The request itself is the one BC2-236, BC2-237 and BC2-238 describe. New beside it: `encodeBody(request)`, the text or bytes of a body for a client that takes no `FormData`, and `withRequiredDefaults(tool, input)`, the input with the defaults a request is sent with. To change: pass `body` on as it is, drop `JSON.stringify` and your own `content-type`, and read `rawBody` where you looked into the body. Verify: `rg -n \"buildRequest\\(\" -g '!node_modules'` finds no `JSON.stringify` of its `body`."
+  },
+  {
+    "id": "BC2-242",
+    "title": "`login.subject` with `per-account` hashes the value as it was submitted",
+    "package": "@frontmcp/sdk, @frontmcp/auth",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: 'Dana' and 'dana' are one account\nlogin: { subject: { fromField: 'username', strategy: 'per-account' } },",
+    "new": "// 2.0: two accounts\nlogin: { subject: { fromField: 'username', strategy: 'per-account' } },\n// one account, with the sub of 1.x\nlogin: { subject: { fromField: 'username', strategy: 'per-account', ignoreCase: true } },",
+    "migration": "In 1.x `login.subject: { strategy: 'per-account', fromField }` makes the `sub` of a login from the lower-case form of the field's value, so two values that differ in letter case only are one account. In 2.0 it takes the value as it was submitted. An account whose value has a capital letter gets a new `sub` at its next sign-in: what the server and your tools keep under the old one is not found under the new one. The refresh tokens issued before keep the old `sub` until they end. New: `login.subject.ignoreCase: true` makes the `sub` from the lower-case form, as 1.x does, for a value that `authenticate()` accepts in any letter case, such as an email address. Unchanged: accounts whose value has no capital letter, the `sub` that `authenticate()` returns, `per-session`, and the built-in email page. To change: for a field where letter case makes no difference, set `ignoreCase: true`, which keeps every `sub`. For an API key, a token or another value where it does, change nothing in code, and move what your tools keep for the accounts with capital letters. When an account may be typed in other ways too, return its `sub` from `authenticate()`."
   }
 ]

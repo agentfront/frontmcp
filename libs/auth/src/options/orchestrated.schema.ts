@@ -161,6 +161,7 @@ export const loginConfigSchema = z.object({
     .object({
       fromField: z.string().optional(),
       strategy: z.enum(['per-session', 'per-account']).optional(),
+      ignoreCase: z.boolean().optional(),
     })
     .optional(),
 });

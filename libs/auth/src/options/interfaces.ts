@@ -685,8 +685,8 @@ export interface LoginFieldConfig {
  *
  * - `per-session` (default): every login yields a fresh subject (stateless).
  * - `per-account`: the value of {@link LoginSubjectConfig.fromField} is hashed
- *   into a stable subject so the same account maps to the same `sub`. A login
- *   without that value gets a fresh subject.
+ *   as it was submitted into a stable subject, so the same account maps to the
+ *   same `sub`. A login without that value gets a fresh subject.
  *
  * Applies when {@link LocalAuthOptionsInterface.authenticate} returns no `sub`.
  */
@@ -695,6 +695,12 @@ export interface LoginSubjectConfig {
   fromField?: string;
   /** How the subject is derived. @default 'per-session' */
   strategy?: 'per-session' | 'per-account';
+  /**
+   * With `per-account`, set `true` when `authenticate()` takes a value and its lower-case form for one account (an email,
+   * often): both then get one subject, as in 1.x. A verifier with other rules for what is one account returns `sub`.
+   * @default false: two values that differ in letter case are two accounts
+   */
+  ignoreCase?: boolean;
 }
 
 /**

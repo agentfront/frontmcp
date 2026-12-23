@@ -1222,7 +1222,7 @@ describe('localAuthSchema', () => {
             ],
           },
         },
-        subject: { fromField: 'apiKey', strategy: 'per-account' },
+        subject: { fromField: 'apiKey', strategy: 'per-account', ignoreCase: true },
       },
     });
     expect(result.success).toBe(true);
@@ -1231,6 +1231,7 @@ describe('localAuthSchema', () => {
       expect(result.data.login?.fields?.['apiKey'].type).toBe('password');
       expect(result.data.login?.fields?.['region'].options).toHaveLength(2);
       expect(result.data.login?.subject?.strategy).toBe('per-account');
+      expect(result.data.login?.subject?.ignoreCase).toBe(true);
     }
   });
 

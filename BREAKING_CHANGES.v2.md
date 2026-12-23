@@ -3759,3 +3759,27 @@ await fetch(url, { method, headers, body }); // rawBody: the object, list or tex
 ```
 
 **Automatic fix:** no
+
+## BC2-242: `login.subject` with `per-account` hashes the value as it was submitted
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `login.subject: { strategy: 'per-account', fromField }` makes the `sub` of a login from the lower-case form of the field's value, so two values that differ in letter case only are one account. In 2.0 it takes the value as it was submitted. An account whose value has a capital letter gets a new `sub` at its next sign-in: what the server and your tools keep under the old one is not found under the new one. The refresh tokens issued before keep the old `sub` until they end. New: `login.subject.ignoreCase: true` makes the `sub` from the lower-case form, as 1.x does, for a value that `authenticate()` accepts in any letter case, such as an email address. Unchanged: accounts whose value has no capital letter, the `sub` that `authenticate()` returns, `per-session`, and the built-in email page. To change: for a field where letter case makes no difference, set `ignoreCase: true`, which keeps every `sub`. For an API key, a token or another value where it does, change nothing in code, and move what your tools keep for the accounts with capital letters. When an account may be typed in other ways too, return its `sub` from `authenticate()`.
+
+**Before:**
+
+```typescript
+// 1.x: 'Dana' and 'dana' are one account
+login: { subject: { fromField: 'username', strategy: 'per-account' } },
+```
+
+**After:**
+
+```typescript
+// 2.0: two accounts
+login: { subject: { fromField: 'username', strategy: 'per-account' } },
+// one account, with the sub of 1.x
+login: { subject: { fromField: 'username', strategy: 'per-account', ignoreCase: true } },
+```
+
+**Automatic fix:** no
