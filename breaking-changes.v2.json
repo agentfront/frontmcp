@@ -1904,6 +1904,83 @@
     "migration": "In 1.x a key of the filesystem store keeps its capital letters in the file name. In 2.0 each is percent-encoded, as other characters are (`session:Dana` is `session%3A%44ana.json`), so keys that differ in letter case have a file each on every disk. When the store connects, it gives the files an earlier version wrote their new names, so the first start needs write access to the directory. A name is two characters longer for each capital letter. A key whose file name would be longer than most disks take (255 characters, 21 of them for the name it is written under) has a file named by its SHA-256 hash, `sha256.<hash>.json`, with the key in it as `key`. When the directory can't be listed, or a file with a value can't be read or renamed, `connect()` and `createKeyPersistence()` fail with a `StorageConnectionError` that names it. 1.x does not find a key with capitals under its new name, so keep a copy of the directory if you may go back. Unchanged: keys, values and the other stores. To change: nothing in code; rename or remove a file the error names. A script of your own that builds a file name from a key encodes the capitals too, and one that lists the keys reads `key` in the files named by a hash; servers of both versions don't share a directory."
   },
   {
+    "id": "BC2-270",
+    "title": "A text condition in a rule needs a text, and `matches` a pattern of the server",
+    "package": "@frontmcp/auth",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: the pattern of `matches` may come from the arguments\n@Tool({\n  name: 'read_mail',\n  inputSchema: { folder: z.string() },\n  authorities: { attributes: { conditions: [{ path: 'claims.email', op: 'matches', value: { fromInput: 'folder' } }] } },\n})",
+    "new": "// 2.0: write the pattern, or compare the texts\nconst byAddress = { path: 'claims.email', op: 'matches', value: '^[^@]+@example\\\\.com$' };\nconst byFolder = { path: 'claims.folder', op: 'eq', value: { fromInput: 'folder' } };",
+    "migration": "In 1.x a `matches` condition of `authorities` takes its pattern from anywhere, and `startsWith`, `endsWith`, `contains` and `matches` compare with an empty text that `{ fromInput }` or `{ fromClaims }` gives. In 2.0 a rule whose `matches` pattern is a `{ fromInput }` fails startup with `Invalid authorities rule`, wherever it stands (in a profile, under `anyOf`, `allOf` or `not`), and an empty text from the input or a claim counts as missing for these four operators: the condition cannot be checked, so the rule denies, under `not` too, as it does for a reference that resolves to nothing. Unchanged: a pattern written in the rule or read with `{ fromClaims }`, an empty text written in the rule, and the other operators. To change: write the pattern in the rule, or compare the argument with `eq`, `in`, `startsWith`, `endsWith` or `contains`."
+  },
+  {
+    "id": "BC2-271",
+    "title": "The authorities of a prompt read its arguments",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: a prompt's rule reads the caller only\n@Prompt({\n  name: 'project_brief',\n  argsSchema: { project: z.string() },\n  authorities: { attributes: { conditions: [{ path: 'claims.project', op: 'eq', value: { fromInput: 'project' } }] } },\n})",
+    "new": "// 2.0: the same rule answers prompts/get with { project: 'atlas' } for a caller whose claim is 'atlas'",
+    "migration": "In 1.x the `authorities` of a `@Prompt` are checked without the arguments of `prompts/get`. In 2.0 `input.*` paths and `{ fromInput }` values read them, as they do for a tool: the arguments as `argsSchema` parses them, which are the ones `execute()` gets. So a rule that compares the caller with an argument (`{ fromInput: 'project' }`) can admit a call, and one that leaves out a value refuses it. A prompt whose rule needs an argument is still left out of `prompts/list`, which has none. Unchanged: rules on roles, permissions and claims alone. To change: nothing, unless a prompt has a rule that names an argument: check that it says what you mean."
+  },
+  {
+    "id": "BC2-272",
+    "title": "The page of a tool the caller is not listed, and a skill it may not use, answer as unknown",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: a subscription to a skill that does not exist\n→ { \"method\": \"resources/subscribe\", \"params\": { \"uri\": \"skill://no-such-skill/SKILL.md\" } }\n← { \"result\": {} }",
+    "new": "// 2.0\n← { \"error\": { \"code\": -32602, \"message\": \"Resource not found: skill://no-such-skill/SKILL.md\" } }",
+    "migration": "In 2.0 more requests answer a tool or skill that the caller is never listed as a name that does not exist, as `tools/call` does (BC2-030): `resources/read` and `resources/subscribe` of a tool's page (`ui://widget/<tool>.html`, or its `resourceUri`) when `authorities` refuse the caller, `availableWhen` or `visibility` keep the tool from it, or the tool is off; the page of a `servingMode: 'direct-url'` tool while its `enabled` is off, whose route answers as a path the server does not have; `ui/callServerTool`; a `tools/call` that sends the surface hash of a tool list (`_meta['frontmcp/surface']`), where a tool that `authorities` hide gets the answer of an unknown name with the same hash; and `skill://` URIs, where the scheme counts in any case and a subscription to a skill the caller may not use, or to one that does not exist, is refused with `-32602`. A loaded skill (`skills/load`, `GET /skills/{id}`, `/llm_full.txt`) reports a tool for the MCP Apps page only (`_meta.ui.visibility: ['app']`) as missing to a client that renders no page, and the two HTTP documents always do. A frame that opens a `direct-url` page has no caller, so an `enabled` source that answers per caller is asked with `undefined`: such a page is served only when the source answers `true` for that. Unchanged: `skills/load` of a skill whose `authorities` refuse the caller, which answers `AUTHORITY_DENIED` (`-32003`); the pages of the tools in the caller's list, those of tools whose rules read the arguments, `AUTHORITY_DENIED` with the missing scopes (`authorities.scopeMapping`) for a call, and `direct-url` pages of tools whose `authorities` a frame cannot meet, which are served as before. To change: a per-caller `enabled` source of a `direct-url` tool answers `true` without a caller when the page may be framed; the call itself is still checked for its caller."
+  },
+  {
+    "id": "BC2-273",
+    "title": "An agent's model is given the tools its caller may use",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: every tool of the agent and of its app is in the request to the model\ntools: [{ name: 'read_ticket' }, { name: 'delete_ticket' }] // delete_ticket: { authorities: 'admin' }",
+    "new": "// 2.0, for a caller who is no admin\ntools: [{ name: 'read_ticket' }]",
+    "migration": "In 1.x an `@Agent` sends its model the definitions of all its tools, and a call of one the caller may not use, or that is off, is refused. In 2.0 the definitions leave out the tools whose `authorities` refuse the agent's caller, those that are off when the run starts, and for an anonymous caller the inherited ones that `publicAccess` does not list, and so does the list of names the model reads when it calls an unknown tool. Unchanged: which tools run for whom; the definition of a tool whose rule reads its arguments, which is given to every caller; and agents without such tools. To change: nothing. An agent whose instructions name a tool that only some callers may use tells the model what to do without it."
+  },
+  {
+    "id": "BC2-274",
+    "title": "In production an agent's model reads an error ID in place of an internal message",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: the tool threw new Error('The ledger did not answer')\n{ \"error\": \"The ledger did not answer\" }",
+    "new": "// 2.0 in production; the message is in the server's log under the ID\n{ \"error\": \"Internal FrontMCP error. Please contact support with error ID: err_…\" }\n// throw new ToolError('The ledger is closed for the month') keeps its message",
+    "migration": "In 1.x an `@Agent`'s model reads the message of whatever a tool threw. In 2.0 it reads what a client that calls the tool reads: the message of a public error (`ToolError`, `PublicMcpError` and its subclasses, `this.fail('<message>')`, a refused permission, invalid arguments), and in production an error ID for any other error, under which the server's log has it. Unchanged: development, and the agent's own errors, such as an unknown tool name. To change: throw a `ToolError`, or call `this.fail('<message>')`, for what the model should read to go on."
+  },
+  {
+    "id": "BC2-275",
+    "title": "A remembered approval holds for one tenant and one host the code returns to",
+    "package": "@frontmcp/auth, @frontmcp/sdk",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: remembered per user and client\nconsent:{user}:{clientId}",
+    "new": "// 2.0: per user (with the tenant), client and host of the redirect URI; every loopback address is one host\nconsent:{user}:loopback:{clientId}\nconsent:{user}:https%3A//app.example.com:{clientId}",
+    "migration": "In 1.x, in local and remote mode, `consent.rememberConsent` (the default) keeps the approval of a client, and with `consent.enabled` the tools selected for it, per user and client. In 2.0 it keeps them per user, tenant (`auth.tenant`), client and host the authorization code returns to: a client whose sign-in returns to another host (`https://app.example.com`, then `https://beta.example.com`), or a user who signs in to another tenant, is asked once for each. `localhost`, `127.0.0.1` and `[::1]` on any port are one host, so a native client that picks a new port each time is asked once; the scheme and host count for any other redirect URI, not its path. A record of 1.x names no host, so each user is asked once more after the update. Unchanged: tokens already issued, and `rememberConsent: false`, which asks every time. In code, `ConsentStore.get()` and `delete()` and `consentRecordKey()` take the host as a third argument (`consentDestinationOf(redirectUri)`), and `rememberedConsentUser()` takes `tenantId`. To change: nothing for a server. Code that reads or deletes a record passes the host."
+  },
+  {
+    "id": "BC2-276",
+    "title": "Each question of a tool gets the answer that was given to it",
+    "package": "@frontmcp/sdk, @frontmcp/storage-sqlite",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: with a new text on every run, the answer to the first one is taken\nconst answer = await this.elicit(`Deploy at ${new Date().toISOString()}?`, schema);",
+    "new": "// 2.0: ask the same question on every run\nconst answer = await this.elicit('Deploy now?', schema);",
+    "migration": "A tool that asks with `this.elicit()` runs again from its start once the person answered: under MCP 2026-07-28, and with a client that answers through `sendElicitationResult`. In 1.x the answers are given to the tool's questions by their place in the run, and `sendElicitationResult` completes a tool with one question. In 2.0 an answer belongs to a question, its message and its schema: a question that is another one on the next run is asked again, in a task (`tasks/update`) too, and under MCP 2026-07-28 with a key of its own (`elicitation-1.1`). The first such change logs a warning that names the tool, and the sixth ends the call with `ELICITATION_QUESTION_CHANGED`. Through `sendElicitationResult` a tool may now ask several questions, each run goes on with the answers so far, and one answer completes one run: a second answer to the same `elicitId` is told that nothing is pending. Unchanged: tools that ask one fixed question; clients that answer within the call (elicitation on a session); and `persist` questions, which have a key. `ElicitationStore.deletePendingFallback()` answers whether it removed the record. To change: build the message and the schema from the input and from what stays the same between runs, without a time or a random ID."
+  },
+  {
     "id": "BC2-290",
     "title": "In production `/healthz` names the runtime when `health.includeDetails` is on",
     "package": "@frontmcp/sdk",
