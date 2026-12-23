@@ -1,5 +1,5 @@
 import { InputRequiredSignal, InvalidInputError, MissingClientCapabilityError } from '../../../errors';
-import { buildInputRequiredResult, MrtrExchange } from '../mrtr';
+import { buildInputRequiredResult, MrtrExchange, SETTLE_LIMIT_MS } from '../mrtr';
 import { computeRequestBinding, decodeRequestState, type RequestStateBinding } from '../request-state';
 
 const BINDING: RequestStateBinding = {
@@ -413,5 +413,77 @@ describe('MrtrExchange — elicitation modes', () => {
     expect(() => exchange({ clientCapabilities: { elicitation: { url: {} } } }).resolveElicitation(PENDING)).toThrow(
       MissingClientCapabilityError,
     );
+  });
+});
+
+describe('MrtrExchange — what an answer carries of the calls beside the one that asked', () => {
+  const asking = () => exchange({ clientCapabilities: ELICITATION_CAPABLE });
+  const carriedIn = (requestState: string) => {
+    const decoded = decodeRequestState(requestState, BINDING);
+    return (name: string) => (decoded.ok ? decoded.carried?.[name] : undefined);
+  };
+
+  it('has what was carried after the question was asked', () => {
+    const ex = asking();
+    const signal = capture(() => ex.resolveElicitation(PENDING));
+
+    ex.carry('spec.call', 'ended');
+
+    expect(carriedIn(signal.requestState)('spec.call')).toBe('ended');
+  });
+
+  it('has what the calls at work carry once they settled, also of one that begins meanwhile', async () => {
+    const ex = asking();
+    let stop: () => void = () => undefined;
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    ex.beforeAsking(async () => {
+      await stopped;
+      ex.carry('spec.first', 'ended');
+      ex.beforeAsking(async () => ex.carry('spec.second', 'ended'));
+    });
+    const signal = capture(() => ex.resolveElicitation(PENDING));
+
+    const settled = signal.settle();
+    stop();
+    await settled;
+
+    const carried = carriedIn(signal.requestState);
+    expect([carried('spec.first'), carried('spec.second')]).toEqual(['ended', 'ended']);
+  });
+
+  it('waits a limited time, and tells each call when it is over', async () => {
+    jest.useFakeTimers();
+    try {
+      const ex = asking();
+      ex.beforeAsking(async (late) => {
+        await late;
+        ex.carry('spec.call', 'still running');
+      });
+      const signal = capture(() => ex.resolveElicitation(PENDING));
+      const settled = jest.fn();
+      const settling = signal.settle().then(settled);
+
+      await jest.advanceTimersByTimeAsync(SETTLE_LIMIT_MS - 1);
+      expect(settled).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await settling;
+
+      expect(carriedIn(signal.requestState)('spec.call')).toBe('still running');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('is built although a call fails to settle, and takes no call that begins after it', async () => {
+    const ex = asking();
+    const settle = jest.fn(async () => undefined);
+    ex.beforeAsking(async () => Promise.reject(new Error('down')));
+    const signal = capture(() => ex.resolveElicitation(PENDING));
+
+    await signal.settle();
+
+    expect(ex.beforeAsking(settle)).toBe(false);
+    await signal.settle();
+    expect(settle).not.toHaveBeenCalled();
   });
 });

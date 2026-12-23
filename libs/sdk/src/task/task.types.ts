@@ -157,6 +157,12 @@ export interface TaskRecord {
   inputResponses?: Record<string, Record<string, unknown>>;
 
   /**
+   * The keys of what the task asked before it last resumed, answered or not (internal, never sent to clients): a
+   * `tasks/update` with them, sent once more, is acknowledged and changes nothing.
+   */
+  askedInputs?: string[];
+
+  /**
    * What the task's request for input carries to the run that answers it (see `MrtrExchange.carry`), as a
    * `requestState` does for a request without a task (internal, never sent to clients).
    */
@@ -211,6 +217,16 @@ export function toWireShape(record: TaskRecord): TaskWireShape {
 
 export function isTerminal(status: TaskStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled';
+}
+
+/** Whether the task asks its client for the input `key` names, at this moment. */
+export function asksFor(record: Pick<TaskRecord, 'inputRequests'>, key: string): boolean {
+  return Object.hasOwn(record.inputRequests ?? {}, key);
+}
+
+/** Whether the task asked its client for the input `key` names earlier, and went on since. */
+export function askedBefore(record: Pick<TaskRecord, 'askedInputs' | 'inputResponses'>, key: string): boolean {
+  return record.askedInputs?.includes(key) === true || Object.hasOwn(record.inputResponses ?? {}, key);
 }
 
 /**

@@ -22,7 +22,13 @@ import { issuerTenantSubjectKey, resolveIssuer } from '../../common/utils/issuer
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../../context';
 import { InvalidRequestParamsError, toMcpAnswer, type AnswerLogger } from '../../errors';
-import { isInputRequired, isUploadRequired, MRTR_CAPABLE_METHODS, resultTextOf } from '../../errors/mcp-answer';
+import {
+  isInputRequired,
+  isInterimSignal,
+  isUploadRequired,
+  MRTR_CAPABLE_METHODS,
+  resultTextOf,
+} from '../../errors/mcp-answer';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 import { isToolHiddenFrom } from '../../tool/tool-call-gate';
@@ -483,6 +489,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
 
     return { kind: 'result', result: decorate(raw) };
   } catch (error) {
+    // The calls still at work beside the one that asked: what they carry is in the answer
+    if (isInterimSignal(error)) await error.settle?.();
     if (isUploadRequired(error)) {
       return method === 'tools/call'
         ? { kind: 'result', result: decorate(buildUploadRequiredResult(error)) }

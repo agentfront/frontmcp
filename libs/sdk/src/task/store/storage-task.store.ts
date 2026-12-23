@@ -29,7 +29,7 @@ import {
 
 import { type FrontMcpLogger } from '../../common';
 import { isAlive, isLocalWorker } from '../helpers/process-liveness';
-import { isTerminal, TASK_DEFAULTS, type TaskListSource, type TaskRecord } from '../task.types';
+import { asksFor, isTerminal, TASK_DEFAULTS, type TaskListSource, type TaskRecord } from '../task.types';
 import type { TaskSessionIndex } from './task-session-index';
 import type {
   TaskCancelCallback,
@@ -58,9 +58,13 @@ function slotKey(sessionId: string, slot: number): string {
   return `${sessionId}:${slot}`;
 }
 
-/** Whether a record may change: a terminal task never does, and `ifStatus` names the statuses it may change from. */
+/**
+ * Whether a record may change: a terminal task never does, `ifStatus` names the statuses it may change from, and
+ * `ifAsked` the input requests of which it must ask one.
+ */
 function isUpdatable(record: TaskRecord, condition: TaskUpdateCondition): boolean {
   if (isTerminal(record.status)) return false;
+  if (condition.ifAsked && !condition.ifAsked.some((key) => asksFor(record, key))) return false;
   return condition.ifStatus === undefined || condition.ifStatus.includes(record.status);
 }
 

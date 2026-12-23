@@ -90,6 +90,17 @@ describe('MrtrExchange input scopes', () => {
     expect(Object.keys(signal.inputRequests)).toEqual(['codecall/r2/1/elicitation-1']);
   });
 
+  it('sends no request a scope took back, and those of the others', () => {
+    const ex = exchange();
+    signalOf(() => runInInputScope('codecall/r1/1', () => ex.resolveElicitation(QUESTION)));
+    signalOf(() => runInInputScope('codecall/r1/script', () => ex.resolveElicitation(QUESTION)));
+    const other = signalOf(() => runInInputScope('codecall/r11/1', () => ex.resolveElicitation(QUESTION)));
+
+    ex.withdraw('codecall/r1');
+
+    expect(Object.keys(other.inputRequests)).toEqual(['codecall/r11/1/elicitation-1']);
+  });
+
   it('keeps an explicit input key as it is', () => {
     const signal = signalOf(() =>
       runInInputScope('codecall/r1/1', () => exchange().resolveElicitation(QUESTION, 'connect-github')),

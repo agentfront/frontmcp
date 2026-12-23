@@ -24,6 +24,8 @@ export type TaskUnsubscribe = () => Promise<void>;
 export interface TaskUpdateCondition {
   /** Write only while the stored status is one of these; any other status leaves the record as it is. */
   ifStatus?: readonly TaskStatus[];
+  /** Write only while the task asks at least one of these input requests (keys of its `inputRequests`). */
+  ifAsked?: readonly string[];
 }
 
 /** Result of a paginated list operation. */
@@ -52,9 +54,9 @@ export interface TaskStore {
   get(taskId: string, sessionId: string): Promise<TaskRecord | null>;
 
   /**
-   * Apply a partial patch, atomically with the check of the stored status: a terminal task never changes, and with
-   * `ifStatus` the task changes only while its status is one of those. Returns the updated record, or `null` when the
-   * task no longer exists, belongs to a different session, is terminal or fails `ifStatus`.
+   * Apply a partial patch, atomically with the check of the stored record: a terminal task never changes, and the task
+   * changes only while it meets `condition`. Returns the updated record, or `null` when the task no longer exists,
+   * belongs to a different session, is terminal or fails `condition`.
    */
   update(
     taskId: string,

@@ -108,6 +108,12 @@ export interface MrtrExchangeRef {
   /** A `requestState` for the client to echo: the answers so far and the carried values, as they are now. */
   requestState?(): string;
 
+  /** Calls `settle` before an answer that asks the client for something is built; false when one already went out. */
+  beforeAsking?(settle: (late: Promise<void>) => Promise<void>): boolean;
+
+  /** When a `requestState` minted from now on expires (epoch ms); undefined for the default lifetime. */
+  readonly stateExpiresAt?: number;
+
   /** The input requests the calling code's input scope counted so far, which a resumed call counts on from. */
   inputCounts?(): Record<string, Record<string, number>>;
 

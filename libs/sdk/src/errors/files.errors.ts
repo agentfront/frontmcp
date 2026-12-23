@@ -6,6 +6,7 @@
 import type { UploadTarget } from '@frontmcp/protocol';
 
 import { PublicMcpError, ToolError } from './mcp.error';
+import { requestStateOf, settleStateOf, type RequestStateSource } from './mrtr.error';
 
 /** Why a file was refused, as the result's `_meta.code`. */
 export type FileRefusalCode =
@@ -31,10 +32,22 @@ export class FileRefusedError extends ToolError {
  * and the `requestState` it echoes on the retry. A control-flow signal, answered by the dispatcher.
  */
 export class UploadRequiredSignal extends PublicMcpError {
+  readonly #state: string | RequestStateSource;
+
   constructor(
     public readonly uploads: UploadTarget[],
-    public readonly requestState: string,
+    state: string | RequestStateSource,
   ) {
     super('File upload required', 'UPLOAD_REQUIRED', 200);
+    this.#state = state;
+  }
+
+  get requestState(): string {
+    return requestStateOf(this.#state);
+  }
+
+  /** To await before the answer is built (see `InputRequiredSignal.settle`). */
+  settle(): Promise<void> {
+    return settleStateOf(this.#state);
   }
 }

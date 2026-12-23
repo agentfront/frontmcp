@@ -60,6 +60,8 @@ export interface TaskRecord {
   expiresAt: number;
   request: { method: 'tools/call'; params: Record<string, unknown> };
   outcome?: TaskOutcome;
+  /** What the task asks its client for, by key (protocol 2026-07-28). */
+  inputRequests?: Record<string, unknown>;
   progressToken?: string | number;
   executor?: {
     host: 'in-process' | 'cli';
@@ -70,9 +72,11 @@ export interface TaskRecord {
   };
 }
 
-/** A condition on the stored status that `update()` checks in the same step as its write. */
+/** A condition on the stored record that `update()` checks in the same step as its write. */
 export interface TaskUpdateCondition {
   ifStatus?: readonly TaskStatus[];
+  /** The task must ask at least one of these input requests. */
+  ifAsked?: readonly string[];
 }
 
 export type TaskTerminalCallback = (record: TaskRecord) => void;
@@ -307,7 +311,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
 
   /**
    * Writes only over the row it read, so a concurrent change from another process (a `tasks/cancel`) is never
-   * overwritten: a terminal task never changes, and `ifStatus` names the statuses it may change from.
+   * overwritten: a terminal task never changes, `ifStatus` names the statuses it may change from, and `ifAsked` the
+   * input requests of which it must ask one.
    */
   async update(
     taskId: string,
@@ -339,6 +344,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
     const existing = this.rowToRecord(row);
     if (TERMINAL_STATUSES.has(existing.status)) return null;
     if (condition.ifStatus && !condition.ifStatus.includes(existing.status)) return null;
+    const asked = existing.inputRequests ?? {};
+    if (condition.ifAsked && !condition.ifAsked.some((key) => Object.hasOwn(asked, key))) return null;
     const merged: TaskRecord = {
       ...existing,
       ...patch,

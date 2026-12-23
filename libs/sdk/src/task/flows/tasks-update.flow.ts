@@ -14,7 +14,7 @@ import {
   TaskUpdateRefusedError,
   WorkloadEntryDisabledError,
 } from '../../errors';
-import { type TaskRecord } from '../task.types';
+import { askedBefore, asksFor, type TaskRecord } from '../task.types';
 
 /** Re-runs a resumed task in the background; the transport that received the update supplies it. */
 export type ResumeTask = (record: TaskRecord) => Promise<void>;
@@ -120,9 +120,15 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
     if (!inputResponses || typeof inputResponses !== 'object') {
       throw new TaskUpdateRefusedError('inputResponses is required');
     }
+    // An answer counts for a question the task asks now: any other key is ignored
+    const asksNow = (key: string) => record.status === 'input_required' && asksFor(record, key);
+    const answers = Object.entries(inputResponses).filter(([key]) => asksNow(key));
+    if (answers.length === 0) this.acknowledgeRepeated(record, inputResponses);
     if (record.status !== 'input_required') {
       throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input (status: ${record.status})`);
     }
+    if (answers.length === 0) throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting this input`);
+    this.state.set({ inputResponses: Object.fromEntries(answers) });
   }
 
   @Stage('checkOwnerLive')
@@ -144,9 +150,9 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
     if (!store) throw new TaskStoreNotInitializedError();
     const { taskId, owner, inputResponses, record, resume } = this.state.required;
 
-    // Merge rather than replace: a multi-step task gathers answers over several updates, and unknown keys are ignored.
+    // Merge rather than replace: a multi-step task gathers answers over several updates.
     const merged = { ...(record.inputResponses ?? {}), ...(inputResponses as Record<string, Record<string, unknown>>) };
-    // Only a task still waiting for input resumes: a cancel or another tasks/update that landed first wins
+    // Only a task that still asks what is answered resumes: a cancel or another tasks/update that landed first wins
     const resumed = await store.update(
       taskId,
       owner,
@@ -155,10 +161,15 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
         statusMessage: 'The operation is now in progress.',
         inputResponses: merged,
         inputRequests: undefined,
+        askedInputs: [...new Set([...(record.askedInputs ?? []), ...Object.keys(record.inputRequests ?? {})])],
       },
-      { ifStatus: ['input_required'] },
+      { ifStatus: ['input_required'], ifAsked: Object.keys(inputResponses as object) },
     );
-    if (!resumed) throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input`);
+    if (!resumed) {
+      const changed = await store.get(taskId, owner);
+      if (changed) this.acknowledgeRepeated(changed, inputResponses);
+      throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input`);
+    }
 
     // Not awaited: tasks/update acknowledges at once and the task resumes in the background.
     void resume(resumed).catch((error: unknown) => {
@@ -169,5 +180,13 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
     });
 
     this.respond({});
+  }
+
+  /**
+   * Acknowledges an update that answers a question the task asked before and went on from, and changes nothing: a client
+   * sends its request again when the answer to it was lost.
+   */
+  private acknowledgeRepeated(record: TaskRecord, inputResponses: unknown): void {
+    if (Object.keys(inputResponses as object).some((key) => askedBefore(record, key))) this.respond({});
   }
 }

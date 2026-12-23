@@ -109,6 +109,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       // A request for input passed to `this.fail()` pauses the task too, as a thrown one does.
       const failure = failureOf(err);
       if (isInputRequired(failure)) {
+        await failure.settle?.();
         // Only a running task pauses, checked in the same step as the write: a `tasks/cancel` that lands first
         // keeps the task cancelled, as the spec requires, and it never resumes.
         const paused = await store.update(

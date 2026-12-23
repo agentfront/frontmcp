@@ -120,6 +120,9 @@ function toElicitResult(response: Record<string, unknown>): { status: ElicitStat
   };
 }
 
+/** How long an answer that asks the client for something waits for the calls at work beside the one that asked. */
+export const SETTLE_LIMIT_MS = 30_000;
+
 /**
  * Per-request bookkeeping for one MRTR exchange.
  *
@@ -165,7 +168,13 @@ export class MrtrExchange {
   readonly stateRejection?: Exclude<RequestStateDecodeFailure, 'absent'>;
 
   /** When a `requestState` minted from now on expires (epoch ms); undefined for the default lifetime. */
-  private stateExpiresAt?: number;
+  stateExpiresAt?: number;
+
+  /** What {@link settle} calls (see {@link beforeAsking}). */
+  private readonly unsettled: Array<(late: Promise<void>) => Promise<void>> = [];
+
+  /** Whether an answer that asks the client for something went out. */
+  private asked = false;
 
   private readonly binding: RequestStateBinding;
 
@@ -289,6 +298,11 @@ export class MrtrExchange {
     return Object.hasOwn(this.responses, inputKey);
   }
 
+  /** Takes back what was asked for under the input scope `scope`, by a call that answers without it: it is not sent. */
+  withdraw(scope: string): void {
+    for (const key of Object.keys(this.pending)) if (key.startsWith(`${scope}/`)) delete this.pending[key];
+  }
+
   /**
    * The value a previous round of this request carried under `name` (see {@link carry}), from its verified
    * `requestState`; undefined in a first round, or when the client sent no state, or state that failed verification.
@@ -305,6 +319,31 @@ export class MrtrExchange {
   carry(name: string, value: string | undefined): void {
     if (value === undefined) delete this.carriedOn[name];
     else this.carriedOn[name] = value;
+  }
+
+  /**
+   * Calls `settle` before an answer that asks the client for input or uploads is built, and waits for it, so what it
+   * carries (see {@link carry}) is in that answer: for a call that runs beside the one that asked. `late` resolves when
+   * the answer waits no longer. False when such an answer already went out: what is carried from now on reaches nobody.
+   */
+  beforeAsking(settle: (late: Promise<void>) => Promise<void>): boolean {
+    if (this.asked) return false;
+    this.unsettled.push(settle);
+    return true;
+  }
+
+  /** Waits for what {@link beforeAsking} was given, at most {@link SETTLE_LIMIT_MS}: the answer is built right after. */
+  async settle(): Promise<void> {
+    if (this.unsettled.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, SETTLE_LIMIT_MS)));
+      // A call that begins meanwhile is waited for as well
+      while (this.unsettled.length > 0) {
+        await Promise.allSettled(this.unsettled.splice(0).map((settle) => settle(late)));
+      }
+      clearTimeout(timer);
+    }
+    this.asked = true;
   }
 
   /** A `requestState` for the client to echo: the answers so far and the carried values, as they are now. */

@@ -239,7 +239,9 @@ client could get them after the call's result.
 
 A tool with `execution: { taskSupport: 'optional' }` then returns
 `{ "resultType": "task", "task": { "taskId", "status", "ttlMs", "pollIntervalMs" } }`.
-Poll `tasks/get`; answer `input_required` with `tasks/update`; `tasks/cancel`
+Poll `tasks/get`; answer `input_required` with `tasks/update`, which takes the
+answers to what the task asks now. An update sent once more, for one whose
+answer was lost, is acknowledged and changes nothing. `tasks/cancel`
 still works, through the same hookable `tasks:cancel` flow a 2025-11-25 cancel
 runs: it aborts an in-process task and sends a CLI-runner worker `SIGTERM`. A
 worker records the host it runs on, and only that host signals it or checks

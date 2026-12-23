@@ -53,6 +53,7 @@ export interface FilesExchange {
   carried(name: string): string | undefined;
   carry(name: string, value: string | undefined): void;
   requestState(): string;
+  settle?(): Promise<void>;
   expireStateAt(epochMs: number): void;
   readonly receivedRequestState?: string;
   readonly stateRejection?: string;
@@ -485,7 +486,7 @@ export class FileTransfers {
     }
     exchange.carry(UPLOAD_RECORD, JSON.stringify(record));
     exchange.expireStateAt(exp);
-    throw new UploadRequiredSignal(uploads, exchange.requestState());
+    throw new UploadRequiredSignal(uploads, exchange);
   }
 
   private async confirmUpload(
