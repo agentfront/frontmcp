@@ -11,7 +11,7 @@ import {
   type TransportProtocolType,
 } from '@frontmcp/auth';
 import { encryptJson, safeDecrypt, TinyTtlCache } from '@frontmcp/auth/schemas';
-import { getMachineId, randomUUID } from '@frontmcp/utils';
+import { getCookie, getMachineId, randomUUID } from '@frontmcp/utils';
 
 import { type PlatformDetectionConfig } from '../../../common/types/options/session';
 import { detectPlatformFromUserAgent } from '../../../notification/notification.service';
@@ -178,9 +178,7 @@ export function generateSessionCookie(sessionId: string, ttlInMinutes = 60 * 24)
 }
 
 export function extractSessionFromCookie(cookie?: string): string | undefined {
-  if (!cookie) return undefined;
-  const m = cookie.match(/(^|;)\s*mcp_session_id\s*=\s*([^;]*)/);
-  return m ? m[2] : undefined;
+  return getCookie(cookie, 'mcp_session_id');
 }
 
 /**

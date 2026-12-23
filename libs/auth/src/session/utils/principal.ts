@@ -157,7 +157,7 @@ export function tokenSubject(claims: Readonly<Record<string, unknown>>): string 
 }
 
 /** When the person signed in: the token's `auth_time`, unless over 60 seconds after its `iat` (without one, now). */
-function authTimeOf(claims: Readonly<Record<string, unknown>>): number | undefined {
+export function authTimeOf(claims: Readonly<Record<string, unknown>>): number | undefined {
   const authTime = numberClaim(claims, 'auth_time');
   const latest = (numberClaim(claims, 'iat') ?? Date.now() / 1000) + AUTH_TIME_SKEW_SECONDS;
   return authTime !== undefined && authTime <= latest ? authTime : undefined;

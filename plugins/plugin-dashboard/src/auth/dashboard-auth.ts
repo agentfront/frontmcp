@@ -1,4 +1,4 @@
-import { base64urlEncode, hmacSha256, sha256, timingSafeEqual } from '@frontmcp/utils';
+import { base64urlEncode, getCookie, hmacSha256, sha256, timingSafeEqual } from '@frontmcp/utils';
 
 import type { DashboardAuth } from '../dashboard.types';
 
@@ -85,17 +85,6 @@ export function deriveDashboardCookieValue(token: string): string {
   return base64urlEncode(hmacSha256(encoder.encode(token), encoder.encode('frontmcp-dashboard-session:v1')));
 }
 
-/** Read one cookie from a `Cookie` header. */
-function readCookie(header: string | undefined, name: string): string | undefined {
-  if (!header) return undefined;
-  for (const part of header.split(';')) {
-    const separator = part.indexOf('=');
-    if (separator === -1) continue;
-    if (part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim();
-  }
-  return undefined;
-}
-
 /**
  * Extract the token from an `Authorization: Bearer <token>` header.
  *
@@ -152,7 +141,7 @@ export function createDashboardAuthValidator(
       if (queryToken && tokenMatches(queryToken, expected)) return AUTHORIZED;
     }
 
-    const cookie = readCookie(readHeader(req.headers, 'cookie'), DASHBOARD_SESSION_COOKIE);
+    const cookie = getCookie(readHeader(req.headers, 'cookie'), DASHBOARD_SESSION_COOKIE);
     if (cookie && tokenMatches(cookie, expectedCookie)) return AUTHORIZED;
 
     return { authorized: false, status: 401, message: 'Unauthorized' };

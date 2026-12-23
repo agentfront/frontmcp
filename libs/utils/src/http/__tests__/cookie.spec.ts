@@ -183,6 +183,37 @@ describe('parseCookies', () => {
   it('should handle values with equals signs', () => {
     expect(parseCookies('token=abc=def=ghi')).toEqual({ token: 'abc=def=ghi' });
   });
+
+  it('should keep the first of two cookies with one name, which browsers send for the longest path', () => {
+    expect(parseCookies('id=of-the-app; other=1; id=of-the-host')).toEqual({ id: 'of-the-app', other: '1' });
+  });
+
+  it('should keep a name that is not spelled as buildSetCookie writes it as sent', () => {
+    expect(parseCookies('caf%c3%a9=1; 100%=2; a+b=3')).toEqual({ 'caf%c3%a9': '1', '100%': '2', 'a+b': '3' });
+  });
+
+  it('should read a cookie named like a member of every object', () => {
+    const header = 'constructor=1; toString=2; __proto__=3';
+
+    expect(Object.entries(parseCookies(header))).toEqual([
+      ['constructor', '1'],
+      ['toString', '2'],
+      ['__proto__', '3'],
+    ]);
+    expect(getCookie(header, '__proto__')).toBe('3');
+  });
+
+  it('should remove spaces and tabs around a name and a value', () => {
+    expect(parseCookies('a = 1 ;\tb\t=\t2')).toEqual({ a: '1', b: '2' });
+  });
+
+  it('should keep any other character around a name as part of it, as a browser does', () => {
+    expect(parseCookies('\u00A0a=1; b\u00A0=2; c=3')).toEqual({ '\u00A0a': '1', 'b\u00A0': '2', c: '3' });
+  });
+
+  it('should skip a cookie whose value is not percent-encoded UTF-8, and one without a name', () => {
+    expect(parseCookies('bad=%E0%A4; =nameless; good=1')).toEqual({ good: '1' });
+  });
 });
 
 describe('getCookie', () => {
@@ -197,4 +228,21 @@ describe('getCookie', () => {
   it('should return undefined for undefined header', () => {
     expect(getCookie(undefined, 'name')).toBeUndefined();
   });
+
+  it('should return undefined for a member every object has', () => {
+    expect(getCookie('a=1', 'constructor')).toBeUndefined();
+  });
+
+  it('should return the first of two cookies with one name', () => {
+    expect(getCookie('id=first; id=second', 'id')).toBe('first');
+  });
+
+  it.each(['plain', '__Host-session', 'my cookie', 'naïve', 'a=b;c', '100%'])(
+    'should read back the cookie buildSetCookie writes under %j',
+    (name) => {
+      const pair = buildSetCookie({ name, value: 'v;1' })?.split(';')[0];
+
+      expect(getCookie(`other=1; ${pair}`, name)).toBe('v;1');
+    },
+  );
 });

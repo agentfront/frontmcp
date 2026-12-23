@@ -12,6 +12,7 @@ export {
   type AnonymousCallerClaimsOptions,
 } from './auth-token.utils';
 export {
+  authTimeOf,
   detectPrincipal,
   detectPrincipalForMode,
   isAuthPrincipal,

@@ -6,7 +6,7 @@
  */
 import 'reflect-metadata';
 
-import { credentialUserOwner, sealPendingLogin, signIncrementalAuthTicket } from '@frontmcp/auth';
+import { credentialUserOwner, sealPendingLogin, signIncrementalAuthTicket, type GrantTimes } from '@frontmcp/auth';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
@@ -116,11 +116,19 @@ function localAuthOf(scope: Scope): LocalPrimaryAuth {
 }
 
 /** An "authorize this app" link's ticket: add Tasks to the grant of `sub`, which holds Notes. */
-function ticketFor(scope: Scope, sub: string, clientId?: string): string {
+function ticketFor(scope: Scope, sub: string, clientId?: string, grantTimes?: GrantTimes): string {
   const auth = localAuthOf(scope);
   const owner = credentialUserOwner({ sub, principalIssuer: auth.userStoreIssuer });
   return signIncrementalAuthTicket(
-    { sub, owner, appId: 'tasks', priorAppIds: ['notes'], subjectOrigin: 'server', ...(clientId && { clientId }) },
+    {
+      sub,
+      owner,
+      appId: 'tasks',
+      priorAppIds: ['notes'],
+      subjectOrigin: 'server',
+      ...(clientId && { clientId }),
+      ...(grantTimes && { grantTimes }),
+    },
     auth.signingSecret ?? '',
   );
 }
@@ -297,6 +305,43 @@ describe('incrementalAuth.requireSignIn by default', () => {
     expect(claims['sub']).toBe('user-ada');
     expect(claims['client_id']).toBe(CLIENT_ID);
     expect(new Set(claims['authorized_apps'] as string[])).toEqual(new Set(['notes', 'tasks']));
+  });
+
+  it("keeps the time of the user's sign-in (auth_time) when it adds the app without a new one", async () => {
+    const { server, scope } = await localServer(undefined);
+    const browser = new CookieJar();
+    await signInBrowser(server, browser, 'ada-key');
+    const startedAt = 1000 * Math.floor(Date.now() / 1000 - 3600);
+    const signedInAt = startedAt - 86_400_000;
+    const authTimeWith = async (grantTimes?: GrantTimes) => {
+      const ticket = ticketFor(scope, 'user-ada', CLIENT_ID, grantTimes);
+      const page = await (await authorizeWith(server, ticket, browser)).text();
+      const code = redirectParams(await submitOn(server, page, browser, {})).get('code') ?? '';
+      const { body } = await exchangeCode(
+        server.handler,
+        { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI },
+        HOST,
+      );
+      return decodeJwtPayload(String(body['access_token']))['auth_time'];
+    };
+
+    expect(await authTimeWith({ startedAt, signedInAt })).toBe(signedInAt / 1000);
+    expect(await authTimeWith({ startedAt })).toBeUndefined();
+    expect(await authTimeWith()).toBeUndefined();
+  });
+
+  it('takes the time of the sign-in a ticket asks for', async () => {
+    const { server, scope } = await localServer(true);
+    const browser = new CookieJar();
+    const before = Math.floor(Date.now() / 1000);
+
+    const earlier = Date.now() - 3_600_000;
+    const ticket = ticketFor(scope, 'user-ada', CLIENT_ID, { startedAt: earlier, signedInAt: earlier });
+    const page = await (await authorizeWith(server, ticket, browser)).text();
+    const code = redirectParams(await signInOn(server, page, browser, 'ada-key')).get('code') ?? '';
+    const tokens = await exchangeCode(server.handler, { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI }, HOST);
+
+    expect(decodeJwtPayload(String(tokens.body['access_token']))['auth_time']).toBeGreaterThanOrEqual(before);
   });
 
   it('adds the app without a second sign-in in the browser that signed its user in, with connect.requireSignedInBrowser: false', async () => {

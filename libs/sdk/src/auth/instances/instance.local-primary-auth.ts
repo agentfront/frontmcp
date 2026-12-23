@@ -1,5 +1,6 @@
 import {
   anonymousScopesOf,
+  asksForConnectCode,
   assertionGrantAudience,
   AssertionGrantIssuerNotPinnedError,
   AuthoritiesContextBuilder,
@@ -15,6 +16,8 @@ import {
   findAuthoritiesRuleProblems,
   grantScopes,
   grantSubjectOf,
+  grantTimeClaims,
+  grantTimesOf,
   IdJagError,
   IdJagVerifier,
   incrementalAuthRequiresSignIn,
@@ -70,6 +73,7 @@ import {
   type FederatedAuthSessionStore,
   type GrantSubject,
   type GrantSubjectPolicy,
+  type GrantTimes,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -142,6 +146,7 @@ import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
 import { checkedAllowedHosts } from '../transparent-audience';
 import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
+import { noteUnboundConnectLinks } from '../vault/auth-providers.connect';
 import type { WagRedeemer, WagRedemptionRequest, WagRedemptionResult } from '../wag/wag-redeemer';
 
 let wagModules: Promise<typeof import('../wag/wag-modules')> | undefined;
@@ -1367,14 +1372,27 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         vault: this.credentialVaultImpl,
         signingSecret,
         basePath,
+        asksForConnectCode: asksForConnectCode(this.options),
         userStoreIssuer: this.userStoreIssuer,
       }),
     );
+    this.noteUnboundCredentialLinks();
 
     // Install `this.credentials` on ExecutionContextBase (idempotent).
     installContextExtensions('credentials', [credentialsContextExtension]);
 
     this.logger.debug('SessionCredentialVault initialized; this.credentials enabled');
+  }
+
+  /** Says at startup what the links of the `this.credentials` page do where no signed-in browser binds them. */
+  private noteUnboundCredentialLinks(): void {
+    if (this.options.mode !== 'local' || this.requiresSignedInBrowser || !this.options.authenticate) return;
+    noteUnboundConnectLinks(
+      { option: 'auth.connect.confirmationCode', pages: 'The connect links of this.credentials' },
+      this.options.connect?.confirmationCode,
+      this.providers.getActiveScope().metadata,
+      this.logger,
+    );
   }
 
   /**
@@ -1663,8 +1681,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     dpopJkt?: string,
     /** The OAuth client the token is issued to (`client_id`, RFC 9068 §2.2). */
     clientId?: string,
+    /** When the grant started and its user signed in (`auth_time`, RFC 9068 §2.2.1). */
+    grantTimes?: GrantTimes,
   ): Promise<string> {
     const claims = this.accessTokenClaims(user, scopes, consentMetadata);
+    if (grantTimes) Object.assign(claims, grantTimeClaims(grantTimes, claims['auth_time']));
     if (dpopJkt !== undefined) claims['cnf'] = { jkt: dpopJkt };
     if (clientId !== undefined) claims['client_id'] = clientId;
 
@@ -1849,6 +1870,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       issuer,
       dpopJkt,
       codeRecord.clientId,
+      grantTimesOf(codeRecord),
     );
 
     // Migrate tokens from pending to real authorization ID (for federated auth)
@@ -1891,6 +1913,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       providerTokensId,
       clientAuthMethod: clientAuthMethodToRecord(codeRecord.clientAuthMethod, declared.authMethod),
       familyId: refreshTokenFamilyOfCode(code),
+      grantTimes: grantTimesOf(codeRecord),
       dpopJkt: isPublicClientAuth(declared.authMethod) ? dpopJkt : undefined,
     });
     await this.authorizationStore.storeRefreshToken(refreshTokenRecord);
@@ -2139,6 +2162,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       issuer,
       dpopJkt,
       tokenRecord.clientId,
+      grantTimesOf(tokenRecord),
     );
     // Provider tokens are copied to the new access token, and leave the old one only once the rotation succeeded.
     const sourceId = tokenRecord.providerTokensId;
@@ -2170,6 +2194,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       providerTokensId: copiedTo ?? sourceId,
       clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
       dpopJkt: tokenRecord.dpopJkt,
+      grantTimes: grantTimesOf(tokenRecord),
     });
     try {
       await this.authorizationStore.rotateRefreshToken(refreshToken, newRefreshRecord);
@@ -2765,6 +2790,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     customClaims?: Record<string, unknown>;
     // How the client authenticates, recorded when the authorization started; undefined when it wasn't.
     clientAuthMethod: string | undefined;
+    /** When the grant started and its user signed in: by default it starts now, at a sign-in of an unknown time. */
+    grantTimes?: GrantTimes;
   }): Promise<string> {
     const codeRecord = this.authorizationStore.createCodeRecord({
       clientId: params.clientId,
@@ -2791,6 +2818,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       // Custom claims from a local authenticate() verifier (Checkpoint 3a)
       customClaims: params.customClaims,
       clientAuthMethod: params.clientAuthMethod,
+      grantTimes: params.grantTimes,
     });
 
     await this.authorizationStore.storeAuthorizationCode(codeRecord);

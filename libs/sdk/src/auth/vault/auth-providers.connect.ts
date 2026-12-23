@@ -13,6 +13,7 @@ import {
   storageConnectLinkClaims,
   type AuthProvidersRegistry,
   type AuthProvidersVault,
+  type ConnectLinkRef,
   type ConnectLinkRefusal,
   type ConnectRefusalReason,
   type CredentialConnectConfig,
@@ -31,6 +32,7 @@ import {
 } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import type { ScopeMetadata } from '../../common/metadata';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import type { NotificationService } from '../../notification/notification.service';
 import { principalOfAuthInfo } from '../credential-principal.utils';
@@ -70,7 +72,7 @@ export interface AuthProvidersConnectOptions {
   scopePath: string;
   fallbackOrigin: string;
   logger: FrontMcpLogger;
-  /** `authProvidersVault.confirmationCode`: links a client is asked to open by URL elicitation carry a code. */
+  /** `authProvidersVault.confirmationCode`: whether links ask for a code; unset, where no browser binds them. */
   confirmationCode?: boolean;
   /** Whether the client of a request is asked to open a page by URL elicitation, rather than told by the model. */
   asksByUrlElicitation?: (ctx: FrontMcpContext) => boolean;
@@ -99,12 +101,12 @@ export class AuthProvidersConnect {
   /**
    * The connect page of a provider for the caller of a request: its link, or `signInRequired` for a caller who isn't
    * signed in. Undefined when the provider has no connect page, or a named `connection` and no `connections: true`.
-   * With `confirmationCode`, for a client that is asked to open pages by URL elicitation, `url` asks for
-   * `confirmationCode`, which only that elicitation shows, and `codeFreeUrl` is a second link that asks for none: the one
-   * an answer that asks the client nothing gives the model. Where links are not bound to a signed-in browser, every link
-   * asks for the code and there is no `codeFreeUrl`. There, a client without URL elicitation that can show a form gets
-   * `codeKey`: shown the code by {@link showConfirmationCode} under that key, it may give the model `url` (#1849). On a
-   * 2026-07-28 retry that link is the one the first round made, so the code the user saw still opens it.
+   * Where links are not bound to a signed-in browser, `url` asks for `confirmationCode`, unless the option is `false`:
+   * a URL elicitation shows it, and a client without URL elicitation that can show a form gets `codeKey`: shown the code
+   * by {@link connectCodePromptOf} under that key, it may give the model `url` (#1849). On a 2026-07-28 retry that link
+   * is the one the first round made, so the code the user saw still opens it. Where a browser binds links, a link asks
+   * for a code only with `confirmationCode: true` and for a client that is asked to open pages by URL elicitation, and
+   * `codeFreeUrl` is a second link that asks for none: the one an answer that asks the client nothing gives the model.
    */
   linkFor(
     providerName: string,
@@ -133,48 +135,21 @@ export class AuthProvidersConnect {
     });
     const bound = this.options.linksBoundToBrowser?.() === true;
     const byUrl = this.options.asksByUrlElicitation?.(ctx) === true;
-    if (!this.options.confirmationCode || (bound && !byUrl)) {
+    const asksForCode = this.options.confirmationCode ?? !bound;
+    if (!asksForCode || (bound && !byUrl)) {
       return { url: this.urlOf(link(false), ctx) };
     }
     const byForm = !bound && !byUrl && this.options.asksByFormElicitation?.(ctx) === true;
-    const confirmed = byForm ? carriedLinkOf(link(true), ctx) : link(true);
+    const fresh = link(true);
+    const confirmed = byForm
+      ? { ...fresh, ...carriedConnectLink(ctx, credentialNameOf(providerName, named), fresh) }
+      : fresh;
     return {
       url: this.urlOf(confirmed, ctx),
       confirmationCode: connectConfirmationCode(this.options.signingSecret, confirmed.jti),
       ...(bound && { codeFreeUrl: this.urlOf(link(false), ctx) }),
-      ...(byForm && { codeKey: `connect-code-${providerName}-${confirmed.jti.slice(0, 8)}` }),
+      ...(byForm && { codeKey: connectCodeKeyOf(providerName, confirmed.jti) }),
     };
-  }
-
-  /**
-   * Show the user the confirmation code of a link by form elicitation, a message the client shows the user and not the
-   * model (#1849): in-band on a session, an `input_required` round on 2026-07-28. True when the user accepted it, so the
-   * model may be given the link: whoever reads the link there lacks the code.
-   */
-  async showConfirmationCode(
-    ctx: FrontMcpContext,
-    page: { provider: string; toolId: string; code: string; key: string },
-  ): Promise<boolean> {
-    const message =
-      `To connect ${page.provider} for "${page.toolId}", the connect page asks for this confirmation code: ` +
-      `${page.code}. Keep it, then open the link you are given.`;
-    const exchange = ctx.getMrtrExchange();
-    if (exchange) {
-      const answer = exchange.resolveElicitation(
-        { message, requestedSchema: { type: 'object', properties: {} }, mode: 'form' },
-        page.key,
-      );
-      return answer.status === 'accept';
-    }
-    const transport = ctx.transport;
-    if (!transport) return false;
-    try {
-      // Inside the request's turn: on a runtime without AsyncContext, the elicitation flow reads the request context
-      return (await transport.elicit(message, z.object({}), { mode: 'form' })).status === 'accept';
-    } catch (error) {
-      this.options.logger.warn(`The confirmation code of a connect link could not be shown: ${errorName(error)}`);
-      return false;
-    }
   }
 
   /** The URL of a signed connect link. */
@@ -286,7 +261,7 @@ export class AuthProvidersConnect {
 
 const COULD_NOT_CONNECT = 'Could not connect. Please try again.';
 
-const WRONG_CONFIRMATION_CODE =
+export const WRONG_CONFIRMATION_CODE =
   'The confirmation code does not match this link. Enter the code your MCP client showed with it.';
 
 const REFUSAL_MESSAGES: Record<ConnectLinkRefusal, string> = {
@@ -333,21 +308,110 @@ export function clientAsksByFormElicitation(
 }
 
 /**
- * The link a 2026-07-28 request's previous round carried, with the id and expiry it had, while it has time left; else
- * `fresh`. Either one is carried on to the next round. The `requestState` that carries it is signed and bound to the
- * caller, who is the link's user.
+ * Says at startup what the connect links of `pages`, which no signed-in browser binds, do when the user gets none or
+ * needs no code: with `option` set to false, without elicitation to show the code, or without the sessions that tell
+ * the server what a client before protocol 2026-07-28 can show.
  */
-function carriedLinkOf(fresh: AuthProvidersConnectLink, ctx: FrontMcpContext): AuthProvidersConnectLink {
+export function noteUnboundConnectLinks(
+  { option, pages }: { option: string; pages: string },
+  confirmationCode: boolean | undefined,
+  { elicitation, transport }: Pick<ScopeMetadata, 'elicitation' | 'transport'>,
+  logger: Pick<FrontMcpLogger, 'warn'>,
+): void {
+  if (confirmationCode === false) {
+    logger.warn(
+      `${option} is false, and no signed-in browser binds the connect links of this server: whoever opens an unused ` +
+        'link, within its 10 minutes, connects a credential for its user. Remove confirmationCode: false to have the ' +
+        'page ask for a code that only the user is shown.',
+    );
+    return;
+  }
+  if (elicitation?.enabled !== true) {
+    logger.warn(
+      `${pages} ask for a confirmation code, which the client shows by elicitation, and elicitation is not enabled: a ` +
+        'call that needs a credential is refused without a connect link. Set elicitation: { enabled: true }.',
+    );
+  } else if (transport?.protocol === 'stateless-api') {
+    logger.warn(
+      `${pages} ask for a confirmation code, which without sessions (transport.protocol: 'stateless-api') only a client ` +
+        'of protocol 2026-07-28 is shown: a call of an older client that needs a credential is refused without a ' +
+        `connect link. Serve those clients with sessions, or set ${option} to false.`,
+    );
+  }
+}
+
+/** Shows the user the confirmation code of a provider's connect page: whether the user accepted it. */
+export type ConnectCodePrompt = (page: { provider: string; code: string; key: string }) => Promise<boolean>;
+
+/**
+ * How a request's client is shown a confirmation code before the model is given the link that asks for it (#1849): by
+ * form elicitation. Undefined for a client that is asked to open the page itself, which the code then comes with, and
+ * for one that shows no form.
+ */
+export function connectCodePromptOf(
+  ctx: FrontMcpContext | undefined,
+  notifications: Pick<NotificationService, 'elicitationEnabled' | 'getClientCapabilities'>,
+  toolId: string,
+  logger: Pick<FrontMcpLogger, 'warn'>,
+): ConnectCodePrompt | undefined {
+  if (!ctx || clientAsksByUrlElicitation(notifications, ctx) || !clientAsksByFormElicitation(notifications, ctx)) {
+    return undefined;
+  }
+  return (page) => showConfirmationCode(ctx, { ...page, toolId }, logger);
+}
+
+/**
+ * Show the user the confirmation code of a link by form elicitation, a message the client shows the user and not the
+ * model: in-band on a session, an `input_required` round on 2026-07-28. True when the user accepted it, so the model
+ * may be given the link: whoever reads the link there lacks the code.
+ */
+export async function showConfirmationCode(
+  ctx: FrontMcpContext,
+  page: { provider: string; toolId: string; code: string; key: string },
+  logger: Pick<FrontMcpLogger, 'warn'>,
+): Promise<boolean> {
+  const message =
+    `To connect ${page.provider} for "${page.toolId}", the connect page asks for this confirmation code: ` +
+    `${page.code}. Keep it, then open the link you are given.`;
   const exchange = ctx.getMrtrExchange();
-  if (!exchange?.carry) return fresh;
-  const name = `connect-link:${credentialNameOf(fresh.provider, fresh.connection)}`;
-  const [jti, exp] = (exchange.carried?.(name) ?? '').split(' ');
-  const carriedExp = Number(exp);
+  if (exchange) {
+    const answer = exchange.resolveElicitation(
+      { message, requestedSchema: { type: 'object', properties: {} }, mode: 'form' },
+      page.key,
+    );
+    return answer.status === 'accept';
+  }
+  const transport = ctx.transport;
+  if (!transport) return false;
+  try {
+    // Inside the request's turn: on a runtime without AsyncContext, the elicitation flow reads the request context
+    return (await transport.elicit(message, z.object({}), { mode: 'form' })).status === 'accept';
+  } catch (error) {
+    logger.warn(`The confirmation code of a connect link could not be shown: ${errorName(error)}`);
+    return false;
+  }
+}
+
+/** The input key a code is shown under: a new link's code is a question of its own. */
+export function connectCodeKeyOf(provider: string, linkId: string): string {
+  return `connect-code-${provider}-${linkId.slice(0, 8)}`;
+}
+
+/**
+ * The id and expiry of the link a 2026-07-28 request's previous round carried as `name`, while it has time left; else
+ * those of `fresh`. Either one is carried on to the next round. The `requestState` that carries it is signed and bound
+ * to the caller, who is the link's user.
+ */
+export function carriedConnectLink(ctx: FrontMcpContext, name: string, fresh: ConnectLinkRef): ConnectLinkRef {
+  const { jti, exp } = fresh;
+  const exchange = ctx.getMrtrExchange();
+  if (!exchange?.carry) return { jti, exp };
+  const [carriedJti, carriedExp] = (exchange.carried?.(`connect-link:${name}`) ?? '').split(' ');
   const link =
-    jti && Number.isFinite(carriedExp) && carriedExp - Date.now() > CARRIED_LINK_MIN_LIFE_MS
-      ? { ...fresh, jti, exp: carriedExp }
-      : fresh;
-  exchange.carry(name, `${link.jti} ${link.exp}`);
+    carriedJti && Number(carriedExp) - Date.now() > CARRIED_LINK_MIN_LIFE_MS
+      ? { jti: carriedJti, exp: Number(carriedExp) }
+      : { jti, exp };
+  exchange.carry(`connect-link:${name}`, `${link.jti} ${link.exp}`);
   return link;
 }
 

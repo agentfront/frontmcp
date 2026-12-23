@@ -103,6 +103,17 @@ describe('credential resume-link', () => {
     expect(second?.jti).not.toBe(first?.jti);
   });
 
+  it('refuses a payload that names confirm with anything but true', () => {
+    const signed = (confirm: unknown) => {
+      const payload = { kind: CREDENTIAL_RESUME_KIND, sub: 'user-1', key: 'acme', jti: 'j', exp: Date.now() + 60_000 };
+      return Buffer.from(signData({ ...payload, confirm }, { secret: SECRET }), 'utf8').toString('base64url');
+    };
+
+    expect(verifyCredentialResumeToken(signed(true), SECRET)?.confirm).toBe(true);
+    expect(verifyCredentialResumeToken(signed(false), SECRET)).toBeNull();
+    expect(verifyCredentialResumeToken(signed('no'), SECRET)).toBeNull();
+  });
+
   it('refuses a payload of another kind signed with the same secret', () => {
     const signed = (data: object) => Buffer.from(signData(data, { secret: SECRET }), 'utf8').toString('base64url');
     const exp = Date.now() + 60_000;

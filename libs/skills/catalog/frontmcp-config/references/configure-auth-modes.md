@@ -87,6 +87,8 @@ Every request carries the principal its token speaks for: `this.auth.principal` 
 | `authTime`  | When the person signed in, in epoch seconds: the token's `auth_time`; undefined without one or when it is over 60 seconds after `iat`  |
 | `grantType` | The grant the token names (`gty`), `client_credentials` for Auth0's `client-credentials`                                               |
 
+The tokens of `local` and `remote` mode carry the time of the sign-in in `auth_time` (from 2.0), the same after each refresh, where the server knows it: in remote mode when the provider's ID token or userinfo names it, and not for a refresh token stored by 1.x.
+
 A token is a machine's when it names the client-credentials grant (`gty`), when Microsoft Entra marks it an app token (`idtyp: 'app'`), or when its subject is its client (`sub` equal to `client_id`, `azp`, `cid` or `appid`, as RFC 9068 §2.2 has it, and as it is for a client's own token without `sub`); else a person's. A static key caller (`mode: 'static'`) is a machine. The claims `auth_time`, `azp` and `client_id` are typed on the request's user (`UserClaim`) too; a value of the wrong type is dropped. `authTime` is never the token's `iat`, which moves with every refresh: a check that wants a recent sign-in treats a missing `authTime` as not recent.
 
 A machine whose token marks it none of these ways (a Keycloak service account has a `sub` of its own) reads as a `'person'`, so an authorities rule for people only (`match: { 'user.principal': 'person' }`) admits it. For such a provider, set `principal` on the transparent, local or remote auth options. It gets the token's claims and the detected principal, returns the fields to change or `undefined`, and may be async. Its `{ kind: 'anonymous' }` is kept. One that throws or rejects, or answers what FrontMCP cannot use as a principal (not an object, a kind that is not one of the three, or a `clientId`, `authTime` or `grantType` of the wrong type), makes the caller `'anonymous'` and logs an error, so a rule on `user.principal` admits neither people nor machines until it answers again:
@@ -190,8 +192,9 @@ redirect answers `provider_error`), and the userinfo request follows one only
 within its origin, so set these to the provider's final addresses. Up to 1.13
 they followed every redirect.
 
-FrontMCP's token takes the provider's `sub`, `email` and `name`. Other claims of
-its id_token or userinfo (a tenant, groups, roles) are added only when
+FrontMCP's token takes the provider's `sub`, `email` and `name`, and from 2.0
+its `auth_time`, when the user signed in there. Other claims of its id_token or
+userinfo (a tenant, groups, roles) are added only when
 `providerConfig.forwardClaims` lists them (since 1.15.2): `['tenant']` adds a
 claim under its own name, `{ roles: 'idp_roles' }` under another, which
 `authorities.claimsMapping` can then read. A claim FrontMCP sets itself (`sub`,
@@ -241,7 +244,8 @@ Upstream tokens are renewed with the provider's refresh token once expired (or
 within `refresh.skewSeconds`, default 60; `refresh.enabled: false` turns it off),
 and move to the new token when the client refreshes FrontMCP's own. The IdP
 controls only the upstream tokens' lifetime: FrontMCP's own access token lasts an
-hour and its refresh token 30 days (rotated on each use).
+hour and its refresh token 30 days (rotated on each use), up to 90 days after the
+sign-in, when the client signs in again.
 
 With a persistent `tokenStorage`, stored upstream tokens are bound to the
 authorization server that issued them: the provider's `issuer`, or its token endpoint

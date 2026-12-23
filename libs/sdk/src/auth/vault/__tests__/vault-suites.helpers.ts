@@ -87,6 +87,7 @@ export function serverOn(
     signingSecret: 's'.repeat(64),
     scopePath: '',
     fallbackOrigin: 'http://localhost',
+    confirmationCode: false,
   });
   return {
     registry,

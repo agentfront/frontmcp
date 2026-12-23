@@ -28,6 +28,8 @@ export interface PendingLoginState {
   credentials?: Array<{ key: string; secret: string; metadata?: Record<string, unknown> }>;
   /** Set for a sign-in `/oauth/callback` verified; absent on the profile an incremental ticket carried. */
   signedIn?: boolean;
+  /** When `/oauth/callback` verified it (epoch ms). */
+  signedInAt?: number;
 }
 
 const SALT = new TextEncoder().encode('frontmcp-pending-login');

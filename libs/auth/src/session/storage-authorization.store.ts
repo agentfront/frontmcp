@@ -25,6 +25,7 @@ import {
   buildCodeRecord,
   buildPendingRecord,
   buildRefreshTokenRecord,
+  continueGrant,
   generateAuthorizationCode,
   generateRefreshTokenValue,
   isRedeemableCode,
@@ -185,7 +186,7 @@ export class StorageAuthorizationStore implements AuthorizationStore {
       rotatedAt: Date.now(),
     }));
     if (!claimed || (await this.isFamilySeenRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
-    newRecord.familyId = claimed.familyId ?? newRecord.familyId;
+    continueGrant(claimed, newRecord);
     await this.storeRefreshToken(newRecord);
   }
 

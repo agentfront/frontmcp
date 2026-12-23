@@ -2,6 +2,7 @@
 import {
   AuthorityDeniedError,
   credentialUserOwner,
+  grantTimesOfToken,
   resolveRequiredScopes,
   signInClaimsOf,
   signIncrementalAuthTicket,
@@ -37,6 +38,7 @@ import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/autho
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { principalOfAuthInfo } from '../../auth/credential-principal.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
+import { connectCodePromptOf } from '../../auth/vault/auth-providers.connect';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
 import {
   argumentsOf,
@@ -1129,6 +1131,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const owner = credentialUserOwner(principalOfAuthInfo(sub, authInfo, auth.userStoreIssuer));
     const principal = (authInfo?.extra as { principal?: { clientId?: unknown } } | undefined)?.principal;
     const clientId = typeof principal?.clientId === 'string' && principal.clientId ? principal.clientId : undefined;
+    const grantTimes = grantTimesOfToken(user as Record<string, unknown>);
 
     return signIncrementalAuthTicket(
       {
@@ -1144,6 +1147,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         ...(typeof user.email === 'string' ? { email: user.email } : {}),
         ...(typeof user.name === 'string' ? { name: user.name } : {}),
         claims: signInClaimsOf(user as Record<string, unknown>),
+        ...(grantTimes && { grantTimes }),
       },
       secret,
     );
@@ -1363,10 +1367,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     toolContext.mark('checkToolCredentials');
 
     const toolId = tool.fullName || tool.metadata.name;
-    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token), {
-      toolId,
-      askClient: !isTaskRunContext(this.input.ctx),
-    });
+    const showCode = isTaskRunContext(this.input.ctx)
+      ? undefined
+      : connectCodePromptOf(this.tryGetContext(), this.scope.notifications, toolId, this.logger);
+    const result = await evaluateToolCredentialGate(providers, (token) => toolContext.tryGet(token), { showCode });
 
     if (!result.evaluated) {
       // No credential accessor wired — cannot gate. Preserve legacy behavior.

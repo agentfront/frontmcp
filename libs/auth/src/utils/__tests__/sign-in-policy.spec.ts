@@ -5,7 +5,7 @@
  */
 import { ISSUING_SERVER_CLAIM } from '../issuing-server.utils';
 import { isOwnResource } from '../own-resource';
-import { isReservedJwtClaim, signInClaimsOf } from '../sign-in-claims';
+import { grantTimeClaims, grantTimesOfToken, isReservedJwtClaim, signInClaimsOf } from '../sign-in-claims';
 import { unforwardedTenantClaim, unverifiedLocalSignIn } from '../sign-in-policy';
 import { subjectFromProvider } from '../sign-in-subject';
 import { SUBJECT_ID_CLAIM } from '../subject-identifier';
@@ -24,6 +24,46 @@ describe('signInClaimsOf', () => {
     expect(signInClaimsOf({ ...claims, [ISSUING_SERVER_CLAIM]: 'desk' })).toEqual({ tenant: 'acme' });
     expect(isReservedJwtClaim('authorized_apps')).toBe(true);
     expect(isReservedJwtClaim('tenant')).toBe(false);
+  });
+});
+
+describe('grantTimeClaims and grantTimesOfToken', () => {
+  const startedAt = 1_700_000_000_900;
+  const authTimeOf = (signedInAt: number | undefined, named?: unknown) =>
+    grantTimeClaims({ startedAt, signedInAt }, named).auth_time;
+
+  it('names the sign-in in whole seconds, or the time a sign-in gave when it is not later', () => {
+    expect(authTimeOf(startedAt)).toBe(1_700_000_000);
+    expect(authTimeOf(startedAt, 1_600_000_000)).toBe(1_600_000_000);
+    expect(authTimeOf(startedAt, 1_800_000_000)).toBe(1_700_000_000);
+    expect(authTimeOf(startedAt, 'yesterday')).toBe(1_700_000_000);
+    expect(authTimeOf(1_650_000_000_000, 1_660_000_000)).toBe(1_650_000_000);
+  });
+
+  it('names no sign-in of an unknown time, except by the time the sign-in gave', () => {
+    expect(authTimeOf(undefined)).toBeUndefined();
+    expect(authTimeOf(undefined, 1_600_000_000)).toBe(1_600_000_000);
+    expect(authTimeOf(undefined, 1_800_000_000)).toBeUndefined();
+  });
+
+  it('reads the times of a grant from its token, whose claims for them are not custom claims', () => {
+    const claims = { iat: 1_700_000_500, tenant: 'acme' };
+    const named = { ...claims, ...grantTimeClaims({ startedAt }, 1_600_000_000) };
+
+    expect(grantTimesOfToken(named)).toEqual({ startedAt: 1_700_000_000_000, signedInAt: 1_600_000_000_000 });
+    expect(grantTimesOfToken({ ...claims, ...grantTimeClaims({ startedAt }) })).toEqual({
+      startedAt: 1_700_000_000_000,
+    });
+    expect(signInClaimsOf(named)).toEqual({ tenant: 'acme' });
+    expect(isReservedJwtClaim('frontmcp_grant_start')).toBe(true);
+  });
+
+  it('counts a token that names no start, or a later one, from when it was issued', () => {
+    const issued = { startedAt: 1_700_000_500_000 };
+
+    expect(grantTimesOfToken({ iat: 1_700_000_500, auth_time: '1700000000' })).toEqual(issued);
+    expect(grantTimesOfToken({ iat: 1_700_000_500, frontmcp_grant_start: 1_800_000_000 })).toEqual(issued);
+    expect(grantTimesOfToken({})).toBeUndefined();
   });
 });
 

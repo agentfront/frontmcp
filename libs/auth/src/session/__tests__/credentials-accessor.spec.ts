@@ -12,6 +12,7 @@
 
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
+import { connectConfirmationCode, type ConnectLinkRef } from '../connect-link-guard';
 import { verifyCredentialResumeToken } from '../credential-resume-link';
 import { CredentialsAccessorImpl } from '../credentials-accessor.impl';
 import { SessionCredentialVault } from '../session-credential-vault';
@@ -95,6 +96,42 @@ describe('CredentialsAccessorImpl', () => {
       expect(payload?.key).toBe('acme');
       expect(payload?.context).toBe('res-7');
     }
+  });
+
+  it('requireConnect gives the code of a link whose page asks for one, and keeps the link of an earlier round', async () => {
+    const earlier = { jti: 'link-of-the-first-round', exp: Date.now() + 120_000 };
+    const confirmedLink = jest.fn((key: string, fresh: ConnectLinkRef) => (key === 'acme' ? earlier : fresh));
+    const accessor = new CredentialsAccessorImpl({
+      vault,
+      resolveSub: () => 'user-1',
+      signingSecret: SIGNING_SECRET,
+      basePath: BASE_PATH,
+      confirmedLink,
+    });
+    const linkOf = async (key: string) => {
+      const res = await accessor.requireConnect({ key });
+      if (res.connected) throw new Error(`${key} is connected`);
+      const token = new URL(res.resumeUrl).searchParams.get('token') ?? '';
+      return { res, payload: verifyCredentialResumeToken(token, SIGNING_SECRET) };
+    };
+
+    const carried = await linkOf('acme');
+    const fresh = await linkOf('globex');
+
+    expect(carried.payload).toMatchObject({ ...earlier, key: 'acme', confirm: true });
+    expect(carried.res.confirmation).toEqual({
+      code: connectConfirmationCode(SIGNING_SECRET, earlier.jti),
+      linkId: earlier.jti,
+    });
+    expect(carried.res.message).not.toContain(carried.res.confirmation?.code);
+    expect(Object.keys({ ...carried.res })).toEqual(['connected', 'key', 'resumeUrl', 'message']);
+    expect(JSON.stringify(carried.res)).not.toContain('confirmation":');
+    expect(fresh.payload).toMatchObject({ jti: fresh.res.confirmation?.linkId, confirm: true });
+    expect(fresh.payload?.exp).toBeGreaterThan(Date.now() + 9 * 60_000);
+  });
+
+  it('requireConnect gives no code for a link whose page asks for none', async () => {
+    expect(await makeAccessor('user-1').requireConnect({ key: 'acme' })).not.toHaveProperty('confirmation');
   });
 
   it('requireConnect for an anonymous request asks to sign in and issues no connect link', async () => {

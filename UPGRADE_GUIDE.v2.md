@@ -239,13 +239,13 @@ Find the entries of an area:
 | Area                                                           |                                                                                                                                                                                                               |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207 |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130                                                                                                                                        |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231                                                                                                                               |
 | Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                              |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                            |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                    |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                               |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219          |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224                                                                                                                      |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229 |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228                                                                                                             |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223                                                                                                                                                                   |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                    |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                          |
@@ -2653,6 +2653,79 @@ takes an input that fits in a question of 8,192 characters.
 
 **Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
 
+#### BC2-228: A connect page that no signed-in browser binds asks for a confirmation code
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-228-a-connect-page-that-no-signed-in-browser-binds-asks-for-a-confirmation-code)
+
+**Applies when:** the server is in `transparent` or `static` mode, or sets `connect: { requireSignedInBrowser: false }`,
+and users connect credentials on the connect page of an `authProvidersVault` provider or of `this.credentials`:
+
+```bash
+rg -n "authProvidersVault|requireSignedInBrowser: false|requireConnect\(|mode:\s*['\"](transparent|static)" -g '!node_modules'
+```
+
+**Change:** the page asks for a code that the user's client shows by elicitation. Enable elicitation on the server:
+
+```ts
+elicitation: { enabled: true },
+```
+
+Where your clients show no elicitation, neither a page (`elicitation.url`) nor a form, they get no link. Nor do clients
+of protocol 2025-11-25 and older on a host that keeps no sessions (a web `fetch` handler, or
+`transport.protocol: 'stateless-api'`), which knows only what a 2026-07-28 client can show: serve them from a host with
+sessions, or keep the 1.x links there, and treat each one as a secret of its user:
+
+```ts
+authProvidersVault: { confirmationCode: false, providers: [/* ... */] },
+// the page of this.credentials
+auth: { mode: 'local', connect: { requireSignedInBrowser: false, confirmationCode: false } },
+```
+
+A tool that answers with the `resumeUrl` of `this.credentials.requireConnect()` lists the credential in its
+`authProviders` instead, which shows the code, or passes `confirmation.code` with the link to
+`ToolCredentialsRequiredError` as `confirmations`. Never return or log `confirmation` itself: a tool that passes on the
+whole answer leaves it out, as the property is not enumerable.
+
+**Verify:** a tool call without its credential asks the client to open the connect page, the message names a code such
+as `K7QM-2XRA`, and the page takes a value with that code. The startup log has no warning on confirmation codes.
+
+#### BC2-229: The refresh tokens of a sign-in end 90 days after it
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-229-the-refresh-tokens-of-a-sign-in-end-90-days-after-it)
+
+**Applies when:** the server is in `local` or `remote` mode, and a client keeps one sign-in going by refreshing it, or
+code reads or sets `auth_time`, or builds the records of an `AuthorizationStore`:
+
+```bash
+rg -n "mode:\s*['\"](local|remote)|auth_time|authTime|createRefreshTokenRecord|createCodeRecord" -g '!node_modules'
+```
+
+**Change:** nothing for MCP clients, which start a sign-in when a refresh answers `400 invalid_grant`: tell users that
+they sign in at least every 90 days. Move a client that runs unattended from a person's refresh token to the
+`client_credentials` grant or `auth.assertionGrants`. Return an `auth_time` from `authenticate()` only as a number of
+seconds that is not later than the sign-in, such as the time of an earlier sign-in at your identity provider. A tool
+that asks for a recent sign-in treats a missing `authTime` as not recent: tokens refreshed from a refresh token of 1.x
+have none until the user signs in again, nor do those of a remote provider that sends no `auth_time`.
+
+**Verify:** the access tokens of a new sign-in carry `auth_time` in local mode, and in remote mode when the provider
+sends it, and it stays the same after a refresh.
+
+#### BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
+
+**Package:** `@frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-231-parsecookies-and-getcookie-take-a-cookies-name-as-the-browser-sends-it)
+
+**Applies when:** your code reads cookies with `parseCookies()` or `getCookie()`:
+
+```bash
+rg -n "\b(parseCookies|getCookie)\(" -g '!node_modules'
+```
+
+**Change:** nothing for cookies that `buildSetCookie()` writes, or whose names have only letters, digits, `-`, `_` and
+`.`. Read another cookie under the name the browser sends. Where two cookies share a name on different paths, set the
+one you want on the longer path, or give them two names: the first one sent counts.
+
+**Verify:** the pages that read your cookies find each of them after a sign-in in a browser.
+
 #### BC2-236: An OpenAPI body is sent in the media type of its operation
 
 **Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-236-an-openapi-body-is-sent-in-the-media-type-of-its-operation)
@@ -3173,7 +3246,8 @@ Optional 2.0 features, none of which an upgrade needs. Turn them on in their own
   one entry per issuer and grant profile; `profile: 'id-jag'` takes enterprise identity assertions (ID-JAG, SEP-990).
   It needs a pinned issuer (`FRONTMCP_PUBLIC_URL` or `local.issuer`) or `allowedHosts`.
 - **Credentials:** several accounts per provider (`connections: true`, BC2-075), upstream revocation (`onRevoke`,
-  `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`, BC2-070), and DPoP
+  `strictRevoke`, BC2-074), connect confirmation codes (`authProvidersVault.confirmationCode`,
+  `auth.connect.confirmationCode`, BC2-228), and DPoP
   (`auth.dpop`, BC2-080).
 - **Outbound requests:** `fetch.egress.strict` refuses requests whose connection can't be pinned to the checked
   addresses (behind a proxy, on a runtime without DNS) (BC2-028).
