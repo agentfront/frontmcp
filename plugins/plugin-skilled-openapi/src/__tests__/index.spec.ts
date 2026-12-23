@@ -80,8 +80,10 @@ describe('public package surface', () => {
     const parse = (outbound?: Record<string, unknown>) =>
       plugin.skilledOpenApiPluginOptionsSchema.safeParse({ source: { type: 'static', path: '/x' }, outbound });
 
-    expect(parse().data?.outbound.allowPathSlashes).toBeFalsy();
-    expect(parse({ defaultTimeoutMs: 1000 }).data?.outbound.allowPathSlashes).toBeFalsy();
+    for (const unset of [parse(), parse({ defaultTimeoutMs: 1000 })]) {
+      expect(unset.success).toBe(true);
+      expect(unset.data?.outbound.allowPathSlashes).toBeFalsy();
+    }
     expect(parse({ allowPathSlashes: true }).data?.outbound.allowPathSlashes).toBe(true);
     expect(parse({ allowPathSlashes: 'true' }).success).toBe(false);
   });

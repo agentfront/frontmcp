@@ -336,6 +336,10 @@ describe('useApiClient', () => {
       ['group/project', "cannot contain '/' or '\\'"],
       ['a\\b', "cannot contain '/' or '\\'"],
       [['a', 'b/c'], "cannot contain '/' or '\\'"],
+      [{}, 'cannot be an object'],
+      [{ id: 7 }, 'cannot be an object'],
+      [[1, { id: 7 }], 'cannot be a list that holds an object'],
+      [[1, [{ id: 7 }]], 'cannot be a list that holds an object'],
     ])('answers %j with an error result and sends nothing', async (id, problem) => {
       const { tool, request } = setup();
 
