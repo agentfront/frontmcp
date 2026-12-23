@@ -668,6 +668,8 @@ export {
   scopesFromClaims,
   // Redirect URIs
   isLoopbackRedirectUri,
+  // Provider addresses
+  providerAddressProblem,
   // Caller keys
   issuerSubjectKey,
   issuerTenantSubjectKey,

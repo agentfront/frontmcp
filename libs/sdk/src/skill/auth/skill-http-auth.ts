@@ -11,6 +11,7 @@
  * @module skill/auth/skill-http-auth
  */
 
+import { providerAddressProblem } from '@frontmcp/auth';
 import { timingSafeEqual } from '@frontmcp/utils';
 
 import {
@@ -21,6 +22,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import type { SkillsConfigOptions } from '../../common/types/options/skills-http';
+import { AuthConfigurationError } from '../../errors';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 
 /** One remote key set per JWKS URL, so its keys are fetched once and kept, not on every request. */
@@ -34,6 +36,22 @@ export function describeBearerWithoutAudience(skillsConfig: SkillsConfigOptions 
     'signs, for any application, opens the skills HTTP endpoints. Set skillsConfig.jwt.audience to the audience of ' +
     'tokens meant for this server.'
   );
+}
+
+/** Where the keys that check a token of skills HTTP `auth: 'bearer'` are read from. */
+function bearerKeysUrl(jwt: NonNullable<SkillsConfigOptions['jwt']>): string {
+  return jwt.jwksUrl ?? `${jwt.issuer}/.well-known/jwks.json`;
+}
+
+/** Refuse skills HTTP `auth: 'bearer'` whose keys would be read over http in production. */
+export function assertBearerKeysAddress(skillsConfig: SkillsConfigOptions): void {
+  const { auth, jwt } = skillsConfig;
+  if (auth !== 'bearer' || !jwt?.issuer) return;
+  const url = bearerKeysUrl(jwt);
+  const problem = providerAddressProblem(url);
+  if (!problem) return;
+  const option = jwt.jwksUrl ? 'skillsConfig.jwt.jwksUrl' : 'skillsConfig.jwt.issuer';
+  throw new AuthConfigurationError(`${option}: the address of its keys, ${url}, ${problem}`);
 }
 
 /**
@@ -240,7 +258,7 @@ export class SkillHttpAuthValidator {
         () => require('jose') as typeof import('jose'),
       );
 
-      const jwksUrl = jwtConfig.jwksUrl ?? `${jwtConfig.issuer}/.well-known/jwks.json`;
+      const jwksUrl = bearerKeysUrl(jwtConfig);
       let JWKS = remoteKeySets.get(jwksUrl);
       if (!JWKS) {
         JWKS = createRemoteJWKSet(new URL(jwksUrl));

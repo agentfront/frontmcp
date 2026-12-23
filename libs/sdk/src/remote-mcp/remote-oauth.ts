@@ -1,3 +1,4 @@
+import { providerAddressProblem } from '@frontmcp/auth';
 import { base64Encode } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
@@ -33,7 +34,8 @@ interface TokenEndpoint {
  * names (RFC 9728), or of the remote's origin, when that server and its token endpoint are on the remote's origin.
  * The metadata of an issuer is used only when its `issuer` is that issuer (RFC 8414). Each token request names the
  * remote as its `resource` (RFC 8707): the remote's URL, or its origin when the remote's metadata names that.
- * Metadata requests follow redirects only within the origin they were sent to.
+ * Metadata requests follow redirects only within the origin they were sent to. In production the remote, the issuer and
+ * the token endpoint must be https, or http on a loopback address.
  */
 export class RemoteOAuthTokenSource implements RemoteTokenSource {
   private endpoint?: Promise<TokenEndpoint>;
@@ -114,7 +116,16 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     };
   }
 
+  private assertAddress(what: string, url: string): void {
+    const problem = providerAddressProblem(url);
+    if (problem) throw new RemoteAuthError(this.appId, `${what} ${url} ${problem}`);
+  }
+
   private async findTokenEndpoint(): Promise<TokenEndpoint> {
+    const { tokenUrl: configuredTokenUrl, issuer: configuredIssuer } = this.credentials;
+    this.assertAddress('the remote URL', this.remoteUrl);
+    if (configuredTokenUrl) this.assertAddress('remoteAuth.tokenUrl', configuredTokenUrl);
+    else if (configuredIssuer) this.assertAddress('remoteAuth.issuer', configuredIssuer);
     const remote = new URL(this.remoteUrl);
     const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'));
     const resource = typeof resourceMetadata?.['resource'] === 'string' ? resourceMetadata['resource'] : this.remoteUrl;
@@ -124,12 +135,11 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
         `the remote's protected resource metadata names the resource ${resource}, which is not ${this.remoteUrl} or ${remote.origin}, so no token is asked for it`,
       );
     }
-    if (this.credentials.tokenUrl) return { url: this.credentials.tokenUrl, resource, postsSecret: false };
+    if (configuredTokenUrl) return { url: configuredTokenUrl, resource, postsSecret: false };
 
     const servers = resourceMetadata?.['authorization_servers'];
     const namedByRemote = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
     const named = namedByRemote ?? remote.origin;
-    const configuredIssuer = this.credentials.issuer;
     if (!configuredIssuer && !isOnOrigin(named, remote.origin)) {
       throw new RemoteAuthError(
         this.appId,
@@ -159,6 +169,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
         `the authorization server of ${remote.origin} publishes the token endpoint ${tokenUrl}, which is not on that origin, so the client secret is not sent there; set remoteAuth.issuer (or remoteAuth.tokenUrl) to the server your client credentials are for`,
       );
     }
+    this.assertAddress('the published token endpoint', tokenUrl);
     const methods = serverMetadata?.['token_endpoint_auth_methods_supported'];
     const postsSecret =
       Array.isArray(methods) && !methods.includes('client_secret_basic') && methods.includes('client_secret_post');

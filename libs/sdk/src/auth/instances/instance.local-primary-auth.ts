@@ -42,6 +42,7 @@ import {
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
+  providerAddressProblem,
   providerNamesOtherIssuers,
   refreshTokenFamilyOfCode,
   requiresSignedInBrowser,
@@ -2954,6 +2955,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * Register an upstream OAuth provider configuration
    */
   registerProvider(config: UpstreamProviderConfig): void {
+    this.assertProviderAddress(config.id, 'authorization endpoint', config.authorizationEndpoint);
+    this.assertProviderAddress(config.id, 'token endpoint', config.tokenEndpoint);
+    if (config.userInfoEndpoint) this.assertProviderAddress(config.id, 'userinfo endpoint', config.userInfoEndpoint);
+
     // Credentials are bound to the authorization server that issued them
     // (MCP 2026-07-28, SEP-2352). Re-registering a provider under a DIFFERENT
     // issuer means the counterparty changed, so anything cached for the old one
@@ -2976,6 +2981,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     this.providerConfigs.set(config.id, config);
     this.logger.info(`Registered upstream provider: ${config.id}`);
+  }
+
+  private assertProviderAddress(providerId: string, what: string, url: string): void {
+    const problem = providerAddressProblem(url);
+    if (problem) throw new AuthConfigurationError(`Provider "${providerId}": the ${what} ${url} ${problem}`);
   }
 
   /** The authorization server a provider's tokens come from: its issuer, else its token endpoint. */
@@ -3119,9 +3129,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return;
     }
 
-    const discovered = discoversRemoteEndpoints(cfg)
-      ? await discoverRemoteProviderEndpoints(options.provider)
-      : undefined;
+    let discovered: RemoteProviderEndpoints | undefined;
+    if (discoversRemoteEndpoints(cfg)) {
+      this.assertProviderAddress(id, 'issuer (auth.provider)', options.provider);
+      discovered = await discoverRemoteProviderEndpoints(options.provider);
+    }
 
     this.registerProvider({
       id,
