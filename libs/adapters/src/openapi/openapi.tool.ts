@@ -168,7 +168,10 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     });
 
     // 3. Build request from mapper (now uses injectedInput)
-    const { url, headers, body: requestBody } = buildRequest(openapiTool, injectedInput, security, options.baseUrl);
+    const request = buildRequest(openapiTool, injectedInput, security, options.baseUrl, {
+      allowPathSlashes: options.allowPathSlashes,
+    });
+    const { url, headers, body: requestBody } = request;
 
     // 4. Apply additional headers
     applyAdditionalHeaders(headers, options.additionalHeaders);

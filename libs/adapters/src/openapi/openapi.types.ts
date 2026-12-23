@@ -1017,6 +1017,14 @@ interface BaseOptions {
   maxResponseSize?: number;
 
   /**
+   * Accept a `/` in the value of a path parameter and send it as `%2F`, for an API whose ids contain one
+   * (`group/project`, `@scope/package`). Without it such a value fails the call with `INVALID_PATH_PARAMETER` and
+   * nothing is sent. A `\` and an empty, `.` or `..` segment are refused either way.
+   * @default false
+   */
+  allowPathSlashes?: boolean;
+
+  /**
    * Polling configuration for auto-updating tools when the OpenAPI spec changes.
    * Only applicable when using `url` option (not `spec`).
    *

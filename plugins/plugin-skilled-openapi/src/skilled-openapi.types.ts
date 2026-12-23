@@ -69,6 +69,12 @@ export const outboundOptionsSchema = z
      * bodies hold internal details.
      */
     errorBodies: z.enum(['include', 'status-only']).default('include'),
+    /**
+     * Accept a `/` in a path parameter's value and send it as `%2F`, for APIs whose ids contain one (`group/project`).
+     * Default false: such a value fails the call and nothing is sent. A `\` and an empty, `.` or `..` segment are
+     * refused either way. Nothing in a bundle turns this on.
+     */
+    allowPathSlashes: z.boolean().optional(),
   })
   .default({
     allowPrivateNetworks: false,
