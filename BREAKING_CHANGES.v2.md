@@ -5304,6 +5304,28 @@ const less = one < !--two;
 
 **Automatic fix:** no
 
+## BC2-306: A CodeCall script writes at most 1 MB with `mcpLog` and `mcpNotify`
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+In 2.0 one run of a script writes at most 1 MB (1,048,576 characters) with `mcpLog` and `mcpNotify` together, as it does with `console`, counting the level, message, event and data as JSON. The line that goes past it and every later one are dropped, from the server's log and from the result's `logs`, one `warn` line says so, and the script goes on. To change: log counts and ids rather than whole records, or return the data as the script's result.
+
+**Before:**
+
+```typescript
+// 1.x
+for (const user of users) mcpLog('info', 'user', user);
+```
+
+**After:**
+
+```typescript
+// 2.0: after 1,048,576 characters the rest is dropped, with one line at `warn`:
+// Dropping the rest of what this script logs: more than 1048576 characters
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low

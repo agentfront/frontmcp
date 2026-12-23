@@ -152,7 +152,8 @@ sets `vm.allowConsole: true` explicitly; no preset turns it on. Then each `conso
 `debug` call is one line of the server's logger `CodeCall:script` (`log` and `info` at info level), within the sandbox's
 per-script limits (1000 calls, 1 MB; one more call fails the script) and at most 50 lines a second per server (the rest
 of that second's are dropped, with one warning). Without it, a script that refers to the global `console` is refused
-before it runs (a field named `console` is fine): log with `mcpLog(level, message)`. Up to 1.11.2 `vm.allowConsole` had
+before it runs (a field named `console` is fine): log with `mcpLog(level, message)`, at most 1 MB
+a run with `mcpNotify` (the rest is dropped, with one warning). Up to 1.11.2 `vm.allowConsole` had
 no effect. The `codecall.execute` description is written from the effective
 `vm` options (loops, `disabledBuiltins`/`disabledGlobals`, `timeoutMs`, the `maxToolCalls` tool-call cap), and
 `codecall.search`'s from `topK` and the `minRelevanceScore` default, `0.1` (up to 1.9.2 both named fixed values).

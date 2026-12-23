@@ -164,6 +164,9 @@ CodeCallPlugin.init({
 - **Script time and calls.** Under the default `secure` preset, a script times out after 3.5 seconds (`vm.timeoutMs`)
   and may call tools up to 5,000 times (`vm.maxToolCalls`). Loops are limited to `for…of`, and `for (…; …; …)` with
   `vm.allowLoops: true`. The other presets set other limits.
+- **Script log.** What one run of a script writes with `mcpLog(level, message, data)` and `mcpNotify(event, payload)`
+  is at most 1 MB (1,048,576 characters, with the data as JSON). The rest is dropped, from the server's log and the
+  result's `logs`, with one `warn` line that says so, and the script goes on.
 - **`<!--` in code.** JavaScript reads `<!--` as a comment or as operators, depending on the rest of the script. A
   script that reads differently with a top-level `await` is refused with `illegal_access` (`AMBIGUOUS_SYNTAX`): write a
   comment with `//`, and operators with spaces between them (`a < !--b`). `<!--` in a string or a comment is fine.

@@ -2311,6 +2311,17 @@
     "migration": "JavaScript reads `<!--` as the start of a comment in a script, and as the operators `<`, `!` and `--` in a module, which is what a script with a top-level `await` and no top-level `return` is read as. In 2.0 `codecall.execute` refuses a script whose tokens differ between the two readings before it runs, with the status `illegal_access`. A script with `<!--` in a string, a template or a comment runs, and so does one that has it as a comment and a top-level `return`. To change: write a comment with `//`, and put spaces between the operators."
   },
   {
+    "id": "BC2-306",
+    "title": "A CodeCall script writes at most 1 MB with `mcpLog` and `mcpNotify`",
+    "package": "@frontmcp/plugin-codecall",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x\nfor (const user of users) mcpLog('info', 'user', user);",
+    "new": "// 2.0: after 1,048,576 characters the rest is dropped, with one line at `warn`:\n// Dropping the rest of what this script logs: more than 1048576 characters",
+    "migration": "In 2.0 one run of a script writes at most 1 MB (1,048,576 characters) with `mcpLog` and `mcpNotify` together, as it does with `console`, counting the level, message, event and data as JSON. The line that goes past it and every later one are dropped, from the server's log and from the result's `logs`, one `warn` line says so, and the script goes on. To change: log counts and ids rather than whole records, or return the data as the script's result."
+  },
+  {
     "id": "BC2-310",
     "title": "The structured log writes an object as JSON does",
     "package": "@frontmcp/observability, @frontmcp/utils",
