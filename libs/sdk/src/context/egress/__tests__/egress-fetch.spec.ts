@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import * as tls from 'node:tls';
 
 import { EgressDeniedError } from '../../../errors';
-import { egressSendFor } from '../egress-fetch';
+import { egressCheckedSend, egressSendFor } from '../egress-fetch';
 
 const dns = jest.requireActual<typeof Dns>('node:dns');
 let ownDispatcher = false;
@@ -185,6 +185,25 @@ describe.each([
     await expect(
       egressSendFor({ allowPrivate: true, deny: ['127.0.0.0/8'] })(`http://internal.test:${port}/`, {}),
     ).rejects.toMatchObject({ code: 'EGRESS_DENIED', message: expect.stringContaining('fetch.egress.deny') });
+  });
+});
+
+describe('the scheme of a URL', () => {
+  const REFUSED = { code: 'EGRESS_DENIED', message: expect.stringContaining('http and https URLs only') };
+  const urls = ['data:text/plain,inline', 'blob:nodedata:0b0f', 'about:blank'];
+
+  it.each(urls)('is http or https, so %s is refused', async (url) => {
+    await expect(egressSendFor({ allowPrivate: true })(url, {})).rejects.toMatchObject(REFUSED);
+    await expect(egressSendFor({ allow: ['*.test'], strict: true })(url, {})).rejects.toMatchObject(REFUSED);
+  });
+
+  it('is checked for a send that pins its destination itself', async () => {
+    const send = jest.fn(async () => new Response('sent'));
+    const checked = egressCheckedSend({}, send);
+
+    expect(() => checked('data:text/plain,inline', {})).toThrow('http and https URLs only');
+    expect(await (await checked('https://files.test/', {})).text()).toBe('sent');
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
 

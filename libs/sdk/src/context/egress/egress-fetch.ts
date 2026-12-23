@@ -83,7 +83,8 @@ function createEgressSend(policy: EgressPolicy): EgressSend {
   let pinningAgent: object | null | undefined;
   return async (input, init) => {
     const url = URL.parse(requestUrlOf(input));
-    if (!url || !isHttp(url)) return fetch(input, init);
+    // Only a page has a base for a relative URL; everywhere else fetch refuses one
+    if (!url) return fetch(input, init);
     assertHostAllowed(policy, url);
     const agent = 'dispatcher' in init ? null : (pinningAgent ??= nodePinningAgent(policy));
     if (!agent) return fetchCheckingEachHop(policy, input, init);
@@ -229,8 +230,11 @@ function isStream(body: BodyInit | null | undefined): boolean {
   return body instanceof ReadableStream || (typeof body === 'object' && body !== null && Symbol.asyncIterator in body);
 }
 
+/** Throws unless the URL is http or https, the only schemes `this.fetch()` requests, and names a host that is not refused. */
 function assertHostAllowed(policy: EgressPolicy, url: URL): void {
-  if (!isHttp(url)) return;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new EgressDeniedError(`a ${url.protocol} URL`, 'it requests http and https URLs only');
+  }
   const verdict = policy.hostVerdict(url.hostname);
   if (verdict.kind === 'refused') throw new EgressDeniedError(url.origin, verdict.reason);
 }
@@ -240,8 +244,8 @@ const UNPINNED =
   "request's own dispatcher, or a runtime without DNS); name the host in fetch.egress.allow";
 
 async function assertDestinationAllowed(policy: EgressPolicy, url: URL): Promise<void> {
-  if (!isHttp(url) || policy.hostVerdict(url.hostname).kind === 'allowed') return;
   assertHostAllowed(policy, url);
+  if (policy.hostVerdict(url.hostname).kind === 'allowed') return;
   if (policy.strict) throw new EgressDeniedError(url.origin, UNPINNED);
   const addresses = await resolvedAddresses(url.hostname);
   const refusal = addresses && policy.addressesRefusal(url.hostname, addresses);
@@ -255,12 +259,8 @@ async function resolvedAddresses(hostname: string): Promise<LookupAddress[] | un
   return dns.promises.lookup(hostname, { all: true }).catch(() => undefined);
 }
 
-function isHttp(url: URL): boolean {
-  return url.protocol === 'http:' || url.protocol === 'https:';
-}
-
-function requestUrlOf(input: RequestInfo | URL): string {
-  if (typeof input === 'string') return input;
-  if (input instanceof URL) return input.href;
-  return input.url;
+/** The URL `fetch` requests for a value: a Request's (of any `fetch` implementation), else the value as a string. */
+export function requestUrlOf(input: RequestInfo | URL): string {
+  const isRequest = input instanceof Request || Object.prototype.toString.call(input) === '[object Request]';
+  return isRequest ? (input as Request).url : String(input);
 }

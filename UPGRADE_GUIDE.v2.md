@@ -247,7 +247,7 @@ Find the entries of an area:
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243                                                                                                                                        |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                              |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                                                        |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-255                                                                                                                               |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                              |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                                                              |
 | Skills                                                         | BC2-008                                                                                                                                                                                                                                           |
@@ -2958,6 +2958,25 @@ same issuer and subject are one caller at every app.
 
 **Verify:** a user approves a tool once and is not asked again, and the `userId` of the approval's webhook starts with
 `issuer-principal:`.
+
+#### BC2-255: `this.fetch` requests `http` and `https` URLs only
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-255-thisfetch-requests-http-and-https-urls-only)
+
+**Applies when:** a tool, resource, prompt, agent or job calls `this.fetch()` with a `data:` or `blob:` URL:
+
+```bash
+rg -n "this\.fetch\(" -g '!node_modules'
+rg -n "['\"\`](data|blob):" -g '!node_modules'
+```
+
+**Change:** read such a URL with the runtime's own `fetch`:
+
+```ts
+const image = await fetch('data:image/png;base64,iVBORw0KGgo=');
+```
+
+**Verify:** the tool answers as before, and no call fails with `EGRESS_DENIED` naming a URL's scheme.
 
 ### Removals
 

@@ -3865,3 +3865,25 @@ approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
 ```
 
 **Automatic fix:** no
+
+## BC2-255: `this.fetch` requests `http` and `https` URLs only
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `this.fetch()` takes every URL the runtime's `fetch` takes, such as a `data:` or a `blob:` URL. In 2.0 it requests `http:` and `https:` URLs, and refuses a URL of another scheme with `EgressDeniedError` (`EGRESS_DENIED`), whatever `fetch.egress` allows. Unchanged: the runtime's own `fetch`, and where an `http:` or `https:` URL may connect. To change: read a `data:` or `blob:` URL with the runtime's own `fetch`.
+
+**Before:**
+
+```typescript
+// 1.x
+const image = await this.fetch('data:image/png;base64,iVBORw0KGgo=');
+```
+
+**After:**
+
+```typescript
+// 2.0: a URL that names no server is read with the runtime's fetch
+const image = await fetch('data:image/png;base64,iVBORw0KGgo=');
+```
+
+**Automatic fix:** no
