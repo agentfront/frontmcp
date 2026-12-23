@@ -84,6 +84,23 @@ test.describe('URL widget shell', () => {
     expect(received).toEqual(expect.arrayContaining(['ui/initialize', 'ui/notifications/initialized']));
   });
 
+  test('relays the same for a widget page whose sandbox policy gives it an origin of its own', async ({ page }) => {
+    const content = `${WIDGET_CONTENT}<p id="origin"></p>
+<script>document.getElementById('origin').textContent = window.origin;</script>`;
+    const widget = await serve('127.0.0.1', () => buildShell(content, { toolName: 'forecast' }).html, {
+      'Content-Security-Policy': 'sandbox allow-scripts; frame-ancestors *',
+    });
+    const shell = await serve('localhost', () => buildUrlWidgetShell({ url: `${widget.url}/`, sandboxed: true }));
+    const host = await serve('127.0.0.1', () => hostPage(`${shell.url}/`));
+    servers.push(widget, shell, host);
+
+    await page.goto(`${host.url}/`);
+
+    const frame = page.frameLocator('#view').frameLocator('#frontmcp-widget');
+    await expect(frame.locator('#forecast-widget')).toHaveText('Lisbon 24', { timeout: 15_000 });
+    await expect(frame.locator('#origin')).toHaveText('null');
+  });
+
   test('says so in place of the widget when the host does not allow the frame', async ({ page }) => {
     const widget = await serve('127.0.0.1', () => buildShell(WIDGET_CONTENT, { toolName: 'forecast' }).html);
     const shell = await serve('localhost', () => buildUrlWidgetShell({ url: `${widget.url}/` }), {
