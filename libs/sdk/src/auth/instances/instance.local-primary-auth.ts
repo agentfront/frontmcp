@@ -2737,13 +2737,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /**
    * The tenant `auth.tenant` reads from the claims of an ID-JAG's access token, whichever claim it reads, when the
-   * provider of `entry` may not name it: an entry with `tenants` names those, and any provider but the server's own
-   * only a listed one.
+   * provider of `entry` may not name it: an entry with `tenants` names those, and one without them none, unless its
+   * provider is the server's own. As for the `tenant` claim, `auth.issuerTenants` adds none.
    */
   private unlistedTenantOf(entry: IdJagGrantEntry, tokenClaims: Record<string, unknown>): string | undefined {
     const provider = normalizeIssuer(entry.issuer);
     const limited = entry.tenants === undefined ? this.otherSubjectIssuer(provider) : provider;
-    return tokenTenantOf(tokenClaims, this.options as TokenTenantOptions, limited).unlistedTenant;
+    const { tenant } = this.options as TokenTenantOptions;
+    return tokenTenantOf(tokenClaims, { tenant, assertionGrants: { issuers: [entry] } }, limited).unlistedTenant;
   }
 
   /** Authenticate the client of a jwt-bearer request as registered: undefined when it may redeem an ID-JAG. */

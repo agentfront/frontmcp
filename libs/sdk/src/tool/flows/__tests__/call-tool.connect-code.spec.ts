@@ -193,6 +193,20 @@ describe('a tool that asks for a credential with a confirmation code, on 2026-07
     expect(runs).toBe(1);
   });
 
+  it('runs the tool for new links when the retry comes as the links are about to expire', async () => {
+    const asked = await call({});
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now + 9 * 60_000 + 1);
+    try {
+      const again = await call({}, retryOf(asked, { crm: 'accept' }));
+
+      expect(runs).toBe(2);
+      expect(JSON.stringify(again)).not.toContain('gives no link');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('asks for every page in one round, and gives the links of the codes the user accepted', async () => {
     const providers = ['crm', 'mail'];
     const asked = await call({ providers });

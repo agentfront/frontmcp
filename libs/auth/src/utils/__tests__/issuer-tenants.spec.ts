@@ -17,6 +17,8 @@ describe('mayIssuerNameTenant', () => {
     expect(mayIssuerNameTenant({ issuerTenants }, PARTNER, 'partner-1')).toBe(true);
     expect(mayIssuerNameTenant({ issuerTenants }, PARTNER, 'acme')).toBe(false);
     expect(issuerTenants).toHaveBeenCalledWith(PARTNER, 'acme');
+    mayIssuerNameTenant({ issuerTenants }, `${PARTNER}/`, 'globex');
+    expect(issuerTenants).toHaveBeenLastCalledWith(PARTNER, 'globex');
     expect(mayIssuerNameTenant({ issuerTenants: () => 'yes' as never }, PARTNER, 'acme')).toBe(false);
   });
 

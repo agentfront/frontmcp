@@ -271,6 +271,8 @@ export function credentialsRequiredErrorOf(toolId: string, missing: MissingProvi
 
 /** What a round carries to its retry: the refusal whose codes it asks to show, without the codes. */
 const CODES_ASKED = 'connect-codes';
+/** How long a carried refusal is given again: a minute less than its links work, so the user can still open them. */
+const CODES_ASKED_MAX_AGE_MS = 540_000;
 
 /** The question that shows the code of a refusal's page. */
 const codeKeyOf = (refusal: ToolCredentialsRequiredError, provider: string) =>
@@ -290,7 +292,8 @@ export async function withCodesShown(
   const confirmations = Object.fromEntries(
     Object.entries(refusal.confirmations).map(([provider, { url }]) => [provider, { url, code: '' }]),
   );
-  exchange?.carry?.(CODES_ASKED, JSON.stringify({ toolId, providers, authUrl, authUrls, message, confirmations }));
+  const carried = { toolId, providers, authUrl, authUrls, message, confirmations, askedAt: Date.now() };
+  exchange?.carry?.(CODES_ASKED, JSON.stringify(carried));
   const shown: string[] = [];
   let inputRequired: unknown;
   for (const provider of refusal.providersWithoutLink()) {
@@ -308,14 +311,17 @@ export async function withCodesShown(
 
 /**
  * The refusal the previous round of a 2026-07-28 call asked to show the codes of, when the retry answers each question:
- * the tool does not run again to throw it. Its codes are not carried, so a retry that leaves one open runs the tool.
+ * the tool does not run again to throw it. Its codes are not carried, so a retry that leaves one open runs the tool, as
+ * does one that comes when the links have almost expired.
  */
 export function answeredRefusalOf(exchange: MrtrExchangeRef | undefined): ToolCredentialsRequiredError | undefined {
   const carried = exchange?.carried?.(CODES_ASKED);
   if (!exchange || carried === undefined) return undefined;
   exchange.carry?.(CODES_ASKED, undefined);
   if (exchange.supportsElicitation?.('url')) return undefined;
-  const params: ConstructorParameters<typeof ToolCredentialsRequiredError>[0] = JSON.parse(carried);
+  const { askedAt, ...params }: ConstructorParameters<typeof ToolCredentialsRequiredError>[0] & { askedAt: number } =
+    JSON.parse(carried);
+  if (Date.now() - askedAt > CODES_ASKED_MAX_AGE_MS) return undefined;
   const refusal = new ToolCredentialsRequiredError(params);
   const answered = refusal
     .providersWithoutLink()

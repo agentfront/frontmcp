@@ -307,6 +307,27 @@ describe('ID-JAG grant (SEP-990)', () => {
   });
 
   it.each([
+    ['the tenant claim', 'tenant', { tenant: 'acme.example' }],
+    ['another claim auth.tenant reads', ({ email }: { email?: string }) => email?.split('@')[1], {}],
+  ])(
+    'takes the tenants of an ID-JAG from its entry, not from auth.issuerTenants: %s',
+    async (_from, tenant, claims) => {
+      const issuerTenants = { [IDP]: ['acme.example'] };
+      const listed = grants({ issuer: IDP, tenants: ['acme.example'] });
+      const unlisted = grants({ issuer: IDP });
+
+      const [accepted, refused] = await Promise.all(
+        [listed, unlisted].map(async (assertionGrants) =>
+          redeem(await serverWith({ tenant, issuerTenants, assertionGrants }), await idJag(claims)),
+        ),
+      );
+
+      expect(accepted.status).toBe(200);
+      expect(refused).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
+    },
+  );
+
+  it.each([
     ['two issuers without a subjectPrefix', [{}, {}]],
     ['two issuers with the same subjectPrefix', [{ subjectPrefix: 'acme:' }, { subjectPrefix: 'acme:' }]],
     ['a subjectPrefix in a reserved namespace', [{ subjectPrefix: 'cli' }]],

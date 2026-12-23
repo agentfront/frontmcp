@@ -2,7 +2,7 @@ import { normalizeIssuer } from '../jwks/jwks.utils';
 
 /**
  * The tenants an issuer may place its users in, for the issuers that are not the server's own: a list per issuer, or a
- * function that answers `true` for a tenant the issuer may name.
+ * function that answers `true` for a tenant the issuer may name. The function gets the issuer without a trailing slash.
  */
 export type IssuerTenants = Record<string, string[]> | ((issuer: string, tenant: string) => boolean);
 
@@ -22,10 +22,11 @@ export const UNLISTED_TENANT_MESSAGE =
  */
 export function mayIssuerNameTenant(options: object | undefined, issuer: string, tenant: string): boolean {
   const { issuerTenants, assertionGrants } = (options ?? {}) as IssuerTenantOptions;
-  const isIssuer = (listed: string) => normalizeIssuer(listed) === normalizeIssuer(issuer);
+  const named = normalizeIssuer(issuer);
+  const isIssuer = (listed: string) => normalizeIssuer(listed) === named;
   const allowed =
     typeof issuerTenants === 'function'
-      ? issuerTenants(issuer, tenant) === true
+      ? issuerTenants(named, tenant) === true
       : Object.entries(issuerTenants ?? {}).some(([listed, tenants]) => isIssuer(listed) && tenants.includes(tenant));
   if (allowed) return true;
   return (assertionGrants?.issuers ?? []).some(

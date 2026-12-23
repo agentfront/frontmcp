@@ -1190,8 +1190,9 @@ export interface TransparentAuthOptionsInterface {
    * answers `true` for a tenant the issuer may name. Such a user's token names no tenant otherwise, neither for `tenant`
    * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
    * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
-   * without an `iss`), and in local mode the providers that sign its users in. The tenants an `id-jag` entry of
-   * `assertionGrants` lists count for its issuer too.
+   * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
+   * ones its ID-JAGs may name.
    * @default none: only the server's own issuer names tenants
    */
   issuerTenants?: IssuerTenants;
@@ -1288,8 +1289,9 @@ export interface LocalAuthOptionsInterface {
    * answers `true` for a tenant the issuer may name. Such a user's token names no tenant otherwise, neither for `tenant`
    * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
    * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
-   * without an `iss`), and in local mode the providers that sign its users in. The tenants an `id-jag` entry of
-   * `assertionGrants` lists count for its issuer too.
+   * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
+   * ones its ID-JAGs may name.
    * @default none: only the server's own issuer names tenants
    */
   issuerTenants?: IssuerTenants;
