@@ -28,6 +28,7 @@ export {
   writeJSON,
   ensureDir,
   ensureDirSync,
+  ensureOwnerOnlyDirSync,
   ensureOwnerOnlyFileSync,
   findReplaceableDirectorySync,
   isDirEmpty,

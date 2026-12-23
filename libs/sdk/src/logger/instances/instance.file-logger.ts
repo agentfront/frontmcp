@@ -1,4 +1,4 @@
-import { escapeControlCharacters } from '@frontmcp/utils';
+import { ensureDirSync, ensureOwnerOnlyDirSync, escapeControlCharacters } from '@frontmcp/utils';
 
 import { LogLevel, LogTransport, LogTransportInterface, type LogRecord } from '../../common';
 
@@ -51,7 +51,8 @@ const DEFAULT_LOGS_MAX = 25;
  * activity after the fact without console noise.
  *
  * **Log location:** `~/.frontmcp/logs/{appName}-{ISO-timestamp}.log`
- * (configurable via `FRONTMCP_LOG_DIR` or `FRONTMCP_HOME`).
+ * (configurable via `FRONTMCP_LOG_DIR` or `FRONTMCP_HOME`). Only the user the server runs as can read the `logs`
+ * folder; a folder `FRONTMCP_LOG_DIR` names keeps the access you gave it.
  *
  * **Format:** Plain text, no ANSI colors, one record per line (line breaks and other control characters in a
  * message are written as visible escapes):
@@ -95,7 +96,8 @@ export class FileLogTransportInstance extends LogTransportInterface {
     }
 
     try {
-      getFs().mkdirSync(this.logDir, { recursive: true });
+      if (process.env['FRONTMCP_LOG_DIR']) ensureDirSync(this.logDir);
+      else ensureOwnerOnlyDirSync(this.logDir);
 
       // npm-style timestamped filename: appName-2026-04-06T12_34_56_789Z.log
       const ts = new Date().toISOString().replace(/:/g, '_');

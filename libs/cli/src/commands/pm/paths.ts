@@ -7,6 +7,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { ensureOwnerOnlyDirSync } from '@frontmcp/utils';
+
 const FRONTMCP_HOME = path.join(os.homedir(), '.frontmcp');
 const GROUP_OR_OTHER_WRITE = 0o022;
 
@@ -54,6 +56,9 @@ export function registryPath(): string {
 }
 
 export function ensurePmDirs(): void {
+  // What a server logged and how it runs are for the user it runs as
+  ensureOwnerOnlyDirSync(PM_DIRS.logs);
+  ensureOwnerOnlyDirSync(PM_DIRS.pids);
   for (const dir of Object.values(PM_DIRS)) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });

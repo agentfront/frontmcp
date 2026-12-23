@@ -9,7 +9,7 @@
 
 import * as fs from 'node:fs';
 
-import { dirname, ensureDir, pathResolve, type BridgeLogger } from '@frontmcp/utils';
+import { dirname, ensureDir, ensureOwnerOnlyFileSync, pathResolve, type BridgeLogger } from '@frontmcp/utils';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -39,6 +39,7 @@ export async function createBridgeLogger(options: CreateLoggerOptions = {}): Pro
       const absolutePath = pathResolve(filePath);
       const dir = dirname(absolutePath);
       await ensureDir(dir);
+      ensureOwnerOnlyFileSync(absolutePath);
       stream = fs.createWriteStream(filePath, { flags: 'a' });
       // Async write failures (disk full, FD revoked) surface here, not
       // from the synchronous `stream.write(...)` call. Without this

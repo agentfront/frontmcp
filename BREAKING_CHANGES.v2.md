@@ -4062,3 +4062,27 @@ observability: {
 ```
 
 **Automatic fix:** no
+
+## BC2-313: Only its own user reads a server's log and process files
+
+**Package:** `@frontmcp/sdk`, `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x `~/.frontmcp/logs` and `~/.frontmcp/pids` (or those under `FRONTMCP_HOME`) and the log of the dev bridge (`.frontmcp/dev.log`) get the default access of the user's umask. In 2.0 only the user the server runs as can read them: the folders have mode 0700 and the bridge log 0600, also those 1.x created, once a server, `frontmcp start` or the `daemon start` of a built CLI uses them. Unchanged: `~/.frontmcp` itself, the folder `FRONTMCP_LOG_DIR` (or `--log-dir`) names, a `logs` or `pids` folder that is a symbolic link or belongs to another user, and Windows. To change: nothing when the same user reads the logs. A log collector that runs as another user reads a folder of `FRONTMCP_LOG_DIR`, which keeps the access you give it, or `~/.frontmcp/logs` as a symbolic link to such a folder.
+
+**Before:**
+
+```typescript
+# 1.x: the folders have the default access of the user's umask
+ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwxr-xr-x
+```
+
+**After:**
+
+```typescript
+# 2.0
+ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwx------
+# a log collector that runs as another user reads a folder you name
+FRONTMCP_LOG_DIR=/var/log/my-server my-server --stdio
+```
+
+**Automatic fix:** no
