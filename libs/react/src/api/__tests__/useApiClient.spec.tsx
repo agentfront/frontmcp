@@ -315,6 +315,115 @@ describe('useApiClient', () => {
     });
   });
 
+  // ─── Path arguments ───────────────────────────────────────────────────
+
+  describe('path arguments', () => {
+    function setup(options: Partial<ApiClientOptions> = {}) {
+      const ctx = createMockContext();
+      const client: HttpClient = { request: jest.fn().mockResolvedValue({ status: 200, data: {} }) };
+      const { rerender } = renderHook(
+        (overrides: Partial<ApiClientOptions>) =>
+          useApiClient({ baseUrl: 'https://api.example.com/v1', operations: sampleOps, client, ...overrides }),
+        { wrapper: createWrapper(ctx), initialProps: options },
+      );
+      return { tool: ctx.dynamicRegistry.getTools()[0], request: client.request as jest.Mock, rerender };
+    }
+
+    it.each([
+      ['', 'cannot be empty'],
+      ['.', "cannot be '.' or '..'"],
+      ['..', "cannot be '.' or '..'"],
+      ['group/project', "cannot contain '/' or '\\'"],
+      ['a\\b', "cannot contain '/' or '\\'"],
+      [['a', 'b/c'], "cannot contain '/' or '\\'"],
+    ])('answers %j with an error result and sends nothing', async (id, problem) => {
+      const { tool, request } = setup();
+
+      const result = await tool.execute({ id });
+
+      expect(request).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        isError: true,
+        content: [{ type: 'text', text: `Path parameter 'id' of operation 'getUser' ${problem}` }],
+        _meta: { code: 'INVALID_PATH_PARAMETER' },
+      });
+    });
+
+    it.each([{}, { id: null }])('answers a missing path argument (%j) with an error result', async (args) => {
+      const { tool, request } = setup();
+
+      const result = await tool.execute(args);
+
+      expect(request).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        isError: true,
+        content: [{ type: 'text', text: "Required path parameter 'id' is missing for operation 'getUser'" }],
+        _meta: { code: 'INVALID_INPUT' },
+      });
+    });
+
+    it('names the first argument that does not fit', async () => {
+      const operations = [{ ...sampleOps[0], path: '/orgs/{org}/users/{id}' }];
+      const { tool, request } = setup({ operations });
+
+      const result = await tool.execute({ org: 'a/b', id: '..' });
+
+      expect(request).not.toHaveBeenCalled();
+      expect((result.content[0] as TextContent).text).toContain("Path parameter 'org'");
+    });
+
+    it.each([
+      ['v1.2', '/v1/users/v1.2'],
+      ['a b', '/v1/users/a%20b'],
+      ['%2e%2e', '/v1/users/%252e%252e'],
+      [7, '/v1/users/7'],
+      [false, '/v1/users/false'],
+      [[1, 2], '/v1/users/1%2C2'],
+    ])('sends %j encoded', async (id, path) => {
+      const { tool, request } = setup();
+
+      await tool.execute({ id });
+
+      expect(request.mock.calls[0][0].url).toBe(`https://api.example.com${path}`);
+    });
+
+    it('sends a slash as %2F with allowPathSlashes, as the latest render sets it', async () => {
+      const { tool, request, rerender } = setup({ allowPathSlashes: true });
+
+      await tool.execute({ id: 'group/project' });
+      expect(request.mock.calls[0][0].url).toBe('https://api.example.com/v1/users/group%2Fproject');
+
+      rerender({ allowPathSlashes: false });
+      expect((await tool.execute({ id: 'group/project' })).isError).toBe(true);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['a\\b', "cannot contain '\\'"],
+      ['a//b', "cannot have an empty, '.' or '..' segment"],
+      ['a/%2E%2e', "cannot have an empty, '.' or '..' segment"],
+      ['..', "cannot be '.' or '..'"],
+    ])('refuses %j with allowPathSlashes', async (id, problem) => {
+      const { tool, request } = setup({ allowPathSlashes: true });
+
+      const result = await tool.execute({ id });
+
+      expect(request).not.toHaveBeenCalled();
+      expect((result.content[0] as TextContent).text).toBe(`Path parameter 'id' of operation 'getUser' ${problem}`);
+    });
+
+    it("fills a placeholder of the path's own query string with any value", async () => {
+      const operations = [{ ...sampleOps[0], path: '/users/{id}/files?name={name}&tag={tag}' }];
+      const { tool, request } = setup({ operations });
+
+      await tool.execute({ id: '42', name: 'docs/../readme.md', tag: '' });
+
+      expect(request.mock.calls[0][0].url).toBe(
+        'https://api.example.com/v1/users/42/files?name=docs%2F..%2Freadme.md&tag=',
+      );
+    });
+  });
+
   // ─── Query and header parameters (#681) ───────────────────────────────
 
   describe('declared parameters', () => {
