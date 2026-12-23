@@ -252,7 +252,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                          |
 | Skills                                                         | BC2-008                                                                                                                                                                                                       |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                 |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216                                                                                           |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226                                                                                  |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                              |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                    |
@@ -2622,6 +2622,36 @@ auth: { mode: 'local', local: { issuer: 'https://mcp.example.com' } },
 
 **Verify:** a user who connects an app again keeps it across a restart, and the store's keys for them start with `q:`
 after its prefix (`authproviders:q:user:` in the vault).
+
+#### BC2-226: An OpenAPI call is checked against its whole schema and sends each query value under its own name
+
+**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-226-an-openapi-call-is-checked-against-its-whole-schema-and-sends-each-query-value-under-its-own-name)
+
+**Applies when:** the server uses `OpenapiAdapter` or `SkilledOpenApiPlugin`:
+
+```bash
+rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi" -g '!node_modules'
+rg -n "explode: false|spaceDelimited|pipeDelimited|deepObject" -g '*.{json,yaml,yml,ts}' -g '!node_modules'
+```
+
+**Change:** nothing for calls that fit their schema. Start the server and read the warnings `Arguments are not checked
+against …` and `is not checked against …`: each names a keyword of the spec that only the API checks. Where a call the
+API takes is now refused, fix the spec at the place the error names. Write each default in the type of its schema: the
+plugin checks `default: '20'` beside `type: integer` like a value of the call. For a list whose items hold the delimiter
+they are joined with, declare `explode: true` if the API takes a repeated key:
+
+```yaml
+- name: ids
+  in: query
+  explode: true
+  schema: { type: array, items: { type: string } }
+```
+
+Rename a property of an exploded object that has the name of another query parameter, or give the object
+`style: deepObject`. A workflow that returns more than 8 MiB of JSON has to return less, and an action `confirm` names
+takes an input that fits in a question of 8,192 characters.
+
+**Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
 
 ### Removals
 

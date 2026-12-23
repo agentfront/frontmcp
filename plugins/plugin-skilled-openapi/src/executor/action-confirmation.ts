@@ -8,6 +8,7 @@ import {
   MissingClientCapabilityError,
   type ElicitResult,
 } from '@frontmcp/sdk';
+import { escapeHiddenCharacters } from '@frontmcp/utils';
 
 import { type HiddenOpEntry, type HiddenOpRegistry, type OperationListings } from '../registry/hidden-op.registry';
 import { type AuthorityGuard } from '../security/authority-guard';
@@ -44,7 +45,8 @@ export type ConfirmationDecision = AllowedCall | RefusedCall;
 /** Whether an action call that needs the user's confirmation may send its request. */
 export type ConfirmAction = (call: Required<ConfirmationSubject>) => Promise<ConfirmationDecision>;
 
-const MAX_INPUT_TEXT_LENGTH = 1000;
+/** The most characters of a question. A longer one is not asked: the user confirms only what they are shown whole. */
+const MAX_QUESTION_LENGTH = 8192;
 
 /** A string in a script that may be an action id, such as the first argument of `callTool('voidInvoice', …)`. */
 const QUOTED_ACTION_ID = /(['"`])([\w.:-]+)\1/g;
@@ -119,9 +121,14 @@ async function confirmWithUser(
   whenUnsupported: WhenConfirmationUnsupported,
 ): Promise<ConfirmationDecision> {
   const actionIds = subjects.map(({ entry }) => entry.op.operationId).join(', ');
+  const question = confirmationQuestion(subjects);
+  if (question === undefined || question.length > MAX_QUESTION_LENGTH) {
+    const refusal = `the user's confirmation is needed for ${actionIds}, and the question can't be shown in full; nothing was sent`;
+    return { confirmation: 'unanswered', refusal };
+  }
   let answer: ElicitResult<{ confirmed: boolean }>;
   try {
-    answer = await askUser(confirmationMessage(subjects));
+    answer = await askUser(question);
   } catch (error) {
     if (error instanceof ElicitationTimeoutError) {
       return { confirmation: 'unanswered', refusal: `the user did not answer in time: ${actionIds}` };
@@ -147,19 +154,30 @@ function whyUserCannotBeAsked(error: unknown): string | undefined {
   return clientCannotAsk ? "this client can't ask for it: it doesn't support elicitation" : undefined;
 }
 
-function confirmationMessage(subjects: readonly ConfirmationSubject[]): string {
-  if (subjects.length === 1 && subjects[0].input) return `Run ${actionText(subjects[0])}?`;
-  const actionLines = subjects.map((subject) => `- ${actionText(subject)}`).join('\n');
+/** What the user is asked, with the whole input of a single call; undefined for an input JSON can't hold. */
+function confirmationQuestion(subjects: readonly ConfirmationSubject[]): string | undefined {
+  const [{ entry, input }] = subjects;
+  if (subjects.length === 1 && input) {
+    const action = actionText(entry);
+    if (Object.keys(input).length === 0) return `Run ${action}?`;
+    const inputText = jsonTextOf(input);
+    return inputText === undefined ? undefined : `Run ${action} with ${escapeHiddenCharacters(inputText)}?`;
+  }
+  const actionLines = subjects.map((subject) => `- ${actionText(subject.entry)}`).join('\n');
   return `This workflow can run these actions, as many times as its script calls them:\n${actionLines}\nRun it?`;
 }
 
-function actionText({ entry: { op }, input }: ConfirmationSubject): string {
-  const action = `${op.operationId}: ${op.summary ? `${op.summary} ` : ''}(${op.httpMethod} ${op.pathTemplate})`;
-  if (!input || Object.keys(input).length === 0) return action;
-  const inputText = JSON.stringify(input);
-  const shownInput =
-    inputText.length > MAX_INPUT_TEXT_LENGTH ? `${inputText.slice(0, MAX_INPUT_TEXT_LENGTH)}…` : inputText;
-  return `${action} with ${shownInput}`;
+function actionText({ op }: HiddenOpEntry): string {
+  const summary = op.summary ? `${op.summary} ` : '';
+  return escapeHiddenCharacters(`${op.operationId}: ${summary}(${op.httpMethod} ${op.pathTemplate})`);
+}
+
+function jsonTextOf(input: Record<string, unknown>): string | undefined {
+  try {
+    return JSON.stringify(input);
+  } catch {
+    return undefined;
+  }
 }
 
 function notAskedByWorkflow(actionId: string): RefusedCall {

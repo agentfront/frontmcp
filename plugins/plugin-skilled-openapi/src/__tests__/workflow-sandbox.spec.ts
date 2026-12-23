@@ -12,6 +12,8 @@ jest.mock('@frontmcp/utils', () => {
 type SandboxRun = { sandbox: string; options: unknown; program: string; disposed: boolean };
 const mockRuns: SandboxRun[] = [];
 let mockBrowserEnclaveMissing = false;
+/** What the script returns; undefined for a text that names the sandbox. */
+let mockReturned: unknown;
 
 jest.mock('@enclave-vm/browser', () => {
   if (mockBrowserEnclaveMissing) throw new Error('Cannot find module @enclave-vm/browser');
@@ -24,7 +26,11 @@ jest.mock('@enclave-vm/browser', () => {
       }
       async run(program: string) {
         this.record.program = program;
-        return { success: true, value: 'from the page', stats: { duration: 1, toolCallCount: 0, iterationCount: 0 } };
+        return {
+          success: true,
+          value: mockReturned ?? 'from the page',
+          stats: { duration: 1, toolCallCount: 0, iterationCount: 0 },
+        };
       }
       dispose() {
         this.record.disposed = true;
@@ -44,7 +50,7 @@ jest.mock('@enclave-vm/core/worker', () => ({
       });
       return {
         success: true,
-        value: 'from the interpreter',
+        value: mockReturned ?? 'from the interpreter',
         stats: { duration: 1, toolCallCount: 0, iterationCount: 0 },
       };
     }
@@ -80,6 +86,7 @@ async function callsOf(program: string): Promise<unknown[][]> {
 beforeEach(() => {
   mockRuns.length = 0;
   mockBrowserEnclaveMissing = false;
+  mockReturned = undefined;
 });
 
 afterEach(() => {
@@ -118,6 +125,18 @@ describe('the workflow sandbox', () => {
       },
     ]);
   });
+
+  it.each(['node', 'browser page'] as const)(
+    'returns what 25 calls answer with, each as long as the default response limit, on %s',
+    async (place) => {
+      mockReturned = Array.from({ length: 25 }, () => ({ rows: ['x'.repeat(256 * 1024)], total: 1, next: null }));
+      const sandbox = await sandboxFor(place);
+
+      const result = await sandbox.run(await sandbox.compile('return 1;'), async () => undefined);
+
+      expect(result).toMatchObject({ success: true, value: mockReturned });
+    },
+  );
 
   it('names @enclave-vm/browser when a browser page does not have it', async () => {
     mockBrowserEnclaveMissing = true;

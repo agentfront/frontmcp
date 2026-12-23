@@ -7,6 +7,8 @@ import { isBrowserPage } from './browser-runtime';
 const MAX_STEPS = 2_000_000;
 const MAX_TOOL_CALLS = 25;
 const TIMEOUT_MS = 8_000;
+/** The most characters of JSON a script can return: room for what its 25 calls answer with the default response limit. */
+const MAX_RESULT_LENGTH = 8 * 1024 * 1024;
 
 /** The input key the options of a script's `callTool` travel under: each sandbox passes its tool handler two arguments. */
 const CALL_OPTIONS_KEY = '__callToolOptions';
@@ -32,7 +34,7 @@ export interface WorkflowRunResult {
   stats: { duration: number; toolCallCount: number; iterationCount: number };
 }
 
-/** Where a workflow's script runs: each sandbox allows 25 calls and 8 seconds, and gives `callTool` the same options. */
+/** Where a workflow's script runs: each sandbox has the same limits and gives `callTool` the same options. */
 export interface WorkflowSandbox {
   /** The program the script runs as; throws for a script that doesn't parse. */
   compile(script: string): Promise<string>;
@@ -89,7 +91,7 @@ function interpreterSandbox(ast: typeof EnclaveAst, Interpreter: typeof Interpre
       const program = ast.transformAgentScript(script, { transformLoops: false, additionalIdentifiers: ['callTool'] });
       return `${CALL_TOOL_PRELUDE}\n${program}`;
     },
-    run: (program, toolHandler) => {
+    run: async (program, toolHandler) => {
       const adapter = new Interpreter({ maxSteps: MAX_STEPS });
       const context = {
         config: { maxToolCalls: MAX_TOOL_CALLS, timeout: TIMEOUT_MS },
@@ -99,7 +101,7 @@ function interpreterSandbox(ast: typeof EnclaveAst, Interpreter: typeof Interpre
         toolHandler,
       };
       // enclave >= 2.14 types the context's config as its full config, of which the interpreter reads these two fields.
-      return adapter.execute(program, context as Parameters<typeof adapter.execute>[1]);
+      return withinResultLimit(await adapter.execute(program, context as Parameters<typeof adapter.execute>[1]));
     },
   };
 }
@@ -110,12 +112,35 @@ function browserSandbox(ast: typeof EnclaveAst, Enclave: typeof BrowserEnclave):
     run: async (program, toolHandler) => {
       const enclave = new Enclave({ timeout: TIMEOUT_MS, maxToolCalls: MAX_TOOL_CALLS });
       try {
-        return await enclave.run(program, toolHandler);
+        return withinResultLimit(await enclave.run(program, toolHandler));
       } finally {
         enclave.dispose();
       }
     },
   };
+}
+
+/** The run's result, or a failed one when its value is longer than an answer may be. */
+function withinResultLimit(result: WorkflowRunResult): WorkflowRunResult {
+  if (!result.success || jsonLengthLeft(result.value, MAX_RESULT_LENGTH) >= 0) return result;
+  const message = `the script returned more than ${MAX_RESULT_LENGTH} characters of JSON; return only what is needed`;
+  return { success: false, error: { message }, stats: result.stats };
+}
+
+/**
+ * What is left of `limit` characters after the value as JSON, or a negative number as soon as nothing is. A text or
+ * list that the value names several times counts each time, as JSON writes it each time.
+ */
+function jsonLengthLeft(value: unknown, limit: number): number {
+  if (typeof value === 'string') return value.length > limit ? -1 : limit - JSON.stringify(value).length;
+  if (typeof value !== 'object' || value === null) return limit - String(value).length;
+  let left = limit - 2;
+  for (const [name, item] of Object.entries(value)) {
+    if (left < 0) return left;
+    if (!Array.isArray(value)) left -= name.length + 3;
+    left = jsonLengthLeft(item, left - 1);
+  }
+  return left;
 }
 
 /** The script as the program's `__ag_main`, its names as written; throws for one that doesn't parse or uses a global no sandbox has. */

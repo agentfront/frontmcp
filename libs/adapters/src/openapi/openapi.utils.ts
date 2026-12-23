@@ -9,6 +9,9 @@ import {
   validateBaseUrl,
 } from '@frontmcp/utils';
 
+import { isExploded, ObjectQueryNames } from './openapi.query-names';
+import { declaredDefaults, takesSeveralValues } from './openapi.schema-check';
+
 /**
  * Request configuration for building HTTP requests
  */
@@ -53,28 +56,59 @@ const QUERY_DELIMITERS: Record<string, string> = { form: ',', spaceDelimited: ' 
  * `explode: true` (its default) an array repeats the key and an object sends each property as its own parameter;
  * unexploded, the items are joined by the style's delimiter. `deepObject` sends `name[property]=value`.
  */
-function serializeQueryParameter(mapper: ParameterMapper, value: unknown): QueryPair[] {
-  const style = mapper.style ?? 'form';
-  const explode = mapper.explode ?? style === 'form';
+function serializeQueryParameter(tool: McpOpenAPITool, mapper: ParameterMapper, value: unknown): QueryPair[] {
   const name = mapper.key;
-  const delimiter = QUERY_DELIMITERS[style] ?? ',';
 
   if (Array.isArray(value)) {
     const items = value.map((item) => coerceToString(item, name, 'query'));
-    return explode ? items.map((item): QueryPair => [name, item]) : [[name, items.join(delimiter)]];
+    return isExploded(mapper)
+      ? items.map((item): QueryPair => [name, item])
+      : [[name, joinedItems(tool, mapper, value, items)]];
   }
 
   if (typeof value === 'object' && value !== null) {
     const properties = Object.entries(value)
       .filter(([, propertyValue]) => propertyValue !== undefined)
       .map(([property, propertyValue]): QueryPair => [property, coerceToString(propertyValue, name, 'query')]);
-    if (style === 'deepObject') {
+    if (mapper.style === 'deepObject') {
+      if (properties.some(([property]) => /[[\]]/.test(property))) {
+        throw new InvalidInputError(`A property name of query parameter '${name}' cannot contain '[' or ']'`);
+      }
       return properties.map(([property, propertyValue]): QueryPair => [`${name}[${property}]`, propertyValue]);
     }
-    return explode ? properties : [[name, properties.flat().join(delimiter)]];
+    return isExploded(mapper) ? properties : [[name, joinedItems(tool, mapper, value, properties.flat())]];
   }
 
-  return [[name, coerceToString(value, name, 'query')]];
+  const text = coerceToString(value, name, 'query');
+  return [[name, isReadAsSeveral(tool, mapper) ? joinedItems(tool, mapper, value, [text]) : text]];
+}
+
+/** Whether the API splits the parameter's value at a delimiter: a text then stands for one item. */
+function isReadAsSeveral(tool: McpOpenAPITool, mapper: ParameterMapper): boolean {
+  if (sendsPropertyNames(mapper) || isJsonContentParameter(mapper)) return false;
+  return takesSeveralValues(tool.inputSchema, tool.inputSchema.properties?.[mapper.inputKey]);
+}
+
+/** Whether the properties of an object are sent as query names of their own. */
+function sendsPropertyNames(mapper: ParameterMapper): boolean {
+  return mapper.style === 'deepObject' || isExploded(mapper);
+}
+
+/** The items of a value as one. The API splits it at each delimiter, so an item can't hold one. */
+function joinedItems(tool: McpOpenAPITool, mapper: ParameterMapper, value: unknown, items: string[]): string {
+  const delimiter = QUERY_DELIMITERS[mapper.style ?? 'form'] ?? ',';
+  if (items.some((item) => item.includes(delimiter)) && !isDeclaredDefault(tool, mapper, value)) {
+    throw new InvalidInputError(
+      `Query parameter '${mapper.key}' joins its values with '${delimiter}', so none of them can contain it`,
+    );
+  }
+  return items.join(delimiter);
+}
+
+/** Whether the value is a default of the parameter, which the author of the document wrote as the API reads it. */
+function isDeclaredDefault(tool: McpOpenAPITool, mapper: ParameterMapper, value: unknown): boolean {
+  const defaults = declaredDefaults(tool.inputSchema, tool.inputSchema.properties?.[mapper.inputKey]);
+  return defaults.some((declared) => JSON.stringify(declared) === JSON.stringify(value));
 }
 
 /**
@@ -197,6 +231,7 @@ export function buildRequest(
     ...security.headers,
   });
   let body: Record<string, unknown> | undefined;
+  const objectQueryNames = new ObjectQueryNames(tool, Object.keys(security.query));
 
   // Process each mapper entry
   for (const mapper of tool.mapper) {
@@ -235,11 +270,18 @@ export function buildRequest(
         break;
       }
 
-      case 'query':
-        for (const [queryName, queryValue] of serializeQueryParameter(mapper, parameterValue)) {
-          queryParams.append(queryName, queryValue);
+      case 'query': {
+        const pairs = serializeQueryParameter(tool, mapper, parameterValue);
+        if (isJsonObject(parameterValue) && sendsPropertyNames(mapper)) {
+          const sentProperties = Object.entries(parameterValue).filter(([, property]) => property !== undefined);
+          objectQueryNames.assertOwn(
+            mapper,
+            sentProperties.map(([name]) => name),
+          );
         }
+        for (const [queryName, queryValue] of pairs) queryParams.append(queryName, queryValue);
         break;
+      }
 
       case 'header': {
         const headerValue = coerceToString(parameterValue, mapper.key, 'header');

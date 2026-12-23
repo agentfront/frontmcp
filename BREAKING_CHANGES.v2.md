@@ -3567,3 +3567,26 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvider
 ```
 
 **Automatic fix:** no
+
+## BC2-226: An OpenAPI call is checked against its whole schema and sends each query value under its own name
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
+
+An OpenAPI adapter tool and a Skilled OpenAPI operation check a call against the operation's whole schema before a request goes out: every limit holds, also in a part without a `type`, beside a `$ref`, `enum` or `const`, in combined schemas, and for a required property the schema does not declare. A keyword that can't be checked (`not` other than `not: {}`, `if` with `then` or `else`, a `$ref` that names nothing, a pattern JavaScript can't read or whose matching time can grow out of proportion to the value, a `type` that no value of the `enum` or `const` beside it has, `unevaluatedProperties` or `unevaluatedItems` beside a combined schema, `additionalProperties: false` for the properties a combined schema adds) is left out by itself, and a startup warning names it with its tool or operation. A Skilled OpenAPI operation checks a JSON answer against `outputSchema` in the same way, and a default of its `inputSchema` like a value of the call: a default that breaks its own schema, such as `default: '20'` beside `type: integer`, refuses each call that leaves the value out. A query names each value by its own parameter, so a call fails with `INVALID_INPUT` and sends nothing when an exploded object has a property named like another query parameter of the operation, a part of one or the whole of it (`Tenant`, `tenant[]`, `tenant[id]` and `tenant.id` count as `tenant`), when an exploded or `deepObject` object has a property its schema does not declare and some APIs read as another of its properties (`Status` beside `status`), when the name of such a property is not a text or a text with parts in brackets (`size`, `page[size]`), when an item of a joined list or object holds its delimiter, when a text for a parameter that is not exploded and takes a list or an object too holds the delimiter (a default of the document is sent as it is), or when a `deepObject` property name holds `[` or `]`; a Skilled OpenAPI operation answers `request build failed: …`. The Skilled OpenAPI plugin does not run an action whose `confirm` question is over 8,192 characters, and fails a workflow that returns more than 8 MiB of JSON. Unchanged: a call within its schema whose names and values are its own, and `format`, which stays an annotation for the adapter. To change: fix the spec where it is stricter than the API (a warning or a refused call names the place), write a default in the type of its schema, send a list as a list and declare `explode: true` for one whose items hold its delimiter, name an object's property and a parameter differently or use `style: deepObject`, and return only what is needed from a workflow. Verify: the startup log names the keywords that are not checked, and your calls answer as before.
+
+**Before:**
+
+```typescript
+// 1.x: one item with a comma in a list the API splits at commas (explode: false) is sent
+await callTool('listInvoices', { ids: ['a,b'] }); // GET /invoices?ids=a%2Cb
+```
+
+**After:**
+
+```typescript
+// 2.0: Query parameter 'ids' joins its values with ',', so none of them can contain it (INVALID_INPUT)
+await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a%2Cb
+// For items that hold commas, `explode: true` in the spec: GET /invoices?ids=a%2Cb&ids=c
+```
+
+**Automatic fix:** no
