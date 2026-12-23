@@ -1,7 +1,7 @@
 import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
-import { FlowControl, type ScopeEntry } from '../common';
+import { FlowControl } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type JobProgressTarget } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
@@ -11,7 +11,8 @@ import {
   type JobInterruptReason,
   type JobRetryConfig,
 } from '../common/metadata/job.metadata';
-import { FrontMcpContextStorage, type FrontMcpContext } from '../context';
+import { type FrontMcpContext } from '../context';
+import { contextStorageOf } from '../context/frontmcp-context-storage';
 import {
   InvalidInputError,
   InvalidOutputError,
@@ -339,12 +340,4 @@ export function retryDelayMs(retry: JobRetryConfig, attempt: number): number {
 /** An Error for anything thrown, as the run record keeps it. */
 export function toJobError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
-}
-
-export function contextStorageOf(scope: ScopeEntry): FrontMcpContextStorage | undefined {
-  try {
-    return scope.providers.get(FrontMcpContextStorage);
-  } catch {
-    return undefined;
-  }
 }

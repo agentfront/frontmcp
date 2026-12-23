@@ -232,8 +232,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +838 and +836: production by default, the sign-in, tenant and incremental-grant defaults and the ticket's client
   // Then +510 and +510: the priority of an event's webhook deliveries and the slots reserved for high priority (#2128)
   // Then +98 and +94: the warning about an unused top-level sqlite counts the signed requests kept in it
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_511_099 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_518_292 },
+  // Then +1,545 and +1,545: a request's async context captured and left, and requests made for a caller or for no one,
+  // with 1,024 bytes to spare for the changes that use them
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_513_668 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_520_861 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import { tokenName } from '@frontmcp/di';
-import { isDebug, isDevelopment, runRequestExclusive } from '@frontmcp/utils';
+import { captureRequest, isDebug, isDevelopment } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
@@ -979,15 +979,16 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       const streamed = this.streamedAnswerOf(responded);
       if (streamed) {
         const storage = this.getContextStorage();
+        // Whoever ends the stream may be a tool or another request: the closing stages see neither
+        const inRequest = captureRequest();
         // The same flow binding the run had, so `context.flow` and `context.scope` name this flow in the closing stages
         const closeStages = async () => {
           await runAsFlow({ context: currentContext, flow: this, scope }, () =>
             runFinalizeStage({ suppressErrors: true }),
           );
         };
-        const close = storage
-          ? () => runRequestExclusive(() => storage.runWithContext(currentContext, closeStages))
-          : closeStages;
+        const close = () =>
+          inRequest.start(() => (storage ? storage.runWithContext(currentContext, closeStages) : closeStages()));
         return answer({ ...streamed, stream: closeWhenStreamEnds(streamed.stream, close) } as FlowOutputOf<Name>);
       }
       await runFinalizeStage();

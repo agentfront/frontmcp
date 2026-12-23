@@ -1,7 +1,7 @@
 // file: libs/sdk/src/channel/channel.instance.ts
 
 import { type Token } from '@frontmcp/di';
-import { AsyncLocalStorage, randomUUID } from '@frontmcp/utils';
+import { createRequestStore, randomUUID } from '@frontmcp/utils';
 
 import {
   ChannelContext,
@@ -48,7 +48,7 @@ export class ChannelInstance extends ChannelEntry {
   /** Maximum replay buffer size */
   private readonly _maxReplayEvents: number;
   /** The request context of the event `onEvent()` is handling, which `this.context` of the channel's contexts reads */
-  private readonly _eventContext = new AsyncLocalStorage<FrontMcpContext>();
+  private readonly _eventContext = createRequestStore<FrontMcpContext>({ perObject: true });
 
   constructor(record: ChannelRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
     super(record);
@@ -133,6 +133,14 @@ export class ChannelInstance extends ChannelEntry {
       logger.error(`Channel "${this.name}" service failed to disconnect`, { error: err });
     }
     this._serviceContext = undefined;
+  }
+
+  /**
+   * Forgets the channel's async store. Its scope calls this when the channels are torn down.
+   * @internal
+   */
+  close(): void {
+    this._eventContext.unregister();
   }
 
   /**
