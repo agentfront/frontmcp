@@ -18,9 +18,10 @@
  * as a network host.
  */
 
-import { SKILL_URI_SCHEME } from './sep-2640.constants';
+import { isSkillUri, SKILL_URI_SCHEME } from './sep-2640.constants';
 
 export { buildSkillUri } from '../skill-uri';
+export { isSkillUri };
 
 /**
  * Decode a URI segment safely. Returns `undefined` for malformed
@@ -66,13 +67,6 @@ export interface ParsedSkillUri {
   skillPath: string;
   /** The full `<file-path>` joined by `/`. */
   filePath: string;
-}
-
-/**
- * Test whether a URI uses the `skill://` scheme.
- */
-export function isSkillUri(uri: string): boolean {
-  return uri.startsWith(SKILL_URI_SCHEME);
 }
 
 /**

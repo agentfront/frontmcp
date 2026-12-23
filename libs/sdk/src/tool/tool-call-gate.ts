@@ -17,7 +17,7 @@ import { escapeControlCharacters } from '@frontmcp/utils';
 
 import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
 import { argumentsAsParsed } from '../builtin/authorities/authorities-input';
-import { type ToolEntry } from '../common';
+import { type ScopeEntry, type ToolEntry } from '../common';
 import { callSurfaceOf, isOfferedOnSurface } from '../common/availability';
 import { resolveToolVisibility } from '../common/metadata/tool.metadata';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
@@ -28,7 +28,7 @@ import { ToolNotFoundError } from '../errors';
 import { type Scope } from '../scope';
 import { isSkillsOnlyRequest } from '../skill/skill-mode.utils';
 import { SURFACE_META_KEY } from '../surface';
-import { isListedByAuthorities } from '../surface/entry-authorized';
+import { isListedByAuthorities, isRefusedForAnyArguments } from '../surface/entry-authorized';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from './ui/app-only-tools';
 
 type AuthInfoLike = Record<string, unknown> & { sessionId?: string; sessionIdPayload?: { platformType?: string } };
@@ -96,21 +96,17 @@ async function authoritiesHiding(
   }
 }
 
-/**
- * Why the client cannot call `tool` (it is never listed to this caller), or `undefined` when it can. The flow checks
- * the same, and more (`enabled`, consent, credentials), for every caller.
- */
-export async function hiddenToolReason(
-  scope: Scope,
-  tool: ToolEntry | undefined,
-  input: Pick<ToolCallGateInput, 'ctx' | 'args'>,
-): Promise<string | undefined> {
-  if (!tool) return 'no such tool';
-  const authInfo = ((input.ctx as { authInfo?: AuthInfoLike } | undefined)?.authInfo ?? {}) as AuthInfoLike;
-  const context = requestContextOf(scope, input.ctx);
+function authInfoOf(ctx: unknown): AuthInfoLike {
+  return (ctx as { authInfo?: AuthInfoLike } | undefined)?.authInfo ?? {};
+}
+
+/** Why `tool` is not offered to this client, whoever its caller is, or `undefined` when it is. */
+function notOfferedReason(scope: Scope, tool: ToolEntry, ctx: unknown): string | undefined {
+  const authInfo = authInfoOf(ctx);
+  const context = requestContextOf(scope, ctx);
   if (isSkillsOnlyRequest(authInfo as never, context)) return 'the request is in skills-only mode';
   if (resolveToolVisibility(tool.metadata) === 'internal') return "it is an internal tool (visibility: 'internal')";
-  const surface = callSurfaceOf(input.ctx);
+  const surface = callSurfaceOf(ctx);
   if (!isOfferedOnSurface(tool.metadata.availableWhen, surface)) {
     return `availableWhen does not offer it on surface "${surface}"`;
   }
@@ -123,7 +119,40 @@ export async function hiddenToolReason(
     );
     if (!rendersAppPages(platform)) return 'it is for the MCP Apps page only, and this client renders no page';
   }
-  return authoritiesHiding(scope, tool, authInfo, input.args ?? {});
+  return undefined;
+}
+
+/**
+ * Why the client cannot call `tool` (it is never listed to this caller), or `undefined` when it can. The flow checks
+ * the same, and more (`enabled`, consent, credentials), for every caller.
+ */
+export async function hiddenToolReason(
+  scope: Scope,
+  tool: ToolEntry | undefined,
+  input: Pick<ToolCallGateInput, 'ctx' | 'args'>,
+): Promise<string | undefined> {
+  if (!tool) return 'no such tool';
+  return (
+    notOfferedReason(scope, tool, input.ctx) ??
+    (await authoritiesHiding(scope, tool, authInfoOf(input.ctx), input.args ?? {}))
+  );
+}
+
+/** Whether nothing describes `tool` to the client of `ctx`: it is not listed, and no arguments would let it be called. */
+export async function isToolUnknownTo(scope: Scope, tool: ToolEntry, ctx: unknown): Promise<boolean> {
+  return notOfferedReason(scope, tool, ctx) !== undefined || isToolRefusedTo(scope, tool, authInfoOf(ctx));
+}
+
+/** Whether the tool's `authorities` refuse the caller whatever the arguments are (see {@link isRefusedForAnyArguments}). */
+export async function isToolRefusedTo(
+  scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder' | 'logger'>,
+  tool: ToolEntry,
+  authInfo: Record<string, unknown>,
+): Promise<boolean> {
+  const authorities = (tool.metadata as { authorities?: AuthoritiesMetadata }).authorities;
+  const { authoritiesEngine: engine, authoritiesContextBuilder: contextBuilder, logger } = scope;
+  if (!authorities || !engine || !contextBuilder) return false;
+  return isRefusedForAnyArguments(engine, contextBuilder, authorities, authInfo, tool.fullName || tool.name, logger);
 }
 
 /** Whether the client cannot call `tool` (see {@link hiddenToolReason}). */

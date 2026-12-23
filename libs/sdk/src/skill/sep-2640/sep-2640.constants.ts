@@ -27,6 +27,13 @@ export const SEP_2640_EXTENSION_ID = 'io.modelcontextprotocol/skills' as const;
 export const SKILL_URI_SCHEME = 'skill://' as const;
 
 /**
+ * Test whether a URI uses the `skill://` scheme, whose letters may be in any case (RFC 3986 §3.1).
+ */
+export function isSkillUri(uri: string): boolean {
+  return uri.slice(0, SKILL_URI_SCHEME.length).toLowerCase() === SKILL_URI_SCHEME;
+}
+
+/**
  * Recommended MIME type for a `SKILL.md` resource.
  */
 export const SKILL_MD_MIME_TYPE = 'text/markdown' as const;

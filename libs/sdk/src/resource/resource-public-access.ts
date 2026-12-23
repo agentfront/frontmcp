@@ -11,7 +11,8 @@ import {
 import type { ResourceEntry, ScopeEntry } from '../common';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
 import { PublicAccessDeniedError } from '../errors';
-import { SKILL_URI_SCHEME } from '../skill/sep-2640/sep-2640.constants';
+import { isSkillUri } from '../skill/sep-2640/sep-2640.constants';
+import { isServedSkillUri } from './served-skill-uri';
 
 /** What the resource checks read of a call's context. */
 interface ResourceCallContext {
@@ -33,7 +34,8 @@ export async function publicResourceFilter(
   if (!publicAccess || ctx?.agentPrivateCall === true) return undefined;
   const isListed = await publicAccessMatcher(scope, publicAccess, 'resources');
   return (resource) =>
-    isSkillUri(resource.isTemplate ? resource.uriTemplate : resource.uri) || isListed(publicResourceEntry(resource));
+    isSkillUri((resource.isTemplate ? resource.uriTemplate : resource.uri) ?? '') ||
+    isListed(publicResourceEntry(resource));
 }
 
 /**
@@ -57,7 +59,7 @@ export async function enforceResourcePublicAccess(
   const count = read.count !== false;
   const guard = scope.publicAccessGuard;
 
-  if (isSkillUri(uri) && scope.skills?.servesSkills?.() === true) {
+  if (isServedSkillUri(scope, uri)) {
     if (count) await countPublicAccessCall(publicAccess, guard, partition);
     return;
   }
@@ -80,8 +82,4 @@ export async function enforceResourcePublicAccess(
     partition,
     { count },
   );
-}
-
-function isSkillUri(uri: string | undefined): boolean {
-  return typeof uri === 'string' && uri.startsWith(SKILL_URI_SCHEME);
 }

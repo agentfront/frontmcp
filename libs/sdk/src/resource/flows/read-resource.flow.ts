@@ -42,14 +42,14 @@ import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
-import { SkillResourceNotFoundError } from '../../skill/errors/skill-resource-not-found.error';
-import { SKILL_URI_SCHEME } from '../../skill/sep-2640/sep-2640.constants';
+import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
-import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
+import { isWidgetServed } from '../../tool/ui/widget-access';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
 import { resolveResourceForUri } from '../resource-precedence';
 import { enforceResourcePublicAccess } from '../resource-public-access';
+import { isServedSkillUri, resourceNotFound } from '../served-skill-uri';
 
 const inputSchema = z.object({
   request: ReadResourceRequestSchema,
@@ -268,7 +268,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     if (!match) {
       this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);
-      throw this.notFound(uri);
+      throw resourceNotFound(this.scope, uri);
     }
 
     const { resources } = this.scope;
@@ -296,7 +296,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const availability = availabilityForCall(availableWhen, callSurface);
     if (availability === 'not-offered') {
       this.logger.warn(`findResource: resource for URI "${loggedUri}" is not offered on surface "${callSurface}"`);
-      throw this.notFound(uri);
+      throw resourceNotFound(this.scope, uri);
     }
     if (availability === 'unavailable') {
       this.logger.warn(`findResource: resource for URI "${loggedUri}" is unavailable in this environment`);
@@ -318,21 +318,13 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     this.logger.verbose(`findResource: resource "${resource.name}" found (template: ${resource.isTemplate})`);
   }
 
-  /** A missing resource; a `skill://` URI of a scope that serves skills answers `-32602`, as SEP-2640 requires. */
-  private notFound(uri: string): ResourceNotFoundError {
-    return this.isServedSkillUri(uri) ? new SkillResourceNotFoundError(uri) : new ResourceNotFoundError(uri);
-  }
-
-  private isServedSkillUri(uri: string): boolean {
-    return typeof uri === 'string' && uri.startsWith(SKILL_URI_SCHEME) && this.scope.skills?.servesSkills?.() === true;
-  }
-
   /** Whether `uri` names a tool's widget, kept for 'finalize'; any other `ui://` URI is looked up as a resource. */
   private async resolveToolWidget(uri: string): Promise<boolean> {
     const toolUI = this.scope.toolUI;
     if (!toolUI?.holdsWidgetUri(uri)) return false;
-    // The widget of a tool that is off for this caller is answered like one that does not exist
-    if (!(await isWidgetToolEnabled(this.scope, toolUI, uri, this.tryGetContext(), this.logger))) {
+    // The widget of a tool that is off for this caller, or hidden from it, is answered like one that does not exist
+    const ctx = { ...(this.input.ctx as object | undefined), authInfo: this.state.authInfo };
+    if (!(await isWidgetServed(this.scope as Scope, toolUI, uri, ctx, this.tryGetContext()))) {
       throw new ResourceNotFoundError(uri);
     }
 
@@ -444,7 +436,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const engine = this.scope.authoritiesEngine;
     const ctxBuilder = this.scope.authoritiesContextBuilder;
     // A skill the caller may not use reads as an unknown one (SEP-2640), so its existence doesn't leak
-    if (this.isServedSkillUri(this.uri) && (!engine || !ctxBuilder)) throw this.notFound(this.uri);
+    if (isServedSkillUri(this.scope, this.uri) && (!engine || !ctxBuilder))
+      throw resourceNotFound(this.scope, this.uri);
     if (!engine || !ctxBuilder) {
       throw new AuthorityDeniedError({
         entryType: 'Resource',
@@ -457,7 +450,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const evalCtx = ctxBuilder.build(authInfo, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
 
-    if (!result.granted && this.isServedSkillUri(this.uri)) throw this.notFound(this.uri);
+    if (!result.granted && isServedSkillUri(this.scope, this.uri)) throw resourceNotFound(this.scope, this.uri);
     if (!result.granted) {
       let requiredScopes: string[] | undefined;
       const scopeMapping = this.scope.authoritiesScopeMapping;

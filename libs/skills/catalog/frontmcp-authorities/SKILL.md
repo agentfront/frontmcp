@@ -322,9 +322,9 @@ reason. Test it by asserting an empty `values` list, not an `AUTHORITY_DENIED` e
 - **Deny on load/read** — loading a gated skill the caller can't access throws
   `AuthorityDeniedError` (MCP code `-32003`). A denied `tools/call` answers an `isError: true`
   result with `_meta.code: 'AUTHORITY_DENIED'` instead.
-  Covers `skills/load` (MCP) and `skill://<path>/SKILL.md` and `skill://<path>/<file>`
-  reads (SEP-2640). Over HTTP, `GET /skills/{id}` answers 404 for such a skill, as
-  for an unknown one.
+  Covers `skills/load` (MCP). A read of `skill://<path>/SKILL.md` or
+  `skill://<path>/<file>` (SEP-2640), and a subscription to one, answers `-32602` for such
+  a skill, and `GET /skills/{id}` over HTTP 404, as for an unknown one.
 - **Filter on discovery** — gated skills the caller can't access are removed from
   `skills/search` / `skills/list` (MCP) and
   skill-path autocomplete (SEP-2640), and `GET /skills` (HTTP).
