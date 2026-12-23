@@ -16,6 +16,7 @@ import {
   httpInputSchema,
   httpRespond,
   HttpTextSchema,
+  NO_STORE_HEADERS,
   normalizeEntryPrefix,
   normalizeScopeBase,
   type FlowPlan,
@@ -81,6 +82,8 @@ const { Stage } = FlowHooksOf<'skills-http:llm-full-txt'>(name);
   access: 'public', // Will use endpoint-specific auth if configured
   middleware: {
     method: 'GET',
+    // What a document gives depends on the caller
+    responseHeaders: NO_STORE_HEADERS,
   },
 })
 export default class LlmFullTxtFlow extends FlowBase<typeof name> {

@@ -4111,6 +4111,28 @@ const skill = await (await fetch(`${url}/skills/reports`)).json();
 
 **Automatic fix:** no
 
+## BC2-315: The HTTP skill documents are not cached by clients or proxies
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `/llm.txt`, `/llm_full.txt`, `/skills` and `/skills/{id}` answer without a `Cache-Control` header. In 2.0 they answer `Cache-Control: no-store` and `Pragma: no-cache`, since the skills and tools they give depend on the caller. Unchanged: `skillsConfig.cache`, which keeps the documents on the server. To change: nothing for a client that reads them. A CDN in front of a server with `skillsConfig.auth: 'public'` that keeps these paths needs a rule that sets its own time.
+
+**Before:**
+
+```typescript
+// 1.x
+(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // null
+```
+
+**After:**
+
+```typescript
+// 2.0
+(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // 'no-store'
+```
+
+**Automatic fix:** no
+
 ## BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
 
 **Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low

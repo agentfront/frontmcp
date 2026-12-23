@@ -1761,6 +1761,17 @@
     "migration": "In 1.x `/llm_full.txt` and `GET /skills/{id}` give the schemas of each tool a skill names that is on, the same for every caller. In 2.0 they judge the tools as `skills/load` does: one that the caller's `tools/list` leaves out, by its `authorities` or by `publicAccess`, is among the missing tools, without its schema. With `skillsConfig.auth` `'api-key'`, `'bearer'` or `'public'`, which surface no claims, that is every tool with `authorities`. `GET /skills/{id}` also answers 404 for a stored skill with `authorities` on a server without an `authorities` config, as `skills/load` refuses it. Unchanged: tools without `authorities`, and `/llm.txt` and `GET /skills`, which give names only. To change: for a client that plans with such tools use `skillsConfig.auth: 'inherit'`, and call with a token that satisfies them. In a custom route pass `authInfo` in the last argument of `formatSkillsForLlmFull()`: without it the caller is anonymous. Set `authorities` on `@FrontMcp` when a stored skill declares them."
   },
   {
+    "id": "BC2-315",
+    "title": "The HTTP skill documents are not cached by clients or proxies",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x\n(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // null",
+    "new": "// 2.0\n(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // 'no-store'",
+    "migration": "In 1.x `/llm.txt`, `/llm_full.txt`, `/skills` and `/skills/{id}` answer without a `Cache-Control` header. In 2.0 they answer `Cache-Control: no-store` and `Pragma: no-cache`, since the skills and tools they give depend on the caller. Unchanged: `skillsConfig.cache`, which keeps the documents on the server. To change: nothing for a client that reads them. A CDN in front of a server with `skillsConfig.auth: 'public'` that keeps these paths needs a rule that sets its own time."
+  },
+  {
     "id": "BC2-316",
     "title": "`ui.contentSecurity` keeps three `position` values in a `style` attribute",
     "package": "@frontmcp/uipack",

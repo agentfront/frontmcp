@@ -79,7 +79,7 @@ const PATHS = ['/skills', '/llm.txt', '/llm_full.txt'] as const;
 
 async function get(server: TestFetchServer, path: string, headers: Record<string, string> = {}) {
   const response = await server.handler(new Request(new URL(path, 'http://localhost'), { headers }));
-  return { status: response.status, body: await response.text() };
+  return { status: response.status, body: await response.text(), cacheControl: response.headers.get('cache-control') };
 }
 
 describe('skills HTTP endpoints on a static-auth server', () => {
@@ -281,6 +281,15 @@ describe('skills HTTP endpoints on a transparent-auth server (default auth "inhe
 
     expect({ ada: forAda.availableTools, max: forMax.availableTools }).toEqual({ ada: ['issue_refund'], max: [] });
     expect(forMax.missingTools).toEqual(['issue_refund']);
+  });
+
+  it('tells caches not to keep a document or a refusal', async () => {
+    const ada = { authorization: `Bearer ${await issuer.sign({}, 'ada')}` };
+    const answers = await Promise.all(
+      [...PATHS, '/skills/onboarding'].flatMap((path) => [get(server, path, ada), get(server, path)]),
+    );
+
+    expect(answers.map(({ cacheControl }) => cacheControl)).toEqual(answers.map(() => 'no-store'));
   });
 
   it("names a tool its caller's tools/list leaves out among the missing tools", async () => {

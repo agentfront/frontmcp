@@ -250,7 +250,7 @@ Find the entries of an area:
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-255                                                                                                                                        |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                       |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-257                                                                                                                                                                                              |
-| Skills                                                         | BC2-008, BC2-314                                                                                                                                                                                                                                           |
+| Skills                                                         | BC2-008, BC2-314, BC2-315                                                                                                                                                                                                                                  |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                     |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                         |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                            |
@@ -3129,6 +3129,16 @@ make `~/.frontmcp/logs` a symbolic link to it.
 **Change:** let the client sign in with a token that satisfies the tool's `authorities`, under `skillsConfig.auth: 'inherit'`. In a custom route, pass `authInfo` to `formatSkillsForLlmFull()`.
 
 **Verify:** the document names no tool the client needs after `Missing:`.
+
+#### BC2-315: The HTTP skill documents are not cached by clients or proxies
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-315-the-http-skill-documents-are-not-cached-by-clients-or-proxies)
+
+**Applies when:** a proxy or CDN in front of the server keeps `/llm.txt`, `/llm_full.txt` or `/skills`.
+
+**Change:** let the proxy pass the requests on, and set `skillsConfig.cache` to keep the documents on the server. Only for skills every caller may read, give the proxy a rule with a time of its own.
+
+**Verify:** `curl -sI -X GET <url>/llm.txt` shows `cache-control: no-store`.
 
 #### BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
 
