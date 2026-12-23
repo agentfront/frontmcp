@@ -253,7 +253,10 @@ runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run:
 A client that cancels the request of a `codecall.execute` or `codecall.resume` ends the run too, at once: the script
 calls no further tool, a tool still running gets the abort on `this.signal`, a call that waited for a budget or an
 approval doesn't start, and the run is kept `cancelled`. A resumed run cancelled before its first call stays paused, so
-it can be resumed later. Cancelling a `codecall.invoke` passes the abort to its tool in the same way.
+it can be resumed later. Cancelling a `codecall.invoke` passes the abort to its tool in the same way. On protocol
+2026-07-28 over HTTP a client cancels a request by closing it before the answer; in a session of an earlier protocol it
+sends `notifications/cancelled`. The server's own time limit on `codecall.execute` or `codecall.resume` (its `throttle`'s
+`defaultTimeout`) ends a run the same way.
 
 - **Only before the call ran.** Whether a call reached its tool comes from FrontMCP's call flow (its input
   validation stage, the review hooks, and the call flow entering the tool's `execute()`), never from a tool's error

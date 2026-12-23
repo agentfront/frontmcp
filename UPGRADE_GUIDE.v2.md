@@ -241,7 +241,7 @@ Find the entries of an area:
 | Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                                                                                                                                                                                       |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296                                                                                                                                                                                                                                                                                                          |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                                                                                                           |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-281, BC2-282, BC2-291, BC2-292                                                                                                                                                                                                                                                                                                                                              |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292                                                                                                                                                                                                                                                                                                                                     |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299                                                                                                                                                                                                                         |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297                                                                                                                                                                                                                                                                                        |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294 |
@@ -2729,6 +2729,29 @@ have none until the user signs in again, nor do those of a remote provider that 
 
 **Verify:** the access tokens of a new sign-in carry `auth_time` in local mode, and in remote mode when the provider
 sends it, and it stays the same after a refresh.
+
+#### BC2-230: Closing a 2026-07-28 request over HTTP cancels it
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-230-closing-a-2026-07-28-request-over-http-cancels-it)
+
+**Applies when:** the server answers protocol 2026-07-28 over HTTP, and the work of a tool or resource that uses
+`this.signal` or `this.fetch()` must finish although its client closed the request:
+
+```bash
+rg -n "this\.(signal|fetch)\b" -g '*.ts' -g '!node_modules'
+```
+
+**Change:** leave `this.signal` and `this.fetch()` out of that work, or run the tool as a task, with `tasks` enabled,
+for clients that support tasks: a task goes on after the request that created it, until `tasks/cancel`.
+
+```ts
+@Tool({ name: 'import_rows', inputSchema: { rows: z.array(rowSchema) }, execution: { taskSupport: 'optional' } })
+```
+
+A client also closes a request when its own time limit passes or its connection breaks. A prompt has no signal, and a
+session of an earlier protocol goes on after a lost connection, as in 1.x.
+
+**Verify:** close a 2026-07-28 request while its tool runs: the work stops, or finishes where it must.
 
 #### BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 

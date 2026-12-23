@@ -3670,6 +3670,30 @@ POST /oauth/token  grant_type=refresh_token   // April 11: 400 invalid_grant, an
 
 **Automatic fix:** no
 
+## BC2-230: Closing a 2026-07-28 request over HTTP cancels it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Protocol 2026-07-28 has no session: over HTTP a client cancels a request by closing it before the answer. In 1.x the server does not notice, and the tool or resource runs on. In 2.0 `this.signal` of the tool or resource aborts then, on a Node host and on a web runtime, for a JSON answer and for a stream, and with it what uses the signal: `this.fetch()`, and a script `codecall.execute` runs. This holds for every server, and a client also closes a request when its own time limit passes or its connection breaks. Unchanged: a request closed after its answer, a session of an earlier protocol (its client sends `notifications/cancelled`, and a lost connection cancels nothing), stdio, prompts, which have no signal, and code that does not use `this.signal`. To prepare: find the tools and resources whose work must finish although nobody waits for the answer. Let that work not use `this.signal` (nor `this.fetch()`, which follows it), or run the tool as a task (`execution: { taskSupport: 'optional' }` with `tasks` enabled, for clients that support tasks): a task goes on after the request that created it, until `tasks/cancel`. Verify: close a 2026-07-28 request while its tool runs, and see that the work stops, or finishes where it must.
+
+**Before:**
+
+```typescript
+// 1.x: a client that closes its 2026-07-28 request does not stop the tool: the import runs to its end
+async execute({ rows }: { rows: Row[] }) {
+  for (const row of rows) await this.store.add(row, { signal: this.signal });
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: this.signal aborts, and the import stops; as a task it goes on when the client closes the request
+@Tool({ name: 'import_rows', inputSchema: { rows: z.array(rowSchema) }, execution: { taskSupport: 'optional' } })
+```
+
+**Automatic fix:** no
+
 ## BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 
 **Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low

@@ -60,6 +60,7 @@ import {
   RequestNotificationSink,
   toJsonRpcError,
   validate20260728Request,
+  watchRequestCancellation,
   type JsonRpcErrorPayload,
 } from '../mcp-20260728';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
@@ -606,7 +607,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'message',
   })
   async handleMessage() {
-    const { request } = this.rawInput;
+    const { request, response } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
     const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
     const meta = (params['_meta'] as Record<string, unknown> | undefined) ?? {};
@@ -639,6 +640,9 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     );
     this.tryGetContext()?.setClientInfo(clientInfo, platformType);
 
+    const sentWebRequest = request[ServerRequestTokens.sentWebRequest] as Request | undefined;
+    const cancellation = watchRequestCancellation(response, stdio ?? sentWebRequest);
+
     const dispatchOptions = {
       scope: this.scope as unknown as Scope,
       body,
@@ -660,7 +664,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       isAnonymous: this.state.required.isAnonymous,
       transportPrincipal: stdio?.principal,
       viaStdio: stdio !== undefined,
-      signal: stdio?.signal,
+      signal: cancellation.signal,
       clientDeclaredRevision: this.state.clientDeclaredRevision !== false,
       // The instructions `initialize` sends: the server's, the channel hint and the skill catalog, for this caller
       composeInstructions: (caller?: { authInfo?: unknown }, clientName?: string) =>
@@ -680,13 +684,14 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     // supported by the client.
     const streams = stdio !== undefined || acceptsEventStream(request.headers as Record<string, unknown> | undefined);
     if (sink.active && streams) {
+      const runInContext = this.buildContextRunner();
+      const frames = streamMessageResponse(dispatchOptions, sink, body['id'], (dispatch) =>
+        runInContext(dispatch).finally(cancellation.answered),
+      );
       this.respond({
         kind: 'sse',
         status: 200,
-        stream: withKeepAlive(
-          streamMessageResponse(dispatchOptions, sink, body['id'], this.buildContextRunner()),
-          stdio ? 0 : streamHeartbeatMs(this.scope.metadata.transport),
-        ),
+        stream: cancellation.watch(withKeepAlive(frames, stdio ? 0 : streamHeartbeatMs(this.scope.metadata.transport))),
         contentType: 'text/event-stream',
         disposition: 'inline',
         headers: {
@@ -698,7 +703,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
-    const outcome = await dispatch20260728(dispatchOptions);
+    const outcome = await dispatch20260728(dispatchOptions).finally(cancellation.answered);
     sink.close();
 
     if (outcome.kind === 'error') {

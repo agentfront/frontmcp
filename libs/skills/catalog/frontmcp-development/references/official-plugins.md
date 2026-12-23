@@ -283,7 +283,9 @@ only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that cancels the request of a
 `codecall.execute` or `codecall.resume` ends the run at once: the script calls no further tool, a tool still running
 gets the abort on `this.signal`, and the run is kept `cancelled` (a resumed run without a call yet stays paused). So a
-long tool a script calls should pass `this.signal` on, as for a direct call. A resumed run that ends before any call
+long tool a script calls should pass `this.signal` on, as for a direct call. On protocol 2026-07-28 over HTTP, closing
+the request before its answer cancels it. The server's `throttle.defaultTimeout` on `codecall.execute` or
+`codecall.resume` ends a run the same way. A resumed run that ends before any call
 (its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
 the pause are not written to the server's log again.
 
