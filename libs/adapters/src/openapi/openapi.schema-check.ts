@@ -1,0 +1,581 @@
+import { z } from '@frontmcp/lazy-zod';
+
+type Json = Record<string, unknown>;
+
+export interface SchemaCheckOptions {
+  /** Whether a pattern may be matched against a value. One it refuses is left out of the check. Default: every pattern. */
+  isPatternUsable?: (pattern: string) => boolean;
+}
+
+/** A JSON Schema as a check of values. */
+export interface SchemaCheck {
+  schema: z.ZodTypeAny;
+  /** JSON Pointers of the keywords the check leaves out; everything else in the schema is checked. */
+  unchecked: string[];
+}
+
+/**
+ * Compiles a JSON Schema (2020-12, with the draft-04 and draft-07 forms OpenAPI documents carry) into a Zod schema.
+ * A keyword that can't be checked is left out by itself and named in `unchecked`.
+ *
+ * @throws when the schema is not JSON, such as an object that contains itself
+ */
+export function compileSchemaCheck(jsonSchema: unknown, options: SchemaCheckOptions = {}): SchemaCheck {
+  const { checkable, unchecked } = readJsonSchema(jsonSchema, options);
+  const schema = z.fromJSONSchema(
+    checkable as Parameters<typeof z.fromJSONSchema>[0],
+    { defaultTarget: 'draft-2020-12' } as Parameters<typeof z.fromJSONSchema>[1],
+  );
+  return { schema: schema as z.ZodTypeAny, unchecked };
+}
+
+/** What a check says of a value: the value with the schema's defaults filled in, or what the schema refuses in it. */
+export type CheckedValue = { ok: true; value: unknown } | { ok: false; problems: SchemaProblem[] };
+
+export interface SchemaProblem {
+  path: readonly PropertyKey[];
+  message: string;
+}
+
+/** Checks a value, without throwing for one the schema can't settle, such as two defaults for the same property. */
+export function checkValue(schema: z.ZodTypeAny, value: unknown): CheckedValue {
+  try {
+    const parsed = schema.safeParse(value);
+    return parsed.success ? { ok: true, value: parsed.data } : { ok: false, problems: problemsOf(parsed.error.issues) };
+  } catch {
+    return { ok: false, problems: [{ path: [], message: 'the value does not fit every part of its schema' }] };
+  }
+}
+
+type Issues = z.ZodError['issues'];
+
+/**
+ * Where the value breaks the schema. A schema without a `type` is a union of every type, so what the one branch that
+ * takes the value's type says of it stands for the union.
+ */
+function problemsOf(issues: Issues): SchemaProblem[] {
+  return issues.flatMap((issue): SchemaProblem[] => {
+    const { path, message } = issue;
+    const branches = issue.code === 'invalid_union' ? issue.errors.filter((errors) => !isOtherType(errors)) : [];
+    if (branches.length !== 1) return [{ path, message }];
+    return problemsOf(branches[0]).map((problem) => ({ ...problem, path: [...path, ...problem.path] }));
+  });
+}
+
+function isOtherType([first]: Issues): boolean {
+  return first?.code === 'invalid_type' && first.path.length === 0;
+}
+
+/** The `unchecked` keywords of {@link compileSchemaCheck}, without compiling the schema. */
+export function uncheckedSchemaKeywords(jsonSchema: unknown, options: SchemaCheckOptions = {}): string[] {
+  return readJsonSchema(jsonSchema, options).unchecked;
+}
+
+/**
+ * Rewrites a schema into the forms `z.fromJSONSchema` enforces. It reads the limits of a value only next to a `type`,
+ * reads `$ref`, `enum` and `const` without the limits beside them, lets a property one schema refuses pass where
+ * another schema of the same object takes it, and throws for a keyword it doesn't support.
+ */
+function readJsonSchema(jsonSchema: unknown, options: SchemaCheckOptions): { checkable: Json; unchecked: string[] } {
+  const root: unknown = JSON.parse(JSON.stringify(jsonSchema));
+  const reader = new SchemaReader(root, options);
+  const checkable = reader.read();
+  if (reader.weakened.size === 0) return { checkable, unchecked: [] };
+  // Whether a branch of a `oneOf` lost a keyword is known only once every schema it refers to has been read
+  const secondReader = new SchemaReader(root, options, reader.weakened);
+  return { checkable: secondReader.read(), unchecked: secondReader.unchecked };
+}
+
+const EVERY_TYPE = ['object', 'array', 'string', 'number', 'boolean', 'null'];
+const TYPE_NAMES: ReadonlySet<unknown> = new Set([...EVERY_TYPE, 'integer']);
+
+const NUMBER_KEYWORDS = new Set([
+  'minimum',
+  'maximum',
+  'multipleOf',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'minContains',
+  'maxContains',
+  'minProperties',
+  'maxProperties',
+]);
+/** A number, or in draft-04 a flag that makes `minimum` or `maximum` exclusive. */
+const EXCLUSIVE_KEYWORDS = new Set(['exclusiveMinimum', 'exclusiveMaximum']);
+const SCHEMA_KEYWORDS = new Set(['items', 'additionalItems', 'additionalProperties', 'contains', 'propertyNames']);
+const COMPOSITION_KEYWORDS = new Set(['allOf', 'anyOf', 'oneOf']);
+const SCHEMA_LIST_KEYWORDS = new Set([...COMPOSITION_KEYWORDS, 'prefixItems']);
+/** Keywords that hold for a value of the type they are about. */
+const LIMIT_KEYWORDS = new Set([
+  ...NUMBER_KEYWORDS,
+  ...EXCLUSIVE_KEYWORDS,
+  ...SCHEMA_KEYWORDS,
+  'prefixItems',
+  'pattern',
+  'format',
+  'uniqueItems',
+  'properties',
+  'patternProperties',
+  'required',
+  'not',
+]);
+const CONSTRAINT_KEYWORDS = new Set([...LIMIT_KEYWORDS, ...COMPOSITION_KEYWORDS, '$ref', 'type', 'enum', 'const']);
+/** Keywords that apply another schema to the same value; what that schema reads counts as evaluated. */
+const IN_PLACE_KEYWORDS = [
+  ...COMPOSITION_KEYWORDS,
+  '$ref',
+  '$dynamicRef',
+  '$recursiveRef',
+  'if',
+  'dependentSchemas',
+  'dependencies',
+];
+/** Keywords that decide which properties an object may have. */
+const PROPERTY_KEYWORDS = ['properties', 'patternProperties', 'additionalProperties', 'required', 'propertyNames'];
+const DEPENDENCY_KEYWORDS = ['dependentRequired', 'dependentSchemas', 'dependencies'];
+/** Keywords read together with others, and those that hold no limit of the value. */
+const READ_APART = new Set([
+  ...DEPENDENCY_KEYWORDS,
+  'unevaluatedProperties',
+  'unevaluatedItems',
+  'then',
+  'else',
+  '$schema',
+  '$defs',
+  'definitions',
+  '__proto__',
+]);
+
+type Names = ReadonlySet<string>;
+
+/** Where a schema stands: the part of the document that holds it, and what else applies to the same value. */
+interface SchemaPlace {
+  holder: object;
+  beside?: Names;
+}
+
+class SchemaReader {
+  readonly unchecked: string[] = [];
+  /** The parts of the document a keyword was left out of. */
+  readonly weakened = new Set<object>();
+  private readonly definitions: Json = {};
+  private readonly definitionNames = new Map<string, string>();
+
+  constructor(
+    private readonly root: unknown,
+    private readonly options: SchemaCheckOptions,
+    private readonly knownWeakened: ReadonlySet<object> = new Set(),
+  ) {}
+
+  read(): Json {
+    const schema = asObjectSchema(this.readSchema(this.root, '', { holder: {} }));
+    return this.definitionNames.size === 0 ? schema : { ...schema, $defs: this.definitions };
+  }
+
+  private leaveOut(holder: object, location: string): undefined {
+    this.weakened.add(holder);
+    this.unchecked.push(location || '/');
+    return undefined;
+  }
+
+  /** `beside` names the properties the other schemas of the same value declare; undefined where there is no other. */
+  private readSchema(schema: unknown, at: string, { holder, beside }: SchemaPlace): Json | boolean {
+    if (typeof schema === 'boolean') return schema;
+    if (!isRecord(schema)) {
+      this.leaveOut(holder, at);
+      return true;
+    }
+    const checked: Json = {};
+    for (const [keyword, value] of Object.entries(schema)) {
+      if (READ_APART.has(keyword)) continue;
+      const read = this.readKeyword(schema, keyword, value, `${at}/${pointerSegment(keyword)}`, beside);
+      if (read !== undefined) checked[keyword] = read;
+    }
+    if (listsNoValueOfItsType(checked)) {
+      // Such as the numbers of an unquoted `enum: [1, 2]` beside `type: string`: the list says what the API takes
+      delete checked['type'];
+      this.leaveOut(schema, `${at}/type`);
+    }
+    this.readUnevaluated(schema, checked, at);
+    this.readPatternProperties(schema, checked, at);
+    declareRequiredProperties(checked);
+    const parts = this.readDependencies(schema, at, beside);
+    const { minItems } = checked;
+    if (minItems && (checked['prefixItems'] !== undefined || Array.isArray(checked['items']))) {
+      // A list shorter than its positions is filled up before its length is read, so the length is a check of its own
+      parts.push(inEnforcedForm({ minItems }));
+    }
+    if (beside || parts.length > 0 || IN_PLACE_KEYWORDS.some((keyword) => schema[keyword] !== undefined)) {
+      this.limitPropertiesByItself(schema, checked, at, beside);
+      if (checked['propertyNames'] !== undefined || checked['patternProperties'] !== undefined) {
+        parts.push(inEnforcedForm(takeKeywords(checked, PROPERTY_KEYWORDS)));
+      }
+    }
+    if (checked['oneOf'] !== undefined && this.isWeakened(schema['oneOf'])) {
+      // A branch that lost a keyword matches more values, so "exactly one" would refuse values the schema takes
+      parts.push({ anyOf: checked['oneOf'] });
+      delete checked['oneOf'];
+    }
+    if (parts.length > 0) checked['allOf'] = [...((checked['allOf'] as unknown[] | undefined) ?? []), ...parts];
+    return inEnforcedForm(checked);
+  }
+
+  /** The keyword as the check takes it; undefined where the check goes without it. */
+  private readKeyword(schema: Json, keyword: string, value: unknown, at: string, beside?: Names): unknown {
+    const valueIf = (isReadable: boolean): unknown => (isReadable ? value : this.leaveOut(schema, at));
+
+    if (keyword === 'maxContains' && this.isWeakened(schema['contains'])) return this.leaveOut(schema, at);
+    if (NUMBER_KEYWORDS.has(keyword)) return valueIf(typeof value === 'number');
+    if (EXCLUSIVE_KEYWORDS.has(keyword)) return valueIf(typeof value === 'number' || typeof value === 'boolean');
+    if (SCHEMA_LIST_KEYWORDS.has(keyword) || (keyword === 'items' && Array.isArray(value))) {
+      if (!Array.isArray(value) || (value.length === 0 && COMPOSITION_KEYWORDS.has(keyword))) return valueIf(false);
+      const appliesInPlace = COMPOSITION_KEYWORDS.has(keyword);
+      return value.map((item, index) => {
+        // The branches of an `anyOf` or `oneOf` are alternatives, those of an `allOf` apply together
+        const others = {
+          ...schema,
+          [keyword]: keyword === 'allOf' ? value.filter((_, other) => other !== index) : undefined,
+        };
+        const place = { holder: value, beside: appliesInPlace ? this.namesOf(others, beside) : undefined };
+        return this.readSchema(item, `${at}/${index}`, place);
+      });
+    }
+    if (SCHEMA_KEYWORDS.has(keyword)) return this.readSchema(value, at, { holder: schema });
+    switch (keyword) {
+      case '$ref':
+        return this.readReference(schema, value, beside) ?? this.leaveOut(schema, at);
+      case 'type':
+        return valueIf([value].flat().every((name) => TYPE_NAMES.has(name)));
+      case 'enum':
+        return valueIf(Array.isArray(value));
+      case 'default':
+        // Where the schema takes no `null`, it is how documents write "no default"
+        return value === null && !takesNull(this.root, schema) ? undefined : value;
+      case 'required':
+        return valueIf(isNameList(value));
+      case 'uniqueItems':
+        return valueIf(typeof value === 'boolean');
+      case 'pattern':
+        return valueIf(this.isUsablePattern(value));
+      case 'properties':
+        return isRecord(value) ? this.readSchemaMap(value, at) : valueIf(false);
+      case 'patternProperties':
+        return valueIf(isRecord(value));
+      case 'not':
+        if (value === false) return undefined;
+        // The two spellings of "no value"
+        return value === true || (isRecord(value) && Object.keys(value).length === 0) ? {} : valueIf(false);
+      case 'if':
+        return schema['then'] === undefined && schema['else'] === undefined ? undefined : valueIf(false);
+      case '$dynamicRef':
+      case '$recursiveRef':
+        return valueIf(false);
+      default:
+        return value;
+    }
+  }
+
+  private readSchemaMap(schemas: Json, at: string): Json {
+    return Object.fromEntries(
+      Object.entries(schemas).map(([name, schema]) => [
+        name,
+        this.readSchema(schema, `${at}/${pointerSegment(name)}`, { holder: schemas }),
+      ]),
+    );
+  }
+
+  /** The schema a pointer into the document names, kept in `$defs` once for each set of properties beside it. */
+  private readReference(schema: Json, ref: unknown, besideSchema?: Names): string | undefined {
+    if (typeof ref !== 'string') return undefined;
+    const target = schemaAt(this.root, ref);
+    // A schema that applies itself to the same value would be read for ever
+    if (target === undefined || schemasOfSameValue(this.root, target).has(schema)) return undefined;
+    const beside = this.namesOf({ ...schema, $ref: undefined }, besideSchema);
+    const key = JSON.stringify([ref, ...[...beside].sort()]);
+    let name = this.definitionNames.get(key);
+    if (name === undefined) {
+      name = `schema${this.definitionNames.size + 1}`;
+      // Named before it is read: the schema may refer to itself
+      this.definitionNames.set(key, name);
+      this.definitions[name] = asObjectSchema(this.readSchema(target, ref.slice(1), { holder: {}, beside }));
+    }
+    return `#/$defs/${name}`;
+  }
+
+  private isUsablePattern(pattern: unknown): boolean {
+    if (typeof pattern !== 'string') return false;
+    try {
+      new RegExp(pattern);
+    } catch {
+      return false;
+    }
+    return this.options.isPatternUsable?.(pattern) ?? true;
+  }
+
+  /** `unevaluated…` means `additionalProperties` or `items` where no other schema applies to the same value. */
+  private readUnevaluated(schema: Json, checked: Json, at: string): void {
+    const appliesAnother = IN_PLACE_KEYWORDS.some((keyword) => schema[keyword] !== undefined);
+    const properties = schema['unevaluatedProperties'];
+    if (properties !== undefined && properties !== true && schema['additionalProperties'] === undefined) {
+      const location = `${at}/unevaluatedProperties`;
+      if (appliesAnother) this.leaveOut(schema, location);
+      else checked['additionalProperties'] = this.readSchema(properties, location, { holder: schema });
+    }
+    const items = schema['unevaluatedItems'];
+    const itemsAreEvaluated = schema['items'] !== undefined && !Array.isArray(schema['items']);
+    if (items !== undefined && items !== true && !itemsAreEvaluated) {
+      const location = `${at}/unevaluatedItems`;
+      if (appliesAnother || schema['contains'] !== undefined || schema['items'] !== undefined) {
+        this.leaveOut(schema, location);
+      } else checked['items'] = this.readSchema(items, location, { holder: schema });
+    }
+  }
+
+  /** Every pattern decides which names `additionalProperties` is about, so it goes with a pattern that can't be used. */
+  private readPatternProperties(schema: Json, checked: Json, at: string): void {
+    const patterns = checked['patternProperties'];
+    if (!isRecord(patterns)) return;
+    const usable = Object.entries(patterns).filter(([pattern]) => {
+      if (this.isUsablePattern(pattern)) return true;
+      this.leaveOut(schema, `${at}/patternProperties/${pointerSegment(pattern)}`);
+      return false;
+    });
+    checked['patternProperties'] = this.readSchemaMap(Object.fromEntries(usable), `${at}/patternProperties`);
+    const additional = checked['additionalProperties'];
+    const isEnforced = additional === false && usable.length === Object.keys(patterns).length;
+    if (additional === undefined || additional === true || isEnforced) return;
+    delete checked['additionalProperties'];
+    this.leaveOut(schema, `${at}/${writtenKeyword(schema, 'additionalProperties', 'unevaluatedProperties')}`);
+  }
+
+  /** Each dependency as "without the property, or as the dependency says". */
+  private readDependencies(schema: Json, at: string, beside?: Names): Json[] {
+    const parts: Json[] = [];
+    for (const keyword of DEPENDENCY_KEYWORDS) {
+      const dependencies = schema[keyword];
+      if (dependencies === undefined) continue;
+      if (!isRecord(dependencies)) {
+        this.leaveOut(schema, `${at}/${keyword}`);
+        continue;
+      }
+      for (const [name, dependency] of Object.entries(dependencies)) {
+        const needed = isNameList(dependency) ? { required: dependency } : dependency;
+        const place = { holder: dependencies, beside: this.namesOf({ ...schema, [keyword]: undefined }, beside) };
+        const withProperty = this.readSchema(needed, `${at}/${keyword}/${pointerSegment(name)}`, place);
+        const withoutProperty = inEnforcedForm({ properties: Object.fromEntries([[name, false]]) });
+        parts.push({ anyOf: [withoutProperty, withProperty] });
+      }
+    }
+    return parts;
+  }
+
+  /**
+   * `additionalProperties` where other schemas apply to the same object: it holds whatever those take. A name one of
+   * them declares passes `additionalProperties: false`, as the documents that extend a closed schema mean it, and the
+   * keyword is named as unchecked.
+   */
+  private limitPropertiesByItself(schema: Json, checked: Json, at: string, beside?: Names): void {
+    const additional = checked['additionalProperties'];
+    if (additional === undefined || additional === true) return;
+    const declared = (checked['properties'] ?? {}) as Json;
+    const patterns = Object.keys((checked['patternProperties'] ?? {}) as Json).map((pattern) => new RegExp(pattern));
+    const refused = [...this.namesOf(schema, beside)].filter(
+      (name) => !Object.hasOwn(declared, name) && !patterns.some((pattern) => pattern.test(name)),
+    );
+    if (additional === false && refused.length > 0) {
+      this.leaveOut(schema, `${at}/${writtenKeyword(schema, 'additionalProperties', 'unevaluatedProperties')}`);
+      checked['properties'] = withProperties(declared, refused, () => true);
+    }
+    // As a union it isn't read as a strict object, whose refused names another schema can let pass
+    if (patterns.length === 0) checked['additionalProperties'] = { anyOf: [additional] };
+  }
+
+  /** The names given, and the properties the schema and those it applies to the same value declare. */
+  private namesOf(schema: Json, names: Iterable<string> = []): Set<string> {
+    const found = new Set(names);
+    for (const name of declaredPropertyNames(this.root, schema)) found.add(name);
+    return found;
+  }
+
+  /** Whether a keyword was left out of this part of the document, or of a schema it refers to. */
+  private isWeakened(part: unknown, seen = new Set<unknown>()): boolean {
+    if (this.knownWeakened.size === 0 || typeof part !== 'object' || part === null || seen.has(part)) return false;
+    seen.add(part);
+    if (this.knownWeakened.has(part)) return true;
+    const ref = (part as Json)['$ref'];
+    const target = typeof ref === 'string' ? schemaAt(this.root, ref) : undefined;
+    return [...Object.values(part), target].some((inner) => this.isWeakened(inner, seen));
+  }
+}
+
+/** The names of the properties a schema of the document, and those it applies to the same value, declare. */
+export function declaredPropertyNames(document: unknown, schema: unknown): string[] {
+  return [...schemasOfSameValue(document, schema)].flatMap(({ properties }) =>
+    isRecord(properties) ? Object.keys(properties) : [],
+  );
+}
+
+/** Whether `null` has the type, and is one of the listed values, of a schema and of those it applies to the same value. */
+function takesNull(document: unknown, schema: unknown, known = new Map<unknown, boolean>()): boolean {
+  if (!isRecord(schema)) return schema !== false;
+  const answer = known.get(schema);
+  if (answer !== undefined) return answer;
+  // While it is read, for a schema that refers to itself
+  known.set(schema, true);
+  const takes = (part: unknown): boolean => takesNull(document, part, known);
+  const { type, enum: listed, const: only, $ref, allOf, anyOf, oneOf } = schema;
+  const takesIt =
+    isOfType(null, type) &&
+    (!Array.isArray(listed) || listed.includes(null)) &&
+    (only === undefined || only === null) &&
+    (typeof $ref !== 'string' || takes(schemaAt(document, $ref))) &&
+    (!Array.isArray(allOf) || allOf.every(takes)) &&
+    [anyOf, oneOf].every((branches) => !Array.isArray(branches) || branches.some(takes));
+  known.set(schema, takesIt);
+  return takesIt;
+}
+
+/** The schema, and every one it applies to the same value. */
+function schemasOfSameValue(document: unknown, schema: unknown, found = new Set<Json>()): Set<Json> {
+  if (!isRecord(schema) || found.has(schema)) return found;
+  found.add(schema);
+  const ref = schema['$ref'];
+  if (typeof ref === 'string') schemasOfSameValue(document, schemaAt(document, ref), found);
+  for (const keyword of COMPOSITION_KEYWORDS) {
+    for (const part of [schema[keyword]].flat()) schemasOfSameValue(document, part, found);
+  }
+  for (const keyword of DEPENDENCY_KEYWORDS) {
+    for (const part of Object.values(schema[keyword] ?? {})) schemasOfSameValue(document, part, found);
+  }
+  return found;
+}
+
+/** Declares each required name that `properties` lacks, with the schema that applies to it. */
+function declareRequiredProperties(checked: Json): void {
+  const declared = (checked['properties'] ?? {}) as Json;
+  const required = (checked['required'] ?? []) as string[];
+  const undeclared = required.filter((name) => !Object.hasOwn(declared, name));
+  if (undeclared.length === 0) return;
+  const patterns = Object.keys((checked['patternProperties'] ?? {}) as Json).map((pattern) => new RegExp(pattern));
+  checked['properties'] = withProperties(declared, undeclared, (name) =>
+    patterns.some((pattern) => pattern.test(name)) ? true : (checked['additionalProperties'] ?? true),
+  );
+}
+
+function withProperties(declared: Json, names: string[], schemaOf: (name: string) => unknown): Json {
+  return Object.fromEntries([
+    ...Object.entries(declared),
+    ...names.map((name): [string, unknown] => [name, schemaOf(name)]),
+  ]);
+}
+
+/** Removes the keywords from the schema and returns them as a schema of their own. */
+function takeKeywords(schema: Json, keywords: string[]): Json {
+  const taken: Json = {};
+  for (const keyword of keywords) {
+    if (schema[keyword] === undefined) continue;
+    taken[keyword] = schema[keyword];
+    delete schema[keyword];
+  }
+  return taken;
+}
+
+/** The same schema, with every limit where `z.fromJSONSchema` reads it. */
+function inEnforcedForm(schema: Json): Json {
+  const constraints = Object.keys(schema).filter((keyword) => CONSTRAINT_KEYWORDS.has(keyword));
+  const readAlone = ['$ref', 'enum', 'const'].find((keyword) => schema[keyword] !== undefined);
+  if (readAlone) {
+    const beside = constraints.filter((keyword) => keyword !== readAlone);
+    const needsNoCheck = (keyword: string): boolean =>
+      readAlone !== '$ref' &&
+      (COMPOSITION_KEYWORDS.has(keyword) ||
+        (keyword === 'type' && listedValues(schema).every((value) => isOfType(value, schema['type']))));
+    return beside.every(needsNoCheck) ? schema : inTwoParts(schema, readAlone, beside);
+  }
+  const hasLimit = constraints.some((keyword) => LIMIT_KEYWORDS.has(keyword));
+  const compositions = constraints.filter((keyword) => COMPOSITION_KEYWORDS.has(keyword));
+  const enforced = { ...schema };
+  if (schema['type'] === undefined && (hasLimit || compositions.length > 1)) enforced['type'] = EVERY_TYPE;
+  const limitsLength = schema['minItems'] !== undefined || schema['maxItems'] !== undefined;
+  if (limitsLength && schema['items'] === undefined && schema['prefixItems'] === undefined) enforced['items'] = true;
+  return enforced;
+}
+
+/** A keyword that is read alone and the constraints beside it, as two schemas the value must both match. */
+function inTwoParts(schema: Json, readAlone: string, beside: string[]): Json {
+  const isConstraint = (keyword: string): boolean => keyword === readAlone || beside.includes(keyword);
+  const annotations = Object.entries(schema).filter(([keyword]) => !isConstraint(keyword));
+  const rest = Object.fromEntries(beside.map((keyword) => [keyword, schema[keyword]]));
+  return {
+    ...Object.fromEntries(annotations),
+    allOf: [{ [readAlone]: schema[readAlone] }, inEnforcedForm(rest)],
+  };
+}
+
+/** The values the `enum` or `const` of a schema lists; none without either. */
+function listedValues(schema: Json): unknown[] {
+  if (schema['enum'] !== undefined) return schema['enum'] as unknown[];
+  return schema['const'] === undefined ? [] : [schema['const']];
+}
+
+function listsNoValueOfItsType(schema: Json): boolean {
+  const values = listedValues(schema);
+  // A list names `null` for a value that may be null: that says nothing of the type the others have
+  const others = values.filter((value) => value !== null);
+  const judged = others.length > 0 ? others : values;
+  return judged.length > 0 && !judged.some((value) => isOfType(value, schema['type']));
+}
+
+/** Whether a value has a type a `type` keyword names; every value has without the keyword. */
+function isOfType(value: unknown, type: unknown): boolean {
+  if (type === undefined) return true;
+  const types = [type].flat();
+  if (Number.isInteger(value) && types.includes('integer')) return true;
+  return types.includes(value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
+}
+
+/** The keyword a limit was written as, when a second one can stand for the first. */
+function writtenKeyword(schema: Json, keyword: string, alternative: string): string {
+  return schema[keyword] === undefined ? alternative : keyword;
+}
+
+function asObjectSchema(schema: Json | boolean): Json {
+  if (typeof schema === 'object') return schema;
+  return schema ? {} : { not: {} };
+}
+
+/** The schema a `$ref` of the form `#` or `#/a/b` names in the document. */
+function schemaAt(root: unknown, ref: string): unknown {
+  if (ref !== '#' && !ref.startsWith('#/')) return undefined;
+  let target = root;
+  for (const segment of ref.split('/').slice(1)) {
+    const name = pointerName(segment);
+    if (typeof target !== 'object' || target === null || !Object.hasOwn(target, name)) return undefined;
+    target = (target as Json)[name];
+  }
+  return target;
+}
+
+function pointerName(segment: string): string {
+  let name = segment;
+  try {
+    name = decodeURIComponent(segment);
+  } catch {
+    // Not percent-encoded: the segment is the name itself
+  }
+  return name.replaceAll('~1', '/').replaceAll('~0', '~');
+}
+
+function pointerSegment(name: string): string {
+  return name.replaceAll('~', '~0').replaceAll('/', '~1');
+}
+
+function isNameList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((name) => typeof name === 'string');
+}
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
