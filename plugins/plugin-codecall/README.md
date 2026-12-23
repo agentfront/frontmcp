@@ -100,6 +100,10 @@ A client that calls a tool CodeCall takes out of `tools/list` gets `Tool "…" n
 from the server, through CodeCall's own tools or `this.callTool()`, still reach it. In `codecall_only`, a tool a
 client or widget calls directly needs `visibleInListTools: true`.
 
+A tool name reaches the tool `tools/call` reaches by it: the tool with that exact name first, then one whose name
+differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`
+and describe name the other by its full name, `<app>.<tool>`, which is also how a script calls it.
+
 The plugin adds a `codecall` field to `@Tool`:
 
 ```ts

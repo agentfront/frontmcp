@@ -180,14 +180,15 @@ describe('ReviewRules on a call', () => {
     expect(rulesWith().reviewCall('users.list', { limit: 1 })).toEqual({ approvalCalls: [] });
   });
 
-  it('asks the tool lookup once per name', () => {
+  it('looks a tool up once per call', () => {
     const toolOf = jest.fn((name: string) => TOOLS[name]);
     const rules = new ReviewRules({ rules: codeCallReviewRulesSchema.parse({}), toolOf, hasApprovalChannel: true });
 
     rules.reviewCall('users.list', {});
-    rules.reviewCall('users.list', {});
-
     expect(toolOf).toHaveBeenCalledTimes(1);
+
+    rules.reviewCall('users.list', {});
+    expect(toolOf).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -35,6 +35,8 @@ function getResultText(result: CallToolResult): string {
 
 // Mock the SDK - the mock class accepts any args to match ToolContext constructor
 jest.mock('@frontmcp/sdk', () => ({
+  // Names are found as the SDK finds them
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,

@@ -15,6 +15,9 @@
 // `includeTools` filter hid a tool from search and let `callTool` run it. Both now go through
 // `toCodeCallPolicyTool`, and `includeTools` receives one object from `toToolFilterInfo`.
 
+import { lookupTool } from '@frontmcp/sdk';
+import { canonicalJson } from '@frontmcp/utils';
+
 import type {
   CodeCallFilterToolAnnotations,
   CodeCallFilterToolMetadata,
@@ -289,55 +292,29 @@ interface ResolvableEntry {
 }
 
 interface ToolResolutionScope {
-  tools: { getTools(includeHidden: boolean): ResolvableEntry[] };
-  providers: {
-    getRegistries(kind: string): Array<{
-      getApps(): Array<{ isRemote?: boolean; tools: { getTools(includeHidden: boolean): ResolvableEntry[] } }>;
-    }>;
-  };
+  tools?: { getTools(includeHidden: boolean): readonly ResolvableEntry[] };
+}
+
+/** The tool a name reaches, found as `tools/call` finds it, so the entry judged here is the one the call flow runs. */
+export function resolveCodeCallTool<T extends ResolvableEntry>(scope: unknown, name: string): T | undefined {
+  if (!(scope as ToolResolutionScope | undefined)?.tools) return undefined;
+  return lookupTool(scope as Parameters<typeof lookupTool>[0], name) as unknown as T | undefined;
 }
 
 /**
- * Resolve a tool name exactly as `call-tool.flow.ts` `findTool` does.
- *
- * MUST mirror that stage. The policy has to evaluate the same entry the flow will execute:
- * resolve more narrowly and legitimate remote-app tools get denied; resolve more loosely and
- * a tool reachable only through the flow's fallback escapes the policy entirely. Like the flow,
- * this matches a tool's declared aliases (`@Tool({ aliases })`) first, then its name or a
- * hyphen <-> underscore spelling of it (issue #408), each in the scope registry and then in
- * remote app registries, for tools whose subscription has not yet propagated.
+ * The name CodeCall calls each of the scope's tools by, and tells a caller to: its own name, or its full name
+ * `owner.name` where its own name reaches another tool (two apps with a tool of one name).
  */
-export function resolveCodeCallTool<T extends ResolvableEntry>(scope: unknown, name: string): T | undefined {
-  const otherSpelling = /[-_]/.test(name)
-    ? name.includes('_')
-      ? name.replace(/_/g, '-')
-      : name.replace(/-/g, '_')
-    : undefined;
-  const candidates = otherSpelling ? [name, otherSpelling] : [name];
-  const declaresAlias = (entry: ResolvableEntry) => entry.metadata?.aliases?.includes(name) === true;
-  const matches = (entry: ResolvableEntry) => candidates.includes(entry.fullName) || candidates.includes(entry.name);
-
-  return findResolvableTool<T>(scope, declaresAlias) ?? findResolvableTool<T>(scope, matches);
-}
-
-function findResolvableTool<T extends ResolvableEntry>(
-  scope: unknown,
-  matches: (entry: ResolvableEntry) => boolean,
-): T | undefined {
-  const typedScope = scope as ToolResolutionScope;
-  const local = typedScope.tools?.getTools(true)?.find(matches);
-  if (local) return local as T;
-
-  const registries = typedScope.providers?.getRegistries?.('AppRegistry') ?? [];
-  for (const registry of registries) {
-    for (const app of registry.getApps()) {
-      if (!app.isRemote) continue;
-      const remote = app.tools.getTools(true).find(matches);
-      if (remote) return remote as T;
-    }
+export function callNamesOf(scope: unknown): (entry: Pick<ResolvableEntry, 'name' | 'fullName'>) => string {
+  const answering = new Map<string, number>();
+  for (const { name, fullName } of (scope as ToolResolutionScope | undefined)?.tools?.getTools(true) ?? []) {
+    for (const answered of new Set([name, fullName])) answering.set(answered, (answering.get(answered) ?? 0) + 1);
   }
-
-  return undefined;
+  return (entry) => {
+    const { name, fullName } = entry;
+    const isShared = (answering.get(name) ?? 0) > 1;
+    return isShared && resolveCodeCallTool(scope, name) !== entry ? fullName : name;
+  };
 }
 
 /**
@@ -386,6 +363,14 @@ export function readCodeCallPolicyConfig(config: PolicyConfigReader): CodeCallPo
   };
 }
 
+/** What a decision about one tool depends on besides the tool. */
+export interface CodeCallAccessOptions {
+  /** The call is a `codecall.invoke`: the `directCalls` options apply too. */
+  directCall?: boolean;
+  /** The surface of the call CodeCall is serving (`getCallSurface()`): a tool it could not call is denied here too. */
+  surface?: string;
+}
+
 /**
  * Resolve a tool name and decide whether CodeCall may reach it.
  *
@@ -396,19 +381,25 @@ export function readCodeCallPolicyConfig(config: PolicyConfigReader): CodeCallPo
  *
  * An allow decision carries the resolved entry. Callers describe or run that entry rather than
  * looking the name up again, which could land on a different tool than the one judged.
- *
- * Pass `surface`, the surface of the call CodeCall is serving (`getCallSurface()`), so a
- * tool that caller could not call directly is denied here too.
  */
 export function checkCodeCallToolAccess<T extends CodeCallPolicyEntry = CodeCallPolicyEntry>(
   scope: unknown,
   config: PolicyConfigReader,
   name: string,
-  options: { directCall?: boolean; surface?: string } = {},
+  options: CodeCallAccessOptions = {},
 ): CodeCallToolAccess<T> {
   const entry = resolveCodeCallTool<T>(scope, name);
   if (!entry) return denyUnknownTool(name);
+  return judgeCodeCallTool(scope, config, entry, name, options);
+}
 
+function judgeCodeCallTool<T extends CodeCallPolicyEntry>(
+  scope: unknown,
+  config: PolicyConfigReader,
+  entry: T,
+  name: string,
+  options: CodeCallAccessOptions,
+): CodeCallToolAccess<T> {
   if (!isOfferedToCaller(entry.metadata?.availableWhen, options.surface)) {
     return deny(`Tool "${name}" is not offered on the caller's surface "${options.surface}"`);
   }
@@ -427,4 +418,26 @@ export function checkCodeCallToolAccess<T extends CodeCallPolicyEntry = CodeCall
   }
 
   return { allowed: true, entry };
+}
+
+/**
+ * Whether a decision made for `judged` holds for `found`, the tool the call flow found for the call: the same entry, or
+ * a new entry of that tool which the policy allows too and whose annotations, which the review reads, are the same. The
+ * entry changes between the two when a lazy app loads, or when a tool is registered or removed while a person is asked
+ * to approve the call.
+ */
+export function isJudgedTool(
+  scope: unknown,
+  config: PolicyConfigReader,
+  judged: CodeCallPolicyEntry,
+  found: CodeCallPolicyEntry,
+  options: CodeCallAccessOptions,
+): boolean {
+  if (found === judged) return true;
+  if (found.fullName !== judged.fullName) return false;
+  const annotationsOf = ({ metadata }: CodeCallPolicyEntry) => canonicalJson(metadata?.annotations ?? {});
+  return (
+    judgeCodeCallTool(scope, config, found, found.name, options).allowed &&
+    annotationsOf(found) === annotationsOf(judged)
+  );
 }

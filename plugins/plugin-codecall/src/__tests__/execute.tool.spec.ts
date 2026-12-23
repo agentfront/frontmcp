@@ -9,6 +9,8 @@ import ExecuteTool from '../tools/execute.tool';
 
 // Mock the SDK - ToolContext with dependency injection
 jest.mock('@frontmcp/sdk', () => ({
+  // Names are found as the SDK finds them
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
@@ -946,17 +948,13 @@ describe('ExecuteTool', () => {
     it('should return undefined when getTools throws', async () => {
       const { tool, mockEnclave } = createExecuteTool();
 
-      // The run starts from the tools listed when it begins; the registry fails while the script runs
-      tool.scope.tools.getTools = jest
-        .fn()
-        .mockReturnValueOnce([])
-        .mockImplementation(() => {
-          throw new Error('Registry unavailable');
-        });
-
       let capturedEnv: any;
       mockEnclave.execute.mockImplementation(async (_script: string, env: unknown) => {
         capturedEnv = env;
+        // The run starts from the tools listed when it begins; the registry fails while the script runs
+        tool.scope.tools.getTools = jest.fn(() => {
+          throw new Error('Registry unavailable');
+        });
         return {
           success: true,
           result: capturedEnv.getTool('any:tool'),

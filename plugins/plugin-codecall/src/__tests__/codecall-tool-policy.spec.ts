@@ -10,9 +10,12 @@ import type { ScopeEntry, ToolEntry } from '@frontmcp/sdk';
 
 import type { CodeCallToolMetadata, IncludeToolsFilterToolInfo } from '../codecall.types';
 import {
+  callNamesOf,
   checkCodeCallToolAccess,
   checkDirectCallPolicy,
   codeCallAppIdOf,
+  isJudgedTool,
+  resolveCodeCallTool,
   toCodeCallPolicyTool,
 } from '../security/codecall-tool-policy';
 import { ToolSearchService } from '../services/tool-search.service';
@@ -271,6 +274,64 @@ describe('CodeCall tool policy subject (GHSA-6w3j-82v5-6qrr)', () => {
       appId: 'crm',
       hidden: true,
     });
+  });
+});
+
+describe('The tool a name reaches', () => {
+  const dashed = appEntry('daily-report');
+  const underscored = appEntry('daily_report');
+
+  it.each([
+    ['daily-report', [dashed, underscored], dashed],
+    ['daily_report', [dashed, underscored], underscored],
+    ['crm:daily_report', [dashed, underscored], underscored],
+    ['daily_report', [dashed], dashed],
+    ['weekly_report', [dashed, underscored], undefined],
+  ])('%s reaches its exact name first, then its other spelling', (name, entries, reached) => {
+    expect(resolveCodeCallTool(scopeWith(entries), name)).toBe(reached);
+  });
+
+  it('reaches nothing in a scope that has no tools yet', () => {
+    expect(resolveCodeCallTool({}, 'daily-report')).toBeUndefined();
+    expect(callNamesOf(undefined)(dashed)).toBe('daily-report');
+  });
+
+  it('is named by its own name, and by its full name where another tool answers to its own', () => {
+    const invoices = appEntry('summary', { appId: 'billing' });
+    const tickets = appEntry('summary', { appId: 'support' });
+    const nameOf = callNamesOf(scopeWith([invoices, tickets, dashed, underscored]));
+
+    expect([invoices, tickets, dashed, underscored].map(nameOf)).toEqual([
+      'summary',
+      'support:summary',
+      'daily-report',
+      'daily_report',
+    ]);
+  });
+});
+
+describe('A decision made for one entry of a tool', () => {
+  const judged = appEntry('summary', { annotations: { readOnlyHint: true, openWorldHint: false } });
+  const holdsFor = (found: AppEntry, options = {}, values: Record<string, unknown> = {}) =>
+    isJudgedTool(scopeWith([found]), configReader(values), judged, found, options);
+
+  it('holds for that entry', () => {
+    expect(holdsFor(judged)).toBe(true);
+  });
+
+  it('holds for a new entry of the tool, such as one a lazy app loaded, that the policy allows with the same annotations', () => {
+    expect(holdsFor(appEntry('summary', { annotations: { openWorldHint: false, readOnlyHint: true } }))).toBe(true);
+  });
+
+  it("does not hold for another app's tool, an entry with other annotations, or one the policy or directCalls leaves out", () => {
+    const sameAnnotations = { annotations: judged.metadata.annotations };
+    const optedOut = appEntry('summary', { ...sameAnnotations, codecall: { enabledInCodeCall: false } });
+    const directCalls = { enabled: true, allowedTools: ['other'] };
+
+    expect(holdsFor(appEntry('summary', { ...sameAnnotations, appId: 'support' }))).toBe(false);
+    expect(holdsFor(appEntry('summary'))).toBe(false);
+    expect(holdsFor(optedOut)).toBe(false);
+    expect(holdsFor(appEntry('summary', sameAnnotations), { directCall: true }, { directCalls })).toBe(false);
   });
 });
 

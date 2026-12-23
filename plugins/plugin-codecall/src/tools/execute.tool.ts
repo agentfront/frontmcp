@@ -80,9 +80,11 @@ import { traceOf } from '../runs/run-trace';
 import {
   asCodeCallDispatch,
   assertNotSelfReference,
+  callNamesOf,
   checkCodeCallToolAccess,
   checkCodeCallToolPolicy,
   isBlockedSelfReference,
+  isJudgedTool,
   readCodeCallPolicyConfig,
   resolveCodeCallTool,
   toCodeCallPolicyTool,
@@ -760,7 +762,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
   private approvalSubjectOf(pending: PendingApproval, script: string): ApprovalSubject {
     const access = pending.call && this.checkToolPolicy(pending.call.toolName, getCallSurface());
     if (!access?.allowed) return { script };
-    return { script, tool: { name: access.entry.name, inputSchema: access.entry.getInputJsonSchema?.() ?? null } };
+    return {
+      script,
+      tool: { name: callNamesOf(this.scope)(access.entry), inputSchema: access.entry.getInputJsonSchema?.() ?? null },
+    };
   }
 
   /** A stopped run nobody can be asked about: it waits for the Approval plugin where that is installed, else `denied`. */
@@ -925,6 +930,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const allowedToolSet = allowedTools ? new Set(allowedTools) : null;
     // `getTool` answers synchronously, so the tools the caller's authorities or `enabled` withhold are judged now.
     const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
+    const callNameOf = callNamesOf(this.scope);
 
     const environment: CodeCallVmEnvironment = {
       callTool: async <TInput, TResult>(
@@ -999,11 +1005,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
         let enteredTool = false;
 
         try {
-          // Build MCP-compatible CallToolRequest
+          // Build MCP-compatible CallToolRequest, naming the entry the policy judged, not the script's spelling of it
           const request = {
             method: 'tools/call' as const,
             params: {
-              name,
+              name: callNameOf(decision.entry),
               arguments: toolInput as Record<string, unknown>,
             },
           };
@@ -1011,22 +1017,26 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // Build context with auth info and the caller's surface, marked as CodeCall's own call,
           // which may reach a tool CodeCall hides from a client's direct tools/call, and with its idempotency key
           const ctx = withCallIdempotencyKey(
-            asCodeCallDispatch({
-              authInfo: this.authInfo,
-              surface: callerSurface,
-              ...budgetedCall?.dispatch,
-              // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
-              beforeExecute: async () => {
-                if (stoppedFor === undefined) await budgetedCall?.dispatch.beforeExecute();
-                // Another call stopped the run while this one waited in its flow: it fails as the entry check fails
-                if (stoppedFor !== undefined) {
-                  await budgetedCall?.cancel();
-                  markStopped(call);
-                  throw stoppedFor.signal;
-                }
-                enteredTool = true;
+            asCodeCallDispatch(
+              {
+                authInfo: this.authInfo,
+                surface: callerSurface,
+                ...budgetedCall?.dispatch,
+                // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
+                beforeExecute: async () => {
+                  if (stoppedFor === undefined) await budgetedCall?.dispatch.beforeExecute();
+                  // Another call stopped the run while this one waited in its flow: it fails as the entry check fails
+                  if (stoppedFor !== undefined) {
+                    await budgetedCall?.cancel();
+                    markStopped(call);
+                    throw stoppedFor.signal;
+                  }
+                  enteredTool = true;
+                },
               },
-            }),
+              (found) =>
+                isJudgedTool(this.scope, this.get(CodeCallConfig), decision.entry, found, { surface: callerSurface }),
+            ),
             this.scriptRunId,
             call,
           );
@@ -1133,7 +1143,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
           }
 
           return toPlainJson<CodeCallToolDescription>({
-            name: tool.name,
+            name: callNameOf(tool),
             description: tool.metadata?.description,
             inputSchema: tool.getInputJsonSchema?.() ?? null,
             outputSchema: tool.getOutputJsonSchema?.() ?? null,

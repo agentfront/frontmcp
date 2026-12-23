@@ -99,6 +99,8 @@ export class ReviewRules {
   /** The rules over one call, with the arguments it really has; a `keep` or `recall` reaches no tool. */
   reviewCall(toolName: string, args: unknown): RulesVerdict {
     if (isKeptValueCall(toolName)) return { approvalCalls: [] };
+    // The tool this call runs, which may have been replaced since the script was reviewed
+    this.tools.delete(toolName);
     const unavailable = this.unavailableFindings([{ toolName }]);
     if (unavailable.length > 0) return this.denial(unavailable);
     const noChannel = this.noApprovalChannelFindings([{ toolName }]);

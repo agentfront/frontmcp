@@ -1,6 +1,6 @@
 // file: plugins/plugin-codecall/src/security/codecall-dispatch.ts
 
-import { getRunningTool } from '@frontmcp/sdk';
+import { getRunningTool, type ToolEntry } from '@frontmcp/sdk';
 
 /**
  * Marks the call context of a `tools:call-tool` run that CodeCall itself dispatched
@@ -8,12 +8,27 @@ import { getRunningTool } from '@frontmcp/sdk';
  */
 const CODECALL_DISPATCH = Symbol('frontmcp.codecall.dispatch');
 
+/** Whether the tool the call flow found is the one CodeCall judged for the call (see `isJudgedTool`). */
+export type IsJudgedTool = (found: ToolEntry) => boolean;
+
+interface CodeCallDispatchMarks {
+  internalCall?: unknown;
+  [CODECALL_DISPATCH]?: IsJudgedTool;
+}
+
 /**
- * The call context CodeCall passes to `tools:call-tool`, marked as CodeCall's own dispatch. The mark
- * is not enumerable, so it never shows up when the context is logged or serialized.
+ * The call context CodeCall passes to `tools:call-tool`, marked as CodeCall's own dispatch of the tool `isJudged`
+ * recognizes. The mark is not enumerable, so it never shows up when the context is logged or serialized.
  */
-export function asCodeCallDispatch<T extends object>(ctx: T): T {
-  return Object.defineProperty(ctx, CODECALL_DISPATCH, { value: true, enumerable: false });
+export function asCodeCallDispatch<T extends object>(ctx: T, isJudged: IsJudgedTool): T {
+  return Object.defineProperty(ctx, CODECALL_DISPATCH, { value: isJudged, enumerable: false });
+}
+
+/** Whether CodeCall dispatched the call for another tool than `found`; false for a call that is not CodeCall's own. */
+export function isDispatchedForAnotherTool(ctx: unknown, found: ToolEntry): boolean {
+  if (typeof ctx !== 'object' || ctx === null) return false;
+  const isJudged = (ctx as CodeCallDispatchMarks)[CODECALL_DISPATCH];
+  return isJudged !== undefined && !isJudged(found);
 }
 
 /**
@@ -25,6 +40,6 @@ export function asCodeCallDispatch<T extends object>(ctx: T): T {
 export function isInProcessDispatch(ctx: unknown): boolean {
   if (getRunningTool()) return true;
   if (typeof ctx !== 'object' || ctx === null) return false;
-  const marks = ctx as { internalCall?: unknown; [CODECALL_DISPATCH]?: unknown };
-  return marks[CODECALL_DISPATCH] === true || marks.internalCall === true;
+  const marks = ctx as CodeCallDispatchMarks;
+  return marks[CODECALL_DISPATCH] !== undefined || marks.internalCall === true;
 }

@@ -423,6 +423,31 @@ describe('createRunReview', () => {
     });
   });
 
+  it('names each tool to the reviewers as a script calls it, by its full name where two tools share a name', async () => {
+    const factories = fakeFactories();
+    const reviewer = async (): Promise<ReviewDecision> => ({ decision: 'allow' });
+    const service = new CodeCallReviewService(reviewOptions({ rules: false, reviewer }), async () => factories);
+    const summaryOf = (app: string) => ({
+      name: 'summary',
+      fullName: `${app}.summary`,
+      metadata: { description: `Summary of ${app}` },
+    });
+    const entries = [summaryOf('billing'), summaryOf('support')];
+    const tools = { getTools: () => entries };
+    const caller = callerWith({ scope: { tools } as unknown as RunReviewCaller['scope'] });
+
+    const review = await createRunReview(service, caller, 'h');
+    await review.pre({ phase: 'script', code: 'return 1;', analysis: closeInput.analysis });
+
+    expect(factories.functionReviewer).toHaveBeenCalledWith(reviewer, {
+      policy: '',
+      tools: [
+        { name: 'summary', description: 'Summary of billing' },
+        { name: 'support.summary', description: 'Summary of support' },
+      ],
+    });
+  });
+
   it('passes the hooks the session, the signed-in subject and the surface', () => {
     const verified = { tryGetContext: () => ({ verifiedSessionId: 's-1' }) };
 

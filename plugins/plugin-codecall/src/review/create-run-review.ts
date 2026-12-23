@@ -8,6 +8,7 @@ import type CodeCallConfig from '../providers/code-call.config';
 import { argumentsHashOf, reachedTool, type RunJournal } from '../runs/run-journal';
 import type { CodeCallJournalEntry } from '../runs/run-record.types';
 import {
+  callNamesOf,
   checkCodeCallToolAccess,
   checkCodeCallToolPolicy,
   readCodeCallPolicyConfig,
@@ -67,12 +68,13 @@ function approvalContextOf(authInfo: unknown): { type: string; identifier: strin
 /** The tools any script may call, as the server's reviewers read them: names and descriptions. */
 function reviewerToolsOf(caller: RunReviewCaller): ReviewerTool[] {
   const policyConfig = readCodeCallPolicyConfig(caller.config);
+  const callNameOf = callNamesOf(caller.scope);
   return caller.scope.tools
     .getTools(true)
     .filter(
       (tool) => checkCodeCallToolPolicy(toCodeCallPolicyTool(tool, undefined, caller.scope), policyConfig).allowed,
     )
-    .map((tool) => ({ name: tool.name, description: tool.metadata.description ?? '' }));
+    .map((tool) => ({ name: callNameOf(tool), description: tool.metadata.description ?? '' }));
 }
 
 /** The approvals people granted this caller for this script, which the review and the budgets read. */

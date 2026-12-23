@@ -21,7 +21,13 @@ import { invocationScriptOf, reviewInvocation } from '../review/review-invocatio
 import { reviewResultOf, type CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import type { PendingApproval } from '../review/run-review';
-import { asCodeCallDispatch, checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
+import {
+  asCodeCallDispatch,
+  callNamesOf,
+  checkCodeCallToolAccess,
+  isBlockedSelfReference,
+  isJudgedTool,
+} from '../security';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import {
   invokeToolDescription,
@@ -114,10 +120,9 @@ export default class InvokeTool extends ToolContext {
     // tool into an existence oracle for the tools the policy hides from codecall.search.
     // CodeCall acts for the client that called this tool: that call's surface applies to the target.
     const surface = getCallSurface();
-    const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), toolName, {
-      directCall: true,
-      surface,
-    });
+    const config = this.get(CodeCallConfig);
+    const access = { directCall: true, surface };
+    const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, config, toolName, access);
     if (!decision.allowed) {
       // The real reason is audited server-side even though the response deliberately does not
       // carry it -- the generic message above is what keeps this from being an existence oracle.
@@ -125,10 +130,11 @@ export default class InvokeTool extends ToolContext {
       return buildErrorResult(`Tool "${toolName}" is not available. Use codecall.search to discover available tools.`);
     }
 
+    const callName = callNamesOf(this.scope)(decision.entry);
     const reviewService = this.tryGet(CodeCallReviewService);
     const subject: ApprovalSubject = {
       script: invocationScriptOf(toolName, toolInput),
-      tool: { name: decision.entry.name, inputSchema: decision.entry.getInputJsonSchema?.() ?? null },
+      tool: { name: callName, inputSchema: decision.entry.getInputJsonSchema?.() ?? null },
     };
     const budgets = this.budgetsFor(toolName, toolInput, reviewService);
     const budgetRefusal = budgets && (await this.budgetRefusal(budgets, toolName, toolInput, subject));
@@ -145,10 +151,11 @@ export default class InvokeTool extends ToolContext {
 
     // Execute through the flow system - returns standard CallToolResult
     // Flow handles: findTool, validation, quota, middleware, execution, error formatting
+    // The request names the entry the policy judged, not the caller's spelling of it
     const request = {
       method: 'tools/call' as const,
       params: {
-        name: toolName,
+        name: callName,
         arguments: toolInput,
       },
     };
@@ -156,11 +163,14 @@ export default class InvokeTool extends ToolContext {
     const budgetedCall = budgets?.meter.startCall({ toolName, args: toolInput, callIndex: 0 });
     // The caller's surface goes along, so the flow judges the target for that caller as well. Marked as
     // CodeCall's own call, which may reach a tool CodeCall hides from a client's direct tools/call.
-    const ctx = asCodeCallDispatch({
-      authInfo: this.authInfo,
-      surface,
-      ...budgetedCall?.dispatch,
-    });
+    const ctx = asCodeCallDispatch(
+      {
+        authInfo: this.authInfo,
+        surface,
+        ...budgetedCall?.dispatch,
+      },
+      (found) => isJudgedTool(this.scope, config, decision.entry, found, access),
+    );
 
     // runFlow returns CallToolResult directly - no transformation needed
     const result = await this.scope

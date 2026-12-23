@@ -17,6 +17,8 @@ import EnclaveService from '../services/enclave.service';
 import ExecuteTool from '../tools/execute.tool';
 
 jest.mock('@frontmcp/sdk', () => ({
+  // Names are found as the SDK finds them
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
@@ -239,7 +241,7 @@ describe('ExecuteTool — execution-time tool access control (GHSA-6w3j-82v5-6qr
     // itself: the denial has to be the blocked namespace, not the unknown-tool fallback that
     // a broken alias resolution would produce.
     const decision = checkCodeCallToolAccess(
-      { tools: { getTools: () => [{ name: 'wipeConfig', fullName: 'system:wipeConfig' }] } },
+      { tools: { getTools: () => [{ name: 'wipeConfig', fullName: 'system:wipeConfig', metadata: {} }] } },
       { get: (key: string) => (key === 'mode' ? 'codecall_only' : undefined) },
       'wipeConfig',
     );

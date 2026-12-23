@@ -46,7 +46,7 @@ import { markCallStage } from './runs/call-stage';
 import { CodeCallRunStore } from './runs/run-record.store';
 import { CodeCallRunStoreToken } from './runs/run-record.types';
 import { storeSecretFromEnv } from './runs/stored-keys';
-import { codeCallAppIdOf, isInProcessDispatch } from './security';
+import { codeCallAppIdOf, isDispatchedForAnotherTool, isInProcessDispatch } from './security';
 import { ToolSearchService } from './services';
 import { AuditLoggerService, type AuditEvent } from './services/audit-logger.service';
 import EnclaveService from './services/enclave.service';
@@ -394,6 +394,18 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
     if (isInProcessDispatch(callContextOf(flowCtx))) return;
 
     this.getLogger().verbose('refused a direct tools/call of a tool CodeCall hides', { tool: tool.fullName });
+    throw new ToolNotFoundError(flowCtx.state.input?.name ?? tool.name);
+  }
+
+  /**
+   * Refuse a call of CodeCall's own when the call flow found another tool than the one CodeCall judged for it, as when
+   * the tool was replaced while a person was asked to approve the call. The same call sent again is judged anew.
+   */
+  @ToolHook.Did('findTool', { priority: 10, appliesTo: 'uncovered-apps' })
+  async refuseToolNotJudged(flowCtx: FlowCtxOf<'tools:call-tool'>) {
+    const { tool } = flowCtx.state;
+    if (!tool || !isDispatchedForAnotherTool(callContextOf(flowCtx), tool)) return;
+    this.getLogger().warn('refused a call CodeCall judged for another tool', { tool: tool.fullName });
     throw new ToolNotFoundError(flowCtx.state.input?.name ?? tool.name);
   }
 

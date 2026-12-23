@@ -8,6 +8,8 @@ import SearchTool from '../tools/search.tool';
 
 // Mock the SDK
 jest.mock('@frontmcp/sdk', () => ({
+  // Names are found as the SDK finds them
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
   // Every tool is on: these specs set no `enabled`.

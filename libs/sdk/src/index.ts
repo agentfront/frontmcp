@@ -806,6 +806,9 @@ export type { JobAttemptOutcome, JobAttemptWorkflowStep, JobRunRecorder } from '
 export { isEntryGatedBy } from './hooks/hook-coverage';
 export type { HookGatedEntry } from './hooks/hook-coverage';
 
+// The tool a name reaches, as tools/call finds it
+export { lookupTool } from './common/utils/tool-lookup.utils';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Built-in Plugins
 // ─────────────────────────────────────────────────────────────────────────────
