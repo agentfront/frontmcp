@@ -1,5 +1,5 @@
 import { z } from '@frontmcp/lazy-zod';
-import { createSafeRegExp, safeTest } from '@frontmcp/utils';
+import { createSafeRegExp } from '@frontmcp/utils';
 
 type Json = Record<string, unknown>;
 
@@ -483,7 +483,7 @@ function patternsOf(checked: Json): RegExp[] {
 }
 
 function matchesOneOf(patterns: RegExp[], name: string): boolean {
-  return patterns.some((pattern) => safeTest(pattern, name) === true);
+  return patterns.some((pattern) => pattern.test(name));
 }
 
 function withProperties(declared: Json, names: string[], schemaOf: (name: string) => unknown): Json {

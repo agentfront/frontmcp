@@ -237,6 +237,17 @@ describe('the body of a request', () => {
       expect([sentFiles[0].name, sentFiles[0].type]).toEqual(['1.txt', 'text/csv']);
     });
 
+    it.each([{}, { style: 'form' }])('sends the headers an encoding with %j gives a list of files', async (style) => {
+      const headers = { 'x-part': { schema: { const: 'raw' } } };
+      const { sent } = await call(
+        { mediaType: 'multipart/form-data', encoding: { extra: { ...style, headers } } },
+        { title: 'a' },
+        { bodyMapper: () => ({ extra: [new Blob(['one']), new Blob(['two'])] }) },
+      );
+
+      expect(sent.body.toString().match(/^x-part: raw\r$/gim) ?? []).toHaveLength(2);
+    });
+
     it.each<[string, () => unknown]>([
       ['an ArrayBuffer', () => new Uint8Array([1, 2, 3]).buffer],
       ['a DataView', () => new DataView(new Uint8Array([0, 1, 2, 3, 0]).buffer, 1, 3)],

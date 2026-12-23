@@ -24,6 +24,7 @@ interface FieldEncoding {
   explode?: boolean;
   allowReserved?: boolean;
   contentType?: string;
+  headers?: object;
 }
 
 /**
@@ -61,14 +62,15 @@ export function formFieldsOf(
 
 /**
  * The Encoding Object of each field of a multipart body that is a list with a file. The library sends the items of a list
- * as parts of their own only where the field has one, and refuses one with a style, which is for texts.
+ * as parts of their own only where the field has one, and refuses one with a style, which is for texts. Of that one the
+ * headers stay: beside a style, the `contentType` does not count.
  */
 export function encodingOfFileLists(form: FormEncoding, fields: Record<string, unknown> = {}): Record<string, object> {
   const lists = Object.keys(fields).filter((name) => holdsFile(fields[name]));
   return Object.fromEntries(
     lists.map((name) => {
       const encoding = encodingOf(form, name);
-      return [name, encoding && !isStyled(encoding) ? encoding : {}];
+      return [name, encoding && isStyled(encoding) ? { headers: encoding.headers } : (encoding ?? {})];
     }),
   );
 }

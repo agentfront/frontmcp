@@ -202,6 +202,14 @@ describe('compileSchemaCheck', () => {
     expect(checkValue(check, { b: 'x' }).ok).toBe(false);
   });
 
+  it('matches a required name of any length with the patterns of property names', () => {
+    const name = 'x'.repeat(50_001);
+    const schema = { patternProperties: { '^x': {} }, additionalProperties: false, required: [name] };
+
+    expect(accepts(schema, { [name]: 1 })).toBe(true);
+    expect(accepts(schema, {})).toBe(false);
+  });
+
   it('leaves out such a pattern of property names too, with the names it decides about', () => {
     const schema = { patternProperties: { '^(a+)+$': {}, '^b': {} }, additionalProperties: false, required: ['ab'] };
 
