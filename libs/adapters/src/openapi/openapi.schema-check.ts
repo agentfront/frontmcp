@@ -417,11 +417,17 @@ export function declaredPropertyNames(document: unknown, schema: unknown): strin
   );
 }
 
-/** Whether a type that a schema of the document, or one it applies to the same value, names is a list or an object. */
-export function takesSeveralValues(document: unknown, schema: unknown): boolean {
-  return [...schemasOfSameValue(document, schema)].some(({ type }) =>
-    [type].flat().some((name) => name === 'array' || name === 'object'),
+/** The schema of a property, from every schema that describes the same object. */
+export function declaredProperty(document: unknown, schema: unknown, name: string): unknown {
+  const schemas = [...schemasOfSameValue(document, schema)].flatMap(({ properties }) =>
+    isRecord(properties) && Object.hasOwn(properties, name) ? [properties[name]] : [],
   );
+  return schemas.length === 1 ? schemas[0] : { allOf: schemas };
+}
+
+/** Whether a schema of the document, or one it applies to the same value, names the type. */
+export function takesType(document: unknown, schema: unknown, type: 'array' | 'object'): boolean {
+  return [...schemasOfSameValue(document, schema)].some((part) => [part['type']].flat().includes(type));
 }
 
 /** The defaults that a schema of the document, and those it applies to the same value, give. */

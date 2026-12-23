@@ -1,5 +1,4 @@
 import { type McpOpenAPITool } from 'mcp-from-openapi';
-import { wireMethod } from 'openapi-spec';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
@@ -7,6 +6,9 @@ import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@fro
 
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
+import { buildRequestHead } from './openapi.request';
+import { encodeBody, withBody } from './openapi.request-body';
+import { requestErrorOf, withoutUserInfo } from './openapi.request-url';
 import { checkValue, compileSchemaCheck } from './openapi.schema-check';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
@@ -16,7 +18,7 @@ import type {
   OpenApiAdapterOptions,
   PostToolTransformContext,
 } from './openapi.types';
-import { applyAdditionalHeaders, buildRequest, parseResponse } from './openapi.utils';
+import { applyAdditionalHeaders, parseResponse } from './openapi.utils';
 
 /** JSON Schema type from Zod v4 */
 type JsonSchema = JSONSchema.JSONSchema;
@@ -169,10 +171,10 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     });
 
     // 3. Build request from mapper (now uses injectedInput)
-    const request = buildRequest(openapiTool, injectedInput, security, options.baseUrl, {
+    const { rawBody, ...request } = buildRequestHead(openapiTool, injectedInput, security, options.baseUrl, {
       allowPathSlashes: options.allowPathSlashes,
     });
-    const { url, headers, body: requestBody } = request;
+    const { url, method, headers } = request;
 
     // 4. Apply additional headers
     applyAdditionalHeaders(headers, options.additionalHeaders);
@@ -198,53 +200,34 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     assertRequestHasCredential(openapiTool, url, headers);
 
     // 6. Apply custom body mapper with error handling
-    let finalBody = requestBody;
-    if (options.bodyMapper && requestBody) {
+    let finalBody = rawBody;
+    if (options.bodyMapper && rawBody !== undefined) {
       try {
-        finalBody = options.bodyMapper(ctx, requestBody);
+        finalBody = options.bodyMapper(ctx, rawBody);
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : String(err);
         throw new Error(`bodyMapper failed for tool '${openapiTool.name}': ${errorMessage}`, { cause: err });
       }
     }
 
-    // 7. Set content-type if we have a body
-    if (finalBody && !headers.has('content-type')) {
-      headers.set('content-type', 'application/json');
+    // 7. Serialize the body in the operation's media type, and check the size of what is sent (10MB default)
+    const body = await encodeBody(withBody(openapiTool, request, finalBody));
+    const maxRequestSize = options.maxRequestSize ?? DEFAULT_MAX_REQUEST_SIZE;
+    const requestSize = typeof body === 'string' ? new TextEncoder().encode(body).byteLength : (body?.byteLength ?? 0);
+    if (requestSize > maxRequestSize) {
+      throw new Error(`Request body size (${requestSize} bytes) exceeds maximum allowed (${maxRequestSize} bytes)`);
     }
 
-    // 8. Serialize body and check size limit
-    let serializedBody: string | undefined;
-    if (finalBody) {
-      try {
-        serializedBody = JSON.stringify(finalBody);
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : String(err);
-        throw new Error(
-          `Failed to serialize request body for tool '${openapiTool.name}': ${errorMessage}. ` +
-            `Body may contain circular references, BigInt, or non-serializable values.`,
-          { cause: err },
-        );
-      }
-      // Check request body size limit (10MB default)
-      const maxRequestSize = options.maxRequestSize ?? DEFAULT_MAX_REQUEST_SIZE;
-      if (serializedBody.length > maxRequestSize) {
-        throw new Error(
-          `Request body size (${serializedBody.length} bytes) exceeds maximum allowed (${maxRequestSize} bytes)`,
-        );
-      }
-    }
-
-    // 9. Execute request with timeout
+    // 8. Execute request with timeout
     const requestTimeout = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), requestTimeout);
 
     try {
       const response = await fetch(url, {
-        method: wireMethod(openapiTool.metadata.method),
+        method,
         headers,
-        body: serializedBody,
+        body,
         signal: controller.signal,
         // SECURITY (GHSA-qh67-4345-cw2q): never auto-follow redirects. `fetch` defaults to
         // `redirect: 'follow'`, which re-sends the request to a destination the UPSTREAM
@@ -278,10 +261,10 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
         };
       }
 
-      // 10. Parse response (returns structured OpenApiResponse)
+      // 9. Parse response (returns structured OpenApiResponse)
       const apiResponse = await parseResponse(response, { maxResponseSize: options.maxResponseSize });
 
-      // 11. Apply post-tool output transform if configured
+      // 10. Apply post-tool output transform if configured
       let transformedData = apiResponse.data;
       if (postToolTransform) {
         const transformCtx: PostToolTransformContext = {
@@ -312,7 +295,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
         }
       }
 
-      // 12. Convert non-ok responses to MCP error format: the status, error and body as text, and
+      // 11. Convert non-ok responses to MCP error format: the status, error and body as text, and
       // `_meta: { code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }`
       if (!apiResponse.ok) {
         return {
@@ -331,7 +314,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
         };
       }
 
-      // 13. Return successful response with status
+      // 12. Return successful response with status
       return {
         status: apiResponse.status,
         ok: true,
@@ -342,30 +325,32 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
         const timeoutError = new Error(`Request timeout after ${requestTimeout}ms for tool '${openapiTool.name}'`);
         logger.error(`[${openapiTool.name}] API request timeout`, {
           timeout: requestTimeout,
-          url: urlWithoutQuery(url),
-          method: wireMethod(openapiTool.metadata.method),
+          url: urlForLogs(url),
+          method,
         });
         throw timeoutError;
       }
       // Log all other API request errors
+      const failure = requestErrorOf(err, url);
       logger.error(`[${openapiTool.name}] API request failed`, {
-        url: urlWithoutQuery(url),
-        method: wireMethod(openapiTool.metadata.method),
-        error: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : err,
+        url: urlForLogs(url),
+        method,
+        error:
+          failure instanceof Error ? { name: failure.name, message: failure.message, stack: failure.stack } : failure,
       });
-      throw err;
+      throw failure;
     } finally {
       clearTimeout(timeoutId);
     }
   });
 }
 
-/** The request URL without its query string and fragment, which can carry a credential, for logs. */
-function urlWithoutQuery(url: string): string {
+/** The request URL without what can carry a credential: a user name and a password, its query string and its fragment. */
+function urlForLogs(url: string): string {
   const queryStart = url.indexOf('?');
   const fragmentStart = url.indexOf('#');
   const cutPoints = [queryStart, fragmentStart].filter((index) => index !== -1);
-  return cutPoints.length === 0 ? url : url.slice(0, Math.min(...cutPoints));
+  return withoutUserInfo(cutPoints.length === 0 ? url : url.slice(0, Math.min(...cutPoints)));
 }
 
 /** Default timeout for transform injection: 5 seconds */

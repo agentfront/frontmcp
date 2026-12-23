@@ -11,6 +11,7 @@ import {
   BUNDLE_URL,
   BundleSigner,
   BundleTokenIssuer,
+  PAYMENT_ACTIONS,
   type BillingSkillId,
 } from './helpers/managed-bundles';
 import { ManagedInternet } from './helpers/managed-internet';
@@ -93,6 +94,23 @@ describe('a managed edge Worker on workerd', () => {
       }),
     ]);
     expect(result.text).not.toContain(billingToken);
+  });
+
+  it('sends the body of an action in the media type of its operation', async () => {
+    const input = { note: 'Pens & ink', invoices: ['inv_1', 'inv_2'] };
+    for (const actionId of Object.keys(PAYMENT_ACTIONS)) {
+      expect((await worker.callTool('execute_action', { actionId, input })).isError).toBe(false);
+    }
+
+    const [byForm, byMultipart] = internet.requestsTo(`${BILLING_API_URL}/v1/payments`);
+    expect(byForm.contentType).toBe(PAYMENT_ACTIONS.payByForm);
+    expect(byForm.body).toBe('note=Pens+%26+ink&invoices=inv_1&invoices=inv_2');
+    const headers = { 'content-type': byMultipart.contentType ?? '' };
+    const form = await new Response(byMultipart.body, { headers }).formData();
+    expect([...form.entries()]).toEqual([
+      ['note', 'Pens & ink'],
+      ['invoices', '["inv_1","inv_2"]'],
+    ]);
   });
 
   describe("managed.confirm: { methods: ['DELETE'] }, on a Worker that can't enable elicitation", () => {

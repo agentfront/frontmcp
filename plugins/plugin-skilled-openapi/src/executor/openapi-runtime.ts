@@ -3,7 +3,7 @@
 // Thin runtime wrapper around `@frontmcp/adapters/openapi`'s `buildRequest`
 // and `parseResponse`. We DO NOT reinvent path interpolation, header injection
 // defenses, body building, or response parsing — those exist in the adapter
-// and are battle-tested.
+// and in `mcp-from-openapi`, whose request builder it uses.
 //
 // What this module adds on top of the adapter:
 //   1. Projection from our `OperationDescriptor` to the upstream `McpOpenAPITool`
@@ -17,6 +17,7 @@
 
 import {
   buildRequest,
+  encodeBody,
   parseResponse,
   type HTTPMethod,
   type McpOpenAPITool,
@@ -279,17 +280,12 @@ async function sendOperation(
     }
   }
 
-  // The body is sent JSON-serialized below. Label it: a string body with no content-type goes out
-  // as `text/plain;charset=UTF-8`, which a JSON API rejects or misreads. A content-type the
-  // request already carries (a `header` mapper) is kept, as the OpenAPI adapter does.
-  let body: string | undefined;
+  // Text or bytes: the clients below send nothing else, and a form's boundary is then in its content type.
+  let body: string | Uint8Array<ArrayBuffer> | undefined;
   try {
-    body = req.body !== undefined ? JSON.stringify(req.body) : undefined;
+    body = await encodeBody(req);
   } catch (e) {
     return failure(0, `request body serialization failed: ${(e as Error).message}`);
-  }
-  if (body !== undefined && !req.headers.has('content-type')) {
-    req.headers.set('content-type', 'application/json');
   }
 
   let fetchImpl: typeof fetch | PinnedFetch;
@@ -322,7 +318,7 @@ async function sendOperation(
 
     try {
       const response = await fetchImpl(req.url, {
-        method: entry.op.httpMethod,
+        method: req.method,
         headers: req.headers,
         body,
         signal: requestSignal,

@@ -76,7 +76,7 @@ A header the HTTP client, a credential or a proxy sets (`Accept`, `Content-Type`
 a `readOnly` property. Each property of an object body is an input of its own, but a body that takes properties it
 doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`), or whose properties are all
 `readOnly`, is one `body` input, sent as the request body. A parameter defined with `content` (a media type instead of
-a `schema`) takes the media type's schema, and with a JSON media type its value is sent as its JSON text. An operation
+a `schema`) takes the media type's schema, and its value is sent in that media type (see "Requests"). An operation
 whose security can't be satisfied (every requirement names a scheme that isn't defined or can't be sent) makes no tool.
 Up to 1.12.2 those headers and `readOnly` properties were inputs, an open object body was split into the properties it
 names, and a `content` parameter was a string the model wrote as JSON.
@@ -470,10 +470,11 @@ FrontMCP's secure defaults:
 
 A non-2xx answer from the API is an `isError` result whose text is `{ status, error, data }` as JSON and whose
 `_meta` is `{ code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }` (`OpenApiUpstreamError`), so a client
-reads the upstream HTTP status from `_meta.status`. An argument of the wrong shape (an object or array for a path,
-header or cookie parameter, a missing required parameter, a path parameter left unresolved) is `INVALID_INPUT` with
-its message. In 1.x the upstream failure was `_meta.errorCode: 'OPENAPI_ERROR'`, and argument shape problems were
-masked as `TOOL_EXECUTION_ERROR` in production (#1704).
+reads the upstream HTTP status from `_meta.status`. An argument the request can't carry (`null` or an object inside a
+list, an item that holds the separator of its list, a missing required parameter, a path parameter left unresolved) is
+`INVALID_INPUT` with its message, which names the parameter and the operation and never the value. In 1.x the upstream
+failure was `_meta.errorCode: 'OPENAPI_ERROR'`, and argument shape problems were masked as `TOOL_EXECUTION_ERROR` in
+production (#1704).
 
 ### Tool-execution redirects (a separate phase)
 
@@ -574,47 +575,105 @@ The same request builder runs the operations of `@frontmcp/plugin-skilled-openap
 `request build failed: Path parameter …` and the option is `outbound.allowPathSlashes`. `useApiClient` of
 `@frontmcp/react` refuses the same values and takes `allowPathSlashes` too.
 
-### Query parameters
+### Requests
 
-A query parameter is sent by its OpenAPI `style` and `explode`:
+A request is built with `buildHttpRequest()` of `mcp-from-openapi`, as the OpenAPI document describes it: each parameter
+by its `style` and `explode`, and the body in the media type of the operation.
 
-| `style`          | `explode`        | `ids: [1, 2]` | `filter: { status: 'open' }` |
-| ---------------- | ---------------- | ------------- | ---------------------------- |
-| `form` (default) | `true` (default) | `ids=1&ids=2` | `status=open`                |
-| `form`           | `false`          | `ids=1,2`     | `filter=status,open`         |
-| `spaceDelimited` | `false`          | `ids=1 2`     | `filter=status open`         |
-| `pipeDelimited`  | `false`          | `ids=1\|2`    | `filter=status\|open`        |
-| `deepObject`     | `true`           |               | `filter[status]=open`        |
+| In       | `style`            | `explode`         | `['a', 'b']`   | `{ role: 'admin', size: 1 }`  |
+| -------- | ------------------ | ----------------- | -------------- | ----------------------------- |
+| `path`   | `simple` (default) | `false` (default) | `a,b`          | `role,admin,size,1`           |
+| `path`   | `simple`           | `true`            | `a,b`          | `role=admin,size=1`           |
+| `path`   | `label`            | `false`           | `.a,b`         | `.role,admin,size,1`          |
+| `path`   | `label`            | `true`            | `.a.b`         | `.role=admin.size=1`          |
+| `path`   | `matrix`           | `false`           | `;ids=a,b`     | `;ids=role,admin,size,1`      |
+| `path`   | `matrix`           | `true`            | `;ids=a;ids=b` | `;role=admin;size=1`          |
+| `query`  | `form` (default)   | `true` (default)  | `ids=a&ids=b`  | `role=admin&size=1`           |
+| `query`  | `form`             | `false`           | `ids=a,b`      | `ids=role,admin,size,1`       |
+| `query`  | `spaceDelimited`   | `false`           | `ids=a b`      | `ids=role admin size 1`       |
+| `query`  | `pipeDelimited`    | `false`           | `ids=a\|b`     | `ids=role\|admin\|size\|1`    |
+| `query`  | `deepObject`       | `true`            | `ids=a&ids=b`  | `ids[role]=admin&ids[size]=1` |
+| `header` | `simple` (default) | `false` (default) | `a,b`          | `role,admin,size,1`           |
+| `header` | `simple`           | `true`            | `a,b`          | `role=admin,size=1`           |
+| `cookie` | `form` (default)   |                   | `ids=a,b`      | refused                       |
+| `cookie` | `cookie` (OAS 3.2) | `true` (default)  | `ids=a; ids=b` | `role=admin; size=1`          |
 
-The values are shown before percent-encoding: a comma is sent as `%2C`, a space as `+`, a pipe as `%7C` and the
-brackets as `%5B` and `%5D`. An array item or object property that is itself an array or an object is refused, and a
-path, header or cookie parameter still takes a single value.
+The query values are shown before percent-encoding: a comma is sent as `%2C`, a space as `%20` and a pipe as `%7C`; the
+brackets of `deepObject` stay as they are, and so do `/`, `?`, `:` and `@` in a value with `allowReserved: true`. A
+`deepObject` value can hold objects and lists (`ids[page][size]=5`); any other item or property that is itself a list or
+an object is refused. An empty list of a query parameter that is not exploded is left out, and so is an empty object with
+`spaceDelimited` or `pipeDelimited`. A cookie value is percent-encoded, except with `style: cookie`, where a value that
+needs it has to be percent-encoded already.
+
+A parameter defined with `content` is sent in its media type: a JSON type as JSON, `application/x-www-form-urlencoded` as
+a form, and any other as the text it is, so its value can't be a list or an object. An OAS 3.2 parameter with
+`in: querystring` is the whole query.
+
+The body is sent in the media type the operation declares, which is its `content-type` too:
+
+| Media type                          | Sent as                                                          |
+| ----------------------------------- | ---------------------------------------------------------------- |
+| `application/json`, `+json` types   | JSON                                                             |
+| `application/x-www-form-urlencoded` | A form: a list repeats its field, an object is JSON              |
+| `multipart/form-data`               | One part for each field: a list or an object is JSON             |
+| any other                           | The text a body that is one string has, or the JSON of an object |
+
+A range (`*/*`, `application/*`, `application/*+json`) names no type to send: the body is sent as `application/json`, a
+text as `text/plain` where the range takes it, and a binary body in the type of its `Blob` or `File`, else as
+`application/octet-stream`. Declare the one type the API takes where that is another. A `GET` or `HEAD` operation sends no
+body when the call gives none of its fields.
+
+An Encoding Object sets the `contentType`, or the `style` and `explode`, of a field of a form. A field that is `null` is
+left out of a form, and a line break in a part of a multipart body is sent as CRLF. The adapter sends a file when
+`bodyMapper` or an `inputTransforms` entry returns a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer` for the field of
+a multipart body, or a list of them, which is one part for each; a value from the model is always sent as text.
+`maxRequestSize` counts the bytes that are sent, with the boundaries and files of a multipart body.
+
+`bodyMapper` gets the body before it is written: an object of its fields, or the list or text that is the whole body. It
+is called when the call has a body, with `{}` when a required body has none of its fields. It returns the changed body, a
+`URLSearchParams` or a `FormData` that is the whole form, the bytes of a body that is no form and no JSON, or `undefined`
+for no body; `null` is a body in JSON only. An API that takes JSON where its document says a form gets JSON once the
+document says `application/json`.
 
 What the API reads has to be what the parameter was given, so these calls fail with `INVALID_INPUT` and send nothing:
 
-- an exploded object with a property named like another query parameter of the operation, like a property another
-  exploded object declares, or like a query credential
-  (`Query parameter 'filter' cannot have a property that is sent as part of query parameter 'tenant'`).
-  `Tenant`, `tenant[]`, `tenant[id]` and `tenant.id` count as `tenant`, since some APIs read them so; `page[size]`
-  beside a parameter `page[number]`, and `filter[created][gte]` beside `filter[created][lte]`, are two names and are
-  sent;
-- an exploded or `deepObject` object with a property its schema doesn't declare and some APIs read as another of its
-  properties, such as `Status` where the schema names `status`
+- an exploded object with a property named like another parameter of the operation in the same place, like a property
+  another exploded object declares, or like a credential
+  (`Query parameter 'filter' cannot have a property that is sent as part of query parameter 'tenant'`). This holds for a
+  query, for cookies, for `matrix` path parameters and for the fields of a form. `Tenant`, `tenant[]`, `tenant[id]` and
+  `tenant.id` count as `tenant`, since some APIs read them so; `page[size]` beside a parameter `page[number]`, and
+  `filter[created][gte]` beside `filter[created][lte]`, are two names and are sent;
+- an exploded or `deepObject` object, or a body or a parameter that is one form, with a property its schema doesn't
+  declare and some APIs read as another of its properties, such as `Status` where the schema names `status`
   (`Query parameter 'filter' cannot have a property 'Status', which some APIs read as its property 'status'`);
 - a property the schema doesn't declare whose name isn't a text or a text with parts in brackets, such as `[size]`
   (`Query parameter 'filter' cannot have a property named '[size]': a name is a text such as 'size' or 'page[size]'`).
   A name the schema declares is sent as it is;
-- an item, a property name or a value that holds the delimiter it is joined with
+- an item, a property name or a value that holds the separator it is joined with
   (`Query parameter 'ids' joins its values with ',', so none of them can contain it`): declare
-  `explode: true` for lists whose items hold commas. A text for a parameter with `explode: false` that takes a list or
-  an object too can't hold the delimiter either: send `ids: ['a', 'b']`, not `ids: 'a,b'`. A `default` of the spec is
-  sent as it is;
-- a `deepObject` property whose name holds `[` or `]`.
+  `explode: true` for lists in a query whose items hold commas. A text for a parameter that takes a list or an object
+  too, and is not exploded, can't hold the separator either: send `ids: ['a', 'b']`, not `ids: 'a,b'`. A `default` of the
+  spec is sent as it is;
+- an item, a property name or a value in a header with a `"` that is not closed, which a reader of quoted strings
+  continues with the next one: `'"a"'` is sent, `'"a'` is not;
+- a `;` in a `matrix` parameter, exploded or not, since the next matrix parameter begins there;
+- a `deepObject` property whose name holds `[` or `]`, and an object nested deeper than 30 levels;
+- an object of a `deepObject` parameter whose name is a part of another one the call gives: `page[number]` beside `page`;
+- a text with half of a surrogate pair, which has no UTF-8 form.
 
-Up to 1.11.0 every array was sent comma-joined, even with the default `explode: true`, and an object was refused. An
-API that reads a comma-joined list and whose spec doesn't say `explode: false` now gets the key repeated: declare
-`explode: false` on that parameter. The operations of `@frontmcp/plugin-skilled-openapi` are sent the same way:
-`compileSkilledBundleFromOpenApi` keeps each parameter's `style` and `explode` in the operation's `mapper`.
+A header value with a control character, a character above `U+00FF`, or a space at its beginning or end fails with
+`INVALID_HEADER_VALUE`. A header or cookie parameter named like a credential the call has fails the call, and so does a
+cookie parameter named like a cookie in a credential for the header `Cookie`.
+
+`buildRequest(tool, input, security, baseUrl, options?)` of `@frontmcp/adapters` builds the same request in your own code
+and returns `{ url, method, headers, body, rawBody }`: `body` is ready for `fetch`, and `rawBody` is the value it was
+written from.
+
+The operations of `@frontmcp/plugin-skilled-openapi` are sent the same way: `compileSkilledBundleFromOpenApi` keeps each
+parameter's `style`, `explode` and media type in the operation's `mapper`.
+
+Up to 1.15 every body was sent as JSON, a path, header or cookie parameter took a single value, a query was escaped as a
+form is (`+` for a space, `%5B` for a bracket), and `buildRequest()` returned the body as an object.
 
 ## Load Options
 

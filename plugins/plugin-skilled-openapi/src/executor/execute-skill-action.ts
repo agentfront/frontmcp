@@ -9,7 +9,7 @@
 // returned as `{ ok:false, error }` envelopes, except a caller credential that
 // isn't connected, which throws `ToolCredentialsRequiredError`.
 
-import { checkValue, type SchemaProblem } from '@frontmcp/adapters/openapi';
+import { checkValue, withRequiredDefaults, type McpOpenAPITool, type SchemaProblem } from '@frontmcp/adapters/openapi';
 import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/adapters/skills';
 import type { AuthoritiesResult } from '@frontmcp/auth';
 import type { FrontMcpLogger } from '@frontmcp/sdk';
@@ -22,7 +22,7 @@ import { type ConfirmOptions } from '../skilled-openapi.types';
 import { needsConfirmation, type ConfirmAction } from './action-confirmation';
 import { unknownActionError } from './action-outcome';
 import type { CallerAuthInfo } from './credential-resolver';
-import { credentialTextsOf } from './credential-texts';
+import { credentialTextsOf, userInfoTextsOf } from './credential-texts';
 import { executeOperation, type ExecutionResult, type OpenApiRuntimeDeps } from './openapi-runtime';
 import { getCompiledOpSchemas } from './schema-cache';
 
@@ -75,8 +75,8 @@ interface CallInput {
 const MAX_DEFAULT_ROUNDS = 32;
 
 /**
- * The input with its schema's defaults filled in, and a required parameter that is absent or `null` given its spec
- * default, as `buildRequest` sends it. A default is filled in and checked as a value of the caller is, so the values
+ * The input with its schema's defaults filled in, and a required parameter it leaves out given its spec default, as
+ * `buildRequest` sends it. A default is filled in and checked as a value of the caller is, so the values
  * hold every default of the request. An input the schema refuses is returned as given.
  */
 function callInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): CallInput {
@@ -88,23 +88,12 @@ function callInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): Call
   for (let round = 0; round < MAX_DEFAULT_ROUNDS; round++) {
     const checked = checkValue(schemas.input, values);
     if (!checked.ok) return { values: input, problem: formatProblems(checked.problems) };
-    const filled = withRequiredDefaults(entry, checked.value as Record<string, unknown>);
+    const operation = entry.op as unknown as Pick<McpOpenAPITool, 'mapper' | 'inputSchema'>;
+    const filled = withRequiredDefaults(operation, checked.value as Record<string, unknown>);
     if (isSameJson(filled, values)) return { values: filled };
     values = filled;
   }
   return { values: input, problem: 'the defaults of its schema bring further defaults without end' };
-}
-
-function withRequiredDefaults(entry: HiddenOpEntry, input: Record<string, unknown>): Record<string, unknown> {
-  const filled = { ...input };
-  const properties = (entry.op.inputSchema['properties'] ?? {}) as Record<string, { default?: unknown } | null>;
-  for (const mapper of entry.op.mapper) {
-    if (mapper.security || !mapper.required) continue;
-    const value = filled[mapper.inputKey];
-    const specDefault = properties[mapper.inputKey]?.default;
-    if ((value === undefined || value === null) && specDefault !== undefined) filled[mapper.inputKey] = specDefault;
-  }
-  return filled;
 }
 
 /** Whether two inputs are the same JSON. One that isn't JSON, as the server's own code can pass, counts as settled. */
@@ -270,8 +259,9 @@ export async function executeSkillAction(args: {
   }
   detach(audit?.writer.writeAuthorityPass(auditCtx), 'authority-pass');
 
-  // The texts of the request's credentials, once it has any.
-  let credentials: string[] = [];
+  // The texts of the credentials in the service's URL, and of the request's, once it has any.
+  const urlCredentials = userInfoTextsOf(entry.service.baseUrl);
+  let credentials = urlCredentials;
   const auditFailure = (status: number, error: unknown): void =>
     detach(audit?.writer.writeHttpCallFailure(auditCtx, { status, error }), 'http-call-failure');
 
@@ -328,7 +318,7 @@ export async function executeSkillAction(args: {
       authInfo,
       signal,
       onCredentials: (context) => {
-        credentials = credentialTextsOf(context);
+        credentials = [...urlCredentials, ...credentialTextsOf(context)];
       },
       deps: runtimeDeps,
     });

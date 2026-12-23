@@ -1,5 +1,6 @@
 import {
   createSecurityContext,
+  RequestBuildError,
   SecurityResolver,
   type McpOpenAPITool,
   type ParameterMapper,
@@ -743,7 +744,8 @@ function inputCredentialContext(security: SecurityParameterInfo, value: string):
  * or `securitySchemesInInput` put there (as an argument named after the scheme), resolved into the
  * header, query parameter or cookie each scheme uses, as a credential from any other source is.
  *
- * @throws PublicMcpError `INVALID_HEADER_VALUE` for a credential with control characters, like any header parameter
+ * @throws PublicMcpError `INVALID_HEADER_VALUE` for a credential its header or cookie can't carry, or one with control
+ * characters
  */
 async function resolveInputSecurity(
   tool: McpOpenAPITool,
@@ -757,17 +759,17 @@ async function resolveInputSecurity(
     if (!security || !isInputScheme(security.scheme, options)) continue;
     const value = input[mapper.inputKey];
     if (typeof value !== 'string' || value === '') continue;
+    const refuse = (problem: string): never => {
+      throw new PublicMcpError(`Invalid value for '${mapper.inputKey}': ${problem}`, 'INVALID_HEADER_VALUE', 400);
+    };
     // eslint-disable-next-line no-control-regex
-    if (/[\r\n\x00\f\v]/.test(value)) {
-      throw new PublicMcpError(
-        `Invalid value for '${mapper.inputKey}': contains control characters (possible header injection attack)`,
-        'INVALID_HEADER_VALUE',
-        400,
-      );
-    }
+    if (/[\r\n\x00\f\v]/.test(value)) refuse('contains control characters (possible header injection attack)');
     const context = inputCredentialContext(security, value);
     if (!context) continue;
-    const one = await securityResolver.resolve([mapper], createSecurityContext(context));
+    const one = await securityResolver.resolve([mapper], createSecurityContext(context)).catch((error: unknown) => {
+      if (error instanceof RequestBuildError) refuse(`contains characters a ${mapper.type} cannot carry`);
+      throw error;
+    });
     Object.assign(resolved.headers, one.headers);
     Object.assign(resolved.query, one.query);
     Object.assign(resolved.cookies, one.cookies);
