@@ -66,11 +66,11 @@ class DeskApp {}
 /** The store of the event a channel handles, which its contexts read. */
 function channelEventStore(): StoreCase {
   let work: () => Promise<void> = async () => undefined;
-  let handling: ChannelContext | undefined;
+  let isSet = () => false;
 
   class DeskChannel extends ChannelContext {
     async onEvent(): Promise<ChannelNotification> {
-      handling = this;
+      isSet = () => this.tryGetContext() !== undefined;
       await work();
       return { content: 'handled' };
     }
@@ -95,7 +95,7 @@ function channelEventStore(): StoreCase {
       work = fn;
       return channel.handleEvent({});
     },
-    isSet: () => handling?.tryGetContext() !== undefined,
+    isSet: () => isSet(),
     close: () => channel.close(),
   };
 }
