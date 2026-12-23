@@ -5,8 +5,8 @@
 import * as os from 'os';
 import * as path from 'path';
 
-import { mkdtemp, rm } from '../../../fs';
-import { StorageNotConnectedError } from '../../errors';
+import { mkdtemp, readdir, rm, writeFile } from '../../../fs';
+import { StorageConnectionError, StorageNotConnectedError } from '../../errors';
 import { FileSystemStorageAdapter } from '../filesystem';
 
 describe('FileSystemStorageAdapter', () => {
@@ -350,6 +350,62 @@ describe('FileSystemStorageAdapter', () => {
       expect(result).toBe('value');
 
       await customAdapter.disconnect();
+    });
+  });
+
+  describe('File names', () => {
+    it('names the file of a key without upper-case letters, and lists the key as it was written', async () => {
+      const keys = ['report:Draft', 'report:draft', 'report:DRAFT.1', '100%Aa'];
+      for (const key of keys) await adapter.set(key, `value of ${key}`);
+
+      const names = await readdir(testDir);
+      expect(names.join().replace(/%[0-9A-F]{2}/g, '')).not.toMatch(/[A-Z]/);
+      expect((await adapter.keys()).sort()).toEqual([...keys].sort());
+      expect(await adapter.mget(keys)).toEqual(keys.map((key) => `value of ${key}`));
+    });
+
+    it('finds the values an earlier version stored, whose file names kept upper-case letters', async () => {
+      await adapter.disconnect();
+      await writeFile(path.join(testDir, 'audit%3AKey%2E1.json'), JSON.stringify({ value: 'kept' }));
+      await adapter.connect();
+
+      expect(await adapter.get('audit:Key.1')).toBe('kept');
+      expect(await adapter.keys()).toEqual(['audit:Key.1']);
+    });
+
+    it('finds them in a store without a file extension', async () => {
+      await writeFile(path.join(testDir, 'audit%3AKey'), JSON.stringify({ value: 'kept' }));
+      const plain = new FileSystemStorageAdapter({ baseDir: testDir, extension: '' });
+      await plain.connect();
+
+      expect(await plain.get('audit:Key')).toBe('kept');
+      expect(await plain.keys()).toEqual(['audit:Key']);
+    });
+
+    it('does not connect while a value has a file it cannot rename, and names the file', async () => {
+      await adapter.disconnect();
+      const file = `${'K'.repeat(90)}.json`;
+      await writeFile(path.join(testDir, file), JSON.stringify({ value: 'kept' }));
+
+      await expect(adapter.connect()).rejects.toThrow(StorageConnectionError);
+      await expect(adapter.connect()).rejects.toThrow(file);
+      expect(await readdir(testDir)).toEqual([file]);
+
+      await writeFile(path.join(testDir, file), JSON.stringify({ value: 'old', expiresAt: 1 }));
+      await adapter.connect();
+      expect(await adapter.keys()).toEqual([]);
+    });
+
+    it('leaves files alone that hold no stored value', async () => {
+      await adapter.disconnect();
+      const files = ['README.json', 'Notes.txt', '100%.json', 'Bad%.json'];
+      await writeFile(path.join(testDir, 'README.json'), '{"name":"notes"}');
+      await writeFile(path.join(testDir, 'Notes.txt'), 'notes');
+      await writeFile(path.join(testDir, '100%.json'), '{}');
+      await writeFile(path.join(testDir, 'Bad%.json'), '{"value":"text"}');
+      await adapter.connect();
+
+      expect((await readdir(testDir)).sort()).toEqual([...files].sort());
     });
   });
 });

@@ -5,7 +5,7 @@
 import * as os from 'os';
 import * as path from 'path';
 
-import { mkdtemp, rm } from '../../../fs';
+import { mkdtemp, rm, writeFile } from '../../../fs';
 import { FileSystemStorageAdapter } from '../../../storage/adapters/filesystem';
 import { MemoryStorageAdapter } from '../../../storage/adapters/memory';
 import { createKeyPersistence, createKeyPersistenceWithStorage } from '../factory';
@@ -639,6 +639,18 @@ describe('Factory Functions', () => {
       expect(secret.type).toBe('secret');
 
       await keys.getAdapter().disconnect();
+    });
+
+    it('does not start a new store beside keys whose files it cannot rename', async () => {
+      const testDir = await mkdtemp(path.join(os.tmpdir(), 'keypersist-test-'));
+      try {
+        const file = `${'K'.repeat(90)}.json`;
+        await writeFile(path.join(testDir, file), JSON.stringify({ value: '{}' }));
+
+        await expect(createKeyPersistence({ baseDir: testDir })).rejects.toThrow(file);
+      } finally {
+        await rm(testDir, { recursive: true, force: true });
+      }
     });
 
     it('should create KeyPersistence with filesystem storage', async () => {

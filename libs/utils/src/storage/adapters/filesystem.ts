@@ -21,7 +21,7 @@
 
 import { bytesToHex, randomBytes } from '../../crypto';
 import { fileExists, mkdir, readdir, readFile, readJSON, rename, unlink, writeFile } from '../../fs';
-import { StorageOperationError } from '../errors';
+import { StorageConnectionError, StorageOperationError } from '../errors';
 import type { SetOptions } from '../types';
 import { createGlobMatcher } from '../utils/pattern';
 import { BaseStorageAdapter } from './base';
@@ -127,6 +127,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
 
     // Create the base directory with dirMode; an existing directory keeps its permissions
     await mkdir(this.baseDir, { recursive: true, mode: this.dirMode });
+    await this.renameEarlierFiles();
 
     this.connected = true;
   }
@@ -400,16 +401,44 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
    * Convert a filename back to a storage key.
    */
   private pathToKey(filename: string): string {
-    const safeKey = filename.slice(0, -this.extension.length);
+    const safeKey = filename.slice(0, filename.length - this.extension.length);
     return this.decodeKey(safeKey);
   }
 
   /**
    * Encode a key to be filesystem-safe.
-   * Uses URL encoding to handle special characters.
+   * Uses URL encoding, for upper-case letters too: a disk may take names that differ in letter case only for one file.
    */
   private encodeKey(key: string): string {
-    return encodeURIComponent(key).replace(/\./g, '%2E');
+    return encodeURIComponent(key).replace(/%[0-9A-F]{2}|[A-Z.]/g, (part) =>
+      part.length > 1 ? part : `%${part.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  }
+
+  /**
+   * Give the files of earlier versions, whose names kept upper-case letters, the names their keys have now.
+   *
+   * @throws StorageConnectionError when a file can't be renamed: its value would not be found
+   */
+  private async renameEarlierFiles(): Promise<void> {
+    for (const file of await readdir(this.baseDir)) {
+      const name = file.slice(0, file.length - this.extension.length);
+      if (!file.endsWith(this.extension) || !/[A-Z]/.test(name.replace(/%[0-9A-F]{2}/g, ''))) continue;
+      const entry = await this.readEntry(`${this.baseDir}/${file}`);
+      if (typeof entry?.value !== 'string') continue;
+      try {
+        await rename(`${this.baseDir}/${file}`, this.keyToPath(this.decodeKey(name)));
+      } catch (e) {
+        const error = e as NodeJS.ErrnoException;
+        // No code: not a name this store gives. ENOENT: another process that connects renamed the file
+        if (error.code === undefined || error.code === 'ENOENT' || this.isExpired(entry)) continue;
+        throw new StorageConnectionError(
+          `Failed to rename "${file}", a file of an earlier version`,
+          error,
+          'filesystem',
+        );
+      }
+    }
   }
 
   /**
