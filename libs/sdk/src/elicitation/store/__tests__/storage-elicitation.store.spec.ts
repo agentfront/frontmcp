@@ -196,7 +196,8 @@ describe('StorageElicitationStore', () => {
       };
 
       await store.setPendingFallback(record);
-      await store.deletePendingFallback(record.elicitId);
+      expect(await store.deletePendingFallback(record.elicitId)).toBe(true);
+      expect(await store.deletePendingFallback(record.elicitId)).toBe(false);
       const retrieved = await store.getPendingFallback(record.elicitId);
 
       expect(retrieved).toBeNull();

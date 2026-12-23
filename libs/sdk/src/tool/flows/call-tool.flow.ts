@@ -1557,6 +1557,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
         // The answer re-runs the call with this key, which it resumes from: the key is not free while it waits
         if (idempotency) await this.settleIdempotentClaim(idempotency, { awaitingInput: {} });
+        const progress = this.tryGetContext()?.elicitProgress();
         await store.setPendingFallback({
           elicitId: error.elicitId,
           sessionId,
@@ -1567,6 +1568,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
           toolName: tool.fullName,
           toolInput: this.state.required.input.arguments,
           idempotencyKey: toolContext.idempotencyKey,
+          answers: progress?.answers,
+          questionChanges: progress?.questionChanges,
           elicitMessage: error.elicitMessage,
           elicitSchema: error.schema,
           createdAt: Date.now(),

@@ -19,7 +19,7 @@ import { randomUUID, sha256Hex } from '@frontmcp/utils';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type SessionIdPayload } from '../common/types';
 import { type FetchEgressOptionsInterface } from '../common/types/options/outbound-fetch';
-import { type ElicitOptions, type ElicitResult } from '../elicitation';
+import { type ElicitAnswer, type ElicitOptions, type ElicitResult } from '../elicitation';
 import { checkedElicitAnswer } from '../elicitation/helpers/checked-elicit-answer';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { AIPlatformType, ClientInfo } from '../notification';
@@ -28,8 +28,16 @@ import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import { getRunningFlow } from './running-flow';
 import { generateTraceContext, type TraceContext } from './trace-context';
 
-/** Symbol key for storing pre-resolved elicit result in context store */
-const PRE_RESOLVED_ELICIT_KEY = Symbol.for('frontmcp:pre-resolved-elicit');
+/** Symbol key for the answers the questions of a call that runs again got (see {@link FrontMcpContext.setElicitAnswers}) */
+const ELICIT_ANSWERS_KEY = Symbol.for('frontmcp:elicit-answers');
+
+/** The answers a run was started with: those its questions have not taken yet, and those they took, in order. */
+interface ElicitAnswers {
+  left: ElicitAnswer[];
+  taken: ElicitAnswer[];
+  /** How often an earlier run asked another question than the one that was answered. */
+  questionChanges: number;
+}
 
 /** Symbol key for the in-flight MRTR exchange (protocol 2026-07-28) */
 const MRTR_EXCHANGE_KEY = Symbol.for('frontmcp:mrtr-exchange');
@@ -69,6 +77,7 @@ export interface MrtrExchangeRef {
       url?: string;
     },
     inputKey?: string,
+    onChange?: (changes: number) => void,
   ): ElicitResult<unknown>;
 
   resolveSampling(pending: {
@@ -651,21 +660,49 @@ export class FrontMcpContext {
   }
 
   // =====================
-  // Pre-Resolved Elicit
+  // Elicit Answers
   // =====================
 
   /**
-   * Set a pre-resolved elicit result for fallback continuation.
+   * Set the answers the questions of a call got so far, for the run `sendElicitationResult` starts: each `elicit()`
+   * takes the one given to its question.
    *
-   * Used when sendElicitationResult is called to re-invoke the original tool
-   * with the user's response already available. The tool's elicit() call will
-   * return this result immediately instead of making a new elicit request.
-   *
-   * @param result - The elicit result from the user
    * @internal
    */
-  setPreResolvedElicitResult(result: ElicitResult<unknown>): void {
-    this.store.set(PRE_RESOLVED_ELICIT_KEY, result);
+  setElicitAnswers(answers: readonly ElicitAnswer[], questionChanges = 0): void {
+    this.store.set(ELICIT_ANSWERS_KEY, { left: [...answers], taken: [], questionChanges } satisfies ElicitAnswers);
+  }
+
+  /**
+   * The answer to the question of this digest, once per run; undefined when the person was not asked it yet.
+   *
+   * @internal
+   */
+  takeElicitAnswer(digestOf: () => string): ElicitResult<unknown> | undefined {
+    const answers = this.store.get(ELICIT_ANSWERS_KEY) as ElicitAnswers | undefined;
+    if (!answers?.left.length) return undefined;
+    const question = digestOf();
+    const answer = answers.left.find((given) => given.question === question);
+    if (!answer) return undefined;
+    answers.left.splice(answers.left.indexOf(answer), 1);
+    answers.taken.push(answer);
+    return answer.result;
+  }
+
+  /**
+   * What the next question of the call is kept with: the answers this run took so far, and how often the call asked
+   * another question than the one that was answered. `isAnother`: this run did, as an answer is left.
+   *
+   * @internal
+   */
+  elicitProgress(): { answers: readonly ElicitAnswer[]; questionChanges: number; isAnother: boolean } {
+    const given = this.store.get(ELICIT_ANSWERS_KEY) as ElicitAnswers | undefined;
+    const isAnother = !!given?.left.length;
+    return {
+      answers: given?.taken ?? [],
+      questionChanges: (given?.questionChanges ?? 0) + Number(isAnother),
+      isAnother,
+    };
   }
 
   // =====================
@@ -716,29 +753,6 @@ export class FrontMcpContext {
    */
   getRequestNotificationSink(): RequestNotificationSinkRef | undefined {
     return this.store.get(REQUEST_NOTIFICATION_SINK_KEY) as RequestNotificationSinkRef | undefined;
-  }
-
-  /**
-   * Get the pre-resolved elicit result, if any.
-   *
-   * Called by elicit() to check if a result was pre-resolved (fallback continuation).
-   *
-   * @returns The pre-resolved result, or undefined if not set
-   * @internal
-   */
-  getPreResolvedElicitResult(): ElicitResult<unknown> | undefined {
-    return this.store.get(PRE_RESOLVED_ELICIT_KEY) as ElicitResult<unknown> | undefined;
-  }
-
-  /**
-   * Clear the pre-resolved elicit result.
-   *
-   * Called after the result has been consumed to prevent it from being used again.
-   *
-   * @internal
-   */
-  clearPreResolvedElicitResult(): void {
-    this.store.delete(PRE_RESOLVED_ELICIT_KEY);
   }
 
   // =====================

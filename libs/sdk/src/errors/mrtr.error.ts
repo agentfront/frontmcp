@@ -15,6 +15,16 @@ import type { InputRequests } from '@frontmcp/protocol';
 
 import { MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
 
+/** What gives a signal its `requestState` when the answer is built: the request's `MrtrExchange`. */
+export interface RequestStateSource {
+  requestState(): string;
+}
+
+/** The `requestState` of a signal: as it was given, or as its source has it now. */
+export function requestStateOf(state: string | RequestStateSource): string {
+  return typeof state === 'string' ? state : state.requestState();
+}
+
 /**
  * Raised when execution cannot continue without client-supplied input.
  *
@@ -22,13 +32,20 @@ import { MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
  * opaque `requestState` the client must echo back on the retry.
  */
 export class InputRequiredSignal extends PublicMcpError {
+  readonly #state: string | RequestStateSource;
+
   constructor(
     /** Server-assigned keys → the request each one stands for. */
     public readonly inputRequests: InputRequests,
-    /** Opaque blob the client returns verbatim; encodes answers gathered so far. */
-    public readonly requestState: string,
+    /** Opaque blob the client returns verbatim; encodes answers gathered so far. A source is read when it is needed. */
+    state: string | RequestStateSource,
   ) {
     super('Additional input required', 'INPUT_REQUIRED', 200);
+    this.#state = state;
+  }
+
+  get requestState(): string {
+    return requestStateOf(this.#state);
   }
 }
 

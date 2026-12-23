@@ -173,6 +173,10 @@ answer, never a new session. Give the person a sign-in
 link to the caller's questions with `printQuestionInboxLink(this)`, which prints it on the server's terminal and returns only its expiry, so the agent cannot answer its own question (it prints nothing while stderr is a pipe or a file a client or an agent could read: see `inboxLinks`). See `configure-elicitation` (config skill) for the inbox,
 who may answer, and storage.
 
+## The call runs again from the top
+
+Under MCP 2026-07-28, and with a client that has no elicitation (it answers through `sendElicitationResult`), `execute()` runs again from the top once the person answered, and each `elicit()` gets the answer to its own question: the same message and schema as the person was shown. A question that changed in between (`Deploy v2?` is `Deploy v3?` now) is asked again, in a task (`tasks/update`) too. So build a message from the input and from what stays the same, and leave a time or a random ID out of it: the first change logs a warning that names the tool, and a call whose question changes for the sixth time ends with `ELICITATION_QUESTION_CHANGED`. One answer completes one run: a second answer to the same `elicitId` is told that nothing is pending.
+
 ## Under MCP 2026-07-28
 
 There are no server-to-client requests in this revision. `this.elicit()` answers the first call with `resultType: 'input_required'` and a `requestState`; the client retries with `inputResponses`, and `execute()` runs again **from the top** with each asked `elicit()` returning its answer. Keep side effects after the last `elicit()`, or make them idempotent.
@@ -181,7 +185,8 @@ There are no server-to-client requests in this revision. `this.elicit()` answers
 - A client without the `elicitation` capability for the mode gets error `-32021`. Capabilities come with each request, and `this.elicit()` checks them itself. A session-based check such as `this.scope.notifications.getClientCapabilities(sessionId)` finds nothing here, so call `this.elicit()` directly.
 - `sendElicitationResult` is not listed to 2026-07-28 clients.
 - Anonymous callers keep their `requestState` across rounds (it binds to one shared anonymous principal).
-- Each question is keyed by its place among the call's questions (`elicitation-1`, `elicitation-2`, ...). A tool that
+- Each question is keyed by its place among the call's questions (`elicitation-1`, `elicitation-2`, ...), and one that
+  changed since it was asked gets a new key (`elicitation-1.1`): a client answers the keys it is sent. A tool that
   runs several calls at once, or in an order a retry may change, runs each in its own input scope, so each call's
   questions get keys of their own and never take another call's answer:
 

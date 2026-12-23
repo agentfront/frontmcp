@@ -8,8 +8,8 @@
  * 1. Tool calls elicit() -> client doesn't support elicitation -> ElicitationFallbackRequired thrown
  * 2. CallToolFlow catches error, stores pending context, returns instructions to LLM
  * 3. LLM asks user for input, then calls this tool with the response
- * 4. This tool stores the resolved result and re-invokes the original tool
- * 5. Original tool's elicit() returns the pre-resolved result immediately
+ * 4. This tool takes the pending record, so one answer completes one run, and re-invokes the original tool
+ * 5. Each elicit() of that run returns the answer its question got; a question without one is asked the same way
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -22,6 +22,7 @@ import { resultTextOf } from '../errors/mcp-answer';
 import { respondedResultOf, toolCallAnswer } from '../transport/mcp-handlers/call-tool-error.utils';
 import type { ElicitResult, ElicitStatus } from './elicitation.types';
 import { resolveElicitationOwner } from './helpers/fallback.helper';
+import { questionDigest } from './helpers/question-digest';
 
 const inputSchema = {
   elicitId: z.string().describe('The elicitation ID from the pending request'),
@@ -76,18 +77,7 @@ export class SendElicitationResultTool extends ToolContext {
 
     // Get pending fallback context
     const pending = await store.getPendingFallback(elicitId);
-    if (!pending) {
-      this.logger.warn('sendElicitationResult: no pending elicitation found', { elicitId });
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error: No pending elicitation found for ID: ${elicitId}. The request may have expired or already been processed.`,
-          },
-        ],
-        isError: true,
-      };
-    }
+    if (!pending) return this.nothingPending(elicitId);
 
     // Only the caller whose tool call asked may answer. Anyone else would complete that call with
     // an answer of their choosing (and receive its result), so the record is left for its owner.
@@ -120,27 +110,24 @@ export class SendElicitationResultTool extends ToolContext {
       ...(action === 'accept' && content !== undefined && { content }),
     };
 
+    // Of two answers that arrive together, the one that removes the record is the answer
+    if ((await store.deletePendingFallback(elicitId)) === false) return this.nothingPending(elicitId);
+
     // Store resolved result for re-invocation (pass sessionId for encryption support)
     await store.setResolvedResult(elicitId, elicitResult, pending.sessionId);
-
-    // Clean up pending fallback
-    await store.deletePendingFallback(elicitId);
 
     this.logger.info('sendElicitationResult: re-invoking original tool', {
       elicitId,
       toolName: pending.toolName,
     });
 
-    // Inject pre-resolved result into context for re-invocation
-    const ctx = this.tryGetContext();
-    if (ctx) {
-      ctx.setPreResolvedElicitResult(elicitResult);
-    }
+    // Each question of the run takes the answer the person gave to it
+    const question = questionDigest(pending.elicitMessage, pending.elicitSchema);
+    const answers = [...(pending.answers ?? []), { question, result: elicitResult }];
+    this.tryGetContext()?.setElicitAnswers(answers, pending.questionChanges);
 
     try {
-      // Re-invoke the original tool using the flow
-      // The pre-resolved result is in the async context, so the tool's elicit()
-      // will return it immediately instead of throwing ElicitationFallbackRequired
+      // Re-invoke the original tool using the flow; its elicit() calls read the answers from the async context
       const toolResult = await this.scope.runFlowForOutput('tools:call-tool', {
         request: {
           method: 'tools/call',
@@ -211,5 +198,18 @@ export class SendElicitationResultTool extends ToolContext {
     const { message, data } =
       answer.outcome === 'protocol' ? answer.jsonRpc : { message: answer.signal.message, data: undefined };
     return { content: [{ type: 'text', text: message }], isError: true, _meta: { ...data } };
+  }
+
+  private nothingPending(elicitId: string): CallToolResult {
+    this.logger.warn('sendElicitationResult: no pending elicitation found', { elicitId });
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Error: No pending elicitation found for ID: ${elicitId}. The request may have expired or already been processed.`,
+        },
+      ],
+      isError: true,
+    };
   }
 }

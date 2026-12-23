@@ -42,7 +42,19 @@ class PickUsernameTool extends ToolContext {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [OrderShirtTool, PickUsernameTool] })
+let runs = 0;
+
+/** Its question is another one on every run. */
+@Tool({ name: 'book_delivery', inputSchema: {} })
+class BookDeliveryTool extends ToolContext {
+  async execute() {
+    runs += 1;
+    const answer = await this.elicit(`Deliver now (${runs})?`, z.object({ ok: z.boolean() }));
+    return { status: answer.status };
+  }
+}
+
+@App({ id: 'shop', name: 'Shop', tools: [OrderShirtTool, PickUsernameTool, BookDeliveryTool] })
 class ShopApp {}
 
 const ELICITATION_CAPABILITIES = { elicitation: { form: {} } };
@@ -114,6 +126,34 @@ describe('elicitation under MCP 2026-07-28', () => {
 
     expect(answered?.structuredContent).toBeUndefined();
     expect([-32602, 'INVALID_INPUT']).toContain(refusalCode);
+  });
+
+  it('asks a question that changes on every run again a few times, with one warning, then ends the call', async () => {
+    const [scope] = server.instance.getScopes();
+    const warn = jest.spyOn(Object.getPrototypeOf(scope.logger), 'warn');
+    let asked = 0;
+    let retry: Record<string, unknown> = {};
+    let result: ToolCallResult | undefined;
+    do {
+      const { message } = await rpc20260728(
+        server.handler,
+        'tools/call',
+        { name: 'book_delivery', arguments: {}, ...retry },
+        { capabilities: ELICITATION_CAPABILITIES },
+      );
+      result = message.result as ToolCallResult | undefined;
+      const [key] = Object.keys(result?.inputRequests ?? {});
+      if (key) asked += 1;
+      retry = {
+        inputResponses: { [key]: { action: 'accept', content: { ok: true } } },
+        requestState: result?.requestState,
+      };
+    } while (result?.inputRequests && asked < 20);
+
+    expect(asked).toBe(6);
+    expect(result?._meta).toMatchObject({ code: 'ELICITATION_QUESTION_CHANGED' });
+    expect(warn.mock.calls.filter(([text]) => String(text).includes('a question of "book_delivery"'))).toHaveLength(1);
+    warn.mockRestore();
   });
 
   it('does not list sendElicitationResult to a client that declares the elicitation capability', async () => {

@@ -156,6 +156,12 @@ export interface TaskRecord {
    */
   inputResponses?: Record<string, Record<string, unknown>>;
 
+  /**
+   * What the task's request for input carries to the run that answers it (see `MrtrExchange.carry`), as a
+   * `requestState` does for a request without a task (internal, never sent to clients).
+   */
+  carriedValues?: Record<string, string>;
+
   /** The key-value store's concurrency slot for this task (internal, never sent to clients). */
   concurrencySlot?: number;
 

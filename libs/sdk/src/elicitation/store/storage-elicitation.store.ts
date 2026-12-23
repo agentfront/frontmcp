@@ -402,9 +402,10 @@ export class StorageElicitationStore implements ElicitationStore {
   /**
    * Delete a pending elicitation fallback by elicit ID.
    */
-  async deletePendingFallback(elicitId: string): Promise<void> {
-    await this.fallback.delete(elicitId);
+  async deletePendingFallback(elicitId: string): Promise<boolean> {
+    const removed = await this.fallback.delete(elicitId);
     this.logger?.debug('[StorageElicitationStore] Deleted pending fallback', { elicitId });
+    return removed;
   }
 
   // ============================================

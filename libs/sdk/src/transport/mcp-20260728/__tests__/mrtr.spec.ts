@@ -55,6 +55,80 @@ describe('MrtrExchange — elicitation', () => {
     expect(ex.resolveElicitation(PENDING)).toEqual({ status: 'accept', content: { confirmed: true } });
   });
 
+  describe('an answer to the question of this place', () => {
+    /** An answer to each question of `signal`. */
+    const answersTo = ({ inputRequests }: InputRequiredSignal) =>
+      Object.fromEntries(
+        Object.keys(inputRequests).map((key) => [key, { action: 'accept', content: { confirmed: true } }]),
+      );
+    /** The exchange of the retry of `signal`, with an answer to each of its questions. */
+    const retryOf = (signal: InputRequiredSignal) => {
+      const state = decodeRequestState(signal.requestState, BINDING);
+      if (!state.ok) throw new Error(state.reason);
+      return exchange({
+        clientCapabilities: ELICITATION_CAPABLE,
+        carriedResponses: state.responses,
+        carriedValues: state.carried,
+        inputResponses: answersTo(signal),
+      });
+    };
+    /** The same, for a `requestState` that cannot be verified any more. */
+    const lateRetryOf = (signal: InputRequiredSignal, rejection: 'expired' | 'bad-signature') =>
+      exchange({
+        clientCapabilities: ELICITATION_CAPABLE,
+        inputResponses: answersTo(signal),
+        receivedRequestState: { value: signal.requestState, rejection },
+      });
+    const asked = () =>
+      capture(() => exchange({ clientCapabilities: ELICITATION_CAPABLE }).resolveElicitation(PENDING));
+    const ANOTHER = { ...PENDING, message: 'Proceed with all of them?' };
+
+    it('is returned while the question is the one the client was sent', () => {
+      expect(retryOf(asked()).resolveElicitation(PENDING)).toMatchObject({ status: 'accept' });
+    });
+
+    it.each([
+      ['message', ANOTHER],
+      ['schema', { ...PENDING, requestedSchema: { type: 'object', properties: { confirmed: { type: 'string' } } } }],
+    ])('is asked for again, under a key of its own, when the %s is another one', (_label, question) => {
+      const signal = capture(() => retryOf(asked()).resolveElicitation(question));
+
+      expect(signal.inputRequests).toMatchObject({ 'elicitation-1.1': { params: { message: question.message } } });
+      expect(retryOf(signal).resolveElicitation(question)).toMatchObject({ status: 'accept' });
+    });
+
+    it('is told apart for each of several questions asked at once', () => {
+      const first = exchange({ clientCapabilities: ELICITATION_CAPABLE });
+      const signal = capture(() => first.resolveElicitation(PENDING));
+      capture(() => first.resolveElicitation(PENDING));
+
+      const retry = retryOf(signal);
+      expect(retry.resolveElicitation(PENDING)).toMatchObject({ status: 'accept' });
+      expect(Object.keys(capture(() => retry.resolveElicitation(ANOTHER)).inputRequests)).toEqual(['elicitation-2.1']);
+    });
+
+    it.each(['expired', 'bad-signature'] as const)('is told apart when the requestState is refused (%s)', (reason) => {
+      expect(lateRetryOf(asked(), reason).resolveElicitation(PENDING)).toMatchObject({ status: 'accept' });
+
+      const signal = capture(() => lateRetryOf(asked(), reason).resolveElicitation(ANOTHER));
+      expect(Object.keys(signal.inputRequests)).toEqual(['elicitation-1.1']);
+    });
+
+    it('is counted each time the question changed, by a listener that may end the call', () => {
+      const changes: number[] = [];
+      const count = (n: number) => void changes.push(n);
+      const second = capture(() => retryOf(asked()).resolveElicitation(ANOTHER, undefined, count));
+      const third = capture(() => retryOf(second).resolveElicitation(PENDING, undefined, count));
+
+      expect(retryOf(third).resolveElicitation(PENDING, undefined, count)).toMatchObject({ status: 'accept' });
+      expect(changes).toEqual([1, 2]);
+      const end = () => {
+        throw new InvalidInputError('ended');
+      };
+      expect(() => retryOf(third).resolveElicitation(ANOTHER, undefined, end)).toThrow('ended');
+    });
+  });
+
   it('accepts the `status` spelling as well as `action`', () => {
     const ex = exchange({
       clientCapabilities: ELICITATION_CAPABLE,
@@ -132,7 +206,7 @@ describe('MrtrExchange — elicitation', () => {
     // The follow-up ask must re-encode what we already know, or a multi-step
     // tool would never converge.
     const signal = capture(() => ex.resolveElicitation(PENDING));
-    expect(decodeRequestState(signal.requestState, BINDING)).toEqual({ ok: true, responses: first });
+    expect(decodeRequestState(signal.requestState, BINDING)).toMatchObject({ ok: true, responses: first });
   });
 
   it('lets a fresh inputResponse win over a carried one', () => {
@@ -293,6 +367,16 @@ describe('buildInputRequiredResult', () => {
       inputRequests: { 'elicitation-1': { method: 'elicitation/create', params: {} } },
       requestState: 'state-blob',
     });
+  });
+});
+
+describe('the interim result of a call that asks for more later', () => {
+  it('holds the requests and the state as they were when it was built', () => {
+    const ex = exchange({ clientCapabilities: { ...ELICITATION_CAPABLE, ...SAMPLING_CAPABLE } });
+    const result = buildInputRequiredResult(capture(() => ex.resolveElicitation(PENDING)));
+    capture(() => ex.resolveSampling(SAMPLE));
+
+    expect(Object.keys(result['inputRequests'] as object)).toEqual(['elicitation-1']);
   });
 });
 

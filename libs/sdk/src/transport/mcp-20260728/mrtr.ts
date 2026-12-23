@@ -17,6 +17,8 @@
  * Entries are therefore replayed, not resumed — which is why keys are derived
  * from the call ORDER (`elicit-1`, `sampling-1`, `roots-1`, …) rather than
  * randomly: the second run must line its calls up with the first run's answers.
+ * A question is sent with a digest of it in the `requestState`: one that changed since is asked again, under a key of
+ * its own (`elicitation-1.1`), which no answer to the earlier one has.
  * Code that runs several calls in one request keys each call's requests in a
  * scope of its own (`runInInputScope`), so parallel calls never swap answers.
  *
@@ -29,13 +31,19 @@ import { UPLOAD_REQUIRED_RESULT_TYPE, type InputRequests, type InputResponses } 
 
 import { getInputScope } from '../../context/input-scope';
 import { type ElicitStatus } from '../../elicitation';
+import { questionDigest } from '../../elicitation/helpers/question-digest';
 import {
   InputRequiredSignal,
   InvalidInputError,
   MissingClientCapabilityError,
   type UploadRequiredSignal,
 } from '../../errors';
-import { encodeRequestState, type RequestStateBinding, type RequestStateDecodeFailure } from './request-state';
+import {
+  claimedValuesIn,
+  encodeRequestState,
+  type RequestStateBinding,
+  type RequestStateDecodeFailure,
+} from './request-state';
 
 /** Requests the client may be asked to fulfil, and the capability each needs. */
 const CAPABILITY_FOR_KIND = {
@@ -48,6 +56,9 @@ export type MrtrRequestKind = keyof typeof CAPABILITY_FOR_KIND;
 
 /** The requests of each kind counted per input scope (`''` outside one), which keys them (`elicitation-2`). */
 export type InputCounts = Record<string, Record<MrtrRequestKind, number>>;
+
+/** The names under which a `requestState` carries the digest of each question, with how often it changed. */
+const QUESTION_PREFIX = 'question:';
 
 /** Shape recorded for a pending elicitation before it becomes an input request. */
 export interface PendingElicitation {
@@ -185,6 +196,12 @@ export class MrtrExchange {
     this.binding = params.binding;
     this.receivedRequestState = params.receivedRequestState?.value;
     this.stateRejection = params.receivedRequestState?.rejection;
+    if (this.receivedRequestState !== undefined && this.stateRejection !== undefined) {
+      // The answers sent with it were given to the questions it names, and to no others
+      for (const [name, value] of Object.entries(claimedValuesIn(this.receivedRequestState))) {
+        if (name.startsWith(QUESTION_PREFIX)) this.carriedValues[name] = this.carriedOn[name] = value;
+      }
+    }
   }
 
   /** The caller the `requestState` of this request is bound to. */
@@ -233,11 +250,17 @@ export class MrtrExchange {
     gate?: { supported: boolean; required: Record<string, unknown> },
     /** Names the request instead of its place among the call's requests of this kind. */
     inputKey?: string,
+    /** The question's digest, and what hears that the question of this place changed, and how often. */
+    question?: { digest: string; onChange?: (changes: number) => void },
   ): T {
-    const key = inputKey ?? this.nextKeyOf(kind);
+    const place = inputKey ?? this.nextKeyOf(kind);
+    const [asked, changesBefore] = (question && this.carried(QUESTION_PREFIX + place)?.split(' ')) || [];
+    const isAnother = asked !== undefined && asked !== question?.digest;
+    const changes = (Number(changesBefore) || 0) + (isAnother ? 1 : 0);
+    const key = changes > 0 ? `${place}.${changes}` : place;
 
     const recorded = this.responses[key];
-    if (recorded) return map(recorded);
+    if (recorded && !isAnother) return map(recorded);
 
     const supported = gate ? gate.supported : this.supports(kind);
     if (!supported) {
@@ -247,8 +270,10 @@ export class MrtrExchange {
       );
     }
 
+    if (isAnother) question?.onChange?.(changes);
+    if (question) this.carry(QUESTION_PREFIX + place, `${question.digest} ${changes}`);
     this.pending[key] = { method, params };
-    throw new InputRequiredSignal(this.pending, this.requestState());
+    throw new InputRequiredSignal(this.pending, this);
   }
 
   /** Whether the client answered the question named `inputKey`, in this round or an earlier one. */
@@ -282,9 +307,15 @@ export class MrtrExchange {
 
   /**
    * Resolve the next `elicit()` call. An `inputKey` names a question that is asked only on some runs (the call-tool
-   * credential gate's connect page), so the call's other questions keep their keys across the replay.
+   * credential gate's connect page), so the call's other questions keep their keys across the replay. Any other
+   * question gets an answer given to its place only while its message and schema are the ones the client was sent;
+   * `onChange` hears how often they changed before it is asked again, and may throw instead.
    */
-  resolveElicitation(pending: PendingElicitation, inputKey?: string): { status: ElicitStatus; content?: unknown } {
+  resolveElicitation(
+    pending: PendingElicitation,
+    inputKey?: string,
+    onChange?: (changes: number) => void,
+  ): { status: ElicitStatus; content?: unknown } {
     // Gate on the MODE actually being asked for. A client that declared only
     // `form` cannot service a `url` elicitation, and the spec forbids emitting
     // an input request the client never said it supports.
@@ -302,6 +333,9 @@ export class MrtrExchange {
       toElicitResult,
       { supported: this.supportsElicitation(mode), required: { elicitation: { [mode]: {} } } },
       inputKey,
+      inputKey === undefined
+        ? { digest: questionDigest(pending.message, pending.requestedSchema), onChange }
+        : undefined,
     );
   }
 
@@ -376,7 +410,8 @@ export function buildInputRequiredResult(
 ): Record<string, unknown> {
   return {
     resultType: 'input_required',
-    inputRequests: signal.inputRequests,
+    // As they are now, like the state: a call still at work may ask for more
+    inputRequests: { ...signal.inputRequests },
     requestState: signal.requestState,
   };
 }
