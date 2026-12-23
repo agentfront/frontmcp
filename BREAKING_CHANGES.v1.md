@@ -2003,7 +2003,7 @@ A path parameter's value fills one segment of the path. An OpenAPI adapter tool 
 
 For an API whose ids contain a slash (`group/project`, `@scope/package`), set `allowPathSlashes: true` on `OpenapiAdapter.init()`, `outbound.allowPathSlashes: true` on the Skilled OpenAPI plugin, or pass `{ allowPathSlashes: true }` as the fifth argument of `buildRequest()`: a `/` is sent as `%2F`, as before. A `\` stays refused, and so does a value with an empty, `.` or `..` segment when it is split at `/` (also written `%2e`).
 
-`useApiClient` of `@frontmcp/react` now checks the arguments that fill an operation's path, and takes `allowPathSlashes: true` too. An argument that is empty, `.` or `..`, or contains `/` or `\` answers an `isError: true` result with `_meta.code` `INVALID_PATH_PARAMETER`, and a missing one a result with `INVALID_INPUT`; no request is sent. Up to 1.15.9 the hook sent every value, and a missing one as the literal `{id}`.
+`useApiClient` of `@frontmcp/react` now checks the arguments that fill an operation's path, and takes `allowPathSlashes: true` too. An argument that is an object, is empty, `.` or `..`, or contains `/` or `\` answers an `isError: true` result with `_meta.code` `INVALID_PATH_PARAMETER`, and a missing one a result with `INVALID_INPUT`; no request is sent. Up to 1.15.9 the hook sent every value, and a missing one as the literal `{id}`.
 
 Query, header, cookie and body values may contain slashes, as before.
 

@@ -169,6 +169,7 @@ describe('path parameters in buildRequest', () => {
     ])('refuses %j: %s', (value, problem) => {
       const error = buildError('/tickets/{id}/replies', { id: value }, { allowPathSlashes: true });
 
+      expect(error).toBeInstanceOf(PublicMcpError);
       expect((error as PublicMcpError).code).toBe('INVALID_PATH_PARAMETER');
       expect((error as PublicMcpError).getPublicMessage()).toBe(
         `Path parameter 'id' of operation 'replyToTicket' ${problem}`,
