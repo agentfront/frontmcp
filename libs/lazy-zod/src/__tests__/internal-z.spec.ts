@@ -79,6 +79,12 @@ const factoryCases: FactoryCase[] = [
     invalid: ['x', null],
   },
   {
+    factory: 'clone',
+    build: (Z) => Z.clone(Z.object({ tags: Z.array(Z.string().min(1)) })),
+    valid: [{ tags: ['a'] }],
+    invalid: [{ tags: [''] }, {}],
+  },
+  {
     factory: 'object',
     build: (Z) => Z.object({ name: Z.string(), age: Z.number().int().optional() }),
     valid: [{ name: 'a' }, { name: 'a', age: 2, extra: true }],
@@ -356,6 +362,17 @@ describe('internalZ', () => {
 
     schema.parse({ name: 'a', auth: { deep: { issuer: 'x' } } });
     expect(isBuilt(deep)).toBe(true);
+  });
+
+  it('keeps the compound children of a clone deferred until they are parsed', () => {
+    const text = internalZ.object({ type: internalZ.literal('text') });
+    const image = internalZ.object({ type: internalZ.literal('image') });
+    const list = internalZ.clone(internalZ.array(internalZ.union([text, image])));
+
+    expect(list.parse([{ type: 'text' }])).toEqual([{ type: 'text' }]);
+
+    expect(isBuilt(text)).toBe(true);
+    expect(isBuilt(image)).toBe(false);
   });
 
   it('reuses a compound child that is already built', () => {
