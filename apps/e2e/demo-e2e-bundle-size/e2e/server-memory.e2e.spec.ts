@@ -63,7 +63,9 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +2 KB: a two-way channel message sent to each session by its id, the landing page counted per client IP
 // Then +2 KB: development mode, sign-in, tenant and incremental-grant defaults
 // Then +12 KB: an event's priority, and delivery slots reserved for high priority (#2128)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_166_000;
+// Then +34 KB: the helpers that capture and leave a request's async context (+20 KB), and escapeHiddenCharacters and
+// redactSecrets (+10 KB)
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_200_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
