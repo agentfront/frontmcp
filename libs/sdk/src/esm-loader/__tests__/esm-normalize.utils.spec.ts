@@ -107,6 +107,36 @@ describe('esm-normalize.utils', () => {
       expect(result!.execute).toBe(executeFn);
     });
 
+    it('keeps every other field a plain tool, resource or prompt declares or inherits', () => {
+      const shared = { title: 'Shared title', availableWhen: { surface: ['mcp'] } };
+      const plain = (fields: object) =>
+        Object.assign(Object.create(shared) as object, { name: 'plain', tags: ['a'] }, fields);
+      const kept = { ...shared, name: 'plain', tags: ['a'] };
+
+      expect(normalizeToolFromEsmExport(plain({ execute: jest.fn() }))).toMatchObject(kept);
+      expect(normalizeResourceFromEsmExport(plain({ uri: 'file://test', read: jest.fn() }))).toMatchObject(kept);
+      expect(normalizePromptFromEsmExport(plain({ execute: jest.fn() }))).toMatchObject(kept);
+    });
+
+    it('keeps what a class gives its instances: fields, accessors and methods', () => {
+      class Labelled {
+        name = 'made';
+        get tags() {
+          return ['a'];
+        }
+      }
+      class MadeTool extends Labelled {
+        execute() {
+          return this.name;
+        }
+      }
+
+      const tool = normalizeToolFromEsmExport(new MadeTool());
+      expect(tool).toMatchObject({ name: 'made', tags: ['a'] });
+      expect(Object.keys(tool ?? {})).not.toContain('constructor');
+      expect(Object.keys(tool ?? {})).not.toContain('toString');
+    });
+
     it('normalizes plain object without optional fields', () => {
       const executeFn = jest.fn();
       const raw = { name: 'basic', execute: executeFn };

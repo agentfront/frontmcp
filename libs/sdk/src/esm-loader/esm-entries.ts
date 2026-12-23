@@ -162,20 +162,33 @@ function loadPackageOnce(
 
 type EsmEntrySource = { specifier: ParsedPackageSpecifier; targetName?: string; options?: EsmOptions<object> };
 
+/** How the exports of one kind become records. */
+interface EsmEntryReader<R> {
+  exportedOf: (manifest: FrontMcpPackageManifest) => unknown[] | undefined;
+  /** The name of a plain-object export, read without checking what else it declares; undefined for any other. */
+  plainNameOf: (raw: unknown) => string | undefined;
+  recordOf: (raw: unknown) => R | undefined;
+}
+
 /** The named entry of a package with its metadata overrides, or every entry of the kind for a specifier string. */
 async function loadEsmEntries<R extends { metadata: { name: string } }>(
   scope: ScopeEntry,
   entryKind: ExternalEntryKind,
   source: EsmEntrySource,
-  recordsOf: (manifest: FrontMcpPackageManifest) => R[],
+  { exportedOf, plainNameOf, recordOf }: EsmEntryReader<R>,
 ): Promise<R[]> {
   const { manifest } = await loadPackageOnce(scope, source.specifier, source.options).catch((error: unknown) => {
     throw new ExternalEntryLoadError(entryKind, source.targetName, source.specifier.raw, error);
   });
-  const records = recordsOf(manifest);
+  const exported = exportedOf(manifest);
   const { targetName } = source;
-  if (targetName === undefined) return records;
-  const candidates = records.map((record) => ({ name: record.metadata.name, toRecord: () => record }));
+  if (targetName === undefined) return esmManifestRecords(exported, recordOf);
+  const candidates = (exported ?? []).flatMap((raw) => {
+    const plainName = plainNameOf(raw);
+    if (plainName !== undefined) return { name: plainName, toRecord: () => recordOf(raw) as R };
+    const record = recordOf(raw);
+    return record ? { name: record.metadata.name, toRecord: () => record } : [];
+  });
   return [pickExternalEntry(entryKind, { ...source, targetName }, candidates, source.options?.metadata)];
 }
 
@@ -184,7 +197,11 @@ export function loadEsmToolEntries(
   scope: ScopeEntry,
   record: ToolEsmRecord | ToolEsmTargetRecord,
 ): Promise<ToolRecord[]> {
-  return loadEsmEntries(scope, 'tool', record, (manifest) => esmManifestRecords(manifest.tools, esmToolRecord));
+  return loadEsmEntries(scope, 'tool', record, {
+    exportedOf: ({ tools }) => tools,
+    plainNameOf: (raw) => normalizeToolFromEsmExport(raw)?.name,
+    recordOf: (raw) => esmToolRecord(raw),
+  });
 }
 
 /** The resource a `Resource.esm()` entry names. */
@@ -192,9 +209,11 @@ export function loadEsmResourceEntries(
   scope: ScopeEntry,
   record: ResourceEsmRecord | ResourceEsmTargetRecord,
 ): Promise<ResourceRecord[]> {
-  return loadEsmEntries(scope, 'resource', record, (manifest) =>
-    esmManifestRecords(manifest.resources, esmResourceRecord),
-  );
+  return loadEsmEntries(scope, 'resource', record, {
+    exportedOf: ({ resources }) => resources,
+    plainNameOf: (raw) => normalizeResourceFromEsmExport(raw)?.name,
+    recordOf: (raw) => esmResourceRecord(raw),
+  });
 }
 
 /** The prompt a `Prompt.esm()` entry names. */
@@ -202,5 +221,9 @@ export function loadEsmPromptEntries(
   scope: ScopeEntry,
   record: PromptEsmRecord | PromptEsmTargetRecord,
 ): Promise<PromptRecord[]> {
-  return loadEsmEntries(scope, 'prompt', record, (manifest) => esmManifestRecords(manifest.prompts, esmPromptRecord));
+  return loadEsmEntries(scope, 'prompt', record, {
+    exportedOf: ({ prompts }) => prompts,
+    plainNameOf: (raw) => normalizePromptFromEsmExport(raw)?.name,
+    recordOf: (raw) => esmPromptRecord(raw),
+  });
 }

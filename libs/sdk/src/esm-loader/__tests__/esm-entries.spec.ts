@@ -140,6 +140,33 @@ describe('per-entry .esm() loading', () => {
     expect(prompt.messages[0]?.content).toEqual({ type: 'text', text: 'Hello, Ada' });
   });
 
+  it('loads the named entry of a package whose other exports have metadata the decorators refuse', async () => {
+    const unread = { name: 'unread', visibility: 'sometimes', annotations: 4, arguments: 4 };
+    load.mockResolvedValue({
+      manifest: {
+        ...acmeTools,
+        tools: [{ ...unread, execute: jest.fn() }, ...(acmeTools.tools ?? [])],
+        resources: [{ ...unread, uri: 'acme://unread', read: jest.fn() }, ...(acmeTools.resources ?? [])],
+        prompts: [{ ...unread, execute: jest.fn() }, ...(acmeTools.prompts ?? [])],
+      },
+      resolvedVersion: '1.0.0',
+      source: 'cache',
+      loadedAt: 0,
+      rawModule: {},
+    });
+    const srv = await start({
+      tools: [Tool.esm(PACKAGE, 'reverse')],
+      resources: [Resource.esm(PACKAGE, 'status')],
+      prompts: [Prompt.esm(PACKAGE, 'greet')],
+    });
+
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['reverse']);
+    expect((await srv.listResources()).resources.map((resource) => resource.uri)).toEqual(['acme://status']);
+    expect((await srv.listPrompts()).prompts.map((prompt) => prompt.name)).toEqual(['greet']);
+    await srv.dispose();
+    await expect(start({ tools: [Tool.esm(PACKAGE, 'unread')] })).rejects.toThrow('visibility');
+  });
+
   it('registers every tool of the package for a package specifier string', async () => {
     const srv = await start({ tools: [PACKAGE] });
 

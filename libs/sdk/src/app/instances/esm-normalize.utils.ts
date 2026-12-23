@@ -96,10 +96,22 @@ export function isDecoratedProviderClass(raw: unknown): boolean {
 // PLAIN OBJECT NORMALIZATION
 // ═══════════════════════════════════════════════════════════════════
 
+/** What a plain-object entry declares, fields it inherits and the accessors and methods of its class included. */
+function declaredFields(raw: object): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  // Up to `Object.prototype`, which a package loaded in a realm of its own has another one of
+  for (let level = raw; level && !Object.hasOwn(level, 'isPrototypeOf'); level = Object.getPrototypeOf(level)) {
+    for (const key of Object.getOwnPropertyNames(level)) {
+      if (key !== 'constructor' && !Object.hasOwn(fields, key)) fields[key] = (raw as Record<string, unknown>)[key];
+    }
+  }
+  return fields;
+}
+
 /**
  * Normalize a raw tool export from an ESM module into an EsmToolDefinition.
  *
- * Only handles plain objects: { name, description?, inputSchema?, execute }.
+ * Only handles plain objects: `{ name, execute }` and any other `@Tool` metadata, which is kept.
  * Decorated classes are detected by `isDecoratedToolClass()` and handled
  * through the standard `normalizeTool()` path in AppEsmInstance.
  *
@@ -111,14 +123,12 @@ export function normalizeToolFromEsmExport(raw: unknown): EsmToolDefinition | un
   const obj = raw as Record<string, unknown>;
   if (typeof obj['execute'] === 'function' && typeof obj['name'] === 'string') {
     const description = obj['description'];
-    const inputSchema = obj['inputSchema'];
-    const outputSchema = obj['outputSchema'];
     return {
+      ...declaredFields(obj),
       name: obj['name'] as string,
       description: typeof description === 'string' ? description : undefined,
-      inputSchema:
-        inputSchema && typeof inputSchema === 'object' ? (inputSchema as Record<string, unknown>) : undefined,
-      outputSchema: outputSchema && typeof outputSchema === 'object' ? outputSchema : undefined,
+      inputSchema: (obj['inputSchema'] ?? undefined) as EsmToolDefinition['inputSchema'],
+      outputSchema: obj['outputSchema'] ?? undefined,
       execute: obj['execute'] as EsmToolDefinition['execute'],
     };
   }
@@ -129,7 +139,7 @@ export function normalizeToolFromEsmExport(raw: unknown): EsmToolDefinition | un
 /**
  * Normalize a raw resource export from an ESM module into an EsmResourceDefinition.
  *
- * Only handles plain objects: { name, description?, uri, mimeType?, read }.
+ * Only handles plain objects: `{ name, uri, read }` and any other `@Resource` metadata, which is kept.
  * Decorated classes are detected by `isDecoratedResourceClass()` and handled
  * through the standard `normalizeResource()` path in AppEsmInstance.
  */
@@ -143,6 +153,7 @@ export function normalizeResourceFromEsmExport(raw: unknown): EsmResourceDefinit
     const description = obj['description'];
     const mimeType = obj['mimeType'];
     return {
+      ...declaredFields(obj),
       name: obj['name'] as string,
       description: typeof description === 'string' ? description : undefined,
       uri,
@@ -157,7 +168,7 @@ export function normalizeResourceFromEsmExport(raw: unknown): EsmResourceDefinit
 /**
  * Normalize a raw prompt export from an ESM module into an EsmPromptDefinition.
  *
- * Only handles plain objects: { name, description?, arguments?, execute }.
+ * Only handles plain objects: `{ name, execute }` and any other `@Prompt` metadata, which is kept.
  * Decorated classes are detected by `isDecoratedPromptClass()` and handled
  * through the standard `normalizePrompt()` path in AppEsmInstance.
  */
@@ -169,6 +180,7 @@ export function normalizePromptFromEsmExport(raw: unknown): EsmPromptDefinition 
     const description = obj['description'];
     const args = obj['arguments'];
     return {
+      ...declaredFields(obj),
       name: obj['name'] as string,
       description: typeof description === 'string' ? description : undefined,
       arguments: Array.isArray(args) ? (args as EsmPromptDefinition['arguments']) : undefined,

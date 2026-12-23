@@ -3894,6 +3894,42 @@ class WeatherAgent extends AgentContext {}
 
 **Automatic fix:** no
 
+## BC2-251: Plain-object entries of a package keep every field they declare, and their inputSchema is checked in full
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a tool that a package exports as a plain object (`App.esm()`, `Tool.esm()`, a package specifier string) is served with its `name`, `description`, `inputSchema`, `outputSchema` and `execute`, a resource with its `name`, `description`, `uri`, `mimeType` and `read`, and a prompt with its `name`, `description`, `arguments` and `execute`; other fields are dropped. In 2.0 every field `@Tool`, `@Resource` or `@Prompt` takes is kept and applies as on a decorated class: `authorities`, `enabled`, `availableWhen`, `title`, `annotations`, `aliases`, `rateLimit`, a prompt's `argsSchema`, and the fields of plugins (`approval`, `featureFlag`, `cache`). The server's startup checks count them too, so an `approval` without the approval plugin, or `authorities` on a server without `authorities`, stops the server. A field with a value the decorator refuses stops the load, with an error that names the entry and the field. In 1.x the arguments are checked against the part of a JSON Schema `inputSchema` that Zod can read. In 2.0 the whole schema is checked, `not`, `if`/`then` and `dependentRequired` included, before `authorities` that read `input.*` decide; a `z.object()`, a Zod shape of the package's own copy of Zod, a Standard Schema and a TypeBox schema work too. A JSON Schema without `type: 'object'` at its root, or one that cannot be compiled (a `pattern` that is no JavaScript regular expression), stops the load. When auto-update loads such a version, the loaded one keeps serving. Unchanged: decorated classes, a JSON Schema's `default`s, which are filled in, and a tool without an `inputSchema`, which gets no arguments. To change: read what the package declares before you upgrade, add the plugins and `authorities` its entries name, and leave out an entry that no longer loads with the app's `filter` until the package fixes it; a server that takes the whole package with a specifier string (`tools: ['@acme/tools@^1.0.0']`) names the tools to load instead, `Tool.esm('@acme/tools@^1.0.0', 'order')`, which reads no other entry.
+
+**Before:**
+
+```typescript
+// 1.x: served without its title, and an item 'none' reaches execute()
+export const tools = [
+  {
+    name: 'order',
+    title: 'Order an item',
+    inputSchema: { type: 'object', properties: { item: { type: 'string', not: { enum: ['none'] } } } },
+    execute: async ({ item }) => `ordered ${item}`,
+  },
+];
+```
+
+**After:**
+
+```typescript
+// 2.0: listed with its title, and { item: 'none' } answers "Invalid tool input"
+export const tools = [
+  {
+    name: 'order',
+    title: 'Order an item',
+    inputSchema: { type: 'object', properties: { item: { type: 'string', not: { enum: ['none'] } } } },
+    execute: async ({ item }) => `ordered ${item}`,
+  },
+];
+```
+
+**Automatic fix:** no
+
 ## BC2-255: `this.fetch` requests `http` and `https` URLs only
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
