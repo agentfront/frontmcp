@@ -1830,7 +1830,7 @@ const keysOverHttp = await createKeyPersistence({ type: 'indexeddb', encryptionK
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a verified access token was served whatever its claims, so a token an identity provider had bound to a client's key (`cnf.jkt`, RFC 9449) was accepted with `Authorization: Bearer`, by anyone holding it. In 2.0 such a token is sender-constrained (#1614): it is accepted only with the `DPoP` scheme and a `DPoP` proof signed by the bound key for that request, and only by a server with `auth.dpop` (transparent, local and remote mode). Sent as a bearer token it is refused with 401 `invalid_token`, also on a server without `auth.dpop`, which can't check the proof; a token sent with the `DPoP` scheme that is not bound is refused the same way. Tokens without `cnf.jkt` are unchanged, and so is a server whose identity provider issues none. To change: if your identity provider issues DPoP-bound tokens, set `auth: { ..., dpop: {} }` and have your clients send proofs (`dpopFetch()` from `@frontmcp/auth`); otherwise configure the provider to issue bearer tokens for this server.
+In 1.x a verified access token was served whatever its claims, so a token an identity provider had bound to a client's key (`cnf.jkt`, RFC 9449) was accepted with `Authorization: Bearer`, by anyone holding it. In 2.0 such a token is sender-constrained (#1614): it is accepted only with the `DPoP` scheme and a `DPoP` proof signed by the bound key for that request, and only by a server with `auth.dpop` (transparent, local and remote mode). Sent as a bearer token it is refused with 401 `invalid_token`, also on a server without `auth.dpop`, which can't check the proof; a token sent with the `DPoP` scheme that is not bound is refused the same way. Tokens without `cnf` are unchanged, and so is a server whose identity provider issues none; a token bound in another way is refused (BC2-266). To change: if your identity provider issues DPoP-bound tokens, set `auth: { ..., dpop: {} }` and have your clients send proofs (`dpopFetch()` from `@frontmcp/auth`); otherwise configure the provider to issue bearer tokens for this server.
 
 **Before:**
 
@@ -3982,6 +3982,188 @@ In 1.x the endpoints of a server with `splitByApp` or standalone apps keep the s
 ```typescript
 // 2.0: under 'reports:app:<hash of desk>:' and 'reports:app:<hash of partners>:'
 @FrontMcp({ splitByApp: true, apps: [Desk, Partners], events: { store: { keyPrefix: 'reports:', redis } } })
+```
+
+**Automatic fix:** no
+
+## BC2-260: A sign-in that links a provider keeps what `authenticate()` returned
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x a local sign-in that goes on to one of `auth.providers` takes only the user from `authenticate()`: its `claims` and `credentials` are used by a sign-in without a provider. In 2.0 both sign-ins use them alike: the token carries the `claims`, and `this.credentials` holds the `credentials`. A claim that a provider forwards too (`forwardClaims`) has the value `authenticate()` returned. Such a sign-in, and one in remote mode, also starts a new session of `this.credentials`, as every other sign-in does: what an earlier session of the user stored there is not in it. A user has one session at a time, so another client of the same user no longer finds what it stored either, and asks for it again. When that session can't be started (the token storage does not answer), the sign-in ends with a 500 page and no code. Unchanged: a sign-in without a provider, an "authorize this app" link, which stays in its session, and the providers' own tokens. To change: nothing in code. A tool that reads `this.credentials` after such a sign-in finds what `authenticate()` returned, and asks for the others with `this.credentials.connect()` as after any sign-in.
+
+**Before:**
+
+```typescript
+// 1.x: with `providers`, the token has no `plan` and this.credentials has no 'crm'
+auth: {
+  mode: 'local',
+  authenticate: async () => ({ ok: true, sub: 'dana', claims: { plan: 'pro' }, credentials: [{ key: 'crm', secret: crmKey }] }),
+  providers: [github],
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the same config, and the token has `plan` and this.credentials has 'crm'
+```
+
+**Automatic fix:** no
+
+## BC2-261: The token says when a provider did not verify the user's email
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider that says `email_verified: false` (or the text `'false'`) has `email_verified: false` too: after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. A verified email, and one the provider says nothing about, give the token of 1.x. To change: where a rule or a tool goes by `email`, ask for one the provider verified, or refuse `email_verified: false`.
+
+**Before:**
+
+```typescript
+// 1.x: the provider names dana@example.com with email_verified: false
+{ "sub": "u1", "email": "dana@example.com" }
+```
+
+**After:**
+
+```typescript
+// 2.0
+{ "sub": "u1", "email": "dana@example.com", "email_verified": false }
+```
+
+**Automatic fix:** no
+
+## BC2-262: An empty list of clients or domains admits none
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an empty `dcr.allowedClientIds`, `dcr.allowedRedirectUris` or `cimd.security.allowedDomains` reads as no list. In 2.0 a list that is set is a list: an empty one admits no client id, no redirect URI and no domain, and leaving the option out means there is none. `cimd.security.allowedDomains` and `blockedDomains` also compare a domain as a URL spells it: `CLIENTS.Example.com`, `clients.example.com.` and the Unicode form of a name are the domain `clients.example.com` in a list and in a client id. To change: leave the option out where you mean no list, for example when it is built from an environment variable that can be empty.
+
+**Before:**
+
+```typescript
+// 1.x: the same as no list while the variable is empty
+dcr: { allowedRedirectUris: (process.env.REDIRECT_URIS ?? '').split(',').filter(Boolean) },
+```
+
+**After:**
+
+```typescript
+// 2.0: none is; leave the option out for no list
+const uris = (process.env.REDIRECT_URIS ?? '').split(',').filter(Boolean);
+dcr: { ...(uris.length && { allowedRedirectUris: uris }) },
+```
+
+**Automatic fix:** no
+
+## BC2-263: In production the addresses of providers are https
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x a provider can be reached over http in production too; only its keys can't. In 2.0 every address of a provider is https in production, or http on a loopback host (`localhost`, `127.0.0.1`, `[::1]`). Production is every `NODE_ENV` but `development` and `test`, unset included, without `FRONTMCP_DEV=1` (BC2-216). Startup fails with `AUTH_CONFIGURATION_ERROR` and names the address: the `authorizationEndpoint`, `tokenEndpoint` and `userInfoEndpoint` of `auth.providers` and of remote mode's `providerConfig`, the `provider` of remote mode when its metadata is read, the `provider` of transparent mode, and where `skillsConfig.jwt` reads its keys with `auth: 'bearer'`. A remote app with `remoteAuth: { mode: 'oauth' }` asks for no token, and its calls fail with an error that names the address, when the remote's URL, `issuer`, `tokenUrl` or the token endpoint the issuer publishes is on http. Unchanged: servers outside production, and `remoteAuth` with a static or forwarded credential. To change: use the https address of the provider. Where it is served inside a cluster without TLS, put a proxy with a certificate in front of it. In production the server reads no keys from a loopback address, as in 1.x: with a provider there, set its keys in `providerConfig.jwks`.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+auth: { mode: 'remote', provider: 'http://keycloak.auth.svc:8080/realms/desk', clientId: 'desk' },
+```
+
+**After:**
+
+```typescript
+// 2.0
+auth: { mode: 'remote', provider: 'https://login.example.com/realms/desk', clientId: 'desk' },
+```
+
+**Automatic fix:** no
+
+## BC2-264: A provider's RSA key needs at least 1024 bits
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x an RSA key of a provider below 2048 bits verifies a token with a warning in the log, whatever its length. In 2.0 that holds from 1024 bits on. A token under a shorter key gets a 401, and the log names the length of the key. Unchanged: keys of 2048 bits or more, elliptic-curve and Ed25519 keys, and the keys of `local.signKey`. To change: have the provider sign with a key of 2048 bits or more.
+
+**Before:**
+
+```typescript
+// 1.x: a token under a 512-bit key of the provider
+HTTP/1.1 200 OK
+```
+
+**After:**
+
+```typescript
+// 2.0
+HTTP/1.1 401 Unauthorized
+```
+
+**Automatic fix:** no
+
+## BC2-265: Subjects that start with `client:` are kept for clients
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+A client that acts for itself (`auth.clientCredentials`) has the subject `client:<client id>`. In 1.x a server with that option refuses a person whose subject starts with `client:`, and one without it signs the person in. In 2.0 the namespace is kept for clients on every server in local and remote mode: a sign-in whose subject (from `authenticate()`, the login page or a provider) starts with `client:` ends with a 400 page, a code or refresh token issued to one before is not redeemed, and an ID-JAG that names one gets `invalid_grant`. Unchanged: every other subject, and the tokens of `client_credentials`. To change: return another `sub` from `authenticate()`, for example with a prefix of your own; in local mode it names the user of a sign-in with `providers` too. In remote mode the provider names the user, so it has to issue another subject.
+
+**Before:**
+
+```typescript
+// 1.x, without clientCredentials: signed in as 'client:4711'
+authenticate: async ({ fields }) => ({ ok: true, sub: `client:${fields.account}` }),
+```
+
+**After:**
+
+```typescript
+// 2.0: a prefix of your own
+authenticate: async ({ fields }) => ({ ok: true, sub: `account:${fields.account}` }),
+```
+
+**Automatic fix:** no
+
+## BC2-266: A token bound to anything but a DPoP key is refused
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x the `cnf` claim of an access token (RFC 7800) is not read. In 2.0 a token with a DPoP key there (`cnf.jkt`) needs a proof (BC2-080), and a token whose `cnf` names something else, such as the thumbprint of a client certificate (`x5t#S256`, RFC 8705), gets a 401 `invalid_token`: FrontMCP does not see the client's certificate, so it can't check that binding. Where `cnf` names both, the proof of the DPoP key is what the server checks. The skills HTTP endpoints with `skillsConfig.auth: 'bearer'` read no proof, and take only tokens without `cnf`. Unchanged: tokens without `cnf`. To change: have the provider issue tokens for this server without a certificate binding, or bound to a DPoP key with `auth.dpop` set.
+
+**Before:**
+
+```typescript
+// 1.x: a provider token with "cnf": { "x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2" }
+HTTP/1.1 200 OK
+```
+
+**After:**
+
+```typescript
+// 2.0
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", error="invalid_token",
+  error_description="The access token is bound to a key this server cannot check"
+```
+
+**Automatic fix:** no
+
+## BC2-267: The filesystem store names its files with capitals percent-encoded
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+In 1.x a key of the filesystem store keeps its capital letters in the file name. In 2.0 each is percent-encoded, as other characters are (`session:Dana` is `session%3A%44ana.json`), so keys that differ in letter case have a file each on every disk. When the store connects, it gives the files an earlier version wrote their new names, so the first start needs write access to the directory. A name is two characters longer for each capital letter, and most disks take names of up to 255 characters. When a file with a value can't be renamed, `connect()` and `createKeyPersistence()` fail with a `StorageConnectionError` that names the file. 1.x does not find a key with capitals under its new name, so keep a copy of the directory if you may go back. Unchanged: keys, values and the other stores. To change: nothing in code; rename or remove a file the error names. A script of your own that builds a file name from a key encodes the capitals too, and servers of both versions don't share a directory.
+
+**Before:**
+
+```typescript
+// 1.x
+await store.set('session:Dana', '1'); // session%3ADana.json
+```
+
+**After:**
+
+```typescript
+// 2.0
+await store.set('session:Dana', '1'); // session%3A%44ana.json
 ```
 
 **Automatic fix:** no
