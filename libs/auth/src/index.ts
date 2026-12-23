@@ -692,6 +692,7 @@ export {
   grantTimeClaims,
   grantTimesOfToken,
   isReservedJwtClaim,
+  isUnverifiedEmail,
   signInClaimsOf,
   subjectFromProvider,
   subjectOfValue,

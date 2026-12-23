@@ -8,7 +8,8 @@
  *
  * Purpose: verify the Bearer token's signature + lifetime via the
  * auth instance's {@link LocalPrimaryAuth.verifyGatewayToken} and return the
- * user claims (`sub`, plus `email`/`name`/`picture` when present) as JSON.
+ * user claims (`sub`, plus `email`/`name`/`picture` when present, and `email_verified: false` when the token says so)
+ * as JSON.
  * Returns 401 when the Authorization header is missing or the token fails
  * verification.
  *
@@ -17,7 +18,7 @@
  */
 import 'reflect-metadata';
 
-import { extractBearerToken } from '@frontmcp/auth';
+import { extractBearerToken, isUnverifiedEmail } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import {
@@ -160,7 +161,10 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
 
     // Standard OIDC userinfo claims — only emit optional claims when present.
     const body: Record<string, unknown> = { sub };
-    if (typeof payload['email'] === 'string') body['email'] = payload['email'];
+    if (typeof payload['email'] === 'string') {
+      body['email'] = payload['email'];
+      if (isUnverifiedEmail(payload)) body['email_verified'] = false;
+    }
     if (typeof payload['name'] === 'string') body['name'] = payload['name'];
     if (typeof payload['picture'] === 'string') body['picture'] = payload['picture'];
 

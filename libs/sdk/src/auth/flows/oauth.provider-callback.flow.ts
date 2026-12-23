@@ -30,6 +30,7 @@ import {
   isOwnResource,
   isSameSubject,
   isSessionComplete,
+  isUnverifiedEmail,
   rememberedConsentUser,
   startNextProvider,
   subjectFromProvider,
@@ -684,6 +685,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // overwritten by a later provider. No PII is logged.
       if (userInfo) {
         const profileFromSubject = subjectFromProvider(this.getLocalAuth().options);
+        const namedEmail = session.userInfo.email;
         const namesSubject = !session.userInfo.sub && !!userInfo.sub;
         if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
@@ -706,6 +708,9 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           if (!session.userInfo.name && userInfo.name) {
             session.userInfo.name = userInfo.name;
           }
+        }
+        if (session.userInfo.email !== namedEmail && isUnverifiedEmail(userInfo.claims)) {
+          session.userInfo.emailVerified = false;
         }
       }
     } else {

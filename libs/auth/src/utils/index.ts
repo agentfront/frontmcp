@@ -60,7 +60,13 @@ export type { ClientAssertionAddress, ClientAssertionEndpoint } from './client-a
 export { ambiguousAudienceHosts, requestChosenAudienceHosts } from './transparent-audience.utils';
 export type { TransparentAudienceConfig } from './transparent-audience.utils';
 export { secretFromEnv } from './secret-env';
-export { grantTimeClaims, grantTimesOfToken, isReservedJwtClaim, signInClaimsOf } from './sign-in-claims';
+export {
+  grantTimeClaims,
+  grantTimesOfToken,
+  isReservedJwtClaim,
+  isUnverifiedEmail,
+  signInClaimsOf,
+} from './sign-in-claims';
 export { subjectFromProvider, subjectOfValue, type SubjectFromOptions } from './sign-in-subject';
 export {
   unforwardedTenantClaim,
