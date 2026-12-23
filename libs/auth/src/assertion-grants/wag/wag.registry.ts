@@ -14,6 +14,7 @@ import { assertionGrantsConfigProblem } from '../assertion-grants.config';
 import { WAG_PROFILE } from '../assertion-grants.constants';
 import type { AssertionGrantEntry, AssertionGrantEntryFields } from '../assertion-grants.types';
 import { wagEntryOverlap } from './wag.config';
+import { intersectWagScopes } from './wag.policy';
 import {
   RegistryConflictError,
   RegistryForbiddenError,
@@ -36,8 +37,10 @@ import {
 import {
   grantFieldsOf,
   inputFieldsOf,
+  isStringArray,
   wagRegistryAddInput,
   wagRegistryPatchedInput,
+  wagRegistryScopeTenants,
   wagStoredEntryPolicy,
   type WagRegistryWriteLimits,
 } from './wag.registry.rules';
@@ -50,6 +53,7 @@ import type {
   WagRegistryEntryInput,
   WagRegistryOptions,
   WagRegistryPage,
+  WagRegistryScopesFor,
   WagStoredEntry,
 } from './wag.registry.types';
 import { WAG_ENTRY_BINDING_KEY_PREFIX } from './wag.store';
@@ -265,7 +269,7 @@ export class WagRegistry {
   /** Add an entry: active for a registry admin, pending (with its activation value, returned once) otherwise. */
   async add(actor: WagRegistryActor, input: unknown): Promise<WagRegistryAddResult> {
     this.assertWriter(actor);
-    const checked = wagRegistryAddInput(input, actor, await this.limitsFor(actor, inputTenant(input, actor)));
+    const checked = await wagRegistryAddInput(input, actor, (entry) => this.limitsFor(actor, entry));
     if ('problems' in checked) throw new RegistryValidationError(checked.problems);
     const { entry } = checked;
     await this.assertIdUnused(entry.id);
@@ -310,13 +314,11 @@ export class WagRegistry {
   async update(actor: WagRegistryActor, id: string, patch: unknown): Promise<WagStoredEntry> {
     this.assertWriter(actor);
     const issuer = await this.issuerOf(id);
-    const firstRead = await this.writableEntry(actor, issuer, id);
-    const limits = await this.limitsFor(actor, firstRead.tenant);
     return this.mutate(
       issuer,
-      (record) => {
+      async (record) => {
         const current = this.entryForWrite(actor, record, id);
-        const checked = wagRegistryPatchedInput(current, patch, actor, limits);
+        const checked = await wagRegistryPatchedInput(current, patch, actor, (entry) => this.limitsFor(actor, entry));
         if ('problems' in checked) throw new RegistryValidationError(checked.problems);
         const after: WagStoredEntry = {
           ...managedFieldsOf(current),
@@ -578,7 +580,7 @@ export class WagRegistry {
   /** Read, change and write an issuer's record by compare-and-set; a lost race re-runs `change` and its checks. */
   private async mutate<T>(
     issuer: string,
-    change: (record: WagRegistryRecord) => Change<T>,
+    change: (record: WagRegistryRecord) => Change<T> | Promise<Change<T>>,
     beforeFirstWrite?: (writeKey: string) => Promise<void>,
   ): Promise<T> {
     const key = wagRegistryIssuerKey(issuer);
@@ -587,7 +589,7 @@ export class WagRegistry {
       const raw = await this.deps.store.get(key);
       const opened = raw === null ? undefined : this.openForWrite(key, raw);
       const current = opened?.record ?? emptyRecord(issuer);
-      const { record, result, audit, writeKey = issuer, confirmedWhateverTheVersion } = change(current);
+      const { record, result, audit, writeKey = issuer, confirmedWhateverTheVersion } = await change(current);
       if (attempt === 0 && beforeFirstWrite) {
         await beforeFirstWrite(writeKey);
         confirmedKey = writeKey;
@@ -884,13 +886,6 @@ export class WagRegistry {
     return index.issuer;
   }
 
-  private async writableEntry(actor: WagRegistryActor, issuer: string, id: string): Promise<WagStoredEntry> {
-    const key = wagRegistryIssuerKey(issuer);
-    const raw = await this.deps.store.get(key);
-    const record = raw === null ? emptyRecord(issuer) : this.openForWrite(key, raw).record;
-    return this.entryForWrite(actor, record, id);
-  }
-
   private entryForWrite(actor: WagRegistryActor, record: WagRegistryRecord, id: string): WagStoredEntry {
     const entry = record.entries.find((candidate) => candidate.id === id);
     if (!entry || !this.visibleTo(actor, entry)) throw new RegistryConflictError(`no registry entry '${id}'`);
@@ -924,16 +919,36 @@ export class WagRegistry {
     if (confirmed !== true) throw new RegistryForbiddenError('The person did not confirm the registry write');
   }
 
-  private async limitsFor(actor: WagRegistryActor, tenant: string | undefined): Promise<WagRegistryWriteLimits> {
-    const { scopesFor } = this.deps.options;
-    const fromRegistry = scopesFor ? await scopesFor(tenant) : undefined;
+  private async limitsFor(actor: WagRegistryActor, entry: WagRegistryEntryInput): Promise<WagRegistryWriteLimits> {
+    const [first, ...others] = await Promise.all(
+      wagRegistryScopeTenants(entry, actor).map(
+        async (tenant) => (await this.scopesGivenFor(tenant)) ?? this.deps.allowedScopes,
+      ),
+    );
     return {
-      tenantScopes: fromRegistry ?? this.deps.allowedScopes,
+      tenantScopes:
+        first === undefined || others.includes(undefined) ? undefined : intersectWagScopes(first, ...others),
       maxAccessTokenTtlSeconds: this.deps.maxAccessTokenTtlSeconds,
       tenantsAllowed: this.deps.tenantsAllowed !== false,
       ...(this.deps.tenantReadsBack !== undefined && { tenantReadsBack: this.deps.tenantReadsBack }),
       ...(this.deps.production !== undefined && { production: this.deps.production }),
     };
+  }
+
+  /**
+   * The scopes a token of a stored entry may carry in its tenant, read for each token: those the writes are held to.
+   * The token endpoint applies `allowedScopes`, patterns included, to every token itself.
+   */
+  private tokenScopes(): WagRegistryScopesFor | undefined {
+    if (this.deps.allowedScopes === undefined) return async (tenant) => (await this.scopesGivenFor(tenant)) ?? [];
+    return this.deps.options.scopesFor && ((tenant) => this.scopesGivenFor(tenant));
+  }
+
+  /** What `registry.scopesFor` returns for a tenant. Another answer than its type names stops a write and a token. */
+  private async scopesGivenFor(tenant: string | undefined): Promise<readonly string[] | undefined> {
+    const scopes: unknown = await this.deps.options.scopesFor?.(tenant);
+    if (scopes === undefined || isStringArray(scopes)) return scopes;
+    throw new TypeError('registry.scopesFor must return string[] or undefined');
   }
 
   private newEntry(entry: WagRegistryEntryInput, actor: WagRegistryActor, activationValue?: string): WagStoredEntry {
@@ -951,7 +966,7 @@ export class WagRegistry {
   }
 
   private grantEntryOf(stored: WagStoredEntry): WagGrantEntry {
-    const policy = wagStoredEntryPolicy(stored, this.deps.options.policy);
+    const policy = wagStoredEntryPolicy(stored, this.deps.options.policy, this.tokenScopes());
     const entry: WagGrantEntry = {
       profile: 'wag',
       ...grantFieldsOf(inputFieldsOf(stored)),
@@ -997,12 +1012,6 @@ export class WagRegistry {
 function entriesOf(cached: CachedIssuer): readonly WagGrantEntry[] {
   if (cached.unreadable) throw new RegistryUnreadableError();
   return cached.entries;
-}
-
-/** The tenant an `add` input is for: its own, else the caller's. */
-function inputTenant(input: unknown, actor: WagRegistryActor): string | undefined {
-  const given = (input as { tenant?: unknown } | null)?.tenant;
-  return typeof given === 'string' ? given : actor.tenant;
 }
 
 function emptyRecord(issuer: string): WagRegistryRecord {
