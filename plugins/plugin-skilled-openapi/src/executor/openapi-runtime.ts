@@ -234,7 +234,9 @@ export async function executeOperation(args: {
 
   let req;
   try {
-    req = buildRequest(mcpTool, input, security, entry.service.baseUrl);
+    req = buildRequest(mcpTool, input, security, entry.service.baseUrl, {
+      allowPathSlashes: outbound.allowPathSlashes,
+    });
   } catch (e) {
     return failure(0, `request build failed: ${(e as Error).message}`);
   }

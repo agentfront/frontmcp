@@ -460,7 +460,7 @@ describe('executeOperation — a passthrough caller token and the URL the reques
     return entry;
   };
 
-  const call = async (entry: HiddenOpEntry, id: string, callerToken = callerJwt) => {
+  const call = async (entry: HiddenOpEntry, id: string, callerToken = callerJwt, allowPathSlashes = false) => {
     const sent: { url: string; headers?: Headers }[] = [];
     const fetchImpl = jest.fn(makeFetch({ body: {}, capture: (c) => sent.push(c) }));
     const result = await executeOperation({
@@ -468,17 +468,21 @@ describe('executeOperation — a passthrough caller token and the URL the reques
       bundleId: 'acme',
       input: { id },
       authInfo: { token: callerToken },
-      deps: buildDeps({ resolver: new MemoryCredentialResolver({}), fetchImpl: fetchImpl as never }),
+      deps: buildDeps({
+        resolver: new MemoryCredentialResolver({}),
+        fetchImpl: fetchImpl as never,
+        outbound: { ...baseOutbound(), allowPathSlashes },
+      }),
     });
     return { result, sent, fetchImpl };
   };
 
   it.each([
     ['acct_1', 'http://localhost:9999/v1/acct_1/me'],
-    ['a/b', 'http://localhost:9999/v1/a%2Fb/me'],
+    ['a/b', 'http://localhost:9999/v1/a%2Fb/me', true],
     ['inv...1', 'http://localhost:9999/v1/inv...1/me'],
-  ])('forwards the token for an id of %j', async (id, url) => {
-    const { result, sent } = await call(passthroughEntry('/{id}/me'), id);
+  ])('forwards the token for an id of %j', async (id, url, allowPathSlashes = false) => {
+    const { result, sent } = await call(passthroughEntry('/{id}/me'), id, callerJwt, allowPathSlashes);
 
     expect(result.ok).toBe(true);
     expect(sent).toEqual([expect.objectContaining({ url })]);
@@ -496,9 +500,16 @@ describe('executeOperation — a passthrough caller token and the URL the reques
     );
   });
 
+  it.each(['a/b', 'a\\b'])('sends nothing for an id of %j without allowPathSlashes', async (id) => {
+    const { result, fetchImpl } = await call(passthroughEntry('/{id}/me'), id);
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(result.error).toBe(
+      "request build failed: Path parameter 'id' of operation 'createInvoice' cannot contain '/' or '\\'",
+    );
+  });
+
   it.each([
-    ['an encoded slash', '../..'],
-    ['an encoded backslash', '..\\..'],
     ['double encoding', '%2e%2e'],
     ['a path parameter', '..;'],
   ])('sends nothing when the id hides a ".." segment behind %s', async (_case, id) => {
