@@ -1,9 +1,11 @@
 import { providerAddressProblem } from '@frontmcp/auth';
+import { type AuthInfo } from '@frontmcp/protocol';
 import { base64Encode } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
+import { remoteUrlForLog } from '../utils/remote-url';
 
 /** The client credentials a remote app authenticates with (`remoteAuth: { mode: 'oauth', clientId, clientSecret }`). */
 export interface RemoteOAuthClientCredentials {
@@ -70,9 +72,11 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     input: string | URL | Request,
     init: RequestInit | undefined,
     extra: Record<string, string>,
+    _authInfo?: Partial<AuthInfo>,
+    sent?: Set<string>,
   ): Promise<Response> {
     const sendOnce = async () =>
-      fetch(input, withHeaders(init, { authorization: await this.authorization(), ...extra }));
+      fetch(input, withHeaders(init, { authorization: await this.authorization(), ...extra }, sent));
     let response = await sendOnce();
     if (response.status === 401) {
       await response.body?.cancel().catch(() => undefined);
@@ -132,7 +136,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     if (!isResourceOf(resource, remote)) {
       throw new RemoteAuthError(
         this.appId,
-        `the remote's protected resource metadata names the resource ${resource}, which is not ${this.remoteUrl} or ${remote.origin}, so no token is asked for it`,
+        `the remote's protected resource metadata names the resource ${resource}, which is not ${remoteUrlForLog(this.remoteUrl)} or ${remote.origin}, so no token is asked for it`,
       );
     }
     if (configuredTokenUrl) return { url: configuredTokenUrl, resource, postsSecret: false };

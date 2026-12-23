@@ -22,7 +22,7 @@ import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client'
 import { type FrontMcpLogger } from '../common';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { questionSubjectOf } from '../elicitation/questions/question-subject';
-import { InternalMcpError } from '../errors/mcp.error';
+import { InternalMcpError, PublicMcpError } from '../errors/mcp.error';
 import {
   RemoteAuthError,
   RemoteCapabilityDiscoveryError,
@@ -41,6 +41,7 @@ import {
   TransportNotConnectedError,
   UnsupportedTransportTypeError,
 } from '../errors/transport.errors';
+import { isCredentialName } from '../scope/flows/request-log.redaction';
 import type {
   McpCapabilityChangeCallback,
   McpCapabilityChangeEvent,
@@ -66,6 +67,7 @@ import {
   type RemoteRequestScopes,
   type RemoteTokenSource,
 } from './remote-request-headers';
+import { remoteUrlForLog } from '../utils/remote-url';
 import { RemoteWagTokenSource } from './remote-wag';
 import {
   CircuitBreakerManager,
@@ -235,7 +237,7 @@ export class McpClientService {
   async connect(request: McpConnectRequest): Promise<McpClientConnection> {
     const { appId, url } = request;
 
-    this.logger.info(`Connecting to remote MCP server: ${appId} at ${url}`);
+    this.logger.info(`Connecting to remote MCP server: ${appId} at ${remoteUrlForLog(url)}`);
 
     // Check if already connected
     const existing = this.connections.get(appId);
@@ -615,7 +617,9 @@ export class McpClientService {
         if (error instanceof RemoteTimeoutError) {
           throw error;
         }
-        throw this.authFailureOf(appId, error) ?? new RemoteToolExecutionError(appId, toolName, error as Error);
+        throw (
+          this.authFailureOf(appId, error) ?? this.logged(new RemoteToolExecutionError(appId, toolName, error as Error))
+        );
       }
     };
 
@@ -627,7 +631,7 @@ export class McpClientService {
           // Don't retry non-transient errors
           if (error instanceof RemoteToolNotFoundError) return false;
           if (error instanceof CircuitOpenError) return false;
-          return isTransientError(error);
+          return isTransientError(error instanceof RemoteToolExecutionError ? (error.originalError ?? error) : error);
         },
         onRetry: (attempt, error, delayMs) => {
           this.logger.warn(`Retry ${attempt} for tool ${toolName} on ${appId} after ${delayMs}ms: ${error.message}`);
@@ -680,7 +684,7 @@ export class McpClientService {
       if (errorMessage.includes('not found') || errorMessage.includes('404')) {
         throw new RemoteResourceNotFoundError(appId, uri);
       }
-      throw this.authFailureOf(appId, error) ?? new RemoteResourceReadError(appId, uri, error as Error);
+      throw this.authFailureOf(appId, error) ?? this.logged(new RemoteResourceReadError(appId, uri, error as Error));
     }
   }
 
@@ -735,7 +739,9 @@ export class McpClientService {
       if (error instanceof RemotePromptNotFoundError || error instanceof RemoteTimeoutError) {
         throw error;
       }
-      throw this.authFailureOf(appId, error) ?? new RemotePromptGetError(appId, promptName, error as Error);
+      throw (
+        this.authFailureOf(appId, error) ?? this.logged(new RemotePromptGetError(appId, promptName, error as Error))
+      );
     }
   }
 
@@ -799,7 +805,9 @@ export class McpClientService {
         try {
           credentials = await authConfig.mapper(gatewayAuthInfo);
         } catch (error) {
-          throw new RemoteAuthError(appId, `Auth mapping failed: ${(error as Error).message}`);
+          this.logger.warn(`The remoteAuth mapper of ${appId} failed: ${(error as Error).message}`);
+          const reason = error instanceof PublicMcpError ? `: ${error.getPublicMessage()}` : '';
+          throw new RemoteAuthError(appId, `the remoteAuth mapper failed${reason}`);
         }
         if (!credentials?.value) {
           throw new RemoteAuthError(appId, 'the remoteAuth mapper gave no credentials for the caller');
@@ -871,6 +879,12 @@ export class McpClientService {
     return remoteHttpFailureOf(error)?.status === 401
       ? new RemoteAuthError(appId, 'the remote server refused the credentials (HTTP 401)')
       : undefined;
+  }
+
+  /** `failure`, after writing its cause to the log: the client reads only that the call failed. */
+  private logged<T extends Error & { originalError?: Error }>(failure: T): T {
+    this.logger.warn(failure.message, { cause: failure.originalError?.message });
+    return failure;
   }
 
   /** Per-caller WAG identities need the stateless revision, set explicitly: `auto` asks for a grant before it knows. */
@@ -1129,7 +1143,17 @@ export class McpClientService {
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
   ): typeof fetch {
-    return createRemoteRequestFetch(requestScopes, headers !== undefined, this.tokenSources.get(request.appId)?.source);
+    const { appId, auth } = request;
+    const fromRemoteAuth = auth?.mode === 'static' ? this.buildAuthHeaders(auth.credentials) : {};
+    const credentials = Object.entries(headers ?? {})
+      .filter(([name]) => name in fromRemoteAuth || isCredentialName(name))
+      .map(([, value]) => value);
+    return createRemoteRequestFetch(
+      requestScopes,
+      headers !== undefined,
+      this.tokenSources.get(appId)?.source,
+      credentials,
+    );
   }
 
   /** Milliseconds one request to `appId` may take: its `transportOptions.timeout`, else 30 seconds. */

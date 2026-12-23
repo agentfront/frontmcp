@@ -179,6 +179,8 @@ While a remote's circuit breaker is open (5 failed tries in a row within a minut
 
 The breaker, `/readyz` and the reconnect after 3 failures count the tries that the remote itself fails: an HTTP `5xx`, or no answer (a call that ran past `timeout`, a lost connection) while the gateway's own check of the remote, a `tools/list`, fails too. A call the remote refuses, with another HTTP status or a JSON-RPC error, and one that runs past `timeout` while the remote works, fail for their caller alone. In 1.x every failed call counted. A session the remote ended is replaced: a caller's own on its next call, the shared one after 3 calls that the remote answers with `400` or `404` while the gateway's own check of it fails too.
 
+When a call to a remote fails, the client reads that it failed (`Remote tool "<tool>" on "<app>" failed`), and the server log has the remote's answer or the network error as `cause` (since 2.0). The text of a JSON-RPC `-32602` (invalid params) error is passed on, since it says how to correct the call, and so is a tool result with `isError`. Where one of them repeats a credential the gateway sent, it holds `[REDACTED]`. A `mapped` mapper that throws a `PublicMcpError` has its message passed on; any other error is in the log only.
+
 Remote tools keep their `title` and `outputSchema` in `tools/list`, and remote resources, resource templates and prompts their `title`.
 
 Each remote tool, resource, resource template and prompt is listed once; when `cacheTTL` expires the gateway re-reads the remote's lists and replaces what it proxied before (dropped entries disappear, nothing is duplicated).

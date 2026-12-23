@@ -3,6 +3,7 @@
  * @description Error classes for remote MCP server connections and operations
  */
 
+import { remoteUrlForLog } from '../utils/remote-url';
 import { InternalMcpError, MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -19,7 +20,7 @@ export class RemoteConnectionError extends InternalMcpError {
 
   constructor(appId: string, url: string, originalError?: Error) {
     super(
-      `Failed to connect to remote MCP server "${appId}" at ${url}: ${originalError?.message || 'Connection failed'}`,
+      `Failed to connect to remote MCP server "${appId}" at ${remoteUrlForLog(url)}: ${originalError?.message || 'Connection failed'}`,
       'REMOTE_CONNECTION_ERROR',
     );
     this.appId = appId;
@@ -136,6 +137,15 @@ export class RemoteAuthError extends PublicMcpError {
 // ═══════════════════════════════════════════════════════════════════
 
 /**
+ * What the client reads of the failure a remote answered with: the text of a JSON-RPC "invalid params" error, which
+ * says how to correct the call. Any other text is for the log: `originalError` keeps it.
+ */
+function remoteFailureText(originalError: Error | undefined): string {
+  const invalidParams = (originalError as { code?: unknown } | undefined)?.code === MCP_ERROR_CODES.INVALID_PARAMS;
+  return invalidParams ? `failed: ${originalError?.message}` : 'failed';
+}
+
+/**
  * Error thrown when a remote tool execution fails
  */
 export class RemoteToolExecutionError extends PublicMcpError {
@@ -146,7 +156,7 @@ export class RemoteToolExecutionError extends PublicMcpError {
 
   constructor(appId: string, toolName: string, originalError?: Error) {
     super(
-      `Remote tool "${toolName}" on "${appId}" failed: ${originalError?.message || 'Execution error'}`,
+      `Remote tool "${toolName}" on "${appId}" ${remoteFailureText(originalError)}`,
       'REMOTE_TOOL_EXECUTION_ERROR',
       500,
     );
@@ -167,7 +177,7 @@ export class RemoteResourceReadError extends PublicMcpError {
 
   constructor(appId: string, uri: string, originalError?: Error) {
     super(
-      `Remote resource "${uri}" on "${appId}" read failed: ${originalError?.message || 'Read error'}`,
+      `Remote resource "${uri}" on "${appId}" read ${remoteFailureText(originalError)}`,
       'REMOTE_RESOURCE_READ_ERROR',
       500,
     );
@@ -188,7 +198,7 @@ export class RemotePromptGetError extends PublicMcpError {
 
   constructor(appId: string, promptName: string, originalError?: Error) {
     super(
-      `Remote prompt "${promptName}" on "${appId}" get failed: ${originalError?.message || 'Get error'}`,
+      `Remote prompt "${promptName}" on "${appId}" get ${remoteFailureText(originalError)}`,
       'REMOTE_PROMPT_GET_ERROR',
       500,
     );
