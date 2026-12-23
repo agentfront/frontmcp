@@ -606,6 +606,21 @@ export class NotificationService {
   }
 
   /**
+   * Go on with a session's connection under another id, for another caller. What the client declared, its log level and
+   * the channels it follows move; its resource subscriptions end, as the caller before made them.
+   */
+  moveSession(sessionId: string, newSessionId: string): void {
+    const registered = this.servers.get(sessionId);
+    if (!registered) return;
+    const logLevel = this.logLevels.get(sessionId);
+    const channelNames = this.channelSubscriptions.get(sessionId);
+    this.unregisterServer(sessionId);
+    this.servers.set(newSessionId, { ...registered, sessionId: newSessionId, caller: undefined });
+    if (logLevel) this.logLevels.set(newSessionId, logLevel);
+    if (channelNames) this.channelSubscriptions.set(newSessionId, channelNames);
+  }
+
+  /**
    * Terminate a session. This adds the session ID to the terminated set,
    * preventing further use of this session ID. This is called during DELETE
    * session handling per MCP 2025-11-25 spec.
