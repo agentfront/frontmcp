@@ -660,10 +660,12 @@ a 204, a 205 and a `HEAD` operation stay bodyless. Several status codes give an 
 than one passes. Its inputs leave out `readOnly` properties and the headers the HTTP client, a credential or a proxy
 sets (`Accept`, `Authorization`, ...), and a body that takes properties it doesn't name (`additionalProperties` other
 than `false`) is one `body` input, sent as the request body. Up to 1.12.2 those properties and headers were inputs,
-and such a body was split into the properties it names. Each query parameter's `style` and `explode` are kept in the
-operation's `mapper`, and its requests follow them: by default an array repeats its key (`ids=1&ids=2`), and
-`explode: false` joins it with commas. Up to 1.11.0 a description-only response compiled to `{ "type": "null" }`, which
-every JSON answer failed, and every array was sent comma-joined.
+and such a body was split into the properties it names. Each parameter's `style`, `explode` and media type are kept in
+the operation's `mapper`, and its requests follow them: by default an array in a query repeats its key (`ids=1&ids=2`),
+and `explode: false` joins it with commas. A body is sent in the media type its operation declares: JSON,
+`application/x-www-form-urlencoded`, `multipart/form-data` or a text, through `outbound.egressProxy` too. Up to 1.15
+every body was sent as JSON, and only a query took lists and objects. Up to 1.11.0 a description-only response compiled
+to `{ "type": "null" }`, which every JSON answer failed, and every array was sent comma-joined.
 
 ## Browser
 
@@ -740,10 +742,10 @@ the server to be ready, and a request applies a bundle that failed to apply agai
 - **Credentials.** Credentials stay on the server: the plugin adds them to each request, and the script gets only the
   API's answer. With `authProviders`, a caller's request carries only that caller's credential, and one who hasn't
   connected it is asked to. Redirects aren't followed, so a credential isn't sent elsewhere. The error of a failed call,
-  in the audit log too, holds `[REDACTED]` where it repeats the credential, a `Basic` value's user name or password, or
-  the value of a `name=value` part of a credential such as `Token token="…"` or a cookie. A credential shorter than 4
-  characters isn't looked for, and a successful answer is passed on as it is. Use `outbound.errorBodies: 'status-only'`
-  when error bodies hold other internal details.
+  in the audit log too, holds `[REDACTED]` where it repeats the credential, a `Basic` value's user name or password, the
+  value of a `name=value` part of a credential such as `Token token="…"` or a cookie, or a user name or password in the
+  service's `baseUrl`. A credential shorter than 4 characters isn't looked for, and a successful answer is passed on as it
+  is. Use `outbound.errorBodies: 'status-only'` when error bodies hold other internal details.
 - **Outbound requests.** URLs must be `https:` (unless `allowHttp`) and on the operation's service host. The host's
   addresses are checked before sending: private and loopback addresses are refused unless `allowPrivateNetworks`, and
   link-local and cloud metadata addresses always (the AWS, GCP and Azure metadata address 169.254.169.254 and

@@ -1,8 +1,16 @@
 export { default } from './openapi.adapter';
 export * from './openapi.types';
 export * from './openapi.spec-utils';
-export type { BuildRequestOptions, OpenApiResponse, RequestConfig, ParseResponseOptions } from './openapi.utils';
+export type {
+  BuildRequestOptions,
+  OpenApiResponse,
+  RequestConfig,
+  RequestHead,
+  ParseResponseOptions,
+} from './openapi.utils';
 export { buildRequest, parseResponse, applyAdditionalHeaders } from './openapi.utils';
+export { encodeBody } from './openapi.request-body';
+export { withRequiredDefaults } from './openapi.request-input';
 export {
   createSecurityContextFromAuth,
   resolveToolSecurity,

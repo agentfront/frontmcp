@@ -10,6 +10,7 @@ export interface OutboundRequest {
   method: string;
   url: string;
   authorization: string | null;
+  contentType: string | null;
   body: string;
 }
 
@@ -40,6 +41,7 @@ export class ManagedInternet {
       method: request.method,
       url: request.url,
       authorization: request.headers.get('authorization'),
+      contentType: request.headers.get('content-type'),
       body: await request.text(),
     };
     this.requests.push(recorded);
@@ -58,6 +60,7 @@ export class ManagedInternet {
       const invoice = JSON.parse(body) as { customerId: string; amount: number };
       return Response.json({ id: `inv_${invoice.customerId}`, status: 'open' }, { status: 201 });
     }
+    if (method === 'POST' && url === `${BILLING_API_URL}/v1/payments`) return Response.json({ status: 'paid' });
     if (method === 'DELETE' && url.startsWith(`${BILLING_API_URL}/v1/invoices/`)) {
       if (authorization !== `Bearer ${this.options.billingToken}`) return new Response('unauthorized', { status: 401 });
       return Response.json({ id: url.slice(`${BILLING_API_URL}/v1/invoices/`.length), status: 'void' });

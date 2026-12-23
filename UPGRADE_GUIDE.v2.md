@@ -252,7 +252,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                          |
 | Skills                                                         | BC2-008                                                                                                                                                                                                       |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                 |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226                                                                                  |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239                                              |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                              |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                    |
@@ -2652,6 +2652,121 @@ Rename a property of an exploded object that has the name of another query param
 takes an input that fits in a question of 8,192 characters.
 
 **Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
+
+#### BC2-236: An OpenAPI body is sent in the media type of its operation
+
+**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-236-an-openapi-body-is-sent-in-the-media-type-of-its-operation)
+
+**Applies when:** the server uses `OpenapiAdapter` or `SkilledOpenApiPlugin`, and an operation of its document has a body that is not
+`application/json`, is not an object, or has fields that can be `null`:
+
+```bash
+rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi" -g '!node_modules'
+rg -n "x-www-form-urlencoded|multipart/form-data|merge-patch|text/plain|bodyMapper|maxRequestSize" -g '*.{json,yaml,yml,ts}' -g '!node_modules'
+```
+
+**Change:** nothing where the API takes the media type its document names. Where the API takes JSON and the document says
+otherwise, correct the document, or overlay the operation:
+
+```typescript
+OpenapiAdapter.init({
+  name: 'billing',
+  baseUrl,
+  url,
+  loadOptions: {
+    overlays: {
+      overlay: '1.0.0',
+      info: { title: 'JSON bodies', version: '1.0.0' },
+      actions: [
+        { target: '$.paths["/token"].post.requestBody.content["application/x-www-form-urlencoded"]', remove: true },
+        { target: '$.paths["/token"].post.requestBody.content', update: { 'application/json': { schema } } },
+      ],
+    },
+  },
+});
+```
+
+Compile a Skilled OpenAPI bundle again from the corrected document. Leave a field out of a call that is not meant to be
+`null`. A `bodyMapper` that turned the body into a text for a form returns the object, or a `URLSearchParams`, now; one
+that reads its fields expects `{}` for a required body without fields; and one that returns `null` to send no body returns
+`undefined`. Where the document declares a range (`*/*`, `application/*`) and the API takes one type other than
+`application/json`, declare that one. In a bundle written by hand, map the body as one `wholeBody` entry or as its
+properties, not both.
+
+**Verify:** a call of each operation with a body reaches the API with the `content-type` of its document, and the API reads
+every field.
+
+#### BC2-237: OpenAPI parameters are sent by their style, and a query is percent-encoded
+
+**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-237-openapi-parameters-are-sent-by-their-style-and-a-query-is-percent-encoded)
+
+**Applies when:** the server uses `OpenapiAdapter` or `SkilledOpenApiPlugin`, and a test or a proxy compares the URL as text, an API
+reads its query without decoding it, or its document has parameters with a style or a media type:
+
+```bash
+rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi" -g '!node_modules'
+rg -n "style: ?(label|matrix|cookie|deepObject)|\"style\": ?\"(label|matrix|cookie|deepObject)\"|allowReserved|in: ?querystring" -g '!node_modules'
+```
+
+**Change:** nothing for an API that follows its document and decodes its query. Update a test or a mock that compares the URL as
+text (`%20` for `+`, `filter[state]` for `filter%5Bstate%5D`), or compare `new URL(url).searchParams`. Where the API
+expects another form than its document says, correct the parameter:
+
+```yaml
+- name: id
+  in: path
+  required: true
+  style: simple # 1.x sent `matrix` and `label` as `simple`
+  schema: { type: string }
+```
+
+A caller that wrote a list as one text (`ids: 'a,b'`) for a parameter that takes a list too sends a list: `ids: ['a', 'b']`.
+Where a parameter `in: querystring` is JSON or a text, move the credential of the operation from the query to a header.
+
+**Verify:** the tests that look at requests pass, and one call of each operation with a `label`, `matrix`, `deepObject` or `content`
+parameter answers as before.
+
+#### BC2-238: An OpenAPI cookie credential is sent as it is, and a header credential has its name to itself
+
+**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-238-an-openapi-cookie-credential-is-sent-as-it-is-and-a-header-credential-has-its-name-to-itself)
+
+**Applies when:** an operation has a security scheme with `in: cookie`, or a hand-written bundle has a `header` or `cookie` mapper entry
+with the name of a credential:
+
+```bash
+rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi" -g '!node_modules'
+rg -n "in: ?cookie|\"in\": ?\"cookie\"" -g '*.{json,yaml,yml,ts}' -g '!node_modules'
+```
+
+**Change:** nothing for a credential of letters, digits, `-`, `.`, `_` and `~`. If your API decodes its cookies and the credential
+holds a `%` or a character a cookie can't carry, encode it where you supply it:
+
+```typescript
+securityResolver: async () => ({ apiKey: encodeURIComponent(await getSession()) }),
+```
+
+Remove a header or cookie parameter with the name of a credential from a hand-written bundle, and leave out a cookie
+parameter with the name of a cookie that a credential for the header `Cookie` holds.
+
+**Verify:** an operation with a cookie credential answers as before, and no call fails with `collision`.
+
+#### BC2-239: buildRequest() returns the body as it is sent
+
+**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-239-buildrequest-returns-the-body-as-it-is-sent)
+
+**Applies when:** your code calls the adapter's request builder: `rg -n "buildRequest\(" -g '!node_modules'`.
+
+**Change:** pass `method`, `headers` and `body` to `fetch` as they are. Where you changed the body before it was sent, change the
+input, or write the changed `rawBody` yourself:
+
+```typescript
+const { url, method, headers, rawBody } = buildRequest(tool, input, security, baseUrl);
+const body = JSON.stringify({ ...(rawBody as object), source: 'agent' }); // an operation with a JSON body
+await fetch(url, { method, headers, body });
+```
+
+**Verify:** your code type-checks (`body` is `BodyInit | undefined`), and a request with a body reaches the API once encoded, not
+twice.
 
 ### Removals
 

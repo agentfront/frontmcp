@@ -8,32 +8,14 @@ import type { McpOpenAPITool } from 'mcp-from-openapi';
 import { createOpenApiTool } from '../openapi.tool';
 import { basicOpenApiSpec, createMockLogger } from './fixtures';
 
-// Mock mcp-from-openapi
-jest.mock('mcp-from-openapi', () => ({
-  SecurityResolver: jest.fn().mockImplementation(() => ({
-    resolve: jest.fn().mockResolvedValue({
-      headers: {},
-      query: {},
-      cookies: {},
-    }),
-  })),
-  createSecurityContext: jest.fn((context) => context),
-}));
-
-// Mock the buildRequest and other utils
 jest.mock('../openapi.utils', () => ({
-  buildRequest: jest.fn((tool, input, security, baseUrl) => ({
-    url: `${baseUrl}${tool.metadata.path}`,
-    headers: new Map([['content-type', 'application/json']]),
-    body: input,
-  })),
   applyAdditionalHeaders: jest.fn(),
   parseResponse: jest.fn().mockResolvedValue({ success: true, data: { id: 1 } }),
 }));
 
 // Mock the security resolver
 jest.mock('../openapi.security', () => ({
-  resolveToolSecurity: jest.fn().mockResolvedValue({}),
+  resolveToolSecurity: jest.fn().mockResolvedValue({ headers: {}, query: {}, cookies: {} }),
   assertRequestHasCredential: jest.fn(),
 }));
 
@@ -60,6 +42,24 @@ function createMockTool(overrides: Partial<McpOpenAPITool> = {}): McpOpenAPITool
     },
     ...overrides,
   } as McpOpenAPITool;
+}
+
+/** An operation with a JSON body of the properties `name` and `data`. */
+function createPostTool(overrides: Partial<McpOpenAPITool> = {}): McpOpenAPITool {
+  return createMockTool({
+    inputSchema: { type: 'object', properties: { name: {}, data: {} } },
+    mapper: [
+      { inputKey: 'name', type: 'body', key: 'name' },
+      { inputKey: 'data', type: 'body', key: 'data' },
+    ],
+    metadata: { method: 'post', path: '/test', servers: [] },
+    ...overrides,
+  });
+}
+
+/** The URL of the request the tool sent. */
+function sentUrl(): string {
+  return mockFetch.mock.calls[0][0];
 }
 
 // Mock tool context
@@ -237,16 +237,8 @@ describe('createOpenApiTool - Tool Execution', () => {
         createdBy: ctx.authInfo?.user?.id,
       }));
 
-      // Need to mock buildRequest to return a body
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
-        url: 'https://api.example.com/test',
-        headers: new Map(),
-        body: { name: 'Test' },
-      });
-
       const tool = createOpenApiTool(
-        createMockTool({ metadata: { method: 'post', path: '/test', servers: [] } }),
+        createPostTool(),
         {
           name: 'test-api',
           baseUrl: 'https://api.example.com',
@@ -261,7 +253,8 @@ describe('createOpenApiTool - Tool Execution', () => {
       const toolCtx = createMockToolContext();
       await executor({ name: 'Test' }, toolCtx);
 
-      expect(bodyMapper).toHaveBeenCalled();
+      expect(bodyMapper).toHaveBeenCalledWith(expect.anything(), { name: 'Test' });
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ name: 'Test', createdBy: 'user-1' });
     });
 
     it('should handle bodyMapper error', async () => {
@@ -270,15 +263,8 @@ describe('createOpenApiTool - Tool Execution', () => {
         throw new Error('Body mapper failed');
       });
 
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
-        url: 'https://api.example.com/test',
-        headers: new Map(),
-        body: { name: 'Test' },
-      });
-
       const tool = createOpenApiTool(
-        createMockTool({ metadata: { method: 'post', path: '/test', servers: [] } }),
+        createPostTool(),
         {
           name: 'test-api',
           baseUrl: 'https://api.example.com',
@@ -301,15 +287,9 @@ describe('createOpenApiTool - Tool Execution', () => {
   describe('Request Body Handling', () => {
     it('should serialize body as JSON', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
-        url: 'https://api.example.com/test',
-        headers: new Map(),
-        body: { data: 'test' },
-      });
 
       const tool = createOpenApiTool(
-        createMockTool({ metadata: { method: 'post', path: '/test', servers: [] } }),
+        createPostTool(),
         {
           name: 'test-api',
           baseUrl: 'https://api.example.com',
@@ -326,7 +306,7 @@ describe('createOpenApiTool - Tool Execution', () => {
       expect(mockFetch).toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({
-          body: expect.any(String),
+          body: '{"data":"test"}',
         }),
       );
     });
@@ -336,15 +316,8 @@ describe('createOpenApiTool - Tool Execution', () => {
       const circularObj: any = { a: 1 };
       circularObj.self = circularObj;
 
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
-        url: 'https://api.example.com/test',
-        headers: new Map(),
-        body: circularObj,
-      });
-
       const tool = createOpenApiTool(
-        createMockTool({ metadata: { method: 'post', path: '/test', servers: [] } }),
+        createPostTool(),
         {
           name: 'test-api',
           baseUrl: 'https://api.example.com',
@@ -357,22 +330,13 @@ describe('createOpenApiTool - Tool Execution', () => {
       const executor = tool() as unknown as ToolExecutor;
       const toolCtx = createMockToolContext();
 
-      await expect(executor({ a: 1 }, toolCtx)).rejects.toThrow('Failed to serialize request body');
+      await expect(executor({ data: circularObj }, toolCtx)).rejects.toThrow('Failed to serialize request body');
     });
 
     it('should reject body exceeding size limit', async () => {
       const mockLogger = createMockLogger();
-      const largeBody = { data: 'x'.repeat(1000) };
-
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
-        url: 'https://api.example.com/test',
-        headers: new Map(),
-        body: largeBody,
-      });
-
       const tool = createOpenApiTool(
-        createMockTool({ metadata: { method: 'post', path: '/test', servers: [] } }),
+        createPostTool(),
         {
           name: 'test-api',
           baseUrl: 'https://api.example.com',
@@ -469,21 +433,9 @@ describe('createOpenApiTool - Tool Execution', () => {
   describe('Input Transforms', () => {
     it('should inject transformed values', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-
-      // Track what buildRequest receives
-      let receivedInput: any;
-      buildRequest.mockImplementation((tool: any, input: any) => {
-        receivedInput = input;
-        return {
-          url: 'https://api.example.com/test',
-          headers: new Map(),
-          body: null,
-        };
-      });
-
       const tool = createOpenApiTool(
         createMockTool({
+          mapper: [{ inputKey: 'injectedValue', type: 'query', key: 'injectedValue' }],
           metadata: {
             method: 'get',
             path: '/test',
@@ -511,7 +463,7 @@ describe('createOpenApiTool - Tool Execution', () => {
       const toolCtx = createMockToolContext();
       await executor({ id: '123' }, toolCtx);
 
-      expect(receivedInput).toHaveProperty('injectedValue', 'injected-data');
+      expect(sentUrl()).toBe('https://api.example.com/test?injectedValue=injected-data');
     });
 
     it('should handle transform error', async () => {
@@ -657,20 +609,9 @@ describe('createOpenApiTool - Tool Execution', () => {
 
     it('should handle async transform injection', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-
-      let receivedInput: any;
-      buildRequest.mockImplementation((tool: any, input: any) => {
-        receivedInput = input;
-        return {
-          url: 'https://api.example.com/test',
-          headers: new Map(),
-          body: null,
-        };
-      });
-
       const tool = createOpenApiTool(
         createMockTool({
+          mapper: [{ inputKey: 'asyncValue', type: 'query', key: 'asyncValue' }],
           metadata: {
             method: 'get',
             path: '/test',
@@ -701,25 +642,14 @@ describe('createOpenApiTool - Tool Execution', () => {
       const toolCtx = createMockToolContext();
       await executor({ id: '123' }, toolCtx);
 
-      expect(receivedInput).toHaveProperty('asyncValue', 'async-result');
+      expect(sentUrl()).toBe('https://api.example.com/test?asyncValue=async-result');
     });
 
     it('should not inject undefined values', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-
-      let receivedInput: any;
-      buildRequest.mockImplementation((tool: any, input: any) => {
-        receivedInput = input;
-        return {
-          url: 'https://api.example.com/test',
-          headers: new Map(),
-          body: null,
-        };
-      });
-
       const tool = createOpenApiTool(
         createMockTool({
+          mapper: [{ inputKey: 'undefinedValue', type: 'query', key: 'undefinedValue' }],
           metadata: {
             method: 'get',
             path: '/test',
@@ -747,22 +677,16 @@ describe('createOpenApiTool - Tool Execution', () => {
       const toolCtx = createMockToolContext();
       await executor({ id: '123' }, toolCtx);
 
-      expect(receivedInput).not.toHaveProperty('undefinedValue');
+      expect(sentUrl()).toBe('https://api.example.com/test');
     });
   });
 
   describe('Content-Type Header', () => {
     it('should set content-type for body if not already set', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
-        url: 'https://api.example.com/test',
-        headers: new Map(), // No content-type set
-        body: { data: 'test' },
-      });
 
       const tool = createOpenApiTool(
-        createMockTool({ metadata: { method: 'post', path: '/test', servers: [] } }),
+        createPostTool(),
         {
           name: 'test-api',
           baseUrl: 'https://api.example.com',
@@ -782,15 +706,14 @@ describe('createOpenApiTool - Tool Execution', () => {
 
     it('should not override existing content-type', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
-        url: 'https://api.example.com/test',
-        headers: new Map([['content-type', 'text/plain']]), // Already set
-        body: { data: 'test' },
-      });
 
       const tool = createOpenApiTool(
-        createMockTool({ metadata: { method: 'post', path: '/test', servers: [] } }),
+        createPostTool({
+          mapper: [
+            { inputKey: 'name', type: 'header', key: 'Content-Type' },
+            { inputKey: 'data', type: 'body', key: 'data' },
+          ],
+        }),
         {
           name: 'test-api',
           baseUrl: 'https://api.example.com',
@@ -802,10 +725,10 @@ describe('createOpenApiTool - Tool Execution', () => {
 
       const executor = tool() as unknown as ToolExecutor;
       const toolCtx = createMockToolContext();
-      await executor({ data: 'test' }, toolCtx);
+      await executor({ data: 'test', name: 'application/merge-patch+json' }, toolCtx);
 
       const fetchCall = mockFetch.mock.calls[0];
-      expect(fetchCall[1].headers.get('content-type')).toBe('text/plain');
+      expect(fetchCall[1].headers.get('content-type')).toBe('application/merge-patch+json');
     });
   });
 

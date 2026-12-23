@@ -259,7 +259,7 @@ describe('executeOperation', () => {
       deps: buildDeps({ fetchImpl: fetchImpl as never }),
     });
     expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/request body serialization failed/);
+    expect(result.error).toMatch(/^request build failed: Failed to serialize request body for tool 'createInvoice'/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -522,16 +522,17 @@ describe('executeOperation — a passthrough caller token and the URL the reques
     );
   });
 
-  it('sends nothing when a "%2e%2e" template segment resolves above the API', async () => {
+  it('sends nothing when a "%2e%2e" template segment would take the request above the API', async () => {
     const { result, fetchImpl } = await call(passthroughEntry('/%2e%2e/admin/{id}'), 'x');
 
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(result.error).toMatch(/the caller token was not issued for http:\/\/localhost:9999\/admin\/x /);
+    expect(result.error).toMatch(
+      /^request build failed: The path '\/%2e%2e\/admin\/\{id\}' of operation 'createInvoice'/,
+    );
   });
 
   it('sends nothing when the request leaves the origin the token was issued for', async () => {
-    // A template without a leading `/` (which the bundle schema refuses) lets a path parameter
-    // extend the host; the token names `http://localhost`, so only the final URL check can stop it.
+    // A path parameter in a template without a leading `/`, which the bundle schema refuses, would extend the host.
     const { result, fetchImpl } = await call(
       passthroughEntry('{id}/me', 'http://localhost'),
       '.evil.example',
@@ -539,7 +540,7 @@ describe('executeOperation — a passthrough caller token and the URL the reques
     );
 
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(result.error).toMatch(/the caller token was not issued for http:\/\/localhost\.evil\.example\/me /);
+    expect(result.error).toMatch(/^request build failed: The path '\{id\}\/me' of operation 'createInvoice'/);
   });
 });
 

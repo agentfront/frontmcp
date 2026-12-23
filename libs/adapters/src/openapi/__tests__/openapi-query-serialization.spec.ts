@@ -1,8 +1,6 @@
 /**
- * Query parameters are serialized by their OpenAPI 3 `style` and `explode`.
- *
- * Up to 1.11.0 every array was sent comma-joined (`ids=1%2C2`), even with the default `form` style
- * and `explode: true`, where OpenAPI sends `ids=1&ids=2`, and an object was refused.
+ * Query parameters are serialized by their OpenAPI 3 `style` and `explode`: with the default `form` style and
+ * `explode: true` a list is `ids=1&ids=2`. A space is `%20`, and the brackets of `deepObject` are sent as they are.
  */
 import type { McpOpenAPITool, ParameterMapper } from 'mcp-from-openapi';
 
@@ -32,8 +30,8 @@ describe('buildRequest query serialization', () => {
       ['explode: true without a style', { explode: true }, '?ids=1&ids=2'],
       ['form, explode: false', { style: 'form', explode: false }, '?ids=1%2C2'],
       ['explode: false without a style', { explode: false }, '?ids=1%2C2'],
-      ['spaceDelimited (unexploded by default)', { style: 'spaceDelimited' }, '?ids=1+2'],
-      ['spaceDelimited, explode: false', { style: 'spaceDelimited', explode: false }, '?ids=1+2'],
+      ['spaceDelimited (unexploded by default)', { style: 'spaceDelimited' }, '?ids=1%202'],
+      ['spaceDelimited, explode: false', { style: 'spaceDelimited', explode: false }, '?ids=1%202'],
       ['pipeDelimited (unexploded by default)', { style: 'pipeDelimited' }, '?ids=1%7C2'],
       ['pipeDelimited, explode: false', { style: 'pipeDelimited', explode: false }, '?ids=1%7C2'],
       ['spaceDelimited, explode: true', { style: 'spaceDelimited', explode: true }, '?ids=1&ids=2'],
@@ -62,9 +60,9 @@ describe('buildRequest query serialization', () => {
     it.each([
       ['no style or explode (form, exploded)', {}, '?status=open&currency=USD'],
       ['form, explode: false', { style: 'form', explode: false }, '?ids=status%2Copen%2Ccurrency%2CUSD'],
-      ['spaceDelimited', { style: 'spaceDelimited' }, '?ids=status+open+currency+USD'],
+      ['spaceDelimited', { style: 'spaceDelimited' }, '?ids=status%20open%20currency%20USD'],
       ['pipeDelimited', { style: 'pipeDelimited' }, '?ids=status%7Copen%7Ccurrency%7CUSD'],
-      ['deepObject', { style: 'deepObject', explode: true }, '?ids%5Bstatus%5D=open&ids%5Bcurrency%5D=USD'],
+      ['deepObject', { style: 'deepObject', explode: true }, '?ids[status]=open&ids[currency]=USD'],
     ])('with %s', (_case, mapper, expected) => {
       expect(queryOf(mapper, filter)).toBe(expected);
     });
@@ -82,16 +80,17 @@ describe('buildRequest query serialization', () => {
       expect(queryOf({}, { status: 'open', currency: undefined })).toBe('?status=open');
     });
 
-    it('refuses a nested object', () => {
-      expect(() => queryOf({ style: 'deepObject' }, { amount: { gte: 1 } })).toThrow(
-        "query parameter 'ids' cannot be an object",
-      );
+    it('refuses a nested object, which only deepObject has a form for', () => {
+      const filter = { amount: { gte: 1 } };
+
+      expect(() => queryOf({}, filter)).toThrow("query parameter 'ids' cannot be an object");
+      expect(queryOf({ style: 'deepObject' }, filter)).toBe('?ids[amount][gte]=1');
     });
   });
 
   it('sends a primitive as one pair, whatever the style', () => {
     expect(queryOf({}, 7)).toBe('?ids=7');
-    expect(queryOf({ style: 'pipeDelimited', explode: false }, 'a b')).toBe('?ids=a+b');
+    expect(queryOf({ style: 'pipeDelimited', explode: false }, 'a b')).toBe('?ids=a%20b');
   });
 
   it.each([
@@ -178,7 +177,7 @@ describe('buildRequest query serialization', () => {
 
     it('sends a deepObject property named like another parameter, which stays inside its own name', () => {
       expect(searchOf([page, filter({ style: 'deepObject' })], { filter: { page: 3 }, page: 2 })).toBe(
-        '?page=2&filter%5Bpage%5D=3',
+        '?page=2&filter[page]=3',
       );
     });
 
@@ -198,7 +197,7 @@ describe('buildRequest query serialization', () => {
       const pageNumber: ParameterMapper = { ...page, key: 'page[number]' };
       const input = { page: 1, filter: { 'page[size]': 10 } };
 
-      expect(searchOf([pageNumber, filter({})], input)).toBe('?page%5Bnumber%5D=1&page%5Bsize%5D=10');
+      expect(searchOf([pageNumber, filter({})], input)).toBe('?page[number]=1&page[size]=10');
     });
 
     it.each<[string, string[]]>([
@@ -237,7 +236,7 @@ describe('buildRequest query serialization', () => {
       const declared = { type: 'object' as const, properties: { 'created[gte]': {} } };
       const input = { filter: { 'created[gte]': '1', 'created[lte]': '2' } };
 
-      expect(searchOf([filter({})], input, declared)).toBe('?created%5Bgte%5D=1&created%5Blte%5D=2');
+      expect(searchOf([filter({})], input, declared)).toBe('?created[gte]=1&created[lte]=2');
     });
 
     it('sends two declared properties whose names differ only in case', () => {
@@ -247,7 +246,7 @@ describe('buildRequest query serialization', () => {
     });
 
     it('sends the items of a list an object names one by one', () => {
-      expect(searchOf([filter({})], { filter: { 'ids[0]': 'a', 'ids[1]': 'b' } })).toBe('?ids%5B0%5D=a&ids%5B1%5D=b');
+      expect(searchOf([filter({})], { filter: { 'ids[0]': 'a', 'ids[1]': 'b' } })).toBe('?ids[0]=a&ids[1]=b');
     });
   });
 });

@@ -136,12 +136,12 @@ describe('path parameters in buildRequest', () => {
     ];
     const input = { id: '42', q: 'a/b\\c', trace: 'a/b\\c', session: 'a/b\\c', file: 'a/b\\c' };
 
-    const { url, headers, body } = buildRequest(tool, input, noSecurity, BASE_URL);
+    const { url, headers, rawBody } = buildRequest(tool, input, noSecurity, BASE_URL);
 
     expect(url).toBe(`${BASE_URL}/v2/tickets/42?q=a%2Fb%5Cc`);
     expect(headers.get('X-Trace')).toBe('a/b\\c');
     expect(headers.get('Cookie')).toBe('session=a%2Fb%5Cc');
-    expect(body).toEqual({ file: 'a/b\\c' });
+    expect(rawBody).toEqual({ file: 'a/b\\c' });
   });
 
   describe('with allowPathSlashes', () => {
