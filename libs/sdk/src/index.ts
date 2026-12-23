@@ -806,8 +806,9 @@ export type { JobAttemptOutcome, JobAttemptWorkflowStep, JobRunRecorder } from '
 export { isEntryGatedBy } from './hooks/hook-coverage';
 export type { HookGatedEntry } from './hooks/hook-coverage';
 
-// The tool a name reaches, as tools/call finds it
+// The tool a name reaches, as tools/call finds it, and whether a tool is for its MCP Apps page only
 export { lookupTool } from './common/utils/tool-lookup.utils';
+export { isAppOnlyTool } from './tool/ui/app-only-tools';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Built-in Plugins

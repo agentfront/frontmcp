@@ -100,6 +100,10 @@ A client that calls a tool CodeCall takes out of `tools/list` gets `Tool "…" n
 from the server, through CodeCall's own tools or `this.callTool()`, still reach it. In `codecall_only`, a tool a
 client or widget calls directly needs `visibleInListTools: true`.
 
+CodeCall's tools are the model's, so a tool for the MCP Apps page only (`_meta: { ui: { visibility: ['app'] } }`) isn't
+searched, described or called through CodeCall in any mode, also with `enabledInCodeCall: true`. Name both to offer it
+to both: `visibility: ['model', 'app']`.
+
 A tool name reaches the tool `tools/call` reaches by it: the tool with that exact name first, then one whose name
 differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`
 and describe name the other by its full name, `<app>.<tool>`, which is also how a script calls it.

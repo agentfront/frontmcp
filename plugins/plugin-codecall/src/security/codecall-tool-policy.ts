@@ -15,7 +15,7 @@
 // `includeTools` filter hid a tool from search and let `callTool` run it. Both now go through
 // `toCodeCallPolicyTool`, and `includeTools` receives one object from `toToolFilterInfo`.
 
-import { lookupTool } from '@frontmcp/sdk';
+import { isAppOnlyTool, lookupTool } from '@frontmcp/sdk';
 import { canonicalJson } from '@frontmcp/utils';
 
 import type {
@@ -50,6 +50,7 @@ export interface CodeCallPolicyEntry {
     codecall?: CodeCallToolMetadata;
     annotations?: CodeCallFilterToolAnnotations;
     availableWhen?: { surface?: readonly string[] };
+    _meta?: Record<string, unknown>;
   };
 }
 
@@ -85,6 +86,8 @@ export interface CodeCallPolicyTool {
   description?: string;
   tags?: string[];
   hidden?: boolean;
+  /** Its `_meta.ui.visibility` leaves out `'model'`: a tool the MCP Apps page calls, not the model. */
+  pageOnly?: boolean;
   codecall?: CodeCallToolMetadata;
   /** The tool's MCP annotations, for `includeTools` and `directCalls.filter`. */
   annotations?: CodeCallFilterToolAnnotations;
@@ -153,6 +156,7 @@ export function toCodeCallPolicyTool(
     tags: metadata?.tags,
     // `internal` tools refuse every external tools/call, CodeCall's included, so no surface may offer them.
     hidden: metadata?.visibility === 'hidden' || metadata?.visibility === 'internal',
+    pageOnly: isAppOnlyTool(metadata ?? {}),
     codecall: metadata?.codecall,
     annotations: metadata?.annotations,
     metadata: metadata as CodeCallFilterToolMetadata | undefined,
@@ -245,6 +249,11 @@ export function checkCodeCallToolPolicy(
 
   if (tool.hidden === true) {
     return deny(`Tool "${name}" is hidden from discovery`);
+  }
+
+  // Whatever client carries the call, what CodeCall offers goes to the model.
+  if (tool.pageOnly === true) {
+    return deny(`Tool "${name}" is for its app page only`);
   }
 
   const enabled = tool.codecall?.enabledInCodeCall;

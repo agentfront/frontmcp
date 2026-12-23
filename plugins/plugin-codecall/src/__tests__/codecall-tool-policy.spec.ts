@@ -277,6 +277,24 @@ describe('CodeCall tool policy subject (GHSA-6w3j-82v5-6qrr)', () => {
   });
 });
 
+describe('A tool for the app page only', () => {
+  const pageOnlyOf = (visibility?: unknown) => {
+    const entry = appEntry('canvas_answer');
+    const metadata = { ...entry.metadata, ...(visibility !== undefined && { _meta: { ui: { visibility } } }) };
+    return toCodeCallPolicyTool({ ...entry, metadata }).pageOnly;
+  };
+
+  it('is one whose visibility leaves out the model', () => {
+    expect([['app'], [], ['model', 'app'], ['model'], undefined].map(pageOnlyOf)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+});
+
 describe('The tool a name reaches', () => {
   const dashed = appEntry('daily-report');
   const underscored = appEntry('daily_report');

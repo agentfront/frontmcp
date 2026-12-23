@@ -3568,6 +3568,33 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvider
 
 **Automatic fix:** no
 
+## BC2-225: CodeCall leaves out tools for the app page only
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+A tool whose `_meta.ui.visibility` leaves out `'model'` (`visibility: ['app']`) is one the MCP Apps page calls and the model does not see. In 1.x the default mode `codecall_only` and `metadata_driven` offer it like any other tool: `codecall:search` finds it, `codecall:describe` returns its schema, and `codecall:invoke` and scripts call it. In 2.0 CodeCall, whose tools are the model's, leaves it out in every mode and for every client, also with `codecall: { enabledInCodeCall: true }`: search does not find it, describe lists it under `notFound`, `getTool` has no entry for it, and a call answers as for any tool CodeCall may not use. Unchanged: a visibility that names `'model'`, a tool without one, a call from the server (`this.callTool()`), and the page's own `tools/call`, which in `codecall_only` needs `codecall: { visibleInListTools: true }` on the tool, as in 1.x. To change: a tool that scripts or the model use names both, `_meta: { ui: { visibility: ['model', 'app'] } }`; a tool for the page alone keeps `['app']` and, in `codecall_only`, sets `visibleInListTools: true`. Verify: `codecall.search` finds the tools for the model, and the page still calls its own.
+
+**Before:**
+
+```typescript
+// 1.x: scripts and codecall:invoke call it too
+@Tool({ name: 'canvas_answer', inputSchema: { answer: z.string() }, _meta: { ui: { visibility: ['app'] } } })
+```
+
+**After:**
+
+```typescript
+// 2.0: the page calls it, CodeCall does not; ['model', 'app'] offers it to both
+@Tool({
+  name: 'canvas_answer',
+  inputSchema: { answer: z.string() },
+  _meta: { ui: { visibility: ['app'] } },
+  codecall: { visibleInListTools: true }, // for the page's own call in codecall_only
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-226: An OpenAPI call is checked against its whole schema and sends each query value under its own name
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium

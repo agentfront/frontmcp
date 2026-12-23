@@ -416,6 +416,7 @@ CodeCallPlugin.init({
 
 - Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system.`, `internal.` (or their 1.x `system:`, `internal:`) or `__`.
 - An app tool named with `codecall.` is never called by CodeCall, and in `codecall_only` it is hidden like any other tool: set `codecall: { visibleInListTools: true }` on it to keep it listed and directly callable.
+- A tool for the MCP Apps page only (`_meta: { ui: { visibility: ['app'] } }`) is withheld in every mode, also with `enabledInCodeCall: true`: CodeCall's tools are the model's. Use `visibility: ['model', 'app']` to offer it to both. In `codecall_only` a page-only tool needs `codecall: { visibleInListTools: true }`, so the page can call it.
 - A name reaches the tool `tools/call` reaches by it: the exact name first, then the other spelling of `-` and `_`. Where tools of two apps share a name, search, `getTool` and describe name the one the bare name does not reach by its full name (`support.summary`): call it by that.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.
 - `codecall.searchSkills` and `codecall.searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.

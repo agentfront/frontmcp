@@ -17,8 +17,9 @@ import CodeCallConfig from '../providers/code-call.config';
 import InvokeTool from '../tools/invoke.tool';
 
 jest.mock('@frontmcp/sdk', () => ({
-  // Names are found as the SDK finds them
+  // Names are found, and tools for the app page only told apart, as the SDK does it
   lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
+  isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
