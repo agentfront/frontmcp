@@ -85,7 +85,7 @@ function serializeBody(tool: McpOpenAPITool, rawBody: unknown): { body: BodyInit
     ? formOf(tool, entries, { isMultipart: kind === 'multipart', encoding: declared }, rawBody)
     : undefined;
   const content = fields ?? (kind === 'json' ? rawBody : textOrBytesOf(tool, rawBody, isBinary));
-  const encoding = { ...encodingOfFileLists(fields), ...declared };
+  const encoding = { ...declared, ...encodingOfFileLists({ encoding: declared }, fields) };
   // The library compares the media type of a body as it is written, with its parameters
   const contentType = kind === 'other' ? mediaType : MEDIA_TYPE_OF_KIND[kind];
   const serialization = { contentType, encoding, binary: isBinary } as ParameterMapper['serialization'];
