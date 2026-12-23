@@ -206,6 +206,10 @@ A tool that runs as a task (`execution.taskSupport`) stores exactly the answer a
 | `2025-11-25` | `tasks/get`: `failed` for an `isError` result or a JSON-RPC error               | `tasks/result`: the `isError` result, or the JSON-RPC error                                               |
 | `2026-07-28` | `tasks/get`: `completed` for an `isError` result, `failed` for a JSON-RPC error | `tasks/get` too: `result` holds the `isError` result, `error` the JSON-RPC error (`tasks/result` is gone) |
 
+### A job or workflow run
+
+The `error: { name, message }` that `get_job_status` and `get_workflow_status` return follows the same rule (BC2-283): a public error keeps its message, and in production any other error's message is an error ID, under which the server's log has it.
+
 ## A failure the caller reads as structured content
 
 `this.fail()` answers with text only. When a failed call should keep its structured result, so the model or a script

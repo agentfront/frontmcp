@@ -39,6 +39,7 @@ import {
   runJobAttemptFlow,
   runJobCleanup,
   settledWithin,
+  storedRunError,
   toJobError,
   willRetryJobAttempt,
   type JobAttemptOutcome,
@@ -1291,7 +1292,7 @@ export class JobExecutionManager {
         const { error } = outcome;
         return this.writeEnd(runId, {
           state: finishedStateOf(error),
-          error: storedRunError(error),
+          error: storedRunError(error, `Run ${runId}`, this.logger),
           completedAt: Date.now(),
           attempt: outcome.attempt,
           ...logs,
@@ -1427,7 +1428,7 @@ export class JobExecutionManager {
       ...steps,
       state: outcome.state,
       ...(outcome.result === undefined ? {} : { result: outcome.result }),
-      ...(error ? { error: storedRunError(error) } : {}),
+      ...(error ? { error: storedRunError(error, `Run ${runId}`, this.logger) } : {}),
       completedAt: Date.now(),
     });
   }
@@ -1649,11 +1650,6 @@ function statusOf(record: JobRunRecord | WorkflowRunRecord, state: JobExecutionS
   if ('workflowName' in record)
     return { type: 'workflow:status', runId: record.runId, state, workflowName: record.workflowName };
   return { type: 'job:status', runId: record.runId, state, jobName: record.jobName };
-}
-
-/** The error a run record keeps: its name and message, without the stack trace. */
-function storedRunError(error: Error): { message: string; name: string } {
-  return { message: error.message, name: error.name };
 }
 
 /** What a cancel writes to the run record. */

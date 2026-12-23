@@ -1,5 +1,6 @@
 import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import { isProduction } from '@frontmcp/utils';
 
 import { FlowControl } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
@@ -22,8 +23,10 @@ import {
   JobInterruptedError,
   JobTimeoutError,
   PublicMcpError,
+  WorkflowJobTimeoutError,
   WorkloadEntryDisabledError,
 } from '../errors';
+import { answeringErrorOf, failureOf } from '../errors/mcp-answer';
 import { outlasts } from '../provider/provider.lifecycle';
 import { type JobAdmissionGate, type JobAdmissionSlot } from './job-admission';
 import { type RunOwnerRef } from './job-run-access';
@@ -197,7 +200,7 @@ export function willRetryJobAttempt(error: unknown, attempt: number, maxAttempts
   let cause = error instanceof FlowControl ? ((error as { originalError?: unknown }).originalError ?? error) : error;
   // A failed `this.callTool()`, maybe through tools calling tools: retried as the innermost tool's error would be
   while (isCalledToolError(cause)) cause = cause.cause;
-  if (cause instanceof JobTimeoutError) return true;
+  if (cause instanceof JobTimeoutError || cause instanceof WorkflowJobTimeoutError) return true;
   return !(cause instanceof PublicMcpError || cause instanceof InvalidOutputError);
 }
 
@@ -337,7 +340,23 @@ export function retryDelayMs(retry: JobRetryConfig, attempt: number): number {
   return Math.min(backoffMs * Math.pow(backoffMultiplier, attempt - 1), maxBackoffMs);
 }
 
-/** An Error for anything thrown, as the run record keeps it. */
+/** An Error for anything thrown. */
 export function toJobError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
+}
+
+/**
+ * The error a run record keeps of `what` that failed, which the run's owner reads: its name and message. In production
+ * an internal error's message is masked, as in every answer, and is in the log under the error id the masked one names.
+ */
+export function storedRunError(
+  error: unknown,
+  what: string,
+  logger: Pick<FrontMcpLogger, 'error'>,
+): { name: string; message: string } {
+  const { name, message } = toJobError(error);
+  if (!isProduction()) return { name, message };
+  const answered = answeringErrorOf(failureOf(error), { method: 'tools/call', stage: 'framework' });
+  if (!answered.isPublic) logger.error(`${what} failed (error ID: ${answered.errorId}): ${message}`);
+  return { name, message: answered.getPublicMessage() };
 }
