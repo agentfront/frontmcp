@@ -1748,5 +1748,16 @@
     "old": "# 1.x: the folders have the default access of the user's umask\nls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwxr-xr-x",
     "new": "# 2.0\nls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwx------\n# a log collector that runs as another user reads a folder you name\nFRONTMCP_LOG_DIR=/var/log/my-server my-server --stdio",
     "migration": "In 1.x `~/.frontmcp/logs` and `~/.frontmcp/pids` (or those under `FRONTMCP_HOME`) and the log of the dev bridge (`.frontmcp/dev.log`) get the default access of the user's umask. In 2.0 only the user the server runs as can read them: the folders have mode 0700 and the bridge log 0600, also those 1.x created, once a server, `frontmcp start` or the `daemon start` of a built CLI uses them. Unchanged: `~/.frontmcp` itself, the folder `FRONTMCP_LOG_DIR` (or `--log-dir`) names, a `logs` or `pids` folder that is a symbolic link or belongs to another user, and Windows. To change: nothing when the same user reads the logs. A log collector that runs as another user reads a folder of `FRONTMCP_LOG_DIR`, which keeps the access you give it, or `~/.frontmcp/logs` as a symbolic link to such a folder."
+  },
+  {
+    "id": "BC2-316",
+    "title": "`ui.contentSecurity` keeps three `position` values in a `style` attribute",
+    "package": "@frontmcp/uipack",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x, with ui.contentSecurity\n// <div style=\"position: inherit; top: 0\"> is kept as it is",
+    "new": "// 2.0, with ui.contentSecurity\n// <div style=\"position: inherit; top: 0\"> becomes <div style=\" top: 0\">",
+    "migration": "In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: sticky` and a `position` set with `var()` from its `style` attributes. In 2.0 `static`, `relative` and `absolute` are the values that stay: `inherit`, `initial`, `unset`, `revert` and `attr()` are removed too, and so is a `position` with a comment before its colon. `sanitizeHtml()` of `@frontmcp/uipack` does the same. Unchanged: the other declarations of the attribute, `<style>` elements, and widgets without `ui.contentSecurity`. To change: write one of the three values in the attribute, or position the element with a rule in a `<style>` element."
   }
 ]

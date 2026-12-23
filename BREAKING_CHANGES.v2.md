@@ -4086,3 +4086,25 @@ FRONTMCP_LOG_DIR=/var/log/my-server my-server --stdio
 ```
 
 **Automatic fix:** no
+
+## BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
+
+**Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
+
+In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: sticky` and a `position` set with `var()` from its `style` attributes. In 2.0 `static`, `relative` and `absolute` are the values that stay: `inherit`, `initial`, `unset`, `revert` and `attr()` are removed too, and so is a `position` with a comment before its colon. `sanitizeHtml()` of `@frontmcp/uipack` does the same. Unchanged: the other declarations of the attribute, `<style>` elements, and widgets without `ui.contentSecurity`. To change: write one of the three values in the attribute, or position the element with a rule in a `<style>` element.
+
+**Before:**
+
+```typescript
+// 1.x, with ui.contentSecurity
+// <div style="position: inherit; top: 0"> is kept as it is
+```
+
+**After:**
+
+```typescript
+// 2.0, with ui.contentSecurity
+// <div style="position: inherit; top: 0"> becomes <div style=" top: 0">
+```
+
+**Automatic fix:** no

@@ -251,7 +251,7 @@ Find the entries of an area:
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                       |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-257                                                                                                                                                                                              |
 | Skills                                                         | BC2-008                                                                                                                                                                                                                                                    |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                                                              |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                     |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                         |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                            |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                           |
@@ -3119,6 +3119,20 @@ rg -n "\.frontmcp/(logs|pids)|dev\.log" -g '!node_modules'
 make `~/.frontmcp/logs` a symbolic link to it.
 
 **Verify:** `ls -ld ~/.frontmcp/logs` shows `drwx------`, and the collector still gets new lines.
+
+#### BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
+
+**Package:** `@frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-316-uicontentsecurity-keeps-three-position-values-in-a-style-attribute)
+
+**Applies when:** a widget with `ui.contentSecurity` sets a computed `position` in a `style` attribute:
+
+```bash
+rg -n "contentSecurity|sanitizeHtml|position:\s*(inherit|initial|unset|revert|attr)" -g '!node_modules'
+```
+
+**Change:** write `static`, `relative` or `absolute`, or move the declaration to a rule in a `<style>` element.
+
+**Verify:** the widget page has the element where it was.
 
 ### Removals
 
