@@ -71,6 +71,8 @@ const MAX_FILE_NAME_LENGTH = 255;
 const TEMP_SUFFIX_LENGTH = 21;
 /** Starts the name of a file named by the hash of its key. An encoded key has no '.'. */
 const HASHED_NAME_PREFIX = 'sha256.';
+/** Starts the name of the file that holds the key of a file of an earlier version whose new name does not give it. */
+const KEY_FILE_PREFIX = `${HASHED_NAME_PREFIX}key.`;
 
 /**
  * Filesystem-based storage adapter.
@@ -114,6 +116,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
 
   private readonly baseDir: string;
   private readonly extension: string;
+  private readonly extensionBytes: number;
   private readonly dirMode: number;
   private readonly fileMode: number;
   /** The last update queued for each key, so a counter's read and write never interleave with another update. */
@@ -123,6 +126,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     super();
     this.baseDir = options.baseDir;
     this.extension = options.extension ?? '.json';
+    this.extensionBytes = new TextEncoder().encode(this.extension).length;
     this.dirMode = options.dirMode ?? 0o700;
     this.fileMode = options.fileMode ?? 0o600;
   }
@@ -402,9 +406,13 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
    */
   private keyToPath(key: string): string {
     const safeKey = this.encodeKey(key);
-    const tooLong = safeKey.length + this.extension.length + TEMP_SUFFIX_LENGTH > MAX_FILE_NAME_LENGTH;
-    const name = tooLong ? `${HASHED_NAME_PREFIX}${sha256Hex(key)}` : safeKey;
+    const name = this.isTooLong(safeKey) ? `${HASHED_NAME_PREFIX}${sha256Hex(key)}` : safeKey;
     return `${this.baseDir}/${name}${this.extension}`;
+  }
+
+  /** Whether a file name without its extension is longer than a disk takes, also while the file is written. */
+  private isTooLong(name: string): boolean {
+    return name.length + this.extensionBytes + TEMP_SUFFIX_LENGTH > MAX_FILE_NAME_LENGTH;
   }
 
   /** Whether a file is named by the hash of its key, which its entry then holds. */
@@ -412,12 +420,17 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     return filePath.startsWith(`${this.baseDir}/${HASHED_NAME_PREFIX}`);
   }
 
+  /** The file with the key of a file named by its hash. Its name has one length, whatever the extension is. */
+  private keyFileOf(filePath: string): string {
+    return `${this.baseDir}/${KEY_FILE_PREFIX}${sha256Hex(filePath.slice(this.baseDir.length + 1))}`;
+  }
+
   /** The storage key of a file, or undefined for one named like a hashed key that this store didn't write. */
   private async keyOfFile(filename: string): Promise<string | undefined> {
     const filePath = `${this.baseDir}/${filename}`;
     if (!this.isNamedByHash(filePath))
       return this.decodeKey(filename.slice(0, filename.length - this.extension.length));
-    const key = (await this.readEntry(filePath))?.key;
+    const key = (await this.readEntry(filePath))?.key ?? (await this.readEntry(this.keyFileOf(filePath)))?.key;
     return typeof key === 'string' && this.keyToPath(key) === filePath ? key : undefined;
   }
 
@@ -432,7 +445,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   }
 
   /**
-   * Give the files of earlier versions, whose names kept upper-case letters, the names their keys have now.
+   * Give the files of earlier versions, whose names kept upper-case letters or are longer, the names their keys have now.
    *
    * @throws StorageConnectionError when the directory can't be listed, or a file can't be read or renamed: its value
    *   would not be found
@@ -443,18 +456,21 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     });
     for (const file of files) {
       const name = file.slice(0, file.length - this.extension.length);
-      if (!file.endsWith(this.extension) || !/[A-Z]/.test(name.replace(/%[0-9A-F]{2}/g, ''))) continue;
+      if (!file.endsWith(this.extension) || file.startsWith(HASHED_NAME_PREFIX)) continue;
+      if (!/[A-Z]/.test(name.replace(/%[0-9A-F]{2}/g, '')) && !this.isTooLong(name)) continue;
       const earlierPath = `${this.baseDir}/${file}`;
       const entry = await this.readEarlierEntry(file);
       if (typeof entry?.value !== 'string') continue;
       try {
         const key = this.decodeKey(name);
-        if (this.isNamedByHash(this.keyToPath(key))) {
-          await this.writeEntry(key, entry);
-          await unlink(earlierPath);
-        } else {
-          await rename(earlierPath, this.keyToPath(key));
-        }
+        const filePath = this.keyToPath(key);
+        // Before the value has its new name: from then on another process can change or delete it
+        if (this.isNamedByHash(filePath)) await this.atomicWrite(this.keyFileOf(filePath), { key });
+        // One process gets the file: for the others that connect at the same time it is gone
+        await rename(earlierPath, filePath).catch(async (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT' && !(await fileExists(filePath))) await this.deleteKeyFile(filePath);
+          throw error;
+        });
       } catch (e) {
         const error = e as NodeJS.ErrnoException;
         // No code: not a name this store gives. ENOENT: another process that connects renamed the file
@@ -466,6 +482,11 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
         );
       }
     }
+  }
+
+  /** Delete the file that holds the key of a file named by its hash, when it has one. */
+  private async deleteKeyFile(filePath: string): Promise<void> {
+    if (this.isNamedByHash(filePath)) await unlink(this.keyFileOf(filePath)).catch(() => undefined);
   }
 
   /**
@@ -517,6 +538,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   private async deleteFile(filePath: string): Promise<boolean> {
     try {
       await unlink(filePath);
+      await this.deleteKeyFile(filePath);
       return true;
     } catch (e) {
       const error = e as NodeJS.ErrnoException;
@@ -537,7 +559,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
    * Atomic write: write to temp file then rename.
    * This ensures we don't corrupt the file if write is interrupted.
    */
-  private async atomicWrite(filePath: string, entry: FileEntry): Promise<void> {
+  private async atomicWrite(filePath: string, entry: Partial<FileEntry>): Promise<void> {
     // Generate a random temp file name
     const tempSuffix = bytesToHex(randomBytes(8));
     const tempPath = `${filePath}.${tempSuffix}.tmp`;

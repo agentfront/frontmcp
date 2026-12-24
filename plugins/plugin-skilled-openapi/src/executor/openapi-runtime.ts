@@ -278,11 +278,16 @@ async function sendOperation(
   if (!ssrf.ok) {
     return internalFailure('ssrf check rejected request', String(ssrf.reason));
   }
-  if (auth.publicAddressOnly && ssrf.addresses?.some(({ address }) => classifyIpAddress(address)?.range !== 'public')) {
-    return internalFailure(
-      'ssrf check rejected request',
-      `"${new URL(req.url).hostname}" is at a private address; name its exact origin in the provider's origins`,
-    );
+  if (auth.publicAddressOnly) {
+    // A name that only the egress proxy resolves has no address to look at here
+    const unresolved = outbound.egressProxy !== undefined && !ssrf.addresses?.length;
+    if (unresolved || ssrf.addresses?.some(({ address }) => classifyIpAddress(address)?.range !== 'public')) {
+      return internalFailure(
+        'ssrf check rejected request',
+        `"${new URL(req.url).hostname}" ${unresolved ? 'has no address known here' : 'is at a private address'}; ` +
+          "name its exact origin in the provider's origins",
+      );
+    }
   }
   if (outbound.egressProxy && outbound.egressProxyConnectTo !== 'hostname' && !ssrf.addresses?.length) {
     const hostname = new URL(req.url).hostname.replace(/^\[|\]$/g, '');

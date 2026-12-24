@@ -100,11 +100,16 @@ function toChartRow(row: ChartRow['row']): ChartRow {
   return typeof row?.['fill'] === 'string' ? { row, fill: row['fill'] } : { row };
 }
 
-/** The `dataKey` that reads the field `key` of a row, or the one at a path such as `sales.total`. */
+/** The `dataKey` that reads the field `key` of a row, or the one at a path such as `sales.total` or `sales[0].total`. */
 function field(key: string): (entry: ChartRow) => unknown {
-  const path = String(key).split('.');
-  return ({ row }) =>
-    row?.[key] ?? path.reduce<unknown>((value, name) => (value as ChartRow['row'] | undefined)?.[name], row);
+  const path = String(key)
+    .split(/[.[\]]+/)
+    .filter(Boolean);
+  return ({ row }) => {
+    const own = row?.[key];
+    if (own !== undefined) return own;
+    return path.reduce<unknown>((value, name) => (value as ChartRow['row'] | undefined)?.[name], row);
+  };
 }
 
 // ============================================

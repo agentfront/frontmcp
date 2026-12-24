@@ -143,6 +143,20 @@ describe('OtlpSink (edges)', () => {
     expect(consoleDbgSpy).toHaveBeenCalledWith(expect.stringContaining('weird-string'));
   });
 
+  it('sends an entry as it was when it was written', async () => {
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    const order: Record<string, unknown> = { state: 'open' };
+    sink.write(makeEntry({ attributes: { order } }));
+
+    order['state'] = 'closed';
+    await sink.flush();
+
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body);
+    expect(body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes).toEqual([
+      { key: 'order', value: { stringValue: '{"state":"open"}' } },
+    ]);
+  });
+
   it('drops oldest entries when batch exceeds maxQueueSize', async () => {
     const sink = new OtlpSink({
       endpoint: 'http://localhost:4318',
@@ -153,10 +167,9 @@ describe('OtlpSink (edges)', () => {
     for (let i = 0; i < 5; i++) {
       sink.write(makeEntry({ message: `m${i}` }));
     }
-    const batch = (sink as unknown as { batch: StructuredLogEntry[] }).batch;
+    const batch = (sink as unknown as { batch: Array<{ body: { stringValue: string } }> }).batch;
     expect(batch).toHaveLength(3);
-    expect(batch[0].message).toBe('m2');
-    expect(batch[2].message).toBe('m4');
+    expect(batch.map(({ body }) => body.stringValue)).toEqual(['m2', 'm3', 'm4']);
   });
 
   it('encodes elapsed_ms as a double when not an integer', async () => {

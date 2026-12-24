@@ -17,7 +17,12 @@ import { isInAudience } from '../../common/utils/audience.utils';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { ownRequest } from '../../context/request-owner';
 import { EventNotRegisteredError, EventOwnerUnknownError } from '../../errors';
-import { callerAuthInfoOf, type RegisteredServer } from '../../notification/notification.service';
+import {
+  callerAuthInfoOf,
+  isSameCaller,
+  MAX_CALLER_RECHECKS,
+  type RegisteredServer,
+} from '../../notification/notification.service';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { ownerRequestOf, type EventOwnerRequest } from '../event-owner';
@@ -404,10 +409,12 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     const { event, context } = this.state.required;
     const { occurrence, audience } = this.input;
     try {
-      const reader = channelSessionReader(this.scope, event, session);
-      if (!reader || !isInAudience(audience, reader.subscriber)) return false;
-      if (hasReauthorization(this.scope, event, context.authorize !== undefined)) {
-        const { subscriber } = reader;
+      const reauthorizes = hasReauthorization(this.scope, event, context.authorize !== undefined);
+      let reader = channelSessionReader(this.scope, event, session);
+      for (let round = 1; ; round++) {
+        if (!reader || !isInAudience(audience, reader.subscriber)) return false;
+        if (!reauthorizes) break;
+        const { principalKey, subscriber } = reader;
         const { caller, sessionId, platformEnv } = session;
         const asCaller = { authInfo: { ...callerAuthInfoOf(caller), sessionId }, sessionId, platformEnv };
         const access = await ownRequest(this.scope, asCaller).run(() =>
@@ -422,8 +429,11 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
         );
         if (access.outcome === 'failed') throw access.error;
         if (access.outcome === 'refused') return false;
-        // The session may have a new token by now, one that names fewer apps or that expired
-        if (!channelSessionReader(this.scope, event, session)) return false;
+        // The session may have a new token by now, of another caller or an expired one; other claims are checked in turn
+        reader = channelSessionReader(this.scope, event, session);
+        if (!reader || reader.principalKey !== principalKey) return false;
+        if (isSameCaller(session.caller, caller)) break;
+        if (round === MAX_CALLER_RECHECKS) return false;
       }
       const isThisSession = (registered: RegisteredServer) => registered.sessionId === session.sessionId;
       this.scope.notifications.sendCustomNotification(CHANNEL_NOTIFICATION_METHOD, message, isThisSession);

@@ -32,6 +32,7 @@
 import { randomUUID, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
+import { CredentialStorageError } from '../errors/auth-internal.errors';
 import { isQualifiedUser, isSameOwner, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import { VaultEncryption, type EncryptedData } from './vault-encryption';
 import { vaultSecretFromEnv } from './vault-secret';
@@ -73,6 +74,8 @@ export interface SessionCredentialVaultOptions {
 interface EncryptedCredentialRecord {
   /** AES-256-GCM envelope of the JSON-serialized {@link StoredCredential}. */
   enc: EncryptedData;
+  /** Set for one that the sign-in stored which started the vault. */
+  fromSignIn?: true;
 }
 
 /** Internal: the pending-authorize accumulator. */
@@ -199,7 +202,8 @@ export class SessionCredentialVault {
   ): Promise<void> {
     if (credentials.length === 0 && !(await this.getVaultId(sub))) return;
     const vaultId = randomUUID();
-    for (const { key, secret, metadata } of credentials) await this.store(sub, vaultId, key, { secret, metadata });
+    for (const { key, secret, metadata } of credentials)
+      await this.store(sub, vaultId, key, { secret, metadata }, { fromSignIn: true });
     await this.storage.set(this.indexKey(sub), vaultId, this.credentialSetOpts);
   }
 
@@ -219,14 +223,44 @@ export class SessionCredentialVault {
   /**
    * Encrypt + store a single credential into the vault identified by
    * `(sub, vaultId)` and add its key to the key set. Used both to commit
-   * authorize-time credentials and to additively add a credential mid-session.
+   * authorize-time credentials (`fromSignIn`) and to additively add a credential mid-session.
    */
-  async store(sub: UserStoreOwner, vaultId: string, key: string, value: StoredCredential): Promise<void> {
+  async store(
+    sub: UserStoreOwner,
+    vaultId: string,
+    key: string,
+    value: StoredCredential,
+    { fromSignIn = false }: { fromSignIn?: boolean } = {},
+  ): Promise<void> {
     const aesKey = await this.deriveKey(sub, vaultId);
     const enc = await this.encryption.encryptObject(this.normalize(value), aesKey);
-    const record: EncryptedCredentialRecord = { enc };
+    const record: EncryptedCredentialRecord = { enc, ...(fromSignIn && { fromSignIn }) };
     await this.storage.set(this.dataKey(sub, vaultId, key), JSON.stringify(record), this.credentialSetOpts);
     await this.addKeyToSet(sub, vaultId, key);
+  }
+
+  /**
+   * Add credentials to the subject's current vault, made when it has none. A sign-in can start a new vault meanwhile:
+   * they are added to that one too, twice at most, but for those that the sign-in brought itself.
+   *
+   * @throws CredentialStorageError when sign-ins kept starting new vaults, and the current one lacks the credentials
+   */
+  async add(sub: UserStoreOwner, credentials: ReadonlyArray<{ key: string } & StoredCredential>): Promise<void> {
+    for (let round = 0; round < 3; round++) {
+      const vaultId = await this.ensureVault(sub);
+      for (const { key, secret, metadata } of credentials) {
+        if (round > 0 && (await this.isFromSignIn(sub, vaultId, key))) continue;
+        await this.store(sub, vaultId, key, { secret, metadata });
+      }
+      if ((await this.getVaultId(sub)) === vaultId) return;
+    }
+    throw new CredentialStorageError('the user signed in again each time the credentials were added');
+  }
+
+  /** Whether the sign-in that started the vault stored the credential `key`, and nobody replaced it since. */
+  private async isFromSignIn(sub: UserStoreOwner, vaultId: string, key: string): Promise<boolean> {
+    const raw = await this.storage.get(this.dataKey(sub, vaultId, key));
+    return !!raw && (JSON.parse(raw) as EncryptedCredentialRecord).fromSignIn === true;
   }
 
   /**

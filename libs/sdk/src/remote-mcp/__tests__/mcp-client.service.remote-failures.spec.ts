@@ -101,6 +101,9 @@ describe('McpClientService: failures of a remote', () => {
     return remote;
   }
 
+  const failedCallsAtOnce = (count: number) =>
+    Promise.allSettled(Array.from({ length: count }, () => service.callTool('crm', 'lookup', {})));
+
   async function failedCalls(count: number) {
     for (let call = 0; call < count; call++) await service.callTool('crm', 'lookup', {}).catch(() => undefined);
     await settled();
@@ -154,6 +157,37 @@ describe('McpClientService: failures of a remote', () => {
     await settled();
 
     expect(service.getCircuitBreakerStatus('crm')?.state).toBe('open');
+  });
+
+  it('counts a call when the check fails with an error that has no message', async () => {
+    const options = { enableAutoReconnect: false, healthCheckOptions: { timeoutMs: 20 } };
+    const remote = await remoteWith(noAnswer, options);
+    await settled();
+    const { client } = service['connections'].get('crm') as unknown as { client: { listTools(): Promise<unknown> } };
+    jest.spyOn(client, 'listTools').mockRejectedValue(new Error(''));
+
+    await failedCalls(5);
+
+    expect(service.getCircuitBreakerStatus('crm')?.state).toBe('open');
+    expect(remote.opened).toBe(1);
+  });
+
+  it('leaves the circuit of a new connection closed when calls of the one before it failed', async () => {
+    const options = { enableAutoReconnect: false, healthCheckOptions: { timeoutMs: 60 } };
+    const remote = await remoteWith(served, options);
+    await settled();
+    remote.down = noAnswer;
+    const failed = Promise.all(Array.from({ length: 5 }, () => failedCalls(1)));
+    // The calls have run past their 50 ms, and the check of the gateway has not ended yet
+    await new Promise((resolve) => setTimeout(resolve, 75));
+
+    remote.down = undefined;
+    await service.disconnect('crm');
+    await service.connect(connectRequest());
+    await failed;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(service.getCircuitBreakerStatus('crm')).toMatchObject({ state: 'closed', failureCount: 0 });
   });
 
   it('counts every call without an answer when the gateway makes no checks', async () => {
@@ -218,6 +252,37 @@ describe('McpClientService: failures of a remote', () => {
     await settled();
 
     expect(remote.opened).toBe(1);
+  });
+
+  it('counts a call that started before the checks of its connection did', async () => {
+    const remote = fakeRemote();
+    remote.answer = status(500);
+    start({ enableAutoReconnect: false });
+    const discover = service['discoverCapabilities'].bind(service);
+    let running: Promise<unknown> | undefined;
+    jest.spyOn(service as never, 'discoverCapabilities').mockImplementationOnce((async (appId: string) => {
+      await discover(appId);
+      running = failedCallsAtOnce(1);
+    }) as never);
+
+    await service.connect(connectRequest());
+    await running;
+    await settled();
+
+    expect(service.getCircuitBreakerStatus('crm')).toMatchObject({ failureCount: 1 });
+  });
+
+  it('counts the calls that were running when the connection was replaced for the one they were made on', async () => {
+    const remote = await remoteWith(noAnswer, { enableAutoReconnect: false });
+    const running = failedCallsAtOnce(5);
+    await settled();
+    remote.answer = served;
+    await service.reconnect('crm');
+    await running;
+    await settled();
+
+    expect(service.getCircuitBreakerStatus('crm')).toMatchObject({ state: 'closed', failureCount: 0 });
+    await expect(service.callTool('crm', 'lookup', {})).resolves.toEqual({ content: [] });
   });
 
   it("does not reconnect the shared connection when a caller's own is lost", async () => {

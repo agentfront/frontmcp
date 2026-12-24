@@ -16,6 +16,7 @@
 
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
+import { CredentialStorageError } from '../../errors/auth-internal.errors';
 import { SessionCredentialVault } from '../session-credential-vault';
 import { createSessionCredentialVault } from '../session-credential-vault.factory';
 
@@ -196,6 +197,74 @@ describe('SessionCredentialVault', () => {
       await vault.ensureVault('user-alpha');
 
       expect(await vault.getVaultId('user-beta')).toBeUndefined();
+    });
+  });
+
+  describe('add (a credential connected mid-session)', () => {
+    it('keeps the credentials the vault has, and makes a vault for a subject that has none', async () => {
+      await vault.add('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+      await vault.add('user-alpha', [{ key: 'crm', secret: 'sk-2', metadata: { region: 'eu' } }]);
+
+      expect(await vault.get('user-alpha', 'acme')).toEqual({ secret: 'sk-1' });
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-2', metadata: { region: 'eu' } });
+    });
+
+    it('adds them to the vault that a sign-in starts meanwhile', async () => {
+      await vault.add('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementationOnce(async (...args) => {
+        await vault.startSession('user-alpha', [{ key: 'login', secret: 'sk-2' }]);
+        return store(...args);
+      });
+
+      await vault.add('user-alpha', [{ key: 'crm', secret: 'sk-3' }]);
+
+      expect((await vault.list('user-alpha')).sort()).toEqual(['crm', 'login']);
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-3' });
+    });
+
+    it('leaves a credential that the sign-in brought itself', async () => {
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementationOnce(async (...args) => {
+        await vault.startSession('user-alpha', [{ key: 'crm', secret: 'sk-sign-in' }]);
+        return store(...args);
+      });
+
+      await vault.add('user-alpha', [
+        { key: 'crm', secret: 'sk-connect' },
+        { key: 'acme', secret: 'sk-2' },
+      ]);
+
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-sign-in' });
+      expect(await vault.get('user-alpha', 'acme')).toEqual({ secret: 'sk-2' });
+    });
+
+    it('keeps the last credential of a key when a sign-in without that key comes between', async () => {
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementationOnce(async (...args) => {
+        await vault.startSession('user-alpha', [{ key: 'login', secret: 'sk-sign-in' }]);
+        return store(...args);
+      });
+
+      await vault.add('user-alpha', [
+        { key: 'crm', secret: 'sk-older' },
+        { key: 'crm', secret: 'sk-newer' },
+      ]);
+
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-newer' });
+      await vault.add('user-alpha', [{ key: 'login', secret: 'sk-connected' }]);
+      expect(await vault.get('user-alpha', 'login')).toEqual({ secret: 'sk-connected' });
+    });
+
+    it('says so when each try ends in a vault that a sign-in replaced', async () => {
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementation(async (...args) => {
+        if (args[2] === 'crm') await vault.startSession('user-alpha', [{ key: 'login', secret: 'sk-2' }]);
+        return store(...args);
+      });
+
+      await expect(vault.add('user-alpha', [{ key: 'crm', secret: 'sk-3' }])).rejects.toThrow(CredentialStorageError);
+      expect(await vault.list('user-alpha')).toEqual(['login']);
     });
   });
 

@@ -63,6 +63,13 @@ describe('Chart renderer with recharts', () => {
     expect((series[0]['dataKey'] as Read)(rows[1])).toBeUndefined();
   });
 
+  it('reads a path with an index, and takes a field that is null for no value', () => {
+    const data = [{ 'net.value': null, net: { value: 100 }, sales: [{ total: 12 }] }];
+    const { rows, series } = draw({ type: 'line', data, xKey: 'month', yKeys: ['sales[0].total', 'net.value'] });
+
+    expect(series.map(({ dataKey }) => (dataKey as Read)(rows[0]))).toEqual([12, null]);
+  });
+
   it('draws an empty chart for data that is no list of rows', () => {
     expect(draw({ type: 'bar', data: { labels: ['May'] } }).rows).toEqual([]);
     expect(draw({ type: 'line', data: [null], yKeys: ['sales'] }).rows).toEqual([{ row: null }]);

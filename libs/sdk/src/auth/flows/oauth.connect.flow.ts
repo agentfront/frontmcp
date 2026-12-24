@@ -302,14 +302,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const owner = resumeOwnerOf(payload);
-    const vaultId = await vault.ensureVault(owner);
-    for (const credential of storableCredentials) {
-      await vault.store(owner, vaultId, credential.key, {
-        secret: credential.secret,
-        metadata: credential.metadata,
-      });
-    }
+    await vault.add(resumeOwnerOf(payload), storableCredentials);
 
     this.logger.info(`Connected ${storableCredentials.length} credential(s) mid-session for key "${payload.key}"`);
 

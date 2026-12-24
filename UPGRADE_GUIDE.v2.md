@@ -3062,7 +3062,8 @@ expect(result._meta?.code).toBe('TICKET_OPEN');
 **Package:** `@frontmcp/plugin-cache` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-248-the-cache-keys-arguments-by-value-and-leaves-a-call-with-a-class-instance-uncached)
 
 **Applies when:** a cached tool's input schema returns instances of your own classes:
-`rg -n "\.transform\(" -g '!node_modules'` in the tools with `cache`.
+`rg -n "\.transform\(" -g '!node_modules'` in the tools with `cache`. Also when servers share a cache, or a cached tool takes
+objects whose keys its caller chooses, such as `z.record()`.
 
 **Change:** return plain values from the schema and build the instance in the tool:
 
@@ -3078,6 +3079,9 @@ class QuoteTool extends ToolContext {
   }
 }
 ```
+
+Update all servers that share a cache at once. For a tool whose caller chooses keys, start 2.0 with a new `keyPrefix` or an
+empty cache.
 
 **Verify:** a second call with the same arguments is served from the cache, and the log has no
 `CachePlugin does not cache a call of`.

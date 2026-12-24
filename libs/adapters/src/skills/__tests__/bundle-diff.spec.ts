@@ -1,4 +1,4 @@
-import { diffBundles, formatDiffSummary } from '../bundle/bundle-diff';
+import { diffBundles, formatDiffSummary, isSameBundle } from '../bundle/bundle-diff';
 import type { OperationDescriptor, ResolvedBundle } from '../bundle/bundle.types';
 
 const buildBundle = (overrides: Partial<ResolvedBundle> = {}): ResolvedBundle => ({
@@ -201,11 +201,37 @@ describe('diffBundles', () => {
     expect(diffBundles(a, buildBundle()).removedSkillIds).toHaveLength(129);
   });
 
-  it('takes a member that is undefined as left out', () => {
-    const a = buildBundle();
-    const o1 = { ...a.operations['o1'], summary: undefined };
+  it('compares bundles whose operations share a schema', () => {
+    const withShared = (description: string) => {
+      const id = { type: 'string', description };
+      const inputSchema = { type: 'object', properties: { from: id, to: id } };
+      const { o1 } = buildBundle().operations;
+      return buildBundle({ operations: { o1: { ...o1, inputSchema }, o2: { ...o1, operationId: 'o2', inputSchema } } });
+    };
 
-    expect(diffBundles(a, buildBundle({ operations: { o1 } })).isNoOp).toBe(true);
+    expect(diffBundles(withShared('An id'), withShared('An id')).isNoOp).toBe(true);
+    expect(diffBundles(withShared('An id'), withShared('A name')).changedOperationIds).toEqual(['o1', 'o2']);
+  });
+
+  it('compares a gap in a list as the null it is in JSON', () => {
+    const withEnum = (items: unknown[]) => {
+      const bundle = buildBundle();
+      bundle.operations['o1'].inputSchema = { enum: items };
+      return bundle;
+    };
+
+    expect(isSameBundle(withEnum(Array(1)), withEnum([1]))).toBe(false);
+    expect(isSameBundle(withEnum([1]), withEnum(Array(1)))).toBe(false);
+    expect(isSameBundle(withEnum(Array(1)), withEnum([null]))).toBe(true);
+  });
+
+  it('takes a bundle signed again for the same one, and one built later for another', () => {
+    const a = buildBundle();
+    const integrity = { alg: 'EdDSA', kid: 'key-2', signature: 'c2ln' } as unknown as ResolvedBundle['integrity'];
+
+    expect(isSameBundle(a, buildBundle({ integrity }))).toBe(true);
+    expect(isSameBundle(a, buildBundle({ generatedAt: '2026-06-01T12:00:00.000Z' }))).toBe(false);
+    expect(diffBundles(a, buildBundle({ generatedAt: '2026-06-01T12:00:00.000Z' })).isNoOp).toBe(true);
   });
 
   it('formats summary for non-no-op diffs', () => {

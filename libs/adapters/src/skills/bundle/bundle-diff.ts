@@ -36,16 +36,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Whether two parts of a bundle are the same JSON, in whatever order their keys are, for a bundle of any size. */
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, index) => same(item, b[index]));
-  }
-  if (!isRecord(a) || !isRecord(b)) return false;
+/**
+ * A comparison of two parts of a bundle: whether they are the same JSON, in whatever order their keys are, for a bundle
+ * of any size. Two parts found the same are not read again where a bundle uses them once more.
+ */
+function comparison(): (a: unknown, b: unknown) => boolean {
+  const known = new WeakMap<object, WeakSet<object>>();
   const keysOf = (value: Record<string, unknown>) => Object.keys(value).filter((key) => value[key] !== undefined);
-  const keys = keysOf(a);
-  return keys.length === keysOf(b).length && keys.every((key) => Object.hasOwn(b, key) && same(a[key], b[key]));
+  const sameParts = (a: object, b: object): boolean => {
+    if (Array.isArray(a) && Array.isArray(b)) {
+      // (`findIndex` also asks for a gap, which is null in JSON)
+      return a.length === b.length && a.findIndex((item, index) => !same(item ?? null, b[index] ?? null)) === -1;
+    }
+    if (!isRecord(a) || !isRecord(b)) return false;
+    const keys = keysOf(a);
+    return keys.length === keysOf(b).length && keys.every((key) => Object.hasOwn(b, key) && same(a[key], b[key]));
+  };
+  const same = (a: unknown, b: unknown): boolean => {
+    if (a === b) return true;
+    if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
+    const sameAsA = known.get(a) ?? new WeakSet();
+    if (sameAsA.has(b)) return true;
+    if (!sameParts(a, b)) return false;
+    known.set(a, sameAsA.add(b));
+    return true;
+  };
+  return same;
+}
+
+/** Whether two bundles say the same, when and from what they were built included; their signatures may differ. */
+export function isSameBundle(a: ResolvedBundle, b: ResolvedBundle): boolean {
+  return comparison()({ ...a, integrity: undefined }, { ...b, integrity: undefined });
 }
 
 /** What a bundle says, without when and from what it was built and how it is signed. */
@@ -66,6 +87,7 @@ function addressOf(baseUrl: string): string {
  * treated as added. Identity is by `id` for skills and by `operationId` for ops.
  */
 export function diffBundles(oldBundle: ResolvedBundle | undefined, newBundle: ResolvedBundle): BundleDiff {
+  const same = comparison();
   const oldSkills = new Map((oldBundle?.skills ?? []).map((s) => [s.id, s] as const));
   const newSkills = new Map(newBundle.skills.map((s) => [s.id, s] as const));
 

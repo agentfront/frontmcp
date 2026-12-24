@@ -15,6 +15,18 @@ class Account {
   }
 }
 
+class Folder {
+  isPrototypeOf(): boolean {
+    return false;
+  }
+}
+
+class Stack extends Array<string> {
+  override push(...items: string[]): number {
+    return super.push(...items.reverse());
+  }
+}
+
 describe('keyByArguments', () => {
   it('keeps plain JSON as it is, with object keys sorted', () => {
     expect(encoded({ b: [1, { d: null, c: 'x' }], a: true })).toBe('{"a":true,"b":[1,{"c":"x","d":null}]}');
@@ -44,6 +56,8 @@ describe('keyByArguments', () => {
   it.each([
     ['a class instance', new Account('a')],
     ['a subclass of a built-in class', new (class Tags extends Set {})(['a'])],
+    ['an instance of a class with a method that `Object.prototype` has', new Folder()],
+    ['an instance of a list class with a `push` of its own', new Stack('a')],
     ['a Date with a property of its own', Object.assign(new Date(0), { zone: 'UTC' })],
     ['an array with a property of its own', Object.assign(['a'], { index: 1 })],
     ['an array with a gap', Array(1)],
