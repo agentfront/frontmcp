@@ -346,7 +346,8 @@ Two limitations to design around:
   `GET /skills`, `/llm.txt` and `/llm_full.txt` run the server's own auth, and gated
   skills are evaluated against the caller it verified. `'api-key'`, `'bearer'` and
   `'public'` surface no claims, so there gated skills are left out of every listing and
-  `GET /skills/{id}` answers 404 for them. Ungated skills are unaffected.
+  `GET /skills/{id}` answers 404 for them. Ungated skills are served; a tool with
+  `authorities` that one names is listed as missing, without its schema.
 
 Boot-time fail-fast covers skills too: a `@Skill` with `authorities` but no configured
 authorities engine fails server startup with `AuthConfigurationError`, exactly like a

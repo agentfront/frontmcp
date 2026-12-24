@@ -72,6 +72,22 @@ describe('OtlpSink (edges)', () => {
     }
   });
 
+  it('keeps its entries and names the endpoint when that one answers with a redirect', async () => {
+    const moved = { status: 307, headers: { location: 'http://localhost:4319/v1/logs' } };
+    fetchSpy.mockResolvedValueOnce(new Response(null, moved));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+
+    sink.write(makeEntry());
+    await sink.flush();
+
+    expect(fetchSpy.mock.calls[0][1].redirect).toBe('manual');
+    expect(consoleErrSpy).toHaveBeenCalledWith(
+      '[OtlpSink] Export failed: HTTP 307 — http://localhost:4318/v1/logs redirects: set `endpoint` to the URL that takes the logs',
+    );
+    await sink.flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
   it('logs and requeues entries when fetch returns non-ok response', async () => {
     fetchSpy.mockResolvedValue(new Response('rate limited', { status: 429 }));
     const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });

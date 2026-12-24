@@ -109,7 +109,13 @@ class IdempotentRefusalError extends McpError {
   readonly remedy?: ErrorRemedy;
 
   constructor(private readonly refusal: IdempotentRefusal) {
-    super(refusal.message ?? 'An earlier call with this idempotency key failed after the tool ran', refusal.errorId);
+    // The message begins the stack, which spans record: a connect link is only in the public one
+    super(
+      refusal.telemetryMessage ??
+        refusal.message ??
+        'An earlier call with this idempotency key failed after the tool ran',
+      refusal.errorId,
+    );
     this.code = refusal.refused;
     this.isPublic = refusal.isPublic === true;
     this.statusCode = refusal.statusCode ?? 500;
@@ -119,11 +125,11 @@ class IdempotentRefusalError extends McpError {
   }
 
   getPublicMessage(): string {
-    return this.message;
+    return this.refusal.message ?? this.message;
   }
 
   override getTelemetryMessage(): string {
-    return this.refusal.telemetryMessage ?? this.message;
+    return this.message;
   }
 
   override publicData(): Record<string, unknown> {

@@ -1,6 +1,7 @@
 import { LogLevelName, LogTransport, LogTransportInterface, type LogRecord } from '@frontmcp/sdk';
 import { redactFields } from '@frontmcp/utils';
 
+import { isRecord } from '../request-log/request-log.summary';
 import type { LogSink } from './log-sink.interface';
 import {
   LOG_LEVEL_TO_OTEL_SEVERITY,
@@ -135,11 +136,17 @@ export class StructuredLogTransport extends LogTransportInterface {
       if (arg instanceof Error) {
         entry.error = this.buildError(arg);
       } else if (typeof arg === 'object' && arg !== null && !Array.isArray(arg)) {
-        // Merge plain objects into attributes
-        const obj = arg as Record<string, unknown>;
-        const redacted = this.redactFieldNames.length > 0 ? redactFields(obj, this.redactFieldNames) : obj;
-        Object.assign(attributes, redacted);
-        hasAttributes = true;
+        try {
+          // Merged as `JSON.stringify()` writes it: the copy below doesn't take a `toJSON()` along
+          const { toJSON } = arg as { toJSON?: unknown };
+          const obj: unknown = typeof toJSON === 'function' ? toJSON.call(arg) : arg;
+          if (!isRecord(obj)) continue;
+          const redacted = this.redactFieldNames.length > 0 ? redactFields(obj, this.redactFieldNames) : obj;
+          Object.assign(attributes, redacted);
+          hasAttributes = true;
+        } catch {
+          // An object whose getter or `toJSON()` throws is left out, and the line is written without it
+        }
       }
     }
 

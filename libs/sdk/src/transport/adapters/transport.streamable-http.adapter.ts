@@ -4,6 +4,7 @@ import { type RequestId } from '@frontmcp/protocol';
 import { type ServerResponse } from '../../common';
 import { type ElicitOptions, type ElicitResult } from '../../elicitation';
 import { ElicitationTimeoutError, InternalMcpError } from '../../errors';
+import { sessionIdHash } from '../../logger/session-id-hash';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
 import { createSessionScopedEventStore } from '../event-stores/session-scoped.event-store';
 import { streamHeartbeatMs } from '../stream-keep-alive';
@@ -56,7 +57,9 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       },
       onsessioninitialized: (sessionId) => {
         if (sessionId) {
-          this.logger.verbose('[StreamableHttpAdapter] session initialized', { sessionId: sessionId.slice(0, 40) });
+          this.logger.verbose('[StreamableHttpAdapter] session initialized', {
+            sessionIdHash: sessionIdHash(sessionId),
+          });
         } else {
           this.logger.verbose('[StreamableHttpAdapter] stateless session initialized');
         }
@@ -75,7 +78,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
 
     this.logger.verbose('[StreamableHttpAdapter] initialize() called', {
       method: req.method,
-      sessionId: this.key.sessionId.slice(0, 30),
+      sessionIdHash: sessionIdHash(this.key.sessionId),
       bodyMethod: (req.body as { method?: string })?.method,
       bodyJsonrpc: (req.body as { jsonrpc?: string })?.jsonrpc,
       bodyId: (req.body as { id?: number })?.id,

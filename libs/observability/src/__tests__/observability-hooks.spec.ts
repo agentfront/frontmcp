@@ -489,6 +489,27 @@ describe('Auto-instrumentation Hooks', () => {
       expect(fetchSpan!.status.code).toBe(SpanStatusCode.ERROR);
     });
 
+    it('records a failed request without the query values of its URL, in every span of the call', async () => {
+      const ctx = makeFlowCtx();
+      onToolWillParse(DEFAULT_OPTS, ctx);
+      onToolWillExecute(DEFAULT_OPTS, ctx);
+      const url = 'https://api.example.com/items?cursor=page-cursor-2';
+      const refusal = new TypeError(`Failed to fetch ${url}`);
+      ctx.state.toolContext = { fetch: jest.fn().mockRejectedValue(refusal) };
+
+      wrapContextFetch(DEFAULT_OPTS, ctx);
+      await expect((ctx.state.toolContext as FetchingToolContext).fetch(url)).rejects.toBe(refusal);
+      ctx.state.flowError = new Error('No items after page-cursor-2', { cause: refusal });
+      onToolDidFinalize(ctx);
+
+      const spans = exporter.getFinishedSpans();
+      const recorded = spans.map(({ attributes, status, events }) => JSON.stringify({ attributes, status, events }));
+      expect(spans).toHaveLength(3);
+      expect(recorded.filter((span) => span.includes('page-cursor-2'))).toEqual([]);
+      expect(spans[0].attributes['url.full']).toBe('https://api.example.com/items?cursor=REDACTED');
+      expect(spans[0].status.message).toBe('Failed to fetch [REDACTED]');
+    });
+
     it('sends the fetch span as the parent in traceparent, keeping a traceparent the caller set', async () => {
       const ctx = makeFlowCtx();
       onToolWillParse(DEFAULT_OPTS, ctx);

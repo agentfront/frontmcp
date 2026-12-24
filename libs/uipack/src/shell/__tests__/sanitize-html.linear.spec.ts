@@ -22,6 +22,7 @@ const SHAPES: Array<[string, string]> = [
   ['dotted capital I in a title', '<title>İ</title>'],
   ['@import rules in a style element', '<style>@import url(x);a{b:c}</style>'],
   ['style attributes', '<p style="position:fixed;color:red;top:0">x</p>'],
+  ['style attributes with open comments', `<p style="${'position/*'.repeat(100)}">x</p>`],
   ['attributes with references', '<a href="&#106;&#97;x" title="&amp;&copy;">'],
   ['tool-call buttons', '<button data-tool-call="x" data-tool-args="{}">b</button>'],
 ];

@@ -580,7 +580,8 @@ export interface SkillsConfigCacheOptions {
 
   /**
    * Key prefix for Redis cache.
-   * @default 'frontmcp:skills:cache:'
+   * Give each server its own when several share a Redis.
+   * @default 'frontmcp:skills:<scope id>:cache:'
    */
   keyPrefix?: string;
 }

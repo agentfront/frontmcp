@@ -167,7 +167,7 @@ These checks apply to ALL deployment targets. Run them first, then proceed to yo
 
 - [ ] Skills HTTP auth is configured (`skillsConfig.auth: 'api-key'` or `'bearer'`)
 - [ ] Skills caching is enabled for production (`skillsConfig.cache: { enabled: true }`)
-- [ ] Cache TTL is tuned for skill instruction freshness requirements
+- [ ] No proxy or CDN rule caches `/llm.txt`, `/llm_full.txt` or `/skills`, which answer `Cache-Control: no-store`
 - [ ] `/llm.txt` and `/skills` endpoints are tested for correct responses
 - [ ] Skill audit log enabled (`skillsConfig.audit.enabled: true`) for production
 - [ ] Audit signer is RS256 with a key rotation policy (`Rs256AuditSigner` + bundle-signing key)

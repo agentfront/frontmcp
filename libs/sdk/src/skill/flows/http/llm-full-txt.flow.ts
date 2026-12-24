@@ -16,6 +16,7 @@ import {
   httpInputSchema,
   httpRespond,
   HttpTextSchema,
+  NO_STORE_HEADERS,
   normalizeEntryPrefix,
   normalizeScopeBase,
   type FlowPlan,
@@ -26,15 +27,10 @@ import {
 import { normalizeSkillsConfigOptions } from '../../../common/types/options/skills-http';
 import { authorizeSkillHttpRequest } from '../../auth';
 import { getSkillHttpCache } from '../../cache';
-import { fromCachedDocument, toCachedDocument } from '../../cache/skill-http-cache.catalog';
+import { fromCachedDocument, llmFullTxtDigest, toCachedDocument } from '../../cache/skill-http-cache.catalog';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
-import {
-  filterServableSkills,
-  hasToolSwitchSources,
-  SKILLS_HTTP_SURFACE,
-  toolsSwitchedOff,
-} from '../../skill-filter.helper';
-import { formatSkillsForLlmFull } from '../../skill-http.utils';
+import { filterServableSkills, SKILLS_HTTP_SURFACE } from '../../skill-filter.helper';
+import { formatLoadedSkillsForLlmFull, loadSkillsForLlmFull } from '../../skill-http.utils';
 
 const inputSchema = httpInputSchema;
 
@@ -86,6 +82,8 @@ const { Stage } = FlowHooksOf<'skills-http:llm-full-txt'>(name);
   access: 'public', // Will use endpoint-specific auth if configured
   middleware: {
     method: 'GET',
+    // What a document gives depends on the caller
+    responseHeaders: NO_STORE_HEADERS,
   },
 })
 export default class LlmFullTxtFlow extends FlowBase<typeof name> {
@@ -173,7 +171,7 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
 
     // Leave out the skills the caller's authorities don't admit. The cached document lists every
     // skill, so it is only served to a caller the authorities and the `skills:filter` flow let see all of them,
-    // and only when it was made from the skills registered now and no tool's `enabled` has a source.
+    // and only when it was made from what these skills, and the tools this caller sees, say now.
     const allSkills = skillRegistry.getSkills(false);
     const skills = await filterServableSkills(
       this.scope,
@@ -181,11 +179,15 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
       undefined,
       SKILLS_HTTP_SURFACE,
     );
-    const cacheable = skills.length === allSkills.length && !hasToolSwitchSources(this.scope);
-    const cache = cacheable ? await getSkillHttpCache(this.scope) : undefined;
-    const toolsOff = cache ? toolsSwitchedOff(this.scope) : [];
+    const loaded = await loadSkillsForLlmFull(skillRegistry, toolRegistry, 'http', skills, {
+      scope: this.scope,
+      context: this.tryGetContext(),
+      authInfo: this.state.required.authInfo,
+    });
+    const cache = skills.length === allSkills.length ? await getSkillHttpCache(this.scope) : undefined;
+    const digest = cache ? llmFullTxtDigest(loaded, toolRegistry) : '';
     if (cache) {
-      const cached = fromCachedDocument(await cache.getLlmFullTxt(), skills, toolsOff);
+      const cached = fromCachedDocument(await cache.getLlmFullTxt(), digest);
       if (cached) {
         this.respond({
           kind: 'text',
@@ -198,10 +200,7 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
     }
 
     // Generate full content with tool schemas
-    const content = await formatSkillsForLlmFull(skillRegistry, toolRegistry, 'http', skills, {
-      scope: this.scope,
-      context: this.tryGetContext(),
-    });
+    const content = formatLoadedSkillsForLlmFull(loaded, toolRegistry);
 
     if (!content || content.trim() === '') {
       this.respond({
@@ -215,7 +214,7 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
 
     // Store in cache
     if (cache) {
-      await cache.setLlmFullTxt(toCachedDocument(content, skills, toolsOff));
+      await cache.setLlmFullTxt(toCachedDocument(content, digest));
     }
 
     this.respond({

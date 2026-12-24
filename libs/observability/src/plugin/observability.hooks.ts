@@ -37,11 +37,11 @@ import {
   toMcpError,
   type HookObserver,
 } from '@frontmcp/sdk';
-import { sha256Hex } from '@frontmcp/utils';
+import { redactSecrets, sha256Hex } from '@frontmcp/utils';
 
 import { FrontMcpAttributes, McpAttributes, type TracingOptions } from '../otel/otel.types';
 import { setAuthResult, startAuthSpan } from '../otel/spans/auth.span';
-import { setFetchResponseStatus, startFetchSpan } from '../otel/spans/fetch.span';
+import { redactedPartsOf, setFetchResponseStatus, startFetchSpan } from '../otel/spans/fetch.span';
 import { startHookSpan } from '../otel/spans/hook.span';
 import { setHttpResponseStatus, startHttpServerSpan } from '../otel/spans/http-server.span';
 import { startPromptSpan } from '../otel/spans/prompt.span';
@@ -63,6 +63,8 @@ export const SPAN_KEY = Symbol.for('frontmcp:otel:span');
 export const SPAN_CTX_KEY = Symbol.for('frontmcp:otel:span-ctx');
 /** Execution span (tool/resource/prompt/agent child span) */
 export const EXEC_SPAN_KEY = Symbol.for('frontmcp:otel:exec-span');
+/** What the span of each request of the tool left out of its URL */
+const FETCH_REDACTED_KEY = Symbol.for('frontmcp:otel:fetch-redacted');
 /** Active telemetry span — stored on FrontMcpContext.set() so TelemetryAccessor can read it */
 export const ACTIVE_SPAN_KEY = Symbol.for('frontmcp:otel:active-span');
 /** Active OTel context for child span parenting from TelemetryAccessor */
@@ -205,15 +207,16 @@ export function flowFailureOf(flowError: unknown): FlowFailure {
   };
 }
 
-/** Ends a span of a failed flow with status ERROR and an `exception` event of the failure. */
-function endFailedSpan(span: Span, flowError: unknown): void {
+/** Ends a span of a failed flow with status ERROR and an `exception` event of the failure, `redacted` left out of both. */
+function endFailedSpan(span: Span, flowError: unknown, redacted: readonly string[] = []): void {
   const failure = flowFailureOf(flowError);
-  span.setStatus({ code: SpanStatusCode.ERROR, message: failure.message });
+  const message = redactSecrets(failure.message, redacted) as string;
+  span.setStatus({ code: SpanStatusCode.ERROR, message });
   span.recordException({
     name: failure.type,
-    message: failure.message,
+    message,
     code: failure.code,
-    stack: failure.error.stack,
+    stack: redactSecrets(failure.error.stack, redacted) as string | undefined,
   });
   span.end();
 }
@@ -427,8 +430,10 @@ export function onToolDidFinalize(flowCtx: any): void {
   const error = flowCtx.state?.flowError;
 
   if (error) {
-    if (toolSpan) endFailedSpan(toolSpan, error);
-    if (rpcSpan) endFailedSpan(rpcSpan, error);
+    // The tool can throw the error of a request on, or quote it
+    const fetched: string[] | undefined = flowCtx.state[FETCH_REDACTED_KEY];
+    if (toolSpan) endFailedSpan(toolSpan, error, fetched);
+    if (rpcSpan) endFailedSpan(rpcSpan, error, fetched);
   } else if (rpcSpan) {
     recordStageEvent(rpcSpan, 'finalize', flowCtx.state);
     endSpanOk(rpcSpan);
@@ -801,12 +806,15 @@ export function wrapContextFetch(options: TracingOptions, flowCtx: any): void {
   const injectsTracingHeaders = extractContext(flowCtx)?.config?.autoInjectTracingHeaders !== false;
 
   toolCtx.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const redacted = redactedPartsOf(url);
+    if (redacted.length > 0) (flowCtx.state[FETCH_REDACTED_KEY] ??= []).push(...redacted);
     const fetchSpan =
       options.fetchSpans === false
         ? undefined
         : startFetchSpan(getTracer(), {
             method: init?.method ?? (input instanceof Request ? input.method : 'GET'),
-            url: typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+            url,
             parentContext: parentOTelCtx,
           }).span;
     // The service called joins the trace as a child of the span that called it
@@ -824,7 +832,7 @@ export function wrapContextFetch(options: TracingOptions, flowCtx: any): void {
       }
       return response;
     } catch (err) {
-      if (fetchSpan) endSpanError(fetchSpan, err instanceof Error ? err : String(err));
+      if (fetchSpan) endSpanError(fetchSpan, err instanceof Error ? err : String(err), redacted);
       throw err;
     }
   };

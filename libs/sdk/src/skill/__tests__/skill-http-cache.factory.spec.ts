@@ -88,6 +88,7 @@ describe('createSkillHttpCache with the upstash provider', () => {
         skillsConfig: { cache: { enabled: true, redis: { provider: 'upstash' } } },
       },
       logger: { warn, verbose: jest.fn() },
+      onDispose: jest.fn(),
     } as unknown as ScopeEntry;
 
     try {

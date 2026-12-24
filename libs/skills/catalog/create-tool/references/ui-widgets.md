@@ -158,7 +158,7 @@ export default function Widget({ output }: { output: { id: string } | null }) {
   - SVG animations (`<animate>`, `<set>`, `<animateMotion>`, `<animateTransform>`), which can set an `href` later;
   - `data-tool-call` / `data-tool-args`, with which the bridge calls a tool on a click;
   - URL attributes (`href`, `src`, `action`, `formaction`, `xlink:href`, `srcset`, `ping`, …) whose scheme isn't `http:`, `https:` or `mailto:` (relative URLs and raster `data:image/…` in `<img src>` stay);
-  - `@import` in `<style>`, `<link rel="stylesheet">` to another origin, and `position: fixed` / `sticky` in `style` attributes. Other CSS isn't filtered.
+  - `@import` in `<style>`, `<link rel="stylesheet">` to another origin, and every `position` but `static`, `relative` and `absolute` in `style` attributes. Other CSS isn't filtered.
 
   The page around the markup (bridge, call data) is untouched. The flags relax it: `allowInlineScripts: true` keeps `<script>` without `src` and `on*` handlers (a `<script src>`, `<object>`, `<embed>` and `srcdoc` are still removed; inline script can do anything script can, so use it only for markup you trust); `allowUnsafeLinks: true` keeps any scheme but `data:` in navigation attributes only (`<a>` / `<area>` `href`, `<form action>`, `formaction`), never an `<iframe>` / `<img>` `src`; `allowToolCallAttributes: true` keeps `data-tool-call` / `data-tool-args`; `bypassSanitization: true` skips it. Markup longer than `maxMarkupLength` (default 2 Mi characters) isn't rendered, never passed through. Use it to render HTML a tool returns:
 
