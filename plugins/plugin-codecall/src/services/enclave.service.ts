@@ -4,6 +4,7 @@ import type { ConsoleHandler, ReferenceSidecarOptions } from '@enclave-vm/core';
 import type { ReviewContext, ReviewOptions, ReviewReport, ToolHandler } from '@enclave-vm/core/worker';
 
 import { Provider, ProviderScope, type FrontMcpLogger } from '@frontmcp/sdk';
+import { safeStringify } from '@frontmcp/utils';
 
 import type { CodeCallVmEnvironment, ResolvedCodeCallVmOptions } from '../codecall.symbol';
 import type { CodeCallSidecarOptions } from '../codecall.types';
@@ -32,7 +33,7 @@ import {
   type CodeCallScriptRuntimes,
 } from './runtime';
 import { ExecutionGate } from './runtime/execution-gate';
-import { ScriptConsoleLog } from './script-console';
+import { SCRIPT_LOG_FULL, SCRIPT_LOG_MAX_CHARACTERS, ScriptConsoleLog } from './script-console';
 
 /**
  * Result from enclave execution - maps to existing VmExecutionResult interface
@@ -437,7 +438,7 @@ export default class EnclaveService {
         }
       : undefined;
 
-    const hostFunctions = this.hostFunctionsOf(environment, logs, gate);
+    const hostFunctions = this.hostFunctionsOf(environment, logs, gate, replay);
     const { rapidEnumerationThreshold, rapidEnumerationOverrides } = this.vmOptions;
 
     const spec: CodeCallScriptRunSpec = {
@@ -548,30 +549,45 @@ export default class EnclaveService {
   }
 
   /**
-   * The host functions a script may call: `getTool` always, `mcpLog` and `mcpNotify` when the
-   * environment has them. Each is closed with the execution.
+   * The host functions a script may call: `getTool` always, `mcpLog` and `mcpNotify` when the environment has them, up
+   * to {@link SCRIPT_LOG_MAX_CHARACTERS} together. Each is closed with the execution.
    */
   private hostFunctionsOf(
     environment: CodeCallVmEnvironment,
     logs: string[],
     gate: ExecutionGate,
+    replay?: RunReplay,
   ): Record<string, CodeCallHostFunction> {
     const { getTool, mcpLog, mcpNotify } = environment;
     const functions: Record<string, CodeCallHostFunction> = {
       getTool: gate.guardHostFunction('getTool', (name) => getTool(name as string)),
     };
-    if (mcpLog) {
-      functions['mcpLog'] = gate.guardHostFunction('mcpLog', (level, message, metadata) => {
+    const log: CodeCallHostFunction | undefined =
+      mcpLog &&
+      ((level, message, metadata) => {
         const logLevel = level as 'debug' | 'info' | 'warn' | 'error';
         mcpLog(logLevel, message as string, metadata as Record<string, unknown> | undefined);
         logs.push(`[mcp:${logLevel}] ${message as string}`);
       });
-    }
+    let characters = 0;
+    const bounded =
+      (write: CodeCallHostFunction): CodeCallHostFunction =>
+      (...args) => {
+        const full = characters > SCRIPT_LOG_MAX_CHARACTERS;
+        if (!full) characters += safeStringify(args).length;
+        if (characters <= SCRIPT_LOG_MAX_CHARACTERS) return write(...args);
+        // Enclave's rate limit counts a dropped line too
+        return full || !log ? replay?.hostFunctionCalled() : log('warn', SCRIPT_LOG_FULL);
+      };
+    if (log) functions['mcpLog'] = gate.guardHostFunction('mcpLog', bounded(log));
     if (mcpNotify) {
-      functions['mcpNotify'] = gate.guardHostFunction('mcpNotify', (event, payload) => {
-        mcpNotify(event as string, payload as Record<string, unknown>);
-        logs.push(`[notify] ${event as string}`);
-      });
+      functions['mcpNotify'] = gate.guardHostFunction(
+        'mcpNotify',
+        bounded((event, payload) => {
+          mcpNotify(event as string, payload as Record<string, unknown>);
+          logs.push(`[notify] ${event as string}`);
+        }),
+      );
     }
     return functions;
   }

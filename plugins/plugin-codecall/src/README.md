@@ -980,7 +980,7 @@ async function main() {
 return main();
 ```
 
-These are **thin wrappers** over core logging/notification APIs and must not bypass sandbox constraints.
+These are **thin wrappers** over core logging/notification APIs and must not bypass sandbox constraints. One run of a script writes at most 1 MB with both, data included; the rest is dropped, with one `warn` line that says so, and the script goes on.
 
 #### Error separation: script vs tool
 

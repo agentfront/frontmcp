@@ -91,12 +91,12 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
 /**
  * The call a run stopped before, when the run can pause there (see {@link stoppedAtOf}): every call of the run settled
  * (a `parallel()`'s calls beside it too), the calls before it are answered again as the script got them (none of them
- * another `needs_approval`), and replaying the calls a resume answers from the record stays clear of Enclave's
- * detectors. Nothing the tool or its error says decides it.
+ * another `needs_approval`), replaying the calls a resume answers from the record stays clear of Enclave's detectors,
+ * and the run kept to the record it replays itself. Nothing the tool or its error says decides it.
  */
 export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): CodeCallJournalEntry | undefined {
   const { replay } = journal;
-  if (!replay || !journal.replayable) return undefined;
+  if (!replay?.keepsToRecord({ ended: true }) || !journal.replayable) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
@@ -113,7 +113,7 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
 export function clientPendingCallOf(journal: RunJournal, stopped: Iterable<number>): CodeCallJournalEntry | undefined {
   const { replay } = journal;
   const first = Math.min(...stopped);
-  if (!replay || !journal.replayable || !Number.isFinite(first)) return undefined;
+  if (!replay?.keepsToRecord({ ended: true }) || !journal.replayable || !Number.isFinite(first)) return undefined;
   const pending = journal.entriesSoFar().find((entry) => entry.position === first);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
@@ -130,7 +130,7 @@ export function clientPendingCallOf(journal: RunJournal, stopped: Iterable<numbe
  */
 export function pausableSoFar(journal: RunJournal, callIndex?: number): boolean {
   const { replay } = journal;
-  if (!replay || !journal.replayable) return false;
+  if (!replay?.keepsToRecord({ ended: false }) || !journal.replayable) return false;
   return replay.replaysWithinDetectors(Math.max(callIndex ?? -1, replay.lastCallIndex));
 }
 

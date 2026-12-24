@@ -9,6 +9,7 @@ import {
   toMcpError,
   Tool,
   ToolContext,
+  ToolNotFoundError,
   type McpError,
   type ToolEntry,
 } from '@frontmcp/sdk';
@@ -36,6 +37,7 @@ import {
   clientCanElicit,
   inApprovalScope,
   MAX_APPROVALS_ASKED,
+  NOT_PAUSED_REASON,
   NOT_SHOWN_REASON,
   TOOL_GONE_REASON,
   type ApprovalSubject,
@@ -90,6 +92,7 @@ import {
   checkCodeCallToolPolicy,
   isBlockedSelfReference,
   isJudgedTool,
+  isOfferedToCaller,
   judgeEachCallOnce,
   readCodeCallPolicyConfig,
   resolveCodeCallTool,
@@ -97,7 +100,7 @@ import {
   type CodeCallToolAccess,
   type JudgeTool,
 } from '../security';
-import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
+import { hidingFromCaller, isOutOfReach, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
 import { argumentsRefusalOf } from '../services/runtime/sequence-checks.adapter';
@@ -432,7 +435,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
     try {
       attempt = await this.runApproved(input, scriptHash, newJournal, resumed);
       const { journal, review, budgets } = attempt;
-      const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
+      const madeNoCall =
+        !attempt.callsBefore && (journal.close().length === 0 || journal.replay?.divergedBeforeLiveCall === true);
       if (attempt.result.status === 'ok') this.call.used = true;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
         keptAtPause = true;
@@ -564,7 +568,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const { result } = attempt;
     if (result.status !== 'needs_approval') return undefined;
     if (this.runRequest !== undefined && attempt.effectsSoFar().length === 0) return undefined;
-    return this.unaskedApproval(attempt, result.reason).result;
+    return this.unaskedApproval(attempt, result.reason, NOT_PAUSED_REASON).result;
   }
 
   /**
@@ -874,6 +878,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
         const access = judge(toolName, callIndex);
         return access.allowed && (caller.allowedTools?.has(toolName) ?? true) ? access.entry.fullName : undefined;
       },
+      runsFor: async ({ toolName, callIndex, args }: BudgetCall) => {
+        const access = judge(toolName, callIndex);
+        return access.allowed && !(await isOutOfReach(this.scope, this.authInfo, access.entry, args ?? {}));
+      },
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
     const effectsSoFar = () => approval.effectsSoFar();
@@ -1093,6 +1101,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
           return { success: false, error };
         }
 
+        const hiding = await hidingFromCaller(this, decision.entry, toolInput as Record<string, unknown> | undefined);
+        if (hiding !== undefined) {
+          audit?.logSecurityAccessDenied(executionId, name, hiding);
+          const error = createToolCallError(TOOL_CALL_ERROR_CODES.ACCESS_DENIED, name);
+          if (throwOnError) throw error;
+          return { success: false, error };
+        }
+
         // ============================================================
         // Tool execution through the proper flow system
         // This ensures hooks, validation, quota, and all middleware run
@@ -1128,6 +1144,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
                 ...budgetedCall?.dispatch,
                 // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
                 beforeExecute: async () => {
+                  if (review?.reachedNoTool(call?.callIndex)) throw new ToolNotFoundError(name);
                   if (stoppedFor === undefined) await budgetedCall?.dispatch.beforeExecute();
                   if (signal?.aborted) {
                     await budgetedCall?.cancel();
@@ -1287,14 +1304,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
     // `await callTool('ns.method', args)`. The sandbox builds them (`toolNamespaces`): a method
     // call is exactly a `callTool()` inside the sandbox, so it passes the enclave's call cap,
     // rate limit and sequence checks, then this same `callTool` closure above, and returns the
-    // same `{ throwOnError: false }` results. Only tools the policy allows get a binding, so the
-    // bindings do not enumerate withheld tool names.
+    // same `{ throwOnError: false }` results. Only tools the policy allows and the caller is offered
+    // get a binding, so the bindings do not enumerate withheld tool names.
     try {
       const policyConfig = readCodeCallPolicyConfig(this.get(CodeCallConfig));
       const callableTools = this.scope.tools
         .getTools(true)
         .filter(
-          (tool) => checkCodeCallToolPolicy(toCodeCallPolicyTool(tool, undefined, this.scope), policyConfig).allowed,
+          (tool) =>
+            checkCodeCallToolPolicy(toCodeCallPolicyTool(tool, undefined, this.scope), policyConfig).allowed &&
+            isOfferedToCaller(tool.metadata?.availableWhen, callerSurface) &&
+            !withheld.has(tool.fullName),
         );
       const { namespaces, skipped } = buildToolNamespaces(callableTools);
       environment.toolNamespaces = namespaces;

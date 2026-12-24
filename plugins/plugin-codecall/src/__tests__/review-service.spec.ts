@@ -92,7 +92,7 @@ describe('CodeCallReviewService', () => {
     expect(await service.reviewersFor(TOOLS)).toEqual([]);
   });
 
-  it("makes the function reviewer, then the provider's, again only when the tools change", async () => {
+  it("makes the function reviewer, then the provider's, once for each list of tools", async () => {
     const factories = fakeFactories();
     const load = jest.fn(async () => factories);
     const reviewer = async (): Promise<ReviewDecision> => ({ decision: 'allow' });
@@ -109,6 +109,10 @@ describe('CodeCallReviewService', () => {
     expect(factories.providerReviewer).toHaveBeenCalledWith({ ...PROVIDER, policy: 'Read only', tools: TOOLS });
 
     await service.reviewersFor([{ name: 'mail.send', description: 'Sends mail' }]);
+    expect(load).toHaveBeenCalledTimes(2);
+
+    // Callers who are offered different tools take turns
+    await service.reviewersFor(TOOLS);
     expect(load).toHaveBeenCalledTimes(2);
   });
 

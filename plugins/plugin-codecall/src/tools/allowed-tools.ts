@@ -1,8 +1,8 @@
-import { isToolRefusedTo, type ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import type { ToolContext, ToolEntry } from '@frontmcp/sdk';
 
 import type CodeCallConfig from '../providers/code-call.config';
 import { checkCodeCallToolAccess, isBlockedSelfReference, type CodeCallAccessOptions } from '../security';
-import { isSwitchedOff } from '../security/codecall-discovery-authorities';
+import { isOutOfReach } from '../security/codecall-discovery-authorities';
 import { toPlainJson } from '../utils/plain-json';
 
 /** A tool a call reached: the name it was called by, and the full name of the tool that was. */
@@ -48,8 +48,7 @@ export async function toolNoLongerAllowed(
     const { entry } = judged;
     if (fullName !== undefined && fullName !== entry.fullName) return tool;
     if (isGuarded(entry) && !args) return tool;
-    if (await isSwitchedOff(scope, entry)) return tool;
-    if (await isToolRefusedTo(scope, entry, { ...authInfo }, args)) return tool;
+    if (await isOutOfReach(scope, authInfo, entry, args)) return tool;
   }
   return undefined;
 }

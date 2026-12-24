@@ -209,8 +209,8 @@ export interface PauseClaim {
  * Claims the run's pause for this caller, once, and keeps the run `resuming`, so no later read takes it for paused. The
  * claim outlives the pause by `runMs`, the time the resumed run may take; a pause that expired meanwhile is not found.
  * A failure before the resumed run starts releases the claim and keeps the run paused, so it can be resumed again; so
- * does the claim's `keepPaused`, for a resumed run that ended before any call (its script review refused it, or
- * failed). The pause it keeps holds `correctedArguments`, so a retry of the resume runs the call as it was corrected;
+ * does the claim's `keepPaused`, for a resumed run that ended before any call ran (its script review refused it or
+ * failed, or it diverged from the record). The pause it keeps holds `correctedArguments`, so a retry of the resume runs the call as it was corrected;
  * corrected arguments that would not let the pause be kept whole are refused before the claim.
  */
 export async function claimPausedRun(

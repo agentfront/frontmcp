@@ -5229,6 +5229,103 @@ formatDiffSummary(diffBundles(served, pulled));
 
 **Automatic fix:** no
 
+## BC2-303: The CodeCall review denies a call of a tool that is switched off
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+With `review`, CodeCall checks each call of a script, and of `codecall.invoke`, against the tool's annotations and input schema before it runs. In 1.x that included a tool whose `enabled` is off for the caller, or that the server's or the app's `enabled` turns off; the call was refused once it ran. In 2.0 the review's `availability` rule denies it, as it denies a tool the caller's authorities withhold and a name that reaches no tool. To change: a client that reads `status` handles `denied` for such a call where it handled `needs_changes` or `needs_approval`.
+
+**Before:**
+
+```typescript
+// 1.x, with review: {} and a tool whose `enabled` is off for the caller
+await callTool('payouts.wire', {});
+// { status: 'needs_changes', findings: [{ rule: 'input-schema', ... }] }
+```
+
+**After:**
+
+```typescript
+// 2.0: as for a tool that does not exist
+await callTool('payouts.wire', {});
+// { status: 'denied', reason: 'Tool "payouts.wire" is not available to this script' }
+```
+
+**Automatic fix:** no
+
+## BC2-304: A CodeCall script's namespaces hold only the tools its caller is offered, and a hidden tool answers as an unknown one
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+A tool named `<namespace>.<method>` is a method of that namespace in a script. In 1.x that was every tool the CodeCall policy allows. In 2.0 a tool that the caller's `authorities`, its `enabled` or its `availableWhen` keeps from the caller is left out, as `codecall.search`, `codecall.describe` and `getTool()` leave it out, and a namespace with no other tool does not exist. `codecall.invoke` and a script's `callTool()` answer for a tool the caller's authorities hide as for a name that reaches no tool (`ACCESS_DENIED` in a script), as BC2-030 does for `tools/call`; its call flow and hooks don't run. The reviewers of `review` read the names and descriptions of the tools the caller's scripts can call, no others. Where `authorities.scopeMapping` names the scopes that would grant the tool, the answer stays the refusal. To change: a script calls a tool whose rule reads its arguments by its name, `callTool('reports.publish', { id })`, not as a method (with `review`, the `availability` rule denies such a tool), and a client that looks for `Access denied` handles both answers.
+
+**Before:**
+
+```typescript
+// 1.x: reports.publish has `enabled: false`
+return Object.keys(reports); // ['read', 'publish']
+// codecall.invoke of a tool the caller's authorities refuse
+// Access denied to Tool "ledger"
+```
+
+**After:**
+
+```typescript
+// 2.0
+return Object.keys(reports); // ['read']
+// codecall.invoke of a tool the caller's authorities refuse, and of an unknown one
+// Tool "ledger" is not available. Use codecall.search to discover available tools.
+```
+
+**Automatic fix:** no
+
+## BC2-305: CodeCall refuses a script in which `<!--` can be read in two ways
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+JavaScript reads `<!--` as the start of a comment in a script, and as the operators `<`, `!` and `--` in a module, which is what a script with a top-level `await` and no top-level `return` is read as. In 2.0 `codecall.execute` refuses a script whose tokens differ between the two readings before it runs, with the status `illegal_access`. A script with `<!--` in a string, a template or a comment runs, and so does one that has it as a comment and a top-level `return`. To change: write a comment with `//`, and put spaces between the operators.
+
+**Before:**
+
+<!-- prettier-ignore -->
+```typescript
+// 1.x: runs
+const list = await callTool('users.list', {});
+const less = one <!--two;
+```
+
+**After:**
+
+```typescript
+// 2.0: { status: 'illegal_access' }, AMBIGUOUS_SYNTAX: The script can be read in two ways: ...
+// write the operators with spaces between them, and a comment with //
+const less = one < !--two;
+```
+
+**Automatic fix:** no
+
+## BC2-306: A CodeCall script writes at most 1 MB with `mcpLog` and `mcpNotify`
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+In 2.0 one run of a script writes at most 1 MB (1,048,576 characters) with `mcpLog` and `mcpNotify` together, as it does with `console`, counting the level, message, event and data as JSON. The line that goes past it and every later one are dropped, from the server's log and from the result's `logs`, one `warn` line says so, and the script goes on. To change: log counts and ids rather than whole records, or return the data as the script's result.
+
+**Before:**
+
+```typescript
+// 1.x
+for (const user of users) mcpLog('info', 'user', user);
+```
+
+**After:**
+
+```typescript
+// 2.0: after 1,048,576 characters the rest is dropped, with one line at `warn`:
+// Dropping the rest of what this script logs: more than 1048576 characters
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low

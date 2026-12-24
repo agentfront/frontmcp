@@ -17,6 +17,9 @@ export const MAX_SHOWN_CHARS = 8192;
 /** What a `denied` adds when the approval cannot be shown to a person whole. */
 export const NOT_SHOWN_REASON = 'it cannot be shown to a person in full here, so nobody was asked to approve it';
 
+/** What a `denied` adds when the run cannot wait for the person's answer, which comes with the client's next request. */
+export const NOT_PAUSED_REASON = 'the run could not be kept paused for the answer, so nobody was asked to approve it';
+
 /** What a `denied` adds when the call's tool is no longer the one the approval is for, so there is nothing to ask. */
 export const TOOL_GONE_REASON =
   'its tool was not found when a person was to be asked, so nobody was asked to approve it';

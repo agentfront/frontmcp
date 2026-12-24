@@ -1250,6 +1250,7 @@
   "FileRefusedError": "class",
   "MemoryFileStorage": "class",
   "UploadRequiredSignal": "class",
+  "authoritiesHiding": "function",
   "fileInput": "function",
   "fileInputJsonSchema": "function",
   "filesOptionsSchema": "object",

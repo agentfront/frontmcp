@@ -131,6 +131,7 @@ export class RunJournal {
       running: () => this.running(),
       changed: () => this.changed(),
       arrivals: () => this.options.replay?.callsSeen ?? this.entries.length,
+      replaying: () => (this.options.replay?.callsToCome.length ? this.options.replay.callsReplayed : 0),
     });
   }
 
