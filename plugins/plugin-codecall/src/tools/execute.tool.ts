@@ -57,7 +57,7 @@ import { reviewDecisionOf, reviewResultOf, unpausedResultOf, type CodeCallReview
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
-import { markClientStop, markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
+import { markClientStop, markRefusedBeforeTool, markToolReached, trackCallStage } from '../runs/call-stage';
 import {
   CARRIES_RUNS,
   carryingExchangeOf,
@@ -1052,7 +1052,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         // The run waits for the client: no further call reaches a tool
         if (stoppedFor !== undefined) {
           markStopped(call);
-          const error = markClientStop(toolCallErrorOf(stoppedFor.signal, name));
+          const error = markToolReached(markClientStop(toolCallErrorOf(stoppedFor.signal, name)), false);
           if (throwOnError) throw error;
           return { success: false, error };
         }
@@ -1237,7 +1237,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
           }
           if (stopSoFar() !== undefined) markClientStop(sanitizedError);
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
-          else if (enteredTool) markReachedTool(sanitizedError);
+          // An idempotent tool may have run for this call before, and what it answered then is not known here
+          if (enteredTool || !decision.entry.metadata.idempotent) markToolReached(sanitizedError, enteredTool);
 
           audit?.logToolCallFailure(executionId, name, callDepth, Date.now() - toolCallStartedAt, sanitizedError.code);
 

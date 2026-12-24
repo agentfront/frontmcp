@@ -217,8 +217,9 @@ return value's size in bytes, and a journal with
 one entry per tool call: `position` (from 1, in the order the host's tool handler was entered, the same on both
 runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `outcome` (`success`, `failure`, or
 `unfinished` when the run ended first), `phase` for a failure (`access`, `input`, `limit`, `execute`, `result` or
-`review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
-its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
+`review`; `execute` once the call flow entered the tool, whatever its error's code, or when it may have; `access` also
+for a call that a hook refused before its tool; `result` for a result refused after its tool ran; `review` for a call a
+call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`; with it are kept the
 arguments of a call to a tool with `authorities`, which are asked about that call again before a later round gets its result. A run a call's client

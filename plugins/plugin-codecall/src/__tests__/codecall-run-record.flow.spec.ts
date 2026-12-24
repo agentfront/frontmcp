@@ -7,7 +7,19 @@ import 'reflect-metadata';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { App, connect, LogLevel, Tool, ToolContext, z, type CallToolResult, type DirectClient } from '@frontmcp/sdk';
+import {
+  App,
+  connect,
+  FlowHooksOf,
+  LogLevel,
+  Plugin,
+  PublicMcpError,
+  Tool,
+  ToolContext,
+  z,
+  type CallToolResult,
+  type DirectClient,
+} from '@frontmcp/sdk';
 import { canonicalJson, mkdtemp, rm, sha256Hex, type StorageConfig } from '@frontmcp/utils';
 
 import CodeCallPlugin from '../codecall.plugin';
@@ -40,6 +52,37 @@ class SlowTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'users.move', description: 'Moves a user for the run record spec', inputSchema: {} })
+class MoveUserTool extends ToolContext {
+  async execute() {
+    return { moved: true };
+  }
+}
+
+@Tool({
+  name: 'users.merge',
+  description: 'Merges a user, once for each key, for the run record spec',
+  inputSchema: {},
+  idempotent: true,
+})
+class MergeUserTool extends ToolContext {
+  async execute() {
+    return { merged: true };
+  }
+}
+
+const CallToolHook = FlowHooksOf('tools:call-tool');
+
+/** Refuses `users.move` and `users.merge` before the tool runs, with an error code of its own. */
+@Plugin({ name: 'closed-for-the-night' })
+class ClosedPlugin {
+  @CallToolHook.Will('execute')
+  refuse(flowCtx: { rawInput?: { request?: { params?: { name?: string } } } }) {
+    if (!['users.move', 'users.merge'].includes(flowCtx.rawInput?.request?.params?.name ?? '')) return;
+    throw new PublicMcpError('Closed for the night', 'CLOSED_FOR_THE_NIGHT', 403);
+  }
+}
+
 @Tool({
   name: 'runs.read',
   description: "Reads a run record as the caller's owner",
@@ -63,8 +106,8 @@ function serverConfig(options: CodeCallPluginOptionsInput) {
   @App({
     id: 'people',
     name: 'People',
-    tools: [GetUserTool, FailingTool, SlowTool, ReadRunTool],
-    plugins: [CodeCallPlugin.init({ mode: 'codecall_only', ...options })],
+    tools: [GetUserTool, FailingTool, SlowTool, MoveUserTool, MergeUserTool, ReadRunTool],
+    plugins: [CodeCallPlugin.init({ mode: 'codecall_only', ...options }), ClosedPlugin],
   })
   class PeopleApp {}
 
@@ -227,6 +270,24 @@ describe.each(RUNTIMES)('codecall.execute run records on the %s runtime', (runti
         [2, 'users.get', 'failure', 'input'],
         [3, 'users.slow', 'failure', 'access'],
         [4, 'users.fail', 'failure', 'execute'],
+      ]);
+    });
+
+    it('records a call that a hook refused before its tool as one that did not run, if that is known', async () => {
+      const client = await open(config, 'refused-session');
+      const outcome = await execute(
+        client,
+        "const refused = await callTool('users.move', {}, { throwOnError: false });\n" +
+          "await callTool('users.merge', {}, { throwOnError: false });\n" +
+          'return refused.error.message;',
+      );
+
+      expect(outcome).toMatchObject({ status: 'ok', result: 'Closed for the night' });
+      const record = await readRun(client, outcome.runId ?? '');
+      expect(record?.journal.map(({ tool, phase }) => [tool, phase])).toEqual([
+        ['users.move', 'access'],
+        // An idempotent tool may have run under this key before, so its refusal does not say that it did not
+        ['users.merge', 'execute'],
       ]);
     });
 
