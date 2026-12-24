@@ -52,6 +52,8 @@ export interface EventStreamOptions {
   reauthorize: () => Promise<EventReauthorization>;
   /** Check a WAG reader's entry before each delivery; unset for a reader that is not a WAG principal. */
   checkOwner?: () => Promise<EventReauthorization>;
+  /** When the reader's credentials expire, in epoch milliseconds: the stream ends then, for the client to open again. */
+  expiresAt?: number;
   /** The error a stream whose reader was refused ends with, for the refusal's reason. */
   refusalError: (reason: string) => EventError;
   /** Ends the stream when the client cancels the request or disconnects. */
@@ -60,6 +62,9 @@ export interface EventStreamOptions {
   inRequest?: RequestEntry;
   logger: FrontMcpLogger;
 }
+
+/** The longest delay a timer keeps. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /** Notifications waiting for a slow client; past it the stream reports a gap instead of growing. */
 export const MAX_QUEUED_NOTIFICATIONS = 1000;
@@ -83,6 +88,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private ownerUnknown = false;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private checkTimer?: ReturnType<typeof setTimeout>;
+  private expiryTimer?: ReturnType<typeof setTimeout>;
   /** Offers are delivered one after the other, in the order they came; behind the replay while the stream opens. */
   private delivering: Promise<void>;
   private releaseDelivery: () => void = () => undefined;
@@ -97,6 +103,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       : Promise.resolve();
     if (options.signal?.aborted) this.close();
     else options.signal?.addEventListener('abort', () => this.close(), { once: true });
+    if (options.expiresAt !== undefined && !this.closed) this.endAt(options.expiresAt);
   }
 
   /** The subscription this stream stands for. */
@@ -189,6 +196,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.releaseDelivery();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.checkTimer) clearTimeout(this.checkTimer);
+    clearTimeout(this.expiryTimer);
     for (const listener of this.closeListeners.splice(0)) listener();
     this.wake?.();
   }
@@ -390,11 +398,34 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     this.push(EVENTS_NOTIFICATIONS.heartbeat, { cursor: this.cursor });
   }
 
+  /** End the stream when the reader's credentials expire, however far away that is. */
+  private endAt(expiresAt: number): void {
+    const left = Math.max(expiresAt - Date.now(), 0);
+    this.expiryTimer = setTimeout(
+      () => {
+        if (!this.endedByExpiry()) this.endAt(expiresAt);
+      },
+      Math.min(left, MAX_TIMER_MS),
+    );
+    this.expiryTimer.unref?.();
+  }
+
+  /** Whether the reader's credentials have expired, which ends the stream; the next one replays what was queued. */
+  private endedByExpiry(): boolean {
+    const { expiresAt } = this.options;
+    if (expiresAt === undefined || Date.now() < expiresAt) return false;
+    this.queue.length = 0;
+    this.close();
+    return true;
+  }
+
   /**
-   * Whether the reader's WAG entry lets the stream deliver now. An entry no longer live ends the stream; one that could
-   * not be checked delivers nothing, holds the queue until a check grants, and ends nothing.
+   * Whether the reader's credentials and WAG entry let the stream deliver now. Expired credentials and an entry no
+   * longer live end the stream; an entry that could not be checked delivers nothing, holds the queue until a check
+   * grants, and ends nothing.
    */
   private async ownerAllows(): Promise<boolean> {
+    if (this.endedByExpiry()) return false;
     const { checkOwner } = this.options;
     if (!checkOwner) return true;
     const check = await checkOwner().catch((error: unknown): EventReauthorization => ({ outcome: 'failed', error }));

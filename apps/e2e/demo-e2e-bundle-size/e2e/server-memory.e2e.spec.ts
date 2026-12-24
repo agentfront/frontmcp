@@ -77,7 +77,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +60 KB of headroom: Linux CI measures up to 17 KB above the budget that macOS measured
 // Then +200 KB: V8's table of the SDK bundle's top-level names doubled (+131 KB), and one rule for the apps a token names
 // Then +36 KB: each caller's work in a request of its own, and shared work outside every request
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_596_000;
+// Then +54 KB: the key prefix from the server's name, with headroom: Linux CI measured 13 KB above the budget before
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_650_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

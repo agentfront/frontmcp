@@ -13,6 +13,14 @@ describe('resolvePartitionKey with a tenant (#1630)', () => {
     expect(acme).not.toBe('alice');
   });
 
+  it("names a user in a tenant alike for 'caller' and, where no address is known, for 'ip'", () => {
+    const alice = { sessionId: 's', userId: 'alice', tenant: 'acme' };
+
+    expect(resolvePartitionKey('ip', alice)).toBe('~user:["acme","alice"]');
+    expect(resolvePartitionKey('caller', alice)).toBe('~user:["acme","alice"]');
+    expect(resolvePartitionKey('ip', { ...alice, clientIp: '10.0.0.1' })).toBe('10.0.0.1');
+  });
+
   it("partitions by the caller's tenant, and puts callers without one in one shared partition", () => {
     expect(resolvePartitionKey('tenant', { sessionId: 's', userId: 'alice', tenant: 'acme' })).toBe('tenant:acme');
     expect(resolvePartitionKey('tenant', { sessionId: 's', userId: 'bob', tenant: 'acme' })).toBe('tenant:acme');

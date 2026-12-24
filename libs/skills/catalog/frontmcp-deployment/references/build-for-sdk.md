@@ -99,7 +99,8 @@ const server = await create({
 // an unknown tool rejects with McpError -32602 (data.code TOOL_NOT_FOUND)
 const result = await server.callTool('calculate', { a: 2, b: 2, operation: 'add' });
 // Without authContext.user the call runs as an anonymous caller (anon:<id>, one per session), as an HTTP
-// request without a token. Name the caller of one call: user claims, token, sessionId, extra, and its OAuth scopes
+// request without a token. Name the caller of one call: user claims, token, sessionId, extra, and its OAuth scopes.
+// Without a sessionId, the calls of one caller (issuer, tenant and subject) share a session of their own
 await server.callTool('calculate', { a: 1, b: 1, operation: 'add' }, { authContext: { scopes: ['math:use'] } });
 // Made inside a tool, it is still a client's request with the caller it names: the tool's caller, surface, skill session
 // and agent call depth don't apply. It is answered like any client's: output.budget and result handles shorten it,

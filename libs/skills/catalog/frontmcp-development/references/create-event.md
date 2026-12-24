@@ -1445,6 +1445,12 @@ request. When the server closes the stream, the request is answered with an empt
 - A reader the event's `authorities` or `authorize()` no longer allow is ended with `terminated` and
   `{ "code": -32024, "message": "Forbidden", "data": { "reason": "Access revoked" } }`. Access is checked again
   every `subscriptions.reauthorizeEveryMs` (see [Over a subscription's life](#over-a-subscriptions-life)).
+- A stream ends when the token its reader opened it with expires (the auth info's `expiresAt`, or the user's `exp`
+  claim), without `terminated`: open the next one with a new token and the latest cursor, and nothing is missed that
+  the buffer still holds (BC2-280). FrontMCP's own [client](#subscribing-from-a-client) does so by itself, with the
+  token it sends then. A `connect()` client keeps the one `authToken` or `session.user` it was given: once that has
+  expired, `events/stream` is refused with `Forbidden`, its push subscription ends with an
+  `EventSubscriptionTerminatedError`, and you connect again with a new one.
 - A client that reads too slowly gets a gap, not memory growth: past 1000 waiting notifications, they are replaced by
   one `active` with `truncated: true`.
 

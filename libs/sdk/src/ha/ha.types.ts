@@ -18,7 +18,7 @@ export interface HaConfig {
   heartbeatTtlMs: number;
   /** Grace period after heartbeat expiry before claiming sessions (ms). Default: 5_000 (5s). */
   takeoverGracePeriodMs: number;
-  /** Redis key prefix for all HA keys. Default: 'mcp:ha:'. */
+  /** Redis key prefix for all HA keys. Default: the prefix of the server's session keys, with `ha:`. */
   redisKeyPrefix: string;
   /** Cookie name for LB session affinity. Configurable via frontmcp.config. Default: '__frontmcp_node'. */
   affinityCookieName: string;

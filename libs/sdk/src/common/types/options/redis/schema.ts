@@ -31,7 +31,8 @@ export type StorageProvider = z.infer<typeof storageProviderSchema>;
 
 const commonOptionsSchema = z.object({
   /**
-   * Key prefix for all keys
+   * Key prefix for all keys. With the default, the keys of the server's sessions start with `mcp:` and a hash of its
+   * `info.name`.
    * @default 'mcp:'
    */
   keyPrefix: z.string().optional().default('mcp:'),

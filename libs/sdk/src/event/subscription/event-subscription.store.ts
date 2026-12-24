@@ -4,6 +4,7 @@ import { bytesToHex, hmacSha256, sha256Hex, type NamespacedStorage } from '@fron
 import { type EventSubscriber } from '../../common';
 import { deserializeAndDecrypt, encryptAndSerialize } from '../../elicitation/store/elicitation-encryption';
 import { EventSubscriptionStoreError } from '../../errors';
+import { SharedStartLock } from '../../shared/start-lock';
 import { type EventDialect } from '../event-dialect';
 import { type EventOwnerIdentity } from '../event-owner';
 
@@ -131,8 +132,15 @@ export type EventSubscriptionRevision = Pick<EventSubscriptionRecord, 'createdAt
 
 /** Stored subscriptions, shared by every node of a server. Reads leave out a subscription whose lifetime is over. */
 export interface EventSubscriptionStore {
-  /** Create or replace the subscription; with `expected`, only over that revision, or over none live for `null`. */
-  upsert(record: EventSubscriptionRecord, expected?: EventSubscriptionRevision | null): Promise<boolean>;
+  /**
+   * Create or replace the subscription; with `expected`, only over that revision, or over none live for `null`. With
+   * `maxPerPrincipal`, it stores nothing and answers `'full'` when the owner holds that many others.
+   */
+  upsert(
+    record: EventSubscriptionRecord,
+    expected?: EventSubscriptionRevision | null,
+    maxPerPrincipal?: number,
+  ): Promise<boolean | 'full'>;
   get(id: string): Promise<EventSubscriptionRecord | undefined>;
   /** Remove a subscription, expired or not, with `revision` only while it is that one; resolves to it for its remover. */
   delete(id: string, revision?: EventSubscriptionRevision): Promise<EventSubscriptionRecord | undefined>;
@@ -167,6 +175,10 @@ const RECORD_PREFIX = 's:';
 const EVENT_INDEX_PREFIX = 'e:';
 const PRINCIPAL_INDEX_PREFIX = 'p:';
 const EXPIRY_INDEX_PREFIX = 'x:';
+const OWNER_LOCK_PREFIX = 'l:';
+/** How long an owner's lock outlives a node that stopped while it held it. */
+const OWNER_LOCK_SECONDS = 5;
+const OWNER_LOCK_RETRY_MS = 20;
 /** How long an expired subscription stays stored, so the expiry sweep can still tell its event. */
 const EXPIRED_RETENTION_SECONDS = 3600;
 /** Attempts at a compare-and-set before giving up on a record other writers keep changing. */
@@ -210,8 +222,22 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
   /** Takes the storage it owns and the secret, if any, that encrypts the records and keys the indexes. */
   constructor(private readonly options: StorageEventSubscriptionStoreOptions) {}
 
+  /** Write the record and its index keys, one at a time for an owner whose subscriptions are counted. */
+  async upsert(
+    record: EventSubscriptionRecord,
+    expected?: EventSubscriptionRevision | null,
+    maxPerPrincipal?: number,
+  ): Promise<boolean | 'full'> {
+    if (maxPerPrincipal === undefined) return this.write(record, expected);
+    return this.whileOwnerLocked(record.principalKey, async () => {
+      const held = await this.liveRecordsOf(this.principalIndexPattern(record.principalKey));
+      if (held.filter(({ id }) => id !== record.id).length >= maxPerPrincipal) return 'full';
+      return this.write(record, expected);
+    });
+  }
+
   /** Write the record and its index keys, with a storage TTL that outlasts a finite lifetime. */
-  async upsert(record: EventSubscriptionRecord, expected?: EventSubscriptionRevision | null): Promise<boolean> {
+  private async write(record: EventSubscriptionRecord, expected?: EventSubscriptionRevision | null): Promise<boolean> {
     const { storage } = this.options;
     const ttlOptions = ttlOptionsOf(record);
     const raw = await this.encode(record);
@@ -248,8 +274,7 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
 
   /** How many live subscriptions an owner holds, through its index. */
   async countByPrincipal(principalKey: string): Promise<number> {
-    const records = await this.liveRecordsOf(`${PRINCIPAL_INDEX_PREFIX}${this.digest('principal', principalKey)}:*`);
-    return records.length;
+    return (await this.liveRecordsOf(this.principalIndexPattern(principalKey))).length;
   }
 
   /** Apply a patch with compare-and-set, on top of whatever another writer stored first, to `revision` when given. */
@@ -295,6 +320,22 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
   /** Disconnect the storage. */
   async close(): Promise<void> {
     await this.options.storage.disconnect();
+  }
+
+  /** Run `work` while no other subscribe, on any node, counts and stores the owner's subscriptions. */
+  private async whileOwnerLocked<T>(principalKey: string, work: () => Promise<T>): Promise<T> {
+    const lockKey = OWNER_LOCK_PREFIX + this.digest('principal', principalKey);
+    const lock = new SharedStartLock(this.options.storage, lockKey, OWNER_LOCK_SECONDS);
+    const giveUpAt = Date.now() + 2 * OWNER_LOCK_SECONDS * 1000;
+    while (!(await lock.acquire())) {
+      if (Date.now() >= giveUpAt) throw new EventSubscriptionStoreError('its owner stores too many at once');
+      await new Promise((resolve) => setTimeout(resolve, OWNER_LOCK_RETRY_MS));
+    }
+    try {
+      return await work();
+    } finally {
+      await lock.release();
+    }
   }
 
   /** Write a record with compare-and-set while the stored one is `expected`, or while none is live for `null`. */
@@ -378,6 +419,11 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
   /** The index key that lists the subscription under its event. */
   private eventIndexKey(record: EventSubscriptionRecord): string {
     return `${EVENT_INDEX_PREFIX}${this.digest('event', record.eventName)}:${record.id}`;
+  }
+
+  /** The pattern of the index keys that list an owner's subscriptions. */
+  private principalIndexPattern(principalKey: string): string {
+    return `${PRINCIPAL_INDEX_PREFIX}${this.digest('principal', principalKey)}:*`;
   }
 
   /** The index key that lists the subscription under its owner. */

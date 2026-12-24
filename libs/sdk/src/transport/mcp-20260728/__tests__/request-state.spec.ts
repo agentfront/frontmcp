@@ -1,3 +1,4 @@
+import { issuerTenantSubjectKey } from '@frontmcp/auth';
 import { getRuntimeContext, hmacSha256, type RuntimeContext } from '@frontmcp/utils';
 
 import { resolvePrincipal } from '../dispatcher';
@@ -343,6 +344,12 @@ describe('resolvePrincipal (token collision)', () => {
 
   it('prefers a verified clientId over the token', () => {
     expect(resolvePrincipal({ clientId: 'user-1', token: 'anything' })).toBe('user-1');
+  });
+
+  it('names a caller by the issuer, tenant and subject of its token', () => {
+    const caller = { clientId: 'user-1', user: { iss: 'https://a.example', sub: 'user-1' }, extra: { tenant: 'acme' } };
+
+    expect(resolvePrincipal(caller)).toBe(issuerTenantSubjectKey('https://a.example', 'acme', 'user-1'));
   });
 
   it('falls back to anonymous with neither', () => {

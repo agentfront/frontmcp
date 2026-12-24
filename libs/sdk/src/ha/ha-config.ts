@@ -8,7 +8,7 @@
 
 import { getEnv } from '@frontmcp/utils';
 
-import type { HaConfig } from './ha.types';
+import { DEFAULT_HA_CONFIG, type HaConfig } from './ha.types';
 
 /** Environment variables read by {@link resolveHaConfigFromEnv}. */
 export const HA_ENV = {
@@ -38,6 +38,7 @@ export function resolveHaConfigFromEnv(): Partial<HaConfig> {
   const takeoverGracePeriodMs = positiveInt(HA_ENV.takeoverGracePeriodMs);
   if (takeoverGracePeriodMs !== undefined) config.takeoverGracePeriodMs = takeoverGracePeriodMs;
   const redisKeyPrefix = getEnv(HA_ENV.redisKeyPrefix)?.trim();
-  if (redisKeyPrefix) config.redisKeyPrefix = redisKeyPrefix;
+  // The default written out is no prefix of the server's own
+  if (redisKeyPrefix && redisKeyPrefix !== DEFAULT_HA_CONFIG.redisKeyPrefix) config.redisKeyPrefix = redisKeyPrefix;
   return config;
 }

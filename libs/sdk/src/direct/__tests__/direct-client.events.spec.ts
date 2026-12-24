@@ -145,6 +145,35 @@ describe('DirectClient events', () => {
     await expect(pushed[Symbol.asyncIterator]().next()).resolves.toEqual({ value: undefined, done: true });
   });
 
+  it("ends a push subscription with an error once the client's user has expired", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const expiring = await connect(config, {
+      session: { id: 'expiring', user: { sub: 'cyd', exp } },
+      events: { pollFloorMs: 20 },
+    });
+    await expiring.events.list();
+    // The clock goes on from two seconds before the expiry
+    const realNow = Date.now.bind(Date);
+    const aheadMs = (exp - 2) * 1000 - realNow();
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + aheadMs);
+    try {
+      const subscription = await expiring.events.subscribe('order.placed');
+      const ended = subscription[Symbol.asyncIterator]()
+        .next()
+        .catch((error: unknown) => error);
+      const stillOpen = new Promise((resolve) => setTimeout(resolve, 10_000, 'still open').unref());
+
+      expect(subscription.mode).toBe('push');
+      expect(await Promise.race([ended, stillOpen])).toMatchObject({
+        name: 'EventSubscriptionTerminatedError',
+        error: { code: -32024, data: { reason: "the caller's credentials have expired" } },
+      });
+    } finally {
+      clock.mockRestore();
+      await expiring.close();
+    }
+  });
+
   it('exports the terminated error for a subscription the server ends', () => {
     const terminated = new EventSubscriptionTerminatedError('order.placed', { code: -32024, message: 'Forbidden' });
 

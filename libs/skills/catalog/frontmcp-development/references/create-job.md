@@ -678,7 +678,7 @@ Workflows expose a parallel set: `list_workflows`, `execute_workflow`, `get_work
 
 Leave it off unless an agent is genuinely meant to author jobs — with it on, any caller who reaches the tool list can author and run code on the server.
 
-`get_job_status` / `get_workflow_status` (and `job://runs/{runId}`) return runs started by the calling subject, and another caller's runs only when the job or workflow declares a `read` rule the caller passes; a run record carries the job's inputs and results, so any other `runId` reads as "not found".
+`get_job_status` / `get_workflow_status` (and `job://runs/{runId}`) return runs started by the calling subject, and another caller's runs only when the job or workflow declares a `read` rule the caller passes; a run record carries the job's inputs and results, so any other `runId` reads as "not found". A failed run's `error` is `{ name, message }`; in production the message of an error that is not public (`PublicMcpError`, `this.fail()`) is an error ID, and the server's log has the message under it (BC2-283).
 
 The management tools answer each refusal as an `isError` result with its own `_meta.code` and a message the caller reads in production too:
 

@@ -14,7 +14,8 @@ import {
 } from '../../common';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { followUpRequest } from '../../context/request-owner';
-import { EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
+import { EventForbiddenError, EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
+import { sessionCallerOf } from '../../notification/notification.service';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import {
   assertEventAuthorities,
@@ -127,10 +128,18 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     this.state.set('event', offeredEventOf(this.events, eventName, 'push', this.input.ctx, this.codes));
   }
 
-  /** Name the reader: a signed-in caller, or an anonymous caller of a public server. */
+  /**
+   * Name the reader: a signed-in caller, or an anonymous caller of a public server. A caller whose credentials had
+   * expired before the request, as those a `connect()` client holds for its life can, is told that no stream opens.
+   */
   @Stage('resolveReader')
   async resolveReader() {
     const { authInfo, event } = this.state.required;
+    const { expiresAt } = sessionCallerOf(authInfo);
+    const startedAt = this.tryGetContext()?.timestamp ?? Date.now();
+    if (expiresAt !== undefined && expiresAt * 1000 <= startedAt) {
+      throw new EventForbiddenError(this.codes, event.name, "the caller's credentials have expired");
+    }
     this.state.set('reader', eventReaderOf(this.scope, authInfo, event.name, this.codes));
   }
 
@@ -175,6 +184,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     const { dialect } = this.state.required;
     const inRequest = followUpRequest(this.scope);
     const checkOwner = () => reauthorizeWorkloadOwner(this.scope, reader.subscriber);
+    const { expiresAt } = sessionCallerOf(authInfo);
     const stream = new EventStream({
       requestId: this.input.requestId,
       event,
@@ -201,6 +211,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
         // Whoever takes the next notification asks too, in a browser after it passed its turn on: no request to leave
         checkOwner: () => (getAsyncContextMode() === 'native' ? runOutsideRequest(checkOwner) : checkOwner()),
       }),
+      ...(expiresAt !== undefined && { expiresAt: expiresAt * 1000 }),
       refusalError: (reason) => refusedAccessError(dialect, reason),
       signal: this.input.signal,
       inRequest,

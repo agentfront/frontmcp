@@ -876,6 +876,9 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const webRequest = req[ServerRequestTokens.webRequest] as Request | undefined;
     if (!webRequest) return; // Node/Express path — defer to the Node handle stages.
 
+    // One message per request, as on the Node hosts; the transport would run a whole batch as one request
+    if (Array.isArray(request.body)) this.respond(this.refusal(new InvalidMcpRequestError()));
+
     try {
       const webCtx = req[ServerRequestTokens.webCtx] as { waitUntil?(promise: Promise<unknown>): void } | undefined;
 
@@ -1124,13 +1127,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
             else if (!(error instanceof InvalidTransportSessionError)) cleanupUncertain = true;
           }
         }
-        try {
-          await transportService.endSessionOnOtherInstances(sessionId);
-        } catch (error) {
-          if (!(error instanceof SessionEndUnconfirmedError)) throw error;
-          unconfirmed ??= error;
+        for (const end of ['endSessionOnOtherInstances', 'deleteStoredSession'] as const) {
+          try {
+            await transportService[end](sessionId);
+          } catch (error) {
+            if (!(error instanceof SessionEndUnconfirmedError)) throw error;
+            unconfirmed ??= error;
+          }
         }
-        await transportService.deleteStoredSession(sessionId);
       }
       // What providers keep for the session (Remember's session memory) is released before the DELETE answers
       await this.scope.notifications.sessionEndSettled(sessionId);

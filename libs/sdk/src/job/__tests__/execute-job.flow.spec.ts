@@ -12,7 +12,13 @@ import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.help
 import { App, FlowControl, Job, JobContext, LogLevel, Plugin, Workflow, type FlowCtxOf } from '../../common';
 import { FrontMcpContextStorage } from '../../context';
 import { type DirectMcpServer } from '../../direct/direct.types';
-import { InvalidOutputError, JobNotAuthorizedError, WorkloadEntryDisabledError } from '../../errors';
+import {
+  InvalidOutputError,
+  JobNotAuthorizedError,
+  JobTimeoutError,
+  WorkflowJobTimeoutError,
+  WorkloadEntryDisabledError,
+} from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { JobHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
@@ -930,6 +936,11 @@ describe('job attempt helpers', () => {
     expect(willRetryJobAttempt(new Error('flaky'), 3, 3)).toBe(false);
     expect(willRetryJobAttempt(new InvalidOutputError(), 1, 3)).toBe(false);
     expect(willRetryJobAttempt(new JobNotAuthorizedError('x'), 1, 3)).toBe(false);
+  });
+
+  it('retries an attempt that ran past its timeout, in a job run and in a workflow step', () => {
+    expect(willRetryJobAttempt(new JobTimeoutError('x', 20), 1, 3)).toBe(true);
+    expect(willRetryJobAttempt(new WorkflowJobTimeoutError('x', 20), 1, 3)).toBe(true);
   });
 
   it('reads the error a hook failed the flow with', () => {

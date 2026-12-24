@@ -309,7 +309,7 @@ When a `condition` returns `false`, the step is marked as `skipped`. Downstream 
 
 ## Error Handling with continueOnError
 
-By default, a failed step skips every step that depends on it, directly or not, and the run ends `failed`; steps that don't depend on it still run. Set `continueOnError: true` on a step to let the steps that depend on it run even if it fails: they see its `state` as `'failed'`. A failed step's result has `error: { name, message }`, the error its last attempt ended with.
+By default, a failed step skips every step that depends on it, directly or not, and the run ends `failed`; steps that don't depend on it still run. Set `continueOnError: true` on a step to let the steps that depend on it run even if it fails: they see its `state` as `'failed'`. A failed step's result has `error: { name, message }`, the error its last attempt ended with. In production the run record, which `get_workflow_status` returns, keeps the message of a public error (`PublicMcpError`, `this.fail()`, a timeout) and an error ID in place of any other, with the message in the server's log (BC2-283); a `condition` or `input` function still reads what the step threw.
 
 ```typescript
 @Workflow({

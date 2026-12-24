@@ -1,4 +1,4 @@
-import { InternalMcpError } from './mcp.error';
+import { InternalMcpError, PublicMcpError } from './mcp.error';
 
 export class WorkflowStepNotFoundError extends InternalMcpError {
   constructor(stepAlias: string) {
@@ -6,9 +6,10 @@ export class WorkflowStepNotFoundError extends InternalMcpError {
   }
 }
 
-export class WorkflowTimeoutError extends InternalMcpError {
+/** The run went on past the workflow's `timeout`: it is `timed_out`, and its owner reads why. */
+export class WorkflowTimeoutError extends PublicMcpError {
   constructor(workflowName: string, timeoutMs: number) {
-    super(`Workflow "${workflowName}" timed out after ${timeoutMs}ms`, 'WORKFLOW_TIMEOUT');
+    super(`Workflow "${workflowName}" timed out after ${timeoutMs}ms`, 'WORKFLOW_TIMEOUT', 504);
   }
 }
 
@@ -18,9 +19,10 @@ export class WorkflowDagValidationError extends InternalMcpError {
   }
 }
 
-export class WorkflowJobTimeoutError extends InternalMcpError {
+/** An attempt of a step's job ran past its `timeout`. */
+export class WorkflowJobTimeoutError extends PublicMcpError {
   constructor(jobName: string, timeoutMs: number) {
-    super(`Job "${jobName}" timed out after ${timeoutMs}ms`, 'WORKFLOW_JOB_TIMEOUT');
+    super(`Job "${jobName}" timed out after ${timeoutMs}ms`, 'WORKFLOW_JOB_TIMEOUT', 504);
   }
 }
 

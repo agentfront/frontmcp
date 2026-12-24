@@ -122,7 +122,7 @@ All persistent stores support a `keyPrefix` option that namespaces session keys.
 class BillingServer {}
 ```
 
-Use a unique prefix per server to prevent session key collisions.
+Without a `keyPrefix`, or with the default `mcp:`, the sessions of a server are kept under `mcp:<hash of info.name>:session:` since 2.0, so servers with different names do not collide. Set a prefix per deployment when two deployments of one server share a Redis.
 
 ## TTL Configuration
 
@@ -185,7 +185,7 @@ When the global `redis` config already points at a real Redis instance, `pubsub`
 ### Configuration
 
 - [ ] `redis` block is present in the `@FrontMcp` decorator with a valid `provider` field (`'redis'` or `'upstash'`)
-- [ ] `keyPrefix` is unique per server when sharing a Redis instance
+- [ ] `keyPrefix` is unique per deployment when two deployments of one server share a Redis instance
 - [ ] `defaultTtlMs` matches the workload pattern (1 hour for interactive, 24 hours for agents, 10 minutes for CI/CD)
 
 ### Upstash
@@ -197,19 +197,19 @@ When the global `redis` config already points at a real Redis instance, `pubsub`
 ### Runtime
 
 - [ ] Server starts without Redis connection errors in the logs
-- [ ] `redis-cli keys "mcp:session:*"` shows session keys after an MCP request (for Redis provider)
+- [ ] `redis-cli --scan --pattern "*:session:*"` shows session keys after an MCP request (for Redis provider)
 - [ ] Sessions persist across server restarts (for Redis/Upstash providers)
 - [ ] Sessions expire after the configured TTL
 
 ## Troubleshooting
 
-| Problem                                | Cause                                                          | Solution                                                                                           |
-| -------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Sessions lost after server restart     | Using the default in-memory store in production                | Configure `redis: { provider: 'redis' }` or `redis: { provider: 'upstash' }` for persistence       |
-| `ECONNREFUSED` on startup              | Redis is not running or host/port is incorrect                 | Start the Redis container (`docker compose up -d redis`) or verify connection details              |
-| Upstash `401 Unauthorized`             | Missing or invalid Upstash tokens                              | Check `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` in the Vercel dashboard and redeploy |
-| Session key collisions between servers | Multiple servers share the same Redis instance and `keyPrefix` | Set a unique `keyPrefix` per server (e.g., `billing-mcp:session:`, `api-mcp:session:`)             |
-| Pub/sub not working with Upstash       | The `redis` option's Upstash store has no pub/sub              | Add a separate `pubsub` config pointing to a real Redis instance                                   |
+| Problem                                | Cause                                                                                           | Solution                                                                                           |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Sessions lost after server restart     | Using the default in-memory store in production                                                 | Configure `redis: { provider: 'redis' }` or `redis: { provider: 'upstash' }` for persistence       |
+| `ECONNREFUSED` on startup              | Redis is not running or host/port is incorrect                                                  | Start the Redis container (`docker compose up -d redis`) or verify connection details              |
+| Upstash `401 Unauthorized`             | Missing or invalid Upstash tokens                                                               | Check `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` in the Vercel dashboard and redeploy |
+| Session key collisions between servers | The servers share a Redis instance and a `keyPrefix` of their own, or have the same `info.name` | Set a unique `keyPrefix` per server (e.g., `billing-mcp:session:`, `api-mcp:session:`)             |
+| Pub/sub not working with Upstash       | The `redis` option's Upstash store has no pub/sub                                               | Add a separate `pubsub` config pointing to a real Redis instance                                   |
 
 ## Examples
 

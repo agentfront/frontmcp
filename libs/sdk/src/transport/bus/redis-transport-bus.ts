@@ -75,7 +75,7 @@ return 0
  * Configuration options for RedisTransportBus.
  */
 export interface RedisTransportBusOptions {
-  /** Redis key prefix. @default 'mcp:bus:' */
+  /** Redis key prefix. A server gives the prefix of its session keys, with `bus:`. @default 'mcp:bus:' */
   keyPrefix?: string;
   /** TTL for bus entries in seconds. @default 3600 */
   ttlSeconds?: number;
@@ -272,7 +272,7 @@ export class RedisTransportBus implements TransportBus {
       const receivers = await publishRedisMessage(
         this.redis,
         entry.channel,
-        signChannelMessage(this.signingKey, message),
+        signChannelMessage(this.signingKey, entry.channel, message),
       );
       this.logger?.info('[TransportBus] Sent destroy-remote', {
         sessionId: key.sessionId.slice(0, 20),

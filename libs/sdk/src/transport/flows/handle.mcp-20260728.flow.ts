@@ -41,6 +41,7 @@ import {
   type StdioRequestOrigin,
 } from '../../common';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
+import { workloadPushCheck } from '../../common/utils/workload-owner.utils';
 import { HttpMethodNotAllowedError, QuotaExceededError } from '../../errors';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
@@ -458,6 +459,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
           () => hasExpiredCaller({ caller: listeningCaller }),
           () => inThisRequest.start(() => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri)),
         ),
+      mayGoOn: workloadPushCheck(this.scope.auth, { ...listenerAuthInfo }),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
       onEnd: stopCounting,

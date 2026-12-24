@@ -14,8 +14,9 @@ import {
   type AuthInfo,
   type Transport,
 } from '@frontmcp/protocol';
-import { awaitOutsideRequest, randomUUID, runRequestExclusive } from '@frontmcp/utils';
+import { awaitOutsideRequest, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
+import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
 import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
@@ -48,7 +49,12 @@ export interface CreateInMemoryServerOptions {
 export interface InMemoryServerResult {
   /** Transport to pass to MCP Client.connect() */
   clientTransport: Transport;
-  /** Set auth info for subsequent requests */
+  /**
+   * Set the auth info of the requests that follow. A caller of another issuer, tenant or subject (without a subject, of
+   * another token) goes on in a session of its own: the tasks, subscriptions and session state of the caller before stay
+   * with that caller, who finds the tasks and the state again when set again. A new token of the same caller keeps the
+   * session.
+   */
   setAuthInfo: (authInfo: Partial<AuthInfo>) => void;
   /** Disconnect the in-memory server */
   close: () => Promise<void>;
@@ -114,7 +120,7 @@ export async function createInMemoryServer(
 ): Promise<InMemoryServerResult> {
   const { createMcpHandlers, registerMcpHandler } = await import('./mcp-handlers/index.js');
 
-  const sessionId = options?.sessionId ?? `in-memory:${randomUUID()}`;
+  const firstSessionId = options?.sessionId ?? `in-memory:${randomUUID()}`;
 
   // Create linked transport pair
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -122,9 +128,15 @@ export async function createInMemoryServer(
   // Track current auth info (can be updated dynamically)
   let currentAuthInfo: Partial<AuthInfo> = options?.authInfo ?? {};
 
+  // The first caller named has the connection's session; each other one has a session of its own
+  let firstCaller = inProcessCallerKey(currentAuthInfo);
+  let sessionId = firstSessionId;
+  const sessionOf = (caller: string | undefined) =>
+    caller === firstCaller ? firstSessionId : `${firstSessionId}:${sha256Hex(caller ?? '')}`;
+
   // `this.elicit()` asks the in-process client, which answers through its `onElicitation`. The question and the
   // answer run the same hookable `elicitation:request` / `elicitation:result` flows as on the HTTP transports.
-  const elicitTransport = {
+  const elicitTransportOf = (sessionId: string) => ({
     type: 'in-memory',
     sendElicitRequest: async <S extends ZodType>(
       relatedRequestId: number | string,
@@ -165,7 +177,7 @@ export async function createInMemoryServer(
       const output = await scope.runFlow('elicitation:result', { sessionId, elicitId, result: answer });
       return (output?.result ?? { status: answer.action }) as ElicitResult<S extends ZodType<infer O> ? O : unknown>;
     },
-  };
+  });
 
   // Build server options + capabilities (shared with the Web-fetch handler so
   // every transport advertises the SAME capability set for a given Scope).
@@ -189,7 +201,7 @@ export async function createInMemoryServer(
         authInfo: {
           ...currentAuthInfo,
           sessionId,
-          transport: elicitTransport,
+          transport: elicitTransportOf(sessionId),
         },
         // The flow registry puts these in the request context it creates for the call (#706)
         ...(options?.workerEnv !== undefined ? { platformEnv: options.workerEnv } : {}),
@@ -216,6 +228,11 @@ export async function createInMemoryServer(
   return {
     clientTransport,
     setAuthInfo: (authInfo: Partial<AuthInfo>) => {
+      const caller = inProcessCallerKey(authInfo);
+      firstCaller ??= caller;
+      const previousSessionId = sessionId;
+      sessionId = sessionOf(caller);
+      if (sessionId !== previousSessionId) scope.notifications.moveSession(previousSessionId, sessionId);
       currentAuthInfo = authInfo;
       scope.notifications.setCaller(sessionId, sessionCallerOf(authInfo, scope.auth?.options));
     },

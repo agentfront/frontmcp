@@ -14,7 +14,7 @@ import {
   WorkflowTimeoutError,
 } from '../../errors/workflow.errors';
 import { WorkloadEntryDisabledError } from '../../errors/workload.errors';
-import { afterDelay, toJobError } from '../../job/job-attempt';
+import { afterDelay, storedRunError, toJobError } from '../../job/job-attempt';
 import { type JobRegistryInterface } from '../../job/job.registry';
 import { WorkflowStepExecutor, type WorkflowStepExecutorExtra } from './workflow-step.executor';
 
@@ -93,6 +93,8 @@ export class WorkflowEngine {
 
     // Step results store
     const stepResults = new Map<string, WorkflowStepResult>();
+    // What each failed step threw, for the workflow's own functions: its result holds what the run's owner may read
+    const stepErrors = new Map<string, WorkflowStepResult['error']>();
     const record = (step: WorkflowStep, result: WorkflowStepResult, stepStartedAt = Date.now()) => {
       stepResults.set(step.id, result);
       try {
@@ -114,7 +116,7 @@ export class WorkflowEngine {
         if (!result) {
           throw new WorkflowStepNotFoundError(alias);
         }
-        return result;
+        return result.error ? { ...result, error: stepErrors.get(alias) } : result;
       },
     };
 
@@ -187,9 +189,11 @@ export class WorkflowEngine {
         record(step, result, stepStartedAt);
         this.logger.info(`Step "${step.id}" completed successfully`);
       } catch (err) {
-        // The step's result says why it failed, as a failed job run's `error` does
         const { name, message } = toJobError(err);
-        record(step, { outputs: {}, state: 'failed', error: { name, message } }, stepStartedAt);
+        stepErrors.set(step.id, { name, message });
+        // The step's result says why it failed, as a failed job run's `error` does
+        const error = storedRunError(err, `Step "${step.id}"`, this.logger);
+        record(step, { outputs: {}, state: 'failed', error }, stepStartedAt);
         if (err instanceof WorkloadEntryDisabledError) {
           // An owner or registrant whose WAG entry is no longer live ends the run, whatever continueOnError says
           failed.add(step.id);

@@ -170,6 +170,7 @@ describe('http:request handleDeleteSession', () => {
   it.each([
     ['the owner over the bus', 'destroyTransporter'],
     ['another instance sharing the session store', 'endSessionOnOtherInstances'],
+    ['a session store that is not reached yet', 'deleteStoredSession'],
   ] as const)(
     'answers a retryable 503, not 204, when %s does not confirm it closed the session (#1446)',
     async (_holder, method) => {

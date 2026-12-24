@@ -1,5 +1,5 @@
 import { SESSION_ID_VALID_PATTERN } from '../../../context/frontmcp-context';
-import { issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer } from '../issuer-subject.utils';
+import { inProcessCallerKey, issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer } from '../issuer-subject.utils';
 
 describe('resolveIssuer', () => {
   it('reads the issuer of the claims at the top level or under extra.user', () => {
@@ -26,6 +26,27 @@ describe('resolveIssuer', () => {
     expect(resolveIssuer({ user, extra: { user, principalIssuer: 'https://partner.example' } })).toBe(
       'https://partner.example/',
     );
+  });
+});
+
+describe('inProcessCallerKey', () => {
+  const user = { iss: 'https://a.example', sub: 'u' };
+
+  it('names the issuer, the tenant and the subject of a caller', () => {
+    expect(inProcessCallerKey({ user, extra: { tenant: 'acme' } })).toBe('["https://a.example","acme","u"]');
+    expect(inProcessCallerKey({ user })).toBe('["https://a.example",null,"u"]');
+    expect(inProcessCallerKey({ extra: { user }, clientId: 'other' })).toBe('["https://a.example",null,"u"]');
+  });
+
+  it("names a caller without an issuer as the server's own, whatever token it sends", () => {
+    expect(inProcessCallerKey({ user: { sub: 'u' }, token: 't-1' })).toBe('["direct",null,"u"]');
+    expect(inProcessCallerKey({ clientId: 'u', token: 't-2' })).toBe('["direct",null,"u"]');
+  });
+
+  it('is the token of a caller without a subject, and undefined for nobody', () => {
+    expect(inProcessCallerKey({ token: 't-1', user: { sub: '' } })).toBe('t-1');
+    expect(inProcessCallerKey({ token: '' })).toBeUndefined();
+    expect(inProcessCallerKey(undefined)).toBeUndefined();
   });
 });
 

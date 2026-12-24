@@ -13,7 +13,8 @@ export type StorageProvider = 'redis' | 'upstash';
  */
 export interface CommonStorageOptionsInterface {
   /**
-   * Key prefix for all keys.
+   * Key prefix for all keys. With the default, the keys of the server's sessions start with `mcp:` and a hash of its
+   * `info.name`.
    * @default 'mcp:'
    */
   keyPrefix?: string;

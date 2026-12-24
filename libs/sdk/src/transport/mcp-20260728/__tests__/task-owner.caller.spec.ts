@@ -128,6 +128,19 @@ describe('MCP 2026-07-28 task owner', () => {
     await expect(statusOf(issuerless)).resolves.toBe(401);
   });
 
+  it('answers a call with a `task` parameter at once when the client declares no tasks extension', async () => {
+    const token = await sign({ sub: 'nour', org_id: 'acme' });
+
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'ledger_report', arguments: {}, task: {} },
+      { headers: { authorization: `Bearer ${token}` } },
+    );
+
+    expect(message.result).toMatchObject({ resultType: 'complete', structuredContent: { rows: ['ledger row'] } });
+  });
+
   it('gives a tenant a key no caller with an issuer and no tenant has', () => {
     const tenantKey = issuerTenantSubjectKey(ISSUER, 'acme', 'nour');
     const spelledLikeIt = tenantKey.slice(tenantKey.indexOf('.') + 1);

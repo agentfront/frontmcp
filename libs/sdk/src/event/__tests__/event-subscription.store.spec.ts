@@ -242,6 +242,28 @@ describe.each([
     });
   });
 
+  describe('with the number an owner may hold', () => {
+    it("answers 'full' for one more than that, and stores it once another ended", async () => {
+      await expect(store.upsert(subscription(), null, 1)).resolves.toBe(true);
+      const next = subscription({ id: 'sub_0002' });
+
+      await expect(store.upsert(next, null, 1)).resolves.toBe('full');
+      await expect(store.upsert({ ...next, principalKey: 'principal:other' }, null, 1)).resolves.toBe(true);
+      await store.delete('sub_0001');
+      await expect(store.upsert(subscription({ id: 'sub_0003' }), null, 1)).resolves.toBe(true);
+    });
+
+    it('gives up when the turn of the owner never comes', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(storage, 'expireIfEquals').mockResolvedValue(false);
+      const refused = expect(store.upsert(subscription(), null, 1)).rejects.toThrow(EventSubscriptionStoreError);
+
+      await jest.advanceTimersByTimeAsync(11_000);
+
+      await refused;
+    });
+  });
+
   describe('against writers that keep changing a record', () => {
     it('applies an update on top of the change another writer made first', async () => {
       await store.upsert(subscription());

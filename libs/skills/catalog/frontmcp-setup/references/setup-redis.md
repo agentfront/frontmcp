@@ -327,6 +327,8 @@ Background tasks, elicitation and persistent questions take the global redis as 
 
 This means you do not need to configure `transport.persistence` separately when using the top-level `redis` field.
 
+Sessions are kept under `<keyPrefix>session:`. With the default `keyPrefix` (`mcp:`, also when you write it out) a server has a prefix of its own there since 2.0, `mcp:<hash of info.name>:`, so servers with different names never share a session, and every instance of one server needs the same `info.name`. Two deployments of one server on the same Redis need a `keyPrefix` each.
+
 ## Step 6 -- Environment Variables
 
 Add to your `.env` file:
@@ -383,7 +385,7 @@ After making at least one MCP request through HTTP transport:
 redis-cli -h localhost -p 6379 keys "mcp:*"
 ```
 
-You should see session keys like `mcp:session:<session-id>`.
+You should see session keys like `mcp:<hash>:session:<session-id>`, or `<keyPrefix>session:<session-id>` with a `keyPrefix` of your own (then search for that one).
 
 ## Step 8 -- Multiple Instances and Redis Outages
 

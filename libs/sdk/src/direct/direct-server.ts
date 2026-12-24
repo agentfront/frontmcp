@@ -25,6 +25,7 @@ import {
   type ScopeEntry,
 } from '../common';
 import { type CallSurface } from '../common/availability';
+import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
@@ -62,12 +63,8 @@ function buildAuthInfo(
  */
 function callerSessionId(authContext: DirectAuthContext | undefined, defaultSessionId?: string): string {
   const baseSessionId = defaultSessionId ?? `direct:${randomUUID()}`;
-  const subject = authContext?.user?.sub;
-  const issuer = authContext?.user?.['iss'];
-  const callerIdentity = subject
-    ? JSON.stringify([typeof issuer === 'string' ? issuer : 'direct', subject])
-    : authContext?.token;
-  return callerIdentity ? `${baseSessionId}:${sha256Hex(callerIdentity)}` : baseSessionId;
+  const callerKey = inProcessCallerKey(authContext);
+  return callerKey === undefined ? baseSessionId : `${baseSessionId}:${sha256Hex(callerKey)}`;
 }
 
 /**

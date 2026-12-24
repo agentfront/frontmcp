@@ -14,6 +14,7 @@ import {
 import { eventsConfigSchema, type EventsConfig, type EventsConfigOptions } from '../common/metadata/event.metadata';
 import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { type HealthProbeResult } from '../common/types/options/health';
+import { serverKeyPart } from '../common/utils/server-keys.utils';
 import { ownRequest } from '../context/request-owner';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
@@ -128,8 +129,7 @@ function keysByTenant(scope: ScopeEntry): boolean {
  * other apps of the server, and servers with other names apart from each other.
  */
 function storeKeyPrefixOf(scope: ScopeEntry, eventsConfig: EventsConfig): string {
-  const serverPrefix =
-    eventsConfig.store?.keyPrefix ?? `mcp:events:${sha256Hex(`server:${scope.metadata.info.name}`).slice(0, 16)}:`;
+  const serverPrefix = eventsConfig.store?.keyPrefix ?? `mcp:events:${serverKeyPart(scope.metadata.info.name)}:`;
   const appId = layoutScopeOf(scope);
   return appId === undefined ? serverPrefix : `${serverPrefix}app:${sha256Hex(appId).slice(0, 16)}:`;
 }
