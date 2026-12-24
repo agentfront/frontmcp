@@ -58,6 +58,8 @@ describe('install types', () => {
       ['packages/@acme/demo-app.tgz', './packages/@acme/demo-app.tgz'],
       ['demo-app@demo-app-1.0.0.tgz', './demo-app-1.0.0.tgz'],
       ['demo-app@/srv/demo-app-1.0.0.tgz', '/srv/demo-app-1.0.0.tgz'],
+      ['demo-app@C:/apps/demo-app-1.0.0.tgz', 'C:/apps/demo-app-1.0.0.tgz'],
+      ['demo-app@C:\\apps\\demo-app-1.0.0.tgz', 'C:\\apps\\demo-app-1.0.0.tgz'],
       ['demo-app@file:../demo-app-1.0.0.tgz', 'file:../demo-app-1.0.0.tgz'],
       ['file:../demo-app-1.0.0.tgz', 'file:../demo-app-1.0.0.tgz'],
       ['~/demo-app.tgz', '~/demo-app.tgz'],

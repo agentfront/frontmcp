@@ -68,6 +68,8 @@ export function parseInstallSource(source: string): InstallSource {
 
 const ARCHIVE_PATH = /\.(?:tgz|tar|tar\.gz)$/i;
 const FILE_URL = /^file:/i;
+/** A path that starts with a drive letter, such as `C:/apps`: npm reads it as one on every system. */
+const DRIVE_PATH = /^[A-Za-z]:[\\/]/;
 /** npm's shorthand for a GitHub repository. */
 const GITHUB_SHORTHAND = /^[\w.-]+\/[\w.-]+$/;
 /** The same shorthand as npm matches it: any name, and with or without a ref after `#`. */
@@ -157,12 +159,12 @@ function specPartOf(source: string): string {
 
 /** Whether `spec` is a path: not a URL, a remote or the shorthand of a repository. */
 function isPathSpec(spec: string): boolean {
-  return FILE_URL.test(spec) || !(spec.includes(':') || NPM_GITHUB_SHORTHAND.test(spec));
+  return FILE_URL.test(spec) || DRIVE_PATH.test(spec) || !(spec.includes(':') || NPM_GITHUB_SHORTHAND.test(spec));
 }
 
 /** The path `spec` in a form npm always reads as a path. */
 function asPath(spec: string): string {
-  return path.isAbsolute(spec) || /^(?:\.|~\/|file:)/i.test(spec) ? spec : `./${spec}`;
+  return path.isAbsolute(spec) || DRIVE_PATH.test(spec) || /^(?:\.|~\/|file:)/i.test(spec) ? spec : `./${spec}`;
 }
 
 /** What npm fetches when `source` is a tarball: an http(s) URL that is not a hosted repository, or an archive's path. */
