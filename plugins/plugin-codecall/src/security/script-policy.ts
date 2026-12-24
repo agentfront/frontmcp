@@ -219,8 +219,8 @@ const READ_TWO_WAYS: ValidationIssue = {
  * global the sandbox doesn't have (`Set`, `Promise`, ...), in the script's own lines. The sandbox takes no option for
  * the first three and has no advice for the last, so CodeCall checks before it runs the script, parsing it the way the
  * sandbox does. A script none of those parses accept is left to the sandbox, which fails on the same parse and reports
- * the syntax error. A script the sandbox runs as a module and its analysis reads with other tokens, as after `<!--`,
- * which starts no comment in a module, is refused as a whole.
+ * the syntax error. A script the sandbox runs as a module and its analysis reads with other tokens, or not at all, as
+ * after `<!--`, which starts no comment in a module, is refused as a whole.
  */
 export async function findScriptPolicyIssues(code: string, options: ScriptPolicyOptions): Promise<ValidationIssue[]> {
   const rules = scriptPolicyRules(options);
@@ -233,7 +233,8 @@ export async function findScriptPolicyIssues(code: string, options: ScriptPolicy
       );
     }
     const analyzed = await readScript(code, ANALYSIS_PARSE_OPTIONS);
-    return analyzed && analyzed.tokenPlaces !== run.tokenPlaces ? [READ_TWO_WAYS] : run.issues;
+    const readAlike = analyzed ? analyzed.tokenPlaces === run.tokenPlaces : !code.includes('<!--');
+    return readAlike ? run.issues : [READ_TWO_WAYS];
   }
   return [];
 }

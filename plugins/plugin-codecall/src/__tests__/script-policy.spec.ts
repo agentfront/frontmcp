@@ -71,6 +71,12 @@ describe('findScriptPolicyIssues and <!-- and -->', () => {
     expect(await messagesFor(script, EMPTY_LISTS)).toEqual([expect.stringMatching(/^AMBIGUOUS_SYNTAX: /)]);
   });
 
+  it('asks for it also where the rest of the line closes what stands before it', async () => {
+    expect(await messagesFor(`${HEAD}const list = [one <!--two, 3];`, EMPTY_LISTS)).toEqual([
+      expect.stringMatching(/^AMBIGUOUS_SYNTAX: /),
+    ]);
+  });
+
   it.each([
     ['in a string', `${HEAD}const page = '<!-- draft -->';`],
     ['in a comment', `${HEAD}// <!-- draft -->\none;`],
