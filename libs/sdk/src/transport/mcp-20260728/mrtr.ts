@@ -60,6 +60,9 @@ export type InputCounts = Record<string, Record<MrtrRequestKind, number>>;
 /** The names under which a `requestState` carries the digest of each question, with how often it changed. */
 const QUESTION_PREFIX = 'question:';
 
+/** The name under which a `requestState` carries in how many rounds of the call a question changed. */
+const CHANGED_ROUNDS = 'question-changes';
+
 /** Shape recorded for a pending elicitation before it becomes an input request. */
 export interface PendingElicitation {
   message: string;
@@ -199,7 +202,8 @@ export class MrtrExchange {
     if (this.receivedRequestState !== undefined && this.stateRejection !== undefined) {
       // The answers sent with it were given to the questions it names, and to no others
       for (const [name, value] of Object.entries(claimedValuesIn(this.receivedRequestState))) {
-        if (name.startsWith(QUESTION_PREFIX)) this.carriedValues[name] = this.carriedOn[name] = value;
+        if (name.startsWith(QUESTION_PREFIX) || name === CHANGED_ROUNDS)
+          this.carriedValues[name] = this.carriedOn[name] = value;
       }
     }
   }
@@ -250,7 +254,7 @@ export class MrtrExchange {
     gate?: { supported: boolean; required: Record<string, unknown> },
     /** Names the request instead of its place among the call's requests of this kind. */
     inputKey?: string,
-    /** The question's digest, and what hears that the question of this place changed, and how often. */
+    /** The question's digest, and what hears that it is another one, and in how many rounds of the call one was. */
     question?: { digest: string; onChange?: (changes: number) => void },
   ): T {
     const place = inputKey ?? this.nextKeyOf(kind);
@@ -270,7 +274,11 @@ export class MrtrExchange {
       );
     }
 
-    if (isAnother) question?.onChange?.(changes);
+    if (isAnother) {
+      const changedRounds = (Number(this.carried(CHANGED_ROUNDS)) || 0) + 1;
+      question?.onChange?.(changedRounds);
+      this.carry(CHANGED_ROUNDS, String(changedRounds));
+    }
     if (question) this.carry(QUESTION_PREFIX + place, `${question.digest} ${changes}`);
     this.pending[key] = { method, params };
     throw new InputRequiredSignal(this.pending, this);
@@ -309,7 +317,7 @@ export class MrtrExchange {
    * Resolve the next `elicit()` call. An `inputKey` names a question that is asked only on some runs (the call-tool
    * credential gate's connect page), so the call's other questions keep their keys across the replay. Any other
    * question gets an answer given to its place only while its message and schema are the ones the client was sent;
-   * `onChange` hears how often they changed before it is asked again, and may throw instead.
+   * `onChange` hears in how many rounds of the call a question changed before it is asked again, and may throw instead.
    */
   resolveElicitation(
     pending: PendingElicitation,

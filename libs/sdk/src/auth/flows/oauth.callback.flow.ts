@@ -741,9 +741,10 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       );
       return;
     }
-    const consentUser = userSub
-      ? this.rememberedUserOf(localAuth, { sub: userSub, subjectIssuer, subjectOrigin, email, name }, pendingAuth)
-      : undefined;
+    const consentUser =
+      userSub && consentGateApplies
+        ? this.rememberedUserOf(localAuth, { sub: userSub, subjectIssuer, subjectOrigin, email, name }, pendingAuth)
+        : undefined;
     const consentDestination = consentDestinationOf(pendingAuth.redirectUri);
 
     let finalSelectedTools = availableToolIds;

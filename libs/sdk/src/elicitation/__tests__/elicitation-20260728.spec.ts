@@ -54,7 +54,18 @@ class BookDeliveryTool extends ToolContext {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [OrderShirtTool, PickUsernameTool, BookDeliveryTool] })
+/** Asks two questions, which take turns in being another one than before. */
+@Tool({ name: 'book_courier', inputSchema: {} })
+class BookCourierTool extends ToolContext {
+  async execute() {
+    runs += 1;
+    await this.elicit(`Courier ${Math.floor(runs / 2)}?`, z.object({ ok: z.boolean() }));
+    await this.elicit(`Slot ${runs}?`, z.object({ ok: z.boolean() }));
+    return { booked: true };
+  }
+}
+
+@App({ id: 'shop', name: 'Shop', tools: [OrderShirtTool, PickUsernameTool, BookDeliveryTool, BookCourierTool] })
 class ShopApp {}
 
 const ELICITATION_CAPABILITIES = { elicitation: { form: {} } };
@@ -128,7 +139,11 @@ describe('elicitation under MCP 2026-07-28', () => {
     expect([-32602, 'INVALID_INPUT']).toContain(refusalCode);
   });
 
-  it('asks a question that changes on every run again a few times, with one warning, then ends the call', async () => {
+  it.each([
+    ['one question', 'book_delivery', 6],
+    ['two questions in turn', 'book_courier', 7],
+  ])('asks again a few times when %s changes, with one warning, then ends the call', async (_case, name, rounds) => {
+    runs = 0;
     const [scope] = server.instance.getScopes();
     const warn = jest.spyOn(Object.getPrototypeOf(scope.logger), 'warn');
     let asked = 0;
@@ -138,7 +153,7 @@ describe('elicitation under MCP 2026-07-28', () => {
       const { message } = await rpc20260728(
         server.handler,
         'tools/call',
-        { name: 'book_delivery', arguments: {}, ...retry },
+        { name, arguments: {}, ...retry },
         { capabilities: ELICITATION_CAPABILITIES },
       );
       result = message.result as ToolCallResult | undefined;
@@ -150,9 +165,9 @@ describe('elicitation under MCP 2026-07-28', () => {
       };
     } while (result?.inputRequests && asked < 20);
 
-    expect(asked).toBe(6);
+    expect(asked).toBe(rounds);
     expect(result?._meta).toMatchObject({ code: 'ELICITATION_QUESTION_CHANGED' });
-    expect(warn.mock.calls.filter(([text]) => String(text).includes('a question of "book_delivery"'))).toHaveLength(1);
+    expect(warn.mock.calls.filter(([text]) => String(text).includes(`a question of "${name}"`))).toHaveLength(1);
     warn.mockRestore();
   });
 

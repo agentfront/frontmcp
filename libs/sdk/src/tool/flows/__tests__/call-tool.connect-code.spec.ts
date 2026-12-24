@@ -18,6 +18,7 @@ import {
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
 import { connect, type ConnectOptions } from '../../../direct';
 import { ToolCredentialsRequiredError } from '../../../errors';
+import { answeredRefusalOf } from '../tool-credentials.gate';
 
 const PAGES = {
   crm: { url: 'http://127.0.0.1/oauth/connect?token=crm', code: 'K7QM-2XRA' },
@@ -272,5 +273,25 @@ describe('a tool that asks for a credential with a confirmation code, on 2026-07
 
     expect([repeated.structuredContent, replayed.structuredContent]).toEqual([{ runs: 2 }, { runs: 2 }]);
     expect(replayed._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+  });
+});
+
+describe('answeredRefusalOf', () => {
+  it.each([
+    ['gives the carried refusal before its links run out', { usableUntil: Date.now() + 60_000 }, true],
+    ['gives none once they have', { usableUntil: Date.now() - 1 }, false],
+    ['gives none when a state of an earlier version does not say until when', {}, false],
+  ])('%s', (_title, until, isGiven) => {
+    const { url } = PAGES.crm;
+    const carried = {
+      toolId: 'sync_contacts',
+      providers: ['crm'],
+      confirmations: { crm: { url, code: '' } },
+      ...until,
+    };
+
+    const refusal = answeredRefusalOf({ carried: () => JSON.stringify(carried), hasAnswer: () => true } as never);
+
+    expect(refusal !== undefined).toBe(isGiven);
   });
 });

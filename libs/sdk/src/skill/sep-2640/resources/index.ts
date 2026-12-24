@@ -51,10 +51,11 @@ export async function assertTemplateServesSkill(
   const templates: unknown[] = getSep2640Resources();
   if (!templates.includes(instance.record.provide)) return;
   const { skillPath } = params;
-  const registered = findSkillByPath(scope, skillPath);
-  if (!registered) await assertSkillCatalogLoaded(scope);
-  const skill =
-    registered ?? findSkillByPath(scope, skillPath) ?? (await findExternalProviderSkill(scope, skillPath))?.entry;
+  let skill = findSkillByPath(scope, skillPath) ?? (await findExternalProviderSkill(scope, skillPath))?.entry;
+  if (!skill) {
+    await assertSkillCatalogLoaded(scope);
+    skill = findSkillByPath(scope, skillPath);
+  }
   if (!skill || !(await isSkillServable(scope, skill))) throw new SkillResourceNotFoundError(uri);
   await assertSkillReadable(scope, skill, authInfo, uri);
 }

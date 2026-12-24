@@ -114,7 +114,15 @@ export class SendElicitationResultTool extends ToolContext {
     if ((await store.deletePendingFallback(elicitId)) === false) return this.nothingPending(elicitId);
 
     // Store resolved result for re-invocation (pass sessionId for encryption support)
-    await store.setResolvedResult(elicitId, elicitResult, pending.sessionId);
+    try {
+      await store.setResolvedResult(elicitId, elicitResult, pending.sessionId);
+    } catch (error) {
+      // The tool did not run, so the question stays open for another try
+      await store.setPendingFallback(pending).catch((restoreError) => {
+        this.logger.warn('sendElicitationResult: the question could not be kept open', { elicitId, restoreError });
+      });
+      throw error;
+    }
 
     this.logger.info('sendElicitationResult: re-invoking original tool', {
       elicitId,

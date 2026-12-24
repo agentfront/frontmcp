@@ -175,7 +175,7 @@ who may answer, and storage.
 
 ## The call runs again from the top
 
-Under MCP 2026-07-28, and with a client that has no elicitation (it answers through `sendElicitationResult`), `execute()` runs again from the top once the person answered, and each `elicit()` gets the answer to its own question: the same message and schema as the person was shown. A question that changed in between (`Deploy v2?` is `Deploy v3?` now) is asked again, in a task (`tasks/update`) too. So build a message from the input and from what stays the same, and leave a time or a random ID out of it: the first change logs a warning that names the tool, and a call whose question changes for the sixth time ends with `ELICITATION_QUESTION_CHANGED`. One answer completes one run: a second answer to the same `elicitId` is told that nothing is pending.
+Under MCP 2026-07-28, and with a client that has no elicitation (it answers through `sendElicitationResult`), `execute()` runs again from the top once the person answered, and each `elicit()` gets the answer to its own question: the same message and schema as the person was shown. A question that changed in between (`Deploy v2?` is `Deploy v3?` now) is asked again, in a task (`tasks/update`) too. So build a message from the input and from what stays the same, and leave a time or a random ID out of it: the first change logs a warning that names the tool, and a call whose question changes for the sixth time ends with `ELICITATION_QUESTION_CHANGED`. One answer completes one run: a second answer to the same `elicitId` is told that nothing is pending. Cloudflare KV has no delete that only one caller wins, so two answers at the same moment can both run the tool there: use Redis or the D1 store where that matters.
 
 ## Under MCP 2026-07-28
 

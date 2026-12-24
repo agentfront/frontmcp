@@ -181,6 +181,17 @@ describe('a condition whose referenced value is missing', () => {
       expect(result.deniedBy).toBe(`attributes.conditions: 'claims.org' could not be checked: ${reason}`);
     });
 
+    it('is a value like any other as an item of a list', async () => {
+      const inList = condition('claims.regions', 'contains', reference);
+      const listing = (regions: string[]) => ({
+        ...ctx,
+        user: { ...ctx.user, claims: { ...ctx.user.claims, regions } },
+      });
+
+      expect((await evaluate(inList, listing(['']))).granted).toBe(true);
+      expect((await evaluate({ not: inList }, listing(['eu']))).granted).toBe(true);
+    });
+
     it('is a value for eq and neq', async () => {
       expect((await evaluate(condition('claims.org', 'neq', reference), ctx)).granted).toBe(true);
       expect((await evaluate({ not: condition('claims.org', 'eq', reference) }, ctx)).granted).toBe(true);

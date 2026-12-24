@@ -44,7 +44,12 @@ export async function isRefusedForAnyArguments(
   };
   const unknownArguments = new Proxy<Record<string, unknown>>(
     {},
-    { get: noteRead(undefined), has: noteRead(false), ownKeys: noteRead([]) },
+    {
+      get: noteRead(undefined),
+      has: noteRead(false),
+      ownKeys: noteRead([]),
+      getOwnPropertyDescriptor: noteRead(undefined),
+    },
   );
   const isListed = await isListedByAuthorities(
     engine,

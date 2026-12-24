@@ -10,6 +10,7 @@ import type { SkillContent } from '../../common/interfaces';
 import { connect, type DirectClient } from '../../direct';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { ExternalSkillProviderBase } from '../providers/external-skill.provider';
+import { SkillCatalogSourceToken, type SkillCatalogSource } from '../skill-catalog-source';
 import { composeCallerInstructions } from '../skill-instructions.helper';
 import type { SkillSearchResult } from '../skill-storage.interface';
 
@@ -81,12 +82,13 @@ class NoopTool extends ToolContext {
 @App({ id: 'bare', name: 'Bare', tools: [NoopTool] })
 class BareApp {}
 
-function connectWith(apps: Array<typeof DeskApp>, externalProvider: unknown): Promise<DirectClient> {
+function connectWith(apps: Array<typeof DeskApp>, externalProvider: unknown, options = {}): Promise<DirectClient> {
   return connect({
     info: { name: 'external-skills', version: '1.0.0' },
     apps,
     skillsConfig: { externalProvider },
     logging: { level: LogLevel.Off },
+    ...options,
   } as Parameters<typeof connect>[0]);
 }
 
@@ -163,6 +165,18 @@ describe('skillsConfig.externalProvider', () => {
     const found = await client.searchSkills('remote');
 
     expect(found.skills.map((entry) => entry.name)).toContain('remote-skill');
+  });
+
+  it("subscribes to a provider's skill while a plugin's skills haven't loaded", async () => {
+    const source: SkillCatalogSource = { ready: async () => undefined, notLoadedReason: () => 'pull responded 503' };
+    client = await connectWith([DeskApp], new InMemoryExternalProvider({ mode: 'read-only' }), {
+      providers: [{ name: 'test:skill-source', provide: SkillCatalogSourceToken, useValue: source }],
+    });
+
+    await expect(client.subscribeResource('skill://remote-skill/SKILL.md')).resolves.toBeUndefined();
+    await expect(client.subscribeResource('skill://unknown-skill/SKILL.md')).rejects.toThrow(
+      /No skill bundle is loaded/,
+    );
   });
 
   it("lists a read-only provider's skills in skills/list and reads their SKILL.md", async () => {

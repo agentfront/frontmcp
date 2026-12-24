@@ -77,7 +77,12 @@ import { oauthBasePath } from '../../flows/flow.http-path';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
-import { LocalPrimaryAuth, validateAuthorizationIssuer, type UserInfo } from '../instances/instance.local-primary-auth';
+import {
+  LocalPrimaryAuth,
+  validateAuthorizationIssuer,
+  type ConsentMetadata,
+  type UserInfo,
+} from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -957,7 +962,12 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       email: session.userInfo.email,
       name: session.userInfo.name,
     };
-    const consentUser = this.rememberedUserOf(session, signedIn, customClaims);
+    const consentUser = this.rememberedUserOf(session, signedIn, {
+      selectedProviderIds,
+      skippedProviderIds,
+      federatedLoginUsed: true,
+      customClaims,
+    });
     const canRemember = consentEnabled && rememberConsent;
 
     // Remote mode shows no page before the provider: the client is approved here, or on the consent screen.
@@ -1178,7 +1188,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   private rememberedUserOf(
     session: FederatedAuthSession,
     user: UserInfo,
-    customClaims: Record<string, unknown> | undefined,
+    consentMetadata: ConsentMetadata,
   ): UserStoreOwner {
     const localAuth = this.getLocalAuth();
     return rememberedConsentUser({
@@ -1186,7 +1196,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       subjectIssuer: localAuth.otherSubjectIssuer(user.subjectIssuer) ?? this.scope.signInIssuer,
       tenantId: signedInTenantOf(localAuth, this.rawInput.request, user, session.scopes, {
         audience: session.resource,
-        consentMetadata: { customClaims },
+        consentMetadata,
       }),
     });
   }

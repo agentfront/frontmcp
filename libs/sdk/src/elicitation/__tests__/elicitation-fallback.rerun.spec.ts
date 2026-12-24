@@ -7,6 +7,7 @@ import { Agent, AgentContext, App, LogLevel, Tool, ToolContext } from '../../com
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct';
 import { ToolError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { StorageElicitationStore } from '../store/storage-elicitation.store';
 
 /**
  * The elicitation fallback (`sendElicitationResult`, for clients without native elicitation) must
@@ -158,6 +159,25 @@ describe('the elicitation fallback, answered by its owner through createDirect()
   it('re-runs the tool with the owner’s auth', async () => {
     const answered = await askAndAnswer(server, 'close_ticket', { id: 'T-1' });
 
+    expect(answered).toMatchObject({ structuredContent: { closed: true, by: 'nour' } });
+  });
+
+  it('keeps the question open when the answer could not be stored', async () => {
+    const setResolvedResult = jest.spyOn(StorageElicitationStore.prototype, 'setResolvedResult');
+    setResolvedResult.mockRejectedValueOnce(new Error('store down'));
+    const nour: DirectAuthContext = { user: { sub: 'nour' } };
+    const asked = (await callTool(server, 'close_ticket', { id: 'T-1' }, nour)) as ToolResultShape;
+    const answer = {
+      elicitId: asked._meta?.elicitationPending?.elicitId,
+      action: 'accept',
+      content: { confirm: true },
+    };
+
+    const failed = await callTool(server, 'sendElicitationResult', answer, nour);
+    const answered = await callTool(server, 'sendElicitationResult', answer, nour);
+    setResolvedResult.mockRestore();
+
+    expect(failed).not.toMatchObject({ structuredContent: { closed: true } });
     expect(answered).toMatchObject({ structuredContent: { closed: true, by: 'nour' } });
   });
 

@@ -45,7 +45,13 @@ describe('consentRecordKey', () => {
   it("names the place the client's code goes to before the client", () => {
     const key = consentRecordKey('user-1', 'client-1', 'https://desk.example:8443');
 
-    expect(key).toBe('consent:user-1:https%3A//desk.example%3A8443:client-1');
+    expect(key).toBe('consent-to:user-1:https%3A//desk.example%3A8443:client-1');
+  });
+
+  it('keeps a client whose ID reads like a destination apart from that destination', () => {
+    expect(consentRecordKey('user-1', 'loopback:client-1')).not.toBe(
+      consentRecordKey('user-1', 'client-1', 'loopback'),
+    );
   });
 
   it('names a user of another issuer by issuer and subject, in a family no subject alone reaches', () => {

@@ -127,10 +127,14 @@ function resolveValue(value: unknown, ctx: AuthoritiesEvaluationContext): unknow
 
 const TEXT_OPERATORS: ReadonlySet<AbacOperator> = new Set(['contains', 'startsWith', 'endsWith', 'matches']);
 
-/** The expected value of a condition. An empty text every string contains counts as missing when the input or a claim gives it. */
-function resolveOperand({ op, value }: AbacCondition, ctx: AuthoritiesEvaluationContext): unknown {
+/**
+ * The expected value of a condition on `actual`. An empty text every string contains counts as missing when the input
+ * or a claim gives it; as an item of a list it is a value like any other.
+ */
+function resolveOperand({ op, value }: AbacCondition, actual: unknown, ctx: AuthoritiesEvaluationContext): unknown {
   const expected = resolveValue(value, ctx);
-  return expected === '' && value !== '' && TEXT_OPERATORS.has(op) ? undefined : expected;
+  const isInEveryText = expected === '' && TEXT_OPERATORS.has(op) && !Array.isArray(actual);
+  return isInEveryText && value !== '' ? undefined : expected;
 }
 
 /** How a denial names the input field or claim that a missing expected value refers to. */
@@ -252,7 +256,7 @@ export function evaluateAbac(policy: AbacPolicy, ctx: AuthoritiesEvaluationConte
       const condition = policy.conditions[i];
       const denialPath = `attributes.conditions[${i}]`;
       const actual = resolveDotPath(envelope, condition.path);
-      const expected = resolveOperand(condition, ctx);
+      const expected = resolveOperand(condition, actual, ctx);
       const reported = reportableActual(condition.path, actual);
       const unmatchable = condition.op === 'matches' ? unmatchableReason(actual, expected) : undefined;
       if (expected === undefined) {

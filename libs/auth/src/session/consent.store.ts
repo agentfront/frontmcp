@@ -84,14 +84,15 @@ export interface ConsentStore {
  * Build the storage key for a remembered consent record.
  *
  * Shared by both store implementations so the in-memory and adapter-backed
- * variants can never drift on key shape. `%` and `:` in the user are escaped,
- * and in the destination, so the first `:` after each always ends it. A user
+ * variants can never drift on key shape. A record with a destination has a
+ * prefix of its own, so no client ID reads as one. `%` and `:` in the user are
+ * escaped, and in the destination, so the first `:` after each always ends it. A user
  * named with its issuer gets `q:consent:` instead (`userStoreKeyPart`), which no
  * bare subject's key starts with.
  */
 export function consentRecordKey(user: UserStoreOwner, clientId: string, destination?: string): string {
-  const place = destination === undefined ? '' : `:${escapeKeyPart(destination)}`;
-  return `${userStoreKeyPart(user, 'consent:', escapeKeyPart)}${place}:${clientId}`;
+  if (destination === undefined) return `${userStoreKeyPart(user, 'consent:', escapeKeyPart)}:${clientId}`;
+  return `${userStoreKeyPart(user, 'consent-to:', escapeKeyPart)}:${escapeKeyPart(destination)}:${clientId}`;
 }
 
 /** Where a client's code goes, as remembered consent tells it: the redirect URI's scheme and host, or `loopback`. */

@@ -327,8 +327,8 @@ export function answeredRefusalOf(exchange: MrtrExchangeRef | undefined): ToolCr
   const {
     usableUntil,
     ...params
-  }: ConstructorParameters<typeof ToolCredentialsRequiredError>[0] & { usableUntil: number } = JSON.parse(carried);
-  if (Date.now() > usableUntil) return undefined;
+  }: ConstructorParameters<typeof ToolCredentialsRequiredError>[0] & { usableUntil?: number } = JSON.parse(carried);
+  if (usableUntil === undefined || Date.now() > usableUntil) return undefined;
   const refusal = new ToolCredentialsRequiredError(params);
   const answered = refusal
     .providersWithoutLink()
