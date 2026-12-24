@@ -21,11 +21,16 @@ let noted: string[] = [];
 /** What a count of the users waits for, when it takes long. */
 let countHeld: Promise<void> | undefined;
 
-@Tool({ name: 'users.count', description: 'Counts the users', inputSchema: {}, annotations: { readOnlyHint: true } })
+@Tool({
+  name: 'users.count',
+  description: 'Counts the users, with as many characters of notes on them',
+  inputSchema: { notes: z.number().optional() },
+  annotations: { readOnlyHint: true },
+})
 class CountUsersTool extends ToolContext {
-  async execute() {
+  async execute({ notes = 0 }: { notes?: number }) {
     await countHeld;
-    return { users: 3 };
+    return { users: 3, ...(notes > 0 && { notes: 'n'.repeat(notes) }) };
   }
 }
 
@@ -171,6 +176,22 @@ describe('CodeCall: an approval whose answer comes with a retry (2026-07-28)', (
     const { send } = await serve({ runs: { resume: false, storage: { type: 'memory' } }, review: {} });
     const script =
       "const { users } = await callTool('users.count', {});\n" +
+      "return await callTool('users.close', { id: 'u' + users });";
+
+    const answer = await send(script);
+
+    expect(answer.inputRequests).toBeUndefined();
+    expect(answer.structuredContent).toMatchObject({
+      status: 'denied',
+      reason: expect.stringContaining('the run could not be kept paused for the answer, so nobody was asked'),
+    });
+    expect(closed).toEqual([]);
+  });
+
+  it('asks nobody when what the script read does not fit its run record, and says so', async () => {
+    const { send } = await serve({ runs: { storage: { type: 'memory' }, maxRecordBytes: 2048 }, review: {} });
+    const script =
+      "const { users } = await callTool('users.count', { notes: 3000 });\n" +
       "return await callTool('users.close', { id: 'u' + users });";
 
     const answer = await send(script);

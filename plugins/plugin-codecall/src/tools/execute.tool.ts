@@ -30,6 +30,7 @@ import CodeCallConfig, { extractionThresholdOf, rapidEnumerationThresholdOf } fr
 import {
   approvalAnswerSchema,
   approvalQuestionOf,
+  ApprovalQuestions,
   clientCanElicit,
   isAnsweredByRetry,
   MAX_APPROVALS_ASKED,
@@ -252,6 +253,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const approvedByPerson = new Set<string>();
     const approvesCalls = reviewService !== undefined || this.tryGet(CodeCallBudgetStoreToken) !== undefined;
     const canElicit = approvesCalls && clientCanElicit(this.scope, this.tryGetContext());
+    const questions = new ApprovalQuestions(
+      () => this.tryGetContext(),
+      (question) => this.elicit(question, approvalAnswerSchema),
+    );
     let replayed = source;
     let callsBefore = 0;
     let attempt: ReviewedAttempt = await this.attemptRun(
@@ -274,14 +279,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
         // The Approval plugin can still approve the call of a run that is kept paused
         return this.tryGet(ApprovalServiceViewToken) ? attempt : { ...attempt, result: unpaused };
       }
-      const question = approvalQuestionOf(
-        attempt.result.reason,
-        pending,
-        this.approvalSubjectOf(pending, input.script),
-      );
+      const subject = this.approvalSubjectOf(pending, input.script);
+      const question = approvalQuestionOf(attempt.result.reason, pending, subject);
       if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
-      const answer = await this.elicit(question, approvalAnswerSchema);
-      if (answer.status !== 'accept' || answer.content?.approve !== true) {
+      if (!(await questions.isApproved(question, pending, subject))) {
         return {
           ...attempt,
           result: { status: 'denied', reason: `${attempt.result.reason}; the person did not approve it` },
@@ -307,19 +308,21 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /**
    * Whether the run that stopped goes on once a person answered: in this request, when it `canRetry` there. On protocol
    * 2026-07-28 the answer comes with the client's retry, which runs a new run's script from its start: so only while no
-   * tool with effects ran or started, and never for a run `source` resumes, whose pause this request claimed.
+   * tool with effects ran or started and the record keeps every result, for the retry to go on past the call, and never
+   * for a run `source` resumes, whose pause this request claimed.
    */
   private goesOnWithAnswer(attempt: ReviewedAttempt, canRetry: boolean, source: RunReplaySource | undefined): boolean {
     if (!isAnsweredByRetry(this.tryGetContext())) return canRetry;
     if (source !== undefined || attempt.effectsSoFar().length > 0) return false;
-    return canRetry || attempt.journal.replay !== undefined;
+    return canRetry || attempt.journal.replayable;
   }
 
   /** What a question about `pending` shows: the call's tool as the server resolves it, and the script. */
   private approvalSubjectOf(pending: PendingApproval, script: string): ApprovalSubject {
     const access = pending.call && this.checkToolPolicy(pending.call.toolName, getCallSurface());
     if (!access?.allowed) return { script };
-    return { script, tool: { name: access.entry.name, inputSchema: access.entry.getInputJsonSchema?.() ?? null } };
+    const { name, fullName } = access.entry;
+    return { script, tool: { name, fullName, inputSchema: access.entry.getInputJsonSchema?.() ?? null } };
   }
 
   /** A stopped run nobody can be asked about: it waits for the Approval plugin where that is installed, else `denied`. */

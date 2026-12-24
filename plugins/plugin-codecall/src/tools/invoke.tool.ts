@@ -9,6 +9,7 @@ import CodeCallConfig from '../providers/code-call.config';
 import {
   approvalAnswerSchema,
   approvalQuestionOf,
+  ApprovalQuestions,
   clientCanElicit,
   MAX_APPROVALS_ASKED,
   NOT_SHOWN_REASON,
@@ -128,7 +129,11 @@ export default class InvokeTool extends ToolContext {
     const reviewService = this.tryGet(CodeCallReviewService);
     const subject: ApprovalSubject = {
       script: invocationScriptOf(toolName, toolInput),
-      tool: { name: decision.entry.name, inputSchema: decision.entry.getInputJsonSchema?.() ?? null },
+      tool: {
+        name: decision.entry.name,
+        fullName: decision.entry.fullName,
+        inputSchema: decision.entry.getInputJsonSchema?.() ?? null,
+      },
     };
     const budgets = this.budgetsFor(toolName, toolInput, reviewService);
     const budgetRefusal = budgets && (await this.budgetRefusal(budgets, toolName, toolInput, subject));
@@ -268,6 +273,10 @@ export default class InvokeTool extends ToolContext {
     decide: () => Promise<InvocationDecision>,
   ): Promise<CodeCallReviewResult | undefined> {
     const canElicit = clientCanElicit(this.scope, this.tryGetContext());
+    const questions = new ApprovalQuestions(
+      () => this.tryGetContext(),
+      (question) => this.elicit(question, approvalAnswerSchema),
+    );
     let decided = await decide();
     for (let asked = 0; canElicit && asked < MAX_APPROVALS_ASKED; asked++) {
       const { refusal, pending } = decided;
@@ -277,8 +286,7 @@ export default class InvokeTool extends ToolContext {
         if (this.tryGet(ApprovalServiceViewToken)) return refusal;
         return { status: 'denied', reason: `${refusal.reason}; ${NOT_SHOWN_REASON}` };
       }
-      const answer = await this.elicit(question, approvalAnswerSchema);
-      if (answer.status !== 'accept' || answer.content?.approve !== true) {
+      if (!(await questions.isApproved(question, pending, subject))) {
         return { status: 'denied', reason: `${refusal.reason}; the person did not approve it` };
       }
       approvedByPerson.add(pending.reference.id);

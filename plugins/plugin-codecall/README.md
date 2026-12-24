@@ -513,11 +513,11 @@ it.
 
 On protocol 2026-07-28 a person's answer to an elicitation comes with the client's retry of the request, which runs the
 script from its start. So a person is asked there only while no tool without `readOnlyHint` ran or started in the run,
-and after reads alone only with `runs.resume` on; the retry makes those reads again. After a tool without `readOnlyHint`
-the answer is `needs_changes`, as above. With the Approval plugin the run pauses instead, where it can, and
-`codecall:resume` goes on from the paused call without running the calls before it again. A run that `codecall:resume`
-goes on with asks nobody by elicitation on that protocol: it pauses again for the Approval plugin, and without the
-plugin the answer is `needs_changes`, or `denied` after reads alone.
+and after reads alone only with `runs.resume` on and while their results fit in `runs.maxRecordBytes`; the retry makes
+those reads again. After a tool without `readOnlyHint` the answer is `needs_changes`, as above. With the Approval plugin
+the run pauses instead, where it can, and `codecall:resume` goes on from the paused call without running the calls
+before it again. A run that `codecall:resume` goes on with asks nobody by elicitation on that protocol: it pauses again
+for the Approval plugin, and without the plugin the answer is `needs_changes`, or `denied` after reads alone.
 
 ### Approvals
 
@@ -554,9 +554,11 @@ A person approves through one of two channels:
   escapes (for an approval of the whole script, the script). Once they approve, it resumes the run from that call in
   the same request (up to 5 approvals), or runs the same script again when no call reached its tool and it could not
   pause there. On protocol 2026-07-28 the client's retry runs the script from its start, so a person is asked only
-  while no tool without `readOnlyHint` ran. A decline gives `denied`. Each approval lets that one call run: a second
-  identical call asks again. Arguments or a script longer than 8192 characters are not asked about: the answer stays
-  `needs_approval` for the Approval plugin when it is installed, and is `denied` otherwise.
+  while no tool without `readOnlyHint` ran. The answer counts for the call it was asked about, with its tool and
+  arguments: when a script asks for another call on the retry, the person is asked again. A decline gives `denied`.
+  Each approval lets that one call run: a second identical call asks again. Arguments or a script longer than 8192
+  characters are not asked about: the answer stays `needs_approval` for the Approval plugin when it is installed, and
+  is `denied` otherwise.
 
 Without either, a destructive call is `denied`, and the reason says why.
 

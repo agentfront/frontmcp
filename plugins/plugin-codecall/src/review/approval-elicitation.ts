@@ -1,6 +1,6 @@
 import { z } from '@frontmcp/lazy-zod';
-import type { FrontMcpContext, ScopeEntry } from '@frontmcp/sdk';
-import { canonicalJson } from '@frontmcp/utils';
+import { performElicit, type ElicitResult, type FrontMcpContext, type ScopeEntry } from '@frontmcp/sdk';
+import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import type { PendingApproval } from './run-review';
 
@@ -25,7 +25,7 @@ const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 /** What a question shows of what it asks about: the call's tool as the server names it, and the script. */
 export interface ApprovalSubject {
   /** The call's tool, resolved on the server: nobody is asked about a call without it. */
-  tool?: { name: string; inputSchema: Readonly<Record<string, unknown>> | null };
+  tool?: { name: string; fullName?: string; inputSchema: Readonly<Record<string, unknown>> | null };
   /** The script, shown when the whole of it needs approval. */
   script: string;
 }
@@ -104,4 +104,54 @@ export function approvalQuestionOf(
     `${asked}\n\nTool: ${visibleText(tool.name)}\nArguments: ${argumentsText}${undeclaredLine}\n\n` +
     'Allow this call? Approving it lets it run once.'
   );
+}
+
+type ApprovalAnswer = ElicitResult<z.infer<typeof approvalAnswerSchema>>;
+
+/** Asks a person for the approvals one run, or one `codecall:invoke`, waits for. */
+export class ApprovalQuestions {
+  private readonly timesAsked = new Map<string, number>();
+
+  constructor(
+    private readonly tryGetContext: () => FrontMcpContext | undefined,
+    /** Asks within the request, as the tool's own `this.elicit()`. */
+    private readonly elicit: (question: string) => Promise<ApprovalAnswer>,
+  ) {}
+
+  /** Whether the person approves `pending`, shown as `question` (see {@link approvalQuestionOf}). */
+  async isApproved(question: string, pending: PendingApproval, subject: ApprovalSubject): Promise<boolean> {
+    const inputKey = this.nextKeyOf(pending, subject);
+    const answer = isAnsweredByRetry(this.tryGetContext())
+      ? await this.elicitUnder(inputKey, question)
+      : await this.elicit(question);
+    return answer.status === 'accept' && answer.content?.approve === true;
+  }
+
+  /**
+   * The key of a question on protocol 2026-07-28, where the answer comes with a retry that may stop at another call: it
+   * names the approval (the script, the call's arguments, the budget), the tool the call reaches, and which of the
+   * approval's questions this is, so an answer counts for what the person was shown.
+   */
+  private nextKeyOf({ reference }: PendingApproval, { tool }: ApprovalSubject): string {
+    const timesAsked = this.timesAsked.get(reference.id) ?? 0;
+    this.timesAsked.set(reference.id, timesAsked + 1);
+    return `approval-${sha256Hex(canonicalJson([reference.id, tool?.fullName ?? null, timesAsked]))}`;
+  }
+
+  /** Asks under `inputKey`: the request's exchange answers, or ends the request with the question. It has no session. */
+  private elicitUnder(inputKey: string, question: string): Promise<ApprovalAnswer> {
+    return performElicit(
+      {
+        sessionId: undefined,
+        getClientCapabilities: () => undefined,
+        tryGetContext: this.tryGetContext,
+        entryName: 'codecall',
+        entryInput: undefined,
+        elicitationEnabled: true,
+        inputKey,
+      },
+      question,
+      approvalAnswerSchema,
+    );
+  }
 }
