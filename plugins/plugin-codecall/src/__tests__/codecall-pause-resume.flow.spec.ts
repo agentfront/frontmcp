@@ -586,6 +586,60 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
   });
 
+  describe('when the reviewer wants an approval for the script on resume, and the person declines', () => {
+    const declinedOnResume = async (name: string, beforeResume: () => void = () => undefined) => {
+      let asks = false;
+      const reviewer = () =>
+        asks ? { decision: 'needs_approval' as const, reason: 'A person reads it' } : { decision: 'allow' as const };
+      const onElicitation = jest
+        .fn(async () => ({ action: 'accept' as const, content: { approve: true } }))
+        .mockResolvedValueOnce({ action: 'accept', content: { approve: false } });
+      const review = { reviewer, policy: 'Any' };
+      const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review }, true);
+      const client = await open(config, `${name}-${runtime}`, { onElicitation });
+      const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
+      const later = Date.now() + 6 * 60_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => later);
+      asks = true;
+      beforeResume();
+      const declined = await call<Answer & { reason?: string }>(client, 'codecall.resume', { runId });
+      asks = false;
+      expect(onElicitation).toHaveBeenCalledTimes(1);
+      return { client, runId, declined };
+    };
+
+    it('keeps the run paused without asking for a new script, and makes each call once when it is resumed', async () => {
+      const { client, runId, declined } = await declinedOnResume('declined');
+
+      expect(declined).toMatchObject({ status: 'denied', runId, paused: { call: { tool: 'orders.refund' } } });
+      expect(declined.reason).toMatch(/the person did not approve it$/);
+      expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
+        status: 'ok',
+      });
+      expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
+    });
+
+    it('names the calls that ran when the run could not be kept paused', async () => {
+      const { client, runId, declined } = await declinedOnResume('declined-ended', () => {
+        const keep = CodeCallRunStore.prototype.keep;
+        jest.spyOn(CodeCallRunStore.prototype, 'keep').mockImplementation(async function (
+          this: CodeCallRunStore,
+          ...args: Parameters<CodeCallRunStore['keep']>
+        ) {
+          if (args[1].status === 'paused') throw new Error('the store is down');
+          return keep.apply(this, args);
+        });
+      });
+
+      expect(declined.status).toBe('denied');
+      expect(declined).not.toHaveProperty('paused');
+      expect(declined.reason).toMatch(
+        /the person did not approve it\. "orders\.get", "orders\.note" already ran; send only the calls that did not run/,
+      );
+      expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'denied' });
+    });
+  });
+
   it('keeps the run paused when its script takes another way on resume, and resumes it once it takes the first again', async () => {
     const client = await open(serverConfig({ vm, runs: { storage: { type: 'memory' } } }), `another-way-${runtime}`);
     const paused = await call(client, 'codecall.execute', {
@@ -633,6 +687,32 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
 
     expect(resumed.paused).toBeUndefined();
     expect([refundOf('c1'), refundOf('c2'), refundOf('c3')]).toEqual([1, 0, 1]);
+  });
+
+  it('names a call that ran before the pause, though the resumed script left it out, when nobody approves the next', async () => {
+    const onElicitation = jest.fn(async () => ({ action: 'decline' as const }));
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: {} }, true);
+    const client = await open(config, `denied-left-out-${runtime}`, { onElicitation });
+    const paused = await call(client, 'codecall.execute', {
+      script:
+        "const all = Object.keys(reports).includes('archive');\n" +
+        "return await parallel(all ? ['wrong', 'wrong', 'peek'] : ['wrong', 'void'], (what) => {\n" +
+        "  if (what === 'wrong') return callTool('orders.lookup', { number: -1 });\n" +
+        "  return what === 'peek' ? callTool('orders.peek', { id: 'o1' }) : callTool('orders.void', { id: 'o' + 1 });\n" +
+        '});',
+    });
+    expect(paused).toMatchObject({ paused: { call: { position: 1, tool: 'orders.lookup' } } });
+    expect(called('orders.peek')).toBe(1);
+
+    archiveIsOn = false;
+    const resumed = await call<Answer & { reason?: string }>(client, 'codecall.resume', {
+      runId: paused.runId,
+      arguments: { number: 7 },
+    }).finally(() => (archiveIsOn = true));
+
+    expect(resumed.status).toBe('denied');
+    expect(resumed.reason).toMatch(/"orders\.lookup", "orders\.peek" already ran; send only the calls/);
+    expect([called('orders.peek'), called('orders.void')]).toEqual([1, 0]);
   });
 
   it('writes a line the paused run logged to the server log once, across the pause and the resume', async () => {

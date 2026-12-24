@@ -883,6 +883,24 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     });
   });
 
+  it('names every tool that ran when a run cannot be kept paused for the answer of a person', async () => {
+    const script =
+      "await callTool('steps.n0', {});\nawait callTool('users.export', {});\n" +
+      "const id = 'u' + '1';\nreturn await callTool('users.close', { id });";
+    const server = await startServer({ review: {} });
+    jest.spyOn(CodeCallRunStore.prototype, 'keep').mockRejectedValue(new Error('storage is down'));
+
+    const { structuredContent } = await server.call('codecall.execute', { script });
+
+    expect(structuredContent).toMatchObject({
+      status: 'denied',
+      reason: expect.stringMatching(
+        /nobody was asked to approve it\. "steps\.n0", "users\.export" already ran; send only the calls/,
+      ),
+    });
+    expect(closed).toEqual([]);
+  });
+
   it('asks again for a call a script makes with other arguments, though the question is the same', async () => {
     const server = await startServer({ review: {}, runs: { enabled: false } });
     const script = "const { id } = await callTool('users.next', {});\nreturn await callTool('users.greet', { id });";

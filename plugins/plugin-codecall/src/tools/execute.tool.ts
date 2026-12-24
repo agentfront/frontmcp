@@ -77,6 +77,7 @@ import {
 import type { CodeCallPausedRunRecord, CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
 import {
   CodeCallRunStoreToken,
+  type CodeCallJournalEntry,
   type CodeCallRunContinuation,
   type CodeCallRunPause,
   type CodeCallRunRecord,
@@ -165,6 +166,8 @@ interface ReviewedAttempt {
   enteredAt?: ReadonlySet<number>;
   /** Set when the signal is the request for the person's approval CodeCall asked itself (protocol 2026-07-28). */
   askedClient?: true;
+  /** Set when nobody approved what the run stopped at: its `denied` says what ran before, once the run has ended. */
+  unapproved?: true;
   /**
    * The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run, with the calls at
    * `entered`, which a client signal stopped after they entered their tool.
@@ -294,17 +297,34 @@ const MAX_NAMED_TOOLS = 10;
 
 /**
  * Says which tools a run that is not continued called, also those that failed once they ran, so that its script is not
- * sent again as it is.
+ * sent again as it is. Undefined when it called none.
  */
-function alreadyRanIn(run: CodeCallPausedRunRecord): string {
+function alreadyRanIn(journal: readonly CodeCallJournalEntry[]): string | undefined {
   const calls = new Map<string, number>();
-  for (const entry of run.journal) {
+  for (const entry of journal) {
     if (entry.kind === undefined && reachedTool(entry)) calls.set(entry.tool, (calls.get(entry.tool) ?? 0) + 1);
   }
+  if (calls.size === 0) return undefined;
   const names = [...calls].map(([tool, count]) => (count > 1 ? `"${tool}" (${count} calls)` : `"${tool}"`));
   const more = names.length - MAX_NAMED_TOOLS;
   const named = `${names.slice(0, MAX_NAMED_TOOLS).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   return `${named} already ran; send only the calls that did not run, in a new script`;
+}
+
+/** The attempt of a run that stopped at a call, or a script, nobody approved: it is `denied`, and says why. */
+function unapprovedAttemptOf(attempt: ReviewedAttempt, reason: string, why: string): ReviewedAttempt {
+  return { ...attempt, result: { status: 'denied', reason: `${reason}; ${why}` }, unapproved: true };
+}
+
+/**
+ * The result of a run that ended: the `denied` of one nobody approved also names the calls that ran before, with those
+ * of the run it resumed that its script left out this time. One that stays paused names none: its resume goes on from
+ * them, and a new script with the calls that did not run would make the paused call too.
+ */
+function endedResultOf(result: CodeCallExecuteResult, { journal, unapproved }: ReviewedAttempt): CodeCallExecuteResult {
+  if (!unapproved || result.status !== 'denied') return result;
+  const ran = alreadyRanIn([...journal.entriesSoFar(), ...(journal.replay?.callsNotMade ?? [])]);
+  return ran ? { ...result, reason: `${result.reason}. ${ran}` } : result;
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -505,10 +525,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
           throw attempt.stoppedFor;
         }
         this.call.withdrawQuestions();
-        attempt = { ...attempt, result: instead, stoppedFor: undefined };
+        attempt = { ...attempt, result: instead, stoppedFor: undefined, unapproved: attempt.askedClient };
       }
       const { result: ended } = attempt;
-      const unpaused = unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
+      const unpaused = endedResultOf(
+        unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar()),
+        attempt,
+      );
       const paused =
         runs && !stoppedForClient ? this.pausedRunOf(runs, runOf(ended), attempt, input, resumed?.source) : undefined;
       run = paused?.run ?? runOf(unpaused);
@@ -647,7 +670,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         status: 'denied',
         reason:
           `Tool "${refusedTool}", whose result the run would replay, is no longer allowed for this caller; ` +
-          `the run was not resumed. ${alreadyRanIn(run)}`,
+          ['the run was not resumed', alreadyRanIn(run.journal)].filter(Boolean).join('. '),
         runId,
       };
     }
@@ -797,10 +820,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         return { ...attempt, stoppedFor: error, askedClient: true };
       }
       if (answer.status !== 'accept' || answer.content?.approve !== true) {
-        return {
-          ...attempt,
-          result: { status: 'denied', reason: `${attempt.result.reason}; the person did not approve it` },
-        };
+        return unapprovedAttemptOf(attempt, reason, 'the person did not approve it');
       }
       approvedByPerson.add(approvalId);
       this.timesApproved.set(approvalId, timesApproved + 1);
@@ -835,7 +855,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /** A stopped run nobody can be asked about: it waits for the Approval plugin where that is installed, else `denied`. */
   private unaskedApproval(attempt: ReviewedAttempt, reason: string, unasked = NOT_SHOWN_REASON): ReviewedAttempt {
     if (this.tryGet(ApprovalServiceViewToken)) return attempt;
-    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${unasked}` } };
+    return unapprovedAttemptOf(attempt, reason, unasked);
   }
 
   private async attemptRun(
