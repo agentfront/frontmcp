@@ -255,7 +255,7 @@ Find the entries of an area:
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324                                                                                                                                        |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322                                                                                                                                                                                                                                                                                                                                                                                           |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                                                                                                                                            |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317                                                                                                                                                                                                                                                                                                                   |
 | Servers in the browser                                         | BC2-076, BC2-185, BC2-321                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321                                                                                                                                                                                                                                                                                                                                                                                           |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                                                                                                                                                                                                        |
@@ -4104,6 +4104,22 @@ rg -n "contentSecurity|sanitizeHtml|position:\s*(inherit|initial|unset|revert|at
 **Change:** write `static`, `relative` or `absolute`, or move the declaration to a rule in a `<style>` element.
 
 **Verify:** the widget page has the element where it was.
+
+#### BC2-317: The bundle of a prebuilt manifest is a JavaScript file with a plain name
+
+**Package:** `frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-317-the-bundle-of-a-prebuilt-manifest-is-a-javascript-file-with-a-plain-name)
+
+**Applies when:** a package ships a `*.manifest.json` that `frontmcp build` did not write, or an app is named after a file
+npm reads:
+
+```bash
+rg -n -uu '"bundle":' -g '*.manifest.json' -g '!node_modules'
+```
+
+**Change:** build the package with `frontmcp build --target node`. In a manifest you write by hand, name the bundle with
+letters, digits, `.`, `_` and `-`, and end it in `.js`, `.mjs` or `.cjs`.
+
+**Verify:** `frontmcp install <package>` ends with `Installed "<name>" successfully.`
 
 #### BC2-318: The active skills of a session are kept in its session store
 

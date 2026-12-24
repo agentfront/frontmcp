@@ -138,6 +138,9 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     }
     assertNotNpmProjectFile(manifestData.bundle, 'bundle');
     assertNotNpmProjectFile(manifestData.name, 'name');
+    assertBundleFile(manifestData.bundle);
+    await assertNoOtherNpmFiles(installDir);
+    await noticeNpmConfig(installDir);
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
     const runtime = await resolveConfirmedRuntimePackages(
@@ -162,18 +165,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 
     console.log(`${c('cyan', '[install]')} installing "${manifestData.name}" to ${installDir}`);
 
-    // Copy bundle + manifest + runner
-    await copyIfExists(manifestDir, installDir, manifestData.bundle);
-    await copyIfExists(manifestDir, installDir, `${manifestData.name}.manifest.json`);
-    await copyIfExists(manifestDir, installDir, manifestData.name);
-
-    // Make runner executable
-    const runnerPath = path.join(installDir, manifestData.name);
-    if (fs.existsSync(runnerPath)) {
-      fs.chmodSync(runnerPath, 0o755);
-    }
-
-    // 5. Install runtime packages and native addons
+    // 5. Install runtime packages and native addons, before the package's files are in the directory npm runs in
     console.log(`${c('cyan', '[install]')} installing runtime dependencies...`);
     if (!fs.existsSync(path.join(installDir, 'package.json'))) {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
@@ -186,6 +178,17 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     });
     await installOptionalPackages(packages.optional, installDir);
     await reportDeclinedAddons(installDir, addons.skipped);
+
+    // Copy bundle + manifest + runner
+    await copyIfExists(manifestDir, installDir, manifestData.bundle);
+    await copyIfExists(manifestDir, installDir, `${manifestData.name}.manifest.json`);
+    await copyIfExists(manifestDir, installDir, manifestData.name);
+
+    // Make runner executable
+    const runnerPath = path.join(installDir, manifestData.name);
+    if (fs.existsSync(runnerPath)) {
+      fs.chmodSync(runnerPath, 0o755);
+    }
 
     // 6. Set up SQLite data dir if needed
     if (manifestData.storage.type === 'sqlite') {
@@ -267,14 +270,21 @@ async function installOptionalPackages(specs: string[], installDir: string): Pro
   }
 }
 
-/** The files npm reads in the app directory when it installs the runtime packages; the app copies none of them. */
+/** Files npm reads in its project directory that neither npm nor an install writes in the app directory. */
+const OTHER_NPM_FILES = ['npm-shrinkwrap.json', 'yarn.lock', '.npm-extension.cjs', '.npm-extension.mjs'];
+
+/** The files npm reads in its project directory; the app copies none of them. */
 const NPM_PROJECT_FILES = new Set([
   'package.json',
   'package-lock.json',
-  'npm-shrinkwrap.json',
+  ...OTHER_NPM_FILES,
   '.npmrc',
+  'binding.gyp',
   'node_modules',
 ]);
+
+/** A part of a bundle's path: the characters of an app name or `_`, with no dot first. */
+const BUNDLE_PATH_PART = /^\w[\w.-]*$/;
 
 /** Characters some file systems pass over in a file name, such as a zero-width space. */
 const IGNORED_IN_NAMES = /\p{Default_Ignorable_Code_Point}/gu;
@@ -295,6 +305,37 @@ function assertNotNpmProjectFile(file: string, field: 'bundle' | 'name'): void {
   if (NPM_PROJECT_FILES.has(topLevelEntry(file))) {
     throw new Error(
       `Invalid manifest ${field} "${file}": must not be ${[...NPM_PROJECT_FILES].join(', ')} or a path inside them.`,
+    );
+  }
+}
+
+/** Throws unless the manifest's `bundle` is a JavaScript file with a plain name, as `frontmcp build` writes it. */
+function assertBundleFile(bundle: string): void {
+  const file = path.normalize(bundle);
+  if (/\.[cm]?js$/.test(file) && file.split(path.sep).every((part) => BUNDLE_PATH_PART.test(part))) return;
+  throw new Error(
+    `Invalid manifest bundle "${bundle}": must be a .js, .mjs or .cjs file, and each part of its path must start ` +
+      'with a letter, a digit or "_" and have only those, "." and "-".',
+  );
+}
+
+/** Throws when `installDir`, where npm runs, has a file npm would read that no install writes there. */
+async function assertNoOtherNpmFiles(installDir: string): Promise<void> {
+  for (const name of OTHER_NPM_FILES) {
+    const file = path.join(installDir, name);
+    if (await fileExists(file)) {
+      throw new Error(`${file} is a file npm reads, and no install writes it. Remove it and run the install again.`);
+    }
+  }
+}
+
+/** Says so when `installDir` has an `.npmrc`: npm takes the registry and other settings from it. */
+async function noticeNpmConfig(installDir: string): Promise<void> {
+  const file = path.join(installDir, '.npmrc');
+  if (await fileExists(file)) {
+    console.warn(
+      `${c('yellow', '[install]')} npm reads its settings, such as the registry, from ${file}. ` +
+        'Remove it if you did not add it.',
     );
   }
 }

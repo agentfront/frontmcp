@@ -5495,6 +5495,28 @@ In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: st
 
 **Automatic fix:** no
 
+## BC2-317: The bundle of a prebuilt manifest is a JavaScript file with a plain name
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x the bundle of a hand-written manifest can be any type of file. In 2.0 the bundle is a `.js`, `.mjs` or `.cjs` file, and each part of its path starts with a letter, a digit or `_` and has only those, `.` and `-`. Neither an app nor its bundle can be named `yarn.lock`, `.npm-extension.cjs`, `.npm-extension.mjs` or `binding.gyp`. Any other manifest is refused before anything is installed, with an error that names the rule. npm installs the runtime packages before the package's files are copied, so an update that npm can't finish leaves the installed bundle as it was. The install also stops when `~/.frontmcp/apps/<name>` has an `npm-shrinkwrap.json`, a `yarn.lock` or an `.npm-extension` file, which no install writes. Unchanged: the packages `frontmcp build` makes, in 1.x and 2.0, whose bundle is `<name>.bundle.js`, unless the app has one of those names, and the apps already installed. To change: build the package with `frontmcp build --target node`, or rename the bundle and the `bundle` of a manifest you write by hand. Remove a file the install names from the app's folder, and install again.
+
+**Before:**
+
+```jsonc
+// 1.x: my-app.manifest.json, written by hand, names any type of file
+{ "name": "my-app", "bundle": "dist/my app", … }
+```
+
+**After:**
+
+```jsonc
+// 2.0: a .js, .mjs or .cjs file, as `frontmcp build --target node` names it
+{ "name": "my-app", "bundle": "my-app.bundle.js", … }
+```
+
+**Automatic fix:** no
+
 ## BC2-318: The active skills of a session are kept in its session store
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
