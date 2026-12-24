@@ -626,7 +626,7 @@ An operation it compiles checks a JSON answer against the schema of the operatio
 a 204, a 205 and a `HEAD` operation stay bodyless. Several status codes give an `anyOf`, so an answer that fits more
 than one passes. Its inputs leave out `readOnly` properties and the headers the HTTP client, a credential or a proxy
 sets (`Accept`, `Authorization`, ...), and a body that takes properties it doesn't name (`additionalProperties` other
-than `false`) is one `body` input, sent as the request body. Up to 1.12.2 those properties and headers were inputs,
+than `false`), or whose media type names no schema, is one `body` input, sent as the request body. Up to 1.12.2 those properties and headers were inputs,
 and such a body was split into the properties it names. Each query parameter's `style` and `explode` are kept in the
 operation's `mapper`, and its requests follow them: by default an array repeats its key (`ids=1&ids=2`), and
 `explode: false` joins it with commas. Up to 1.11.0 a description-only response compiled to `{ "type": "null" }`, which
