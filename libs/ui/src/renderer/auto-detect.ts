@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 
 import { detectContentType as detectBaseType, type RuntimeContentType } from '../runtime/content-detector';
+import { isReactJsx } from './react/is-react-jsx';
 import type { ContentRenderer, ContentType, RenderOptions } from './types';
 
 export type DetectedContentType = RuntimeContentType | 'pdf' | 'csv';
@@ -80,7 +81,7 @@ export function getRegisteredRenderers(): readonly ContentRenderer[] {
 
 /**
  * Render content by auto-detecting type and finding a matching renderer. The source of a React
- * component is shown like any other text: `reactJsxRenderer.render()` renders the component.
+ * component is shown as text when no renderer takes it: `reactJsxRenderer.render()` renders the component.
  */
 export function renderContent(content: string, options?: RenderOptions): React.ReactElement {
   // First pass: use canHandle (respects priority order)
@@ -90,8 +91,13 @@ export function renderContent(content: string, options?: RenderOptions): React.R
     }
   }
 
-  // Second pass: exact type match; a component's source is shown like other text
   const detected = detectContentType(content);
+  // As text: the HTML renderer would take the tags of a component's source for markup
+  if (detected === 'jsx' && isReactJsx(content) && !content.trimStart().startsWith('<')) {
+    return React.createElement('pre', null, content);
+  }
+
+  // Second pass: exact type match
   const type = detected === 'jsx' ? 'html' : detected;
   const exact = rendererByType.get(type);
   if (exact) {

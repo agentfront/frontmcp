@@ -177,16 +177,22 @@ function keyForm(value: unknown, ofArguments: boolean): unknown {
   );
 }
 
-/** Whether `prototype` is the built-in one, of this realm or another, that has `method` of its own. */
-function isBuiltIn(prototype: unknown, method: string): boolean {
-  return typeof Object.getOwnPropertyDescriptor(prototype, method)?.value === 'function';
+/**
+ * Whether `prototype` is the built-in one, of this realm or another, that has `method` of its own and `above` others
+ * above it. A class has at least one more: `Object.prototype` is above it, or the built-in class it extends.
+ */
+function isBuiltIn(prototype: unknown, method: string, above: number): boolean {
+  if (typeof Object.getOwnPropertyDescriptor(prototype, method)?.value !== 'function') return false;
+  let count = 0;
+  for (let next = Object.getPrototypeOf(prototype); next !== null; next = Object.getPrototypeOf(next)) count++;
+  return count === above;
 }
 
 /** An array that holds its items and nothing else: no gaps, no properties of its own. */
 function isPlainArray(value: unknown): value is unknown[] {
   return (
     Array.isArray(value) &&
-    isBuiltIn(Object.getPrototypeOf(value), 'push') &&
+    isBuiltIn(Object.getPrototypeOf(value), 'push', 1) &&
     Reflect.ownKeys(value).length === value.length + 1 &&
     Object.keys(value).every((key, index) => key === String(index))
   );
@@ -197,7 +203,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return (
-    (prototype === null || isBuiltIn(prototype, 'isPrototypeOf')) &&
+    (prototype === null || isBuiltIn(prototype, 'isPrototypeOf', 0)) &&
     Reflect.ownKeys(value).length === Object.keys(value).length
   );
 }
@@ -218,7 +224,7 @@ function isTypedArray(value: unknown): value is Uint8Array {
   const prototype: unknown = Object.getPrototypeOf(value);
   const nodeBuffer = (globalThis as { Buffer?: { prototype: object } }).Buffer;
   return (
-    (isBuiltIn(Object.getPrototypeOf(prototype), 'subarray') || prototype === nodeBuffer?.prototype) &&
+    (isBuiltIn(Object.getPrototypeOf(prototype), 'subarray', 1) || prototype === nodeBuffer?.prototype) &&
     Reflect.ownKeys(value).length === (value as Uint8Array).length
   );
 }

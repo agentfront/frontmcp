@@ -28,7 +28,13 @@ export {
   type BundleStoreTelemetry,
   type BundleSwapListener,
 } from './bundle/bundle.store';
-export { diffBundles, formatDiffSummary, type BundleDiff, type BundleServiceChange } from './bundle/bundle-diff';
+export {
+  diffBundles,
+  formatDiffSummary,
+  isSameBundle,
+  type BundleDiff,
+  type BundleServiceChange,
+} from './bundle/bundle-diff';
 export { compareBundleVersions } from './bundle/bundle-version';
 
 // Dependency resolution

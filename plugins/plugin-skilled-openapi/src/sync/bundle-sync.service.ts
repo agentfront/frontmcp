@@ -1,11 +1,11 @@
 // file: plugins/plugin-skilled-openapi/src/sync/bundle-sync.service.ts
 
 import {
-  bundleDigest,
   bundleSkillToActions,
   compareBundleVersions,
   diffBundles,
   formatDiffSummary,
+  isSameBundle,
   resolveSkillLoadOrder,
   SkillDependencyCycleError,
   SkillDependencyMissingError,
@@ -529,7 +529,7 @@ export class BundleSyncService {
     const diff = diffBundles(previous, bundle);
 
     // The bundle served pulled again: its skills and tools stay registered, so clients get no list_changed for it.
-    if (previous && bundleDigest(previous) === bundleDigest(bundle)) {
+    if (previous && isSameBundle(previous, bundle)) {
       this.bundleStore.swap(bundle);
       return { applied: true, bundleId: bundle.bundleId, bundleVersion: bundle.version, diff };
     }

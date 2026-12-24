@@ -22,6 +22,7 @@ import { resultTextOf } from '../errors/mcp-answer';
 import { respondedResultOf, toolCallAnswer } from '../transport/mcp-handlers/call-tool-error.utils';
 import type { ElicitResult, ElicitStatus } from './elicitation.types';
 import { resolveElicitationOwner } from './helpers/fallback.helper';
+import { keepAnswer } from './helpers/keep-answer';
 import { questionDigest } from './helpers/question-digest';
 
 const inputSchema = {
@@ -133,6 +134,7 @@ export class SendElicitationResultTool extends ToolContext {
     const question = questionDigest(pending.elicitMessage, pending.elicitSchema);
     const answers = [...(pending.answers ?? []), { question, result: elicitResult }];
     this.tryGetContext()?.setElicitAnswers(answers, pending.questionChanges);
+    const dropAnswer = keepAnswer(store, elicitId, elicitResult, pending.sessionId);
 
     try {
       // Re-invoke the original tool using the flow; its elicit() calls read the answers from the async context
@@ -172,9 +174,6 @@ export class SendElicitationResultTool extends ToolContext {
         result: toolResult,
       });
 
-      // Clean up resolved result
-      await store.deleteResolvedResult(elicitId);
-
       return toolResult;
     } catch (error) {
       const result = this.failedRunResult(error, pending.toolName);
@@ -186,12 +185,14 @@ export class SendElicitationResultTool extends ToolContext {
         error: resultTextOf(result),
       });
 
-      // Clean up resolved result on error
-      await store.deleteResolvedResult(elicitId);
-
       this.logger.error('sendElicitationResult: original tool failed', { elicitId, toolName: pending.toolName });
 
       return result;
+    } finally {
+      // Also when the result could not be published. An answer that is not deleted now expires
+      await dropAnswer().catch((error: unknown) => {
+        this.logger.warn('sendElicitationResult: the answer could not be deleted', { elicitId, error });
+      });
     }
   }
 

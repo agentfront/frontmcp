@@ -97,6 +97,14 @@ const vaultOpened = event({
   },
 });
 
+const vaultSealed = event({
+  name: 'vault.sealed',
+  payloadSchema: { vaultId: z.string() },
+  authorities: 'admin',
+  channel: true,
+  authorize: (args, subscriber) => vaultAuthorize(args, subscriber),
+});
+
 let skippedEvent: string | undefined;
 
 /** Skips the channel stage for the event a test names. */
@@ -119,7 +127,7 @@ class QuietChannelPlugin {
 class DeploysApp {}
 
 /** The events of a server that signs callers in: open, guarded by authorities, and guarded by authorize(). */
-@App({ id: 'vaults', name: 'Vaults', events: [deployFinished, auditLogged, vaultOpened] })
+@App({ id: 'vaults', name: 'Vaults', events: [deployFinished, auditLogged, vaultOpened, vaultSealed] })
 class VaultsApp {}
 
 /** An app whose only event has no channel option. */
@@ -533,6 +541,17 @@ describe('events:publish to Claude Code sessions', () => {
 
       scope.notifications.setCaller('ada-session', callerNamed('ada', ['member']));
       await publisherOf(scope).publish(auditLogged, { action: 'delete' });
+
+      expect(messagesOf(toAda)).toHaveLength(1);
+    });
+
+    it('sends an event to a caller whose token was replaced by one with the same claims while it was checked', async () => {
+      const toAda = connect(scope, 'ada-session', { declaresChannels: true, caller: ada });
+      vaultAuthorize.mockImplementationOnce(async () => {
+        scope.notifications.setCaller('ada-session', callerNamed('ada', ['admin'], secondsFromNow(3600)));
+      });
+
+      await publisherOf(scope).publish(vaultSealed, { vaultId: 'v-1' });
 
       expect(messagesOf(toAda)).toHaveLength(1);
     });
