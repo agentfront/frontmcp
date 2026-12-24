@@ -291,7 +291,7 @@ export class JobExecutionManager {
       maxAttempts,
       logs: [],
       background: runner === 'detached' || (opts.background ?? false),
-      ...runOriginOf(this.scope),
+      ...runOriginOf(this.scopeOf(job)),
     };
 
     if (runner === 'detached') return this.startDetached(job, runRecord);
@@ -430,7 +430,7 @@ export class JobExecutionManager {
       logs: [],
       background: opts.background ?? false,
       stepResults: {},
-      ...runOriginOf(this.scope),
+      ...runOriginOf(this.scopeOf(workflow)),
     };
     return { record, options: { ...opts, workflowInput } };
   }

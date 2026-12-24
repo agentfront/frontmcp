@@ -852,6 +852,21 @@ describe('jobs:execute-job flow (#700)', () => {
     expect(stepResults['second']?.outputs).toEqual(stepResults['first']?.outputs);
   });
 
+  it('names the server on the runs of a manager without a scope, as on those of a server', async () => {
+    const workflow = scope.workflows?.findByName('count_flow');
+    const jobs = scope.jobs;
+    if (!workflow || !jobs) throw new Error('count_flow is not registered');
+    const scopeless = new JobExecutionManager(new MemoryJobStateStore(), scope.logger);
+
+    const { runId: jobRunId } = await scopeless.executeJob(jobNamed('count_job'), { n: 1 });
+    const { runId: workflowRunId } = await scopeless.executeWorkflow(workflow, jobs);
+
+    const origin = { serverName: scope.metadata.info.name, scopeId: scope.id };
+    expect(origin.serverName).toEqual(expect.any(String));
+    await expect(scopeless.getStatus(jobRunId)).resolves.toEqual(expect.objectContaining(origin));
+    await expect(scopeless.getStatus(workflowRunId)).resolves.toEqual(expect.objectContaining(origin));
+  });
+
   it('abandons an attempt whose signal was aborted, with a generic reason for a non-Error one', async () => {
     const abandon = new AbortController();
     abandon.abort('gave up');
