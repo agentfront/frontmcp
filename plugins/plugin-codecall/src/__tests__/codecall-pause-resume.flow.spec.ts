@@ -52,6 +52,27 @@ class GetOrderTool extends ToolContext {
   }
 }
 
+let archiveIsOn = true;
+
+@Tool({
+  name: 'reports.archive',
+  description: 'Archives the reports',
+  inputSchema: {},
+  enabled: { get: () => archiveIsOn, subscribe: () => () => undefined },
+})
+class ArchiveReportsTool extends ToolContext {
+  async execute() {
+    return { archived: true };
+  }
+}
+
+@Tool({ name: 'reports.list', description: 'Lists the reports', inputSchema: {} })
+class ListReportsTool extends ToolContext {
+  async execute() {
+    return { reports: [] };
+  }
+}
+
 @Tool({
   name: 'orders.note',
   description: 'Adds a note to an order',
@@ -151,6 +172,8 @@ function serverConfig(options: CodeCallPluginOptionsInput, elicitation = false) 
     id: 'shop',
     name: 'Shop',
     tools: [
+      ArchiveReportsTool,
+      ListReportsTool,
       GetOrderTool,
       NoteOrderTool,
       RefundOrderTool,
@@ -561,6 +584,32 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       status: 'ok',
     });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
+  });
+
+  it('keeps the run paused when its script takes another way on resume, and resumes it once it takes the first again', async () => {
+    const client = await open(serverConfig({ vm, runs: { storage: { type: 'memory' } } }), `another-way-${runtime}`);
+    const paused = await call(client, 'codecall.execute', {
+      script:
+        "await callTool('orders.get', { id: 'o1' });\n" +
+        "if (!Object.keys(reports).includes('archive')) { return 'no archive'; }\n" +
+        "return await callTool('orders.note', { id: 'o1', text: 5 });",
+    });
+    expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: 2, tool: 'orders.note' } } });
+    const resume = () =>
+      call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', text: 'archived' } });
+
+    archiveIsOn = false;
+    const diverged = await resume().finally(() => (archiveIsOn = true));
+
+    expect(diverged).toMatchObject({
+      status: 'runtime_error',
+      error: { message: expect.stringContaining('diverged from its journal') },
+      runId: paused.runId,
+      paused: { call: { position: 2, tool: 'orders.note' } },
+    });
+    expect(await call(client, 'codecall.status', { runId: paused.runId })).toMatchObject({ status: 'paused' });
+    expect(await resume()).toMatchObject({ status: 'ok' });
+    expect([called('orders.get'), called('orders.note')]).toEqual([1, 1]);
   });
 
   it('writes a line the paused run logged to the server log once, across the pause and the resume', async () => {

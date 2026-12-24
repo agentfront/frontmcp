@@ -301,8 +301,9 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   instance or another one sharing the storage, one runs the run and the other is told the run is not paused. The run is
   then kept `resuming` until the resumed run ends, and its claim lasts until the pause would have expired plus the
   script's timeout. A storage failure before the resumed run starts releases the claim and leaves the run paused, so
-  it can be resumed again, as does a resumed run that ends before any call (its script review failed or refused it,
-  or the runtime refused to replay it): the answer then has `paused` again. A resume that crashed after it started
+  it can be resumed again, as does a resumed run that ends before any call runs (its script review failed or refused
+  it, the runtime refused to replay it, or its script took another way than the record, for example because a tool it
+  looks for is off now): the answer then has `paused` again. A resume that crashed after it started
   leaves the run `resuming`: it is not run again. A storage without conditional writes (Cloudflare KV) cannot claim,
   and its resumes fail.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told

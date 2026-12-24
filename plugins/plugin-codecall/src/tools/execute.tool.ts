@@ -433,7 +433,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
     try {
       attempt = await this.runApproved(input, scriptHash, newJournal, resumed);
       const { journal, review, budgets } = attempt;
-      const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
+      const madeNoCall =
+        !attempt.callsBefore && (journal.close().length === 0 || journal.replay?.divergedBeforeLiveCall === true);
       if (attempt.result.status === 'ok') this.call.used = true;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
         keptAtPause = true;
