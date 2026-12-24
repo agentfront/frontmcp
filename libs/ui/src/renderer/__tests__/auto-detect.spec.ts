@@ -165,7 +165,7 @@ describe('Renderer Registry', () => {
     expect(getRegisteredRenderers().length).toBe(countBefore);
   });
 
-  it('should give the source of a component to the renderer of the text it is', () => {
+  it('should show the source of a component as it is written, and other text by its renderer', () => {
     const shownBy = (type: string, canHandle: (content: string) => boolean): ContentRenderer => ({
       type,
       canHandle,
@@ -175,7 +175,9 @@ describe('Renderer Registry', () => {
     registerRenderer(shownBy('html', () => false));
     registerRenderer(shownBy('mdx', (content) => content.startsWith('import ')));
 
-    expect(renderContent('const App = () => <div>Hello</div>').type).toBe('html');
+    const source = 'const App = () => <div>Hello</div>';
+    expect(renderContent(source)).toMatchObject({ type: 'pre', props: { children: source } });
+    expect(renderContent('<p>const App = () => <b>Hello</b></p>').type).toBe('html');
     expect(renderContent('Call useCallTool(name) in the widget').type).toBe('html');
     expect(renderContent("import React from 'react';\nexport default () => <div>Hello</div>;").type).toBe('mdx');
   });
