@@ -1109,6 +1109,10 @@ The key also holds a hash of the caller's granted scopes, roles and permissions 
 default, #1644), so one user signed in with narrower and broader access gets an entry for each. `partition: 'caller'`
 keeps the 1.x key, the caller alone; `partition: 'token'` keys by the bearer token.
 
+The arguments in the key are the validated ones, by value: plain JSON, bigints and the `Date`, `URL`, `Map`, `Set` and
+typed arrays an input schema returns. A call with anything else in its arguments, such as an instance of your own class,
+runs uncached, with a warning once per tool. Return a plain object from the schema and build the instance in the tool.
+
 Set `keyByIdentity: false` **only** when every caller would get byte-identical output: public
 reference data, a currency table, a static document.
 

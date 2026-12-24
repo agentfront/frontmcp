@@ -35,6 +35,7 @@ export interface ContentRenderer {
   readonly type: string;
   /** Higher priority renderers are checked first (default: 0). */
   readonly priority?: number;
+  /** Whether `ContentView` may choose this renderer for the content. `false` for a renderer that runs its content. */
   canHandle(content: string): boolean;
   render(content: string, options?: RenderOptions): ReactElement;
 }

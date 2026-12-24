@@ -11,7 +11,6 @@ import { mdxRenderer } from './mdx';
 import { audioRenderer, videoRenderer } from './media';
 import { mermaidRenderer } from './mermaid';
 import { pdfRenderer } from './pdf';
-import { reactJsxRenderer } from './react';
 
 export type { ContentRenderer, RenderOptions, ContentType } from './types';
 export {
@@ -66,7 +65,7 @@ export { isVideo, isAudio, isMedia } from './media';
 export { isReactJsx } from './react';
 
 /**
- * Register all built-in renderers with the auto-detect registry.
+ * Register all built-in renderers with the auto-detect registry, except `reactJsxRenderer`, which runs its content.
  * Call this once at app startup if you want all renderers available.
  */
 export function registerAllRenderers(): void {
@@ -81,7 +80,6 @@ export function registerAllRenderers(): void {
     videoRenderer,
     audioRenderer,
     csvRenderer,
-    reactJsxRenderer,
     mdxRenderer,
     htmlRenderer,
   ];

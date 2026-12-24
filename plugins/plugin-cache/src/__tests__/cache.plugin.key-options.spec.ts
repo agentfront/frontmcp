@@ -123,6 +123,25 @@ describe('keyBy (#1629)', () => {
   });
 });
 
+describe('arguments no key can hold', () => {
+  it('leave the call uncached, and say why once per tool', async () => {
+    logger.warn.mockClear();
+    const { plugin, store } = createHarness();
+    const input = { account: new (class Account {})() };
+
+    await plugin.willReadCache(flowCtx(alice, true, { input }));
+    await plugin.willWriteCache(flowCtx(alice, true, { input }));
+
+    expect(store.getValue).not.toHaveBeenCalled();
+    expect(store.setValue).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]).toEqual([
+      'CachePlugin does not cache a call of "test:report"',
+      { error: expect.stringContaining('a Account in the arguments') },
+    ]);
+  });
+});
+
 describe('keyBy values', () => {
   const keyFor = (value: unknown) => keyOf({ keyBy: () => value }, alice);
 

@@ -10,7 +10,7 @@ Shipped to npm and loaded via esm.sh in the browser. Used by developers to build
 
 - MUI (Material UI) components with FrontMCP theming
 - React 18/19 support with TypeScript
-- Content renderers for JSX, MDX, HTML, PDF, CSV
+- Content renderers for JSX, MDX, HTML, PDF, CSV (`ContentView` never chooses the JSX renderer, which runs its content: render with `reactJsxRenderer` directly)
 - MCP bridge hooks for tool communication
 - Client-side only (no Node.js native modules)
 

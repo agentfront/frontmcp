@@ -3866,6 +3866,127 @@ approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
 
 **Automatic fix:** no
 
+## BC2-244: ContentView shows the source of a React component as text
+
+**Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low
+
+In 1.x `registerAllRenderers()` of `@frontmcp/ui/renderer` registers the JSX renderer with the others, and `ContentView` and `renderContent()` render a text they detect as the source of a React component as that component. In 2.0 a component is rendered by a call of the JSX renderer itself, `reactJsxRenderer.render(source)`: `registerAllRenderers()` leaves the renderer out, its `canHandle()` answers `false`, and `ContentView` and `renderContent()` show the source like any other text, as Markdown or HTML, also after `registerRenderer(reactJsxRenderer)`. `getRenderer('jsx')` finds a renderer only when the app registers one. `detectContentType()` still names the kind `jsx`, and a renderer of your own whose `canHandle()` takes the source is chosen as before. In a chart's JSON, a row sets the `fill` of its shape and no other attribute, and in a flow's JSON, `domAttributes` of a node or an edge has no effect. To change: where your app shows a component you wrote from its source, call `reactJsxRenderer.render(source)` in place of `<ContentView content={source} />`. Verify: the component is rendered, and `ContentView` shows other content as before.
+
+**Before:**
+
+```tsx
+// 1.x
+registerAllRenderers();
+const preview = <ContentView content={greetingSource} />; // the component
+```
+
+**After:**
+
+```tsx
+// 2.0
+const preview = reactJsxRenderer.render(greetingSource); // the component
+const text = <ContentView content={greetingSource} />; // its source
+```
+
+**Automatic fix:** no
+
+## BC2-245: A remote app's circuit breaker counts the failures of the remote
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every tool call of a remote app (`App.remote()`) that fails counts for the app's circuit breaker, for its health (`/readyz`) and for the reconnect that follows three failures in a row, whatever the remote answered. In 2.0 the calls count that the remote itself fails: an HTTP 5xx answer, or no answer (a timeout, a lost connection) while the gateway's own check of the remote, a `tools/list`, fails too. A call it answers with another HTTP status, such as 401, 403, 404 or 429, or with a JSON-RPC error, one that runs past `timeout` while the remote works, and one that is not sent because it has no credentials or the remote does not list the tool, fail for their caller alone. A JSON-RPC error is not tried again either, whatever its message says; in 1.x a message with a word such as `timeout` or `network` was. A caller's own session (`remoteAuth` mode `forward` or `mapped`) that the remote ended is opened again by the caller's next call, and the sessions of others stay open. To change: where a monitor or a test waits for `REMOTE_CIRCUIT_OPEN` after refused calls, let the remote answer with a 5xx, or watch the refusals (`REMOTE_AUTH_ERROR`, `REMOTE_TOOL_EXECUTION_ERROR`). Verify: `rg -n "REMOTE_CIRCUIT_OPEN|getCircuitBreakerStatus" -g '!node_modules'` finds no check that refused calls open the circuit.
+
+**Before:**
+
+```typescript
+// 1.x: after 5 calls in a row that the remote answers with HTTP 403, the next call of the app
+{ "isError": true, "_meta": { "code": "REMOTE_CIRCUIT_OPEN" } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the next call reaches the remote; 5 calls in a row that end with HTTP 503 open the circuit
+```
+
+**Automatic fix:** no
+
+## BC2-246: sendElicitationResult answers a failed tool with the tool's own error result
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A client without elicitation answers a tool's question with the `sendElicitationResult` tool, which runs the tool again. In 1.x a tool that then fails is answered with a text of its own, `Error re-invoking <tool>: <message>`. In 2.0 `sendElicitationResult`, and the call that waited for the answer, get the error result that a call of the tool gives when it fails: the same text, `_meta.code` and `errorId`. A custom elicitation store carries that result: `publishFallbackResult()` gets it as `result` beside `success: false`, and `error` is its text. To change: where a client or a test looks for `Error re-invoking`, check `isError` and `_meta.code`. Verify: `rg -n "Error re-invoking" -g '!node_modules'` finds nothing.
+
+**Before:**
+
+```typescript
+// 1.x: the tool asked, got its answer and failed
+{ "isError": true, "content": [{ "type": "text", "text": "Error re-invoking desk.close: The ticket is still open." }] }
+```
+
+**After:**
+
+```typescript
+// 2.0: the error result of any call of the tool
+{
+  "isError": true,
+  "content": [{ "type": "text", "text": "The ticket is still open." }],
+  "_meta": { "code": "TICKET_OPEN", "errorId": "err_4f0c2a9b1d3e5f67", "timestamp": "2026-12-23T10:00:00.000Z" }
+}
+```
+
+**Automatic fix:** no
+
+## BC2-247: Tasks of tasks.runner: 'cli' count in the rate and concurrency limits
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+With `tasks.runner: 'cli'` each task runs in a worker process. In 2.0 the server counts such a run like an inline call and like a task it runs itself: in the tool's `rateLimit` and `concurrency`, in `throttle.defaultRateLimit` and `defaultConcurrency`, and in `throttle.globalConcurrency`, which a production server sets to 20 calls at once per caller. A run that a limit refuses ends its task with the error result of an inline call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT` or `QUEUE_TIMEOUT`): `failed` under 2025-11-25, `completed` with `result.isError` under 2026-07-28. The slot is free again when the worker process ends. `throttle.defaultTimeout` ends a run in a worker, and a tool that the task's tool calls with `this.callTool()` is held to its own limits within the worker, each worker counting for itself. To change: give a tool whose tasks take long its own `timeout`, set `concurrency.queueTimeoutMs` where tasks should wait for a slot, and raise the limits your tasks need. A generated CLI is not affected: it holds neither calls nor tasks to limits. Verify: start one task more than the tool's `maxConcurrent`; it ends with `CONCURRENCY_LIMIT`, or waits with `queueTimeoutMs`.
+
+**Before:**
+
+```ts
+// 1.x: each task of `runner: 'cli'` starts at once
+@Tool({ name: 'export_report', inputSchema: {}, execution: { taskSupport: 'optional' }, concurrency: { maxConcurrent: 1 } })
+// tasks: { runner: 'cli', sqlite: { path: './tasks.sqlite' } }
+```
+
+**After:**
+
+```ts
+// 2.0: `maxConcurrent` holds these tasks too; let a task wait for its slot
+@Tool({
+  name: 'export_report',
+  inputSchema: {},
+  execution: { taskSupport: 'optional' },
+  concurrency: { maxConcurrent: 1, queueTimeoutMs: 600_000 },
+})
+```
+
+**Automatic fix:** no
+
+## BC2-248: The cache keys arguments by value, and leaves a call with a class instance uncached
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+The key of a cached call holds the arguments as the tool's input schema returned them. In 2.0 it holds them by value: plain JSON, bigints, numbers that are not finite, `Date`, `URL`, `Map`, `Set` and typed arrays. A call with anything else in its arguments, such as an instance of your own class, runs uncached, and the plugin warns once per tool. `keyBy` results and `keyByCredential()` are read in the same way. Calls whose arguments hold such values, or an object key that starts with `$`, miss the entries of 1.x once; the keys of plain JSON arguments did not change. To change: have the schema return a plain object and build the instance in `execute()`. Verify: the log has no `CachePlugin does not cache a call of`.
+
+**Before:**
+
+```ts
+// 1.x: an instance of your own class in the arguments of a cached tool
+const inputSchema = { price: z.string().transform((text) => new Money(text)) };
+```
+
+**After:**
+
+```ts
+// 2.0: a plain object is cached; the tool builds the instance
+const inputSchema = { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) };
+```
+
+**Automatic fix:** no
+
 ## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

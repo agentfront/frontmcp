@@ -242,17 +242,17 @@ Find the entries of an area:
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256                                                                                                                                                                                                                                           |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                          |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                                                                                                                                                 |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                                                                                                                                         |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246                                                                                                                                                                                                                |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263                                                                                                                                                                                                                                           |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260                                                                                                                                                                                                                |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                                                                                                               |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247                                                                                                                                                                                                                                                                      |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255                                                                                                                                                                                              |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                                                                                               |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-250, BC2-251, BC2-252, BC2-257                                                                                                                                                                                                                                           |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257                                                                                                                                                                                                                                  |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                               |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                                                                                             |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                                                                                                 |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-244, BC2-316                                                                                                                                                                                                                                                    |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248                                                                                                                                        |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                    |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-253                                                                                                                                                                                                                                                                                                          |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                                |
@@ -2958,6 +2958,113 @@ same issuer and subject are one caller at every app.
 
 **Verify:** a user approves a tool once and is not asked again, and the `userId` of the approval's webhook starts with
 `issuer-principal:`.
+
+#### BC2-244: ContentView shows the source of a React component as text
+
+**Package:** `@frontmcp/ui` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-244-contentview-shows-the-source-of-a-react-component-as-text)
+
+**Applies when:** the app shows React components from their source with `@frontmcp/ui/renderer`:
+`rg -n "registerAllRenderers|[rR]eactJsxRenderer|getRenderer\(" -g '!node_modules'`, and one of the texts it gives `ContentView` or
+`renderContent()` is the source of a component you wrote. Also when a chart's JSON styles single rows with more than `fill`, or a
+flow's JSON uses `domAttributes`.
+
+**Change:** render that component with the JSX renderer itself:
+
+```tsx
+import { ContentView, reactJsxRenderer } from '@frontmcp/ui/renderer';
+
+const preview = isComponent ? reactJsxRenderer.render(source) : <ContentView content={source} />;
+```
+
+`isComponent` is what your app knows about the text, such as the file it comes from, not what the text looks like. Style a row
+of a chart with `fill`, and a node or an edge of a flow with `style`.
+
+**Verify:** the component is rendered, and `ContentView` shows other content as before.
+
+#### BC2-245: A remote app's circuit breaker counts the failures of the remote
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-245-a-remote-apps-circuit-breaker-counts-the-failures-of-the-remote)
+
+**Applies when:** the server has remote apps (`App.remote()`), and a monitor, a test or your code waits for their circuit breaker to open:
+`rg -n "REMOTE_CIRCUIT_OPEN|getCircuitBreakerStatus|resetCircuitBreaker" -g '!node_modules'`.
+
+**Change:** nothing for most servers. HTTP 5xx answers open the circuit and mark the remote unhealthy, and so do calls without an
+answer (a timeout, a lost connection) while the remote fails the gateway's own check too. A call the remote refuses (HTTP 401,
+403, 404, 429, a JSON-RPC error), and one that runs past `timeout` while the remote works, fail for their caller alone. In a test,
+let the remote fail:
+
+```typescript
+// 5 in a row open the circuit
+remote.answerWith(new Response(null, { status: 503 }));
+```
+
+Watch refused calls by their own codes, `REMOTE_AUTH_ERROR` and `REMOTE_TOOL_EXECUTION_ERROR`.
+
+**Verify:** five calls the remote answers with HTTP 403 leave the app's other tools callable, and `/readyz` stays 200.
+
+#### BC2-246: sendElicitationResult answers a failed tool with the tool's own error result
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-246-sendelicitationresult-answers-a-failed-tool-with-the-tools-own-error-result)
+
+**Applies when:** tools ask with `this.elicit()`, clients without elicitation use them, and a client, a prompt or a test reads the error text:
+`rg -n "Error re-invoking" -g '!node_modules'`.
+
+**Change:** a tool that fails after its question was answered now gives the error result of any call of the tool. Check the code in
+place of the text:
+
+```typescript
+expect(result.isError).toBe(true);
+expect(result._meta?.code).toBe('TICKET_OPEN');
+```
+
+**Verify:** a tool that throws after `this.elicit()` answers `sendElicitationResult` with its own message and code.
+
+#### BC2-247: Tasks of tasks.runner: 'cli' count in the rate and concurrency limits
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-247-tasks-of-tasksrunner-cli-count-in-the-rate-and-concurrency-limits)
+
+**Applies when:** a server runs its tasks in worker processes and sets limits:
+`rg -n "runner: 'cli'" -g '!node_modules'` and `rg -n "rateLimit|concurrency|throttle" -g '!node_modules'`.
+
+**Change:** raise the limits that long-running tasks need, or let them wait for a slot:
+
+```typescript
+@Tool({
+  name: 'export_report',
+  inputSchema: {},
+  execution: { taskSupport: 'optional' },
+  concurrency: { maxConcurrent: 1, queueTimeoutMs: 600_000 },
+  timeout: { executeMs: 900_000 },
+})
+```
+
+**Verify:** a task past `maxConcurrent` waits up to `queueTimeoutMs`, then ends with the error result `QUEUE_TIMEOUT`: `failed` under
+2025-11-25, `completed` with `result.isError` under 2026-07-28.
+
+#### BC2-248: The cache keys arguments by value, and leaves a call with a class instance uncached
+
+**Package:** `@frontmcp/plugin-cache` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-248-the-cache-keys-arguments-by-value-and-leaves-a-call-with-a-class-instance-uncached)
+
+**Applies when:** a cached tool's input schema returns instances of your own classes:
+`rg -n "\.transform\(" -g '!node_modules'` in the tools with `cache`.
+
+**Change:** return plain values from the schema and build the instance in the tool:
+
+```typescript
+@Tool({
+  name: 'quote',
+  inputSchema: { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) },
+  cache: true,
+})
+class QuoteTool extends ToolContext {
+  async execute({ price }: { price: { amount: string; currency: string } }) {
+    return quoteFor(new Money(price.amount, price.currency));
+  }
+}
+```
+
+**Verify:** a second call with the same arguments is served from the cache, and the log has no
+`CachePlugin does not cache a call of`.
 
 #### BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
 

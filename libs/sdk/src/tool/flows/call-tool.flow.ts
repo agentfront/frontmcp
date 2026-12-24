@@ -1,6 +1,6 @@
 // tools/flows/call-tool.flow.ts
 import { AuthorityDeniedError, resolveRequiredScopes } from '@frontmcp/auth';
-import { ExecutionTimeoutError, withTimeout, type SemaphoreTicket } from '@frontmcp/guard';
+import { ExecutionTimeoutError, withTimeout, type GuardManager, type SemaphoreTicket } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
 import type { ToolResponseContent } from '@frontmcp/uipack/adapters';
@@ -46,7 +46,6 @@ import {
   FlowBase,
   FlowControl,
   FlowHooksOf,
-  GLOBAL_RATE_LIMIT_CHECKED,
   IDEMPOTENCY_REPLAY_META,
   isOrchestratedMode,
   resolveAllowNonFinite,
@@ -86,7 +85,6 @@ import {
   InvalidRequestParamsError,
   isClientFacingError,
   MissingClientCapabilityError,
-  RateLimitError,
   StaleToolListError,
   TaskAugmentationNotSupportedError,
   TaskAugmentationRequiredError,
@@ -110,7 +108,7 @@ import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
 import { generateTaskId } from '../../task/helpers/task-id';
 import { TaskNotifier } from '../../task/helpers/task-notifier';
-import { isTaskRunContext } from '../../task/helpers/task-run-context';
+import { isAdmittedTaskRun, isTaskRunContext } from '../../task/helpers/task-run-context';
 import { taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
@@ -129,6 +127,7 @@ import {
   type IdempotentRefusal,
 } from '../idempotency/idempotent-call';
 import { listedSurfaceOf } from '../tool-call-gate';
+import { takeRateLimits } from '../tool-limits.utils';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResultAsync } from '../tool.utils';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
@@ -843,7 +842,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       );
     }
     try {
-      await runner.run(record, { cleanedRequestParams: cleanedParams, ctx: this.input.ctx });
+      await runner.run(record, { cleanedRequestParams: cleanedParams, ctx: this.input.ctx, tool });
     } catch (err) {
       this.logger.error('createTaskIfRequested: runner.run threw', {
         taskId,
@@ -1298,37 +1297,15 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   async acquireQuota() {
     this.logger.verbose('acquireQuota:start');
 
-    const manager = this.scope.rateLimitManager;
+    const manager = this.limitsOfRun();
     if (!manager) {
       this.state.toolContext?.mark('acquireQuota');
       this.logger.verbose('acquireQuota:done (no rate limit manager)');
       return;
     }
 
-    const { tool } = this.state.required;
-    const context = this.tryGetContext();
-    const partitionCtx = buildPartitionContext(context);
-
-    // Check global rate limit first, unless http:request already counted this request
-    if (!context?.has(GLOBAL_RATE_LIMIT_CHECKED)) {
-      const globalResult = await manager.checkGlobalRateLimit(partitionCtx);
-      if (!globalResult.allowed) {
-        this.logger.warn('acquireQuota: global rate limit exceeded', {
-          retryAfterMs: globalResult.retryAfterMs,
-        });
-        throw new RateLimitError(Math.ceil((globalResult.retryAfterMs ?? 60_000) / 1000));
-      }
-    }
-
-    // Check per-tool rate limit
-    const result = await manager.checkRateLimit(tool.metadata.name, tool.metadata.rateLimit, partitionCtx);
-    if (!result.allowed) {
-      this.logger.warn('acquireQuota: tool rate limit exceeded', {
-        tool: tool.metadata.name,
-        retryAfterMs: result.retryAfterMs,
-      });
-      throw new RateLimitError(Math.ceil((result.retryAfterMs ?? 60_000) / 1000));
-    }
+    const { name: toolName, rateLimit } = this.state.required.tool.metadata;
+    await takeRateLimits(manager, toolName, rateLimit, this.tryGetContext(), this.logger);
 
     this.state.toolContext?.mark('acquireQuota');
     this.logger.verbose('acquireQuota:done');
@@ -1338,7 +1315,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   async acquireSemaphore() {
     this.logger.verbose('acquireSemaphore:start');
 
-    const manager = this.scope.rateLimitManager;
+    const manager = this.limitsOfRun();
     if (!manager) {
       this.state.toolContext?.mark('acquireSemaphore');
       this.logger.verbose('acquireSemaphore:done (no rate limit manager)');
@@ -2316,6 +2293,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   /** Whether this is the task runner's own run of a task-augmented call, which was checked when it created the task. */
   isTaskRun(): boolean {
     return isTaskRunContext(this.input.ctx);
+  }
+
+  /** The limits this run takes its place in: none in a task worker, whose server took the place of the task's call. */
+  private limitsOfRun(): GuardManager | undefined {
+    return isAdmittedTaskRun(this.input.ctx) ? undefined : this.scope.rateLimitManager;
   }
 
   /** Whether a client called the tool, rather than a tool, agent or job in process (`this.callTool()`). */

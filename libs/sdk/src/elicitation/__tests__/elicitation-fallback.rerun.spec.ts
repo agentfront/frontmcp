@@ -5,6 +5,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { Agent, AgentContext, App, LogLevel, Tool, ToolContext } from '../../common';
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct';
+import { ToolError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
 /**
@@ -29,6 +30,18 @@ class CloseTicketTool extends ToolContext {
   }
 }
 
+const FAILURES = ['refused', 'broken'] as const;
+
+/** Fails in the same way whether it asks first or not. */
+@Tool({ name: 'archive_ticket', inputSchema: { ask: z.boolean(), failure: z.enum(FAILURES) } })
+class ArchiveTicketTool extends ToolContext {
+  async execute({ ask, failure }: { ask: boolean; failure: (typeof FAILURES)[number] }): Promise<string> {
+    if (ask) await this.elicit('Archive the ticket?', z.object({ confirm: z.boolean() }));
+    if (failure === 'refused') throw new ToolError('The ticket is still open.', { code: 'TICKET_OPEN' });
+    throw new Error('disk full');
+  }
+}
+
 @Agent({
   name: 'triage',
   inputSchema: { ticketId: z.string() },
@@ -47,7 +60,7 @@ class TriageAgent extends AgentContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CloseTicketTool], agents: [TriageAgent] })
+@App({ id: 'desk', name: 'Desk', tools: [CloseTicketTool, ArchiveTicketTool], agents: [TriageAgent] })
 class DeskApp {}
 
 const config = {
@@ -61,7 +74,7 @@ interface ToolResultShape {
   isError?: boolean;
   content?: Array<{ type: string; text?: string }>;
   structuredContent?: Record<string, unknown>;
-  _meta?: { elicitationPending?: { elicitId: string } };
+  _meta?: { code?: string; errorId?: string; elicitationPending?: { elicitId: string } };
 }
 
 async function callTool(
@@ -106,6 +119,32 @@ describe('the elicitation fallback, answered by its owner through createDirect()
     const answered = await askAndAnswer(server, 'invoke_triage', { ticketId: 'T-1' });
 
     expect(answered).toMatchObject({ structuredContent: { escalated: true } });
+  });
+});
+
+describe('the elicitation fallback of a tool that fails after the answer', () => {
+  let server: DirectMcpServer;
+
+  beforeEach(async () => {
+    server = await FrontMcpInstance.createDirect(config);
+  });
+
+  afterEach(async () => {
+    await server.dispose();
+  });
+
+  it.each([
+    ['refused', 'TICKET_OPEN'],
+    ['broken', 'TOOL_EXECUTION_ERROR'],
+  ] as const)('answers a %s call as the tool answers one that asks nothing', async (failure, code) => {
+    const nour: DirectAuthContext = { user: { sub: 'nour' } };
+    const inline = await callTool(server, 'archive_ticket', { ask: false, failure }, nour);
+    const answered = await askAndAnswer(server, 'archive_ticket', { ask: true, failure });
+
+    expect(answered).toEqual({
+      ...(inline as ToolResultShape),
+      _meta: expect.objectContaining({ code, errorId: expect.any(String) }),
+    });
   });
 });
 

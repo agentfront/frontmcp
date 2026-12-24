@@ -128,6 +128,12 @@ class ExpensiveQueryTool extends ToolContext {
 
 A tool's own `rateLimit` and `concurrency` are enforced without a `throttle` option, as are those of an agent, of the tools declared inside an `@Agent` and of its nested agents. `throttle.enabled: false` turns every guard off, including these, but not the auth option `publicAccess.rateLimit`, which still counts anonymous calls on `throttle.storage`.
 
+## Background Tasks
+
+A call that runs as a task counts in the same limits as an inline call, whichever `tasks.runner` runs it: the tool's `rateLimit` and `concurrency`, the `throttle` defaults and `globalConcurrency`. A run that a limit refuses ends its task with the error result of an inline call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT`, `QUEUE_TIMEOUT`): `failed` under 2025-11-25, `completed` with `result.isError` under 2026-07-28.
+
+With `tasks.runner: 'cli'` the server takes the run's place in the limits before it starts the worker process, and frees the concurrency slot when that process ends. A worker goes on when its server stops: a server started again counts it only on a shared `throttle.storage`, for up to 5 minutes. `throttle.defaultTimeout` applies in the worker. A tool that the task's tool calls with `this.callTool()` is held to its own limits within that worker, counted in the worker's memory and not in `throttle.storage`. A generated CLI holds neither calls nor tasks to limits.
+
 ## `ipFilter` is enforced on every HTTP route
 
 `allowList`, `denyList` and `defaultAction` are checked by the `checkIpFilter` stage that starts

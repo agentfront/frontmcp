@@ -57,7 +57,7 @@ class HelpDeskApp {}
 export default class Server {}
 ```
 
-The `cli` task runner starts detached worker processes, so it needs a store they share: `tasks.sqlite`, a top-level `sqlite`, or `tasks.redis`.
+The `cli` task runner starts detached worker processes, so it needs a store they share: `tasks.sqlite`, a top-level `sqlite`, or `tasks.redis`. Its tasks count in the tools' `rateLimit` and `concurrency` and in the server's `throttle`, as inline calls do.
 
 ### Using a store directly
 
