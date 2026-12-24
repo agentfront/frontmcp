@@ -313,9 +313,11 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   `allow` is the answer, and the run stays paused.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
-  holds the script, the results and clock and random values of the calls before the paused one, and the approvals a
-  person gave that no call it keeps used, encrypted with the record, to run it again; the script's SHA-256 must be the
-  record's `scriptHash`. No other record keeps them.
+  holds the script, the results and clock and random values of the calls before the paused one, the arguments of those
+  to tools with `authorities`, and the approvals a person gave that no call it keeps used, encrypted with the record, to
+  run it again; the script's SHA-256 must be the record's `scriptHash`. No other run record keeps them, that of a
+  cancelled run neither. The answer kept for a repeated request has arguments too: see
+  [Several calls in one request](#several-calls-in-one-request).
 - **Its call-phase hooks.** A replayed call is not reviewed again and does not go through the budgets again: a call
   that reached its tool is allowed, and a refusal the script caught (`needs_changes`, `denied`) is given again. A
   `needs_approval` is never answered from a record. The paused call is asked live, with its corrected arguments. Before
@@ -339,7 +341,10 @@ first:
 - **The resume.** It answers every recorded call from the record, matched by position, tool and arguments, and runs
   only the paused call live: a `parallel()` of five calls whose third needed approval resolves, once a person approved
   it, to the same five results in the same order, and only the third call runs. Each call keeps the idempotency key of
-  its position (`this.idempotencyKey`), so the paused call gets the same key it would have had.
+  its position (`this.idempotencyKey`), so the paused call gets the same key it would have had. A resumed run that
+  stops at another call pauses again once its script made every recorded call again. One that left a recorded call out
+  (its script took another branch) is not paused again: once a tool with effects ran, nobody is asked for an approval it
+  needs, and the answer says which calls already ran.
 - **Several calls stop.** The run pauses at the first of them in call order. A `needs_approval` goes first, since
   Enclave stops the run there: another call's answer the script never got is moot, and its call did not run. A
   resume asks those calls again, live, so the next resume may pause at the next call that needs approval: one
@@ -597,7 +602,10 @@ A run that cannot pause (without `runs.resume`, without an owner, on a runtime t
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
 without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
 finding (`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it
-in a script of their own. No approval is asked for, by elicitation either.
+in a script of their own. No approval is asked for, by elicitation either. When only tools with `readOnlyHint` ran,
+a person is asked on protocol 2026-07-28, where the client's retry runs the script again. On an earlier protocol the
+answer would come too late for the run, so nobody is asked: it waits for the Approval plugin (`needs_approval`), or is
+`denied` without it, saying which calls already ran.
 
 ### Approvals
 
@@ -683,8 +691,9 @@ request, whether they are made at once or in turn, also when another tool calls 
   not run again: it answers what it answered then, unless the caller may no longer call one of the tools the script (or
   `codecall.invoke`) called. Those are the ones judged again, not the tools that such a tool called through CodeCall in
   its turn. The answer is kept in `review.storage` (or
-  `budgets.storage`), encrypted for the caller under `MCP_CODECALL_SECRET` (or `MCP_SESSION_SECRET` /
-  `MCP_SERVER_SECRET`), which instances that share the store need to share too, and for as long as the approval counts.
+  `budgets.storage`), with the arguments of those calls to tools with `authorities`, which are judged with them, and
+  encrypted for the caller under `MCP_CODECALL_SECRET` (or `MCP_SESSION_SECRET` / `MCP_SERVER_SECRET`), which instances
+  that share the store need to share too, and for as long as the approval counts.
   The server warns when it starts if none of these is set and the store is not in memory.
 - At most `runs.maxRecordsPerOwner` requests of one owner wait for a person's answer or keep one of a call within 24
   hours, counted with the 24 hours before: windows are fixed, so a request counts for up to 48 hours. A request takes

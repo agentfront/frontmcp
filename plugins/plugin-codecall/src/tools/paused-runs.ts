@@ -2,6 +2,7 @@ import { PublicMcpError } from '@frontmcp/sdk';
 
 import { journalMetadataOf } from '../runs/run-journal';
 import type { CodeCallPausedRunRecord, CodeCallRunCaller, CodeCallRunStore } from '../runs/run-record.store';
+import type { CodeCallRunRecord } from '../runs/run-record.types';
 
 /** A run the caller cannot read: it expired, was never kept, or is another caller's. */
 export function runNotFoundError(runId: string): PublicMcpError {
@@ -197,6 +198,15 @@ export async function readPausedRun(
   throw runNotPausedError(runId, record.status);
 }
 
+/**
+ * The record of a run that is no longer paused: without the pause and what a resume replays, the results and arguments
+ * of its calls and what its script read.
+ */
+export function unpausedRunOf(run: CodeCallPausedRunRecord): CodeCallRunRecord {
+  const { pause: _pause, clock: _clock, random: _random, outputs: _outputs, ...rest } = run;
+  return { ...rest, journal: journalMetadataOf(run.journal) };
+}
+
 /** A claim on a paused run's pause: how long it holds, and how to give it back with the run kept paused. */
 export interface PauseClaim {
   /** Seconds the claim holds: what is left of the pause, and the time the resumed run may take. */
@@ -240,9 +250,8 @@ export async function claimPausedRun(
     await release();
     throw runNotFoundError(run.runId);
   }
-  const resuming = { ...run, status: 'resuming' as const, journal: journalMetadataOf(run.journal), pause: undefined };
   try {
-    await runs.keep(caller, { ...resuming, clock: undefined, random: undefined, outputs: undefined }, ttlSeconds);
+    await runs.keep(caller, { ...unpausedRunOf(run), status: 'resuming' }, ttlSeconds);
   } catch (error: unknown) {
     await keepPaused().catch(() => undefined);
     throw error;

@@ -4,7 +4,7 @@ import type { CodeCallVmEnvironment } from '../codecall.symbol';
 import { currentKeptValueCallName } from '../kept-values/kept-value-script';
 import type { CodeCallReplayedCall } from '../services/runtime/runtime.types';
 import type { ScriptToolCall } from './call-idempotency-key';
-import { isRefusedBeforeTool, markReachedTool } from './call-stage';
+import { isRefusedBeforeTool, markToolReached } from './call-stage';
 import { argumentsHashOf, journalToolNameOf, reachedTool, type RunJournal } from './run-journal';
 import type { CodeCallJournalEntry, CodeCallPendingCall, CodeCallRunRecord } from './run-record.types';
 
@@ -284,7 +284,7 @@ export class RunReplay {
     }
     if (entry.outcome === 'success') return Promise.resolve(entry.result);
     const error = Object.freeze({ ...entry.error, toolName: entry.tool });
-    return Promise.reject(reachedTool(entry) ? markReachedTool(error) : error);
+    return Promise.reject(markToolReached(error, reachedTool(entry)));
   }
 
   /** Records that the live call at `callIndex` failed with `error`, and whether it was refused before its tool ran. */

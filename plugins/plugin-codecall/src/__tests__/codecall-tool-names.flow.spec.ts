@@ -143,9 +143,10 @@ describe('CodeCall: the tool a name reaches', () => {
 
     expect(await call(client, 'daily_report', {})).toEqual({ ranBy: 'ops', ran: 'weekly_report' });
     expect(await runScript(client, script)).toEqual([false, 'weekly_report']);
-    await expect(client.callTool('codecall.invoke', { tool: 'daily_report', input: {} })).rejects.toThrow(
-      'Tool "daily_report" not found',
-    );
+    expect(await client.callTool('codecall.invoke', { tool: 'daily_report', input: {} })).toMatchObject({
+      content: [{ text: expect.stringMatching(/^Tool "daily_report" is not available\./) }],
+      isError: true,
+    });
   });
 });
 
