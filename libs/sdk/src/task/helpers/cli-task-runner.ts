@@ -67,7 +67,7 @@ export class CliTaskRunner implements TaskRunner {
     const place = this.deps.takeLimits?.(record, context);
     // Not awaited: the call that created the task is answered at once, also while its run waits for a slot
     if (place) void this.runInPlace(record, place);
-    else await this.recordWorker(record, this.spawnWorker(record));
+    else await this.recordOrWatch(record, this.spawnWorker(record));
   }
 
   /** Runs the task once it has its place in the server's limits, which it keeps until its worker ended. */
@@ -87,16 +87,7 @@ export class CliTaskRunner implements TaskRunner {
         if (child) child.once('exit', giveBack).once('error', giveBack);
         else giveBack();
       }
-      if (!child) return;
-      // The task runs from here on: its worker writes how it ended, also when the store fails now
-      const worker = child;
-      await this.recordWorker(record, worker).catch((error: unknown) => {
-        this.deps.logger?.warn('[CliTaskRunner] failed to record the worker', { taskId: record.taskId, error });
-        // Nobody else finds out that a worker without a record ended
-        const failUnended = () => void this.failUnended(record);
-        if (worker.exitCode !== null || worker.signalCode !== null) failUnended();
-        else worker.once('exit', failUnended);
-      });
+      if (child) await this.recordOrWatch(record, child);
     } catch (error) {
       await this.markFailed(record, error);
     }
@@ -138,6 +129,21 @@ export class CliTaskRunner implements TaskRunner {
     // Let the parent exit independently of the child.
     child.unref();
     return child;
+  }
+
+  /**
+   * Records the worker of the task, which runs from here on: the worker writes how it ended, also when the store fails
+   * now. One without a record is watched, since nobody else finds out that it ended.
+   */
+  private async recordOrWatch(record: TaskRecord, worker: OwnedProcess['child']): Promise<void> {
+    try {
+      await this.recordWorker(record, worker);
+    } catch (error: unknown) {
+      this.deps.logger?.warn('[CliTaskRunner] failed to record the worker', { taskId: record.taskId, error });
+      const failUnended = () => void this.failUnended(record);
+      if (worker.exitCode !== null || worker.signalCode !== null) failUnended();
+      else worker.once('exit', failUnended);
+    }
   }
 
   private async recordWorker(record: TaskRecord, child: OwnedProcess['child']): Promise<void> {
