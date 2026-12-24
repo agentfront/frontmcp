@@ -36,6 +36,7 @@ import { buildRemoteConnectRequest, mcpClientServiceOf } from '../../remote-mcp/
 import ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../../skill/skill.registry';
 import ToolRegistry from '../../tool/tool.registry';
+import { remoteUrlForLog } from '../../utils/remote-url';
 import { appIdOf } from '../app.utils';
 import { EmptyAdapterRegistry, EmptyPluginRegistry, EmptySkillRegistry } from './empty-app-registries';
 
@@ -131,7 +132,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
 
   protected async initialize(): Promise<void> {
     const logger = this.scopeProviders.getActiveScope().logger;
-    logger.info(`Initializing remote app: ${this.id} (${this.metadata.url})`);
+    logger.info(`Initializing remote app: ${this.id} (${remoteUrlForLog(this.metadata.url)})`);
 
     try {
       // Wait for registries to be ready

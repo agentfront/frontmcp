@@ -20,6 +20,8 @@ export type IssuedDownloadTarget = FileTargetLocation & {
 export interface UploadTargetRequest {
   /** A random staging key FrontMCP chose for this one file of this one call. */
   key: string;
+  /** An opaque key of the caller, the same on all of their calls, so that a storage can share its room between callers. */
+  caller: string;
   /** The declared size: the target must refuse more bytes, and FrontMCP refuses fewer. */
   size: number;
   mimeType: string;
@@ -31,6 +33,8 @@ export interface UploadTargetRequest {
 
 export interface DownloadTargetRequest {
   key: string;
+  /** As in {@link UploadTargetRequest}. */
+  caller: string;
   name?: string;
   mimeType: string;
   bytes: Uint8Array;

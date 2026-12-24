@@ -150,6 +150,17 @@ export class SessionRateLimiter {
   }
 
   /**
+   * Take back the newest recorded request of a key, such as an attempt that succeeded where only failures count.
+   *
+   * @param key - Identifier for rate limiting
+   */
+  giveBack(key: string): void {
+    const timestamps = this.requests.get(key);
+    timestamps?.pop();
+    if (timestamps?.length === 0) this.requests.delete(key);
+  }
+
+  /**
    * Reset rate limit for a specific key.
    * Useful for testing or after successful authentication.
    *

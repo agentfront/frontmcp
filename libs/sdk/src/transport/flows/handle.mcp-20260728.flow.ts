@@ -15,6 +15,7 @@
  * @see https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
  */
 import { isAnonymousSubject } from '@frontmcp/auth';
+import { resolvePartitionKey } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_META,
@@ -26,6 +27,7 @@ import { captureRequest } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
+  buildPartitionContext,
   Flow,
   FlowBase,
   FlowHooksOf,
@@ -39,12 +41,13 @@ import {
   type StdioRequestOrigin,
 } from '../../common';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
-import { HttpMethodNotAllowedError } from '../../errors';
+import { HttpMethodNotAllowedError, QuotaExceededError } from '../../errors';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
 import {
+  countListenStream,
   createSubscriptionStream,
   declaresProtocol20260728,
   dispatch20260728,
@@ -429,11 +432,22 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     if (stdioSignal?.aborted) abort();
     else stdioSignal?.addEventListener('abort', abort, { once: true });
 
+    const channels = await this.listenedChannels(
+      (body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta,
+    );
+    const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
+    const stopCounting = countListenStream(this.scope, listener);
+    if (!stopCounting) {
+      const failure = new QuotaExceededError('subscriptions/listen stream');
+      this.respond(mcpRefusal(failure, { id: subscriptionId.data, logger: this.log }));
+      return;
+    }
+
     const { acknowledged, stream } = createSubscriptionStream({
       scope: this.scope as unknown as Scope,
       subscriptionId: subscriptionId.data,
       requested,
-      channels: await this.listenedChannels((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta),
+      channels,
       caller: sessionCallerOf(listenerAuthInfo),
       signal: controller.signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
@@ -444,6 +458,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         ),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
+      onEnd: stopCounting,
     });
 
     this.log.info('handleSubscriptions: stream opened', {

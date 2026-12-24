@@ -1,6 +1,6 @@
 import { EsmCacheError, EsmManifestInvalidError, EsmPackageLoadError } from '../../errors/esm.errors';
 import type { EsmCacheEntry, EsmCacheManager } from '../esm-cache';
-import { normalizeEsmExport } from '../esm-manifest';
+import { normalizeEsmExport, optionsNotLoaded } from '../esm-manifest';
 import { EsmModuleLoader } from '../esm-module-loader';
 import { VersionResolver } from '../version-resolver';
 
@@ -10,6 +10,7 @@ jest.mock('../version-resolver');
 // Mock esm-manifest
 jest.mock('../esm-manifest', () => ({
   normalizeEsmExport: jest.fn((mod: unknown) => mod),
+  optionsNotLoaded: jest.fn(() => []),
 }));
 
 // Mock node:url
@@ -194,7 +195,7 @@ describe('EsmModuleLoader', () => {
       expect(result.resolvedVersion).toBe('1.2.0');
       expect(mockCache.put).toHaveBeenCalledWith(
         '@acme/tools',
-        '1.2.0',
+        expect.stringMatching(/^1\.2\.0\+[0-9a-f]{16}$/),
         bundleContent,
         expect.stringContaining('@acme/tools@1.2.0'),
         '"abc"',
@@ -401,10 +402,48 @@ describe('EsmModuleLoader', () => {
       const fetchMock = (globalThis as unknown as { fetch: jest.Mock }).fetch;
       expect(fetchMock.mock.calls[0][0]).toBe('https://esm.sh/@acme/tools@1.2.0?bundle&external=zod');
       const [, cacheVersion, content] = mockCache.put.mock.calls[0];
-      expect(cacheVersion).toMatch(/^1\.2\.0\+import-map\.[0-9a-f]{12}$/);
+      expect(cacheVersion).toMatch(/^1\.2\.0\+[0-9a-f]{16}$/);
       expect(mockCache.get).toHaveBeenCalledWith('@acme/tools', cacheVersion);
       expect(content).toBe('import{z}from"https://cdn.example.com/zod.mjs";export default {}');
       expect(result.resolvedVersion).toBe('1.2.0');
+    });
+  });
+
+  describe('load() from one server or another, and of a package that declares more than entries', () => {
+    const load = async (options: Partial<ConstructorParameters<typeof EsmModuleLoader>[0]>) => {
+      mockResolve.mockResolvedValue({ resolvedVersion: '1.2.0', availableVersions: ['1.2.0'] });
+      mockCache.put.mockClear();
+      const bundlePath = '/tmp/cache/bundle.mjs';
+      mockCache.put.mockResolvedValue({ bundlePath } as EsmCacheEntry);
+      jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('export default {}'));
+      const from = new EsmModuleLoader({ cache: mockCache, ...options });
+      jest.spyOn(from as unknown as { importFromPath(): Promise<unknown> }, 'importFromPath').mockResolvedValue({});
+      await from.load(specifier);
+      return mockCache.put.mock.calls[0][1];
+    };
+
+    it('caches a version once per server it is downloaded from', async () => {
+      const urls = [undefined, 'http://127.0.0.1:4873', 'http://127.0.0.1:4874'];
+      const cachedUnder: string[] = [];
+      for (const esmBaseUrl of urls) cachedUnder.push(await load({ esmBaseUrl }));
+
+      expect(new Set(cachedUnder).size).toBe(3);
+      expect(await load({ esmBaseUrl: urls[1] })).toBe(cachedUnder[1]);
+    });
+
+    it('logs a warning that names what the package declares and a loaded package does not apply', async () => {
+      const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+      (optionsNotLoaded as jest.Mock).mockReturnValueOnce(['plugins', 'throttle']);
+
+      await load({ logger: logger as never });
+      await load({ logger: logger as never });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'The package @acme/tools declares plugins, throttle, which a loaded package does not apply',
+        ),
+      );
     });
   });
 

@@ -54,6 +54,8 @@ export interface SubscriptionStreamOptions {
   keepAliveMs?: number;
   /** When the caller's credentials expire, in epoch milliseconds: the stream sends nothing after it and ends then. */
   endsAt?: number;
+  /** Called once when the stream ends, whichever side ends it. */
+  onEnd?: () => void;
 }
 
 /**
@@ -134,7 +136,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
     if (announcesListChangeNow(scope, kind)) push(`notifications/${kind}/list_changed`);
   };
 
-  const unsubscribes: Array<() => void> = [];
+  const unsubscribes: Array<() => void> = options.onEnd ? [options.onEnd] : [];
 
   if (acknowledged.toolsListChanged) {
     unsubscribes.push(scope.tools.subscribe({}, () => pushListChanged('tools')));

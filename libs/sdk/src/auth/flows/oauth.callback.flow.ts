@@ -531,7 +531,21 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // stash custom claims for the minted token. On
     // failure, re-render the login page with the error instead of proceeding.
     if (authenticateFn && !skipsSignIn && !verifiedLogin) {
+      const retryAfter = localAuth.countAttempt?.('sign-in');
+      if (retryAfter !== undefined) {
+        this.logger.warn(
+          'Too many failed sign-ins from one address: the sign-in is refused. ' +
+            'Behind a proxy, users share its address unless FRONTMCP_TRUST_PROXY=1 is set.',
+        );
+        const page = this.htmlPage(
+          this.renderErrorPage('access_denied', 'Too many failed sign-ins. Try again in a few minutes.'),
+          429,
+        );
+        this.respond({ ...page, headers: { ...page.headers, 'Retry-After': String(retryAfter) } });
+        return;
+      }
       const result = await this.runAuthenticate(authenticateFn, loginFields ?? {}, pendingAuth);
+      if (result.ok) localAuth.attemptSucceeded?.('sign-in');
       if (!result.ok && answersSteps) {
         const clientName = await resolveClientDisplayName(this.scope, pendingAuth);
         this.respond(renderFederatedStep(this.scope, pendingAuth, { clientName, error: result.message }));

@@ -51,6 +51,7 @@ import {
   resolveUpstreamClient,
   serverSubjectIdentifier,
   SessionCredentialVault,
+  SessionRateLimiter,
   StorageAuthorizationStore,
   StorageConsentStore,
   StorageFederatedAuthSessionStore,
@@ -115,8 +116,10 @@ import {
   computeIssuer,
   computeResource,
   defaultHttpPort,
+  FlowControl,
   FrontMcpAuth,
   getPinnedPublicUrl,
+  httpRespond,
   ProviderScope,
   resourceUriMatches,
   type AuthOptionsInput,
@@ -136,6 +139,7 @@ import {
   type StaticAuthOptions,
 } from '../../common/types/options/auth';
 import { installContextExtensions } from '../../context/context-extension';
+import { requestClientIp } from '../../context/frontmcp-context-storage';
 import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
@@ -547,6 +551,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** Storage adapter backing the persistent stores (kept for disposal). */
   private storageAdapter?: StorageAdapter;
+
+  /** See {@link failedAttempts}: made with the first attempt, so a server nobody signs in at does not load it. */
+  private failedAttemptsImpl?: SessionRateLimiter;
 
   /** Closes each storage this instance opened (persistent, vault, replay guard, secure store), on scope dispose. */
   private readonly storageClosers: Array<() => Promise<void>> = [];
@@ -1496,6 +1503,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Release what this instance started: the in-memory stores' timers and the storage it opened. */
   private async releaseResources(): Promise<void> {
     this.disposeInMemoryStores();
+    this.failedAttemptsImpl?.dispose();
     await Promise.allSettled(this.storageClosers.splice(0).map((close) => close()));
   }
 
@@ -1741,7 +1749,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // secret (timing-safe) — previously the secret was never checked.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
     const client = await this.dcrClientRegistry.load(clientId);
-    if (this.dcrClientRegistry.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
+    if (this.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
       this.logger.warn('Client authentication failed at token endpoint (authorization_code)');
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
@@ -2094,7 +2102,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // refresh token must not be redeemable with just the public client_id.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
     const client = await this.dcrClientRegistry.load(clientId);
-    if (this.dcrClientRegistry.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
+    if (this.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
       this.logger.warn('Client authentication failed at token endpoint (refresh_token)');
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
@@ -2762,6 +2770,49 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return 'error' in declared ? declared : undefined;
   }
 
+  /** The failed sign-ins and client secrets of the last minutes, by kind and address; each instance counts its own. */
+  get failedAttempts(): SessionRateLimiter {
+    return (this.failedAttemptsImpl ??= new SessionRateLimiter({ maxRequests: 50, windowMs: 5 * 60_000 }));
+  }
+
+  /**
+   * Counts an attempt of one kind from the address of the current request as failed, until {@link attemptSucceeded}
+   * takes it back; the seconds to wait, and nothing counted, when too many failed.
+   */
+  countAttempt(kind: string): number | undefined {
+    const { allowed, retryAfterMs = 0 } = this.failedAttempts.check(this.attemptKey(kind));
+    return allowed ? undefined : Math.ceil(retryAfterMs / 1000);
+  }
+
+  attemptSucceeded(kind: string): void {
+    this.failedAttempts.giveBack(this.attemptKey(kind));
+  }
+
+  private attemptKey(kind: string): string {
+    return `${kind}:${requestClientIp() ?? 'unknown'}`;
+  }
+
+  /** Judges a client's secret; answers 429 instead after too many wrong ones for the client from one address. */
+  private verifyClientSecret(clientId: string, secret: string | undefined, client: RegisteredClient | undefined) {
+    const attempt = `client:${clientId}`;
+    const retryAfter = this.countAttempt(attempt);
+    if (retryAfter !== undefined) {
+      this.logger.warn(
+        'Too many failed client authentications from one address: the request is refused. ' +
+          'Behind a proxy, clients share its address unless FRONTMCP_TRUST_PROXY=1 is set.',
+      );
+      FlowControl.respond(
+        httpRespond.json(
+          { error: 'too_many_requests', error_description: 'Too many failed client authentications; retry later.' },
+          { status: 429, headers: { 'Retry-After': String(retryAfter) } },
+        ),
+      );
+    }
+    const verdict = this.dcrClientRegistry.verifyClientSecret(clientId, secret, client);
+    if (verdict !== 'invalid') this.attemptSucceeded(attempt);
+    return verdict;
+  }
+
   /** Whether the request authenticates the client by the method it was registered with: its secret, or its key. */
   private async authenticatesClient(
     client: RegisteredClient,
@@ -2769,7 +2820,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   ): Promise<boolean> {
     const method = client.token_endpoint_auth_method;
     if (method === 'client_secret_basic' || method === 'client_secret_post') {
-      return this.dcrClientRegistry.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
+      return this.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
     }
     const keys = client.jwks;
     if (method !== 'private_key_jwt' || !keys) return false;

@@ -1,4 +1,4 @@
-import { IpFilter } from '@frontmcp/guard';
+import { IpFilter, isIpRule } from '@frontmcp/guard';
 import { classifyIpAddress, type SpecialPurposeIpRange } from '@frontmcp/utils';
 
 import type { FetchEgressOptionsInterface } from '../../common/types/options/outbound-fetch';
@@ -19,12 +19,16 @@ const METADATA_HOSTNAMES = new Set([
 ]);
 
 function normalizedHost(hostname: string): string {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = withoutBrackets(hostname.toLowerCase());
   return host.endsWith('.') ? host.slice(0, -1) : host;
 }
 
+function withoutBrackets(entry: string): string {
+  return entry.replace(/^\[|\]$/g, '');
+}
+
 function isAddressEntry(entry: string): boolean {
-  return classifyIpAddress(entry.split('/')[0].replace(/^\[|\]$/g, '')) !== undefined;
+  return isIpRule(withoutBrackets(entry));
 }
 
 function hostEntryMatches(entry: string, host: string): boolean {
@@ -50,8 +54,8 @@ export class EgressPolicy {
     this.allowedHosts = allow.filter((entry) => !isAddressEntry(entry));
     this.deniedHosts = deny.filter((entry) => !isAddressEntry(entry));
     this.addressRules = new IpFilter({
-      allowList: allow.filter(isAddressEntry).map((entry) => entry.replace(/^\[|\]$/g, '')),
-      denyList: deny.filter(isAddressEntry).map((entry) => entry.replace(/^\[|\]$/g, '')),
+      allowList: allow.filter(isAddressEntry).map(withoutBrackets),
+      denyList: deny.filter(isAddressEntry).map(withoutBrackets),
       defaultAction: 'allow',
     });
     this.deniesAddresses = deny.some(isAddressEntry);
@@ -107,15 +111,19 @@ export class EgressPolicy {
     return this.deniesAddresses ? { kind: 'resolve' } : { kind: 'allowed' };
   }
 
+  /** A `deny` entry of an IPv4 address applies to every IPv6 address that carries it, as NAT64 and 6to4 write one. */
   private denyEntryRefusal(address: string): string | undefined {
-    const listed = this.addressRules.check(address);
-    return listed.reason === 'denylisted' ? `listed in fetch.egress.deny (${listed.matchedRule})` : undefined;
+    const carried = classifyIpAddress(address)?.embeddedIpv4;
+    const listed = [address, carried ?? address]
+      .map((form) => this.addressRules.check(form))
+      .find(({ reason }) => reason === 'denylisted');
+    return listed && `listed in fetch.egress.deny (${listed.matchedRule})`;
   }
 
   private addressRefusal(address: string): string | undefined {
-    const listed = this.addressRules.check(address);
-    if (listed.reason === 'denylisted') return `listed in fetch.egress.deny (${listed.matchedRule})`;
-    if (listed.reason === 'allowlisted') return undefined;
+    const denied = this.denyEntryRefusal(address);
+    if (denied) return denied;
+    if (this.addressRules.check(address).reason === 'allowlisted') return undefined;
     const classification = classifyIpAddress(address);
     if (!classification || classification.range === 'public') return undefined;
     const { range } = classification;

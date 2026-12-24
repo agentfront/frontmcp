@@ -196,6 +196,11 @@ function parseCidr(cidr: string): ParsedCidr {
   return buildCidr(cidr, parsed.value, prefixLen, parsed.isV6);
 }
 
+/** Whether a text is an address or CIDR range a rule can hold; {@link IpFilter} matches no address to any other. */
+export function isIpRule(rule: string): boolean {
+  return parseCidr(rule).valid;
+}
+
 function parsePrefixLength(prefix: string): number | null {
   return PREFIX_LENGTH.test(prefix) ? Number(prefix) : null;
 }

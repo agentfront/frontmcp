@@ -247,8 +247,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +505 and +505: a sign-in keeps the claims of authenticate(), and the key a token is bound to
   // Then +4,372 and +4,368: one rule for the apps a token names, and the registrant of a job
   // Then +679 and +669: the limits a task in a worker process takes its place in
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_531_206 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_538_394 },
+  // Then +826 and +829: limits per caller, checked address lists and the bound of an answer of a remote app
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_532_032 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_539_223 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

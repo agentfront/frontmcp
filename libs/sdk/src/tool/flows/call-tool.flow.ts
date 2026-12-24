@@ -1,6 +1,12 @@
 // tools/flows/call-tool.flow.ts
 import { AuthorityDeniedError, resolveRequiredScopes } from '@frontmcp/auth';
-import { ExecutionTimeoutError, withTimeout, type GuardManager, type SemaphoreTicket } from '@frontmcp/guard';
+import {
+  ExecutionTimeoutError,
+  resolvePartitionKey,
+  withTimeout,
+  type GuardManager,
+  type SemaphoreTicket,
+} from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
 import type { ToolResponseContent } from '@frontmcp/uipack/adapters';
@@ -12,6 +18,7 @@ import {
   isDebug,
   isDevelopment,
   randomUUID,
+  sha256Hex,
 } from '@frontmcp/utils';
 
 import {
@@ -241,6 +248,8 @@ const stateSchema = z.object({
   idempotencyKey: z.string().optional(),
   // The call's files (the files extension), as `resolveFiles` checked them; the tool reads them as `this.files`
   toolFiles: z.custom<CallFiles>().optional(),
+  // Whether `resolveFiles` counted the call against its rate limits, which it does for a call with out-of-band files
+  rateLimitsChecked: z.boolean().optional(),
   // Semaphore ticket for concurrency control (set by acquireSemaphore, used by releaseSemaphore)
   semaphoreTicket: z.any().optional(),
   // Aborts the tool's this.signal: linked to the request's signal, and fired on an execution timeout
@@ -703,7 +712,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       import('../../files/file-arguments.js'),
       import('../../files/files-declaration.js'),
     ]);
-    if (this.state.taskRequest && passesOutOfBandFiles(schema, input.arguments)) {
+    const outOfBand = passesOutOfBandFiles(schema, input.arguments);
+    if (this.state.taskRequest && outOfBand) {
       // A task's run re-dispatches the call without this request's exchange, so uploaded files stay with this request
       if (tool.metadata.execution?.taskSupport === 'required') {
         throw new FileRefusedError(`Tool "${tool.metadata.name}" runs as a task and can't take uploaded files yet`);
@@ -717,9 +727,12 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       declared: declaredFilesOf(ctx),
       exchange: ctx?.mrtrExchange,
       stdio: ctx?.viaStdio === true,
+      caller: sha256Hex(resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()))),
+      countCall: () => this.checkRateLimits(),
       unsafeToRepeat: annotations?.idempotentHint !== true && annotations?.readOnlyHint !== true,
     });
     this.state.set('toolFiles', toolFiles);
+    this.state.set('rateLimitsChecked', outOfBand);
   }
 
   @Stage('createTaskIfRequested')
@@ -1296,19 +1309,18 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   @Stage('acquireQuota')
   async acquireQuota() {
     this.logger.verbose('acquireQuota:start');
+    if (!this.state.rateLimitsChecked) await this.checkRateLimits();
+    this.state.toolContext?.mark('acquireQuota');
+    this.logger.verbose('acquireQuota:done');
+  }
 
+  /** Counts the call against the global and the tool's rate limit, and refuses it past one of them. */
+  private async checkRateLimits(): Promise<void> {
     const manager = this.limitsOfRun();
-    if (!manager) {
-      this.state.toolContext?.mark('acquireQuota');
-      this.logger.verbose('acquireQuota:done (no rate limit manager)');
-      return;
-    }
+    if (!manager) return;
 
     const { name: toolName, rateLimit } = this.state.required.tool.metadata;
     await takeRateLimits(manager, toolName, rateLimit, this.tryGetContext(), this.logger);
-
-    this.state.toolContext?.mark('acquireQuota');
-    this.logger.verbose('acquireQuota:done');
   }
 
   @Stage('acquireSemaphore')

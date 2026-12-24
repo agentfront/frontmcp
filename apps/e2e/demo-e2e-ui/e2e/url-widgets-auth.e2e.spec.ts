@@ -11,7 +11,8 @@ const SERVER_COMMAND = 'npx tsx apps/e2e/demo-e2e-ui/src/main-auth.ts';
 async function expectPublicWidgetRoute(server: TestServer): Promise<void> {
   const response = await fetch(`${server.info.baseUrl}/widgets/forecast`);
   expect(response.status).toBe(200);
-  expect(response.headers.get('content-security-policy')).toBe('frame-ancestors *');
+  // Any host may frame it, and opened by itself the page has an origin of its own
+  expect(response.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts .*; frame-ancestors \*$/);
   expect(await response.text()).toContain('forecast-widget');
 }
 

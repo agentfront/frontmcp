@@ -239,8 +239,8 @@ is what takes callers out of it.
 
 | Field               | Type                | Default   | Description                                                                      |
 | ------------------- | ------------------- | --------- | -------------------------------------------------------------------------------- |
-| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges                                                       |
-| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges                                                       |
+| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges; startup refuses any other entry                      |
+| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges; startup refuses any other entry                      |
 | `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | Action when IP matches neither list, or no client IP is known                    |
 | `trustProxy`        | `boolean`           | `false`   | `true` reads `X-Forwarded-For` like `FRONTMCP_TRUST_PROXY`; `false` defers to it |
 | `trustedProxyDepth` | `number`            | `1`       | Proxies appending to `X-Forwarded-For`; read with `trustProxy: true`             |
@@ -250,7 +250,7 @@ is what takes callers out of it.
 - **`'global'`** — Single shared counter for all clients. Use for global capacity limits.
 - **`'ip'`** — Separate counter per client IP. Use for per-client rate limiting.
 - **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user; anonymous callers share one `anonymous` counter. A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
-- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters, and so is every user of a server whose apps sign users in in more than one way (BC2-243). Anonymous callers fall back to the session, as above.
+- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters, and so is every user of a server whose apps sign users in in more than one way (BC2-243). A session without a user is counted by its client IP, so a caller that opens another session keeps its counter; anonymous callers without a session share one `anonymous` counter, as above.
 - **`'caller'`** — Separate counter per signed-in user (with the tenant), else per client IP: a user keeps one budget from any address, and anonymous callers are told apart by address, never by a session id they chose. A user of another issuer is counted by issuer and subject, as under `'userId'`. Checked right after authentication, like `'userId'`; the OAuth and discovery routes count it by IP.
 
 ## Distributed Rate Limiting

@@ -7,6 +7,7 @@ import { isProduction } from '@frontmcp/utils';
 import type { DpopKey } from '../../dpop/dpop';
 import type { TokenEndpointResponse } from '../../id-jag/id-jag.client';
 import { TOKEN_EXCHANGE_GRANT_TYPE } from '../../id-jag/id-jag.constants';
+import { readTokenAnswer } from '../../utils/token-answer';
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants.constants';
 import { isWagLoopbackHost } from './wag.config';
 import { WAG_TOKEN_TYPE } from './wag.constants';
@@ -211,8 +212,7 @@ async function postWagTokenRequest(
     await response.body?.cancel().catch(() => undefined);
     throw new WagTokenEndpointError(response.status, undefined, undefined);
   }
-  const parsed: unknown = await response.json().catch(() => undefined);
-  const answer = isJsonObject(parsed) ? parsed : {};
+  const answer = await readTokenAnswer(response);
   const dpopNonce = response.headers.get('dpop-nonce') ?? undefined;
   if (!response.ok || !isNonEmptyString(answer['access_token']) || !isNonEmptyString(answer['token_type'])) {
     throw new WagTokenEndpointError(
@@ -223,10 +223,6 @@ async function postWagTokenRequest(
     );
   }
   return { ...(answer as unknown as TokenEndpointResponse), dpopNonce };
-}
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isNonEmptyString(value: unknown): value is string {

@@ -3,7 +3,6 @@ import { resolvePartitionKey } from '../index';
 describe('resolvePartitionKey with a tenant (#1630)', () => {
   it('keeps the userId partition of a caller without a tenant as before', () => {
     expect(resolvePartitionKey('userId', { sessionId: 's', userId: 'alice' })).toBe('alice');
-    expect(resolvePartitionKey('userId', { sessionId: 's' })).toBe('s');
   });
 
   it('gives the same user in two tenants two userId partitions', () => {

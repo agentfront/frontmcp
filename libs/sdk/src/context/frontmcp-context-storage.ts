@@ -51,6 +51,11 @@ export function workerEnvOf(context: FrontMcpContext | undefined): Readonly<Reco
   return env !== null && typeof env === 'object' ? (env as Readonly<Record<string, unknown>>) : undefined;
 }
 
+/** The client IP of the request the calling code runs in; undefined outside a request, or when no address is known. */
+export function requestClientIp(): string | undefined {
+  return frontmcpContextStorage.getStore()?.metadata.clientIp;
+}
+
 /**
  * FrontMcpContextStorage provides unified context via AsyncLocalStorage.
  *

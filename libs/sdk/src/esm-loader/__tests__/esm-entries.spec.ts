@@ -25,7 +25,7 @@ import {
 import type { DirectMcpServer } from '../../direct/direct.types';
 import { ExternalEntryLoadError, ExternalEntryNotFoundError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { mergePackageLoaders, registryAuthOf } from '../esm-entries';
+import { createPackageModuleLoader, mergePackageLoaders, registryAuthOf } from '../esm-entries';
 import { type FrontMcpPackageManifest } from '../esm-manifest';
 import { EsmModuleLoader, type EsmLoadResult } from '../esm-module-loader';
 import { type ParsedPackageSpecifier } from '../package-specifier';
@@ -385,5 +385,32 @@ describe('mergePackageLoaders()', () => {
     expect(mergePackageLoaders(server, undefined)).toBe(server);
     expect(mergePackageLoaders(undefined, server)).toBe(server);
     expect(mergePackageLoaders(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('the addresses of a package loader', () => {
+  const environment = process.env['NODE_ENV'];
+  afterEach(() => {
+    process.env['NODE_ENV'] = environment;
+  });
+
+  it('are https in production, or http on a loopback address', () => {
+    process.env['NODE_ENV'] = 'production';
+
+    expect(() => createPackageModuleLoader({ loader: { url: 'http://npm.corp.example/npm' } })).toThrow(
+      'loader.url is http://npm.corp.example: a package is loaded over https in production',
+    );
+    expect(() =>
+      createPackageModuleLoader({ loader: { url: 'https://esm.corp.example', registryUrl: 'http://10.0.0.7:4873' } }),
+    ).toThrow('loader.registryUrl is http://10.0.0.7:4873');
+    for (const url of [undefined, 'https://npm.corp.example', 'http://localhost:4873', 'http://[::1]:4873']) {
+      expect(() => createPackageModuleLoader({ loader: { url } })).not.toThrow();
+    }
+  });
+
+  it('may be http outside production', () => {
+    process.env['NODE_ENV'] = 'development';
+
+    expect(() => createPackageModuleLoader({ loader: { url: 'http://npm.corp.example' } })).not.toThrow();
   });
 });

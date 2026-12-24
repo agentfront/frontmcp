@@ -52,8 +52,17 @@ describe('resolvePartitionKey', () => {
       expect(resolvePartitionKey('userId', fullContext)).toBe('user-456');
     });
 
-    it('should fallback to sessionId when userId is missing', () => {
-      expect(resolvePartitionKey('userId', { sessionId: 'sess-1' })).toBe('sess-1');
+    it('should fallback to the client IP when userId is missing, in every session', () => {
+      const first = resolvePartitionKey('userId', { sessionId: 'sess-1', clientIp: '203.0.113.7' });
+      const second = resolvePartitionKey('userId', { sessionId: 'sess-2', clientIp: '203.0.113.7' });
+      expect(first).toBe(second);
+      expect(resolvePartitionKey('userId', { sessionId: 'sess-1', clientIp: '198.51.100.9' })).not.toBe(first);
+      expect(resolvePartitionKey('userId', { sessionId: 'sess-1', userId: '203.0.113.7' })).not.toBe(first);
+    });
+
+    it('should fallback to one bucket without a user and a session, or a client IP', () => {
+      expect(resolvePartitionKey('userId', { sessionId: 'anonymous', clientIp: '203.0.113.7' })).toBe('anonymous');
+      expect(resolvePartitionKey('userId', { sessionId: 'sess-1' })).toBe('anonymous');
     });
 
     it('should return "anonymous" when context is undefined', () => {

@@ -5,6 +5,7 @@
 
 import { EsmRegistryAuthError, EsmVersionResolutionError } from '../errors/esm.errors';
 import { getRegistryUrl, resolveRegistryToken, type EsmRegistryAuth } from './esm-auth.types';
+import { fetchPackage } from './package-address';
 import { type ParsedPackageSpecifier } from './package-specifier';
 import { isDistTag, isValidVersion, maxSatisfying } from './semver.utils';
 
@@ -77,7 +78,7 @@ export class VersionResolver {
 
     let response: Response;
     try {
-      response = await fetch(packageUrl, {
+      response = await fetchPackage(packageUrl, {
         headers,
         signal: controller.signal,
       });

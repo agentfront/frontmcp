@@ -22,10 +22,12 @@ This means the deny list always takes precedence over the allow list.
 - IPv4-mapped IPv6: `::ffff:192.168.1.1` and `::ffff:c0a8:101` are the IPv4 address `192.168.1.1`, so they match IPv4 rules (a dual-stack Node socket reports IPv4 clients this way). A rule written in mapped form (`::ffff:10.0.0.0/104`) is the IPv4 rule `10.0.0.0/8`.
 - Zone ids (`fe80::1%eth0`) are ignored for matching.
 - Invalid or unparseable IPs fall back to the `defaultAction`.
+- A rule in another form, such as a netmask (`10.0.0.0/255.0.0.0`) or a wildcard (`10.0.0.*`), matches nothing. `ipFilterConfigSchema`, which reads the `ipFilter` of a server's config, refuses it; `isIpRule(text)` tells whether a rule can be read.
 
 ## Exports
 
 - `IpFilter` -- the filter class
+- `isIpRule` -- whether a text is an address or CIDR range a rule can hold
 - `IpFilterConfig` -- configuration type (`allowList`, `denyList`, `defaultAction`; `trustProxy: true` makes the SDK read the client IP from `X-Forwarded-For`, counting back `trustedProxyDepth` hops, as `FRONTMCP_TRUST_PROXY` / `FRONTMCP_TRUSTED_PROXY_DEPTH` do)
 - `IpFilterResult` -- result type (`allowed`, `reason`, `matchedRule`)
 

@@ -22,6 +22,9 @@ const UNRESOLVED_TENANT_PARTITION = 'no-tenant';
 /** Bucket for callers without a workload grant entry under `partitionBy: 'grantEntry'`. */
 const UNRESOLVED_GRANT_ENTRY_PARTITION = 'no-grant-entry';
 
+/** Bucket for callers without a user and a session under `partitionBy: 'userId'`, and the session id they have here. */
+const ANONYMOUS_PARTITION = 'anonymous';
+
 /** What the user partition of a caller with a tenant starts with. */
 const TENANT_USER_MARK = '~';
 
@@ -36,7 +39,7 @@ export function resolvePartitionKey(
     return 'global';
   }
 
-  const ctx: PartitionKeyContext = context ?? { sessionId: 'anonymous' };
+  const ctx: PartitionKeyContext = context ?? { sessionId: ANONYMOUS_PARTITION };
 
   if (typeof partitionBy === 'function') {
     return partitionBy(ctx);
@@ -58,7 +61,11 @@ export function resolvePartitionKey(
     case 'session':
       return ctx.sessionId;
     case 'userId':
-      if (ctx.userId === undefined) return ctx.sessionId;
+      // Never the id of the session: a caller without a user opens as many as it likes
+      if (ctx.userId === undefined) {
+        const byIp = ctx.sessionId !== ANONYMOUS_PARTITION && ctx.clientIp !== undefined;
+        return byIp ? `~ip:${ctx.clientIp}` : ANONYMOUS_PARTITION;
+      }
       // A user id is its partition as before; one in a tenant is marked (a user id of that form shares its bucket)
       if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}${JSON.stringify([ctx.tenant, ctx.userId])}`;
       return ctx.userId;

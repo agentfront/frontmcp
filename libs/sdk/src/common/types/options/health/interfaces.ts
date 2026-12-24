@@ -184,7 +184,8 @@ export interface HealthOptionsInterface {
   probes?: HealthProbeDefinition[];
 
   /**
-   * Include per-probe details in the readiness response.
+   * Include per-probe details in the readiness response, and `runtime` (platform, runtime, deployment and
+   * environment) in the liveness response.
    *
    * When false, only the aggregate status is returned.
    * Useful for production to avoid leaking infrastructure topology.
