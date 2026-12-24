@@ -128,6 +128,19 @@ describe('OauthProviderCallbackFlow — authorized_apps of a federated sign-in',
     expect(startSession).toHaveBeenCalledTimes(1);
   });
 
+  it('gives auth.tenant the providers of the sign-in wherever it is asked', async () => {
+    const tenant = jest.fn(
+      (claims: Record<string, unknown>) =>
+        (claims['federated'] as { selectedProviders: string[] }).selectedProviders[0],
+    );
+
+    const { output, minted } = await complete(completedSession({}), { mode: 'local', tenant });
+
+    expect(output?.kind).toBe('redirect');
+    expect(minted).toBeDefined();
+    expect(new Set(tenant.mock.results.map(({ value }) => value))).toEqual(new Set(['github']));
+  });
+
   it('mints no grant when incremental auth is off', async () => {
     const { minted } = await complete(completedSession({}), { mode: 'local' });
 

@@ -18,6 +18,8 @@ import {
   AgentTimeoutError,
   InvalidInputError,
   PublicMcpError,
+  toMcpError,
+  ToolError,
 } from '../../errors';
 import {
   AgentExecutionLoop,
@@ -1089,6 +1091,35 @@ describe('AgentExecutionLoop', () => {
         });
       },
     );
+
+    it('tells the model what a client is told of an error: a ToolError its message, any other one its error ID', async () => {
+      const modelReads = async (error: Error) => {
+        const loop = new AgentExecutionLoop({
+          adapter: createMockAdapter([
+            {
+              content: null,
+              finishReason: 'tool_calls',
+              toolCalls: [{ id: 'c1', name: 'lookup', arguments: {} }],
+            },
+            { content: 'Sorry', finishReason: 'stop' },
+          ]),
+          systemInstructions: 'x',
+          tools: [],
+        });
+        const { messages } = await loop.run('Hi', jest.fn().mockRejectedValue(error));
+        const toolMessage = messages?.find((message) => message.role === 'tool');
+        return JSON.parse(toolMessage?.content as string) as unknown;
+      };
+      const failure = new Error('lookup is down');
+      const nodeEnv = process.env['NODE_ENV'];
+      process.env['NODE_ENV'] = 'production';
+      try {
+        expect(await modelReads(new ToolError('Pick a city first'))).toEqual({ error: 'Pick a city first' });
+        expect(await modelReads(failure)).toEqual({ error: toMcpError(failure).getPublicMessage() });
+      } finally {
+        process.env['NODE_ENV'] = nodeEnv;
+      }
+    });
 
     it('fails with the maximum iterations error when the model keeps calling tools', async () => {
       const loop = new AgentExecutionLoop({

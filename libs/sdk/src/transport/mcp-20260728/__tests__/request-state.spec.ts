@@ -2,6 +2,8 @@ import { getRuntimeContext, hmacSha256, type RuntimeContext } from '@frontmcp/ut
 
 import { resolvePrincipal } from '../dispatcher';
 import {
+  carriedValuesIn,
+  claimedValuesIn,
   computeRequestBinding,
   decodeRequestState,
   encodeRequestState,
@@ -122,6 +124,25 @@ describe('requestState integrity', () => {
     const body = Buffer.from('not json', 'utf8').toString('base64url');
     const mac = Buffer.from(hmacSha256(getRequestStateKey(), new TextEncoder().encode(body))).toString('base64url');
     expect(decodeRequestState(`${body}.${mac}`, BINDING)).toEqual({ ok: false, reason: 'malformed' });
+  });
+});
+
+describe('the carried values of a requestState', () => {
+  const state = encodeRequestState(RESPONSES, BINDING, -1, { note: 'kept' });
+  const signedElsewhere = `${state.split('.')[0]}.${'0'.repeat(43)}`;
+
+  it('are read without its caller and lifetime when this server signed it', () => {
+    expect(carriedValuesIn(state)).toEqual({ note: 'kept' });
+    expect(carriedValuesIn(signedElsewhere)).toBeUndefined();
+    expect(carriedValuesIn(encodeRequestState(RESPONSES, BINDING))).toBeUndefined();
+    expect(carriedValuesIn(undefined)).toBeUndefined();
+  });
+
+  it('are read as claimed when it did not', () => {
+    expect(claimedValuesIn(signedElsewhere)).toEqual({ note: 'kept' });
+    for (const none of ['', 'no-state', 'bm90LWpzb24.x', `${'a'.repeat(MAX_REQUEST_STATE_BYTES)}.x`]) {
+      expect(claimedValuesIn(none)).toEqual({});
+    }
   });
 });
 

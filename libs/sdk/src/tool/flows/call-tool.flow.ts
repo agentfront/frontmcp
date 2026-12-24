@@ -133,7 +133,7 @@ import {
   type IdempotentRecord,
   type IdempotentRefusal,
 } from '../idempotency/idempotent-call';
-import { listedSurfaceOf } from '../tool-call-gate';
+import { hiddenToolReason, listedSurfaceOf } from '../tool-call-gate';
 import { takeRateLimits } from '../tool-limits.utils';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResultAsync } from '../tool.utils';
@@ -530,18 +530,23 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Stale only for a tool the list the caller used named; a name it never saw is answered as unknown (#1704)
     const listedName =
       listedSurface !== undefined ? surface?.wasListedIn(listedSurface, name) : surface?.wasListed(sessionId, name);
-    if (listedName === false) return;
     const tool = resolvedTools.peek(this.rawInput, name) ?? lookupTool(this.scope, name);
-    // A tool the client could not call (internal, or not offered on its surface) is answered as one that does not exist
-    const callable =
-      tool !== undefined &&
-      resolveToolVisibility(tool.metadata) !== 'internal' &&
-      isOfferedOnSurface(tool.metadata.availableWhen, callSurfaceOf(this.input.ctx));
-    if (callable && (await isEntryEnabled(switchesOf(this.scope, 'tools', tool), this.tryGetContext(), this.logger))) {
+    // A tool the client is never listed is answered as one that does not exist, whatever list the call names
+    const hidden =
+      tool && (await hiddenToolReason(this.scope as Scope, tool, { ctx: this.input.ctx, args: this.toolInput }));
+    if (listedName === false) {
+      if (hidden !== undefined) throw new ToolNotFoundError(name, hidden);
       return;
     }
+    if (tool && hidden === undefined) {
+      const switches = switchesOf(this.scope, 'tools', tool);
+      if (await isEntryEnabled(switches, this.tryGetContext(), this.logger)) return;
+    }
     const currentSurface = listedSurface === undefined ? undefined : await this.currentToolSurface();
-    if (currentSurface !== undefined ? currentSurface === listedSurface : !staleHere) return;
+    if (currentSurface !== undefined ? currentSurface === listedSurface : !staleHere) {
+      if (hidden !== undefined) throw new ToolNotFoundError(name, hidden);
+      return;
+    }
     this.logger.verbose(
       `checkSurface: "${escapeControlCharacters(name)}" is not in the tool list that replaced the caller's`,
     );
@@ -1552,6 +1557,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
         // The answer re-runs the call with this key, which it resumes from: the key is not free while it waits
         if (idempotency) await this.settleIdempotentClaim(idempotency, { awaitingInput: {} });
+        const progress = this.tryGetContext()?.elicitProgress();
         await store.setPendingFallback({
           elicitId: error.elicitId,
           sessionId,
@@ -1562,6 +1568,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
           toolName: tool.fullName,
           toolInput: this.state.required.input.arguments,
           idempotencyKey: toolContext.idempotencyKey,
+          answers: progress?.answers,
+          questionChanges: progress?.questionChanges,
           elicitMessage: error.elicitMessage,
           elicitSchema: error.schema,
           createdAt: Date.now(),

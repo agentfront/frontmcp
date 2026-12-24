@@ -1,5 +1,7 @@
 // file: libs/sdk/src/agent/agent-execution-loop.ts
 
+import { isProduction } from '@frontmcp/utils';
+
 import {
   supportsStreaming,
   type AgentCompletion,
@@ -15,11 +17,12 @@ import {
   AgentLlmError,
   AgentLoopExceededError,
   AgentTimeoutError,
-  isClientFacingError,
-  isPublicError,
+  AgentToolExecutionError,
+  AgentToolNotFoundError,
   McpError,
   toMcpError,
 } from '../errors';
+import { answerMessageOf } from '../errors/mcp.error';
 import { detachableAbortController } from '../utils/abort.utils';
 
 // ============================================================================
@@ -728,13 +731,14 @@ export class AgentExecutionLoop {
 }
 
 /**
- * What the model reads of a failed tool call: a public error's public message, which carries what a direct call is
- * told (an `InvalidInputError` adds the issues its arguments had), or the message of any other error. An authorities
- * refusal or a guard error reads as the MCP error a direct `tools/call` caller gets (a refusal names the entry only).
+ * What the model reads of a failed tool call is what a client that calls the tool is told: a public error's public
+ * message (an `InvalidInputError` adds the issues its arguments had, a refusal names the entry only), and for any other
+ * error the text without its message, which development adds. The agent's own errors, for a tool it doesn't have or one
+ * that answered with an error result, are written for the model.
  */
 function toolErrorMessage(error: Error): string {
-  const answering = isClientFacingError(error) ? toMcpError(error) : error;
-  return isPublicError(answering) ? answering.getPublicMessage() : answering.message;
+  if (error instanceof AgentToolNotFoundError || error instanceof AgentToolExecutionError) return error.message;
+  return answerMessageOf(toMcpError(error), !isProduction());
 }
 
 /** The fields of a streamed tool call that the chunk sets: a later chunk adds to an earlier one. */

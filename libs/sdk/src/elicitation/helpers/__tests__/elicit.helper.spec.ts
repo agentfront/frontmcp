@@ -38,8 +38,7 @@ describe('performElicit: an accepted URL-mode answer carries no content', () => 
 
   it('drops the content of an answer given through sendElicitationResult', async () => {
     const fallbackContext = {
-      getPreResolvedElicitResult: () => clientAnswer,
-      clearPreResolvedElicitResult: () => undefined,
+      takeElicitAnswer: () => clientAnswer,
     } as unknown as Partial<FrontMcpContext>;
 
     const result = await performElicit(depsWith(fallbackContext), 'Sign in', z.object({}), urlMode);
@@ -93,8 +92,7 @@ describe('performElicit: an answer reaches the caller only as the requested sche
 
   function preResolved(answer: ElicitResult): Partial<FrontMcpContext> {
     return {
-      getPreResolvedElicitResult: () => answer,
-      clearPreResolvedElicitResult: () => undefined,
+      takeElicitAnswer: () => answer,
     } as unknown as Partial<FrontMcpContext>;
   }
 

@@ -196,6 +196,27 @@ describe('the URL the ui:// resource frames', () => {
   });
 });
 
+describe('the route of a tool with `enabled`', () => {
+  it('answers as a path with no route while the tool is off, asked for each request', async () => {
+    const radarSwitch = { on: false };
+    const server = await serve({
+      apps: [ForecastApp],
+      enabled: ({ name }) =>
+        name === 'radar' ? { get: () => radarSwitch.on, subscribe: () => () => undefined } : undefined,
+    });
+    const answerTo = async (path: string) => {
+      const response = await get(server, path);
+      return { status: response.status, body: await response.text() };
+    };
+
+    expect(await answerTo('/maps/radar')).toEqual(await answerTo('/maps/no-such-widget'));
+    expect((await answerTo('/widgets/weather')).status).toBe(200);
+
+    radarSwitch.on = true;
+    expect((await answerTo('/maps/radar')).body).toContain('radar-widget');
+  });
+});
+
 describe('server and app defaults', () => {
   it("serves every tool that inherits the server's 'direct-url' on its default route", async () => {
     const server = await serve({ apps: [ForecastApp], ui: { servingMode: 'direct-url' } });

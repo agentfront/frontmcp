@@ -14,6 +14,7 @@ import type { SkillResources, SkillVisibility } from '../common/metadata/skill.m
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import type ToolRegistry from '../tool/tool.registry';
 import {
+  firstToolsByName,
   SKILLS_HTTP_SURFACE,
   skillToolsForCaller,
   skillToolsOfferedTo,
@@ -209,7 +210,7 @@ export function formatSkillForLLMWithSchemas(
   }
 
   // Pre-index tool entries for O(1) lookup instead of O(n) per tool
-  const toolEntryByName = new Map(toolRegistry.getTools(true).map((te) => [te.name, te]));
+  const toolEntryByName = firstToolsByName(toolRegistry.getTools(true));
 
   // Tools section WITH FULL SCHEMAS
   if (skill.tools.length > 0) {

@@ -20,6 +20,11 @@ describe('SEP-2640 URI helpers', () => {
       expect(isSkillUri('skill://index.json')).toBe(true);
     });
 
+    it('accepts the scheme in any case, as a URI has it', () => {
+      expect(isSkillUri('SKILL://git-workflow/SKILL.md')).toBe(true);
+      expect(parseSkillUri('Skill://git-workflow/SKILL.md')?.skillPath).toBe('git-workflow');
+    });
+
     it('rejects other schemes', () => {
       expect(isSkillUri('skills://git-workflow')).toBe(false);
       expect(isSkillUri('https://example.com/skill')).toBe(false);

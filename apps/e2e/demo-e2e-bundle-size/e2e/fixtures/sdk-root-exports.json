@@ -136,6 +136,7 @@
   "ElicitationFallbackRequired": "class",
   "ElicitationNotOwnedError": "class",
   "ElicitationNotSupportedError": "class",
+  "ElicitationQuestionChangedError": "class",
   "ElicitationSecretRequiredError": "class",
   "ElicitationStoreNotInitializedError": "class",
   "ElicitationSubscriptionError": "class",

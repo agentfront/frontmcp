@@ -1,7 +1,7 @@
 /**
  * A session whose tool list changed is answered STALE_TOOL_LIST only for a tool the list it was shown named (#1704).
- * A name it was never shown, an internal tool's included, is answered as an unknown tool, so the answer does not tell
- * a hidden tool from one that does not exist.
+ * A name it was never shown (an internal tool's, or one whose authorities refuse the caller) is answered as an unknown
+ * tool.
  */
 import 'reflect-metadata';
 
@@ -23,13 +23,21 @@ class InternalHelperTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [AlwaysOnTool, InternalHelperTool] })
+@Tool({ name: 'staff_report', inputSchema: {}, authorities: { roles: { any: ['staff'] } } })
+class StaffReportTool extends ToolContext {
+  async execute() {
+    return 'staff';
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [AlwaysOnTool, InternalHelperTool, StaffReportTool] })
 class DeskApp {}
 
 async function codeOfStaleCall(name: string): Promise<unknown> {
   const instance = await FrontMcpInstance.createForGraph({
     info: { name: 'stale-list', version: '1.0.0' },
     apps: [DeskApp],
+    authorities: { claimsMapping: { roles: 'roles' } },
     logging: { level: LogLevel.Off },
   });
   const [scope] = instance.getScopes() as Scope[];
@@ -58,5 +66,9 @@ describe('a call from a session whose tool list changed', () => {
 
   it('answers an internal tool the same way', async () => {
     expect(await codeOfStaleCall('internal_helper')).toBe('TOOL_NOT_FOUND');
+  });
+
+  it('answers a tool whose authorities refuse the caller the same way', async () => {
+    expect(await codeOfStaleCall('staff_report')).toBe('TOOL_NOT_FOUND');
   });
 });

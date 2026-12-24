@@ -22,6 +22,8 @@ export interface RegisterWidgetRoutesArgs {
   /** The `'direct-url'` widgets: each tool and the path its page is served on. */
   widgets: ReadonlyArray<{ toolName: string; path: string }>;
   registry: ToolUIRegistry;
+  /** Whether the tool is switched on, asked for each request. A route has no caller to ask an `enabled` source about. */
+  isToolOn: (toolName: string) => Promise<boolean>;
   server: HttpRouteRegistrar;
   /** Runs `http:ip-filter` before every widget route, as for `http.routes`. */
   checkClientIp: CheckClientIpFn;
@@ -94,9 +96,16 @@ const WIDGET_PAGE_CSP =
   'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; ' +
   'frame-ancestors *';
 
-/** The handler of a widget route: the tool's page compiled at startup, which holds no call's data. */
-function widgetRouteHandler(registry: ToolUIRegistry, toolName: string): ServerRequestHandler {
-  return (_request, response) => {
+/**
+ * The handler of a widget route: the tool's page compiled at startup, which holds no call's data.
+ * While the tool is switched off, its path is answered as one the server has no route for.
+ */
+function widgetRouteHandler(
+  { registry, isToolOn }: Pick<RegisterWidgetRoutesArgs, 'registry' | 'isToolOn'>,
+  toolName: string,
+): ServerRequestHandler {
+  return async (_request, response, next) => {
+    if (!(await isToolOn(toolName))) return next();
     response.status(200);
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
     response.setHeader('Cache-Control', 'no-cache');
@@ -124,11 +133,7 @@ export async function registerWidgetRoutes(args: RegisterWidgetRoutesArgs): Prom
   if (problems.length > 0) throw new InvalidToolUiConfigError(problems);
 
   for (const { toolName, path } of args.widgets) {
-    args.server.registerRoute(
-      'GET',
-      path,
-      wrapWithIpFilter(widgetRouteHandler(args.registry, toolName), args.checkClientIp),
-    );
+    args.server.registerRoute('GET', path, wrapWithIpFilter(widgetRouteHandler(args, toolName), args.checkClientIp));
     args.logger.verbose(`Serving the widget of tool "${toolName}" on GET ${path}`);
   }
 }

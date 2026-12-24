@@ -800,7 +800,7 @@ export const consentConfigSchema = z.object({
   customMessage: z.string().optional(),
 
   /**
-   * Remember consent for future sessions
+   * Remember consent for future sessions of the same user (and tenant), client and host its code returns to
    * @default true
    */
   rememberConsent: z.boolean().default(true),

@@ -162,7 +162,8 @@ describe('SqliteElicitationStore', () => {
 
     it('should delete fallback records', async () => {
       await store.setPendingFallback({ elicitId: 'fb-2', data: 'test' });
-      await store.deletePendingFallback('fb-2');
+      expect(await store.deletePendingFallback('fb-2')).toBe(true);
+      expect(await store.deletePendingFallback('fb-2')).toBe(false);
 
       const result = await store.getPendingFallback('fb-2');
       expect(result).toBeNull();

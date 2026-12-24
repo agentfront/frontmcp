@@ -1,5 +1,6 @@
 import { type EventOccurrence } from '@frontmcp/protocol';
 
+import { appIdOfEntry, isAppGranted } from '../auth/app-grant';
 import { channelMetaOf } from '../channel/channel.utils';
 import { type EventEntry, type ScopeEntry } from '../common';
 import { isOfferedOnSurface } from '../common/availability';
@@ -30,8 +31,8 @@ export function eventChannelMessage(event: EventEntry, occurrence: EventOccurren
 
 /**
  * Who a channel capable session reads an event as: the caller of its latest request, or an anonymous one. Undefined
- * when that caller's credentials have expired, the event is not offered to MCP clients, or the server lets no
- * anonymous caller read events.
+ * when that caller's credentials have expired, their token does not name the event's app, the event is not offered to
+ * MCP clients, or the server lets no anonymous caller read events.
  */
 export function channelSessionReader(
   scope: ScopeEntry,
@@ -39,6 +40,7 @@ export function channelSessionReader(
   session: Pick<RegisteredServer, 'caller'>,
 ): EventReader | undefined {
   if (hasExpiredCaller(session)) return undefined;
+  if (!isAppGranted(scope, appIdOfEntry(scope, event), session.caller)) return undefined;
   if (!isOfferedOnSurface(event.metadata.availableWhen, mcpRequestSurface(scope))) return undefined;
   try {
     return eventReaderOf(scope, session.caller ?? {}, event.name, EVENT_DIALECTS['sep-3415'].errorCodes);

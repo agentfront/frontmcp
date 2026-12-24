@@ -245,9 +245,11 @@ export class SqliteKvStore {
 
   /**
    * Delete a key.
+   *
+   * @returns Whether there was one
    */
-  del(key: string): void {
-    this.prepared().del.run(key);
+  del(key: string): boolean {
+    return this.prepared().del.run(key).changes > 0;
   }
 
   /**

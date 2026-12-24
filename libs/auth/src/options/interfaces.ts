@@ -398,7 +398,7 @@ export interface ConsentConfig {
   customMessage?: string;
 
   /**
-   * Remember consent for future sessions
+   * Remember consent for future sessions of the same user (and tenant), client and host its code returns to
    * @default true
    */
   rememberConsent?: boolean;

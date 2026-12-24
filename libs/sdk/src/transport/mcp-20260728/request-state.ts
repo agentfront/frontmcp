@@ -258,7 +258,34 @@ export function decodeRequestState(state: unknown, expected: RequestStateBinding
   return { ok: true, responses: payload.r, ...(payload.c !== undefined && { carried: carriedValuesOf(payload.c) }) };
 }
 
-/** The carried values of a verified payload: its string values only, in an object without a prototype. */
+/**
+ * The values a `requestState` this server signed carries to the retry; undefined without any. For a task that waits for
+ * input: its record keeps them for the run that `tasks/update` resumes, which gets no `requestState` from the client.
+ */
+export function carriedValuesIn(state: string | undefined): Record<string, string> | undefined {
+  const separator = state?.lastIndexOf('.') ?? -1;
+  if (!state || separator <= 0) return undefined;
+  const body = state.slice(0, separator);
+  if (!signaturesMatch(state.slice(separator + 1), sign(body))) return undefined;
+  const { c } = JSON.parse(decoder.decode(base64urlDecode(body))) as RequestStatePayload;
+  return c && carriedValuesOf(c);
+}
+
+/**
+ * The values a `requestState` that failed verification claims to carry: it expired, or an instance with another key
+ * signed it. Only good to refuse by, as its sender may have written them.
+ */
+export function claimedValuesIn(state: string): Record<string, string> {
+  if (state.length > MAX_REQUEST_STATE_BYTES) return {};
+  try {
+    const body = state.slice(0, state.lastIndexOf('.'));
+    return carriedValuesOf((JSON.parse(decoder.decode(base64urlDecode(body))) as RequestStatePayload).c);
+  } catch {
+    return {};
+  }
+}
+
+/** The carried values of a payload: its string values only, in an object without a prototype. */
 function carriedValuesOf(carried: unknown): Record<string, string> {
   const values: Record<string, string> = Object.create(null);
   if (typeof carried !== 'object' || carried === null || Array.isArray(carried)) return values;

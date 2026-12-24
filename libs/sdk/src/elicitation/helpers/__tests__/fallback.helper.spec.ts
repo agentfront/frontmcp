@@ -4,7 +4,8 @@
 import type { ClientCapabilities } from '@frontmcp/protocol';
 
 import type { Scope } from '../../../scope';
-import { canDeliverNotifications } from '../fallback.helper';
+import { type FallbackExecutionResult } from '../../elicitation.types';
+import { canDeliverNotifications, handleWaitingFallback } from '../fallback.helper';
 
 // Mock Scope with notifications service
 function createMockScope(clientCapabilities: ClientCapabilities | undefined): Scope {
@@ -114,5 +115,62 @@ describe('canDeliverNotifications', () => {
     canDeliverNotifications(scope, sessionId);
 
     expect(scope.notifications.getClientCapabilities).toHaveBeenCalledWith(sessionId);
+  });
+});
+
+describe('handleWaitingFallback', () => {
+  const TTL = 1000;
+  const answered = { content: [{ type: 'text', text: 'Booked' }] };
+
+  function waitFor(getResolvedResult: () => Promise<unknown>) {
+    let publish: ((result: FallbackExecutionResult) => void) | undefined;
+    const elicitationStore = {
+      getResolvedResult,
+      subscribeFallbackResult: async (_id: string, listener: (result: FallbackExecutionResult) => void) => {
+        publish = listener;
+        return async () => undefined;
+      },
+    };
+    const scope = { elicitationStore, notifications: { sendNotificationToSession: jest.fn() } } as unknown as Scope;
+    const logger = { info: jest.fn(), warn: jest.fn(), verbose: jest.fn(), error: jest.fn() } as never;
+    const question = { elicitId: 'q-1', elicitMessage: 'Which day?', schema: {}, toolName: 'book', ttl: TTL } as never;
+    const result = handleWaitingFallback({ scope, sessionId: 'session-1', logger }, question);
+    return { result, publish: (value: FallbackExecutionResult) => publish?.(value) };
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('answers that nobody responded once the time is up', async () => {
+    const { result } = waitFor(async () => null);
+
+    await jest.advanceTimersByTimeAsync(TTL);
+
+    await expect(result).resolves.toMatchObject({ isError: true });
+  });
+
+  it('waits on for the result of a question that was answered, while the tool runs or asks its next one', async () => {
+    const { result, publish } = waitFor(async () => ({ elicitId: 'q-1', result: { status: 'accept' } }));
+
+    await jest.advanceTimersByTimeAsync(TTL * 2.5);
+    publish({ success: true, result: answered } as never);
+
+    await expect(result).resolves.toBe(answered);
+  });
+
+  it('ends when the kept answer is gone too', async () => {
+    let isKept = true;
+    const { result } = waitFor(async () => (isKept ? { elicitId: 'q-1' } : null));
+
+    await jest.advanceTimersByTimeAsync(TTL * 1.5);
+    isKept = false;
+    await jest.advanceTimersByTimeAsync(TTL);
+
+    await expect(result).resolves.toMatchObject({ isError: true });
   });
 });

@@ -53,6 +53,8 @@ export interface ChannelSendInput {
 export interface ChannelDeliveryOptions {
   /** The signed-in caller a session or stream was last seen with; undefined for an anonymous one. */
   readerOf?: (caller: SessionCaller | undefined) => EventSubscriber | undefined;
+  /** Whether a session or stream last seen with this caller may be sent the messages of a channel; unset, every one. */
+  mayReceive?: (channelName: string, caller: SessionCaller | undefined) => boolean;
   /** Whether a channel takes replies: each of its messages then carries a `reply_token` for the session it reaches. */
   takesReplies?: (channelName: string) => boolean;
 }
@@ -70,6 +72,7 @@ const MAX_REPLY_TOKENS_PER_SESSION = 256;
  * 1. Are channel capable: the stdio session, or one whose client declared `experimental: { 'claude/channel': {} }`
  * 2. Are subscribed to the specific channel via `subscribeChannel()`
  * 3. Were last seen with credentials that have not expired since (`hasExpiredCaller()`)
+ * 4. Were last seen with a token that may use the channel's app (`authorized_apps`), where tokens are limited to apps
  *
  * This prevents data leaking between sessions — each session only receives
  * notifications from channels it has explicitly subscribed to.
@@ -125,7 +128,7 @@ export class ChannelNotificationService {
 
     const safeMeta = this.safeMetaOf(meta);
     for (const listener of this.streamListeners) {
-      if (listener.channels.has(channelName) && this.reaches(audience, listener.caller)) {
+      if (listener.channels.has(channelName) && this.reaches(channelName, audience, listener.caller)) {
         listener.deliver(content, safeMeta);
       }
     }
@@ -143,7 +146,7 @@ export class ChannelNotificationService {
         registered !== undefined &&
         isChannelCapableSession(registered) &&
         !hasExpiredCaller(registered) &&
-        this.reaches(audience, registered.caller)
+        this.reaches(channelName, audience, registered.caller)
       ) {
         recipients.set(sessionId, registered);
       }
@@ -226,8 +229,8 @@ export class ChannelNotificationService {
       this.logger.verbose(`Session ${sessionId.slice(0, 20)}... not subscribed to channel "${channelName}", skipping`);
       return false;
     }
-    if (!this.reaches(audience, registered.caller)) {
-      this.logger.verbose(`Session ${sessionId.slice(0, 20)}... is not in the audience of a "${channelName}" message`);
+    if (!this.reaches(channelName, audience, registered.caller)) {
+      this.logger.verbose(`Session ${sessionId.slice(0, 20)}... may not be sent a "${channelName}" message, skipping`);
       return false;
     }
 
@@ -277,7 +280,13 @@ export class ChannelNotificationService {
     return this.delivery.takesReplies?.(channelName) === true;
   }
 
-  private reaches(audience: ChannelAudience | undefined, caller: SessionCaller | undefined): boolean {
+  /** Whether a message of the channel for `audience` may be sent to a session or stream last seen with this caller. */
+  private reaches(
+    channelName: string,
+    audience: ChannelAudience | undefined,
+    caller: SessionCaller | undefined,
+  ): boolean {
+    if (this.delivery.mayReceive?.(channelName, caller) === false) return false;
     if (audience === undefined || audience === 'everyone') return true;
     return reachesCaller(audience, this.delivery.readerOf?.(caller));
   }

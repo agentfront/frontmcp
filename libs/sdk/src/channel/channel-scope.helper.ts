@@ -2,6 +2,7 @@
 
 import { type Token } from '@frontmcp/di';
 
+import { appIdOfEntry, isAppGranted } from '../auth/app-grant';
 import { type EntryOwnerRef, type FrontMcpLogger, type ScopeEntry, type ServerRequestHandler } from '../common';
 import { type ChannelType } from '../common/interfaces/channel.interface';
 import {
@@ -141,6 +142,10 @@ export async function registerChannelCapabilities(
     (input) => flowRegistry.runFlow('channels:send-notification', input),
     {
       readerOf: (caller) => channelReaderOf(scope, caller),
+      mayReceive: (channelName, caller) => {
+        const channel = channelRegistry.findByName(channelName);
+        return !channel || isAppGranted(scope, appIdOfEntry(scope, channel), caller);
+      },
       takesReplies: (channelName) => channelRegistry.findByName(channelName)?.twoWay === true,
     },
   );

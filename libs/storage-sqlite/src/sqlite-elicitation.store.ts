@@ -95,7 +95,7 @@ export interface ElicitationStoreInterface {
   destroy?(): Promise<void>;
   setPendingFallback(record: PendingElicitFallback): Promise<void>;
   getPendingFallback(elicitId: string, sessionId?: string): Promise<PendingElicitFallback | null>;
-  deletePendingFallback(elicitId: string): Promise<void>;
+  deletePendingFallback(elicitId: string): Promise<boolean>;
   setResolvedResult(elicitId: string, result: ElicitResult<unknown>, sessionId?: string): Promise<void>;
   getResolvedResult(elicitId: string, sessionId?: string): Promise<ResolvedElicitResult | null>;
   deleteResolvedResult(elicitId: string): Promise<void>;
@@ -209,8 +209,8 @@ export class SqliteElicitationStore implements ElicitationStoreInterface {
     return this.kv.getJSON<PendingElicitFallback>(this.fallbackKey(elicitId));
   }
 
-  async deletePendingFallback(elicitId: string): Promise<void> {
-    this.kv.del(this.fallbackKey(elicitId));
+  async deletePendingFallback(elicitId: string): Promise<boolean> {
+    return this.kv.del(this.fallbackKey(elicitId));
   }
 
   async setResolvedResult(elicitId: string, result: ElicitResult<unknown>, _sessionId?: string): Promise<void> {

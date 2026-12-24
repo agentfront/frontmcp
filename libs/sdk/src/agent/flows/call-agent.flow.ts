@@ -438,6 +438,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
         progressToken,
         contextProviders,
         signal: executionAbort.signal,
+        closedTools: await agent.toolsClosedTo(authInfo),
       });
       // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.
       await context.loadAuthContext();

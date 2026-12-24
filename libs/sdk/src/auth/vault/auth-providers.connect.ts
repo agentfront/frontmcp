@@ -415,6 +415,26 @@ export function carriedConnectLink(ctx: FrontMcpContext, name: string, fresh: Co
   return link;
 }
 
+/**
+ * Until when a carried answer may give these links again: the first of them then has as long left as a carried link
+ * needs. A URL that is no signed connect link counts as one made now.
+ */
+export function connectLinksUsableUntil(urls: string[]): number {
+  const made = Date.now() + CONNECT_LINK_TTL_MS;
+  return Math.min(made, ...urls.map((url) => connectLinkExpiryOf(url) ?? made)) - CARRIED_LINK_MIN_LIFE_MS;
+}
+
+/** The expiry a connect link of either page is signed over. The page checks the signature. */
+function connectLinkExpiryOf(url: string): number | undefined {
+  try {
+    const token = new URL(url).searchParams.get('token') ?? '';
+    const { data } = JSON.parse(new TextDecoder().decode(base64urlDecode(token))) as { data?: { exp?: unknown } };
+    return typeof data?.exp === 'number' ? data.exp : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }

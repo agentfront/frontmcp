@@ -251,6 +251,28 @@ describe('ChannelNotificationService and the credentials of a session', () => {
     expect(notification).toHaveBeenCalledWith({ method: 'notifications/claude/channel', params: CHANNEL_EVENT });
   });
 
+  it('sends a message to the sessions and streams whose caller may receive the channel', () => {
+    const { sessions, notification } = declaredSession();
+    const service = new ChannelNotificationService(sessions, logger(), undefined, undefined, {
+      mayReceive: (channelName, caller) => channelName === 'alerts' && caller?.clientId === 'desk',
+    });
+    const deliver = jest.fn();
+    service.listen(['alerts'], deliver, { clientId: 'kiosk' });
+    const send = () => {
+      service.sendToSubscribedSessions(CHANNEL_EVENT.content, CHANNEL_EVENT.meta);
+      return service.sendToSession('session-1', CHANNEL_EVENT.content, CHANNEL_EVENT.meta);
+    };
+
+    sessions.setCaller('session-1', { clientId: 'kiosk' });
+    expect(send()).toBe(false);
+    expect(notification).not.toHaveBeenCalled();
+
+    sessions.setCaller('session-1', { clientId: 'desk' });
+    expect(send()).toBe(true);
+    expect(notification).toHaveBeenCalledTimes(2);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
   it('still hands the notification to a listener with no session', () => {
     const { service, sessions } = declaredSession();
     sessions.setCaller('session-1', { clientId: 'desk', expiresAt: NOW_SECONDS - 60 });

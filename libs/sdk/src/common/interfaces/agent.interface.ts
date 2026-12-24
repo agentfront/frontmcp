@@ -759,6 +759,7 @@ export class AgentContext<
         elicitationEnabled: this.scope.metadata.elicitation?.enabled === true,
         questions: this.scope.persistentQuestions,
         signal: this.signal,
+        logger: this.logger,
       },
       message,
       requestedSchema,
