@@ -14,10 +14,19 @@ export function keepAnswer(
   result: ElicitResult<unknown>,
   sessionId: string,
 ): () => Promise<void> {
-  let renewal = Promise.resolve();
-  const renew = () => store.setResolvedResult(elicitId, result, sessionId);
+  // One at a time: a store that is slower than the interval has none waiting when the run ends
+  let renewal: Promise<void> | undefined;
+  const renew = async () => {
+    try {
+      await store.setResolvedResult(elicitId, result, sessionId);
+    } catch {
+      // The next one tries again
+    }
+  };
   const timer = setInterval(() => {
-    renewal = renewal.then(renew).catch(() => undefined);
+    renewal ??= renew().finally(() => {
+      renewal = undefined;
+    });
   }, ANSWER_RENEWAL_MS);
   timer.unref?.();
   return async () => {

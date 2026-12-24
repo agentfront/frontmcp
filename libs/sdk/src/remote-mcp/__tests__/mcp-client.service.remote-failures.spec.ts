@@ -254,6 +254,24 @@ describe('McpClientService: failures of a remote', () => {
     expect(remote.opened).toBe(1);
   });
 
+  it('counts a call that started before the checks of its connection did', async () => {
+    const remote = fakeRemote();
+    remote.answer = status(500);
+    start({ enableAutoReconnect: false });
+    const discover = service['discoverCapabilities'].bind(service);
+    let running: Promise<unknown> | undefined;
+    jest.spyOn(service as never, 'discoverCapabilities').mockImplementationOnce((async (appId: string) => {
+      await discover(appId);
+      running = failedCallsAtOnce(1);
+    }) as never);
+
+    await service.connect(connectRequest());
+    await running;
+    await settled();
+
+    expect(service.getCircuitBreakerStatus('crm')).toMatchObject({ failureCount: 1 });
+  });
+
   it('counts the calls that were running when the connection was replaced for the one they were made on', async () => {
     const remote = await remoteWith(noAnswer, { enableAutoReconnect: false });
     const running = failedCallsAtOnce(5);
