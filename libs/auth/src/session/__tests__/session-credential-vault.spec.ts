@@ -199,6 +199,30 @@ describe('SessionCredentialVault', () => {
     });
   });
 
+  describe('add (a credential connected mid-session)', () => {
+    it('keeps the credentials the vault has, and makes a vault for a subject that has none', async () => {
+      await vault.add('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+      await vault.add('user-alpha', [{ key: 'crm', secret: 'sk-2', metadata: { region: 'eu' } }]);
+
+      expect(await vault.get('user-alpha', 'acme')).toEqual({ secret: 'sk-1' });
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-2', metadata: { region: 'eu' } });
+    });
+
+    it('adds them to the vault that a sign-in starts meanwhile', async () => {
+      await vault.add('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementationOnce(async (...args) => {
+        await vault.startSession('user-alpha', [{ key: 'login', secret: 'sk-2' }]);
+        return store(...args);
+      });
+
+      await vault.add('user-alpha', [{ key: 'crm', secret: 'sk-3' }]);
+
+      expect((await vault.list('user-alpha')).sort()).toEqual(['crm', 'login']);
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-3' });
+    });
+  });
+
   describe('subject isolation', () => {
     it('a different subject cannot read another subject credential', async () => {
       const subA = 'user-A';

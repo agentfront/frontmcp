@@ -230,6 +230,18 @@ export class SessionCredentialVault {
   }
 
   /**
+   * Add credentials to the subject's current vault, made when it has none. A sign-in can start a new vault meanwhile:
+   * they are added to that one too, twice at most.
+   */
+  async add(sub: UserStoreOwner, credentials: ReadonlyArray<{ key: string } & StoredCredential>): Promise<void> {
+    for (let round = 0; round < 3; round++) {
+      const vaultId = await this.ensureVault(sub);
+      for (const { key, secret, metadata } of credentials) await this.store(sub, vaultId, key, { secret, metadata });
+      if ((await this.getVaultId(sub)) === vaultId) return;
+    }
+  }
+
+  /**
    * Decrypt and return a credential by key for a subject's CURRENT vault.
    * Returns undefined when there is no live vault or no such key, or when
    * decryption fails (e.g. a stale pointer to rotated-away ciphertext).
