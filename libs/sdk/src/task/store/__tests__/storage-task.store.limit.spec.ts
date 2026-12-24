@@ -317,6 +317,14 @@ describe.each(backends)('StorageTaskStore.createWithinLimit (%s)', (_name, openB
     expect(await store.createWithinLimit(newTask(), 1)).toBe(false);
   });
 
+  it('keeps the slot of a task that waits for input, whose CLI worker ended', async () => {
+    const paused = newTask({ status: 'input_required', executor: { host: 'cli', pid: DEAD_WORKER_PID } });
+    await store.createWithinLimit(paused, 1);
+
+    expect(await store.createWithinLimit(newTask(), 1)).toBe(false);
+    expect((await store.get(paused.taskId, paused.sessionId))?.status).toBe('input_required');
+  });
+
   it('keeps the slot of a task that runs in process', async () => {
     const running = newTask();
     await store.createWithinLimit(running, 1);

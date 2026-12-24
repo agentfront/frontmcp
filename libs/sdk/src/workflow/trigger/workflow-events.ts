@@ -41,7 +41,7 @@ async function startEventRun(
   workflow: WorkflowEntry,
   event: string,
   payload: unknown,
-  { scope, bus, manager, jobs, authoritiesContextBuilder, logger }: WorkflowEventListeners,
+  { scope, manager, jobs, authoritiesContextBuilder, logger }: WorkflowEventListeners,
 ): Promise<void> {
   const cannotStart = (reason: string) =>
     logger.warn(`Event "${event}" did not start workflow "${workflow.name}": ${reason}`);
@@ -54,15 +54,13 @@ async function startEventRun(
   const authInfo = principal.toAuthInfo();
   try {
     const request = ownRequest(scope, { authInfo });
-    await bus.startInOwnTurn(() =>
-      request.run(() =>
-        manager.executeWorkflow(workflow, jobs, {
-          background: true,
-          authInfo,
-          authoritiesContextBuilder: authoritiesContextBuilder(),
-          workflowInput: input as Record<string, unknown>,
-        }),
-      ),
+    await request.start(() =>
+      manager.executeWorkflow(workflow, jobs, {
+        background: true,
+        authInfo,
+        authoritiesContextBuilder: authoritiesContextBuilder(),
+        workflowInput: input as Record<string, unknown>,
+      }),
     );
   } catch (error) {
     if (error instanceof JobNotAuthorizedError) {

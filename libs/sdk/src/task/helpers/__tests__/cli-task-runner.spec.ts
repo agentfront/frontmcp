@@ -112,6 +112,34 @@ describe('CliTaskRunner.run', () => {
   });
 });
 
+async function until(happened: () => boolean): Promise<void> {
+  for (let waited = 0; waited < 20_000 && !happened(); waited += 20) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+describe('CliTaskRunner.run when the store does not record the worker', () => {
+  it('goes on with the task, and ends it once that worker ended without an outcome', async () => {
+    const working = { ...runningTask(undefined), status: 'working' as const };
+    const update = jest.fn(async () => undefined).mockRejectedValueOnce(new Error('store down') as never);
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const runner = new CliTaskRunner({
+      store: { get: jest.fn(async () => working), update } as never,
+      command: { exe: process.execPath, args: ['-e', ''] },
+      logger: logger as never,
+    });
+
+    await expect(runner.run(working, { cleanedRequestParams: {}, ctx: {} })).resolves.toBeUndefined();
+    await until(() => update.mock.calls.length > 1);
+
+    expect(update.mock.calls).toEqual([
+      [working.taskId, working.sessionId, { executor: expect.anything() }],
+      [working.taskId, working.sessionId, expect.objectContaining({ status: 'failed' })],
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith('[CliTaskRunner] failed to record the worker', expect.anything());
+  }, 30_000);
+});
+
 describe('CliTaskRunner.run on a server with limits', () => {
   const context = { cleanedRequestParams: {}, ctx: {} };
   const working = { ...runningTask(undefined), status: 'working' as const };
@@ -121,12 +149,6 @@ describe('CliTaskRunner.run on a server with limits', () => {
     const release = jest.fn(async () => undefined);
     return { release, takeLimits: jest.fn(async () => ({ ticket: 'slot', release })) };
   };
-
-  async function until(happened: () => boolean): Promise<void> {
-    for (let waited = 0; waited < 20_000 && !happened(); waited += 20) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
 
   it('answers while the run waits for its slot', async () => {
     const takeLimits = jest.fn(() => new Promise<undefined>(() => undefined));
@@ -174,6 +196,32 @@ describe('CliTaskRunner.run on a server with limits', () => {
     ]);
     expect(logger.warn).toHaveBeenCalledWith('[CliTaskRunner] failed to record the worker', expect.anything());
   }, 30_000);
+
+  it.each([
+    ['waits for input', { status: 'input_required' as const }],
+    ['went on with the input since', { askedInputs: ['region'] }],
+  ])(
+    'leaves a task alone that %s when a worker without a record ended',
+    async (_, change) => {
+      const { release, takeLimits } = slot();
+      const update = jest.fn(async () => undefined).mockRejectedValueOnce(new Error('store down') as never);
+      // The worker pauses the task before it ends: the runner reads it as it is before the spawn, then as the worker left it
+      const get = jest.fn(async (): Promise<TaskRecord> => ({ ...working, ...change })).mockResolvedValueOnce(working);
+      const runner = new CliTaskRunner({
+        store: { get, update } as never,
+        command: { exe: process.execPath, args: ['-e', ''] },
+        takeLimits,
+      });
+
+      await runner.run(working, context);
+      await until(() => release.mock.calls.length > 0 && get.mock.calls.length > 1);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(update.mock.calls).toEqual([[working.taskId, working.sessionId, { executor: expect.anything() }]]);
+    },
+    30_000,
+  );
 
   it('gives the slot back and starts no worker for a task that was cancelled while it waited', async () => {
     const { release, takeLimits } = slot();

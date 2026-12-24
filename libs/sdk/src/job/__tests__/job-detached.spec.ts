@@ -781,6 +781,38 @@ describe('reconcile on boot', () => {
     expect(events).toEqual(['reused-1:cleanup:interrupt']);
   });
 
+  it('settles the runs its own server started, and those stored without a server, not those of another server', async () => {
+    const first = await open();
+    const { handle } = await startDetached(first, 'count_job', { to: 1 });
+    await workers[0];
+    const started = await stateOf(first, handle.runId);
+    expect(started).toMatchObject({ state: 'completed', serverName: 'detached-jobs', scopeId: scopeOf(first).id });
+
+    const store = storeOf(first);
+    const scopeId = scopeOf(first).id;
+    await store.createRun(orphan('ours', scopeId, { serverName: started?.serverName }));
+    await store.createRun(orphan('theirs', scopeId, { serverName: 'other-jobs' }));
+    await store.createRun(
+      orphan('owed-by-them', scopeId, {
+        serverName: 'other-jobs',
+        state: 'interrupted',
+        cleanupPending: {
+          runner: { kind: 'inline', id: 'their-runner', pid: deadPid(), hostname: os.hostname() },
+          since: Date.now(),
+        },
+      }),
+    );
+    await store.createRun(orphan('from-before', scopeId));
+
+    await managerOf(first).reconcile();
+
+    expect((await stateOf(first, 'ours'))?.state).toBe('interrupted');
+    expect((await stateOf(first, 'theirs'))?.state).toBe('running');
+    expect((await stateOf(first, 'owed-by-them'))?.cleanupPending).toBeDefined();
+    expect((await stateOf(first, 'from-before'))?.state).toBe('interrupted');
+    expect([...events].sort()).toEqual(['from-before:cleanup:interrupt', 'ours:cleanup:interrupt']);
+  });
+
   it('leaves the inline runs of a live server and the runs of an older release alone', async () => {
     const first = await open();
     const store = storeOf(first);

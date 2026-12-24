@@ -115,6 +115,16 @@ describe('tasks:update flow', () => {
     expect(resume).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'task-owned', status: 'working' }));
   });
 
+  it('forgets the worker that paused the task, so the resumed task is not taken for one whose worker died', async () => {
+    await storeTask(parkedTask('task-worker', { executor: { host: 'cli', pid: 999_999 } }));
+
+    await continueAs({ sessionId: OWNER }, 'task-worker');
+
+    const stored = await scope.taskStore?.get('task-worker', OWNER);
+    expect(stored).toMatchObject({ status: 'working' });
+    expect(stored?.executor).toBeUndefined();
+  });
+
   it('refuses a continuation by another owner before the task changes', async () => {
     await storeTask(parkedTask('task-of-a'));
     const resume = jest.fn(async () => undefined);

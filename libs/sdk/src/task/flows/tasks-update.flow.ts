@@ -163,6 +163,8 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
         inputResponses: merged,
         inputRequests: undefined,
         askedInputs: [...new Set([...(record.askedInputs ?? []), ...Object.keys(record.inputRequests ?? {})])],
+        // The worker that paused the task ended: the run that goes on has another one
+        executor: undefined,
       },
       { ifStatus: ['input_required'], ifAsked: Object.keys(inputResponses as object) },
     );

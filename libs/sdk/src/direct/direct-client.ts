@@ -38,6 +38,7 @@ import { PublicMcpError, ToolCallError } from '../errors';
 import { EventsClient } from '../event-client';
 import type { Scope } from '../scope/scope.instance';
 import { SkillsExtensionClient, type SkillDirectoryResource, type SkillFile } from '../skill-client';
+import { isSkillUri, SKILL_URI_SCHEME } from '../skill/sep-2640/sep-2640.constants';
 import type { SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
 import {
   SkillsListResultSchema,
@@ -541,10 +542,12 @@ export class DirectClientImpl implements DirectClient {
    * skill helper.
    */
   async readSkillTextUri(uri: string): Promise<string> {
-    if (!uri.startsWith('skill://')) {
+    if (!isSkillUri(uri)) {
       throw new PublicMcpError(`readSkillTextUri: expected a skill:// URI, got "${uri}"`, 'INVALID_PARAMS', 400);
     }
-    const read = await this.mcpClient.readResource({ uri });
+    // The server matches the scheme as it lists it, in lower case
+    const listedUri = `${SKILL_URI_SCHEME}${uri.slice(SKILL_URI_SCHEME.length)}`;
+    const read = await this.mcpClient.readResource({ uri: listedUri });
     const text = read.contents?.[0]?.text;
     if (typeof text !== 'string') {
       throw new PublicMcpError(

@@ -245,7 +245,7 @@ export class StorageTaskStore implements TaskStore {
     return undefined;
   }
 
-  /** Free slots held by finished tasks or by tasks whose CLI worker died on this host (marked failed); others stay. */
+  /** Free slots held by finished tasks or by running ones whose CLI worker died on this host (marked failed). */
   private async reclaimSlots(owner: string, holders: ReadonlyArray<string | null>): Promise<boolean> {
     let reclaimed = false;
     for (const holderTaskId of holders) {
@@ -257,6 +257,8 @@ export class StorageTaskStore implements TaskStore {
         reclaimed = true;
         continue;
       }
+      // A task that waits for the client's input has no worker any more, and is not lost
+      if (holder.status !== 'working') continue;
       const workerPid =
         holder.executor?.host === 'cli' && isLocalWorker(holder.executor) ? holder.executor.pid : undefined;
       if (workerPid === undefined || isAlive(workerPid)) continue;

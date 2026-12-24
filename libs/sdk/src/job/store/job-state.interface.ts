@@ -77,6 +77,8 @@ export interface JobRunRecord {
   runner?: JobRunnerInfo;
   /** The scope whose job registry holds the job. */
   scopeId?: string;
+  /** The `info.name` of the server that started the run; none in a run an earlier version stored. */
+  serverName?: string;
   /**
    * Set with the end of a run whose runner was gone, while its job's cleanup is owed, and removed when the cleanup
    * ends. A server that finds it after its runner is gone runs the cleanup.

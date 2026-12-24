@@ -93,8 +93,8 @@ function takeTurn(slot: RequestSlot): Promise<void> {
         '[frontmcp] A request has waited more than 10s for another one to finish. This runtime has no ' +
           'AsyncContext, so FrontMCP runs requests one at a time to keep their contexts apart. A tool that ' +
           'calls its own server through a client (instead of this.scope flows), publishes on it with server.events ' +
-          '(instead of this.events), or awaits this.callTool() of an object that a request of another caller made, ' +
-          'waits for itself.',
+          '(instead of this.events), or awaits this.callTool() of an object that a request of another caller made, or ' +
+          'what a channel does with an event it raised, waits for itself.',
       );
     }, SLOW_TURN_WARNING_MS);
     (timer as { unref?: () => void }).unref?.();

@@ -1,7 +1,14 @@
 // file: libs/sdk/src/channel/channel.instance.ts
 
 import { type Token } from '@frontmcp/di';
-import { createRequestStore, randomUUID, runRequestExclusive, runSharedWork } from '@frontmcp/utils';
+import {
+  captureRequest,
+  createRequestStore,
+  randomUUID,
+  runRequestExclusive,
+  runSharedWork,
+  type RequestEntry,
+} from '@frontmcp/utils';
 
 import {
   ChannelContext,
@@ -22,6 +29,12 @@ import { FlowContextProviders } from '../provider/flow-context-providers';
 import type ProviderRegistry from '../provider/provider.registry';
 import type { ChannelNotificationService, SentChannelNotification } from './channel-notification.service';
 import { wireFileWatcherSource } from './sources/file-watcher.source';
+
+/** The request context of one event, and the storage it is entered through. */
+interface EventRequest {
+  readonly storage: FrontMcpContextStorage;
+  readonly context: FrontMcpContext;
+}
 
 /**
  * Concrete implementation of a channel that can receive events and push notifications.
@@ -290,14 +303,34 @@ export class ChannelInstance extends ChannelEntry {
    * @returns The notification that was sent (or null if transform failed)
    */
   async handleEvent(payload: unknown, targetSessionId?: string): Promise<ChannelNotification | null> {
+    return this.handle(payload, targetSessionId, async (work) => work());
+  }
+
+  /**
+   * {@link handleEvent} for an event that running code raises and does not wait for, such as an app event a tool emits:
+   * it is handled in the request it is raised in, as that is now. Where requests take turns, it takes one after that
+   * request: work that goes on beside a request in its turn overlaps with it, which fails the call.
+   */
+  async handleRaisedEvent(payload: unknown, targetSessionId?: string): Promise<ChannelNotification | null> {
+    return this.handle(payload, targetSessionId, captureRequest().start);
+  }
+
+  private async handle(
+    payload: unknown,
+    targetSessionId: string | undefined,
+    start: RequestEntry['start'],
+  ): Promise<ChannelNotification | null> {
     try {
-      const notification = await this.runInEventContext((event) =>
-        (this._serviceContext ?? this.create({}, event)).onEvent(payload),
-      );
-      if (notification) {
-        await this.pushNotification(notification.content, notification.meta, targetSessionId, notification.audience);
-      }
-      return notification;
+      const request = this.eventRequest();
+      return await start(async () => {
+        const notification = await this.runInEventContext(request, (event) =>
+          (this._serviceContext ?? this.create({}, event)).onEvent(payload),
+        );
+        if (notification) {
+          await this.pushNotification(notification.content, notification.meta, targetSessionId, notification.audience);
+        }
+        return notification;
+      });
     } catch (err) {
       const logger = this._providers.get(FrontMcpLogger);
       logger.error(`Channel "${this.name}" failed to handle event`, { error: err });
@@ -306,30 +339,39 @@ export class ChannelInstance extends ChannelEntry {
   }
 
   /**
-   * Run `onEvent()` in a request context of its own, so `this.context`, `this.fetch()` (trace headers),
+   * The request context `onEvent()` has for an event raised now, so `this.context`, `this.fetch()` (trace headers),
    * `this.auth` and `this.callTool()` work there. An event raised inside a request (an app event a tool
    * emits, a job's completion) keeps that request's session, auth and trace, as its tool calls already
    * did; any other event (a webhook, a service connector, a file watcher, one raised in shared work) gets a fresh
-   * anonymous context, shared by every tool it calls.
+   * anonymous context, shared by every tool it calls. A registry without the context storage (a bare test registry) has
+   * none.
    */
-  private runInEventContext<T>(fn: (event?: FrontMcpContext) => Promise<T>): Promise<T> {
+  private eventRequest(): EventRequest | undefined {
     let storage: FrontMcpContextStorage;
     try {
       storage = this._providers.get(FrontMcpContextStorage);
     } catch {
-      // A registry without the context storage (a bare test registry) runs it as before
-      return fn();
+      return undefined;
     }
     const raising = storage.getStore();
-    const run = () => {
-      const event = storage.getStore() as FrontMcpContext;
-      return this._eventContext.run(event, () => fn(event));
-    };
-    if (raising && !raising.bindingsOnly) {
-      return Promise.resolve(storage.runWithContext(detachedRunContext(raising), run));
-    }
-    const nobody = { sessionId: `anon:${randomUUID()}`, scopeId: this.scope.id, platformEnv: raising?.platformEnv };
-    return Promise.resolve(storage.run(nobody, run));
+    const context =
+      raising && !raising.bindingsOnly
+        ? detachedRunContext(raising)
+        : storage.createContext({
+            sessionId: `anon:${randomUUID()}`,
+            scopeId: this.scope.id,
+            platformEnv: raising?.platformEnv,
+          });
+    return { storage, context };
+  }
+
+  private async runInEventContext<T>(
+    request: EventRequest | undefined,
+    fn: (event?: FrontMcpContext) => Promise<T>,
+  ): Promise<T> {
+    if (!request) return fn();
+    const { storage, context } = request;
+    return storage.runWithContext(context, () => this._eventContext.run(context, () => fn(context)));
   }
 
   /**
