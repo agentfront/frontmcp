@@ -1,16 +1,6 @@
 // file: plugins/plugin-codecall/src/security/codecall-discovery-authorities.ts
 
-import {
-  authoritiesHiding,
-  FrontMcpContextStorage,
-  isEntryEnabled,
-  isToolRefusedTo,
-  switchesOf,
-  type FrontMcpContext,
-  type SwitchedEntry,
-  type SwitchesScope,
-  type ToolEntry,
-} from '@frontmcp/sdk';
+import { authoritiesHiding, isToolRefusedTo, type ToolContext, type ToolEntry } from '@frontmcp/sdk';
 
 import { callNamesOf } from './codecall-tool-policy';
 
@@ -59,56 +49,57 @@ export async function toolsWithheldByAuthorities(scope: unknown, authInfo: unkno
   return withheld;
 }
 
-/** Whether the `enabled` of a tool is off for the request a scope serves now. */
-export async function isSwitchedOff(scope: unknown, tool: SwitchedEntry): Promise<boolean> {
-  const switches = switchesOf((scope ?? {}) as SwitchesScope, 'tools', tool);
-  return !(await isEntryEnabled(switches, requestContextOf(scope)));
+/**
+ * Which of `tools` are on for this caller: by their `enabled`, by every plugin that hooks `tools:filter`, as the
+ * feature flags do, and for an anonymous caller by `publicAccess`.
+ */
+async function toolsSwitchedOn(scope: ToolContext['scope'], tools: ToolEntry[]): Promise<Set<ToolEntry>> {
+  if (tools.length === 0) return new Set();
+  const { tools: on } = await scope.runFlowForOutput('tools:filter', { tools });
+  return new Set(on);
 }
 
 /**
- * Whether a tool is switched off, or its `authorities` refuse this caller: a call with `args`, or, without them, one with
- * any arguments.
+ * Which of `tools` are on and not refused to this caller by their `authorities`: for a call with `args`, or, without
+ * them, for one with any arguments.
  */
+export async function toolsInReach(
+  scope: ToolContext['scope'],
+  authInfo: unknown,
+  tools: ToolEntry[],
+  args?: object,
+): Promise<Set<ToolEntry>> {
+  const inReach = await toolsSwitchedOn(scope, tools);
+  for (const tool of inReach) {
+    const refused = await isToolRefusedTo(scope, tool, { ...(authInfo ?? {}) }, args as Record<string, unknown>);
+    if (refused) inReach.delete(tool);
+  }
+  return inReach;
+}
+
+/** Whether a call of the tool, with `args` or without them with any arguments, is out of reach (see {@link toolsInReach}). */
 export async function isOutOfReach(
-  scope: unknown,
+  scope: ToolContext['scope'],
   authInfo: unknown,
   tool: ToolEntry,
   args?: object,
 ): Promise<boolean> {
-  if (await isSwitchedOff(scope, tool)) return true;
-  const judging = (scope ?? {}) as Parameters<typeof isToolRefusedTo>[0];
-  return isToolRefusedTo(judging, tool, { ...(authInfo ?? {}) }, args as Record<string, unknown> | undefined);
+  return (await toolsInReach(scope, authInfo, [tool], args)).size === 0;
 }
 
-/** The names CodeCall calls the tools by whose `enabled` is off for this request, and their full names. */
-export async function toolsSwitchedOff(scope: unknown, context: FrontMcpContext | undefined): Promise<Set<string>> {
-  const switchesScope = (scope ?? {}) as SwitchesScope & AuthoritiesScope;
-  const switchedOff = new Set<string>();
+/** The names CodeCall calls the tools by that are not on for this request, and their full names. */
+async function toolsSwitchedOff(scope: ToolContext['scope']): Promise<Set<string>> {
+  const tools = scope.tools.getTools(true);
+  const on = await toolsSwitchedOn(scope, tools);
   const callNameOf = callNamesOf(scope);
-  for (const tool of switchesScope.tools?.getTools?.(true) ?? []) {
-    if (await isEntryEnabled(switchesOf(switchesScope, 'tools', tool as SwitchedEntry), context)) continue;
-    switchedOff.add(callNameOf(tool));
-    switchedOff.add(tool.fullName);
-  }
-  return switchedOff;
+  return new Set(tools.filter((tool) => !on.has(tool)).flatMap((tool) => [callNameOf(tool), tool.fullName]));
 }
 
-/** The context of the request a scope serves now, when it has one. */
-function requestContextOf(scope: unknown): FrontMcpContext | undefined {
-  try {
-    return (scope as { providers: { get(token: unknown): FrontMcpContextStorage } }).providers
-      .get(FrontMcpContextStorage)
-      .getStore();
-  } catch {
-    return undefined;
-  }
-}
-
-/** The tools CodeCall's discovery withholds from this caller: by their `authorities`, or an `enabled` that is off. */
-export async function toolsWithheldFromCaller(scope: unknown, authInfo: unknown): Promise<Set<string>> {
+/** The tools CodeCall's discovery withholds from this caller: by their `authorities`, or because they are not on for it. */
+export async function toolsWithheldFromCaller(scope: ToolContext['scope'], authInfo: unknown): Promise<Set<string>> {
   const [byAuthorities, bySwitches] = await Promise.all([
     toolsWithheldByAuthorities(scope, authInfo),
-    toolsSwitchedOff(scope, requestContextOf(scope)),
+    toolsSwitchedOff(scope),
   ]);
   return new Set([...byAuthorities, ...bySwitches]);
 }

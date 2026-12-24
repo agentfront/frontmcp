@@ -54,7 +54,7 @@ export default class SearchTool extends ToolContext {
     // Search what the caller of this tool could reach: a tool its surface isn't offered on is
     // reported like one that isn't indexed at all.
     const surface = getCallSurface();
-    // A tool its authorities or `enabled` withhold is reported like one that isn't indexed, as in tools/list.
+    // A tool its authorities, `enabled` or a plugin withhold is reported like one that isn't indexed, as in tools/list.
     const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
     const isReachable = (toolName: string) => searchService.hasTool(toolName, surface) && !withheld.has(toolName);
 
