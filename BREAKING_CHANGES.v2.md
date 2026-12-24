@@ -4655,6 +4655,84 @@ a tool result of 20 MiB: Remote tool "export" on "crm" failed
 
 **Automatic fix:** no
 
+## BC2-300: In production, a Skilled OpenAPI call that could not be made names what failed and an error ID
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+In 1.x the `error` of an action whose request got no answer (`execute_action`, `run_workflow` and the operation tools) held the reason in every environment. In 2.0 production answers `auth resolution failed`, `ssrf check rejected request`, `egress proxy unavailable` or `request to the service failed`, each with an error ID, and the server logs the reason under that ID as a warning; the audit record has the reason too. Development answers with the reason, as before, and a connection's error there begins with `request to the service failed: `. A `SkilledOpenApiCredentialResolver` that throws a `PublicMcpError` has its message passed on in both. Unchanged: an API's error answer, a refused input, a timeout, an abort, and the reasons `vaultRef "..." did not resolve` and `passthrough caller token refused: ...`. To change: code or a script that looks for a text such as `ECONNREFUSED` in `error` reads the part before `(error ID:`, and a resolver with a message for the caller throws `PublicMcpError`.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+const balance = await callTool('getBalance', {}, { throwOnError: false });
+// { ok: false, status: 0, error: 'fetch failed: connect ECONNREFUSED' }
+```
+
+**After:**
+
+```typescript
+// 2.0, in production
+const balance = await callTool('getBalance', {}, { throwOnError: false });
+// { ok: false, status: 0, error: 'request to the service failed (error ID: err_3f9c...)' }
+// The server's log: action "getBalance" failed (error ID: err_3f9c...): request to the service failed: fetch failed: connect ECONNREFUSED
+```
+
+**Automatic fix:** no
+
+## BC2-301: A Skilled OpenAPI action sends a connected credential only to the origins its provider lists
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+The `authProviders` option of `SkilledOpenApiPlugin` maps the `vaultRef` of an auth binding to an auth provider, whose credential the action is sent with. In 1.x `origins` of that provider applied to `this.fetch()` only. In 2.0 it applies to these actions too: one whose service (`baseUrl` in the bundle) is on none of the listed origins fails with `auth resolution failed`, before the credential is read, and nothing is sent; the server's log names the provider and the origin. A service that only a wildcard entry (`https://*.example.com`) allows is sent the credential at a public address only: list the exact origin of one at a private address. A provider that lists no `origins` works as before. To change: add the origin of each service whose actions send the credential to `origins`. Verify: an action of each such service answers as before, and the server's log has no `is not sent to`.
+
+**Before:**
+
+```typescript
+// 1.x: `origins` applies to this.fetch() only
+authProvidersVault: { providers: [{ name: 'billing', origins: ['https://billing.example.com'], ... }] }
+SkilledOpenApiPlugin.init({ authProviders: { 'billing-token': 'billing' }, ... })
+// the bundle's service is https://api.example.com
+```
+
+**After:**
+
+```typescript
+// 2.0: list the origin of each service the actions go to
+authProvidersVault: {
+  providers: [{ name: 'billing', origins: ['https://billing.example.com', 'https://api.example.com'], ... }],
+}
+```
+
+**Automatic fix:** no
+
+## BC2-302: The comparison of two skill bundles covers their services and auth bindings
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+`diffBundles()` of `@frontmcp/adapters/skills` compared skills and operations by some of their fields. In 2.0 it compares all of them, in any key order, and its `BundleDiff` has two more fields: `changedServices` (`{ id, from?, to? }`, each address as origin and path) and `changedAuthBindingRefs`. `isNoOp` is true only when nothing but `generatedAt`, `sourceDigest` and `integrity` differs. `formatDiffSummary()`, and with it the log line `[bundle-sync] applied <bundle>@<version> (...)`, names each service that moved and each auth binding that changed; for the first bundle, all of them. `details.lastSync.status` of the plugin's `skilled-openapi:bundle-sync` readiness check reads `applied` where it read `unchanged` for such a bundle. To change: code that builds a `BundleDiff` itself adds the two fields, and a log filter that matches the whole summary allows for more text after `ops`.
+
+**Before:**
+
+```typescript
+// 1.x: the same version, with a service at another base URL
+diffBundles(served, pulled).isNoOp; // true
+formatDiffSummary(diffBundles(served, pulled)); // 'no-op'
+// The sync's outcome: { status: 'unchanged', ... }
+```
+
+**After:**
+
+```typescript
+// 2.0
+diffBundles(served, pulled).isNoOp; // false
+formatDiffSummary(diffBundles(served, pulled));
+// '+0/-0/~0 skills, +0/-0/~0 ops, service billing: https://api.example.com/ -> https://api2.example.com/'
+// The sync's outcome: { status: 'applied', ... }
+```
+
+**Automatic fix:** no
+
 ## BC2-310: The structured log writes an object as JSON does
 
 **Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low

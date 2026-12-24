@@ -260,6 +260,26 @@ describe('callTool(actionId, input, { throwOnError: false })', () => {
     });
   });
 
+  it('returns what failed and an error ID in production when the service cannot be reached', async () => {
+    const { NODE_ENV } = process.env;
+    const { fetch } = global;
+    global.fetch = async () => Promise.reject(new TypeError('fetch failed', { cause: new Error('no route') }));
+    process.env['NODE_ENV'] = 'production';
+    let output: Awaited<ReturnType<typeof workflowOutput>>;
+    try {
+      output = await workflowOutput("return await callTool('getStatus', {}, { throwOnError: false });");
+    } finally {
+      global.fetch = fetch;
+      process.env['NODE_ENV'] = NODE_ENV;
+    }
+
+    expect(output.value).toEqual({
+      ok: false,
+      status: 0,
+      error: expect.stringMatching(/^request to the service failed \(error ID: err_[0-9a-f]+\)$/),
+    });
+  });
+
   it('still audits an HTTP failure as a failure', async () => {
     const auditStore = new MemoryAuditStore();
     const audited = await startServer({}, auditStore);

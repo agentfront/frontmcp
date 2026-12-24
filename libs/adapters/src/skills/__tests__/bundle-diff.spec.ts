@@ -132,6 +132,66 @@ describe('diffBundles', () => {
     expect(diff.changedOperationIds).toEqual(['o1']);
   });
 
+  it('names a service that moved, by origin and path', () => {
+    const a = buildBundle();
+    const b = buildBundle({ services: [{ id: 'svc', baseUrl: 'https://reader:word@api.example.com/v2?key=1' }] });
+    const diff = diffBundles(a, b);
+
+    expect(diff).toMatchObject({
+      isNoOp: false,
+      changedServices: [{ id: 'svc', from: 'https://example.com/', to: 'https://api.example.com/v2' }],
+    });
+    expect(formatDiffSummary(diff)).toBe(
+      '+0/-0/~0 skills, +0/-0/~0 ops, service svc: https://example.com/ -> https://api.example.com/v2',
+    );
+  });
+
+  it('names a service once when its origin and path are the same', () => {
+    const b = buildBundle({ services: [{ id: 'svc', baseUrl: 'https://example.com/?region=eu' }] });
+
+    expect(formatDiffSummary(diffBundles(buildBundle(), b))).toBe(
+      '+0/-0/~0 skills, +0/-0/~0 ops, service svc: https://example.com/ (the rest of its base URL changed)',
+    );
+  });
+
+  it('names the services and auth bindings a new version adds and removes', () => {
+    const a = buildBundle();
+    const b = buildBundle({
+      version: '2',
+      services: [{ id: 'other', baseUrl: 'https://other.example.com' }],
+      authBindings: { key: { kind: 'bearer', vaultRef: 'other' } },
+    });
+    const diff = diffBundles(a, b);
+
+    expect(diff.changedServices).toEqual([
+      { id: 'svc', from: 'https://example.com/' },
+      { id: 'other', to: 'https://other.example.com/' },
+    ]);
+    expect(diff.changedAuthBindingRefs).toEqual(['def', 'key']);
+    expect(formatDiffSummary(diff)).toContain(
+      'service svc: https://example.com/ -> none, service other: none -> https://other.example.com/, ' +
+        'auth binding "def" changed, auth binding "key" changed',
+    );
+  });
+
+  it.each<[string, (bundle: ResolvedBundle) => Partial<ResolvedBundle>]>([
+    ['an auth binding', () => ({ authBindings: { def: { kind: 'bearer', vaultRef: 'billing' } } })],
+    ['the description of a service', ({ services }) => ({ services: [{ ...services[0], description: 'Billing' }] })],
+    ['the skills a skill requires', ({ skills }) => ({ skills: [{ ...skills[0], requires: ['s2'] }] })],
+    ['the summary of an operation', ({ operations: { o1 } }) => ({ operations: { o1: { ...o1, summary: 'List' } } })],
+    ['the bundle id', () => ({ bundleId: 'acme:staging' })],
+  ])('is no no-op when it changes %s', (_title, change) => {
+    const a = buildBundle();
+    expect(diffBundles(a, buildBundle(change(a))).isNoOp).toBe(false);
+  });
+
+  it('is a no-op for the same content built again, with its keys in another order', () => {
+    const a = buildBundle();
+    const o1 = Object.fromEntries(Object.entries(a.operations['o1']).reverse()) as unknown as OperationDescriptor;
+    const again = { generatedAt: '2026-06-01T12:00:00.000Z', sourceDigest: 'b'.repeat(64), operations: { o1 } };
+    expect(diffBundles(a, buildBundle(again)).isNoOp).toBe(true);
+  });
+
   it('formats summary for non-no-op diffs', () => {
     const a = buildBundle();
     const b = buildBundle({ skills: [] });

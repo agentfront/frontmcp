@@ -17,12 +17,19 @@ export interface CredentialResolveOptions {
   authInfo: CallerAuthInfo;
 }
 
+/** The credential a request asks for: what a resolver is told, and the base URL of the service the request goes to. */
+interface RequestedCredential extends CredentialResolveOptions {
+  serviceBaseUrl: string;
+  /** Hears that the provider of the credential allows the service through a wildcard entry of its `origins`. */
+  onWildcardOrigin?: () => void;
+}
+
 /**
  * Resolves a `vaultRef` string from an `AuthBinding` to a credential value, such as an API key or bearer token.
  * Returns undefined if the ref is unknown: callers MUST fail closed (do NOT call without credentials).
  */
 export interface CredentialResolver {
-  resolve(ref: string, opts: CredentialResolveOptions): Promise<string | undefined>;
+  resolve(ref: string, opts: RequestedCredential): Promise<string | undefined>;
 }
 
 /**
@@ -81,12 +88,15 @@ interface ToolCallLookup {
  * `@FrontMcp({ providers })`, and without one from the built-in resolver, which reads `credentials`.
  */
 export function credentialResolverOf(toolCall: ToolCallLookup): CredentialResolver {
-  const resolver = toolCall.tryGet(SkilledOpenApiCredentialResolver) ?? toolCall.get(MemoryCredentialResolver);
+  const resolver: Pick<SkilledOpenApiCredentialResolver, 'resolve'> =
+    toolCall.tryGet(SkilledOpenApiCredentialResolver) ?? toolCall.get(MemoryCredentialResolver);
   const { authProviders } = toolCall.get(SkilledOpenApiConfig);
   return {
-    resolve: (ref, opts) => {
+    resolve: (ref, { serviceBaseUrl, onWildcardOrigin, ...opts }) => {
       const provider = authProviders.get(ref);
-      return provider ? connectedCredentialOf(provider, toolCall) : resolver.resolve(ref, opts);
+      return provider
+        ? connectedCredentialOf(provider, toolCall, serviceBaseUrl, onWildcardOrigin)
+        : resolver.resolve(ref, opts);
     },
   };
 }
