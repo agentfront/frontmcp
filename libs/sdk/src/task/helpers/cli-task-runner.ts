@@ -87,7 +87,11 @@ export class CliTaskRunner implements TaskRunner {
         if (child) child.once('exit', giveBack).once('error', giveBack);
         else giveBack();
       }
-      if (child) await this.recordWorker(record, child);
+      if (!child) return;
+      // The task runs from here on: its worker writes how it ended, also when the store fails now
+      await this.recordWorker(record, child).catch((error: unknown) => {
+        this.deps.logger?.warn('[CliTaskRunner] failed to record the worker', { taskId: record.taskId, error });
+      });
     } catch (error) {
       await this.markFailed(record, error);
     }
