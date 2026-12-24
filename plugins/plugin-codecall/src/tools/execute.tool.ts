@@ -98,7 +98,7 @@ import {
   type CodeCallToolAccess,
   type JudgeTool,
 } from '../security';
-import { hidingFromCaller, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
+import { hidingFromCaller, isSwitchedOff, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
 import { argumentsRefusalOf } from '../services/runtime/sequence-checks.adapter';
@@ -874,6 +874,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
       toolOf: ({ toolName, callIndex }: BudgetCall) => {
         const access = judge(toolName, callIndex);
         return access.allowed && (caller.allowedTools?.has(toolName) ?? true) ? access.entry.fullName : undefined;
+      },
+      runsFor: async ({ toolName, callIndex, args }: BudgetCall) => {
+        const access = judge(toolName, callIndex);
+        if (!access.allowed || (await isSwitchedOff(this.scope, access.entry))) return false;
+        return (await hidingFromCaller(this, access.entry, args as Record<string, unknown> | undefined)) === undefined;
       },
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);

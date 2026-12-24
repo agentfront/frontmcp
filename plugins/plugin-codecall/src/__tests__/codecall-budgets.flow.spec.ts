@@ -101,6 +101,27 @@ class SlowPurgeTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'tickets.merge', description: 'Merges tickets', inputSchema: { id: z.number() }, enabled: false })
+class MergeTicketsTool extends ToolContext {
+  async execute({ id }: { id: number }) {
+    executed.push(`tickets.merge:${id}`);
+    return { merged: id };
+  }
+}
+
+@Tool({
+  name: 'tickets.reopen',
+  description: 'Reopens a ticket',
+  inputSchema: { id: z.number() },
+  authorities: { attributes: { match: { 'input.id': 1 } } },
+})
+class ReopenTicketTool extends ToolContext {
+  async execute({ id }: { id: number }) {
+    executed.push(`tickets.reopen:${id}`);
+    return { reopened: id };
+  }
+}
+
 @Tool({
   name: 'approvals.grant',
   description: 'Grants a CodeCall approval for this session, as a person would through the server',
@@ -148,6 +169,8 @@ function serverConfig(options: CodeCallPluginOptionsInput, { approvalPlugin = tr
       DeleteTicketTool,
       RejectTicketTool,
       SlowPurgeTool,
+      MergeTicketsTool,
+      ReopenTicketTool,
       GrantApprovalTool,
       ReadRunTool,
     ],
@@ -162,6 +185,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, { approvalPlugin = tr
     info: { name: 'codecall-budgets', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
+    authorities: { claimsMapping: { roles: 'roles' } },
     ...(elicitation && { elicitation: { enabled: true } }),
   };
 }
@@ -356,6 +380,28 @@ describe('CodeCall budgets', () => {
       status: 'ok',
       result: { success: false, error: { code: TOOL_CALL_ERROR_CODES.ACCESS_DENIED } },
     });
+    expect(onElicitation).not.toHaveBeenCalled();
+    expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
+  });
+
+  it.each([
+    ['whose `enabled` is off', 'tickets.merge'],
+    ['whose authorities refuse its arguments', 'tickets.reopen'],
+  ])('refuses a call over a budget to a tool %s, and asks nobody about it', async (_name, tool) => {
+    const onElicitation = jest.fn(accept);
+    const budgets = threeCallsPerHour();
+    const config = serverConfig(
+      { directCalls: { enabled: true }, budgets },
+      { approvalPlugin: false, elicitation: true },
+    );
+    const ada = await open(config, 'ada', { onElicitation });
+    await execute(ada, THREE_GETS);
+
+    const byScript = await execute(ada, `return await callTool('${tool}', { id: 4 }, { throwOnError: false });`);
+    const byInvoke = (await ada.callTool('codecall.invoke', { tool, input: { id: 4 } })) as CallToolResult;
+
+    expect(byScript).toMatchObject({ status: 'ok', result: { success: false } });
+    expect(byInvoke.isError).toBe(true);
     expect(onElicitation).not.toHaveBeenCalled();
     expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
   });

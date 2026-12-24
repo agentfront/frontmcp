@@ -4,6 +4,7 @@ import {
   authoritiesHiding,
   FrontMcpContextStorage,
   isEntryEnabled,
+  isToolRefusedTo,
   switchesOf,
   type FrontMcpContext,
   type SwitchedEntry,
@@ -62,6 +63,20 @@ export async function toolsWithheldByAuthorities(scope: unknown, authInfo: unkno
 export async function isSwitchedOff(scope: unknown, tool: SwitchedEntry): Promise<boolean> {
   const switches = switchesOf((scope ?? {}) as SwitchesScope, 'tools', tool);
   return !(await isEntryEnabled(switches, requestContextOf(scope)));
+}
+
+/**
+ * Whether a tool is switched off, or its `authorities` refuse this caller: a call with `args`, or, without them, one with
+ * any arguments.
+ */
+export async function isOutOfReach(
+  scope: unknown,
+  authInfo: unknown,
+  tool: ToolEntry,
+  args?: Record<string, unknown>,
+): Promise<boolean> {
+  if (await isSwitchedOff(scope, tool)) return true;
+  return isToolRefusedTo((scope ?? {}) as Parameters<typeof isToolRefusedTo>[0], tool, { ...(authInfo ?? {}) }, args);
 }
 
 /** The names CodeCall calls the tools by whose `enabled` is off for this request, and their full names. */

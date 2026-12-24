@@ -31,7 +31,7 @@ import {
   isJudgedTool,
   type CodeCallToolAccess,
 } from '../security';
-import { hidingFromCaller } from '../security/codecall-discovery-authorities';
+import { hidingFromCaller, isSwitchedOff } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
 import { reachedToolOf, toolNoLongerAllowed } from './allowed-tools';
@@ -320,7 +320,7 @@ export default class InvokeTool extends ToolContext {
   private budgetsFor(
     toolName: string,
     toolInput: Record<string, unknown>,
-    { fullName }: ToolEntry,
+    entry: ToolEntry,
     reviewService: CodeCallReviewService | undefined,
     call: CallInRequest,
   ): InvocationBudgets | undefined {
@@ -338,7 +338,8 @@ export default class InvokeTool extends ToolContext {
       grantedByPerson,
       onApproved: () => (call.approved = true),
       canApprove: approvalService !== undefined || clientCanElicit(this.scope, this.tryGetContext()),
-      toolOf: () => fullName,
+      toolOf: () => entry.fullName,
+      runsFor: async () => !(await isSwitchedOff(this.scope, entry)),
     };
     return { meter: new BudgetMeter(store, budgetCallerOf(this), approval, this.logger), grantedByPerson };
   }

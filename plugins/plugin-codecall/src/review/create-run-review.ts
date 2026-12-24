@@ -14,7 +14,7 @@ import {
   toCodeCallPolicyTool,
   type JudgeTool,
 } from '../security';
-import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
+import { isOutOfReach, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
 import { ReviewRules, type ReviewedTool } from './review-rules';
@@ -77,12 +77,22 @@ function callableByScripts({ scope, config }: RunReviewCaller): (tool: ToolEntry
   return (tool) => checkCodeCallToolPolicy(toCodeCallPolicyTool(tool, undefined, scope), policyConfig).allowed;
 }
 
-/** The tools any script may call, as the server's reviewers read them: names and descriptions. */
-function reviewerToolsOf(caller: RunReviewCaller): ReviewerTool[] {
+/** The tools a script of this caller may call: the ones any script may, without those no call of the caller reaches. */
+async function callableByCaller(caller: RunReviewCaller): Promise<(tool: ToolEntry) => boolean> {
+  const { scope, authInfo } = caller;
+  const callable = new Set<ToolEntry>();
+  for (const tool of scope.tools.getTools(true).filter(callableByScripts(caller))) {
+    if (!(await isOutOfReach(scope, authInfo, tool))) callable.add(tool);
+  }
+  return (tool) => callable.has(tool);
+}
+
+/** The tools a script may call, as the server's reviewers read them: names and descriptions. */
+function reviewerToolsOf(caller: RunReviewCaller, isCallable: (tool: ToolEntry) => boolean): ReviewerTool[] {
   const callNameOf = callNamesOf(caller.scope);
   return caller.scope.tools
     .getTools(true)
-    .filter(callableByScripts(caller))
+    .filter(isCallable)
     .map((tool) => ({ name: callNameOf(tool), description: tool.metadata.description ?? '' }));
 }
 
@@ -192,10 +202,11 @@ export async function createRunReview(
     const access = caller.judge(name, callIndex);
     return access.allowed ? access.entry : undefined;
   };
+  const isCallable = service.hasReviewers ? await callableByCaller(caller) : () => false;
   const scriptTools = (script: ReviewedScript) =>
     caller.directCall
       ? invokedToolsOf(script, judgedTool, caller.scope)
-      : scriptToolsOf(script, caller.scope, callableByScripts(caller));
+      : scriptToolsOf(script, caller.scope, isCallable);
   const hasApprovalChannel = caller.approvalService !== undefined || caller.canElicit;
   const rules =
     options.rules === false || caller.reviewersOnly
@@ -209,7 +220,7 @@ export async function createRunReview(
     canPause: caller.canPause,
     spendsAtScriptReview: caller.directCall === true,
     replaysRecord: caller.journal?.replay?.replaysRun === true,
-    reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller)) : []),
+    reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller, isCallable)) : []),
     ...(service.hasReviewers && { scriptTools }),
     toolOfCall: (name, callIndex) => judgedTool(name, callIndex)?.fullName,
     approvals,

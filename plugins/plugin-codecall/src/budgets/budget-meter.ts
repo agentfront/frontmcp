@@ -128,6 +128,8 @@ export interface BudgetApprovals {
   canPause?: (callIndex?: number) => boolean;
   /** The full name of the tool a call reaches; a call that reaches none gets its own refusal, never a budget's. */
   toolOf?: (call: BudgetCall) => string | undefined;
+  /** Whether the tool a call names would run for the caller; a call it would not run gets its own refusal too. */
+  runsFor?: (call: BudgetCall) => Promise<boolean>;
 }
 
 /** Gives a spent grant back. */
@@ -177,8 +179,9 @@ export class BudgetMeter {
 
   /** Early, to stop fast: allow, or a budget's answer when the call has no unspent grant over it. Spends nothing. */
   async check(call: BudgetCall): Promise<BudgetVerdict> {
-    const { toolOf } = this.approval;
+    const { toolOf, runsFor } = this.approval;
     if (isBlockedSelfReference(call.toolName) || (toolOf && toolOf(call) === undefined)) return { decision: ALLOW };
+    if (runsFor && !(await runsFor(call))) return { decision: ALLOW };
     if (this.countLost) return this.unavailable(call, false);
     try {
       return await this.verdictFor(call, await this.store.exceededOf(this.caller));
