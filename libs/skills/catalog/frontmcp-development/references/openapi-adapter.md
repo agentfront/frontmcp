@@ -555,6 +555,10 @@ it fails the same way (`Path parameter 'id' of operation '…' cannot be empty`)
 one that doesn't (for example two adjacent parameters that together form `..`) fails the same way. Values that
 merely contain dots or encoded dots (`v1.2`, `...`, `%2e%2e`, `..%2Fadmin`) are encoded and sent as before.
 
+Since 2.0 a value that starts with `;`, `.;` or `..;` is refused the same way (`… cannot start with ';', '.;' or '..;'`): give it
+without that start. For an API that takes matrix parameters, `style: matrix` in the document writes the `;id=` (`/;id=7`).
+A `;` after anything else (`a;b`) is sent as `%3B`.
+
 A path value cannot contain a slash or a backslash (`Path parameter 'id' of operation '…' cannot contain '/' or '\'`,
 the same `INVALID_PATH_PARAMETER`; earlier releases sent it as `%2F` or `%5C`). This holds for the text a value is
 sent as: a `default` of the spec, or the JSON text of a parameter with a JSON media type. For an API
@@ -569,8 +573,8 @@ OpenapiAdapter.init({
 });
 ```
 
-With it a `/` is sent as `%2F`. A `\` stays refused, and so does a value with an empty, `.` or `..` segment between its
-slashes (`a//b`, `a/../b`, also written `%2e`). Query, header, cookie and body values may contain slashes either way.
+With it a `/` is sent as `%2F`. A `\` stays refused, and so does a value with a segment between its slashes that is empty,
+`.` or `..`, or starts with `;`, `.;` or `..;` (`a//b`, `a/../b`, also written `%2e` or `%3b`). Query, header, cookie and body values may contain slashes either way.
 
 The same request builder runs the operations of `@frontmcp/plugin-skilled-openapi`, where the refusal reads
 `request build failed: Path parameter …` and the option is `outbound.allowPathSlashes`. `useApiClient` of
