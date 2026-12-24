@@ -1,11 +1,13 @@
 import {
   normalizeSsrfOptions,
   OpenAPIToolGenerator,
+  type DiagnosticCode,
   type GenerateOptions,
   type McpOpenAPITool,
 } from 'mcp-from-openapi';
 
 import { Adapter, DynamicAdapter, type FrontMcpAdapterResponse, type FrontMcpLogger } from '@frontmcp/sdk';
+import { escapeControlCharacters } from '@frontmcp/utils';
 
 import { OpenApiSpecPoller } from './openapi-spec-poller';
 import { outputSchemaOf } from './openapi.output-schema';
@@ -183,6 +185,7 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       includeAllResponses: generateOptions?.includeAllResponses ?? true,
       includeSecurityInInput,
     });
+    this.warnOfSpecMistakes(this.generator);
     openapiTools = openapiTools.map((tool) => ({ ...tool, outputSchema: outputSchemaOf(tool) }));
 
     // If per-scheme control is enabled, filter security inputs
@@ -355,6 +358,31 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
         "{ allowedProtocols: ['https'], allowedHosts: ['schemas.example.com'] }, or ['file'] for files next to a " +
         'local spec you trust.',
     );
+  }
+
+  /**
+   * The generator goes on without what it can't read: a keyword of a schema (`type: int`), or a `$ref` that leads to
+   * nothing. Say where, but not what stands there: that text can be a value the log must not hold.
+   */
+  private warnOfSpecMistakes(generator: OpenAPIToolGenerator): void {
+    const diagnostics = generator.getDiagnostics?.() ?? [];
+    const warnings: { code: DiagnosticCode; text: string }[] = [
+      {
+        code: 'INVALID_SCHEMA',
+        text: 'The spec has mistakes in its schemas, so a tool can take a value that only the API refuses',
+      },
+      {
+        code: 'UNRESOLVED_REFERENCE',
+        text: 'The spec has $refs that are not resolved, so a tool can take any value there, miss an input, or not be made',
+      },
+    ];
+    for (const { code, text } of warnings) {
+      const places = diagnostics.flatMap((found) => (found.code === code && found.path ? [found.path] : []));
+      if (places.length === 0) continue;
+      const shown = escapeControlCharacters(places.slice(0, 10).join(', '));
+      const more = places.length > 10 ? `, and ${places.length - 10} more` : '';
+      this.logger.warn(`[OpenAPI Adapter: ${this.options.name}] ${text} (${shown}${more})`);
+    }
   }
 
   /**
