@@ -1602,9 +1602,11 @@ export class McpClientService {
    */
   private async countFailure(appId: string, error: Error): Promise<void> {
     const checker = this.healthCheckManager.getChecker(appId);
+    // The breaker of the connection that failed: a new connection made during the check has one of its own
+    const breaker = this.options.enableCircuitBreaker ? this.circuitBreakerManager.getBreaker(appId) : undefined;
     if (remoteHttpFailureOf(error)) checker?.markUnhealthy(error);
-    else if (checker && !(await checker.check()).error) return;
-    if (this.options.enableCircuitBreaker) this.circuitBreakerManager.getBreaker(appId).recordFailure(error);
+    else if (checker && (await checker.check()).consecutiveFailures === 0) return;
+    breaker?.recordFailure(error);
   }
 
   /**

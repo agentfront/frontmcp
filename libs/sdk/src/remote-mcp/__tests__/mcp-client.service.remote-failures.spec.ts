@@ -156,6 +156,37 @@ describe('McpClientService: failures of a remote', () => {
     expect(service.getCircuitBreakerStatus('crm')?.state).toBe('open');
   });
 
+  it('counts a call when the check fails with an error that has no message', async () => {
+    const options = { enableAutoReconnect: false, healthCheckOptions: { timeoutMs: 20 } };
+    const remote = await remoteWith(noAnswer, options);
+    await settled();
+    const { client } = service['connections'].get('crm') as unknown as { client: { listTools(): Promise<unknown> } };
+    jest.spyOn(client, 'listTools').mockRejectedValue(new Error(''));
+
+    await failedCalls(5);
+
+    expect(service.getCircuitBreakerStatus('crm')?.state).toBe('open');
+    expect(remote.opened).toBe(1);
+  });
+
+  it('leaves the circuit of a new connection closed when calls of the one before it failed', async () => {
+    const options = { enableAutoReconnect: false, healthCheckOptions: { timeoutMs: 60 } };
+    const remote = await remoteWith(served, options);
+    await settled();
+    remote.down = noAnswer;
+    const failed = Promise.all(Array.from({ length: 5 }, () => failedCalls(1)));
+    // The calls have run past their 50 ms, and the check of the gateway has not ended yet
+    await new Promise((resolve) => setTimeout(resolve, 75));
+
+    remote.down = undefined;
+    await service.disconnect('crm');
+    await service.connect(connectRequest());
+    await failed;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(service.getCircuitBreakerStatus('crm')).toMatchObject({ state: 'closed', failureCount: 0 });
+  });
+
   it('counts every call without an answer when the gateway makes no checks', async () => {
     await remoteWith(noConnection, { enableAutoReconnect: false, enableHealthCheck: false });
 
