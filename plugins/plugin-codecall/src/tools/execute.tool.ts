@@ -269,11 +269,14 @@ function unspentApprovalsOf(
 
 /**
  * The input scope of what a run stopped for is asked in: the run and the call (or the script), apart from the requests
- * of the call's own tool, so a retry answers each question once, and two identical calls are two questions.
+ * of the call's own tool, so a retry answers each question once, and two identical calls are two questions. An equal
+ * call may have used the approval given for this one: with `timesApproved`, how often the run was given it already, the
+ * next question is another one, also in a run that goes on from its pause.
  */
-function stoppedScopeOf(runId: string, journal: RunJournal): string {
+function stoppedScopeOf(runId: string, journal: RunJournal, timesApproved: number): string {
   const stopped = journal.entriesSoFar().find((entry) => entry.decision?.decision === 'needs_approval');
-  return `codecall/${runId}/${stopped?.position ?? 'script'}`;
+  const scope = `codecall/${runId}/${stopped?.position ?? 'script'}`;
+  return timesApproved > 0 ? `${scope}/after-${timesApproved}` : scope;
 }
 
 /** The tools whose results a paused run replays from its record. */
@@ -348,6 +351,9 @@ function toolCallErrorOf(thrown: unknown, toolName: string): ToolCallError {
 export abstract class CodeCallScriptTool extends ToolContext {
   /** This call of the tool as its request makes it, and what the client's retry finds of its run. */
   protected call!: CallInRequest;
+
+  /** How often a person gave this run each approval, by id. */
+  private readonly timesApproved = new Map<string, number>();
 
   /** The id of this call's run: its record's, and what each call's idempotency key is derived from. */
   protected get scriptRunId(): string {
@@ -743,6 +749,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
   ): Promise<ReviewedAttempt> {
     const reviewService = this.tryGet(CodeCallReviewService);
     const approvedByPerson = new Set(resumed?.pause.approvals);
+    for (const [id, times] of Object.entries(resumed?.pause.timesApproved ?? {})) this.timesApproved.set(id, times);
     const approvesCalls = reviewService !== undefined || this.tryGet(CodeCallBudgetStoreToken) !== undefined;
     const canElicit = approvesCalls && clientCanElicit(this.scope, this.tryGetContext());
     let replayed = resumed?.source;
@@ -759,6 +766,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const pending = pendingApprovalOf(attempt);
       if (attempt.result.status !== 'needs_approval' || !pending) break;
       const { reason } = attempt.result;
+      const approvalId = pending.reference.id;
+      const timesApproved = this.timesApproved.get(approvalId) ?? 0;
       const subject = this.approvalSubjectOf(pending, input.script);
       const question = approvalQuestionOf(reason, pending, subject);
       if (!question) {
@@ -771,8 +780,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
       let answer: Awaited<ReturnType<typeof this.elicit<typeof approvalAnswerSchema>>>;
       try {
         answer = await untilCancelled(this.signal, () =>
-          inApprovalScope(this.tryGetContext(), pending, stoppedScopeOf(this.scriptRunId, attempt.journal), () =>
-            this.elicit(question, approvalAnswerSchema),
+          inApprovalScope(
+            this.tryGetContext(),
+            pending,
+            stoppedScopeOf(this.scriptRunId, attempt.journal, timesApproved),
+            () => this.elicit(question, approvalAnswerSchema),
           ),
         );
       } catch (error: unknown) {
@@ -786,7 +798,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
           result: { status: 'denied', reason: `${attempt.result.reason}; the person did not approve it` },
         };
       }
-      approvedByPerson.add(pending.reference.id);
+      approvedByPerson.add(approvalId);
+      this.timesApproved.set(approvalId, timesApproved + 1);
       const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
       if (!next) break;
       replayed = next.source;
@@ -933,6 +946,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const pause = paused?.run.pause;
     const unspent = unspentApprovalsOf(approvals, paused?.run.journal);
     if (pause && unspent.length > 0) pause.approvals = unspent;
+    if (pause && this.timesApproved.size > 0) pause.timesApproved = Object.fromEntries(this.timesApproved);
     return paused && runs.fitsWhole(this, paused.run) ? paused : undefined;
   }
 

@@ -362,6 +362,13 @@ const accepting = (answer: Answer) => ({
   requestState: answer.requestState,
 });
 
+const declining = (answer: Answer) => ({
+  inputResponses: Object.fromEntries(
+    Object.keys(answer.inputRequests ?? {}).map((key) => [key, { action: 'decline' }]),
+  ),
+  requestState: answer.requestState,
+});
+
 const ASKING_REVIEWER = {
   rules: false as const,
   policy: 'p',
@@ -383,29 +390,46 @@ const callBudget = (limit: number): CodeCallPluginOptionsInput['budgets'] => ({
 });
 
 describe('CodeCall: what one call asks a person for (2026-07-28)', () => {
-  it.each(['first', 'second'])('asks for each of two equal calls made at once, the %s judged first', async (judged) => {
-    const exceededOf = CodeCallBudgetStore.prototype.exceededOf;
-    let calls = 0;
-    const judging = jest.spyOn(CodeCallBudgetStore.prototype, 'exceededOf');
-    judging.mockImplementation(async function (this: CodeCallBudgetStore, ...of) {
-      calls += 1;
-      // Once an approval came, the script runs twice in the request: this is its first call the second time
-      if (judged === 'second' && calls === 3) await new Promise((resolve) => setTimeout(resolve, 40));
-      return exceededOf.apply(this, of);
-    });
-    const { call } = await startServer({ review: {}, budgets: callBudget(1000) });
+  describe('of two equal calls a script makes at once', () => {
     const args = { script: "return await parallel(['u1', 'u1'], (id) => callTool('users.close', { id }));" };
-    let answer = await call('codecall.execute', args);
-    let approvals = 0;
-
-    while (answer.inputRequests && approvals < 5) {
-      approvals += Object.keys(answer.inputRequests).length;
-      calls = 0;
-      answer = await call('codecall.execute', args, accepting(answer));
+    let calls = 0;
+    /** Lets the second call be judged first when the script goes on after an approval, which it then uses. */
+    function judgeTheSecondFirst() {
+      const exceededOf = CodeCallBudgetStore.prototype.exceededOf;
+      const judging = jest.spyOn(CodeCallBudgetStore.prototype, 'exceededOf');
+      judging.mockImplementation(async function (this: CodeCallBudgetStore, ...of) {
+        calls += 1;
+        if (calls === 3) await new Promise((resolve) => setTimeout(resolve, 40));
+        return exceededOf.apply(this, of);
+      });
     }
-    judging.mockRestore();
+    /** The questions of one request, answered in turn with `approves`, and what it answers in the end. */
+    async function play(approves: readonly boolean[]) {
+      const { call } = await startServer({ review: {}, budgets: callBudget(1000) });
+      calls = 0;
+      let answer = await call('codecall.execute', args);
+      let asked = 0;
+      while (answer.inputRequests && asked < 5) {
+        const approve = approves[asked] ?? false;
+        asked += Object.keys(answer.inputRequests).length;
+        calls = 0;
+        answer = await call('codecall.execute', args, approve ? accepting(answer) : declining(answer));
+      }
+      return { asked, status: (answer.structuredContent as { status?: string } | undefined)?.status };
+    }
+    afterEach(() => jest.restoreAllMocks());
 
-    expect(approvals).toBe(2);
+    it.each(['first', 'second'])('asks for each, the %s judged first', async (judged) => {
+      if (judged === 'second') judgeTheSecondFirst();
+
+      expect((await play([true, true])).asked).toBe(2);
+    });
+
+    it.each(['first', 'second'])('takes a no for the one asked for last, the %s judged first', async (judged) => {
+      if (judged === 'second') judgeTheSecondFirst();
+
+      expect(await play([true, false])).toEqual({ asked: 2, status: 'denied' });
+    });
   });
 
   it('asks for the approval of an invoked call and of its script once each', async () => {
@@ -812,7 +836,7 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
         expect(archivesRead).toEqual(['may']);
         expect(text.replaceAll('\\"', '"').includes('{"archived":"may"}')).toBe(staysOpen);
         expect(text.includes('"reports.archive\\"')).toBe(!staysOpen);
-        expect(text.includes('already ran')).toBe(!staysOpen);
+        expect(/already ran|may have run/.test(text)).toBe(!staysOpen);
       }
     },
   );

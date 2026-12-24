@@ -109,6 +109,8 @@ export interface CodeCallRunPause {
   client?: { code: string };
   /** The ids of approvals a person gave the run that no call it recorded spent: the resumed run has them. */
   approvals?: string[];
+  /** How often a person gave the run each approval so far, by id: the resumed run asks for the next one, not again. */
+  timesApproved?: Record<string, number>;
 }
 
 /**

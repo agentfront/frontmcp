@@ -58,10 +58,11 @@ function notAvailable(toolName: string): CallToolResult {
   return buildErrorResult(`Tool "${toolName}" is not available. Use codecall.search to discover available tools.`);
 }
 
-/** The answer for a call that ran in an earlier round of the request, of a tool the caller may no longer call. */
-function alreadyRan(toolName: string): CallToolResult {
+/** The answer for a call an earlier round of the request made, of a tool the caller may no longer call. */
+function alreadyMade(toolName: string): CallToolResult {
   return buildErrorResult(
-    `Tool "${toolName}" is no longer allowed for this caller. This call already ran, so do not send it again.`,
+    `Tool "${toolName}" is no longer allowed for this caller. An earlier round of this request made this call, ` +
+      `and it may have run, so do not send it again.`,
   );
 }
 
@@ -159,7 +160,7 @@ export default class InvokeTool extends ToolContext {
         const refused = await toolNoLongerAllowed(caller, tools);
         if (refused === undefined) return undefined;
         audit?.logSecurityAccessDenied(executionId, refused, 'no longer allowed for the caller of a kept answer');
-        return alreadyRan(refused);
+        return alreadyMade(refused);
       },
     );
   }
