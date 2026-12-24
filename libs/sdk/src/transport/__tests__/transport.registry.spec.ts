@@ -14,6 +14,7 @@ import { InvalidTransportSessionError, SessionEndUnconfirmedError } from '../../
 import { loadSseTransport } from '../adapters/transport.sse.adapter';
 import { loadStreamableHttpTransport } from '../adapters/transport.streamable-http.adapter';
 import { channelKeyId, deriveChannelKey, signChannelMessage } from '../channel-signature';
+import { newInProcessSessionId } from '../in-process-session-id';
 import { LocalTransporter } from '../transport.local';
 import { TransportService } from '../transport.registry';
 
@@ -70,6 +71,13 @@ const mockRedisSessionStore = {
   ping: jest.fn().mockResolvedValue(true),
   get: jest.fn(),
   set: jest.fn().mockResolvedValue(undefined),
+  // One step in the real stores; here a read of `get` and a write to `set`
+  update: jest.fn(async (sessionId: string, change: (session: unknown) => unknown, ttlMs?: number) => {
+    const stored: unknown = await mockRedisSessionStore.get(sessionId);
+    if (!stored) return false;
+    await mockRedisSessionStore.set(sessionId, change(stored), ttlMs);
+    return true;
+  }),
   delete: jest.fn().mockResolvedValue(undefined),
   exists: jest.fn(),
   allocId: jest.fn().mockReturnValue('new-session-id'),
@@ -1361,6 +1369,7 @@ describe('TransportService', () => {
     });
 
     it('restores a session no DELETE ended while it was recreated, and forgets an end once done', async () => {
+      mockRedisSessionStore.get.mockResolvedValue(stored);
       const { recreation, ready } = recreateUntilReady();
       await new Promise((resolve) => setImmediate(resolve));
       ready();
@@ -1573,6 +1582,162 @@ describe('TransportService', () => {
     });
   });
 
+  describe('the skills active in a stored session', () => {
+    const TOKEN = 'skills-token';
+    const record = (skillSession?: string) => ({
+      session: { id: 's1', authorizationId: sha256Hex(TOKEN), protocol: 'streamable-http', createdAt: 1, nodeId: 'n' },
+      authorizationId: sha256Hex(TOKEN),
+      createdAt: 1,
+      lastAccessedAt: 1,
+      ...(skillSession !== undefined && { skillSession }),
+    });
+
+    async function startService(scope: object = mockScope): Promise<TransportService> {
+      service = createServiceWithEnabledFlag(scope as typeof mockScope, {
+        enabled: true,
+        redis: { host: 'localhost' },
+      });
+      await service.ready;
+      return service;
+    }
+
+    it('are none in the record of a new session', async () => {
+      await (await startService()).createTransporter('streamable-http', TOKEN, 's1', mockResponse as never);
+
+      expect(mockRedisSessionStore.set).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ skillSession: '' }),
+        expect.any(Number),
+      );
+    });
+
+    it('stay as they are stored when the session is recreated from a record read earlier', async () => {
+      const transports = await startService();
+      mockRedisSessionStore.get.mockResolvedValue(record('activated since'));
+
+      await transports.recreateTransporter('streamable-http', TOKEN, 's1', record('') as never, mockResponse as never);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(mockRedisSessionStore.set).toHaveBeenLastCalledWith(
+        's1',
+        expect.objectContaining({ skillSession: 'activated since' }),
+        expect.any(Number),
+      );
+    });
+
+    it.each([
+      ['a server with skills serves a session with an active skill', true, 'state', true],
+      ['a server with skills serves a session without one', true, '', true],
+      ['a server with skills does not serve a session whose record does not tell', true, undefined, false],
+      ['a server without skills serves a session without an active skill', false, '', true],
+      ['a server without skills serves a session whose record does not tell', false, undefined, true],
+      ['a server without skills does not serve a session with an active skill', false, 'state', false],
+    ])('%s', async (_name, hasSkills, skillSession, served) => {
+      const transports = await startService(hasSkills ? { ...mockScope, skillSession: {} } : mockScope);
+      mockRedisSessionStore.get.mockResolvedValue(record(skillSession));
+
+      expect((await transports.getStoredSession('streamable-http', TOKEN, 's1')) !== undefined).toBe(served);
+    });
+  });
+
+  describe('withStoredSession', () => {
+    const TOKEN = 'record-token';
+    const readId = async (transports: TransportService, sessionId = 's1') =>
+      transports.withStoredSession(sessionId, async (store) => (await store.get(sessionId)) && 'record');
+
+    async function startService(persistence: object = {}): Promise<TransportService> {
+      service = createServiceWithEnabledFlag(mockScope, {
+        enabled: true,
+        redis: { host: 'localhost' },
+        ...persistence,
+      });
+      await service.ready;
+      return service;
+    }
+
+    it('waits for the first write of a new session, then reads its record', async () => {
+      const transports = await startService();
+      let written: () => void = () => undefined;
+      mockRedisSessionStore.set.mockImplementationOnce(() => new Promise<void>((resolve) => (written = resolve)));
+      await transports.createTransporter('streamable-http', TOKEN, 's1', mockResponse as never);
+      mockRedisSessionStore.get.mockResolvedValue({ session: { id: 's1' } });
+
+      const reading = readId(transports);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(mockRedisSessionStore.get).not.toHaveBeenCalled();
+      written();
+
+      await expect(reading).resolves.toBe('record');
+    });
+
+    it('is undefined for a session whose record could not be written, and for one that has none', async () => {
+      const transports = await startService();
+      mockRedisSessionStore.set.mockRejectedValueOnce(new Error('Redis down'));
+      await transports.createTransporter('streamable-http', TOKEN, 's1', mockResponse as never);
+
+      await expect(readId(transports)).resolves.toBeUndefined();
+      await expect(readId(transports, 'named-by-the-host')).resolves.toBeUndefined();
+    });
+
+    it.each(['direct', 'in-memory', 'stdio'] as const)(
+      'does not ask the store for a session opened in process (%s)',
+      async (kind) => {
+        const transports = await startService();
+        mockRedisSessionStore.get.mockRejectedValue(new Error('Redis down'));
+
+        await expect(readId(transports, newInProcessSessionId(kind))).resolves.toBeUndefined();
+        await expect(readId(transports, `${newInProcessSessionId(kind)}:caller`)).resolves.toBeUndefined();
+      },
+    );
+
+    it('is undefined without a session store', async () => {
+      const transports = new TransportService(mockScope as never);
+      await transports.ready;
+
+      await expect(readId(transports)).resolves.toBeUndefined();
+      await transports.destroy();
+    });
+
+    it('rejects when the record of a session is gone, or the session was ended', async () => {
+      const transports = await startService();
+      await transports.createTransporter('streamable-http', TOKEN, 's1', mockResponse as never);
+      await expect(readId(transports)).rejects.toThrow(InvalidTransportSessionError);
+
+      mockScope.notifications.isSessionTerminated.mockReturnValueOnce(true);
+      await expect(readId(transports, 'ended')).rejects.toThrow(InvalidTransportSessionError);
+    });
+
+    it('ends a session with the request after the one that found no usable record', async () => {
+      const transports = await startService();
+      const transport = await transports.createTransporter('streamable-http', TOKEN, 's1', mockResponse as never);
+      const unusable = async () => Promise.reject(new InvalidTransportSessionError('no word on its skills'));
+      await expect(transports.withStoredSession('s1', unusable)).rejects.toThrow(InvalidTransportSessionError);
+      // The request that found out is still answered over the transport
+      expect(transport.destroy).not.toHaveBeenCalled();
+
+      await expect(transports.getTransporter('streamable-http', TOKEN, 's1')).resolves.toBeUndefined();
+
+      expect(transport.destroy).toHaveBeenCalledWith('the session was deleted');
+      expect(mockScope.notifications.terminateSession).toHaveBeenCalledWith('s1');
+    });
+
+    it('goes on with a session after the store failed to answer', async () => {
+      const transports = await startService();
+      const transport = await transports.createTransporter('streamable-http', TOKEN, 's1', mockResponse as never);
+      mockRedisSessionStore.get.mockRejectedValueOnce(new Error('Redis down'));
+      await expect(readId(transports)).rejects.toThrow('Redis down');
+
+      await expect(transports.getTransporter('streamable-http', TOKEN, 's1')).resolves.toBe(transport);
+    });
+
+    it('rejects when the store does not answer in time', async () => {
+      const transports = await startService({ sessionCheckTimeoutMs: 20 });
+      mockRedisSessionStore.get.mockReturnValueOnce(new Promise(() => undefined));
+
+      await expect(readId(transports)).rejects.toThrow('did not answer within 20 ms');
+    });
+  });
+
   // ============================================
   // Transport Recreation - Production Scenarios
   // ============================================
@@ -1671,6 +1836,7 @@ describe('TransportService', () => {
           createdAt: oldTimestamp,
           lastAccessedAt: oldTimestamp,
         };
+        mockRedisSessionStore.get.mockResolvedValue(storedSession);
 
         await service.recreateTransporter(
           'streamable-http',

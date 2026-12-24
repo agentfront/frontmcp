@@ -1,7 +1,7 @@
 import type { RequestListener } from 'node:http';
 
 import { StdioServerTransport } from '@frontmcp/protocol';
-import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, randomUUID, startSharedWork } from '@frontmcp/utils';
+import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, startSharedWork } from '@frontmcp/utils';
 
 import { channelCapabilitiesOf } from '../channel/channel.utils';
 import {
@@ -45,6 +45,7 @@ import { type FrontMcpServerInstance } from '../server/server.instance';
 import type { SharedServerOptions } from '../shared/shared-server.options';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { computeTaskCapabilities } from '../task/task-scope.helper';
+import { newInProcessSessionId } from '../transport/in-process-session-id';
 import { createMcpServer } from '../transport/mcp-server.factory';
 import type { FetchHandlerCtx, WebFetchHandler, WebFetchSessionRouter } from '../transport/web-fetch-handler';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
@@ -1237,7 +1238,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
       startupCleanups.push(() => mcpServer.close());
 
       // Generate session ID for stdio connection
-      const sessionId = `stdio:${randomUUID()}`;
+      const sessionId = newInProcessSessionId('stdio');
       const { resolveStdioAuthorization } = await import('../auth/stdio-identity.js');
       const callerAuthorization = await resolveStdioAuthorization(scope);
       const callerAuthInfo = callerAuthorization && authInfoFromAuthorization(callerAuthorization);

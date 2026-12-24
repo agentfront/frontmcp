@@ -1,4 +1,4 @@
-import { sha256Hex } from '@frontmcp/utils';
+import { bytesToHex, getEnv, hkdfSha256, hmacSha256, randomBytes } from '@frontmcp/utils';
 
 import type { ListChangedKind } from '../common/interfaces/flow.interface';
 import {
@@ -90,9 +90,27 @@ function entryRefOf(kind: ListChangedKind, entry: SurfaceEntry): EnabledEntryRef
   };
 }
 
-/** A short hash of the names a list shows, in any order. */
+const encoder = new TextEncoder();
+const SURFACE_KEY_SALT = encoder.encode('frontmcp/surface-hash/v1');
+
+/** The key of a process without `MCP_SESSION_SECRET`, made when it hashes its first list. */
+let processKey: Uint8Array | undefined;
+
+/** The key of the surface hashes: one for every instance with the same `MCP_SESSION_SECRET`, else the process's own. */
+function surfaceKey(): Uint8Array {
+  const secret = getEnv('MCP_SESSION_SECRET');
+  if (!secret?.trim()) return (processKey ??= randomBytes(32));
+  return hkdfSha256(encoder.encode(secret), SURFACE_KEY_SALT, new Uint8Array(), 32);
+}
+
+/**
+ * A short hash of the names a list shows, in any order. It is keyed, so only the server makes one: a client gets the
+ * hash of the lists it is given. Instances with the same `MCP_SESSION_SECRET` give a list the same hash; without one,
+ * each process gives its own.
+ */
 export function surfaceHash(names: readonly string[]): string {
-  return sha256Hex([...names].sort().join('\n')).slice(0, 16);
+  const list = encoder.encode([...names].sort().join('\n'));
+  return bytesToHex(hmacSha256(surfaceKey(), list)).slice(0, 16);
 }
 
 /**

@@ -20,14 +20,7 @@ import {
   type ReadResourceResult,
   type ServerCapabilities,
 } from '@frontmcp/protocol';
-import {
-  captureRequest,
-  fileExists,
-  getAsyncContextMode,
-  pathResolve,
-  randomUUID,
-  type ProviderToolNames,
-} from '@frontmcp/utils';
+import { captureRequest, fileExists, getAsyncContextMode, pathResolve, type ProviderToolNames } from '@frontmcp/utils';
 
 import { loadProtocolClient } from '#protocol-client';
 
@@ -40,6 +33,7 @@ import type { Scope } from '../scope/scope.instance';
 import { SkillsExtensionClient, type SkillDirectoryResource, type SkillFile } from '../skill-client';
 import { isSkillUri, SKILL_URI_SCHEME } from '../skill/sep-2640/sep-2640.constants';
 import type { SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
+import { newInProcessSessionId } from '../transport/in-process-session-id';
 import {
   SkillsListResultSchema,
   SkillsLoadResultSchema,
@@ -176,7 +170,7 @@ export class DirectClientImpl implements DirectClient {
     // Dynamic imports for tree-shaking
     const { createInMemoryServer } = await import('../transport/in-memory-server.js');
 
-    const sessionId = options?.session?.id ?? `direct:${randomUUID()}`;
+    const sessionId = options?.session?.id ?? newInProcessSessionId('direct');
     const clientInfo = options?.clientInfo ?? { name: 'mcp-client', version: '1.0.0' };
 
     const authInfo = await connectAuthInfo(scope, options, sessionId);

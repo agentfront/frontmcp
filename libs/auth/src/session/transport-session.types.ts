@@ -184,6 +184,11 @@ export interface StoredSession {
   reassignedAt?: number;
   /** The stopped node the session was taken over from */
   reassignedFrom?: string;
+  /**
+   * The skills that limit the session's tool calls, in the SDK's own format; empty when no skill is active.
+   * A record without it was written by a version that did not store it.
+   */
+  skillSession?: string;
 }
 
 /**
@@ -229,6 +234,12 @@ export interface SessionStore {
    * Check if a session exists
    */
   exists(sessionId: string): Promise<boolean>;
+
+  /**
+   * Replace a stored session with what `change` makes of it, in one step: when another write came first, `change` is
+   * asked again, with the session as it is stored then. Resolves to false when the session is not stored.
+   */
+  update(sessionId: string, change: (session: StoredSession) => StoredSession, ttlMs?: number): Promise<boolean>;
 
   /**
    * Allocate a new session ID
@@ -410,6 +421,7 @@ export const storedSessionSchema = z.object({
   clientCapabilities: z.record(z.string(), z.unknown()).optional(),
   reassignedAt: z.number().optional(),
   reassignedFrom: z.string().optional(),
+  skillSession: z.string().optional(),
 });
 
 const redisClusterNodeSchema = z.union([

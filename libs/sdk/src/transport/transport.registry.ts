@@ -25,6 +25,7 @@ import HandleMcp20260728Flow from './flows/handle.mcp-20260728.flow';
 import HandleSseFlow from './flows/handle.sse.flow';
 import HandleStatelessHttpFlow from './flows/handle.stateless-http.flow';
 import HandleStreamableHttpFlow from './flows/handle.streamable-http.flow';
+import { isInProcessSessionId } from './in-process-session-id';
 import { isRelayedRequest } from './relay/relay-http';
 import {
   isSessionEndPubSub,
@@ -226,6 +227,12 @@ export class TransportService {
 
   /** Local sessions whose stored record this node wrote or read: a missing record means the session ended. */
   private readonly storedLocalSessions = new Set<string>();
+
+  /** Local sessions whose record is gone, or does not tell which skills are active: their next request ends them here. */
+  private readonly lostSessions = new Set<string>();
+
+  /** The first writes of new sessions' records that have not settled yet, by session id. */
+  private readonly recordsBeingStored = new Map<string, Promise<void>>();
 
   /** How long the per-request check of a session held in memory waits for the session store. */
   private readonly sessionCheckTimeoutMs: number;
@@ -493,6 +500,7 @@ export class TransportService {
     this.lastBusRefreshAt.clear();
     this.ownershipGeneration.clear();
     this.storedLocalSessions.clear();
+    this.lostSessions.clear();
     this.confirmedEnds.clear();
     await this.teardownSessionStore();
   }
@@ -731,6 +739,10 @@ export class TransportService {
    * When the record cannot be read the session is served here, and checked again on its next request.
    */
   private async holdsLocalSession(sessionId: string): Promise<boolean> {
+    if (this.lostSessions.has(sessionId)) {
+      await this.endLostSession(sessionId);
+      return false;
+    }
     if (!this.distributed) return this.isStillStored(sessionId);
     const haManager = this.scope.haManager;
     const store = this.sessionStore;
@@ -788,12 +800,16 @@ export class TransportService {
       });
       return true;
     }
+    await this.endLostSession(sessionId);
+    return false;
+  }
+
+  private async endLostSession(sessionId: string): Promise<void> {
     this.scope.logger.info('[TransportService] The stored session is gone — dropping its transport here', {
       sessionId: sessionId.slice(0, 20),
     });
     this.scope.notifications.terminateSession(sessionId);
     await this.destroyLocalSession(sessionId, 'the session was deleted');
-    return false;
   }
 
   /** A check, outside distributed mode, of whether a session held here was deleted through another instance. */
@@ -928,7 +944,47 @@ export class TransportService {
       }
     }
 
+    // The skills that limit the session's tool calls must be known, and a server without skills holds it to none
+    if (this.scope.skillSession ? stored.skillSession === undefined : stored.skillSession) {
+      this.scope.logger.warn('[TransportService] The skills active in a stored session are not known here', {
+        sessionId: sessionId.slice(0, 20),
+      });
+      return undefined;
+    }
+
     return stored;
+  }
+
+  /**
+   * Read or change the stored record of a session. Undefined for a session that only this process keeps: without a
+   * session store, opened in process, or when its record could not be written.
+   *
+   * @throws when the store does not answer, and `InvalidTransportSessionError` when the record is gone. `operation`
+   * throws that too for a record it cannot go on with. The client then has to start a new session: the next request of
+   * this one is answered 404.
+   */
+  withStoredSession<T>(
+    sessionId: string,
+    operation: (store: SessionStore, ttlMs?: number) => Promise<T | null>,
+  ): Promise<T | undefined> {
+    const run = async () => {
+      await this.recordsBeingStored.get(sessionId);
+      const store = this.sessionStore;
+      const stored = this.storedLocalSessions.has(sessionId);
+      const keptHereOnly = !stored && (this.localSessionIds.has(sessionId) || isInProcessSessionId(sessionId));
+      if (!store || keptHereOnly) return undefined;
+      try {
+        const result = await operation(store, this.getDefaultTtlMs());
+        if (result !== null) return result;
+        if (!stored && !this.scope.notifications.isSessionTerminated(sessionId)) return undefined;
+        throw new InvalidTransportSessionError('Invalid session: it is no longer stored.');
+      } catch (error) {
+        const lost = error instanceof InvalidTransportSessionError && this.localSessionIds.has(sessionId);
+        if (lost) this.lostSessions.add(sessionId);
+        throw error;
+      }
+    };
+    return this.raceSessionCheckTimeout(run());
   }
 
   /**
@@ -1041,7 +1097,6 @@ export class TransportService {
     // and taken over atomically once it has stopped.
     const currentNodeId = getMachineId();
     const ownerNodeId = storedSession.session.nodeId;
-    let latestSession = storedSession;
     if (this.scope.haManager && ownerNodeId && ownerNodeId !== currentNodeId) {
       const remote = await this.remoteOwnerTransporter(key, ownerNodeId);
       if (remote) return remote;
@@ -1049,7 +1104,6 @@ export class TransportService {
       const sessionKey = `${this.getSessionKeyPrefix()}${sessionId}`;
       const result = await this.scope.haManager.attemptTakeover(sessionKey, ownerNodeId);
       if (result.claimed) {
-        latestSession = { ...storedSession, reassignedAt: result.reassignedAt, reassignedFrom: ownerNodeId };
         this.scope.logger.info('[HA] Took over session from a stopped node', {
           sessionId: sessionId.slice(0, 20),
           previousNodeId: ownerNodeId,
@@ -1065,7 +1119,6 @@ export class TransportService {
           this.scope.logger.debug('[HA] Session already claimed by another pod', { sessionId: sessionId.slice(0, 20) });
           throw new SessionClaimConflictError(sessionId);
         }
-        if (current) latestSession = current;
       }
     }
 
@@ -1120,15 +1173,15 @@ export class TransportService {
       });
     }
 
-    // Update session access time in Redis. The record names this node as the owner and keeps the
-    // takeover's audit fields: writing back the record read before a takeover would lose both.
+    // Name this node as the owner. The record is changed as it is now: writing back the one read above would undo
+    // a takeover's audit fields or a skill activated since, and bring back a session deleted meanwhile.
     if (sessionStore) {
-      const updatedSession: StoredSession = {
-        ...latestSession,
-        session: { ...latestSession.session, nodeId: currentNodeId },
+      const renewed = (stored: StoredSession): StoredSession => ({
+        ...stored,
+        session: { ...stored.session, nodeId: currentNodeId },
         lastAccessedAt: Date.now(),
-      };
-      sessionStore.set(sessionId, updatedSession, defaultTtlMs).catch((err) => {
+      });
+      sessionStore.update(sessionId, renewed, defaultTtlMs).catch((err) => {
         this.scope.logger.warn(`[TransportService] Failed to update session in ${this.sessionStoreLabel()}`, {
           sessionId: sessionId.slice(0, 20),
           error: err instanceof Error ? err.message : String(err),
@@ -1219,18 +1272,23 @@ export class TransportService {
         createdAt: Date.now(),
         lastAccessedAt: Date.now(),
         initialized: true, // Mark as initialized for session recreation
+        skillSession: '', // No skill is active
       };
-      sessionStore.set(sessionId, storedSession, defaultTtlMs).then(
-        () => {
-          if (this.localSessionIds.has(sessionId)) this.storedLocalSessions.add(sessionId);
-        },
-        (err) => {
-          this.scope.logger.warn(`[TransportService] Failed to persist session to ${this.sessionStoreLabel()}`, {
-            sessionId: sessionId.slice(0, 20),
-            error: err instanceof Error ? err.message : String(err),
-          });
-        },
-      );
+      const storing = sessionStore
+        .set(sessionId, storedSession, defaultTtlMs)
+        .then(
+          () => {
+            if (this.localSessionIds.has(sessionId)) this.storedLocalSessions.add(sessionId);
+          },
+          (err) => {
+            this.scope.logger.warn(`[TransportService] Failed to persist session to ${this.sessionStoreLabel()}`, {
+              sessionId: sessionId.slice(0, 20),
+              error: err instanceof Error ? err.message : String(err),
+            });
+          },
+        )
+        .finally(() => this.recordsBeingStored.delete(sessionId));
+      this.recordsBeingStored.set(sessionId, storing);
     }
 
     if (this.distributed && this.bus) {
@@ -1367,22 +1425,18 @@ export class TransportService {
     if (!this.sessionStore) return;
 
     try {
-      const stored = await this.sessionStore.get(sessionId);
-      if (!stored) {
+      const withCapabilities = (stored: StoredSession): StoredSession => ({
+        ...stored,
+        clientCapabilities,
+        lastAccessedAt: Date.now(),
+      });
+      await this.recordsBeingStored.get(sessionId);
+      if (!(await this.sessionStore.update(sessionId, withCapabilities, this.getDefaultTtlMs()))) {
         this.scope.logger.verbose('[TransportService] Cannot update capabilities: session not found in store', {
           sessionId: sessionId.slice(0, 20),
         });
         return;
       }
-
-      const updatedSession: StoredSession = {
-        ...stored,
-        clientCapabilities,
-        lastAccessedAt: Date.now(),
-      };
-
-      const defaultTtlMs = this.getDefaultTtlMs();
-      await this.sessionStore.set(sessionId, updatedSession, defaultTtlMs);
 
       this.scope.logger.verbose('[TransportService] Persisted client capabilities to session store', {
         sessionId: sessionId.slice(0, 20),
@@ -1744,6 +1798,7 @@ export class TransportService {
         this.localSessionIds.delete(key.sessionId);
         this.ownershipGeneration.delete(key.sessionId);
         this.storedLocalSessions.delete(key.sessionId);
+        this.lostSessions.delete(key.sessionId);
       }
     }
     if (tokenBucket.size === 0) typeBucket.delete(key.tokenHash);

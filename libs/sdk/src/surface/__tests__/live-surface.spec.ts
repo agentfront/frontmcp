@@ -267,6 +267,42 @@ describe('LiveSurface', () => {
       expect(surfaceHash([])).toMatch(/^[0-9a-f]{16}$/);
     });
 
+    describe('the key of the hash', () => {
+      const before = process.env['MCP_SESSION_SECRET'];
+      const hashWith = (secret: string | undefined, hash = surfaceHash) => {
+        if (secret === undefined) delete process.env['MCP_SESSION_SECRET'];
+        else process.env['MCP_SESSION_SECRET'] = secret;
+        return hash(['a', 'b']);
+      };
+      /** `surfaceHash` as another process has it: the module loaded anew. */
+      const ofAnotherProcess = () => {
+        let hash!: typeof surfaceHash;
+        jest.isolateModules(() => {
+          hash = jest.requireActual<typeof import('../live-surface')>('../live-surface').surfaceHash;
+        });
+        return hash;
+      };
+
+      afterEach(() => {
+        if (before === undefined) delete process.env['MCP_SESSION_SECRET'];
+        else process.env['MCP_SESSION_SECRET'] = before;
+      });
+
+      it('is the same in every process with one MCP_SESSION_SECRET, and another with another secret', () => {
+        const hash = hashWith('one-secret-of-this-deployment');
+
+        expect(hashWith('one-secret-of-this-deployment', ofAnotherProcess())).toBe(hash);
+        expect(hashWith('the-secret-of-another-deployment')).not.toBe(hash);
+      });
+
+      it.each([undefined, ' '])("is the process's own with MCP_SESSION_SECRET %j", (secret) => {
+        const hash = hashWith(secret);
+
+        expect(hashWith(secret)).toBe(hash);
+        expect(hashWith(secret, ofAnotherProcess())).not.toBe(hash);
+      });
+    });
+
     it('finds a session stale once the tool list changed after it last listed', () => {
       const scope = testScope();
       const surface = surfaceOf(scope);

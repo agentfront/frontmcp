@@ -14,7 +14,7 @@ import {
   type AuthInfo,
   type Transport,
 } from '@frontmcp/protocol';
-import { awaitOutsideRequest, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
+import { awaitOutsideRequest, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
 import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
@@ -25,6 +25,7 @@ import { sessionCallerOf } from '../notification/notification.service';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { buildScopedServerOptions } from './build-scoped-server-options';
+import { newInProcessSessionId } from './in-process-session-id';
 import { createMcpServer } from './mcp-server.factory';
 
 /**
@@ -120,7 +121,7 @@ export async function createInMemoryServer(
 ): Promise<InMemoryServerResult> {
   const { createMcpHandlers, registerMcpHandler } = await import('./mcp-handlers/index.js');
 
-  const firstSessionId = options?.sessionId ?? `in-memory:${randomUUID()}`;
+  const firstSessionId = options?.sessionId ?? newInProcessSessionId('in-memory');
 
   // Create linked transport pair
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
