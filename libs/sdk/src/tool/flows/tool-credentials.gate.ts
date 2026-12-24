@@ -292,7 +292,11 @@ export async function withCodesShown(
     Object.entries(refusal.confirmations).map(([provider, { url }]) => [provider, { url, code: '' }]),
   );
   const links = Object.values(confirmations).map(({ url }) => url);
-  const usableUntil = connectLinksUsableUntil([...links, ...Object.values(authUrls ?? {})]);
+  const usableUntil = connectLinksUsableUntil([
+    ...links,
+    ...Object.values(authUrls ?? {}),
+    ...(authUrl ? [authUrl] : []),
+  ]);
   const carried = { toolId, providers, authUrl, authUrls, message, confirmations, usableUntil };
   exchange?.carry?.(CODES_ASKED, JSON.stringify(carried));
   const shown: string[] = [];
