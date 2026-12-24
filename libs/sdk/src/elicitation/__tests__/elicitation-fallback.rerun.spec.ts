@@ -181,6 +181,19 @@ describe('the elicitation fallback, answered by its owner through createDirect()
     expect(answered).toMatchObject({ structuredContent: { closed: true, by: 'nour' } });
   });
 
+  it('deletes the answer also when the result could not be published', async () => {
+    const publish = jest.spyOn(StorageElicitationStore.prototype, 'publishFallbackResult');
+    publish.mockRejectedValue(new Error('store down'));
+    const deleteResolvedResult = jest.spyOn(StorageElicitationStore.prototype, 'deleteResolvedResult');
+
+    await askAndAnswer(server, 'close_ticket', { id: 'T-1' });
+    const deleted = deleteResolvedResult.mock.calls.length;
+    publish.mockRestore();
+    deleteResolvedResult.mockRestore();
+
+    expect(deleted).toBe(1);
+  });
+
   it('re-runs the agent that asked, through the tool the caller called', async () => {
     const answered = await askAndAnswer(server, 'invoke_triage', { ticketId: 'T-1' });
 

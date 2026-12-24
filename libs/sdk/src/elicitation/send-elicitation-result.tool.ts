@@ -174,9 +174,6 @@ export class SendElicitationResultTool extends ToolContext {
         result: toolResult,
       });
 
-      // Clean up resolved result
-      await dropAnswer();
-
       return toolResult;
     } catch (error) {
       const result = this.failedRunResult(error, pending.toolName);
@@ -188,12 +185,14 @@ export class SendElicitationResultTool extends ToolContext {
         error: resultTextOf(result),
       });
 
-      // Clean up resolved result on error
-      await dropAnswer();
-
       this.logger.error('sendElicitationResult: original tool failed', { elicitId, toolName: pending.toolName });
 
       return result;
+    } finally {
+      // Also when the result could not be published. An answer that is not deleted now expires
+      await dropAnswer().catch((error: unknown) => {
+        this.logger.warn('sendElicitationResult: the answer could not be deleted', { elicitId, error });
+      });
     }
   }
 
