@@ -7,7 +7,7 @@ import {
   type FrontMcpLogger,
   type ToolContext,
 } from '@frontmcp/sdk';
-import { randomUUID } from '@frontmcp/utils';
+import { canonicalJson, randomUUID } from '@frontmcp/utils';
 
 import { CodeCallBudgetStoreToken } from '../budgets/budget-store';
 import CodeCallConfig from '../providers/code-call.config';
@@ -256,8 +256,8 @@ export class CallInRequest {
     this.stop();
   }
 
-  private addReached({ tool, fullName }: ReachedTool): void {
-    this.reached.set(`${tool} ${fullName}`, { tool, fullName });
+  private addReached(reached: ReachedTool): void {
+    this.reached.set(canonicalJson(reached), reached);
   }
 
   private async claims(starts: RunStarts, round: RunRound): Promise<boolean> {
@@ -370,7 +370,8 @@ export class CallInRequest {
     if (!starts) return false;
     const { maxRecordBytes } = this.tool.get(CodeCallConfig).getAll().runs;
     try {
-      const bytes = jsonBytes(outcome.answer ?? null);
+      const calls = (outcome.tools ?? []).filter((reached) => reached.arguments);
+      const bytes = jsonBytes(outcome.answer ?? null) + (calls.length > 0 ? jsonBytes(calls) : 0);
       if (bytes > maxRecordBytes) throw new RangeError(`it takes ${bytes} bytes, over runs.maxRecordBytes`);
       if (!starts.hasRoom()) throw storeFullError();
       if (outcome.answer !== undefined && !(await this.holdPlace(starts, true))) {

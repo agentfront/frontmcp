@@ -33,7 +33,7 @@ import {
 } from '../security';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
-import { toolNoLongerAllowed } from './allowed-tools';
+import { reachedToolOf, toolNoLongerAllowed } from './allowed-tools';
 import { CallInRequest } from './call-in-request';
 import {
   invokeToolDescription,
@@ -219,8 +219,8 @@ export default class InvokeTool extends ToolContext {
           try {
             if (call.approved) call.checkAnswerIsKept();
             // Cancelled, or its request was answered while it waited, and the client's retry makes the call
-            const reaches = () => call.reachesTool({ tool: toolName, fullName: decision.entry.fullName }, hasEffects);
-            if (signal?.aborted || !reaches()) throw requestCancelledError();
+            const reached = reachedToolOf(toolName, decision.entry, toolInput);
+            if (signal?.aborted || !call.reachesTool(reached, hasEffects)) throw requestCancelledError();
           } catch (error: unknown) {
             await budgetedCall?.cancel();
             throw error;

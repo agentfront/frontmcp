@@ -104,7 +104,7 @@ import { argumentsRefusalOf } from '../services/runtime/sequence-checks.adapter'
 import { buildToolNamespaces, extractResultFromCallToolResult, toPlainJson } from '../utils';
 import { toClientErrorMessage } from '../utils/client-error-message';
 import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
-import { toolNoLongerAllowed, type ReachedTool, type ResultsCaller } from './allowed-tools';
+import { reachedToolOf, toolNoLongerAllowed, type ReachedTool, type ResultsCaller } from './allowed-tools';
 import { CallInRequest } from './call-in-request';
 import {
   executeToolDescription,
@@ -278,7 +278,9 @@ function stoppedScopeOf(runId: string, journal: RunJournal): string {
 
 /** The tools whose results a paused run replays from its record. */
 function replayedToolsOf(run: CodeCallPausedRunRecord): ReachedTool[] {
-  return run.journal.filter(({ outcome }) => outcome === 'success').map(({ tool, fullName }) => ({ tool, fullName }));
+  return run.journal
+    .filter(({ outcome }) => outcome === 'success')
+    .map(({ tool, fullName, arguments: args }) => ({ tool, fullName, ...(args && { arguments: args }) }));
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -1060,7 +1062,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
         // This ensures hooks, validation, quota, and all middleware run
         // ============================================================
         toolCallCount += 1;
-        if (call) journal.reaches(call.callIndex, decision.entry.fullName);
+        const reached = reachedToolOf(name, decision.entry, toolInput);
+        if (call) journal.reaches(call.callIndex, reached);
         audit?.logToolCallStart(executionId, name, callDepth);
         const toolCallStartedAt = Date.now();
         const budgetedCall = budgets?.startCall({ toolName: name, args: toolInput, callIndex: call?.callIndex });
@@ -1101,7 +1104,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
                     throw stoppedFor.signal;
                   }
                   // The run ended before this call got here, and its request can be sent again
-                  if (!this.call.reachesTool({ tool: name, fullName: decision.entry.fullName }, hasEffects)) {
+                  if (!this.call.reachesTool(reached, hasEffects)) {
                     await budgetedCall?.cancel();
                     throw requestCancelledError();
                   }

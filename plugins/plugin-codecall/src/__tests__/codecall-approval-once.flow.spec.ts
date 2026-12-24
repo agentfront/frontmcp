@@ -221,8 +221,27 @@ class PublishReportTool extends ToolContext {
   }
 }
 
+/** The arguments archives were read with, in turn. */
+let archivesRead: string[] = [];
+let archivesAreOpen = true;
+
+@Tool({
+  name: 'reports.archive',
+  description: 'Reads the archive of a month',
+  inputSchema: { id: z.string() },
+  annotations: { readOnlyHint: true },
+  authorities: { attributes: { match: { 'input.id': 'may' } }, guards: [() => archivesAreOpen] },
+})
+class ReadArchiveTool extends ToolContext {
+  async execute({ id }: { id: string }) {
+    archivesRead.push(id);
+    return { archived: id };
+  }
+}
+
 const TOOLS = [
   PublishReportTool,
+  ReadArchiveTool,
   CloseUserTool,
   MergeUserTool,
   CloseThroughCodeCallTool,
@@ -588,6 +607,8 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     closed = [];
     queue = [];
     published = [];
+    archivesRead = [];
+    archivesAreOpen = true;
     salariesAreOpen = true;
     greetingsAreOpen = true;
     watchStopped = false;
@@ -710,6 +731,34 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
       expect(published).toEqual(['may']);
     }
   });
+
+  it.each([true, false])(
+    'judges a call again with its arguments before a later round gets its answer (archives open: %s)',
+    async (staysOpen) => {
+      const script =
+        "const archive = await callTool('reports.archive', { id: 'may' });\n" +
+        "const user = await callTool('users.pick', { of: 'crm' });\nreturn { archive, user };";
+      const ended = scriptOf("return await callTool('reports.archive', { id: 'may' });");
+      for (const [name, args, options] of [
+        ['codecall.execute', { script }, {}],
+        ['ops.several', { calls: [ended, invokeClose('u1')], together: false }, { review: ASKING_REVIEWER }],
+      ] as const) {
+        archivesRead = [];
+        archivesAreOpen = true;
+        const server = await startServer(options);
+        let answer = await server.call(name, args);
+        for (let round = 0; round < 5 && answer.inputRequests; round++) {
+          if (archivesRead.length > 0) archivesAreOpen = staysOpen;
+          answer = await server.call(name, args, accepting(answer));
+        }
+
+        const text = JSON.stringify(answer.structuredContent);
+        expect(archivesRead).toEqual(['may']);
+        expect(text.includes('{"archived":"may"}')).toBe(staysOpen);
+        expect(text.includes('"reports.archive\\"')).toBe(!staysOpen);
+      }
+    },
+  );
 
   it('asks again for a call a script makes with other arguments, though the question is the same', async () => {
     const server = await startServer({ review: {}, runs: { enabled: false } });

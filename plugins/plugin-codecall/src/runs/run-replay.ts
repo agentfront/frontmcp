@@ -166,9 +166,9 @@ export class RunReplay {
     return this.recorded.has(callIndex);
   }
 
-  /** The full name of the tool the replayed run's call at `callIndex` reached, when its record has it. */
-  recordedToolAt(callIndex: number): string | undefined {
-    return this.recorded.get(callIndex)?.fullName;
+  /** The recorded call at `callIndex` of the replayed run: the tool it reached, and its arguments, when it has them. */
+  recordedToolAt(callIndex: number): Pick<CodeCallJournalEntry, 'fullName' | 'arguments'> | undefined {
+    return this.recorded.get(callIndex);
   }
 
   /**

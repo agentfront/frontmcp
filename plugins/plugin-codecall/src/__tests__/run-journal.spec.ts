@@ -46,7 +46,7 @@ describe('RunJournal', () => {
   it('keeps the full name of the tool each call reached, for a run that can be replayed, and hands it on', () => {
     const journal = new RunJournal({ keepResults: true });
     const call = journal.begin('users.get', { id: 1 }, 0);
-    journal.reaches(0, 'crm.users.get');
+    journal.reaches(0, { fullName: 'crm.users.get' });
     call.succeed({ id: 1 });
     const recorded = journal.close();
     expect(recorded).toEqual([expect.objectContaining({ tool: 'users.get', fullName: 'crm.users.get' })]);
@@ -55,6 +55,32 @@ describe('RunJournal', () => {
     next.begin('users.get', { id: 1 }, 0).succeed({ id: 1 });
     expect(next.close()).toEqual([expect.objectContaining({ fullName: 'crm.users.get' })]);
     expect(journalMetadataOf(recorded)[0]).not.toHaveProperty('fullName');
+  });
+
+  it('keeps the arguments a call is judged with again, for a run that can be replayed, and hands them on', () => {
+    const journal = new RunJournal({ keepResults: true });
+    const call = journal.begin('users.get', { id: 1 }, 0);
+    journal.reaches(0, { fullName: 'crm.users.get', arguments: { id: 1 } });
+    call.succeed({ id: 1 });
+    const recorded = journal.close();
+    expect(recorded).toEqual([expect.objectContaining({ arguments: { id: 1 } })]);
+
+    const next = new RunJournal({ keepResults: true, replay: new RunReplay({ journal: [...recorded] }) });
+    next.begin('users.get', { id: 1 }, 0).succeed({ id: 1 });
+    expect(next.close()).toEqual([expect.objectContaining({ arguments: { id: 1 } })]);
+    expect(journalMetadataOf(recorded)[0]).not.toHaveProperty('arguments');
+  });
+
+  it('counts those arguments with the results, and keeps neither past maxResultBytes', () => {
+    const journal = new RunJournal({ keepResults: true, maxResultBytes: 40 });
+    journal.begin('users.get', { id: 1 }, 0).succeed({ id: 1 });
+    journal.begin('users.find', {}, 1);
+    journal.reaches(1, { fullName: 'crm.users.find', arguments: { name: 'x'.repeat(40) } });
+
+    const [first, second] = journal.close();
+    expect(first).not.toHaveProperty('result');
+    expect(second).not.toHaveProperty('arguments');
+    expect(journal.replayable).toBe(false);
   });
 
   it('hashes the canonical JSON of the arguments, so key order does not change the hash', () => {

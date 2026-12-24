@@ -218,7 +218,8 @@ runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `
 `review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
 its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
-only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
+only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`; with it are kept the
+arguments of a call to a tool with `authorities`, which are asked about that call again before a later round gets its result. A run a call's client
 signal stopped (client input, credentials, a missing capability) is kept `paused` at that call, with the calls that
 completed before and beside it and their results, when it can pause (`runs.resume`, an owner, every call settled), and
 the signal goes out unchanged. The client's retry continues it: on protocol 2026-07-28 the `input_required` result's

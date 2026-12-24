@@ -45,6 +45,11 @@ export interface CodeCallJournalEntry {
   tool: string;
   /** The full name of the tool `tool` reached, kept only in the record of a run that can be replayed. */
   fullName?: string;
+  /**
+   * The arguments of a call of a tool with `authorities`, which judge the caller again before its result is replayed:
+   * kept only in the record of a run that can be replayed.
+   */
+  arguments?: Record<string, unknown>;
   /** Set for `keep` and `recall`, which are not tool calls: no tool runs, and no budget counts them. */
   kind?: CodeCallKeptValueCallKind;
   /** The name a `keep` kept or a `recall` read. */

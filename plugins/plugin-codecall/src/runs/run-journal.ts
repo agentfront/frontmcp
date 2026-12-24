@@ -51,11 +51,18 @@ export function journalToolNameOf(tool: string): string {
   return String(tool).slice(0, MAX_TOOL_NAME_CHARS);
 }
 
-/** Journal entries without what replaying them needs (results, errors, refusals): what a run that did not pause keeps. */
+/** Journal entries without what replaying them needs (results, errors, refusals, arguments): what a run that did not pause keeps. */
 export function journalMetadataOf(entries: readonly CodeCallJournalEntry[]): CodeCallJournalEntry[] {
   return entries.map(
-    ({ result: _result, error: _error, decision: _decision, arrivedAtMs: _at, fullName: _tool, ...metadata }) =>
-      metadata,
+    ({
+      result: _result,
+      error: _error,
+      decision: _decision,
+      arrivedAtMs: _at,
+      fullName: _tool,
+      arguments: _arguments,
+      ...metadata
+    }) => metadata,
   );
 }
 
@@ -137,17 +144,18 @@ export class RunJournal {
    */
   begin(tool: string, args: unknown, callIndex?: number): RunJournalCall {
     const keptValueCall = keptValueCallOf(tool, args);
-    const recordedTool = callIndex === undefined ? undefined : this.options.replay?.recordedToolAt(callIndex);
+    const recorded = callIndex === undefined ? undefined : this.options.replay?.recordedToolAt(callIndex);
     const entry = this.add({
       position: callIndex === undefined ? this.entries.length + 1 : callIndex + 1,
       tool: journalToolNameOf(tool),
-      ...(recordedTool !== undefined && { fullName: recordedTool }),
+      ...(recorded?.fullName !== undefined && { fullName: recorded.fullName }),
       ...keptValueCall,
       argumentsHash: argumentsHashOf(args),
       outcome: 'unfinished',
       durationMs: 0,
     });
     this.unsettledStartTimes.set(entry, Date.now());
+    this.keepArguments(entry, recorded?.arguments);
     if (this.options.keepValues && !keptValueCall.kind) this.values.set(entry, { arguments: args });
     this.options.observer?.callStarted(entry);
     this.notify();
@@ -173,10 +181,12 @@ export class RunJournal {
     };
   }
 
-  /** Records the full name of the tool the live call at `callIndex` reaches. */
-  reaches(callIndex: number, fullName: string): void {
+  /** Records the tool the live call at `callIndex` reaches, and the arguments it runs with when they are to be judged. */
+  reaches(callIndex: number, tool: Pick<CodeCallJournalEntry, 'fullName' | 'arguments'>): void {
     const entry = this.closed ? undefined : this.entries.find(({ position }) => position === callIndex + 1);
-    if (entry) entry.fullName = fullName;
+    if (!entry) return;
+    entry.fullName = tool.fullName;
+    this.keepArguments(entry, tool.arguments);
   }
 
   /** Whether the journal keeps what replaying its run needs: the runtime records its reads, and its results fit. */
@@ -267,8 +277,14 @@ export class RunJournal {
       delete entry.result;
       delete entry.error;
       delete entry.decision;
+      delete entry.arguments;
     }
     return false;
+  }
+
+  /** Keeps a call's arguments for a replay, counted with the results. */
+  private keepArguments(entry: CodeCallJournalEntry, args: Record<string, unknown> | undefined): void {
+    if (args && this.keepsResult(jsonBytes(args))) entry.arguments = args;
   }
 
   /** Adds an entry in position order: calls reach the tool handler out of order when a review hook answers late. */
