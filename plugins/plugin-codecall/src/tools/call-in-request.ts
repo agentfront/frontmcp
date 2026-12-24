@@ -112,6 +112,8 @@ export class CallInRequest {
   private started = false;
   private claimed?: RunRound;
   private keep?: () => Promise<void>;
+  /** Keeps how the run ended, should its request turn out to be answered without it. */
+  private keepIfLate?: () => Promise<unknown>;
   /** Whether an answer that asks the client for something went out while this call was still at work. */
   private late = false;
   private readonly abandonment = new AbortController();
@@ -363,6 +365,7 @@ export class CallInRequest {
   /** Keeps how a run ended that was still at work when the request was answered, for the round that asks for it. */
   private async keepLate(outcome: KeptOutcome): Promise<void> {
     if (this.wentOn) await this.keeps(outcome);
+    else this.keepIfLate = () => this.keeps(outcome);
   }
 
   private async keeps(outcome: KeptOutcome): Promise<boolean> {
@@ -453,6 +456,8 @@ export class CallInRequest {
     this.wentOn = !inTime && this.started && (this.approved || this.hadEffects);
     if (inTime) await this.keep?.();
     else if (!this.wentOn) await this.giveBack();
+    // It ended before it was known to be late, so nothing kept how
+    else await (this.keep ?? this.keepIfLate)?.();
     const stillRuns = { runId: this.runId, ended: true as const, ...(this.starts && { running: true as const }) };
     const next = this.wentOn ? stillRuns : this.next;
     if (next && this.exchange)

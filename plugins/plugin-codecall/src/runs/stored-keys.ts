@@ -73,6 +73,18 @@ function countKeysOf(owner: ResultOwner, { what, windowSeconds }: OwnerLimit): [
   return [keyOf(window), keyOf(window - 1)];
 }
 
+/** Adds one to the count `key` of a window, which stays until the next window is over; nothing when that fails. */
+async function countIn(counters: NamespacedStorage, key: string, { windowSeconds }: OwnerLimit): Promise<number> {
+  const count = await counters.incr(key);
+  try {
+    await counters.expire(key, 2 * windowSeconds);
+    return count;
+  } catch (error: unknown) {
+    await counters.decr(key).catch(() => undefined);
+    throw error;
+  }
+}
+
 const countOf = (stored: string | null) => Math.max(Number(stored) || 0, 0);
 
 /**
@@ -84,11 +96,10 @@ export async function countForOwner(
   owner: ResultOwner,
   counted: OwnerLimit,
 ): Promise<string> {
-  const { what, limit, windowSeconds } = counted;
+  const { what, limit } = counted;
   const [current, before] = countKeysOf(owner, counted);
-  const count = await counters.incr(current);
+  const count = await countIn(counters, current, counted);
   try {
-    await counters.expire(current, 2 * windowSeconds);
     if (count + countOf(await counters.get(before)) > limit) {
       throw new RangeError(`This caller reached its limit of ${limit} ${what}; earlier ones count until they expire`);
     }
@@ -97,6 +108,23 @@ export async function countForOwner(
     await counters.decr(current).catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * Counts in the current window what {@link countForOwner} counted under `key` in an earlier one, under the key it
+ * returns: for something kept longer than from when it was first counted. It is no new one, so no limit refuses it.
+ */
+export async function recountForOwner(
+  counters: NamespacedStorage,
+  owner: ResultOwner,
+  counted: OwnerLimit,
+  key: string,
+): Promise<string> {
+  const [current] = countKeysOf(owner, counted);
+  if (key === current) return key;
+  await countIn(counters, current, counted);
+  await uncountForOwner(counters, owner, counted, key);
+  return current;
 }
 
 /** Takes back what {@link countForOwner} counted under `key`, while that counts. */

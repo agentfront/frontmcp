@@ -7,6 +7,7 @@ import {
   admitsEntry,
   countForOwner,
   hasRoomFor,
+  recountForOwner,
   sealedHandleOf,
   storeFullError,
   storeKeyOf,
@@ -22,8 +23,13 @@ const CLOCK_MARGIN_SECONDS = 60 * 60;
 /** What counts against `runs.maxRecordsPerOwner` beside the records of runs. */
 const KEPT_ANSWERS = { what: 'requests with kept answers', windowSeconds: ANSWER_COUNTS_MS / 1000 };
 
-/** What the place of a request that keeps answers holds (see {@link RunStarts.holdPlace}): it is not given up. */
-const KEEPS = 'keeps';
+/**
+ * The place of a request (see {@link RunStarts.holdPlace}) holds the key of the count it is in, after this when the
+ * request keeps an answer: such a place is not given up.
+ */
+const KEEPS = 'keeps ';
+
+const countKeyIn = (held: string): string => (held.startsWith(KEEPS) ? held.slice(KEEPS.length) : held);
 
 /** One round of a run, as the client's retry carries it: an id of its own, and until when it starts the run (epoch ms). */
 export interface RunRound {
@@ -98,25 +104,43 @@ export class RunStarts {
   ): Promise<boolean> {
     const key = placeKeyOf(request);
     const options = { ttlSeconds: secondsUntil(until) };
+    const limits = { ...KEPT_ANSWERS, limit };
     const held = await this.storage.get(key);
-    if (held !== null && (await this.storage.setIfEquals(key, held, keeps ? KEEPS : held, options))) return true;
+    if (held !== null) {
+      const counted = await recountForOwner(this.storage, owner, limits, countKeyIn(held));
+      const place = keeps || held.startsWith(KEEPS) ? KEEPS + counted : counted;
+      if (await this.storage.setIfEquals(key, held, place, options)) return true;
+      if (counted !== countKeyIn(held)) await uncountForOwner(this.storage, owner, limits, counted);
+    }
     if (!this.hasRoom()) return false;
     let counted: string;
     try {
-      counted = await countForOwner(this.storage, owner, { ...KEPT_ANSWERS, limit });
+      counted = await countForOwner(this.storage, owner, limits);
     } catch (error: unknown) {
       if (error instanceof RangeError) return false;
       throw error;
     }
-    await this.storage.set(key, keeps ? KEEPS : counted, options);
+    const place = keeps ? KEEPS + counted : counted;
+    try {
+      await this.storage.set(key, place, options);
+    } catch (error: unknown) {
+      await this.takeBack(key, place, owner).catch(() => undefined);
+      throw error;
+    }
     return true;
+  }
+
+  /** Takes a place back that may have been stored although that failed: its count only once it is not there. */
+  private async takeBack(key: string, place: string, owner: ResultOwner): Promise<void> {
+    await this.storage.deleteIfEquals(key, place);
+    await uncountForOwner(this.storage, owner, { ...KEPT_ANSWERS, limit: 0 }, countKeyIn(place));
   }
 
   /** Gives up the place of a request that is over, unless an answer of it is kept. */
   async giveUpPlace(request: string, owner: ResultOwner): Promise<void> {
     const key = placeKeyOf(request);
     const held = await this.storage.get(key);
-    if (held === null || held === KEEPS || !(await this.storage.deleteIfEquals(key, held))) return;
+    if (held === null || held.startsWith(KEEPS) || !(await this.storage.deleteIfEquals(key, held))) return;
     await uncountForOwner(this.storage, owner, { ...KEPT_ANSWERS, limit: 0 }, held);
   }
 

@@ -284,7 +284,10 @@ export class RunJournal {
 
   /** Keeps a call's arguments for a replay, counted with the results. */
   private keepArguments(entry: CodeCallJournalEntry, args: Record<string, unknown> | undefined): void {
-    if (args && this.keepsResult(jsonBytes(args))) entry.arguments = args;
+    if (!args) return;
+    // Those of the run it replays, which the ones the call runs with now take the place of
+    if (entry.arguments) this.keptResultBytes -= jsonBytes(entry.arguments);
+    if (this.keepsResult(jsonBytes(args))) entry.arguments = args;
   }
 
   /** Adds an entry in position order: calls reach the tool handler out of order when a review hook answers late. */

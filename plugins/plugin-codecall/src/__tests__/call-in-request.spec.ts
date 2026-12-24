@@ -433,6 +433,37 @@ describe('CallInRequest', () => {
         await expect(mayAskIn(new Exchange(), setup)).resolves.toBe(true);
       });
 
+      it('counts a place from when it was last asked for, not only from when it was taken', async () => {
+        const setup = { ...(await ledgerInMemory()), maxRecordsPerOwner: 1 };
+        const now = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+        const retry = await placedIn(new Exchange(), setup);
+        now.mockReturnValue(NOW + ANSWER_COUNTS_MS - 1000);
+        const second = new Exchange(retry);
+        await approvedNext(second, setup);
+        await second.ask();
+
+        now.mockReturnValue(NOW + 2 * ANSWER_COUNTS_MS - 2000);
+        await expect(mayAskIn(new Exchange(), setup)).resolves.toBe(false);
+        now.mockReturnValue(NOW + 3 * ANSWER_COUNTS_MS);
+        await expect(mayAskIn(new Exchange(), setup)).resolves.toBe(true);
+      });
+
+      it.each([false, true])(
+        'does not count a place that could not be stored (stored all the same: %s)',
+        async (is) => {
+          const setup = { ...(await ledgerInMemory()), maxRecordsPerOwner: 1 };
+          const set = setup.storage.set.bind(setup.storage);
+          jest.spyOn(setup.storage, 'set').mockImplementationOnce(async (...entry) => {
+            if (is) await set(...entry);
+            throw new Error('down');
+          });
+          await expect(mayAskIn(new Exchange(), setup)).rejects.toMatchObject({ code: 'RUN_LOOKUP_FAILED' });
+
+          await expect(mayAskIn(new Exchange(), setup)).resolves.toBe(true);
+          await expect(mayAskIn(new Exchange(), setup)).resolves.toBe(false);
+        },
+      );
+
       it('asks for a call the client makes itself, whose request has no later round', async () => {
         const setup = { ...(await ledgerInMemory()), maxRecordsPerOwner: 1 };
         await placedIn(new Exchange(), setup);
@@ -568,6 +599,40 @@ describe('CallInRequest', () => {
         await expect(answerIn(retry, setup)).resolves.toEqual({ closed: 'u1' });
       },
     );
+
+    it.each([
+      ['answered', () => ({ closed: 'u1' })],
+      [
+        'failed',
+        () => {
+          throw new ToolError('closed halfway');
+        },
+      ],
+    ])('tells the retry how it ended when it %s just as the answer went out', async (how, outcome) => {
+      waitBriefly();
+      for (let steps = 0; steps < 20; steps++) {
+        const setup = await ledgerInMemory();
+        const exchange = new Exchange();
+        const call = callIn(exchange, setup);
+        let end: () => void = () => undefined;
+        const ending = new Promise<void>((resolve) => (end = resolve));
+        const served = call.serve(async (): Promise<unknown> => {
+          await call.start();
+          call.approved = true;
+          call.reachesTool(CLOSE, true);
+          return ending.then(outcome);
+        }, allowed);
+        await settled();
+        end();
+        for (let step = 0; step < steps; step++) await undefined;
+        const retry = await exchange.ask(Promise.resolve());
+        await served.catch(() => undefined);
+
+        const answer = answerIn(retry, setup);
+        if (how === 'answered') await expect(answer).resolves.toEqual({ closed: 'u1' });
+        else await expect(answer).rejects.toMatchObject({ code: 'RUN_ALREADY_ENDED' });
+      }
+    });
 
     it('is waited for half a minute, in which no other call of the request starts', async () => {
       waitBriefly();

@@ -83,6 +83,21 @@ describe('RunJournal', () => {
     expect(journal.replayable).toBe(false);
   });
 
+  it('counts the arguments of a call it replays once when the call runs again', () => {
+    const args = { name: 'x'.repeat(20) };
+    const recorded = new RunJournal({ keepResults: true });
+    recorded.begin('users.find', args, 0);
+    recorded.reaches(0, { fullName: 'crm.users.find', arguments: args });
+    const replay = new RunReplay({ journal: [...recorded.close()] });
+
+    const journal = new RunJournal({ keepResults: true, maxResultBytes: 50, replay });
+    const call = journal.begin('users.find', args, 0);
+    journal.reaches(0, { fullName: 'crm.users.find', arguments: args });
+    call.succeed({ id: 1 });
+
+    expect(journal.close()).toEqual([expect.objectContaining({ arguments: args, result: { id: 1 } })]);
+  });
+
   it('hashes the canonical JSON of the arguments, so key order does not change the hash', () => {
     const journal = new RunJournal();
     journal.begin('users.find', { name: 'Ada', limit: 2 });
