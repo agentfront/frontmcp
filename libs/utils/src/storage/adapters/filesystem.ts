@@ -451,12 +451,10 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
       if (typeof entry?.value !== 'string') continue;
       try {
         const key = this.decodeKey(name);
-        if (this.isNamedByHash(this.keyToPath(key))) {
-          await this.writeEntry(key, entry);
-          await unlink(earlierPath);
-        } else {
-          await rename(earlierPath, this.keyToPath(key));
-        }
+        const filePath = this.keyToPath(key);
+        // One process gets the file: for the others that connect at the same time it is gone
+        await rename(earlierPath, filePath);
+        if (this.isNamedByHash(filePath)) await this.addKeyTo(filePath, key, earlierPath);
       } catch (e) {
         const error = e as NodeJS.ErrnoException;
         // No code: not a name this store gives. ENOENT: another process that connects renamed the file
@@ -467,6 +465,18 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
           'filesystem',
         );
       }
+    }
+  }
+
+  /** Write the key into a renamed file whose name does not give it; when that fails, the file is `earlierPath` again. */
+  private async addKeyTo(filePath: string, key: string, earlierPath: string): Promise<void> {
+    try {
+      const entry = await this.readEntry(filePath);
+      // Another process that uses the store by now has changed or deleted it
+      if (entry && entry.key === undefined) await this.writeEntry(key, entry);
+    } catch (error) {
+      await rename(filePath, earlierPath).catch(() => undefined);
+      throw error;
     }
   }
 

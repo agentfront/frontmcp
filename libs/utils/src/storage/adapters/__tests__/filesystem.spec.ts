@@ -470,6 +470,29 @@ describe('FileSystemStorageAdapter', () => {
       expect(await readdir(testDir)).toEqual([expect.stringMatching(/^sha256\./)]);
     });
 
+    it.each([
+      ['wrote', 'new'],
+      ['deleted', null],
+    ])('leaves a long key alone that another store %s while it connected', async (change, expected) => {
+      await adapter.disconnect();
+      const key = 'Report'.repeat(30);
+      await writeFile(path.join(testDir, `${key}.json`), JSON.stringify({ value: 'old' }));
+      const late = new FileSystemStorageAdapter({ baseDir: testDir });
+      const read = late['readEarlierEntry'].bind(late);
+      jest.spyOn(late as never, 'readEarlierEntry').mockImplementation((async (file: string) => {
+        const entry = await read(file);
+        await adapter.connect();
+        if (change === 'wrote') await adapter.set(key, 'new');
+        else await adapter.delete(key);
+        return entry;
+      }) as never);
+
+      await late.connect();
+
+      expect(await late.get(key)).toBe(expected);
+      expect(await late.keys()).toEqual(expected === null ? [] : [key]);
+    });
+
     it('leaves files alone that hold no stored value', async () => {
       await adapter.disconnect();
       const files = ['README.json', 'Notes.txt', '100%.json', 'Bad%.json', 'Old.json', 'sha256.notes.json'];
