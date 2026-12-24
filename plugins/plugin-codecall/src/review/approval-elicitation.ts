@@ -1,7 +1,8 @@
 import { z } from '@frontmcp/lazy-zod';
-import type { FrontMcpContext, ScopeEntry } from '@frontmcp/sdk';
+import { runInInputScope, type FrontMcpContext, type ScopeEntry } from '@frontmcp/sdk';
 import { canonicalJson } from '@frontmcp/utils';
 
+import { carryingExchangeOf } from '../runs/run-continuation';
 import type { PendingApproval } from './run-review';
 
 /** How many times one CodeCall request asks a person, through elicitation, to approve what it stopped at. */
@@ -15,6 +16,10 @@ export const MAX_SHOWN_CHARS = 8192;
 
 /** What a `denied` adds when the approval cannot be shown to a person whole. */
 export const NOT_SHOWN_REASON = 'it cannot be shown to a person in full here, so nobody was asked to approve it';
+
+/** What a `denied` adds when the call's tool is no longer the one the approval is for, so there is nothing to ask. */
+export const TOOL_GONE_REASON =
+  'its tool was not found when a person was to be asked, so nobody was asked to approve it';
 
 /** Characters that do not show as themselves: controls, format characters (bidirectional, zero-width), line separators. */
 const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
@@ -72,6 +77,38 @@ function undeclaredArgumentsOf(args: unknown, inputSchema: Readonly<Record<strin
     .sort();
 }
 
+/**
+ * The input scope a question about `pending` is asked in, inside `scope`, which names the run. On protocol 2026-07-28 the
+ * answer comes with the request sent again: it is the answer to this approval, of this tool and these arguments, in this
+ * run, and to no other.
+ */
+function approvalScopeOf({ reference }: PendingApproval, scope: string): string {
+  return `${scope}/approval/${reference.id.split(':').at(-1)}`;
+}
+
+/**
+ * Asks with `ask` about `pending` in the scope of {@link approvalScopeOf}, which names the question: the answer counts
+ * also when the question has other words by then, such as the seconds until a budget resets.
+ */
+export function inApprovalScope<T>(
+  context: FrontMcpContext | undefined,
+  pending: PendingApproval,
+  scope: string,
+  ask: () => T,
+): T {
+  const approvalScope = approvalScopeOf(pending, scope);
+  carryingExchangeOf(context)?.nameQuestion?.(approvalScope);
+  return runInInputScope(approvalScope, ask);
+}
+
+/** The names a script calls tools by that are not the tools' own, for the question about the script. */
+function otherNamesLineOf(otherNames: PendingApproval['otherNames'] = {}): string {
+  const names = Object.entries(otherNames).map(
+    ([name, tool]) => `${visibleText(JSON.stringify(name))} is ${visibleText(tool)}`,
+  );
+  return names.length > 0 ? `\n\nTools under another name: ${names.join(', ')}` : '';
+}
+
 /** What the person is asked: the reason, and the whole call or script it covers; undefined when that cannot be shown. */
 export function approvalQuestionOf(
   reason: string,
@@ -82,7 +119,8 @@ export function approvalQuestionOf(
   if (!pending.call) {
     const script = visibleText(subject.script, true);
     if (script.length > MAX_SHOWN_CHARS) return undefined;
-    return `${asked}\n\nScript:\n${script}\n\nAllow this script to run? Approving it lets it run once.`;
+    const otherNames = otherNamesLineOf(pending.otherNames);
+    return `${asked}\n\nScript:\n${script}${otherNames}\n\nAllow this script to run? Approving it lets it run once.`;
   }
   const { tool } = subject;
   const argumentsText = tool && argumentsTextOf(pending.call.args);

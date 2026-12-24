@@ -474,7 +474,8 @@ export const codeCallRunsOptionsSchema = z
       .prefault({}),
     /**
      * The most new runs one owner (the signed-in subject across its sessions, else the session) keeps records of in
-     * `ttlSeconds`, counted with the window before; a run past it runs without a record, so it cannot pause (100).
+     * `ttlSeconds`, counted with the window before; a run past it runs without a record, so it cannot pause (100). As
+     * many of its requests keep answers for a later round within 24 hours, in the storage of `review` or `budgets`.
      */
     maxRecordsPerOwner: z.number().int().min(1).default(DEFAULT_MAX_RECORDS_PER_OWNER),
     /** Where records are kept, through `createStorage()` ({ type: 'auto' }, 10000 entries at most in memory). */

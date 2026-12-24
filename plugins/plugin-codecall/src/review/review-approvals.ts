@@ -3,6 +3,8 @@ import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { argumentsHashOf } from '../runs/run-journal';
 import type { CodeCallApprovalLedger } from './approval-ledger';
+import type { ApprovalCall } from './review-rules';
+import type { ScriptTools } from './script-tools';
 
 /** An approval or denial in the Approval plugin's store, as CodeCall reads it. */
 export interface ApprovalRecordView {
@@ -24,10 +26,10 @@ export interface ApprovalServiceView {
 export const ApprovalServiceViewToken = Symbol.for('plugin:approval:service') as Reference<ApprovalServiceView>;
 
 /**
- * What a person approves. `id` covers this script, this call's arguments and the review policy version; the
+ * What a person approves. `id` covers this script, this call's tool and arguments, and the review policy version; the
  * Approval plugin's record binds the caller and the expiry. A grant of it lets one call run, or the grant's
  * `metadata.maxCalls` calls. `anyArgumentsId` covers any arguments of this tool in this script, for the grant's
- * `metadata.maxCalls` calls. Without a tool, `id` covers one run of the whole script.
+ * `metadata.maxCalls` calls. Without a tool, `id` covers one run of the whole script, with the tools its names reach.
  */
 export interface CodeCallApprovalReference {
   id: string;
@@ -55,6 +57,10 @@ export interface ReviewApprovalsOptions {
   approvalContext?: { type: string; identifier: string };
   /** Approval ids a person approved during this request, through elicitation; a call's is spent by the call it lets run. */
   granted: Set<string>;
+  /** Called when an approval, of a person in this request or in the Approval plugin's store, is found to count. */
+  onApproved?: () => void;
+  /** Called when the call at `callIndex` spends an approval in `granted`. */
+  onSpent?: (approvalId: string, callIndex: number) => void;
   /** What the Approval plugin's grants let through; without it, none of them counts. */
   ledger?: CodeCallApprovalLedger;
   /** The run the approvals are for, which holds a grant of its whole script for itself and its resumes. */
@@ -67,8 +73,13 @@ const DENIED = 'denied';
 const CONTEXT_SPECIFIC = 'context_specific';
 const TIME_LIMITED = 'time_limited';
 
-function approvalIdOf(subject: Record<string, string>): string {
+function approvalIdOf(subject: Record<string, unknown>): string {
   return `${APPROVAL_ID_PREFIX}${sha256Hex(canonicalJson(subject))}`;
+}
+
+/** The tool an approval is for: the name the script calls it by, and the tool that name reaches. */
+function calledToolOf({ toolName, fullName }: ApprovalCall): Record<string, string> {
+  return { toolName, ...(fullName !== undefined && { fullName }) };
 }
 
 /** The calls a grant lets run: its `metadata.maxCalls` when that is a positive integer, else `otherwise`. */
@@ -81,38 +92,51 @@ function maxCallsOf(record: ApprovalRecordView, otherwise: number): number {
 export class ReviewApprovals {
   constructor(private readonly options: ReviewApprovalsOptions) {}
 
-  /** The reference for a call, or for the whole script when a reviewer asked for approval of it. */
-  referenceFor(call?: { toolName: string; args: unknown }): CodeCallApprovalReference {
+  /** The reference for the whole script, when a reviewer asked for approval of it, with the tools its names reach. */
+  scriptReferenceFor(tools: ScriptTools['names'] = {}): CodeCallApprovalReference {
     const { scriptHash, policyVersion } = this.options;
-    if (!call) return { id: approvalIdOf({ scriptHash, policyVersion }) };
+    return { id: approvalIdOf({ scriptHash, policyVersion, tools }) };
+  }
+
+  /** The reference for a call. */
+  referenceFor(call: ApprovalCall): CodeCallApprovalReference {
+    const { scriptHash, policyVersion } = this.options;
     const argumentsHash = argumentsHashOf(call.args);
+    const subject = { scriptHash, policyVersion, ...calledToolOf(call) };
     return {
-      id: approvalIdOf({ scriptHash, policyVersion, toolName: call.toolName, argumentsHash }),
+      id: approvalIdOf({ ...subject, argumentsHash }),
       toolName: call.toolName,
       argumentsHash,
-      anyArgumentsId: approvalIdOf({ scriptHash, policyVersion, toolName: call.toolName }),
+      anyArgumentsId: approvalIdOf(subject),
     };
   }
 
   /** The reference for a call over a budget: that call at its place in the run, and that budget, apart from review's. */
-  budgetReferenceFor(
-    call: { toolName: string; args: unknown; callIndex?: number },
-    budget: string,
-  ): CodeCallApprovalReference {
+  budgetReferenceFor(call: ApprovalCall & { callIndex?: number }, budget: string): CodeCallApprovalReference {
     const argumentsHash = argumentsHashOf(call.args);
-    const subject: Record<string, string> = {
-      scriptHash: this.options.scriptHash,
-      budget,
-      toolName: call.toolName,
-      argumentsHash,
-    };
+    const { scriptHash } = this.options;
+    const subject: Record<string, string> = { scriptHash, budget, ...calledToolOf(call), argumentsHash };
     if (call.callIndex !== undefined) subject['callIndex'] = String(call.callIndex);
     return { id: approvalIdOf(subject), toolName: call.toolName, argumentsHash };
   }
 
   /** Whether a person approved or refused the reference; with `consume`, a call's approval is spent by that call. */
-  async stateOf(reference: CodeCallApprovalReference, consume: boolean): Promise<CodeCallApprovalState> {
-    if (this.grantedInRequest(reference, consume)) return APPROVED;
+  async stateOf(
+    reference: CodeCallApprovalReference,
+    consume: boolean,
+    callIndex?: number,
+  ): Promise<CodeCallApprovalState> {
+    const state = await this.readState(reference, consume, callIndex);
+    if (state === APPROVED) this.options.onApproved?.();
+    return state;
+  }
+
+  private async readState(
+    reference: CodeCallApprovalReference,
+    consume: boolean,
+    callIndex: number | undefined,
+  ): Promise<CodeCallApprovalState> {
+    if (this.grantedInRequest(reference, consume, callIndex)) return APPROVED;
     const exact = await this.recordsOf(reference.id);
     if (exact.some((record) => record.state === DENIED)) return DENIED;
     const exactGrants = exact.filter((record) => record.state === APPROVED);
@@ -132,10 +156,13 @@ export class ReviewApprovals {
     return records.filter((record) => record.state === APPROVED).map((record) => this.grantOf(reference.id, record));
   }
 
-  private grantedInRequest(reference: CodeCallApprovalReference, consume: boolean): boolean {
-    const { granted } = this.options;
+  private grantedInRequest(reference: CodeCallApprovalReference, consume: boolean, callIndex?: number): boolean {
+    const { granted, onSpent } = this.options;
     if (!granted.has(reference.id)) return false;
-    if (consume && reference.toolName) granted.delete(reference.id);
+    if (consume && reference.toolName) {
+      granted.delete(reference.id);
+      if (callIndex !== undefined) onSpent?.(reference.id, callIndex);
+    }
     return true;
   }
 

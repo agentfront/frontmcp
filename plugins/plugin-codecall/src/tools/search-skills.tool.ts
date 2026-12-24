@@ -1,7 +1,8 @@
 // file: libs/plugins/src/codecall/tools/search-skills.tool.ts
 
-import { filterServableSkills, Tool, ToolContext } from '@frontmcp/sdk';
+import { filterServableSkills, isAppOnlyTool, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
 
+import { resolveCodeCallTool } from '../security';
 import { skillsDiscoverableByAuthorities } from '../security/codecall-discovery-authorities';
 import {
   searchSkillsToolDescription,
@@ -128,7 +129,8 @@ export default class SearchSkillsTool extends ToolContext {
               if (typeof t === 'object' && t !== null && 'name' in t) return (t as { name: string }).name;
               return null;
             })
-            .filter((n): n is string => typeof n === 'string');
+            .filter((n): n is string => typeof n === 'string')
+            .filter((n) => !isAppOnlyTool(resolveCodeCallTool<ToolEntry>(this.scope, n)?.metadata ?? {}));
 
           matches.set(name, {
             name,

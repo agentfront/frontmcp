@@ -18,11 +18,18 @@ import { MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
 /** What gives a signal its `requestState` when the answer is built: the request's `MrtrExchange`. */
 export interface RequestStateSource {
   requestState(): string;
+  /** Lets the calls still at work settle what they carry (see `MrtrExchange.beforeAsking`). */
+  settle?(): Promise<void>;
 }
 
 /** The `requestState` of a signal: as it was given, or as its source has it now. */
 export function requestStateOf(state: string | RequestStateSource): string {
   return typeof state === 'string' ? state : state.requestState();
+}
+
+/** Lets a signal's source settle, before the answer is built from the signal. */
+export async function settleStateOf(state: string | RequestStateSource): Promise<void> {
+  if (typeof state !== 'string') await state.settle?.();
 }
 
 /**
@@ -46,6 +53,11 @@ export class InputRequiredSignal extends PublicMcpError {
 
   get requestState(): string {
     return requestStateOf(this.#state);
+  }
+
+  /** To await before the answer is built: the `requestState` then has what the request's other calls carry. */
+  settle(): Promise<void> {
+    return settleStateOf(this.#state);
   }
 }
 

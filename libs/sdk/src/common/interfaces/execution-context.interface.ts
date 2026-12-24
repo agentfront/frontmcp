@@ -18,6 +18,7 @@ import { unconfiguredAuthProviders } from '../../auth/vault/unconfigured-auth-pr
 import { ConfigService } from '../../builtin/config/providers/config.service';
 import { FRONTMCP_CONTEXT, type FrontMcpContext } from '../../context';
 import { workerEnvOf } from '../../context/frontmcp-context-storage';
+import { runCallInInputScope } from '../../context/input-scope';
 import { inRequestOf } from '../../context/request-owner';
 import { type RunningTool } from '../../context/running-tool';
 import { CalledToolError, passesThroughCallTool } from '../../errors/called-tool.error';
@@ -366,7 +367,12 @@ export abstract class ExecutionContextBase<Out = unknown> {
     };
     let result: CallToolResult | undefined;
     try {
-      result = await inRequestOf(this, () => scope.runFlow('tools:call-tool', { request, ctx }));
+      result = await inRequestOf(this, () =>
+        // What the called tool asks the client is keyed under this call, on protocol 2026-07-28
+        runCallInInputScope(this.tryGetContext(), request.params.name, request.params.arguments, () =>
+          scope.runFlow('tools:call-tool', { request, ctx }),
+        ),
+      );
     } catch (error) {
       // `this.fail(error)` fails the flow with a FlowControl carrying the error: the error is what failed
       const failure = failureOf(error);

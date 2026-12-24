@@ -629,7 +629,7 @@ describe("CodeCall: its own question about a person's approval, answered by the 
 
     expect(asked.result?.resultType).toBe('input_required');
     expect(Object.keys(asked.result?.inputRequests ?? {})).toEqual([
-      expect.stringMatching(/^codecall\/[0-9a-f-]{36}\/2\/approval\/elicitation-1$/),
+      expect.stringMatching(/^codecall\/[0-9a-f-]{36}\/2\/approval\/[0-9a-f]{64}\/elicitation-1$/),
     ]);
     const approved = await call(
       handler,

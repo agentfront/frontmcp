@@ -242,6 +242,7 @@ function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
     ttlMs: 60_000,
     expiresAt: Date.now() + 60_000,
     request: { method: 'tools/call', params: { name: 'noop' } },
+    inputRequests: { confirm: { method: 'elicitation/create', params: {} } },
     ...overrides,
   };
 }

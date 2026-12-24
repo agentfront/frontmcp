@@ -80,16 +80,19 @@ export interface MrtrExchangeRef {
     onChange?: (changes: number) => void,
   ): ElicitResult<unknown>;
 
-  resolveSampling(pending: {
-    messages: unknown[];
-    maxTokens: number;
-    systemPrompt?: string;
-    modelPreferences?: Record<string, unknown>;
-    temperature?: number;
-    stopSequences?: string[];
-    includeContext?: 'none' | 'thisServer' | 'allServers';
-    metadata?: Record<string, unknown>;
-  }): { role: string; content: unknown; model?: string; stopReason?: string };
+  resolveSampling(
+    pending: {
+      messages: unknown[];
+      maxTokens: number;
+      systemPrompt?: string;
+      modelPreferences?: Record<string, unknown>;
+      temperature?: number;
+      stopSequences?: string[];
+      includeContext?: 'none' | 'thisServer' | 'allServers';
+      metadata?: Record<string, unknown>;
+    },
+    onChange?: (changes: number) => void,
+  ): { role: string; content: unknown; model?: string; stopReason?: string };
 
   resolveRoots(): { roots: Array<{ uri: string; name?: string }> };
 
@@ -107,6 +110,40 @@ export interface MrtrExchangeRef {
 
   /** A `requestState` for the client to echo: the answers so far and the carried values, as they are now. */
   requestState?(): string;
+
+  /** Calls `settle` before an answer that asks the client for something is built; false when one already went out. */
+  beforeAsking?(settle: (late: Promise<void>) => Promise<void>): boolean;
+
+  /** Calls `end` before the request's last answer goes out, one that asks the client for nothing. */
+  beforeEnd?(end: () => Promise<unknown>): void;
+
+  /** Says that the request is over, unless an answer that asks the client for something went out. */
+  end?(): Promise<void>;
+
+  /** When a `requestState` minted from now on expires (epoch ms); undefined for the default lifetime. */
+  readonly stateExpiresAt?: number;
+
+  /**
+   * The input scope of a call made while the request is served (`<prefix><place>`): the one it asked the client in on an
+   * earlier run, found by its tool and arguments, else a place where no other call asked.
+   */
+  callScope?(call: {
+    prefix: string;
+    name: string;
+    args: unknown;
+    place?: number;
+    since?: number;
+    exact?: boolean;
+  }): string;
+
+  /** Says that the calls of `prefix` are made again in this request, so each finds the scope it had. */
+  restartCalls?(prefix: string): void;
+
+  /** The name `what` was carried under on an earlier run, also in a call whose arguments change; `name` otherwise. */
+  nameOf?(name: string, what: string): string;
+
+  /** Says that an input scope names the one question asked in it, which is the same one in other words. */
+  nameQuestion?(scope: string): void;
 
   /** The input requests the calling code's input scope counted so far, which a resumed call counts on from. */
   inputCounts?(): Record<string, Record<string, number>>;

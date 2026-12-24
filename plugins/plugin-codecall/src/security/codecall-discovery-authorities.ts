@@ -9,6 +9,8 @@ import {
   type SwitchesScope,
 } from '@frontmcp/sdk';
 
+import { callNamesOf } from './codecall-tool-policy';
+
 /**
  * The caller's `authorities` applied to what CodeCall's discovery returns (search, describe, a script's `getTool`,
  * the skill searches), as `tools/list` and the skill listings apply them: without request input, and an entry whose
@@ -39,27 +41,35 @@ async function isDiscoverable(
   }
 }
 
-/** The names and full names of the scope's tools whose `authorities` withhold them from this caller. */
+/** The names CodeCall calls the tools by whose `authorities` withhold them from this caller, and their full names. */
 export async function toolsWithheldByAuthorities(scope: unknown, authInfo: unknown): Promise<Set<string>> {
   const authoritiesScope = (scope ?? {}) as AuthoritiesScope;
   const withheld = new Set<string>();
   if (!authoritiesScope.authoritiesEngine || !authoritiesScope.authoritiesContextBuilder) return withheld;
   const callerAuthInfo = (authInfo ?? {}) as Record<string, unknown>;
+  const callNameOf = callNamesOf(scope);
   for (const tool of authoritiesScope.tools?.getTools?.(true) ?? []) {
     if (await isDiscoverable(authoritiesScope, tool.metadata, callerAuthInfo)) continue;
-    withheld.add(tool.name);
+    withheld.add(callNameOf(tool));
     withheld.add(tool.fullName);
   }
   return withheld;
 }
 
-/** The names and full names of the scope's tools whose `enabled` is off for this request. */
+/** Whether the `enabled` of a tool is off for the request a scope serves now. */
+export async function isSwitchedOff(scope: unknown, tool: SwitchedEntry): Promise<boolean> {
+  const switches = switchesOf((scope ?? {}) as SwitchesScope, 'tools', tool);
+  return !(await isEntryEnabled(switches, requestContextOf(scope)));
+}
+
+/** The names CodeCall calls the tools by whose `enabled` is off for this request, and their full names. */
 export async function toolsSwitchedOff(scope: unknown, context: FrontMcpContext | undefined): Promise<Set<string>> {
   const switchesScope = (scope ?? {}) as SwitchesScope & AuthoritiesScope;
   const switchedOff = new Set<string>();
+  const callNameOf = callNamesOf(scope);
   for (const tool of switchesScope.tools?.getTools?.(true) ?? []) {
     if (await isEntryEnabled(switchesOf(switchesScope, 'tools', tool as SwitchedEntry), context)) continue;
-    switchedOff.add(tool.name);
+    switchedOff.add(callNameOf(tool));
     switchedOff.add(tool.fullName);
   }
   return switchedOff;

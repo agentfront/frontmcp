@@ -27,7 +27,12 @@ import { ProviderScope } from '../common/metadata';
 import { ServerRequestTokens } from '../common/tokens';
 import { getRequestBaseUrl } from '../common/utils/path.utils';
 import { RequestContextNotAvailableError } from '../errors/mcp.error';
-import { FrontMcpContext, type FrontMcpContextArgs, type FrontMcpContextConfig } from './frontmcp-context';
+import {
+  FrontMcpContext,
+  type FrontMcpContextArgs,
+  type FrontMcpContextConfig,
+  type MrtrExchangeRef,
+} from './frontmcp-context';
 import { extractMetadata, type MetadataOptions } from './metadata.utils';
 import { parseTraceContext } from './trace-context';
 
@@ -56,6 +61,11 @@ export function workerEnvOf(context: FrontMcpContext | undefined): Readonly<Reco
 /** The client IP of the request the calling code runs in; undefined outside a request, or when no address is known. */
 export function requestClientIp(): string | undefined {
   return frontmcpContextStorage.getStore()?.metadata.clientIp;
+}
+
+/** The exchange of the request being served, or of the task its run belongs to, under protocol 2026-07-28. */
+export function runningMrtrExchange(): MrtrExchangeRef | undefined {
+  return frontmcpContextStorage.getStore()?.getMrtrExchange();
 }
 
 /**

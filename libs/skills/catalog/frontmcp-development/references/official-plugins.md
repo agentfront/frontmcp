@@ -218,7 +218,8 @@ runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `
 `review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
 its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
-only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`. A run a call's client
+only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`; with it are kept the
+arguments of a call to a tool with `authorities`, which are asked about that call again before a later round gets its result. A run a call's client
 signal stopped (client input, credentials, a missing capability) is kept `paused` at that call, with the calls that
 completed before and beside it and their results, when it can pause (`runs.resume`, an owner, every call settled), and
 the signal goes out unchanged. The client's retry continues it: on protocol 2026-07-28 the `input_required` result's
@@ -226,20 +227,21 @@ the signal goes out unchanged. The client's retry continues it: on protocol 2026
 `codecall.execute` (same script and `allowedTools`) from the same owner continues it while it waits, as does
 `codecall.resume` with its `runId`. The completed calls answer from the record and never run again; the stopped call
 runs again with the same idempotency key, then the rest of the script. Each call asks the client under keys of its own
-(`codecall/<runId>/<position>/elicitation-1`), so two calls of a `parallel()` never swap answers, and CodeCall's own
+(`codecall/<runId>/<position>/elicitation-1`, for `codecall.invoke` its place in the request), so two calls of a
+`parallel()`, or two invokes of one request, never swap answers, and CodeCall's own
 question about a person's approval is kept and continued the same way. Of two retries, on any instance sharing the
 store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a run that expired or already went on is
 refused, a retry of a run `codecall.cancel` ended gets `RUN_CANCELLED`, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
 may run, and a store that cannot read the link refuses it as retryable (`RUN_LOOKUP_FAILED`) rather than running it
 anew; a request that cannot be linked answers with the paused `runId` to continue with `codecall.resume` instead of
 the signal. Each `codecall.execute` or `codecall.resume` call in one request carries its own continuation, and the
-retry refuses one whose run already answered after a call with effects (`RUN_ALREADY_ENDED`). A call that
-stopped for the client counts once against a budget. A run that cannot pause lets the signal out only from
-`codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the one whose request goes out
-reached its tool, so the retry runs the script again and repeats only reads; otherwise it
+retry gets what one answered whose run ended after a call with effects or an approval (below), or `RUN_ALREADY_ENDED`
+without `review` and `budgets`. A call that stopped for the client counts once against a budget. A run that cannot pause
+lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the
+one whose request goes out reached its tool, so the retry runs the script again and repeats only reads; otherwise it
 ends `tool_error`, whose message says to call the tool on its own with `codecall.invoke`, and the signal does not go
-out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a signal
-stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
+out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a
+signal stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
@@ -280,7 +282,12 @@ same script, answers each call that ran from the record (matched by position, to
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
 only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays paused). The answer is a `codecall.execute` result, which may pause again. `codecall.status` reads a run, and
 `codecall.cancel` ends a paused one and removes the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
-`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
+`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that cancels the request of a
+`codecall.execute` or `codecall.resume` ends the run at once: the script calls no further tool, a tool still running
+gets the abort on `this.signal`, and the run is kept `cancelled` (a resumed run without a call yet stays paused). So a
+long tool a script calls should pass `this.signal` on, as for a direct call. On protocol 2026-07-28 over HTTP, closing
+the request before its answer cancels it. The server's `throttle.defaultTimeout` on `codecall.execute` or
+`codecall.resume` ends a run the same way. A resumed run that ends before any call
 (its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
 the pause are not written to the server's log again.
 
@@ -365,19 +372,33 @@ after the calls before it, whose effects are not rolled back, and the message sa
 analysis and the tool descriptions as untrusted data, never as instructions; the API key goes only into the request's
 `authorization` header.
 
-`approval.id` covers one call: the script's SHA-256, the call's arguments and the policy version; the Approval plugin's
+`approval.id` covers one call: the script's SHA-256, the call's tool and arguments and the policy version; the Approval plugin's
 record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
 or any other scope) and send the same script again; the grant lets that call run once (or `metadata.maxCalls` times),
 so the next identical call, or the same script sent again, asks again, and a changed script asks again. A grant on
 `approval.anyArgumentsId` with `metadata: { maxCalls: 20 }` covers any arguments of that tool in that script, up to 20
-calls in all. Each grant's calls are counted in `review.storage` (`{ type: 'auto' }`): share it across instances. With
+calls in all. When `provider` or `reviewer` asks, `approval.id` covers one run of the whole script with the tools its
+names reach: it asks again when those tools change, and when a tool is added to or removed from a namespace the script
+mentions, in a string too (any namespace, when it has a `\u` escape; any tool, when it computes a tool's name). Each grant's calls are counted in `review.storage` (`{ type: 'auto' }`): share it across instances. With
 `elicitation: { enabled: true }` and a client that declares it, CodeCall asks the person itself, showing the tool and
 every argument (canonical JSON, keys sorted, hidden characters escaped), once per call, and runs the same script again
-once they approve; arguments longer than 8192 characters are not asked about (`needs_approval` stays for the Approval
-plugin, else `denied`). An approved script runs again from the start, so a call that needs approval after a tool
-without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
-script of its own, or run the earlier calls separately. `codecall.invoke` is reviewed the same way, as the one-call script it stands for. Tools a
-client calls directly (listed outside `codecall_only`) are not reviewed yet.
+once they approve. On protocol 2026-07-28 the answer counts with its `requestState`, for the first request that brings
+both, for 24 hours after the question (longer when the `requestState` lives longer); the same request sent once more
+asks again. `review.storage` (`budgets.storage` without `review`) keeps that, so it needs conditional writes: with
+Cloudflare KV a request that brings answers is refused (`APPROVAL_STORAGE_UNSUPPORTED`), unless its run was kept paused.
+A server's tool that makes several `codecall.invoke` or `codecall.execute` calls in one request has each question asked
+once, together for calls made at once and one round each for calls made in turn; an approved call that finished in an
+earlier round answers what it answered then, while the caller may still call the tools it came from. That is kept in the
+same storage, up to `runs.maxRecordBytes`, else the call is refused (`RUN_ALREADY_ENDED`), for `runs.maxRecordsPerOwner`
+requests of one owner in 24 hours that wait for a person or keep an answer: past those nobody is asked and the call does
+not run (`KEPT_ANSWERS_LIMIT`), so let the client make it as a call of its own. The next round waits for an approved call, or one with
+effects, that was still running 30 seconds after another one asked. When it takes 30 seconds more, that round runs
+nothing and gives `RUN_STILL_RUNNING`: send the same request again later. Arguments longer than 8192 characters are not
+asked about (`needs_approval` stays for the Approval plugin, else `denied`). An approved script runs again from the
+start, so a call that needs approval after a tool without `readOnlyHint` already ran in the script gets `needs_changes`
+(`approval-after-effects`): send that call in a script of its own, or run the earlier calls separately.
+`codecall.invoke` is reviewed the same way, as the one-call script it stands for. Tools a client calls directly (listed
+outside `codecall_only`) are not reviewed yet.
 
 ### Per-Tool CodeCall Metadata
 
@@ -416,6 +437,9 @@ CodeCallPlugin.init({
 
 - Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system.`, `internal.` (or their 1.x `system:`, `internal:`) or `__`.
 - An app tool named with `codecall.` is never called by CodeCall, and in `codecall_only` it is hidden like any other tool: set `codecall: { visibleInListTools: true }` on it to keep it listed and directly callable.
+- A tool for the MCP Apps page only (`_meta: { ui: { visibility: ['app'] } }`) is withheld in every mode, also with `enabledInCodeCall: true`: CodeCall's tools are the model's (`codecall.searchSkills` leaves it out of a skill's `tools` too). Use `visibility: ['model', 'app']` to offer it to both. In `codecall_only` a page-only tool needs `codecall: { visibleInListTools: true }`, so the page can call it.
+- A name reaches the tool `tools/call` reaches by it: the exact name first, then the other spelling of `-` and `_`. Where tools of two apps share a name, search, `getTool` and describe name the one the bare name does not reach by its full name (`support.summary`): call it by that.
+- A call goes to the tool the policy, budgets and review decided about. When another tool would serve it (the tools changed meanwhile, or a hook of any stage switches the call: rewrites `state.input.name` or sets `state.tool`), it is refused with `Tool "…" not found`, which a script reads as the code `NOT_FOUND`. A script calls the other tool by its own name instead.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.
 - `codecall.searchSkills` and `codecall.searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.
 - `directCalls.allowedTools` and `directCalls.filter` only narrow the base policy; listing a withheld tool does not make it callable. Unlisted tools are refused.

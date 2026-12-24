@@ -308,6 +308,8 @@ describe("require('@frontmcp/sdk')", () => {
   it('keeps its live heap within its budget', () => {
     const script = [
       `require(${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))});`,
+      // One GC leaves up to 400 KB that the next one frees
+      'globalThis.gc();',
       'globalThis.gc();',
       'process.stdout.write(String(process.memoryUsage().heapUsed));',
     ].join('');

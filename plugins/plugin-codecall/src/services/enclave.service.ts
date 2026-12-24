@@ -72,6 +72,8 @@ export interface EnclaveExecutionResult {
   };
   /** Every decision of the review hooks, when the run was reviewed. */
   review?: ReviewReport;
+  /** Set when the `signal` of {@link EnclaveService.execute} ended the execution. */
+  cancelled?: true;
 }
 
 /** The review of one run: Enclave's hooks, and the caller they receive as `context`. */
@@ -323,6 +325,8 @@ export default class EnclaveService {
    * @param environment - The VM environment with callTool, getTool, etc.
    * @param journal - Records each tool call as the tool handler is entered; closed when the run returns
    * @param review - The review of the script and each call, when the server's `review` is on
+   * @param signal - Ends the execution once aborted, with a `cancelled` result: it returns at once, also while a tool
+   *   the script called still runs, and what is left of the script reaches no tool or host function
    * @returns Execution result with success/error and logs
    * @throws ScriptTooLargeError if script exceeds max length and sidecar is disabled
    */
@@ -331,6 +335,7 @@ export default class EnclaveService {
     environment: CodeCallVmEnvironment,
     journal = new RunJournal(),
     review?: EnclaveRunReview,
+    signal?: AbortSignal,
   ): Promise<EnclaveExecutionResult> {
     const logs: string[] = [];
 
@@ -462,7 +467,10 @@ export default class EnclaveService {
         ...(rapidEnumerationThreshold !== undefined && { threshold: rapidEnumerationThreshold }),
         ...(rapidEnumerationOverrides !== undefined && { overrides: rapidEnumerationOverrides }),
       },
-      ...(review && { review: journaledReviewHooks(review.hooks, journal), reviewContext: review.context }),
+      ...(review && {
+        review: gate.guardReviewHooks(journaledReviewHooks(review.hooks, journal)),
+        reviewContext: review.context,
+      }),
       ...replay?.hooks,
     };
 
@@ -482,8 +490,16 @@ export default class EnclaveService {
       return replayRefusal(settings.runtime, logs);
     }
 
+    let abandoned: Promise<unknown> | undefined;
+    const cancellation = cancellationOf(signal, () => gate.close());
     try {
-      const result = await runner.run(script);
+      if (signal?.aborted) return cancelledResult(logs);
+      const running = runner.run(script);
+      const result = await Promise.race([running, cancellation.cancelled]);
+      if (!result) {
+        abandoned = running;
+        return cancelledResult(logs);
+      }
       gate.close();
       // The calls still running in their tools: a refusal held while they settle is not one (see `releaseRefusal`).
       const pendingToolCalls = journal.running();
@@ -493,9 +509,12 @@ export default class EnclaveService {
       const ended = replay ? replayEndOf(replay, result, mapped, runner.reportsRefusals === true) : mapped;
       return result.review ? { ...ended, review: result.review } : ended;
     } finally {
+      cancellation.dispose();
       gate.close();
       journal.close();
-      runner.dispose();
+      // The sandbox takes no signal: a cancelled script goes on behind the closed gate until it ends or times out
+      if (abandoned) void abandoned.catch(() => undefined).finally(() => runner.dispose());
+      else runner.dispose();
     }
   }
 
@@ -703,6 +722,33 @@ function divergedResult(
 ): EnclaveExecutionResult {
   const { name, message, code } = why;
   return { success: false, error: { name, message, code }, logs: mapped.logs, timedOut: false, stats: mapped.stats };
+}
+
+/** Calls `onCancel`, and settles `cancelled`, as soon as `signal` aborts; `dispose()` stops listening to it. */
+function cancellationOf(
+  signal: AbortSignal | undefined,
+  onCancel: () => void,
+): { cancelled: Promise<undefined>; dispose: () => void } {
+  let onAbort = (): void => undefined;
+  const cancelled = new Promise<undefined>((resolve) => {
+    onAbort = () => {
+      onCancel();
+      resolve(undefined);
+    };
+  });
+  signal?.addEventListener('abort', onAbort, { once: true });
+  return { cancelled, dispose: () => signal?.removeEventListener('abort', onAbort) };
+}
+
+/** An execution its caller's signal ended. */
+function cancelledResult(logs: string[]): EnclaveExecutionResult {
+  return {
+    success: false,
+    cancelled: true,
+    error: { name: 'AbortError', code: 'CANCELLED', message: 'The script was cancelled' },
+    logs,
+    timedOut: false,
+  };
 }
 
 /** A run that replays another, refused before any of it ran: the runtime cannot replay a run's clock, random and call order. */

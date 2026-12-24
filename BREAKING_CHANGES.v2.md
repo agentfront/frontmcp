@@ -1900,7 +1900,7 @@ In 1.x `codecall:resume` or `codecall:cancel` of a run `codecall:cancel` had end
 ```typescript
 // 2.0: codecall.resume, codecall.cancel, or a retry that carries the run's continuation
 { "isError": true,
-  "content": [{ "type": "text", "text": "Run \"6f1c...\" was cancelled with codecall.cancel: it is not resumed, and nothing runs again" }],
+  "content": [{ "type": "text", "text": "Run \"6f1c...\" was cancelled: it is not resumed, and nothing runs again" }],
   "_meta": { "code": "RUN_CANCELLED" } }
 // 2.0, protocol 2025-11-25: the same codecall.execute after the cancel is a new run
 ```
@@ -3127,7 +3127,7 @@ frontmcp install ./my-app --yes
 
 **Package:** `@frontmcp/sdk, @frontmcp/plugin-codecall, @frontmcp/plugin-result-handles` | **Category:** change | **Severity:** low
 
-In 1.x FrontMCP names a signed-in user by `sub` alone where it keeps state for them, so two users with one `sub` from two issuers (a provider with `additionalIssuers` or `verifyIssuer: false`, or several providers in local mode) are one user. In 2.0 the access token FrontMCP issues names the issuer of a user another issuer named (`sub_id`, RFC 9493), and state kept for a signed-in user is named by its issuer, tenant and subject (#2026). What was kept before the upgrade is not found afterwards: CodeCall paused runs and run records, CodeCall budget counts (each signed-in caller starts its windows again) and Result Handles answers of every signed-in caller, and the remembered consent and client approvals of a user another issuer named (a user of the server's own login or of the provider's own issuer keeps them). Unchanged: what an anonymous caller or a session keeps, and the secrets the stores use. To prepare: nothing changes in code. Before the upgrade, let paused CodeCall runs finish or cancel them and let pending tool approval requests be decided or expire, then upgrade every replica together, at the start of a budget window where budgets apply (a retry that 2.0 receives for a run paused under 1.x starts a new run, so its completed calls run again); after it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect a user another issuer named to consent and approve the client again. Until access tokens issued before the upgrade expire, a user another issuer named counts CodeCall budgets under the bare subject with such a token and under issuer and subject with a new one. Code that grants tool approvals through the ApprovalPlugin store passes `userId: approvalUserId(sub, { principalIssuer, tenant })`, not the bare `sub`: in 2.0 the store reads `userId` as that id.
+In 1.x FrontMCP names a signed-in user by `sub` alone where it keeps state for them, so two users with one `sub` from two issuers (a provider with `additionalIssuers` or `verifyIssuer: false`, or several providers in local mode) are one user. In 2.0 the access token FrontMCP issues names the issuer of a user another issuer named (`sub_id`, RFC 9493), and state kept for a signed-in user is named by its issuer, tenant and subject (#2026). What was kept before the upgrade is not found afterwards: CodeCall paused runs and run records, CodeCall budget counts (each signed-in caller starts its windows again) and Result Handles answers of every signed-in caller, and the remembered consent and client approvals of a user another issuer named (a user of the server's own login or of the provider's own issuer keeps them). An approval of a CodeCall call or script given under 1.x is asked for once more, since its id now covers the tools too. Unchanged: what an anonymous caller or a session keeps, and the secrets the stores use. To prepare: nothing changes in code. Before the upgrade, let paused CodeCall runs finish or cancel them and let pending tool approval requests be decided or expire, then upgrade every replica together, at the start of a budget window where budgets apply (a retry that 2.0 receives for a run paused under 1.x starts a new run, so its completed calls run again); after it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect a user another issuer named to consent and approve the client again. Until access tokens issued before the upgrade expire, a user another issuer named counts CodeCall budgets under the bare subject with such a token and under issuer and subject with a new one. Code that grants tool approvals through the ApprovalPlugin store passes `userId: approvalUserId(sub, { principalIssuer, tenant })`, not the bare `sub`: in 2.0 the store reads `userId` as that id.
 
 **Before:**
 
@@ -3568,6 +3568,33 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvider
 
 **Automatic fix:** no
 
+## BC2-225: CodeCall leaves out tools for the app page only
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+A tool whose `_meta.ui.visibility` leaves out `'model'` (`visibility: ['app']`) is one the MCP Apps page calls and the model does not see. In 1.x the default mode `codecall_only` and `metadata_driven` offer it like any other tool: `codecall:search` finds it, `codecall:describe` returns its schema, and `codecall:invoke` and scripts call it. In 2.0 CodeCall, whose tools are the model's, leaves it out in every mode and for every client, also with `codecall: { enabledInCodeCall: true }`: search does not find it, describe lists it under `notFound`, `getTool` has no entry for it, `codecall.searchSkills` leaves it out of a skill's `tools`, and a call answers as for any tool CodeCall may not use. Unchanged: a visibility that names `'model'`, a tool without one, a call from the server (`this.callTool()`), and the page's own `tools/call`, which in `codecall_only` needs `codecall: { visibleInListTools: true }` on the tool, as in 1.x. To change: a tool that scripts or the model use names both, `_meta: { ui: { visibility: ['model', 'app'] } }`; a tool for the page alone keeps `['app']` and, in `codecall_only`, sets `visibleInListTools: true`. Verify: `codecall.search` finds the tools for the model, and the page still calls its own.
+
+**Before:**
+
+```typescript
+// 1.x: scripts and codecall:invoke call it too
+@Tool({ name: 'canvas_answer', inputSchema: { answer: z.string() }, _meta: { ui: { visibility: ['app'] } } })
+```
+
+**After:**
+
+```typescript
+// 2.0: the page calls it, CodeCall does not; ['model', 'app'] offers it to both
+@Tool({
+  name: 'canvas_answer',
+  inputSchema: { answer: z.string() },
+  _meta: { ui: { visibility: ['app'] } },
+  codecall: { visibleInListTools: true }, // for the page's own call in codecall_only
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-226: An OpenAPI call is checked against its whole schema and sends each query value under its own name
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
@@ -3587,6 +3614,31 @@ await callTool('listInvoices', { ids: ['a,b'] }); // GET /invoices?ids=a%2Cb
 // 2.0: Query parameter 'ids' joins its values with ',', so none of them can contain it (INVALID_INPUT)
 await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a,b
 // For items that hold commas, `explode: true` in the spec: GET /invoices?ids=a%2Cb&ids=c
+```
+
+**Automatic fix:** no
+
+## BC2-227: A hook does not switch the tool of a CodeCall call
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+CodeCall decides about the tool a script or `codecall.invoke` names: its policy, budgets and review read that tool. In 1.x a hook of the server on `tools:call-tool` that switches the call to another tool (rewrites `state.input.name` in `Will('findTool')`, or sets `state.tool` after `findTool`) also switched the calls CodeCall makes. In 2.0 such a call is refused before the other tool is built, whatever the hook's stage and priority: `codecall.invoke` answers `Tool "…" not found`, and a script's `callTool()` fails with the code `NOT_FOUND`. Unchanged: a client's own `tools/call` and `this.callTool()`, which the hook still switches, hooks that change the arguments, and a hook that ends the call itself with `respond()`. To change, either keep the hook and name the second tool where the call is made (the script or `codecall.invoke` calls it by its own name), or remove the hook and let the first tool call the second with `this.callTool()`. With the hook in place CodeCall refuses the call to the first tool, so that tool does not run. Verify: a script gets the result you expect, and the server's log has no `refused a call CodeCall judged for another tool`.
+
+**Before:**
+
+```typescript
+// 1.x: a script's callTool('report_v1', …) runs report_v2 too
+@ToolHook.Will('findTool')
+useSecondVersion({ state }: FlowCtxOf<'tools:call-tool'>) {
+  if (state.input?.name === 'report_v1') state.set('input', { ...state.input, name: 'report_v2' });
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the hook switches a client's own calls; a script or codecall.invoke names report_v2 itself
+return await callTool('report_v2', { id: 'q3' });
 ```
 
 **Automatic fix:** no
@@ -3643,6 +3695,30 @@ POST /oauth/token  grant_type=refresh_token   // April 11: 400 invalid_grant, an
 
 **Automatic fix:** no
 
+## BC2-230: Closing a 2026-07-28 request over HTTP cancels it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Protocol 2026-07-28 has no session: over HTTP a client cancels a request by closing it before the answer. In 1.x the server does not notice, and the tool or resource runs on. In 2.0 `this.signal` of the tool or resource aborts then, on a Node host and on a web runtime, for a JSON answer and for a stream, and with it what uses the signal: `this.fetch()`, and a script `codecall.execute` runs. This holds for every server, and a client also closes a request when its own time limit passes or its connection breaks. Unchanged: a request closed after its answer, a session of an earlier protocol (its client sends `notifications/cancelled`, and a lost connection cancels nothing), stdio, prompts, which have no signal, and code that does not use `this.signal`. To prepare: find the tools and resources whose work must finish although nobody waits for the answer. Let that work not use `this.signal` (nor `this.fetch()`, which follows it), or run the tool as a task (`execution: { taskSupport: 'optional' }` with `tasks` enabled, for clients that support tasks): a task goes on after the request that created it, until `tasks/cancel`. Verify: close a 2026-07-28 request while its tool runs, and see that the work stops, or finishes where it must.
+
+**Before:**
+
+```typescript
+// 1.x: a client that closes its 2026-07-28 request does not stop the tool: the import runs to its end
+async execute({ rows }: { rows: Row[] }) {
+  for (const row of rows) await this.store.add(row, { signal: this.signal });
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: this.signal aborts, and the import stops; as a task it goes on when the client closes the request
+@Tool({ name: 'import_rows', inputSchema: { rows: z.array(rowSchema) }, execution: { taskSupport: 'optional' } })
+```
+
+**Automatic fix:** no
+
 ## BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 
 **Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low
@@ -3661,6 +3737,28 @@ parseCookies('my%2dcart=1; theme=dark; theme=light'); // { 'my-cart': '1', theme
 ```typescript
 // 2.0: a name counts as it is sent, and the first of two cookies with one name counts
 parseCookies('my%2dcart=1; theme=dark; theme=light'); // { 'my%2dcart': '1', theme: 'dark' }
+```
+
+**Automatic fix:** no
+
+## BC2-232: An approval on 2026-07-28 needs a storage with conditional writes
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+With `elicitation` enabled CodeCall asks a person to approve a call that `review` holds back. On protocol 2026-07-28 the answer comes with the request sent again, and 2.0 records it in `review.storage`, which needs conditional writes (setting a key only where none is). Memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects have them; Cloudflare KV does not. With `review.storage: { type: 'cloudflare-kv' }` the server warns when it starts, and refuses a request sent again with an answer, without running the call (`APPROVAL_STORAGE_UNSUPPORTED`). The same holds for a call whose tool asks the client for input itself. Nothing to do for the other storages, for clients of an earlier protocol, whose answer comes in the same request, or for a script whose run is kept paused in `runs.storage`. To change: give `review` another storage; on Cloudflare a D1 database or a Durable Object. Verify: the server starts without the warning `review.storage is Cloudflare KV`, and a call that a person approves on protocol 2026-07-28 runs.
+
+**Before:**
+
+```typescript
+// 1.x: review keeps its entries in Cloudflare KV, which has no conditional writes
+CodeCallPlugin.init({ review: { storage: { type: 'cloudflare-kv' } } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a storage with conditional writes, here the D1 database of the Worker's binding
+CodeCallPlugin.init({ review: { storage: { type: 'cloudflare-d1' } } });
 ```
 
 **Automatic fix:** no

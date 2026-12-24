@@ -157,6 +157,12 @@ export interface TaskRecord {
   inputResponses?: Record<string, Record<string, unknown>>;
 
   /**
+   * The keys of what the task asked before it last resumed, answered or not (internal, never sent to clients): a
+   * `tasks/update` with them, sent once more, is acknowledged and changes nothing.
+   */
+  askedInputs?: string[];
+
+  /**
    * What the task's request for input carries to the run that answers it (see `MrtrExchange.carry`), as a
    * `requestState` does for a request without a task (internal, never sent to clients).
    */

@@ -118,6 +118,11 @@ export class RunReplay {
     return this.source !== undefined;
   }
 
+  /** The position (from 1) of the first call this run may make live: the paused one of the run it replays, else the first. */
+  get firstLiveCall(): number {
+    return this.source?.pending?.call.position ?? 1;
+  }
+
   /** Whether the runtime applied {@link hooks}, so this run can be replayed in turn. */
   get recordsReads(): boolean {
     return this.applied;
@@ -159,6 +164,11 @@ export class RunReplay {
   /** Whether the call at `callIndex` is one of the calls the replayed run recorded. */
   replays(callIndex: number): boolean {
     return this.recorded.has(callIndex);
+  }
+
+  /** The recorded call at `callIndex` of the replayed run: the tool it reached, and its arguments, when it has them. */
+  recordedToolAt(callIndex: number): Pick<CodeCallJournalEntry, 'fullName' | 'arguments'> | undefined {
+    return this.recorded.get(callIndex);
   }
 
   /**
