@@ -1237,13 +1237,14 @@ The adapter automatically builds requests using the parameter mapper:
   `headersMapper` or a security scheme.
 - **Body parameters** → Request body (JSON). Each property of an object body is an input, except `readOnly` ones. A
   body that takes properties it doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`),
-  or whose properties are all `readOnly`, is one `body` input, sent as the request body.
+  whose properties are all `readOnly`, or whose media type names no schema, is one `body` input, sent as the request body.
 - **Parameters defined with `content`** (a media type instead of a `schema`) → the media type's schema; with a JSON
   media type the value is sent as its JSON text.
 - **Security** → Authentication headers (resolved from context)
 
 Up to 1.12.2 those headers and `readOnly` properties were inputs, an open object body was split into the properties it
-names, so the others could not be sent, and a `content` parameter was a string the model wrote as JSON.
+names, so the others could not be sent, and a `content` parameter was a string the model wrote as JSON. Up to 1.15.9 a
+body without a schema was no input.
 
 ### 4. Authentication Resolution
 

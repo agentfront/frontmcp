@@ -67,8 +67,8 @@ parameter with a spec `default` that the model leaves out is sent with that defa
 A header the HTTP client, a credential or a proxy sets (`Accept`, `Content-Type`, `Authorization`, `Host`,
 `X-Forwarded-*`, ...) is not an input (send it with `additionalHeaders`, `headersMapper` or a security scheme), nor is
 a `readOnly` property. Each property of an object body is an input of its own, but a body that takes properties it
-doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`), or whose properties are all
-`readOnly`, is one `body` input, sent as the request body. A parameter defined with `content` (a media type instead of
+doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`), whose properties are all
+`readOnly`, or whose media type names no schema, is one `body` input, sent as the request body. A parameter defined with `content` (a media type instead of
 a `schema`) takes the media type's schema, and with a JSON media type its value is sent as its JSON text. An operation
 whose security can't be satisfied (every requirement names a scheme that isn't defined or can't be sent) makes no tool.
 Up to 1.12.2 those headers and `readOnly` properties were inputs, an open object body was split into the properties it

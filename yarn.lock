@@ -2513,7 +2513,7 @@ __metadata:
     "@frontmcp/sdk": "npm:1.15.9"
     "@frontmcp/utils": "npm:1.15.9"
     js-yaml: "npm:^4.3.2"
-    mcp-from-openapi: "npm:2.11.0"
+    mcp-from-openapi: "npm:2.11.2"
     openapi-types: "npm:^12.1.3"
   peerDependencies:
     "@frontmcp/lazy-zod": 1.15.9
@@ -3010,7 +3010,7 @@ __metadata:
     katex: "npm:^0.17.0"
     leaflet: "npm:^1.9.4"
     lint-staged: "npm:^17.0.7"
-    mcp-from-openapi: "npm:2.11.0"
+    mcp-from-openapi: "npm:2.11.2"
     mermaid: "npm:^11.15.0"
     nx: "npm:22.7.12"
     nyc: "npm:^18.0.0"
@@ -16862,16 +16862,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mcp-from-openapi@npm:2.11.0":
-  version: 2.11.0
-  resolution: "mcp-from-openapi@npm:2.11.0"
+"mcp-from-openapi@npm:2.11.2":
+  version: 2.11.2
+  resolution: "mcp-from-openapi@npm:2.11.2"
   dependencies:
     "@apidevtools/json-schema-ref-parser": "npm:^16.0.2"
     openapi-spec: "npm:^1.0.0"
     yaml: "npm:^2.9.0"
   peerDependencies:
     zod: ^4.0.0
-  checksum: 10c0/9becd1b87e611b0f12c60f5b645a89b3229ecc3465bbc0977e1866d86ef4d29b5d0f9c5d257135f2b2e4e4ccaebe64eff55a8182999bcde3556b472ccb2484ac
+  checksum: 10c0/23ff4237cf6897610a2f822d53bd267b7135d7434f54390b82aae016f80154b692e483f99ac2593cf918cd89e48828cb315fdc4f31c2924180c956d5dbe4819d
   languageName: node
   linkType: hard
 

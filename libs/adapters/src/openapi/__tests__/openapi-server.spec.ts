@@ -851,6 +851,40 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
       expect(result.ok).toBe(true);
       expect(result.data).toEqual({ title: 'Q3', pinned: true });
     });
+
+    it.each<[string, OpenAPIV3.RequestBodyObject['content'], Record<string, unknown>, unknown]>([
+      ['of a type without a schema as given', { 'application/json': {} }, { body: { tags: ['x'] } }, { tags: ['x'] }],
+      [
+        'by the schema of its JSON type, also beside XML',
+        {
+          'application/xml': { schema: { type: 'object', properties: { name: { type: 'string' } } } },
+          'application/vnd.note+json': { schema: { type: 'object', properties: { title: { type: 'string' } } } },
+        },
+        { title: 'Q3' },
+        { title: 'Q3' },
+      ],
+    ])('sends a body %s', async (_case, content, input, sent) => {
+      const spec: OpenAPIV3.Document = {
+        openapi: '3.0.0',
+        info: { title: 'Echo API', version: '1.0.0' },
+        servers: [{ url: baseUrl }],
+        paths: {
+          '/echo': {
+            post: {
+              operationId: 'echoNote',
+              requestBody: { required: true, content },
+              responses: { '200': { description: 'The body the server received' } },
+            },
+          },
+        },
+      };
+
+      const tool = findTool(await getTools(spec), 'echoNote');
+      const result = await tool.executor(input, createContext());
+
+      expect(Object.keys(tool.metadata.rawInputSchema.properties)).toEqual(Object.keys(input));
+      expect(result.data).toEqual(sent);
+    });
   });
 
   describe('Successful Responses', () => {
