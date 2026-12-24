@@ -1078,15 +1078,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       this.respondSessionEnded();
       return;
     }
-    if (!(await this.startVaultSession(session, signedInOwner))) {
-      await this.discardSignIn(session);
-      this.respond(
-        this.htmlPage(this.renderErrorPage('server_error', 'Could not start a new session. Please try again.'), 500),
-      );
-      return;
-    }
-    if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
-    if (consent !== undefined && rememberConsent) await this.rememberClientApproval(session, consentUser);
 
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
@@ -1121,6 +1112,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       await this.discardSignIn(session);
       throw err;
     });
+    // Only now, so a sign-in that gets no code leaves the user the credentials of the one before
+    if (!(await this.startVaultSession(session, signedInOwner))) {
+      await this.discardSignIn(session);
+      this.respond(
+        this.htmlPage(this.renderErrorPage('server_error', 'Could not start a new session. Please try again.'), 500),
+      );
+      return;
+    }
+    if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
+    if (consent !== undefined && rememberConsent) await this.rememberClientApproval(session, consentUser);
 
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
